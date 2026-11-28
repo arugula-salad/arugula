@@ -203,7 +203,7 @@ function Frame({ p, focused, compact, onFocus, onDrop, onSplit }: TreeProps & { 
     <section class={cls} aria-label={p.title} data-pane-id={p.id} data-place-pane={p.id} data-pane-focused={isFocused ? "" : undefined} data-pane-compact={small ? "" : undefined} onPointerDown={() => onFocus(p.id)} {...p.data}>
       {p.default ? (
         <div class="k-pane-head k-tree-grip-head">
-          <span class="k-tree-grip" title={`Drag ${p.title} to move it`} aria-label={`Move ${p.title}`} data-pane-grip onPointerDown={drag}>
+          <span class="k-tree-grip" title={`Drag ${p.title} to move it`} data-pane-grip onPointerDown={drag}>
             <PanesIcon size="sm" />
           </span>
           {controls}
