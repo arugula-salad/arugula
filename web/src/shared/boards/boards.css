@@ -1166,3 +1166,11 @@ a.board-tile-title:focus-visible {
 .board-tile[data-board-on-chain] {
   box-shadow: inset 3px 0 0 var(--accent);
 }
+
+/* + Pane's sheet (./add-pane.tsx, #1589): a filter, where it goes, then its groups. */
+.add-pane-sheet .k-choice {
+  margin: 10px 0;
+}
+.add-pane-group > h3 {
+  margin: 12px 0 4px;
+}

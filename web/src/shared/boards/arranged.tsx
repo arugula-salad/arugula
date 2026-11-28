@@ -9,7 +9,8 @@
 
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { BoardRow, BoardView, InboxItem, LayoutNode, LayoutPane, LayoutTab, PlaceLayout } from "../proto";
+import type { BoardRow, BoardView, InboxItem, LayoutNewPane, LayoutNode, LayoutPane, LayoutTab, PlaceLayout } from "../proto";
+import type { Where } from "./add-pane";
 import { usePlatformApi } from "../platform-api";
 import { HOME, type Arranged } from "../place-layout";
 import { treeOf } from "../place-tree";
@@ -257,4 +258,12 @@ export function useNextMorningTidy(arranged: Arranged, place: string, items: Inb
   }, [on, arranged.read, !!items, place, again]);
   const reopen = (pane: string) => (setOvernight((xs) => xs.filter((x) => x.id !== pane)), void arranged.change({ op: "reopen", pane }));
   return { overnight, reopen };
+}
+
+/** + Pane's pick (#1589): beside the pane it names at its edge, or in a tab of its own. The pane opened, or null. */
+export async function addPane(arranged: Arranged, tab: LayoutTab, pane: LayoutNewPane, where: Where): Promise<string | null> {
+  const beside = "tab" in where ? {} : { beside: where.beside ?? undefined, edge: where.edge };
+  const r = await arranged.change({ op: "show", pane, intent: "beside", tab: tab.id, in_place_of: null, ...beside });
+  if (r?.pane && "tab" in where) await arranged.change({ op: "move", pane: r.pane, tab: null, index: null });
+  return r?.pane ?? null;
 }

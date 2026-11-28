@@ -210,8 +210,8 @@ test("the board's own tab first; its PRs fold one row each, and + pane offers it
   await expect(fold.locator('[data-pr="queued"]')).toBeVisible();
   await expect(fold.locator(".k-row-kind")).toHaveCount(0);
   await page.locator("[data-board-add-pane-menu]").click();
-  await expect(page.locator('[role=menu] [data-board-add-pane="bdc_1"]')).toHaveText("Design pass");
-  await expect(page.locator('[role=menu] [data-board-add-pane="fi_2868"]')).toContainText("#2868");
+  await expect(page.locator('[data-add-pane-sheet] [data-board-add-pane="bdc_1"]')).toContainText("Design pass");
+  await expect(page.locator('[data-add-pane-sheet] [data-board-add-pane="fi_2868"]')).toContainText("#2868");
 });
 
 test("before the platform keeps layouts (404), a PR from the fold still opens beside the board, for this page alone", async ({ page }) => {

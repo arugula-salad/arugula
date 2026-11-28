@@ -1,8 +1,8 @@
 // A chat room as a pane (Arugula #1522): #agents or a board's channel
 // beside a board's lanes, as its place layout keeps it (a `room` pane, its
 // `ref` the room's id). The pane is Chat's own room, pinned: its messages,
-// threads in place, tags and composer. On a board: "+ pane" offers #agents
-// and the board's channel, and `g a` opens #agents beside it.
+// threads in place, tags and composer. + Pane offers #agents and a board's
+// channel (`roomChoices`), and `g a` opens #agents beside a board.
 
 import { useRef } from "preact/hooks";
 import { chat } from "../chat-store";
@@ -10,7 +10,6 @@ import type { LayoutNewPane } from "../proto";
 import { control } from "../controls";
 import { useBinding } from "../keys";
 import { useSubscribe } from "../ui/hooks";
-import type { MenuItem } from "../ui/menu";
 import { ChatApp } from "./app";
 import { isAgentsRoom } from "./agent-rooms";
 
@@ -35,16 +34,13 @@ export function agentsPane(project: string): LayoutNewPane | null {
   return agents ? pane(agents.id, "#agents") : null;
 }
 
-/** On a board, "+ pane"'s rooms: #agents (once the project has it) and the
- * board's channel. `show` opens a pane on the board. */
-export function roomPaneItems(project: string, board: string, title: string, show: (p: LayoutNewPane) => void): MenuItem[] {
+/** + Pane's rooms (#1589): #agents once the project has it, and (on a board) the board's channel, made the first time it's opened. */
+export function roomChoices(project: string, board?: { id: string; title: string }): { id: string; label: string; pane: LayoutNewPane | (() => Promise<LayoutNewPane | null>) }[] {
   if (!chat.on) return [];
   const agents = agentsPane(project);
-  // The board's channel is made the first time someone opens it.
-  const channel = () => void chat.openObject(board).then((r) => show(pane(r.id, `#${title}`)), () => {});
   return [
-    ...(agents ? [{ label: "#agents", run: () => show(agents), attrs: { "data-board-add-pane": "agents" } }] : []),
-    { label: `#${title}`, run: channel, attrs: { "data-board-add-pane": "channel" } },
+    ...(agents ? [{ id: "agents", label: "#agents", pane: agents }] : []),
+    ...(board ? [{ id: "channel", label: `#${board.title}`, pane: () => chat.openObject(board.id).then((r) => pane(r.id, `#${board.title}`), () => null) }] : []),
   ];
 }
 
