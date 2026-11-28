@@ -28,6 +28,13 @@
 //!   [`PlaceLayout::changed`] says who changed it last and when (the
 //!   header's "changed by … · Reset"); Reset puts the defaults back and
 //!   sends what was opened there to [`PlaceLayout::closed`].
+//! - **Arranged.** Each tab keeps a split tree ([`Tab::root`], [`tree`];
+//!   Arugula #1589), as Machines' tabs do: rows and columns of its panes
+//!   and, in the home tab, the defaults by name, each with a weight. The
+//!   person drags a pane to any edge of another ([`LayoutChange::Place`])
+//!   and its dividers ([`LayoutChange::Weights`]); an agent places only its
+//!   own untouched panes, around the person's. A record from before it has
+//!   none: its panes read as one row after the defaults.
 //! - **Live.** Each change is [`crate::chat::ChatLive::Layout`], to that
 //!   person only.
 //! - **Offline.** A pane whose source is on a machine ([`Pane::machine`])
@@ -41,6 +48,8 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+
+pub use tree::{Dir, Edge, Node};
 
 /// `GET`: the reader's layout of `place` ([`PlaceLayout`]; a place they
 /// never changed answers its default, `rev` 0). `POST` [`LayoutChange`]:
@@ -252,6 +261,12 @@ pub struct Tab {
     pub for_you: bool,
     /// Its opened panes, in order. The home tab's defaults aren't here.
     pub panes: Vec<Pane>,
+    /// How its panes sit (Arugula #1589): leaves are `panes`' ids and, in
+    /// the home tab, default panes by name. A default the tree lacks sits
+    /// on its left; `None` (a record from before it) reads as one row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub root: Option<Node>,
 }
 
 /// Who changed the home tab last, and when (ms).
@@ -319,7 +334,10 @@ pub enum LayoutChange {
     /// pane of the same kind and `ref` that's open already is shown again
     /// with the new title and state (and, for `for_you`, moved to a tab of
     /// its own if an agent's and untouched). `tab`: the person's choice of
-    /// tab (`+ pane`); `in_place_of`: a default pane's name.
+    /// tab (`+ pane`); `in_place_of`: a default pane's name. `beside`
+    /// (Arugula #1589): a pane or default to put it beside, at `edge`
+    /// (default right); an agent's goes beside the person's only when it
+    /// names one, and else with its own.
     Show {
         pane: NewPane,
         #[serde(default)]
@@ -328,7 +346,25 @@ pub enum LayoutChange {
         tab: Option<String>,
         #[serde(default)]
         in_place_of: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        beside: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        edge: Option<Edge>,
     },
+    /// Put a pane (or a default, by name) at `edge` of `target`, a pane or
+    /// default in any tab: it moves to that tab, and `center` swaps the
+    /// two (Arugula #1589). The person's drag; it touches the pane.
+    Place { pane: String, target: String, edge: Edge },
+    /// Set the weights of the split at `path` (child indexes from the
+    /// tab's root) in tab `tab`, in thousandths: a divider dragged. The
+    /// panes whose share changed are touched.
+    Weights { tab: String, path: Vec<u32>, weights: Vec<u32> },
+    /// Retitle a tab other than home.
+    RenameTab { tab: String, title: String },
+    /// Move a tab other than home to `index` (1 or more: home stays first).
+    MoveTab { tab: String, index: u32 },
     /// Move a pane to `tab` (`None`: a new tab of its own) at `index`
     /// (`None`: last).
     Move {
@@ -375,6 +411,468 @@ pub struct LayoutChanged {
     pub prefs: Option<LayoutPrefs>,
 }
 
+pub mod tree {
+    //! A tab's split tree (Arugula #1589): how its panes sit, as Machines'
+    //! panes do (`arugula_core::tree`). Leaves are a tab's panes (`pan_…`) or,
+    //! in the home tab, the place's default panes by name (`lanes`, `boards`).
+    //! A split lays its children out in a row (side by side) or a column
+    //! (stacked), each with a weight in thousandths of the split.
+    //!
+    //! The tree is kept normal: every split has at least two children, the
+    //! weights are positive and sum to [`WHOLE`], and no split has a child
+    //! split in its own direction (that child's children are pulled up into
+    //! it). [`reconcile`] keeps it in step with the tab's panes: a pane the
+    //! tree lacks goes on the right, a leaf nothing holds goes.
+
+    use serde::{Deserialize, Serialize};
+
+    /// The weights of a split's children sum to this.
+    pub const WHOLE: u32 = 1000;
+
+    /// How a split lays out its children.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "LayoutDir"))]
+    #[cfg_attr(feature = "schema", schemars(rename = "LayoutDir"))]
+    #[serde(rename_all = "snake_case")]
+    pub enum Dir {
+        /// Side by side, left to right.
+        Row,
+        /// Stacked, top to bottom.
+        Column,
+    }
+
+    /// Where a pane goes beside another.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "LayoutEdge"))]
+    #[cfg_attr(feature = "schema", schemars(rename = "LayoutEdge"))]
+    #[serde(rename_all = "snake_case")]
+    pub enum Edge {
+        Left,
+        Right,
+        Top,
+        Bottom,
+        /// In its place: the two swap.
+        Center,
+    }
+
+    impl Edge {
+        /// The direction of the split it makes; `None` for a swap.
+        pub fn dir(self) -> Option<Dir> {
+            match self {
+                Edge::Left | Edge::Right => Some(Dir::Row),
+                Edge::Top | Edge::Bottom => Some(Dir::Column),
+                Edge::Center => None,
+            }
+        }
+
+        fn after(self) -> bool {
+            matches!(self, Edge::Right | Edge::Bottom)
+        }
+    }
+
+    /// A tab's tree, or a part of it.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "LayoutNode"))]
+    #[cfg_attr(feature = "schema", schemars(rename = "LayoutNode"))]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    pub enum Node {
+        /// A pane (`pan_…`), or a default pane by name.
+        Pane {
+            pane: String,
+        },
+        Split {
+            dir: Dir,
+            children: Vec<Child>,
+        },
+    }
+
+    /// One child of a split.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "LayoutChild"))]
+    #[cfg_attr(feature = "schema", schemars(rename = "LayoutChild"))]
+    pub struct Child {
+        /// Its share of the split, in thousandths.
+        pub weight: u32,
+        pub node: Node,
+    }
+
+    impl Node {
+        pub fn pane(id: impl Into<String>) -> Node {
+            Node::Pane { pane: id.into() }
+        }
+
+        /// Its panes, in reading order.
+        pub fn leaves(&self) -> Vec<&str> {
+            let mut out = vec![];
+            self.collect(&mut out);
+            out
+        }
+
+        fn collect<'a>(&'a self, out: &mut Vec<&'a str>) {
+            match self {
+                Node::Pane { pane } => out.push(pane),
+                Node::Split { children, .. } => children.iter().for_each(|c| c.node.collect(out)),
+            }
+        }
+
+        pub fn contains(&self, id: &str) -> bool {
+            match self {
+                Node::Pane { pane } => pane == id,
+                Node::Split { children, .. } => children.iter().any(|c| c.node.contains(id)),
+            }
+        }
+
+        /// The tree without pane `id`, or `None` if nothing is left.
+        pub fn remove(self, id: &str) -> Option<Node> {
+            self.retain(&|p| p != id)
+        }
+
+        /// The tree with only the panes `keep` keeps (the first of a pane
+        /// that's there twice), or `None` if nothing is left.
+        pub fn retain(self, keep: &dyn Fn(&str) -> bool) -> Option<Node> {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut node = self.retain_inner(&|p| keep(p), &mut seen)?;
+            node.normalise();
+            Some(node)
+        }
+
+        fn retain_inner(
+            self,
+            keep: &dyn Fn(&str) -> bool,
+            seen: &mut std::collections::BTreeSet<String>,
+        ) -> Option<Node> {
+            match self {
+                Node::Pane { pane } => (keep(&pane) && seen.insert(pane.clone())).then_some(Node::Pane { pane }),
+                Node::Split { dir, children } => {
+                    let mut children: Vec<Child> = children
+                        .into_iter()
+                        .filter_map(|c| c.node.retain_inner(keep, seen).map(|node| Child { weight: c.weight, node }))
+                        .collect();
+                    match children.len() {
+                        0 => None,
+                        1 => Some(children.pop().unwrap().node),
+                        _ => Some(Node::Split { dir, children }),
+                    }
+                }
+            }
+        }
+
+        /// Puts pane `id` beside `target`, on the side `edge` names; a
+        /// [`Edge::Center`] swaps them, `id` being in the tree already. Whether
+        /// `target` was there (and, for a swap, `id`).
+        pub fn insert(&mut self, id: &str, target: &str, edge: Edge) -> bool {
+            let Some(dir) = edge.dir() else { return self.swap(id, target) };
+            if id == target || !self.contains(target) {
+                return false;
+            }
+            let mut node = Some(Node::pane(id));
+            let done = self.insert_inner(target, dir, edge.after(), &mut node);
+            self.normalise();
+            done
+        }
+
+        fn insert_inner(&mut self, target: &str, dir: Dir, after: bool, node: &mut Option<Node>) -> bool {
+            match self {
+                Node::Pane { pane } if pane == target => {
+                    let old = std::mem::replace(self, Node::pane(""));
+                    let new = node.take().expect("inserted once");
+                    let (a, b) = if after { (old, new) } else { (new, old) };
+                    let half = WHOLE / 2;
+                    *self = Node::Split {
+                        dir,
+                        children: vec![Child { weight: half, node: a }, Child { weight: WHOLE - half, node: b }],
+                    };
+                    true
+                }
+                Node::Pane { .. } => false,
+                Node::Split { dir: d, children } => {
+                    // A sibling in a split that already runs that way: it halves.
+                    if *d == dir
+                        && let Some(i) =
+                            children.iter().position(|c| matches!(&c.node, Node::Pane { pane } if pane == target))
+                    {
+                        let half = children[i].weight / 2;
+                        children[i].weight -= half;
+                        let at = if after { i + 1 } else { i };
+                        children.insert(at, Child { weight: half.max(1), node: node.take().expect("inserted once") });
+                        return true;
+                    }
+                    children.iter_mut().any(|c| c.node.insert_inner(target, dir, after, node))
+                }
+            }
+        }
+
+        /// Swaps panes `a` and `b`. Whether both were there.
+        pub fn swap(&mut self, a: &str, b: &str) -> bool {
+            if a == b || !self.contains(a) || !self.contains(b) {
+                return false;
+            }
+            self.rename_leaves(&|p| match p {
+                p if p == a => Some(b.to_owned()),
+                p if p == b => Some(a.to_owned()),
+                _ => None,
+            });
+            true
+        }
+
+        fn rename_leaves(&mut self, f: &dyn Fn(&str) -> Option<String>) {
+            match self {
+                Node::Pane { pane } => {
+                    if let Some(to) = f(pane) {
+                        *pane = to;
+                    }
+                }
+                Node::Split { children, .. } => children.iter_mut().for_each(|c| c.node.rename_leaves(f)),
+            }
+        }
+
+        /// Adds pane `id` on the right of the whole tree (`Dir::Row`) or under it
+        /// (`Dir::Column`), taking `1 / (n + 1)` of it.
+        pub fn push(&mut self, id: &str, dir: Dir) {
+            let old = std::mem::replace(self, Node::pane(""));
+            let new = Child { weight: 0, node: Node::pane(id) };
+            *self = match old {
+                Node::Split { dir: d, mut children } if d == dir => {
+                    children.push(new);
+                    Node::Split { dir, children }
+                }
+                old => Node::Split { dir, children: vec![Child { weight: 0, node: old }, new] },
+            };
+            if let Node::Split { children, .. } = self {
+                let n = children.len() as u32;
+                let share = WHOLE / n;
+                let last = children.len() - 1;
+                for c in &mut children[..last] {
+                    c.weight = if c.weight == 0 { share } else { c.weight * (n - 1) / n };
+                }
+                children[last].weight = share;
+            }
+            self.normalise();
+        }
+
+        /// The split at `path` (child indexes from here), with its children.
+        pub fn split_at_mut(&mut self, path: &[u32]) -> Option<(Dir, &mut Vec<Child>)> {
+            let Node::Split { dir, children } = self else { return None };
+            match path.split_first() {
+                None => Some((*dir, children)),
+                Some((i, rest)) => children.get_mut(*i as usize)?.node.split_at_mut(rest),
+            }
+        }
+
+        /// Pulls a child split in its parent's direction up into it, collapses a
+        /// split of one, and scales each split's weights to sum to [`WHOLE`].
+        pub fn normalise(&mut self) {
+            let Node::Split { dir, children } = self else { return };
+            for c in children.iter_mut() {
+                c.node.normalise();
+            }
+            let dir = *dir;
+            let mut flat = Vec::with_capacity(children.len());
+            for c in std::mem::take(children) {
+                match c.node {
+                    Node::Split { dir: d, children: inner } if d == dir => {
+                        let sum: u32 = inner.iter().map(|i| i.weight.max(1)).sum();
+                        for i in inner {
+                            let w = (u64::from(c.weight.max(1)) * u64::from(i.weight.max(1)) / u64::from(sum)) as u32;
+                            flat.push(Child { weight: w.max(1), node: i.node });
+                        }
+                    }
+                    node => flat.push(Child { weight: c.weight, node }),
+                }
+            }
+            if flat.len() == 1 {
+                *self = flat.pop().unwrap().node;
+                return;
+            }
+            rescale(&mut flat);
+            *children = flat;
+        }
+    }
+
+    /// Scales `children`'s weights to sum to [`WHOLE`], each at least 1; a 0
+    /// weight counts as an even share.
+    pub fn rescale(children: &mut [Child]) {
+        if children.is_empty() {
+            return;
+        }
+        let n = children.len() as u32;
+        for c in children.iter_mut().filter(|c| c.weight == 0) {
+            c.weight = WHOLE / n;
+        }
+        let sum: u64 = children.iter().map(|c| u64::from(c.weight)).sum();
+        let mut left = WHOLE;
+        let last = children.len() - 1;
+        for (i, c) in children.iter_mut().enumerate() {
+            let w = if i == last { left } else { ((u64::from(c.weight) * u64::from(WHOLE)) / sum).max(1) as u32 };
+            c.weight = w.min(left.saturating_sub((last - i) as u32)).max(1);
+            left -= c.weight;
+        }
+    }
+
+    /// `root` in step with a tab's `panes` (in order): leaves `keep` doesn't
+    /// keep go, and a pane the tree lacks goes on its right. `None` when
+    /// nothing is left.
+    pub fn reconcile<'a>(
+        root: Option<Node>,
+        panes: impl IntoIterator<Item = &'a str>,
+        keep: &dyn Fn(&str) -> bool,
+    ) -> Option<Node> {
+        let mut root = root.and_then(|r| r.retain(keep));
+        for p in panes {
+            match &mut root {
+                Some(r) if r.contains(p) => {}
+                Some(r) => r.push(p, Dir::Row),
+                None => root = Some(Node::pane(p)),
+            }
+        }
+        root
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn row(ids: &[&str]) -> Node {
+            let mut n = Node::pane(ids[0]);
+            for id in &ids[1..] {
+                n.push(id, Dir::Row);
+            }
+            n
+        }
+
+        fn weights(n: &Node) -> Vec<u32> {
+            match n {
+                Node::Split { children, .. } => children.iter().map(|c| c.weight).collect(),
+                Node::Pane { .. } => vec![],
+            }
+        }
+
+        #[test]
+        fn pushed_panes_share_the_row_evenly() {
+            let n = row(&["lanes", "pan_1", "pan_2"]);
+            assert_eq!(n.leaves(), ["lanes", "pan_1", "pan_2"]);
+            assert_eq!(weights(&n), [333, 333, 334]);
+            assert_eq!(weights(&n).iter().sum::<u32>(), WHOLE);
+        }
+
+        #[test]
+        fn insert_splits_a_pane_and_a_same_way_sibling_halves() {
+            let mut n = row(&["lanes", "pan_1"]);
+            assert!(n.insert("pan_2", "pan_1", Edge::Bottom));
+            let Node::Split { dir: Dir::Row, children } = &n else { panic!("{n:?}") };
+            assert!(matches!(&children[1].node, Node::Split { dir: Dir::Column, .. }));
+            assert_eq!(n.leaves(), ["lanes", "pan_1", "pan_2"]);
+            // Left of lanes, in the row already: lanes halves.
+            assert!(n.insert("pan_3", "lanes", Edge::Left));
+            assert_eq!(n.leaves(), ["pan_3", "lanes", "pan_1", "pan_2"]);
+            assert_eq!(weights(&n), [250, 250, 500]);
+            assert!(!n.insert("pan_4", "pan_9", Edge::Left), "no such target");
+        }
+
+        #[test]
+        fn center_swaps() {
+            let mut n = row(&["a", "b", "c"]);
+            assert!(n.insert("a", "c", Edge::Center));
+            assert_eq!(n.leaves(), ["c", "b", "a"]);
+            assert!(!n.insert("a", "z", Edge::Center));
+        }
+
+        #[test]
+        fn removing_collapses_and_rescales() {
+            let mut n = row(&["a", "b"]);
+            n.insert("c", "b", Edge::Bottom);
+            let n = n.remove("b").unwrap();
+            assert_eq!(n.leaves(), ["a", "c"]);
+            assert_eq!(weights(&n), [500, 500]);
+            let n = n.remove("a").unwrap();
+            assert_eq!(n, Node::pane("c"));
+            assert_eq!(n.remove("c"), None);
+        }
+
+        #[test]
+        fn a_same_way_child_is_pulled_up_keeping_its_share() {
+            let mut n = Node::Split {
+                dir: Dir::Row,
+                children: vec![
+                    Child { weight: 500, node: Node::pane("a") },
+                    Child {
+                        weight: 500,
+                        node: Node::Split {
+                            dir: Dir::Row,
+                            children: vec![
+                                Child { weight: 500, node: Node::pane("b") },
+                                Child { weight: 500, node: Node::pane("c") },
+                            ],
+                        },
+                    },
+                ],
+            };
+            n.normalise();
+            assert_eq!(n.leaves(), ["a", "b", "c"]);
+            assert_eq!(weights(&n), [500, 250, 250]);
+        }
+
+        #[test]
+        fn reconcile_drops_what_went_and_adds_what_came() {
+            let tree = Some(row(&["lanes", "pan_1", "pan_2"]));
+            let panes = ["pan_2", "pan_3"];
+            let keep = |p: &str| p == "lanes" || panes.contains(&p);
+            let n = reconcile(tree, panes, &keep).unwrap();
+            assert_eq!(n.leaves(), ["lanes", "pan_2", "pan_3"]);
+            assert_eq!(weights(&n).iter().sum::<u32>(), WHOLE);
+            assert_eq!(reconcile(None, ["pan_1"], &|_| true), Some(Node::pane("pan_1")));
+            assert_eq!(reconcile(None, [], &|_| true), None);
+            // A pane twice keeps its first place.
+            let twice = Node::Split {
+                dir: Dir::Row,
+                children: vec![
+                    Child { weight: 500, node: Node::pane("a") },
+                    Child { weight: 500, node: Node::pane("a") },
+                ],
+            };
+            assert_eq!(reconcile(Some(twice), ["a"], &|_| true), Some(Node::pane("a")));
+        }
+
+        #[test]
+        fn rescale_sums_to_whole_and_keeps_each_positive() {
+            let mut c = vec![
+                Child { weight: 1, node: Node::pane("a") },
+                Child { weight: 0, node: Node::pane("b") },
+                Child { weight: 9000, node: Node::pane("c") },
+            ];
+            rescale(&mut c);
+            assert_eq!(c.iter().map(|c| c.weight).sum::<u32>(), WHOLE);
+            assert!(c.iter().all(|c| c.weight >= 1));
+        }
+
+        #[test]
+        fn a_split_is_found_by_its_path() {
+            let mut n = row(&["a", "b"]);
+            n.insert("c", "b", Edge::Bottom);
+            let (dir, children) = n.split_at_mut(&[1]).unwrap();
+            assert_eq!((dir, children.len()), (Dir::Column, 2));
+            assert!(n.split_at_mut(&[0]).is_none(), "a pane");
+            assert!(n.split_at_mut(&[5]).is_none());
+        }
+
+        #[test]
+        fn it_reads_as_machines_tree_does() {
+            let n: Node = serde_json::from_value(serde_json::json!({
+                "type": "split", "dir": "row", "children": [
+                    { "weight": 400, "node": { "type": "pane", "pane": "lanes" } },
+                    { "weight": 600, "node": { "type": "pane", "pane": "pan_1" } },
+                ],
+            }))
+            .unwrap();
+            assert_eq!(n.leaves(), ["lanes", "pan_1"]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,6 +900,11 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(old.prefs, None, "a server before prefs");
+        let tab: Tab = serde_json::from_value(serde_json::json!({
+            "id": "home", "title": "", "opened_by": { "account": "a" }, "opened_at": 0, "panes": [],
+        }))
+        .unwrap();
+        assert_eq!(tab.root, None, "a record before the tree");
     }
 
     #[test]
@@ -411,8 +914,14 @@ mod tests {
             "intent": "for_you",
         }))
         .unwrap();
-        let LayoutChange::Show { pane, intent, tab, in_place_of } = c else { panic!("{c:?}") };
+        let LayoutChange::Show { pane, intent, tab, in_place_of, beside, edge } = c else { panic!("{c:?}") };
         assert_eq!((pane.kind, intent, tab, in_place_of), (PaneKind::Prompt, Intent::ForYou, None, None));
+        assert_eq!((beside, edge), (None, None), "a show from before #1589");
+        let c: LayoutChange = serde_json::from_value(serde_json::json!({
+            "op": "place", "pane": "pan_2", "target": "lanes", "edge": "bottom",
+        }))
+        .unwrap();
+        assert_eq!(c, LayoutChange::Place { pane: "pan_2".into(), target: "lanes".into(), edge: Edge::Bottom });
         let c: LayoutChange = serde_json::from_value(serde_json::json!({ "op": "reset" })).unwrap();
         assert_eq!(c, LayoutChange::Reset {});
         let k: PaneKind = serde_json::from_value(serde_json::json!("hologram")).unwrap();

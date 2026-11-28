@@ -4377,7 +4377,7 @@ machine: string | null, };
  * show, and close or move a pane an agent opened that the person hasn't
  * touched; the rest is the person's (403).
  */
-export type LayoutChange = { "op": "show", pane: LayoutNewPane, intent: LayoutIntent, tab: string | null, in_place_of: string | null, } | { "op": "move", pane: string, tab: string | null, index: number | null, } | { "op": "resize", pane: string, size: number, } | { "op": "maximise", pane: string, } | { "op": "close", pane: string, } | { "op": "close_tab", tab: string, } | { "op": "reopen", pane: string, } | { "op": "reset", };
+export type LayoutChange = { "op": "show", pane: LayoutNewPane, intent: LayoutIntent, tab: string | null, in_place_of: string | null, beside?: string, edge?: LayoutEdge, } | { "op": "place", pane: string, target: string, edge: LayoutEdge, } | { "op": "weights", tab: string, path: Array<number>, weights: Array<number>, } | { "op": "rename_tab", tab: string, title: string, } | { "op": "move_tab", tab: string, index: number, } | { "op": "move", pane: string, tab: string | null, index: number | null, } | { "op": "resize", pane: string, size: number, } | { "op": "maximise", pane: string, } | { "op": "close", pane: string, } | { "op": "close_tab", tab: string, } | { "op": "reopen", pane: string, } | { "op": "reset", };
 
 /**
  * What a change answers.
@@ -4404,6 +4404,25 @@ prefs?: LayoutPrefs, };
 export type LayoutChangedBy = { by: LayoutBy, at: number, };
 
 /**
+ * One child of a split.
+ */
+export type LayoutChild = { 
+/**
+ * Its share of the split, in thousandths.
+ */
+weight: number, node: LayoutNode, };
+
+/**
+ * How a split lays out its children.
+ */
+export type LayoutDir = "row" | "column";
+
+/**
+ * Where a pane goes beside another.
+ */
+export type LayoutEdge = "left" | "right" | "top" | "bottom" | "center";
+
+/**
  * Where a shown pane goes.
  */
 export type LayoutIntent = "beside" | "for_you";
@@ -4412,6 +4431,11 @@ export type LayoutIntent = "beside" | "for_you";
  * A pane to show.
  */
 export type LayoutNewPane = { kind: LayoutPaneKind, ref: string, title: string, machine: string | null, state: string | null, };
+
+/**
+ * A tab's tree, or a part of it.
+ */
+export type LayoutNode = { "type": "pane", pane: string, } | { "type": "split", dir: LayoutDir, children: Array<LayoutChild>, };
 
 /**
  * One pane of a tab.
@@ -4493,7 +4517,13 @@ for_you: boolean,
 /**
  * Its opened panes, in order. The home tab's defaults aren't here.
  */
-panes: Array<LayoutPane>, };
+panes: Array<LayoutPane>, 
+/**
+ * How its panes sit (Arugula #1589): leaves are `panes`' ids and, in
+ * the home tab, default panes by name. A default the tree lacks sits
+ * on its left; `None` (a record from before it) reads as one row.
+ */
+root?: LayoutNode, };
 
 /**
  * Why a board's lead can't be reached (Arugula #1492).

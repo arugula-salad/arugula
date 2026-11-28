@@ -57,8 +57,24 @@
       "description": "`POST` [`LAYOUT`] (or [`AGENT_LAYOUT`]): one change. An agent may only\nshow, and close or move a pane an agent opened that the person hasn't\ntouched; the rest is the person's (403).",
       "oneOf": [
         {
-          "description": "Show a pane: beside the place's panes, or a tab for the person. A\npane of the same kind and `ref` that's open already is shown again\nwith the new title and state (and, for `for_you`, moved to a tab of\nits own if an agent's and untouched). `tab`: the person's choice of\ntab (`+ pane`); `in_place_of`: a default pane's name.",
+          "description": "Show a pane: beside the place's panes, or a tab for the person. A\npane of the same kind and `ref` that's open already is shown again\nwith the new title and state (and, for `for_you`, moved to a tab of\nits own if an agent's and untouched). `tab`: the person's choice of\ntab (`+ pane`); `in_place_of`: a default pane's name. `beside`\n(Arugula #1589): a pane or default to put it beside, at `edge`\n(default right); an agent's goes beside the person's only when it\nnames one, and else with its own.",
           "properties": {
+            "beside": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "edge": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LayoutEdge"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "in_place_of": {
               "default": null,
               "type": [
@@ -88,6 +104,110 @@
           "required": [
             "op",
             "pane"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Put a pane (or a default, by name) at `edge` of `target`, a pane or\ndefault in any tab: it moves to that tab, and `center` swaps the\ntwo (Arugula #1589). The person's drag; it touches the pane.",
+          "properties": {
+            "edge": {
+              "$ref": "#/$defs/LayoutEdge"
+            },
+            "op": {
+              "const": "place",
+              "type": "string"
+            },
+            "pane": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "pane",
+            "target",
+            "edge"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Set the weights of the split at `path` (child indexes from the\ntab's root) in tab `tab`, in thousandths: a divider dragged. The\npanes whose share changed are touched.",
+          "properties": {
+            "op": {
+              "const": "weights",
+              "type": "string"
+            },
+            "path": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "tab": {
+              "type": "string"
+            },
+            "weights": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "tab",
+            "path",
+            "weights"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Retitle a tab other than home.",
+          "properties": {
+            "op": {
+              "const": "rename_tab",
+              "type": "string"
+            },
+            "tab": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "tab",
+            "title"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Move a tab other than home to `index` (1 or more: home stays first).",
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "move_tab",
+              "type": "string"
+            },
+            "tab": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "tab",
+            "index"
           ],
           "type": "object"
         },
@@ -275,6 +395,104 @@
         "layout"
       ],
       "type": "object"
+    },
+    "LayoutChild": {
+      "description": "One child of a split.",
+      "properties": {
+        "node": {
+          "$ref": "#/$defs/LayoutNode"
+        },
+        "weight": {
+          "description": "Its share of the split, in thousandths.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "weight",
+        "node"
+      ],
+      "type": "object"
+    },
+    "LayoutDir": {
+      "description": "How a split lays out its children.",
+      "oneOf": [
+        {
+          "const": "row",
+          "description": "Side by side, left to right.",
+          "type": "string"
+        },
+        {
+          "const": "column",
+          "description": "Stacked, top to bottom.",
+          "type": "string"
+        }
+      ]
+    },
+    "LayoutEdge": {
+      "description": "Where a pane goes beside another.",
+      "oneOf": [
+        {
+          "enum": [
+            "left",
+            "right",
+            "top",
+            "bottom"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "center",
+          "description": "In its place: the two swap.",
+          "type": "string"
+        }
+      ]
+    },
+    "LayoutNode": {
+      "description": "A tab's tree, or a part of it.",
+      "oneOf": [
+        {
+          "description": "A pane (`pan_…`), or a default pane by name.",
+          "properties": {
+            "pane": {
+              "type": "string"
+            },
+            "type": {
+              "const": "pane",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "pane"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "children": {
+              "items": {
+                "$ref": "#/$defs/LayoutChild"
+              },
+              "type": "array"
+            },
+            "dir": {
+              "$ref": "#/$defs/LayoutDir"
+            },
+            "type": {
+              "const": "split",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "dir",
+            "children"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "LayoutPrefs": {
       "description": "A person's layout prefs: each of [`PREFS`]' keys on or off; a key left\nout is off.",
@@ -553,6 +771,17 @@
             "$ref": "#/$defs/Pane"
           },
           "type": "array"
+        },
+        "root": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LayoutNode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How its panes sit (Arugula #1589): leaves are `panes`' ids and, in\nthe home tab, default panes by name. A default the tree lacks sits\non its left; `None` (a record from before it) reads as one row."
         },
         "title": {
           "description": "Empty for the home tab, which is the place's.",
