@@ -1,0 +1,188 @@
+// A place's panes as a split tree (Arugula #1589), as Machines' panes sit:
+// rows and columns, any depth, from the tab's `root` (the platform keeps
+// it; ../../place-tree.ts). Every pane works the same way on a board, the
+// Overview and Machines:
+//
+// - its title row drags it: to any edge of another pane (a split), onto
+//   its middle (a swap), or onto a tab (./place-drag.ts). A default pane
+//   (the board, Boards, Running) has no title row, so it drags by its grip;
+// - every divider drags, across or down, and the split is kept;
+// - its controls (⤢, ×, and the place's own) are always shown.
+//
+// A leaf with no item (a default standing behind a pane in its place) isn't
+// drawn; dividers still name their split by the tree's own first panes.
+
+import type { ComponentChildren } from "preact";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { LayoutChild, LayoutEdge, LayoutNode } from "../../proto";
+import { leaves } from "../../place-tree";
+import { useSubscribe } from "../../ui/hooks";
+import { CloseIcon, ExpandIcon, IconButton, PanesIcon } from "../../ui/icons";
+import { dragLine } from "./drag-line";
+import { len } from "./geometry";
+import { PaneHead } from "./pane-head";
+import type { PaneItem } from "./panes";
+import { placeDrag, startPlaceDrag, type PlaceTarget } from "./place-drag";
+import "../kit.css";
+
+export interface TreeProps {
+  label: string;
+  root: LayoutNode;
+  /** What each leaf draws, by its id; a leaf without one isn't drawn. */
+  items: Record<string, PaneItem>;
+  focused: string | null;
+  /** The pane filling the place, if one is maximised. */
+  max: string | null;
+  /** The fewest pixels a pane gets across or down. */
+  min: number;
+  onFocus: (id: string) => void;
+  /** A divider let go: the split (each child's first pane) and its weights. */
+  onWeights: (firsts: string[], weights: number[]) => void;
+  /** A pane dropped on another, or on a tab (null: a tab of its own). */
+  onDrop: (pane: string, target: Exclude<PlaceTarget, null>) => void;
+}
+
+/** Whether any leaf under `n` has an item. */
+const shows = (n: LayoutNode, items: Record<string, PaneItem>): boolean => leaves(n).some((id) => !!items[id]);
+
+export function TreePanes(props: TreeProps) {
+  const { label, root, items, max } = props;
+  useSubscribe(placeDrag.subscribe);
+  const maxed = max ? items[max] : undefined;
+  const opened = leaves(root).some((id) => items[id] && !items[id]!.default);
+  return (
+    <div class={opened ? "k-tree is-beside" : "k-tree"} role="group" aria-label={label} data-kit="tree-panes" data-dragging={placeDrag.current ? "" : undefined}>
+      {maxed ? <Frame p={maxed} {...props} compact={false} /> : <TreeNode n={root} {...props} compact={opened} />}
+    </div>
+  );
+}
+
+function TreeNode(props: TreeProps & { n: LayoutNode; compact: boolean }) {
+  const { n, items } = props;
+  if (n.type === "pane") {
+    const p = items[n.pane];
+    return p ? <Frame p={p} {...props} /> : null;
+  }
+  return <Split {...props} dir={n.dir} children_={n.children} />;
+}
+
+function Split(props: TreeProps & { dir: "row" | "column"; children_: LayoutChild[]; compact: boolean }) {
+  const { dir, children_: children, items, min, onWeights } = props;
+  const ref = useRef<HTMLDivElement>(null);
+  /** Weights while a divider is held, before the platform has them. */
+  const [held, setHeld] = useState<number[] | null>(null);
+  const firsts = children.map((c) => leaves(c.node)[0]!);
+  const kept = children.map((c) => c.weight);
+  useLayoutEffect(() => setHeld(null), [kept.join()]);
+  const weights = held ?? kept;
+  const visible = children.map((c) => shows(c.node, items));
+  const grab = (i: number, e: PointerEvent) => {
+    const el = ref.current;
+    if (!el) return;
+    const sizes = [...el.children].filter((c) => (c as HTMLElement).dataset.treeChild !== undefined).map((c) => (dir === "row" ? c.getBoundingClientRect().width : c.getBoundingClientRect().height));
+    const idx = visible.flatMap((v, j) => (v ? [j] : []));
+    const a = idx.indexOf(i);
+    const b = a + 1;
+    if (a < 0 || b >= idx.length) return;
+    const start = sizes.slice();
+    const total = start.reduce((x, y) => x + y, 0) || 1;
+    let now = weights.slice();
+    dragLine(e, dir, {
+      move: (d) => {
+        const pair = start[a]! + start[b]!;
+        const left = Math.max(min, Math.min(pair - min, start[a]! + d));
+        const next = start.slice();
+        next[a] = left;
+        next[b] = pair - left;
+        now = weights.slice();
+        idx.forEach((j, k) => (now[j] = Math.max(1, Math.round((next[k]! / total) * 1000))));
+        setHeld(now);
+      },
+      done: () => {
+        if (now.some((w, j) => w !== weights[j])) onWeights(firsts, now);
+      },
+    });
+  };
+  const out: ComponentChildren[] = [];
+  children.forEach((c, i) => {
+    if (!visible[i]) return;
+    if (out.length) {
+      const before = visible.slice(0, i).lastIndexOf(true);
+      out.push(
+        <div
+          key={`d${i}`}
+          class="k-tree-divider"
+          role="separator"
+          aria-orientation={dir === "row" ? "vertical" : "horizontal"}
+          data-tree-divider={firsts[before]}
+          onPointerDown={(e) => grab(before, e)}
+        />,
+      );
+    }
+    out.push(
+      <div key={firsts[i]} class="k-tree-child" style={{ flex: `${weights[i]} 1 0`, [dir === "row" ? "minWidth" : "minHeight"]: len(min) }} data-tree-child={firsts[i]}>
+        <TreeNode {...props} n={c.node} />
+      </div>,
+    );
+  });
+  return (
+    <div ref={ref} class={`k-tree-split is-${dir}`} data-tree-dir={dir}>
+      {out}
+    </div>
+  );
+}
+
+const half: Record<LayoutEdge, string> = { left: "is-left", right: "is-right", top: "is-top", bottom: "is-bottom", center: "is-center" };
+
+function Frame({ p, focused, compact, onFocus, onDrop }: TreeProps & { p: PaneItem; compact: boolean }) {
+  const d = placeDrag.current;
+  const over = d?.target?.kind === "pane" && d.target.pane === p.id ? d.target.edge : null;
+  const isFocused = focused === p.id;
+  const small = !!p.default && compact;
+  const cls = ["k-pane", "k-tree-pane", p.default && "is-default", isFocused && "is-focused", small && "is-compact", p.dim && "is-dim", p.arriving && !p.dot && "is-arriving", d?.pane === p.id && "is-dragged"].filter(Boolean).join(" ");
+  const drag = (e: PointerEvent) => startPlaceDrag(e, p.id, p.title, { drop: (t) => t && onDrop(p.id, t), click: () => onFocus(p.id) });
+  const controls = (
+    <span class="k-pane-controls">
+      {p.extra}
+      {p.max && (
+        <IconButton label={`Maximise ${p.title}`} class="bar-btn sq" data-pane-max onClick={p.max}>
+          <ExpandIcon size="sm" />
+        </IconButton>
+      )}
+      {p.close && (
+        <IconButton label={`Close ${p.title}`} class="bar-btn sq" data-pane-close onClick={p.close}>
+          <CloseIcon size="sm" />
+        </IconButton>
+      )}
+    </span>
+  );
+  return (
+    <section class={cls} aria-label={p.title} data-pane-id={p.id} data-place-pane={p.id} data-pane-focused={isFocused ? "" : undefined} data-pane-compact={small ? "" : undefined} onPointerDown={() => onFocus(p.id)} {...p.data}>
+      {p.default ? (
+        <div class="k-pane-head k-tree-grip-head">
+          <span class="k-tree-grip" title={`Drag ${p.title} to move it`} aria-label={`Move ${p.title}`} data-pane-grip onPointerDown={drag}>
+            <PanesIcon size="sm" />
+          </span>
+          {controls}
+        </div>
+      ) : (
+        <PaneHead icon={p.icon} title={p.title} meta={p.meta} dot={p.dot} state={p.state} actions={controls} tip={`${p.title}: drag to move`} onPointerDown={drag} data-pane-drag />
+      )}
+      {p.above && <div class="k-pane-above">{p.above}</div>}
+      <div class="k-pane-body">{p.body}</div>
+      {over && <div class={`k-tree-drop ${half[over]}`} data-drop-edge={over} />}
+    </section>
+  );
+}
+
+/** The label that follows the pointer while a pane is dragged. */
+export function PlaceDragGhost() {
+  useSubscribe(placeDrag.subscribe);
+  const d = placeDrag.current;
+  if (!d) return null;
+  return (
+    <div class="k-tree-ghost" style={{ left: len(d.x + 14), top: len(d.y + 14) }}>
+      {d.label}
+    </div>
+  );
+}
