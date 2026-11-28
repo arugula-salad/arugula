@@ -160,6 +160,54 @@
   }
 }
 
+/* A Doc in a pane beside a board or the Overview (Arugula #1592): its
+   reading view only. One column of the Doc at its measure, no paper card
+   (the pane is the frame), its title at a pane's heading size; comments
+   under it, On this page in its ⋯, and no agent panel. ⤢ gives the page. */
+.doc-place-pane,
+.doc-place-pane .doc-place-work {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.doc-place-pane {
+  padding: 0;
+}
+
+.doc-place-pane .project-doc {
+  padding: 16px 20px 32px;
+}
+
+.doc-place-pane .project-doc .doc {
+  border: 0;
+  box-shadow: none;
+  background: none;
+}
+
+.doc-place-pane .doc-head {
+  margin-bottom: 20px;
+}
+
+.doc-place-pane .doc-title {
+  font-size: var(--text-xl);
+  line-height: 1.2;
+}
+
+/* Its sections' headings stay under the title. */
+.doc-place-pane .doc-heading {
+  font-size: var(--text-title);
+  line-height: 1.3;
+}
+
+/* The box comes up from the foot of the pane, not the window, and takes
+   its own room in it. */
+.doc-commented-inline .doc-comment-sheet {
+  position: sticky;
+}
+
+.doc-commented-inline.doc-commented-writing {
+  padding-bottom: 0;
+}
+
 /* The list (Lift 6b): the title and its count, the Mine filter and New
    Doc, then the rows on one section, the latest changed first. */
 .docs-place {
