@@ -1283,6 +1283,11 @@ pub struct PaneInfo {
     /// What started it, when that wasn't you: an MCP client (M16).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_by: Option<StartedBy>,
+    /// A person moved, resized, focused or docked it since an agent opened
+    /// it (`started_by`, #1589): it's theirs now, and Machines' Reset
+    /// leaves it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub touched: bool,
     /// An editor's own report (M28): an editor block's, or someone's
     /// editor elsewhere (VS Code, Cursor, nvim) that joined the swarm.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -176,6 +176,10 @@ pub struct PaneMeta {
     /// Started through MCP (M16): by which client, for which agent block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_by: Option<arugula_proto::StartedBy>,
+    /// A person moved, resized, focused or docked it after an agent opened
+    /// it (#1589): theirs now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub touched: bool,
     /// The guest (principal id) behind it: they started it, or an agent
     /// of theirs did. Such an agent asks the owner for nothing in their
     /// name (#234's invites).

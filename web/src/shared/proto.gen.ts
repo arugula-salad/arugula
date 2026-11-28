@@ -5459,6 +5459,12 @@ file?: string | null,
  */
 started_by?: StartedBy | null, 
 /**
+ * A person moved, resized, focused or docked it since an agent opened
+ * it (`started_by`, #1589): it's theirs now, and Machines' Reset
+ * leaves it.
+ */
+touched?: boolean, 
+/**
  * An editor's own report (M28): an editor block's, or someone's
  * editor elsewhere (VS Code, Cursor, nvim) that joined the swarm.
  */
