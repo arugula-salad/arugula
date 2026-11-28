@@ -12,6 +12,7 @@
 // invites you to ask the chief of staff for something. On the
 // Overview's fixture (./overview-fixture.ts), with the platform's layouts
 // made up here (./place-layout-fake.ts).
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { overview, P, staffRoomOn } from "./overview-fixture";
 import { fakeLayouts, type FakeLayouts } from "./place-layout-fake";
@@ -217,4 +218,13 @@ test("while tab 1 has nothing beside Boards and Running, an invitation's asks fi
   await l.lead(doc(1));
   await expect(pane(page, "Doc 1")).toBeVisible();
   await expect(invite).toHaveCount(0);
+});
+
+test("the grip over Boards and Running is a drag with a tip, which axe passes (no name on a role-less span)", async ({ page }) => {
+  await open(page);
+  const grips = page.locator("[data-pane-grip]");
+  await expect(grips).toHaveCount(2);
+  await expect(grips.first()).toHaveAttribute("title", "Drag Boards to move it");
+  const r = await new AxeBuilder({ page }).include("[data-pane-grip]").withRules(["aria-prohibited-attr", "aria-allowed-attr"]).analyze();
+  expect(r.violations).toEqual([]);
 });
