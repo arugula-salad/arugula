@@ -151,7 +151,8 @@ a.k-row-line {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.k-needs {
+.k-needs,
+.k-row.is-need .k-row-kind {
   color: var(--needs);
 }
 /* A teammate's need row is neutral (Arugula #1469): its mark isn't amber. */
