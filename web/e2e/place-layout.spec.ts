@@ -488,3 +488,27 @@ test("adding a pane is the layout's, as on Machines: no + pane in the board's he
   await page.locator("[data-place-add-empty]").click();
   await expect(sheet).toBeVisible();
 });
+
+test("for_you: a terminal's tab shows the terminal's body, as the same pane beside does", async ({ page }) => {
+  const l = await openBoard(page);
+  const term = { kind: "terminal" as const, ref: "%3", title: "Terminal on dust", machine: "dust" };
+  const beside = await l.lead(term);
+  const body = await pane(page, "Terminal on dust").locator(".k-pane-body").innerHTML();
+  expect(body).not.toBe("");
+  await page.locator(`[data-layout-pane="${beside.pane}"] [data-pane-close]`).click({ force: true });
+  await l.lead(term, "for_you");
+  await tabs(page).nth(1).click();
+  const p = pane(page, "Terminal on dust");
+  await expect(p).toBeVisible();
+  await expect(p.locator(".k-pane-body")).toContainText(/reach/i);
+  // It fills the tab: its body is most of the tab's height.
+  const tree = (await page.locator(".k-tree").boundingBox())!;
+  expect((await p.locator(".k-pane-body").boundingBox())!.height).toBeGreaterThan(tree.height * 0.8);
+});
+
+test("for_you: a PR's tab shows the PR block", async ({ page }) => {
+  const l = await openBoard(page);
+  await l.lead({ kind: "pr", ref: "arugula-salad/arugula#2868", title: "#2868 Sidebar caret sits beside the crumb", machine: null, state: null }, "for_you");
+  await tabs(page).nth(1).click();
+  await expect(pane(page, "#2868").locator('[data-board-drawer="row_1443"]')).toBeVisible();
+});
