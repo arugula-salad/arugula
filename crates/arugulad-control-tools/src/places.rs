@@ -14,6 +14,7 @@ use arugula_control_wire::layout::{
     Edge, Intent, LayoutChange, LayoutChanged, LayoutPrefs, NewPane, PaneKind, Place, PlaceLayout, REF_MAX, TITLE_MAX,
     agent_layout,
 };
+use arugula_proto::{Attention, BlockType, PaneId, PaneInfo, api::RunRequest};
 use reqwest::Method;
 use rmcp::handler::server::common::schema_for_type;
 use schemars::JsonSchema;
@@ -23,6 +24,7 @@ use serde_json::json;
 use crate::{
     control::CloudRefused,
     mcp::tools::{Call, Kind, Out, done},
+    mux::Api,
 };
 
 pub(crate) const SHOW: Kind = Kind {
@@ -38,15 +40,15 @@ pub struct ShowPlaceArgs {
     pub place: String,
     /// What the pane shows: doc, pr, preview, run, terminal, card, or prompt (a blocked agent's permission or question, answered there).
     pub pane: String,
-    /// What it is, by pane: a Doc's id, OWNER/REPO#N, a URL or port, run_..., %N, iss_..., or the waiting pane's %N.
-    #[serde(rename = "ref")]
+    /// What it is, by pane: a Doc's id, OWNER/REPO#N, a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_..., or the waiting pane's %N. Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.
+    #[serde(rename = "ref", default)]
     pub target: String,
     /// Its title, one line.
     pub title: String,
     /// Its state now, one line ("running · 3m", "waits for Allow"): shown while its machine is offline.
     #[serde(default)]
     pub state: Option<String>,
-    /// beside (default): next to the place's own panes, for what you're talking about now. for_you: a tab of its own for what waits on them (a review, a PR to approve, a prompt), with a Needs you row pointing at it. Neither takes their focus. close: take your pane with this ref off, its work done (merged, green, answered). You only move what you opened and they haven't touched; a fourth pane of yours in a tab closes your oldest. Shown again, a pane updates.
+    /// beside (default): next to the place's own panes, for what you're discussing. for_you: a tab of its own for what waits on them (a review, a PR, a prompt), with a Needs you row. Neither takes their focus. close: take your pane with this ref off, its work done. You only move what you opened and they haven't touched; a fourth pane of yours in a tab closes your oldest. Shown again, a pane updates.
     #[serde(default)]
     pub intent: Option<String>,
     /// Next to this pane: the ref of one on the place, or its own (lanes, boards, running). Default: under your own panes, a column of yours. Where they moved a pane is theirs: don't undo it.
@@ -97,6 +99,98 @@ fn line(what: &str, s: &str) -> Result<String, String> {
         n if n > TITLE_MAX => Err(format!("{what} is at most {TITLE_MAX} characters")),
         _ => Ok(s),
     }
+}
+
+/// What a block is, in an agent's words, and the pane kind that shows it as
+/// itself (none: a name for another pane is all there is to suggest).
+fn block_is(t: BlockType) -> (&'static str, Option<&'static str>) {
+    match t {
+        BlockType::Terminal => ("a shell", Some("terminal")),
+        BlockType::Browser => ("a browser block", Some("preview")),
+        BlockType::Agent => ("an agent block", Some("prompt")),
+        BlockType::Chat => ("a chat block", None),
+        BlockType::Editor => ("an editor block", None),
+        BlockType::Diff => ("a Changes block", None),
+        BlockType::File => ("a file block", None),
+        BlockType::Forge => ("a PR or issue block", Some("pr")),
+        BlockType::Doc => ("a Doc", Some("doc")),
+        BlockType::Board => ("a board block", None),
+        BlockType::TeamChat => ("a team chat block", None),
+        _ => ("another kind of block", None),
+    }
+}
+
+/// Whether the pane or block `info` can be shown as `kind`, for the kinds whose
+/// source is a pane on this machine: a terminal is a shell, a run's pane a
+/// command pane (a terminal), a prompt an agent (or a terminal, whose Claude
+/// Code asked). Else what it is, and what to show it as.
+fn pane_fits(kind: PaneKind, target: &str, info: &PaneInfo) -> Result<(), String> {
+    let (what, want, name) = match kind {
+        PaneKind::Terminal => (info.kind == BlockType::Terminal, "a terminal", "a shell"),
+        PaneKind::Run => (info.kind == BlockType::Terminal, "a run", "a command pane"),
+        PaneKind::Prompt => (
+            info.kind.prompted() || (info.kind == BlockType::Terminal && info.attention == Attention::NeedsInput),
+            "a prompt",
+            "an agent block",
+        ),
+        _ => return Ok(()),
+    };
+    if what {
+        return Ok(());
+    }
+    let (is, shown) = block_is(info.kind);
+    let as_ = shown.map(|k| format!("show it as {k}, or ")).unwrap_or_default();
+    Err(format!("{target} is {is}, not {want}: {as_}name {name}"))
+}
+
+fn a_name(kind: PaneKind) -> &'static str {
+    match kind {
+        PaneKind::Terminal => "terminal",
+        PaneKind::Run => "run",
+        _ => "prompt",
+    }
+}
+
+/// Whether `machine` (as the pane was given) is this one.
+fn on_this_machine(c: &Call<'_>, machine: Option<&str>) -> bool {
+    let Some(m) = machine else { return true };
+    let Some(own) = c.app().control.enrolled() else { return m == "local" };
+    m == "local" || m == own.saved.cert.device || m.eq_ignore_ascii_case(&own.saved.cert.name)
+}
+
+/// The pane a terminal, run or prompt ref names, on this machine, and
+/// whether it fits.
+async fn check_ref(c: &Call<'_>, kind: PaneKind, target: &str) -> Result<(), String> {
+    if !matches!(kind, PaneKind::Terminal | PaneKind::Run | PaneKind::Prompt) || target.starts_with("run_") {
+        return Ok(());
+    }
+    let machine = c.app().control.enrolled().map(|e| e.saved.cert.name.clone());
+    let at = machine.as_deref().unwrap_or("this machine");
+    let Ok(id) = target.trim_start_matches('%').parse::<PaneId>() else {
+        return Err(format!("ref for a {} pane is a pane's %N on {at}, not {target:?}", a_name(kind)));
+    };
+    let panes = c.panes().await;
+    let Some(p) = panes.iter().find(|p| p.info.id == id) else {
+        return Err(format!("no pane %{id} on {at}"));
+    };
+    pane_fits(kind, &format!("%{id}"), &p.info)
+}
+
+/// A new shell for the person, in a session of theirs named for the place
+/// (not the agent's tab), which the agent started and so may type into.
+async fn open_shell(c: &Call<'_>, place: &str) -> Result<PaneId, String> {
+    let session = match place.split_once(':') {
+        Some(("overview", _)) => "Overview",
+        _ => "Boards",
+    };
+    let req = RunRequest { session: Some(session.into()), ..Default::default() };
+    let pane = match c.app().mux.api(|r| Api::Run(req, r)).await {
+        Some(Ok(p)) => p,
+        Some(Err(e)) => return Err(e),
+        None => return Err("the daemon is shutting down".into()),
+    };
+    c.started(pane).await;
+    Ok(pane)
 }
 
 /// What a refusal says to an agent.
@@ -164,17 +258,28 @@ pub(crate) async fn show_place(c: &Call<'_>, a: ShowPlaceArgs) -> Out {
         Some("close") => return close_place(c, &place, kind_of(&a.pane)?, a.target.trim()).await,
         Some(other) => return Err(format!("intent is beside, for_you or close, not {other:?}")),
     };
-    let target = a.target.trim().to_owned();
-    if target.is_empty() || target.chars().count() > REF_MAX {
+    let kind = kind_of(&a.pane)?;
+    let mut target = a.target.trim().to_owned();
+    let machine = a.machine.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty());
+    let title = line("title", &a.title)?;
+    let here = on_this_machine(c, machine.as_deref());
+    let mut opened = None;
+    if target.is_empty() && kind == PaneKind::Terminal {
+        if !here {
+            return Err(
+                "a terminal with no ref opens a new shell on this machine: leave machine out, or name a pane".into()
+            );
+        }
+        let id = open_shell(c, &place).await?;
+        target = format!("%{id}");
+        opened = Some(id);
+    } else if target.is_empty() || target.chars().count() > REF_MAX {
         return Err(format!("ref names what the pane shows, in at most {REF_MAX} characters"));
+    } else if here {
+        check_ref(c, kind, &target).await?;
     }
-    let pane = NewPane {
-        kind: kind_of(&a.pane)?,
-        target,
-        title: line("title", &a.title)?,
-        machine: a.machine.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty()),
-        state: a.state.as_deref().map(|s| line("state", s)).transpose()?,
-    };
+    let pane =
+        NewPane { kind, target, title, machine, state: a.state.as_deref().map(|s| line("state", s)).transpose()? };
     let in_place_of = a.in_place_of.map(|d| d.trim().to_owned()).filter(|d| !d.is_empty());
     let edge = a.edge.as_deref().map(edge_of).transpose()?;
     // Beside a pane it names by what it shows, or one of the place's own by name.
@@ -188,17 +293,28 @@ pub(crate) async fn show_place(c: &Call<'_>, a: ShowPlaceArgs) -> Out {
     };
     let change = LayoutChange::Show { pane, intent, tab: None, in_place_of, beside, edge };
     let body = serde_json::to_value(&change).map_err(|e| e.to_string())?;
-    let v = c.app().control.cloud(Method::POST, &agent_layout(&place), Some(&body)).await.map_err(said)?;
+    let v = match c.app().control.cloud(Method::POST, &agent_layout(&place), Some(&body)).await {
+        Ok(v) => v,
+        Err(e) => {
+            // The shell was for this pane: nobody has it now.
+            if let Some(id) = opened {
+                let _ = c.app().mux.api(|r| Api::Close(id, r)).await;
+            }
+            return Err(said(e));
+        }
+    };
     let got: LayoutChanged = serde_json::from_value(v).map_err(|e| format!("Arugula cloud answered oddly: {e}"))?;
     let title = match &change {
         LayoutChange::Show { pane, .. } => pane.title.clone(),
         _ => unreachable!(),
     };
+    let new =
+        opened.map(|p| format!(" (a new shell, %{p}: send_input types into it, they press Enter)")).unwrap_or_default();
     let mut text = match intent {
-        Intent::Beside => format!("Showing {title} beside {place}'s own panes"),
+        Intent::Beside => format!("Showing {title}{new} beside {place}'s own panes"),
         Intent::ForYou => {
             format!(
-                "Put {title} in a tab of its own on {place}, with a Needs you row pointing at it; they aren't switched there"
+                "Put {title}{new} in a tab of its own on {place}, with a Needs you row pointing at it; they aren't switched there"
             )
         }
     };
@@ -211,7 +327,7 @@ pub(crate) async fn show_place(c: &Call<'_>, a: ShowPlaceArgs) -> Out {
     }
     done(
         text,
-        json!({ "place": place, "pane": got.pane, "tab": got.tab, "closed": got.closed.iter().map(|p| &p.title).collect::<Vec<_>>(), "prefs": prefs }),
+        json!({ "place": place, "pane": got.pane, "tab": got.tab, "closed": got.closed.iter().map(|p| &p.title).collect::<Vec<_>>(), "prefs": prefs, "terminal": opened.map(|p| format!("%{p}")) }),
     )
 }
 
@@ -225,6 +341,33 @@ mod tests {
         assert_eq!(kind_of("room"), Ok(PaneKind::Room));
         assert_eq!(kind_of(" doc "), Ok(PaneKind::Doc));
         assert!(kind_of("hologram").unwrap_err().contains("doc, pr, preview"));
+    }
+
+    fn info(kind: BlockType) -> PaneInfo {
+        serde_json::from_value(json!({ "id": 12, "epoch": 0, "cwd": null, "command": null, "running": true,
+            "policy": { "kind": "shell" }, "type": kind }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_terminal_is_a_shell_and_a_refusal_says_what_it_is() {
+        assert_eq!(pane_fits(PaneKind::Terminal, "%12", &info(BlockType::Terminal)), Ok(()));
+        let e = pane_fits(PaneKind::Terminal, "%12", &info(BlockType::Diff)).unwrap_err();
+        assert_eq!(e, "%12 is a Changes block, not a terminal: name a shell");
+        let e = pane_fits(PaneKind::Terminal, "%12", &info(BlockType::Forge)).unwrap_err();
+        assert!(e.contains("show it as pr, or name a shell"), "{e}");
+        let e = pane_fits(PaneKind::Terminal, "%12", &info(BlockType::Agent)).unwrap_err();
+        assert!(e.contains("show it as prompt"), "{e}");
+    }
+
+    #[test]
+    fn a_prompt_is_an_agent_and_a_run_a_command_pane() {
+        assert_eq!(pane_fits(PaneKind::Prompt, "%12", &info(BlockType::Agent)), Ok(()));
+        assert!(pane_fits(PaneKind::Prompt, "%12", &info(BlockType::Terminal)).unwrap_err().contains("is a shell"));
+        assert_eq!(pane_fits(PaneKind::Run, "%12", &info(BlockType::Terminal)), Ok(()));
+        assert!(pane_fits(PaneKind::Run, "%12", &info(BlockType::Diff)).is_err());
+        // The kinds with no pane here aren't checked.
+        assert_eq!(pane_fits(PaneKind::Doc, "%12", &info(BlockType::Diff)), Ok(()));
     }
 
     #[test]
