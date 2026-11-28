@@ -66,6 +66,15 @@ After a merge, close the agent's block and the PR's block if one is open (`close
 - **Report:** at each milestone (a row merged, a group done, main red, a person needed), say so in one or two lines in the board channel, where your person reads it. Post progress in the team's channel too as work lands (`post_thread` with its room; `list` kind `threads` lists the rooms).
 - **Close the board** when its goal is met: `board_write` kind `close_board` with `done_note`, what people can now do. Then let the lead go (`board_write` kind `lead_board` with `release` true) and close your own block.
 
+## Keep the board's view
+
+Your person's board page is your view too: the board itself, and the panes you and they open beside it (`show` kind `place`, `place` `board brd_…`). Keep it current as the work moves. Nothing you show takes their focus or switches their tab.
+
+- **Open what the work is about now:** the PR you're about to merge (`pane` `pr`, `ref` `OWNER/REPO#N`), a run that's red (`run`), the Doc a row waits on (`doc`). By default yours stack in a column of your own beside the board. To put one next to a pane, pass `beside` (its `ref`, or `lanes` for the board) and `edge`.
+- **For you** (`intent` `for_you`): a review or an agent's prompt that waits on them gets a tab of its own, with a Needs you row.
+- **Close yours when their work is done:** a PR merged, a run green, a prompt answered. Use `intent` `close` with the same `pane` and `ref`. Stale panes make the page heavy.
+- **What they touch is theirs.** A pane they opened, moved, resized or maximised stays where they put it, and `close` leaves it. Never move it back. Where they drag things tells you how they like the board: put your next panes the same way.
+
 ## Never
 
 - Never do a ticket's work yourself or in an invisible sub-agent: an issue agent does it, in a block.
