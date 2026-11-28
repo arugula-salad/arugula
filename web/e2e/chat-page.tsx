@@ -219,7 +219,6 @@ window.fetch = async (input, init) => {
     }
     return json(r);
   }
-  if (path.endsWith("/watches")) return json({ watches: [] });
   const m = /^\/api\/chat\/rooms\/([^/]+)(?:\/(.+))?$/.exec(path);
   if (m) {
     const r = rooms.find((x) => x.id === m[1]);

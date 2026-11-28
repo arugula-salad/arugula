@@ -16,7 +16,6 @@ import { newFrom, repliesOf } from "./threads";
 import { Bar, BarTitle, BarWhere } from "../ui/bar";
 import { savedAnchor, useAnchor } from "./use-anchor";
 import { seenAt, ThreadAgents, useThreadAgents } from "./thread-agents";
-import { WatchesOn } from "../watches-on";
 import { dropTarget } from "./files-ui";
 import { ArrowIcon, ChevronIcon, CloseIcon, IconButton } from "../ui/icons";
 import { Kbd } from "../kit/kbd";
@@ -198,7 +197,6 @@ export function ThreadPanel({
         }
       />}
       <ThreadAgents agents={agents} newest={newest} phone={phone} />
-      <WatchesOn compact path={`/api/chat/rooms/${encodeURIComponent(room.id)}/threads/${parent}/watches`} />
       <div class={`thread-list thread-replies${dropping ? " dropping" : ""}`} ref={list} onScroll={() => anchor.onScroll()} {...(room.writable ? dropTarget(setDropping, (f) => threadComposeRef.current?.attach(f)) : {})}>
         {t === undefined && !error && <BlockLoading inline what="the thread" />}
         {error && <p class="thread-error">{error}</p>}
