@@ -7,9 +7,8 @@
 // gets its pane quietly with a dot, a fourth agent pane closes the oldest
 // untouched one, Reset puts the board back alone, and what waits on
 // you goes to a tab of its own with a Needs-you row pointing at it. The
-// panes are worked by their buttons: no new keys until #1534's list. Layout
-// (the ⋯'s Layout…) holds the sentences the lead follows (#1531's prefs). On the
-// app's frame fixture, with the cloud made up here (./place-layout-fake.ts).
+// panes are worked by their buttons and drags (#1589): no new keys until
+// #1534's list. On the app's frame fixture, with the cloud made up here (./place-layout-fake.ts).
 import { expect, test, type Page } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
 import { fakeLayouts, type FakeLayouts } from "./place-layout-fake";
@@ -138,7 +137,7 @@ test("a fourth agent pane closes the oldest the lead opened and you haven't touc
   // You maximise Doc 1 (⤢, then esc): it's yours now.
   await pane(page, "Doc 1").hover();
   await pane(page, "Doc 1").locator("[data-pane-max]").click();
-  await expect(page.locator("[data-panes-columns]")).toHaveAttribute("data-panes-columns", "1");
+  await expect(page.locator("[data-place-pane]")).toHaveCount(1);
   await expect(page.locator('[data-board-group="zon_ux"]')).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-board-group="zon_ux"]')).toBeVisible();
@@ -150,18 +149,88 @@ test("a fourth agent pane closes the oldest the lead opened and you haven't touc
   await expect(page.locator(`[role=menu] [data-board-reopen="${l.layout.closed[0]!.id}"]`)).toHaveText("Reopen Doc 2");
 });
 
-test("at 1440 three opened panes stack rather than shrink the board below its width", async ({ page }, info) => {
+test("the lead's panes stack in a column of their own beside the board, and yours go on the right (#1589)", async ({ page }, info) => {
   const l = await openBoard(page);
   for (const n of [1, 2, 3]) await l.lead(doc(n));
   await expect(page.locator("[data-layout-pane]")).toHaveCount(3);
-  // The board and two beside it: not four columns.
-  await expect(page.locator("[data-panes-columns]")).toHaveAttribute("data-panes-columns", "3");
-  for (const c of await page.locator("[data-panes-col]").all()) expect((await c.boundingBox())!.width).toBeGreaterThanOrEqual(279);
-  // The third stacks under the second.
-  await expect(page.locator('[data-panes-col="2"] [data-layout-pane]')).toHaveCount(2);
+  // The board, and the lead's column: two children of the row, the lead's three stacked.
+  const row = page.locator('[data-kit="tree-panes"] > [data-tree-dir="row"]');
+  await expect(row.locator(":scope > [data-tree-child]")).toHaveCount(2);
+  await expect(row.locator(':scope > [data-tree-child] > [data-tree-dir="column"] [data-layout-pane]')).toHaveCount(3);
+  for (const c of await row.locator(":scope > [data-tree-child]").all()) expect((await c.boundingBox())!.width).toBeGreaterThanOrEqual(279);
+  // Every pane's controls show, not only on hover.
   await page.mouse.move(5, 5);
-  await expect(pane(page, "Doc 3").locator(".k-pane-title")).toBeVisible();
-  await page.screenshot({ path: info.outputPath("board-three-panes-1440.png"), animations: "disabled" });
+  await expect(pane(page, "Doc 3").locator("[data-pane-close]")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("board-lead-column-1440.png"), animations: "disabled" });
+});
+
+test("a pane's title row drags it to any edge of another, its middle swaps them, and onto a tab moves it there (#1589)", async ({ page }, info) => {
+  const l = await openBoard(page);
+  await l.lead(doc(1));
+  await l.lead(doc(2));
+  const drag = async (from: string, to: string, at: (b: { x: number; y: number; width: number; height: number }) => [number, number]) => {
+    const h = (await page.locator(`[data-layout-pane] .k-pane-head`, { hasText: from }).boundingBox())!;
+    const t = (await page.locator(to).first().boundingBox())!;
+    await page.mouse.move(h.x + 40, h.y + h.height / 2);
+    await page.mouse.down();
+    const [x, y] = at(t);
+    await page.mouse.move(x, y, { steps: 8 });
+    return async () => (await page.mouse.up(), undefined);
+  };
+  // Doc 2 under the board: the half it would take shows.
+  const up = await drag("Doc 2", '[data-board-default="lanes"]', (b) => [b.x + b.width / 2, b.y + b.height - 20]);
+  await expect(page.locator('[data-board-default="lanes"] [data-drop-edge="bottom"]')).toBeVisible();
+  await page.screenshot({ path: info.outputPath("board-drag-edge.png") });
+  await up();
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "place", target: "lanes", edge: "bottom" });
+  await expect(pane(page, "Doc 2")).toHaveAttribute("data-pane-touched", "");
+  const col = page.locator('[data-tree-dir="column"]', { has: page.locator('[data-board-default="lanes"]') });
+  await expect(col.locator("[data-layout-pane]")).toHaveCount(1);
+  // Its middle: Doc 1 and Doc 2 swap.
+  await (await drag("Doc 1", '[data-layout-pane]:has(.k-pane-title:text("Doc 2"))', (b) => [b.x + b.width / 2, b.y + b.height / 2]))();
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "place", edge: "center" });
+  await expect(col.locator(".k-pane-title")).toHaveText(["Doc 1"]);
+  // Onto the tab strip's end: a tab of its own.
+  await (await drag("Doc 2", "[data-board-tabs]", (b) => [b.x + b.width - 20, b.y + b.height / 2]))();
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "move", tab: null });
+  await expect(tabs(page)).toHaveCount(2);
+});
+
+test("a divider drags across or down and keeps its split; a tab drags into order and renames in place (#1589)", async ({ page }) => {
+  const l = await openBoard(page);
+  await l.lead(doc(1));
+  await l.lead(doc(2));
+  // The lead's column: its divider drags down.
+  const div = page.locator('[data-tree-dir="column"] > [data-tree-divider]').first();
+  const b = (await div.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + 120, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "weights", tab: "home" });
+  const w = (l.posted.at(-1) as { weights: number[] }).weights;
+  expect(w[0]!).toBeGreaterThan(w[1]!);
+  await page.reload();
+  await expect(page.locator('[data-tree-dir="column"] > [data-tree-child]').first()).toHaveCSS("flex-grow", String(w[0]));
+  // Two tabs of their own; the second dragged before the first, then renamed.
+  for (const t of ["Doc 1", "Doc 2"]) {
+    await pane(page, t).locator("[data-pane-move]").click();
+    await tabs(page).first().click();
+  }
+  await expect(tabs(page)).toHaveCount(3);
+  const second = (await tabs(page).nth(2).boundingBox())!;
+  const first = (await tabs(page).nth(1).boundingBox())!;
+  await page.mouse.move(second.x + 20, second.y + second.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(first.x + 10, first.y + first.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "move_tab", index: 1 });
+  await expect(tabs(page).nth(1)).toContainText("Doc 2");
+  await tabs(page).nth(1).dblclick();
+  await page.locator("input.k-tab-rename").fill("Review");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "rename_tab", title: "Review" });
+  await expect(tabs(page).nth(1)).toContainText("Review");
 });
 
 test("Reset puts the board back alone and sends what was opened to the closed list; Reopen brings one back", async ({ page }) => {
@@ -169,11 +238,11 @@ test("Reset puts the board back alone and sends what was opened to the closed li
   await l.lead(DOC);
   await l.lead(doc(2));
   await expect(page.locator("[data-layout-pane]")).toHaveCount(2);
-  // The board has no ×: its header holds Reset.
-  await expect(page.locator('[data-board-default="lanes"] [data-pane-close]')).toHaveCount(0);
+  // The board is a pane like the rest (#1589): its own ⤢ and ×.
+  await expect(page.locator('[data-board-default="lanes"] [data-pane-close]')).toHaveCount(1);
   await page.locator("[data-board-reset]").click();
   await expect(page.locator("[data-layout-pane]")).toHaveCount(0);
-  await expect(page.locator("[data-panes-columns]")).toHaveAttribute("data-panes-columns", "1");
+  await expect(page.locator("[data-place-pane]")).toHaveCount(1);
   await expect(page.locator("[data-board-changed]")).toHaveCount(0);
   await page.locator("[data-board-more]").click();
   await page.locator(`[role=menu] [data-board-reopen]`, { hasText: "Design pass" }).click();
@@ -228,7 +297,7 @@ test("the panes' controls: ⤢ maximises and esc comes back, × closes a pane, a
   const d = pane(page, "Design pass");
   await d.hover();
   await d.locator("[data-pane-max]").click();
-  await expect(page.locator("[data-panes-columns]")).toHaveAttribute("data-panes-columns", "1");
+  await expect(page.locator("[data-place-pane]")).toHaveCount(1);
   await page.locator("body").click({ position: { x: 5, y: 5 } });
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-board-group="zon_ux"]')).toBeVisible();
@@ -279,43 +348,6 @@ test("a linked Doc opens from + pane as yours, and its ⋯ takes it off the boar
   await expect(d).toHaveCount(0);
 });
 
-test("Layout (the ⋯'s Layout…): the sentences the lead follows, each a switch, off until you turn it on, and kept", async ({ page }) => {
-  const kept: unknown[] = [];
-  let prefs: Record<string, boolean> = {};
-  await page.route("**/api/layout-prefs", (r) => {
-    if (r.request().method() === "PUT") {
-      const body = r.request().postDataJSON() as { prefs: Record<string, boolean> };
-      kept.push(body);
-      prefs = body.prefs;
-    }
-    return r.fulfill({ json: { prefs } });
-  });
-  await openBoard(page);
-  await page.locator("[data-board-more]").click();
-  await page.locator("[role=menu] [data-board-layout-prefs]").click();
-  const sheet = page.getByRole("dialog", { name: "Layout" });
-  await expect(sheet.getByRole("switch")).toHaveText(["Docs open as tabs", "Previews as tabs"]);
-  await expect(sheet.getByRole("switch", { checked: true })).toHaveCount(0);
-  await sheet.getByRole("switch", { name: "Docs open as tabs" }).click();
-  await expect.poll(() => kept).toEqual([{ prefs: { docs_as_tabs: true, previews_as_tabs: false } }]);
-  await page.keyboard.press("Escape");
-  await expect(sheet).toHaveCount(0);
-  // Again, as it was left.
-  await page.locator("[data-board-more]").click();
-  await page.locator("[role=menu] [data-board-layout-prefs]").click();
-  await expect(sheet.getByRole("switch", { name: "Docs open as tabs" })).toHaveAttribute("aria-checked", "true");
-  // No key of its own until #1534's list.
-  const ids = await page.evaluate(() => (window as unknown as { __arugulaKeys(): string[] }).__arugulaKeys());
-  expect(ids).not.toContain("board.layout");
-});
-
-test("Layout has no sheet where the platform keeps no prefs (404)", async ({ page }) => {
-  await page.route("**/api/layout-prefs", (r) => r.fulfill({ status: 404, json: { error: "not found" } }));
-  await openBoard(page);
-  await page.locator("[data-board-more]").click();
-  await expect(page.locator("[role=menu] [data-board-layout-prefs]")).toHaveCount(0);
-});
-
 test("a run beside the board is its run page, with no way back to the Runs list (Lift 6a, #1483)", async ({ page }) => {
   const run = { id: "run_deploy", project: P, workspace: null, trigger: "manual", source: {}, op: "", op_hash: "", daemon: "", state: "succeeded", started_by: "acct_a", started_by_agent: null, grant: null, last_seq: 0, created_at: Date.now() - 60_000, started_at: Date.now() - 60_000, ended_at: Date.now(), exit_code: 0, pane: null, events: [] };
   await page.route(/\/api\/runs\/run_deploy(\?.*)?$/, (r) => r.fulfill({ json: run }));
@@ -335,11 +367,12 @@ test("+ pane splits the tab's body: the pane is the board's sibling at full heig
   await expect(d).toBeVisible();
   const board = page.locator('[data-board-default="lanes"]');
   // Siblings in the tab body's panes, not the pane inside the board.
-  await expect(page.locator(".board-desk-main > .k-panes > [data-panes-col] > [data-board-default]")).toHaveCount(1);
-  await expect(page.locator(".board-desk-main > .k-panes > [data-panes-col] > [data-layout-pane]")).toHaveCount(1);
+  const row = '.board-desk-main > [data-kit="tree-panes"] > [data-tree-dir="row"] > [data-tree-child]';
+  await expect(page.locator(`${row} > [data-board-default]`)).toHaveCount(1);
+  await expect(page.locator(`${row} > [data-layout-pane]`)).toHaveCount(1);
   await expect(board.locator("[data-layout-pane]")).toHaveCount(0);
   // Both full height: the same top and bottom, the board's header inside the board.
-  const panes = (await page.locator(".board-desk-main > .k-panes").boundingBox())!;
+  const panes = (await page.locator('.board-desk-main > [data-kit="tree-panes"]').boundingBox())!;
   for (const b of [(await board.boundingBox())!, (await d.boundingBox())!]) {
     expect(Math.abs(b.y - panes.y)).toBeLessThan(1.5);
     expect(Math.abs(b.y + b.height - (panes.y + panes.height))).toBeLessThan(1.5);
@@ -361,17 +394,17 @@ test("+ pane splits the tab's body: the pane is the board's sibling at full heig
   await page.screenshot({ path: info.outputPath("board-pane-split-2000.png") });
   await page.setViewportSize({ width: 1440, height: 640 });
   // The divider drags, and the board's share is kept.
-  const line = (await page.locator("[data-panes-divider]").boundingBox())!;
+  const line = (await page.locator("[data-tree-divider]").boundingBox())!;
   await page.mouse.move(line.x + line.width / 2, line.y + 100);
   await page.mouse.down();
   await page.mouse.move(line.x - 120, line.y + 100, { steps: 4 });
   await page.mouse.up();
-  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "resize", pane: "lanes" });
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "weights", panes: ["lanes", l.layout.tabs[0]!.panes[0]!.id] });
   // A reload keeps the split.
   await page.reload();
   await expect(pane(page, "Design pass")).toBeVisible();
-  await expect(page.locator(".board-desk-main > .k-panes > [data-panes-col] > [data-board-default]")).toHaveCount(1);
-  await expect(page.locator("[data-panes-columns]")).toHaveAttribute("data-panes-columns", "2");
+  await expect(page.locator(`${row} > [data-board-default]`)).toHaveCount(1);
+  await expect(page.locator(`${row}`)).toHaveCount(2);
 });
 
 test("a Doc beside the board at 1440 is its reading view: no margin, contents or agent panel, a pane-sized title, On this page in its ⋯; ⤢ gives the page back (Arugula #1592)", async ({ page }, info) => {

@@ -30,10 +30,11 @@ import { Tabs, type TabItem } from "../kit/tabs";
 import { boards } from "./store";
 import { askNeed, boardItems, forTeammateFold, itemFor, itemNeed, itemWord, liveSessions, prWord, redLine, waitingOf, type OpenPr } from "./text";
 
-export function DeskTabs({ tabs, current, pick, close }: { tabs: TabItem[]; current: string; pick: (id: string) => void; close: (id: string) => void }) {
+export function DeskTabs({ tabs, current, pick, close, children }: { tabs: TabItem[]; current: string; pick: (id: string) => void; close: (id: string) => void; children?: ComponentChildren }) {
   return (
-    <div class="board-desk-tabs" data-board-tabs>
+    <div class="board-desk-tabs" data-board-tabs data-place-tabs>
       <Tabs label="The board's tabs" tabs={tabs} current={current} onPick={pick} onClose={close} />
+      {children}
     </div>
   );
 }

@@ -4,6 +4,7 @@
 // changes the record and says so on the stream as a `layout` event.
 import type { Page } from "@playwright/test";
 import type { LayoutChange, LayoutNewPane, LayoutPane, LayoutTab, PlaceLayout } from "../src/shared/proto.gen";
+import { arrangeNew, placeIn, settle, withWeights } from "../src/shared/place-tree";
 
 const LEAD = { account: "acct_a", machine: "mch_dust" };
 const YOU = { account: "acct_a", machine: null };
@@ -57,6 +58,7 @@ export async function fakeLayouts(page: Page, place: string): Promise<FakeLayout
           l.tabs.push(t);
         }
         t.panes.push(p);
+        arrangeNew(l, t.id, p.id, { agent, beside: c.in_place_of ?? c.beside, edge: c.in_place_of ? "bottom" : c.edge });
         // At most three agent panes a tab: a fourth closes the oldest the agent opened that you haven't touched.
         out.closed = [];
         while (agent && t.panes.filter((x) => x.opened_by.machine).length > 3) {
@@ -112,8 +114,30 @@ export async function fakeLayouts(page: Page, place: string): Promise<FakeLayout
         changed(agent);
         break;
       }
+      case "place":
+        if (placeIn(l, c.pane, c.target, c.edge)) changed(agent);
+        out.pane = c.pane;
+        break;
+      case "weights": {
+        const t = tab(c.tab);
+        const r = t?.root && withWeights(t.root, c.panes, c.weights);
+        if (!t || !r) return { refused: "no such split here" };
+        t.root = r;
+        for (const p of t.panes) p.touched = true;
+        if (t.id === "home") changed(false);
+        break;
+      }
+      case "rename_tab":
+        tab(c.tab)!.title = c.title;
+        break;
+      case "move_tab": {
+        const i = l.tabs.findIndex((x) => x.id === c.tab);
+        l.tabs.splice(Math.max(1, Math.min(c.index, l.tabs.length - 1)), 0, ...l.tabs.splice(i, 1));
+        break;
+      }
       case "reset": {
         const home = l.tabs[0]!;
+        home.root = undefined;
         l.closed.unshift(...home.panes);
         home.panes = [];
         l.closed_defaults = [];
@@ -122,7 +146,8 @@ export async function fakeLayouts(page: Page, place: string): Promise<FakeLayout
         break;
       }
     }
-    l.rev++;
+    f.layout = settle(l);
+    f.layout.rev++;
     return out;
   }
   await page.route(`**/api/layouts/${encodeURIComponent(place)}`, async (r) => {
@@ -130,6 +155,7 @@ export async function fakeLayouts(page: Page, place: string): Promise<FakeLayout
     const c = r.request().postDataJSON() as LayoutChange;
     f.posted.push(c);
     const out = apply(c, false);
+    if ("refused" in out && out.refused) return r.fulfill({ status: 404, json: { error: out.refused } });
     return r.fulfill({ json: { layout: f.layout, pane: out.pane ?? null, tab: out.tab ?? null, closed: out.closed ?? [] } });
   });
   return f;

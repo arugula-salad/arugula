@@ -50,29 +50,13 @@
   container-type: inline-size;
 }
 
-.board-desk-main .k-pane.is-default {
-  flex: 1 1 auto;
-}
-
 .board-desk-main .k-pane.is-default > .k-pane-body {
   overflow: auto;
-}
-
-/* Its header holds its controls: the kit's corner ones would cover its ⋯. */
-.board-desk-main .k-pane.is-default > .k-pane-head {
-  display: none;
 }
 
 .board-changed {
   align-self: center;
   white-space: nowrap;
-}
-
-/* The Layout sheet (`,`, ../layout-prefs.tsx): its sentences, one switch each. */
-.layout-prefs {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
 }
 
 .board-pane-note {
@@ -257,7 +241,7 @@
     height: auto;
   }
 
-  .board-desk-main > .k-panes {
+  .board-desk-main > .k-tree {
     min-height: 70vh;
   }
 

@@ -66,9 +66,9 @@ export function placeTargetAt(x: number, y: number, dragged: string): PlaceTarge
 
 /** Start a possible drag of `pane` from its title row: `onDrop` at the end
  * of a real drag, `onClick` if it never moved. A press on a button in the
- * row is the button's. */
-export function startPlaceDrag(e: PointerEvent, pane: string, label: string, on: { drop: (target: PlaceTarget) => void; click?: () => void }) {
-  if (e.button !== 0 || (e.target as HTMLElement).closest("button, a, input, select, textarea")) return;
+ * row is the button's, unless the button is what drags (`handle`: a tab). */
+export function startPlaceDrag(e: PointerEvent, pane: string, label: string, on: { drop: (target: PlaceTarget) => void; click?: () => void; handle?: boolean }) {
+  if (e.button !== 0 || (!on.handle && (e.target as HTMLElement).closest("button, a, input, select, textarea"))) return;
   const sx = e.clientX;
   const sy = e.clientY;
   let dragging = false;

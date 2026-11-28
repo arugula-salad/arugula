@@ -868,70 +868,13 @@ a.k-row-line {
   color: var(--ink);
 }
 
-/* Panes (part 11, ./panes/panes.tsx): columns of panes, hairline dividers,
-   the default panes quiet, opened panes with a title row whose controls show
-   on hover or focus; the focused one has an accent line on top. */
-.k-panes {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-}
-.k-panes-col {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  min-height: 0;
-}
-.k-panes-col + .k-panes-col,
-.k-panes-divider + .k-panes-col {
-  border-left: 1px solid var(--line);
-}
-.k-panes-divider {
-  flex: 0 0 5px;
-  margin: 0 -3px;
-  z-index: 1;
-  cursor: col-resize;
-}
-.k-panes-divider:hover {
-  background: var(--line-strong);
-}
+/* Panes (part 11): a pane with its title row, the focused one with an
+   accent line on top. A place's draw as a tree (./panes/tree.tsx). */
 .k-pane {
   display: flex;
-  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
   border-top: 2px solid transparent;
-}
-.k-pane + .k-pane {
-  border-top-color: var(--line);
-}
-.k-pane.is-default {
-  flex: 0 0 auto;
-}
-.k-pane.is-default > .k-pane-body {
-  overflow: visible;
-}
-.k-panes.is-beside > .k-panes-col {
-  overflow: auto;
-}
-/* A default pane keeps its own heading: its controls float over its corner. */
-.k-pane.is-default {
-  position: relative;
-}
-.k-pane.is-default > .k-pane-head {
-  position: absolute;
-  top: 0;
-  right: 32px;
-  z-index: 1;
-  height: auto;
-  min-height: 0;
-  padding: 2px;
-  border: 0;
-  background: none;
-}
-.k-pane.is-default > .k-pane-head > .hbar-fill {
-  display: none;
 }
 .k-pane.is-focused {
   border-top-color: var(--accent);
@@ -985,17 +928,119 @@ a.k-row-line {
   display: flex;
   gap: 2px;
   margin-left: auto;
-  opacity: 0;
-}
-.k-pane:hover .k-pane-controls,
-.k-pane.is-focused .k-pane-controls,
-.k-pane-controls:focus-within {
-  opacity: 1;
 }
 .k-pane-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+
+/* Tree panes (./panes/tree.tsx, Arugula #1589): a place's panes in rows and
+   columns, as Machines' sit. Every divider drags; a title row drags its pane
+   to an edge of another (the half it would take shows) or onto a tab; the
+   controls are always shown. */
+.k-tree {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.k-tree-split {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.k-tree-split.is-column {
+  flex-direction: column;
+}
+.k-tree-child {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+.k-tree-split.is-row > .k-tree-child + .k-tree-divider + .k-tree-child {
+  border-left: 1px solid var(--line);
+}
+.k-tree-split.is-column > .k-tree-child + .k-tree-divider + .k-tree-child {
+  border-top: 1px solid var(--line);
+}
+.k-tree-divider {
+  z-index: 1;
+  flex: 0 0 5px;
+}
+.k-tree-split.is-row > .k-tree-divider {
+  margin: 0 -3px;
+  cursor: col-resize;
+}
+.k-tree-split.is-column > .k-tree-divider {
+  margin: -3px 0;
+  cursor: row-resize;
+}
+.k-tree-divider:hover {
+  background: var(--line-strong);
+}
+.k-tree-pane {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.k-tree.is-beside .k-tree-pane > .k-pane-body {
+  overflow: auto;
+}
+.k-tree-pane > .k-pane-head[data-pane-drag] {
+  cursor: grab;
+}
+.k-tree-pane.is-dragged {
+  opacity: 0.5;
+}
+/* A default pane (the board, Boards, Running) keeps its own heading: a slim
+   row over it holds its grip and controls. */
+.k-tree-grip-head {
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+}
+.k-tree-grip {
+  display: inline-flex;
+  padding: 4px;
+  color: var(--ink-faint);
+  cursor: grab;
+}
+.k-tree-grip:hover {
+  color: var(--ink);
+}
+.k-tree-drop {
+  position: absolute;
+  z-index: 2;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  pointer-events: none;
+}
+.k-tree-drop.is-left {
+  inset: 0 50% 0 0;
+}
+.k-tree-drop.is-right {
+  inset: 0 0 0 50%;
+}
+.k-tree-drop.is-top {
+  inset: 0 0 50% 0;
+}
+.k-tree-drop.is-bottom {
+  inset: 50% 0 0 0;
+}
+.k-tree-drop.is-center {
+  inset: 0;
+}
+.k-tree-ghost {
+  position: fixed;
+  z-index: 50;
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--section);
+  font-size: var(--text-meta);
+  pointer-events: none;
 }
 
 /* ---- 10. Composer: a field that glows on focus, a round send. */
