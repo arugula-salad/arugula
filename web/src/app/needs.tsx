@@ -15,8 +15,9 @@
 //
 // The keys are the screen's, in the one key table: `j` `k` move (and open
 // the row, and peek its asker where the screen has a panel), `e` expands,
-// `y` `x` answer, `D` is a to-do's Done, `n` the next thing that needs you,
-// `↵` opens it where it lives (through the back stack: `esc` comes back).
+// `a` `x` answer, `D` is a to-do's Done (in the open row, focused: #1593),
+// `n` the next thing that needs you, `↵` opens it where it lives (through
+// the back stack: `esc` comes back).
 
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -288,7 +289,12 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf }: { me: string |
     if (expand) setOpen(i.id);
     // The page's peek as it is now: the keys are bound once, before its machines are reached.
     now.current.peek?.(i);
-    requestAnimationFrame(() => document.querySelector(`[data-need-item="${CSS.escape(i.id)}"]`)?.scrollIntoView({ block: "nearest" }));
+    // Focused, so its answer's keys are pressed in it, not wherever focus was left.
+    requestAnimationFrame(() => {
+      const el = document.querySelector(`[data-need-item="${CSS.escape(i.id)}"]`);
+      el?.scrollIntoView({ block: "nearest" });
+      el?.querySelector<HTMLElement>(":scope > .k-row-line")?.focus({ preventScroll: true });
+    });
   };
 
   async function answer(i: InboxItem, a: Answering, o: NeedOption, note?: string) {
@@ -330,11 +336,15 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf }: { me: string |
   };
   const find = (id: string | null) => now.current.rows.find((i) => i.id === id);
   const at = () => now.current.rows.findIndex((i) => i.id === now.current.selected);
-  const press = (n: number) => {
-    const id = now.current.open ?? now.current.selected;
-    if (!id) return;
-    document.querySelector<HTMLButtonElement>(`[data-need-item="${CSS.escape(id)}"] [data-answer="${n}"]`)?.click();
+  /** The open row, when focus is in it (#1593): an answer's key is pressed in
+   * a row opened on purpose (a click on it, `j`, `k`), never in one left
+   * open while you went on reading or typing elsewhere. */
+  const answerable = () => {
+    const id = now.current.open;
+    const el = id ? document.querySelector(`[data-need-item="${CSS.escape(id)}"]`) : null;
+    return el?.contains(document.activeElement) ? el : null;
   };
+  const press = (n: number) => answerable()?.querySelector<HTMLButtonElement>(`[data-answer="${n}"]`)?.click();
   const step = (by: number) => {
     const r = now.current.rows;
     if (!r.length) return;
@@ -349,9 +359,9 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf }: { me: string |
       when: () => !!now.current.selected,
       run: () => setOpen((o) => (o === now.current.selected ? null : now.current.selected)),
     },
-    { ...control("needs-yes"), when: () => !!(now.current.open ?? now.current.selected), run: () => press(0) },
-    { ...control("needs-no"), when: () => !!(now.current.open ?? now.current.selected), run: () => press(1) },
-    { ...control("needs-done"), when: () => find(now.current.selected)?.kind === "todo", run: () => press(0) },
+    { ...control("needs-yes"), when: () => !!answerable(), run: () => press(0) },
+    { ...control("needs-no"), when: () => !!answerable(), run: () => press(1) },
+    { ...control("needs-done"), when: () => find(now.current.selected)?.kind === "todo" && !!answerable(), run: () => press(0) },
     {
       ...control("needs-next"),
       run: () => {

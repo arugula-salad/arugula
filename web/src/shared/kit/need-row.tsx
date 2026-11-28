@@ -13,7 +13,8 @@
 //
 // The keys (`a`, `x`, `D`; #1534) are shown on the buttons; the screen's key
 // table binds them, and presses a row's answer by its `data-answer` (the
-// option's place: 0 is `a` or `D`, 1 is `x`). `extra` holds what a row
+// option's place: 0 is `a` or `D`, 1 is `x`), only in a row that's open and
+// focused (#1593). `extra` holds what a row
 // can do besides answer (Open, where it can't be answered here), and
 // `children` what a place shows under its lines (a diff, a gate's why).
 //
@@ -54,7 +55,9 @@ export interface Need {
   subject?: { kind: string; id: string; url?: string };
   /** The decision's lines: the question, the command, the folder, the why. */
   lines?: string[];
-  answer?: { via: "card" | "todo"; options?: NeedOption[] };
+  /** `even`: no option is the default (a board's ask, whose answer starts
+   * work, #1593): each is a plain button, the recommended one says so in its words. */
+  answer?: { via: "card" | "todo"; options?: NeedOption[]; even?: boolean };
   escalated?: boolean;
   /** A to-do's how: one string with newlines, copied as is. */
   how?: string;
@@ -229,7 +232,7 @@ export function NeedRow({
             ? options.map((o, i) => (
                 <Button
                   key={o.id}
-                  kind={i === 0 ? "primary" : "plain"}
+                  kind={i === 0 && !need.answer?.even ? "primary" : "plain"}
                   keys={todo ? (i === 0 ? "D" : undefined) : KEYS[i]}
                   data-answer={i}
                   disabled={!!secret}
