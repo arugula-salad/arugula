@@ -373,3 +373,44 @@ test("+ pane splits the tab's body: the pane is the board's sibling at full heig
   await expect(page.locator(".board-desk-main > .k-panes > [data-panes-col] > [data-board-default]")).toHaveCount(1);
   await expect(page.locator("[data-panes-columns]")).toHaveAttribute("data-panes-columns", "2");
 });
+
+test("a Doc beside the board at 1440 is its reading view: no margin, contents or agent panel, a pane-sized title, On this page in its ⋯; ⤢ gives the page back (Arugula #1592)", async ({ page }, info) => {
+  const l = await openBoard(page);
+  await page.route(`**/api/projects/${P}/docs/pdc_design`, (r) => {
+    const d = { id: "pdc_design", project: P, title: "Design pass", author: "acct_a", agent: { machine: "mch_dust", machine_name: "dust", session: "design" }, sections: 2, written: 2, rev: 1, created_at: 1, updated_at: 1 };
+    const sections = [
+      { id: "s1", heading: "Flat by default", intent: "", body: "A third of the width for Needs you.", rev: 1 },
+      { id: "s2", heading: "One frame", intent: "", body: "Work and panel on the same lines.", rev: 1 },
+    ];
+    return r.fulfill({ json: { doc: d, sections, assets: [], writer: true, deleter: true, link: null } });
+  });
+  await l.lead(DOC);
+  const d = pane(page, "Design pass");
+  const place = d.locator("[data-doc-page=pdc_design]");
+  await expect(place).toHaveAttribute("data-doc-pane", "");
+  await expect(d.locator("[data-section=s2]")).toBeVisible();
+  await expect(d.locator("[data-doc-margin]")).toHaveCount(0);
+  await expect(d.locator("[data-doc-toc]")).toHaveCount(0);
+  await expect(d.locator("[data-panel-col]")).toHaveCount(0);
+  await expect(d.locator("[data-doc-public], [data-doc-writer]")).toHaveCount(0);
+  // The title is a pane's heading, not the page's display size.
+  const size = (loc: typeof d) => loc.locator(".doc-title").evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  expect(await size(d)).toBeLessThanOrEqual(24);
+  // The body reaches across the pane, up to its measure.
+  const work = await d.locator(".doc-place-work").boundingBox();
+  const body = await d.locator(".project-doc").boundingBox();
+  expect(body!.width).toBeGreaterThan(work!.width - 8);
+  await d.locator("[data-doc-more]").click();
+  const menu = page.locator("[role=menu]");
+  await expect(menu.getByText("On this page")).toBeVisible();
+  await expect(menu.locator("[data-doc-toc-go]")).toHaveText(["Flat by default", "One frame"]);
+  await page.screenshot({ path: info.outputPath("doc-in-pane.png") });
+  await page.keyboard.press("Escape");
+  // ⤢: the whole page, its contents and its agent panel back.
+  await d.hover();
+  await d.locator("[data-pane-max]").click();
+  await expect(place).not.toHaveAttribute("data-doc-pane", "");
+  await expect(d.locator("[data-doc-toc]")).toBeVisible();
+  await expect(d.locator("[data-panel-col]")).toHaveCount(1);
+  expect(await size(d)).toBeGreaterThan(24);
+});

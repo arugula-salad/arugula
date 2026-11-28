@@ -372,7 +372,7 @@ function BoardDesk({ p, id }: { p: PlatformProject; id: string }) {
         onProject={(home) => (home !== p.id ? homes.set(id, home) : where.boardRead())}
         // Closed, reopened, renamed or moved on: the lists of boards and the crumb follow (Arugula #1159).
         onBoard={() => (boardsChanged(p.id), where.boardRead())}
-        docTab={(doc, more) => <DocPage project={p.id} doc={doc} more={more} />}
+        docTab={(doc, more, pane) => <DocPage project={p.id} doc={doc} more={more} pane={pane} />}
         runTab={(run) => <RunPage project={p.id} run={run} pane />}
         // A tile's body opens its card's page (#1520).
         openCard={(issue) => go(pathOf({ page: "issue", project: p.id, issue }, names))}

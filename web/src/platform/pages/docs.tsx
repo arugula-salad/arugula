@@ -337,8 +337,12 @@ function NewDoc({ p, done }: { p: PlatformProject; done: () => void }) {
   );
 }
 
-/** `more`: the ⋯'s items where the page is shown in a place (a board's tab: Take off this board). */
-export function DocPage({ project, doc, more }: { project: string; doc: string; more?: MenuItem[] }) {
+/** `more`: the ⋯'s items where the page is shown in a place (a board's tab: Take off this board).
+ * `pane`: it's a pane beside a board or the Overview (Arugula #1592), so only the Doc's reading
+ * view: comments under it rather than in a margin, On this page in its ⋯, no agent panel (the
+ * place has its lead's), no public link bar or section writer. The pane's ⤢ gives it the whole
+ * page back. */
+export function DocPage({ project, doc, more, pane }: { project: string; doc: string; more?: MenuItem[]; pane?: boolean }) {
   useSubscribe((fn) => session.subscribe(fn));
   // Chat says when the Doc's thread's object changed.
   useSubscribe((fn) => chat.subscribe(fn));
@@ -418,10 +422,15 @@ export function DocPage({ project, doc, more }: { project: string; doc: string; 
   // session is its chief of staff now (Arugula #1561): the one that wrote it
   // may have been restarted since.
   const agent = view?.doc.agent;
+  const sections = view && docLayout(view.doc.layout) === "doc" ? tocOf(view.sections) : [];
+  // In a pane the contents are the ⋯'s last items.
+  const toSection = (i: number) => reader.current?.querySelectorAll("[data-section]")[i]?.scrollIntoView({ block: "start" });
+  const contents: MenuItem[] = pane && sections.length ? ["separator", { header: "On this page" }, ...sections.map((s, i) => ({ label: s.heading, run: () => toSection(i), attrs: { "data-doc-toc-go": "" } }))] : [];
+  const menu = [...(more ?? []), ...contents];
   const byChief = !!agent && chiefProject(agent.session) === project;
   const author = agent && !byChief ? authorOf(agent) : null;
   return (
-    <div class="doc-place" data-doc-page={doc} data-writer={view ? String(writer) : undefined}>
+    <div class={pane ? "doc-place doc-place-pane" : "doc-place"} data-doc-page={doc} data-doc-pane={pane ? "" : undefined} data-writer={view ? String(writer) : undefined}>
       <div class="doc-place-work" data-work tabIndex={-1}>
         <section class="project-doc" ref={reader}>
           {missing && !view && (
@@ -430,7 +439,7 @@ export function DocPage({ project, doc, more }: { project: string; doc: string; 
             </p>
           )}
           {!missing || view ? (
-            <Commented project={project} view={view}>
+            <Commented project={project} view={view} inline={pane}>
               <DocBlock
                 id={0}
                 docKey={doc}
@@ -440,17 +449,17 @@ export function DocPage({ project, doc, more }: { project: string; doc: string; 
                 cached={images.cached}
                 link="page"
                 titleView={view && writer ? <TitleEdit project={project} view={view} opener={rename} wrote={show} /> : undefined}
-                share={view && <PlatformDocActions p={p} doc={view.doc} menu more={more} deleter={deleter} gone={() => go(pathOf({ page: "docs", project }, names))} undone={() => go(pathOf({ page: "doc", project, doc }, names))} writer={writer} edit={() => rename.current?.()} />}
+                share={view && <PlatformDocActions p={p} doc={view.doc} menu more={menu} deleter={deleter} gone={() => go(pathOf({ page: "docs", project }, names))} undone={() => go(pathOf({ page: "doc", project, doc }, names))} writer={writer} edit={() => rename.current?.()} />}
                 byline={view && <span data-doc-maker>{whoLabel(view.doc.author, view.doc.agent, nameOf(p))}</span>}
               />
             </Commented>
           ) : null}
-          {view && <PublicLinkBar project={project} view={view} reload={again} />}
-          {view && writer && <DocWriter project={project} view={view} wrote={show} />}
+          {view && !pane && <PublicLinkBar project={project} view={view} reload={again} />}
+          {view && writer && !pane && <DocWriter project={project} view={view} wrote={show} />}
         </section>
-        {view && <DocToc sections={docLayout(view.doc.layout) === "doc" ? tocOf(view.sections) : []} reader={reader} linked={linked} />}
+        {view && !pane && <DocToc sections={sections} reader={reader} linked={linked} />}
       </div>
-      {AgentPanel && (author || byChief) && (
+      {AgentPanel && !pane && (author || byChief) && (
         <AgentPanel project={project} targets={author ? [author] : []} current={tab?.doc === doc ? tab.key : author ? panelKey(author) : undefined} onPick={(key) => setTab({ doc, key })} chiefIcon folded />
       )}
     </div>
@@ -466,13 +475,13 @@ function authorOf(a: ChatAgent): PanelTarget | null {
   return session ? { kind: "agent", role: "agent", machine: a.machine, session, label: agentName({ session, machine: a.machine_name }) } : null;
 }
 
-/** The Doc with its comments in the margin (#1258), once it's read. */
-function Commented({ project, view, children }: { project: string; view: ProjectDocView | null; children: ComponentChildren }) {
+/** The Doc with its comments in the margin (#1258), once it's read; `inline`, under it. */
+function Commented({ project, view, inline, children }: { project: string; view: ProjectDocView | null; inline?: boolean; children: ComponentChildren }) {
   const headings = useMemo(() => new Map(view?.sections.map((s) => [s.id, s.heading]) ?? []), [view]);
   if (!view) return <>{children}</>;
   const reach = reachOf(view.doc);
   return (
-    <DocComments doc={view.doc.id} url={`${location.origin}/p/${project}/docs/${view.doc.id}`} headings={headings} mention={reach.mention} reaches={reach.label}>
+    <DocComments doc={view.doc.id} url={`${location.origin}/p/${project}/docs/${view.doc.id}`} headings={headings} mention={reach.mention} reaches={reach.label} inline={inline}>
       {children}
     </DocComments>
   );

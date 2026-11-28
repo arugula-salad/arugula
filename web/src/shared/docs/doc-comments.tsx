@@ -43,6 +43,9 @@ interface Props {
   reaches?: string;
   /** Comments can't be made (a reader the thread refuses). */
   readOnly?: boolean;
+  /** No margin at any width (a Doc in a pane, Arugula #1592): the comments
+   * are listed under it, and the box comes up from the foot of the pane. */
+  inline?: boolean;
   children: ComponentChildren;
 }
 
@@ -114,7 +117,7 @@ function findAnchor(root: HTMLElement, a: Anchor): HTMLElement | null {
   return sec.querySelector<HTMLElement>(".doc-heading") ?? sec;
 }
 
-export function DocComments({ doc, url, headings, mention, reaches, readOnly, children }: Props) {
+export function DocComments({ doc, url, headings, mention, reaches, readOnly, inline, children }: Props) {
   const { room, messages, error } = useThread(doc);
   const wrap = useRef<HTMLDivElement>(null);
   const reader = useRef<HTMLDivElement>(null);
@@ -148,7 +151,7 @@ export function DocComments({ doc, url, headings, mention, reaches, readOnly, ch
     const w = wrap.current;
     const side = margin.current;
     if (!w) return;
-    const isNarrow = w.clientWidth < NARROW;
+    const isNarrow = !!inline || w.clientWidth < NARROW;
     if (isNarrow !== narrow) setNarrow(isNarrow);
     if (isNarrow || !side) return;
     const base = side.getBoundingClientRect().top;
@@ -201,7 +204,7 @@ export function DocComments({ doc, url, headings, mention, reaches, readOnly, ch
     list.map((p) => <Comment key={p.m.seq} p={p} room={room!} top={where === "margin" ? tops.get(String(p.m.seq)) : undefined} quote={where === "list"} />);
 
   return (
-    <div class={narrow ? `doc-commented doc-commented-narrow${open ? " doc-commented-writing" : ""}` : "doc-commented"} ref={wrap} data-doc-comments={room ?? ""} data-doc-comment-count={comments.length}>
+    <div class={`${narrow ? `doc-commented doc-commented-narrow${open ? " doc-commented-writing" : ""}` : "doc-commented"}${inline ? " doc-commented-inline" : ""}`} ref={wrap} data-doc-comments={room ?? ""} data-doc-comment-count={comments.length}>
       <div class="doc-commented-doc" ref={reader} onClick={pick}>
         {children}
       </div>

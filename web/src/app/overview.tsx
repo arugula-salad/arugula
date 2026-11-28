@@ -508,7 +508,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   const addPane: MenuItem[] = agents ? [{ label: "#agents", run: () => void show(agents), attrs: { "data-ov-add-pane": "agents" } }] : [];
   /** What the Overview draws itself: a Doc, a run, a PR's way to GitHub. */
   const own = (x: LayoutPane) => {
-    if (x.kind === "doc") return <DocPage project={project} doc={x.ref} />;
+    if (x.kind === "doc") return <DocPage project={project} doc={x.ref} pane={max !== x.id} />;
     if (x.kind === "run" && x.ref.startsWith("run_") && !x.offline) return <RunPage project={project} run={x.ref} pane />;
     const pr = x.kind === "pr" ? /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(x.ref) : null;
     return pr ? (
