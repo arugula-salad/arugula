@@ -15,8 +15,10 @@
 //!   `agent: codex` (Arugula #1586) opens Codex there instead, in mode
 //!   `auto` (Codex's own `agent`) with no allow list: that is Claude's.
 //! - **`task`** (Arugula #1586): a prompt-only job, one agent block (Claude
-//!   or Codex) in the asking agent's directory, with no issue and no
-//!   worktree, in mode `auto`, in a tab of its own (`task-<card>`). It's
+//!   or Codex) with no issue, in a worktree of its own of the asking
+//!   agent's repo (branch `task/<card>`; no repo: its directory), so it
+//!   never edits the asker's checkout, in mode `auto`, in a tab of its own
+//!   (`task-<card>`). `close` removes the worktree if nothing is in it. It's
 //!   told its board or Doc, then the card's prompt, then to post its
 //!   result where its asker sees it.
 //! - **`close`:** each agent block named, as its `close` does (a worktree
@@ -295,8 +297,10 @@ async fn task(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId>
     let agent = agent_of(a)?;
     let (board, doc) = (clean(&a.board), clean(&a.doc));
     ready(app, agent).await?;
-    // Research, not a change: the asking agent's own directory, no worktree.
-    // Gone, there's no telling where, as for a start.
+    // In a worktree of the asker's repo, as a start's: in mode `auto` it may
+    // write, and the asker's own checkout is never a task's to edit. A
+    // directory that isn't a repo is the task's own. Gone, there's no
+    // telling where, as for a start.
     let Some(dir) = asker_dir(app, a).await else {
         return Err(format!(
             "{} isn't running on {} now (moved or closed), so there's no telling where: ask your chief of staff again",
@@ -305,15 +309,26 @@ async fn task(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId>
         ));
     };
     let session = task_session_of(&a.ask);
+    let runner = crate::worktree::local(app).await?;
+    let branch = format!("task/{}", a.ask);
+    let worktree = match crate::worktree::make(&runner, &dir, &branch, "", "", true).await {
+        Ok(made) => Some(crate::worktree::Owned { repo: made.repo, path: made.path, branch, base: made.base }),
+        Err(e) if is_repo(&dir).await => return Err(format!("no worktree for it in {dir}: {e}")),
+        Err(_) => None,
+    };
+    let cwd = worktree.as_ref().map_or(dir, |w| w.path.clone());
     let mut config = json!({
         "agent": agent.name(),
         "prompt": task_prompt_of(&prompt, board.as_deref(), doc.as_deref()),
-        "cwd": dir,
+        "cwd": cwd,
         "title": task_title(&prompt),
         "work": { "project": a.project },
         "permission_mode": "auto",
     });
     agent.settle(&mut config);
+    if let Some(w) = &worktree {
+        config["worktree"] = json!(w);
+    }
     let req = OpenRequest {
         kind: BlockType::Agent,
         config,
@@ -323,11 +338,19 @@ async fn task(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId>
     };
     let block = match app.mux.api(|r| Api::Open(req, None, r)).await {
         Some(Ok(b)) => b,
-        Some(Err(why)) => return Err(why),
-        None => return Err("the daemon is stopping".into()),
+        failed => {
+            if let Some(w) = &worktree {
+                crate::worktree::settle(&runner, w).await;
+            }
+            return Err(match failed {
+                Some(Err(why)) => why,
+                _ => "the daemon is stopping".into(),
+            });
+        }
     };
     put_in_project(app, &session, &a.project).await;
-    let said = format!("started a {} task, agent block %{block}, on {} in {dir}", agent.name(), app.hosts.name());
+    let at = worktree.as_ref().map(|w| format!(" ({})", w.branch)).unwrap_or_default();
+    let said = format!("started a {} task, agent block %{block}, on {} in {cwd}{at}", agent.name(), app.hosts.name());
     Ok((said, Some(block)))
 }
 

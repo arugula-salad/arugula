@@ -550,8 +550,8 @@ pub enum Proposal {
         why: String,
     },
     /// A prompt-only task (Arugula #1586) a machine's agent asks for, with
-    /// no issue: one agent block on its own machine, in the asking agent's
-    /// directory, in mode `auto`. A second model's take on a Doc, a short
+    /// no issue: one agent block on its own machine, in a worktree of the
+    /// asking agent's repo, in mode `auto`. A second model's take on a Doc, a short
     /// piece of research. It says its result where its asker sees it.
     Task {
         /// What the agent is told: not empty, at most [`PROPOSAL_PROMPT_MAX`].

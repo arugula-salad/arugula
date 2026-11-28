@@ -794,7 +794,7 @@ impl World {
 }
 
 #[test]
-fn an_approved_task_opens_a_codex_block_in_auto_mode_with_the_prompt_and_no_worktree() {
+fn an_approved_task_opens_a_codex_block_in_auto_mode_with_the_prompt_in_its_own_worktree() {
     let w = world("task", true);
     let (d, f, mcp) = (&w.d, &w.f, &w.mcp);
     let before = d.get("/api/panes").as_array().unwrap().len();
@@ -832,10 +832,15 @@ fn an_approved_task_opens_a_codex_block_in_auto_mode_with_the_prompt_and_no_work
     assert_eq!(s["permission_mode"], "auto", "{b}");
     // Codex: no Claude Code allow list, no Claude Code settings.
     assert_eq!((&s["allow"], &s["user_settings"]), (&json!([]), &json!(false)), "{b}");
-    // Research in the asker's own directory: no worktree, no branch.
-    assert_eq!(s["cwd"], w.work.to_str().unwrap(), "{b}");
-    assert!(s["worktree"].is_null(), "{b}");
-    assert_eq!(git(&w.work, &["branch", "--list"]).lines().count(), 1, "no new branch");
+    // In a worktree of its own: the asker's checkout is never its cwd, and
+    // is left as it was.
+    let cwd = s["cwd"].as_str().unwrap();
+    assert_eq!(s["worktree"], cwd, "{b}");
+    assert!(cwd != w.work.to_str().unwrap() && cwd.contains("worktrees") && Path::new(cwd).is_dir(), "{cwd}");
+    assert_eq!(git(Path::new(cwd), &["branch", "--show-current"]), "task/prp_0");
+    assert!(a["said"].as_str().unwrap().contains("(task/prp_0)"), "{a}");
+    assert_eq!(git(&w.work, &["branch", "--show-current"]), "main", "the asker's branch");
+    assert_eq!(git(&w.work, &["status", "--porcelain", "--untracked-files=no"]), "", "the asker's checkout");
     d.wait(block, "idle");
     let told = prompts(d, block);
     assert!(told.contains("This task is for board brd_1."), "{told}");

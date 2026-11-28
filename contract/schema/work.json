@@ -4013,7 +4013,7 @@
           "type": "object"
         },
         {
-          "description": "A prompt-only task (Arugula #1586) a machine's agent asks for, with\nno issue: one agent block on its own machine, in the asking agent's\ndirectory, in mode `auto`. A second model's take on a Doc, a short\npiece of research. It says its result where its asker sees it.",
+          "description": "A prompt-only task (Arugula #1586) a machine's agent asks for, with\nno issue: one agent block on its own machine, in a worktree of the\nasking agent's repo, in mode `auto`. A second model's take on a Doc, a short\npiece of research. It says its result where its asker sees it.",
           "properties": {
             "action": {
               "const": "task",
