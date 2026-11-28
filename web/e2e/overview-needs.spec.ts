@@ -292,6 +292,35 @@ test.describe("on a computer", () => {
     await boardAsk(page, (n) => info.outputPath(n));
   });
 
+  test("a board's ask is answered on purpose: no default button, no stray `a` once you've looked away (#1593)", async ({ page }) => {
+    await overview(page);
+    const answers: unknown[] = [];
+    await page.route(`**/api/projects/${P}/boards`, (r) => r.fulfill({ json: { project: P, boards: [board(B, "Design lift")] } }));
+    await page.route(`**/api/boards/${B}`, (r) => r.fulfill({ json: asking() }));
+    await page.route(`**/api/boards/${B}/asks/${BOARD_ASK.id}/answer`, (r) => (answers.push(r.request().postDataJSON()), r.fulfill({ json: asking() })));
+    await say(page, [BOARD_ASK]);
+    const r = row(page, BOARD_ASK.id);
+    const line = r.locator("button[aria-expanded]").first();
+    await line.click();
+    await expect(r).toContainText("Steps put open rows in order by what they wait on.");
+    // Each option is a plain button: the recommended one says so, and isn't the default.
+    await expect(r.locator("[data-answer]")).toHaveCount(2);
+    await expect(r.locator("[data-answer].is-primary")).toHaveCount(0);
+    // Left open while you read elsewhere, `a` (or `g`, a pause, then `a`) answers nothing.
+    await page.locator("body").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("a");
+    await page.keyboard.press("g");
+    await page.waitForTimeout(1_600);
+    await page.keyboard.press("a");
+    await page.waitForTimeout(300);
+    expect(answers).toEqual([]);
+    await expect(line).toHaveAttribute("aria-expanded", "true");
+    // Back in the row, on purpose, `a` is its first answer.
+    await line.focus();
+    await page.keyboard.press("a");
+    await expect.poll(() => answers).toEqual([{ option: "A Lanes | Steps switch", text: null }]);
+  });
+
   test("moving to a pane's ask peeks its session in the panel", async ({ page }) => {
     const { term, agent } = await overview(page);
     const host = await page.evaluate((t) => (window as unknown as { __app: { fleet: { panes: { id: number; host: string }[] } } }).__app.fleet.panes.find((p) => p.id === t)!.host, term);

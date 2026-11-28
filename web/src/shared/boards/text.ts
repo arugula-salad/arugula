@@ -820,7 +820,7 @@ export function askNeed(a: BoardAsk, number: number | undefined, now: number): N
     for: a.mine ? "you" : a.who_name || "someone",
     subject: number ? { kind: "issue", id: `#${number}` } : undefined,
     lines: a.why ? [a.why] : undefined,
-    answer: a.can_answer ? { via: "card", options: options.map((o) => ({ id: o, label: o === a.recommend ? `${o} · recommended` : o })) } : undefined,
+    answer: a.can_answer ? { via: "card", even: true, options: options.map((o) => ({ id: o, label: o === a.recommend ? `${o} · recommended` : o })) } : undefined,
     age: stalledFor(a.created_at, now),
   };
 }

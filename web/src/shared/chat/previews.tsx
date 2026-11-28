@@ -14,7 +14,10 @@
 // row's ask as Needs you draws it (`NeedRow`), answered through its board
 // as the row and Needs you answer it, so the row, Needs you and the
 // asking agent's wake-up all follow. It's read again when its board
-// changes (answered anywhere), and answered, it's the receipt.
+// changes (answered anywhere), and answered, it's the receipt: its question,
+// the answer and who gave it. It's a card as wide as the others: the row's
+// list measures its own width (a container), so in a column that fits its
+// cards to their content it would have none, and show only its mark (#1593).
 
 import { useEffect, useState } from "preact/hooks";
 import { platformFetch, refusalOf } from "../maintenance";
@@ -260,7 +263,7 @@ function AskCard({ c, again }: { c: Extract<Preview, { kind: "ask" }>; again: ()
     );
   const receipt = done ? { what: done.answer, by: done.answered_by, at: clock(done.answered_at) } : undefined;
   return (
-    <div data-link-card-ask={c.ask.id} data-ask-state={done ? "answered" : "open"}>
+    <div class="link-card" data-link-card-ask={c.ask.id} data-ask-state={done ? "answered" : "open"}>
       <NeedList label={`Asked on ${c.board_title}`}>
         <NeedRow
           need={askNeed(c.ask, c.issue ?? undefined, Date.now())}

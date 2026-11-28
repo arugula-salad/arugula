@@ -455,11 +455,21 @@ test("an ask's link in the board's channel unfurls into the ask (#1581): answere
   const card = side.locator('[data-link-card-ask="ask_1"][data-ask-state="open"]');
   await expect(card).toContainText("Truncate the middle, or hide the project?");
   await expect(card).toContainText("#1448");
+  // As wide as a card, its question shown, not clipped to its mark (#1593).
+  await expect(card.locator("[data-row-title]")).toBeVisible();
+  expect((await card.boundingBox())!.width).toBeGreaterThan(200);
+  await expect(card.locator("[data-answer].is-primary")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("board-ask-unfurled.png") });
   await card.getByRole("button", { name: /Truncate middle/ }).click();
   expect(answers).toEqual([{ option: "Truncate middle", text: null }]);
   // The card is its receipt; the row's ask and its Needs you row are gone.
-  await expect(side.locator('[data-link-card-ask="ask_1"][data-ask-state="answered"]')).toContainText("Truncate middle by sam");
+  const receipt = side.locator('[data-link-card-ask="ask_1"][data-ask-state="answered"]');
+  await expect(receipt).toContainText("Truncate middle by sam");
+  // Answered: its question, the answer and who gave it, each in sight.
+  await expect(receipt.locator("[data-row-title]")).toHaveText("Truncate the middle, or hide the project?");
+  await expect(receipt.locator("[data-row-title]")).toBeVisible();
+  await expect(receipt.locator(".k-row-meta").first()).toBeVisible();
+  expect((await receipt.boundingBox())!.width).toBeGreaterThan(200);
   await side.locator("[data-panel-toggle]").click();
   await expect(page.locator('[data-board-needs] [data-board-ask="ask_1"]')).toHaveCount(0);
   await expect(page.locator("[data-board-meta]")).not.toContainText("asks you");
