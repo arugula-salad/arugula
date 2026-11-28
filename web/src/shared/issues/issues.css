@@ -227,6 +227,12 @@ details.issues-note > summary {
   font-weight: 600;
 }
 
+/* On the platform's page, over its `.platform .sw-page h2` (#1588). */
+.platform .issue-page :is(.card-ask h2, h2.issue-activity-head) {
+  font: 600 var(--text-body) / 1.3 var(--font-title);
+  letter-spacing: normal;
+}
+
 .card-ask h2 span {
   margin-left: 6px;
   font: 400 var(--text-meta) / 1 var(--font-meta);

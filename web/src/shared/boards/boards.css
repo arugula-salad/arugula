@@ -215,15 +215,18 @@
   font: 700 var(--text-hero) / 1.15 var(--font-title);
 }
 
+/* Meta lines are dim (#1588), and a "·" sits evenly between their parts. */
 .board-desk-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 10px;
+  gap: 0 6px;
   margin: 4px 0 0;
+  color: var(--ink-dim);
 }
 
 .board-desk-meta > span + span::before {
-  content: "· ";
+  margin-right: 6px;
+  content: "·";
   color: var(--ink-faint);
 }
 
@@ -241,6 +244,10 @@
 
 .board-desk-progress > .board-bar {
   flex: 1;
+}
+
+.board-desk-progress > .m-meta {
+  color: var(--ink-dim);
 }
 
 @media (max-width: 1100px) {
@@ -1092,6 +1099,8 @@ a.board-tile-title:focus-visible {
 
 .board-tile-meta {
   margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-meta);
 }
 
 .board-more-rows {
