@@ -626,6 +626,13 @@
               "const": "start",
               "type": "string"
             },
+            "agent": {
+              "description": "`claude` (none: Claude) or `codex` (Arugula #1586): a machine's\nagent's only; no ACP agent, whose command line is arbitrary.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "number": {
               "format": "uint64",
               "minimum": 0,
@@ -653,6 +660,49 @@
           "required": [
             "action",
             "number"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A prompt-only task (Arugula #1586) a machine's agent asks for, with\nno issue: one agent block on its own machine, in a worktree of the\nasking agent's repo, in mode `auto`. A second model's take on a Doc, a short\npiece of research. It says its result where its asker sees it.",
+          "properties": {
+            "action": {
+              "const": "task",
+              "type": "string"
+            },
+            "agent": {
+              "description": "`claude` (none: Claude) or `codex`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "board": {
+              "description": "A board it is for (`brd_…`): it posts its result in its thread.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "doc": {
+              "description": "A Doc it is for (`pdc_…`, or a local Doc's id).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "prompt": {
+              "description": "What the agent is told: not empty, at most [`PROPOSAL_PROMPT_MAX`].",
+              "type": "string"
+            },
+            "why": {
+              "default": "",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "prompt"
           ],
           "type": "object"
         },

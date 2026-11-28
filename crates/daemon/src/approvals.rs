@@ -12,6 +12,15 @@
 //!   an asking agent that's gone (moved or closed). Only on this
 //!   machine: a start on another of the person's machines is a ladder
 //!   start's, with control's start ticket (aru-143, #1415).
+//!   `agent: codex` (Arugula #1586) opens Codex there instead, in mode
+//!   `auto` (Codex's own `agent`) with no allow list: that is Claude's.
+//! - **`task`** (Arugula #1586): a prompt-only job, one agent block (Claude
+//!   or Codex) with no issue, in a worktree of its own of the asking
+//!   agent's repo (branch `task/<card>`; no repo: its directory), so it
+//!   never edits the asker's checkout, in mode `auto`, in a tab of its own
+//!   (`task-<card>`). `close` removes the worktree if nothing is in it. It's
+//!   told its board or Doc, then the card's prompt, then to post its
+//!   result where its asker sees it.
 //! - **`close`:** each agent block named, as its `close` does (a worktree
 //!   is removed only if nothing would be lost). One that's gone is said
 //!   so; a pane that isn't an agent block is refused.
@@ -49,9 +58,10 @@ pub async fn approved(app: &Arc<App>, a: &AskApproved) -> OpAnswer {
     }
     let done = match a.action.as_str() {
         "start" => start(app, a).await,
+        "task" => task(app, a).await,
         "close" => close(app, &a.blocks).await.map(|said| (said, None)),
         "run_board" => run_board(app, a).await,
-        other => Err(format!("this machine doesn't do {other:?}: start, close or run_board")),
+        other => Err(format!("this machine doesn't do {other:?}: start, task, close or run_board")),
     };
     match done {
         Ok((said, block)) => {
@@ -103,6 +113,8 @@ pub fn prompt_of(number: u64, title: &str, prompt: Option<&str>) -> String {
 
 async fn start(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId>), String> {
     let issue = a.issue.as_ref().ok_or("a start names its issue")?;
+    let agent = agent_of(a)?;
+    ready(app, agent).await?;
     let item = format!("#{}", issue.number);
     let session = session_of(issue.number);
     let home = Some(a.project.clone());
@@ -128,20 +140,16 @@ async fn start(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId
     };
     let cwd = worktree.as_ref().map_or(dir, |w| w.path.clone());
     let mut config = json!({
-        "agent": "claude",
+        "agent": agent.name(),
         // Arugula #1440: told first that it leads the issue's thread.
         "prompt": crate::mcp::registry::issue_agent_prompt(&item, None, &prompt_of(issue.number, &issue.title, a.prompt.as_deref())),
         "cwd": cwd,
         "title": format!("#{} {}", issue.number, issue.title),
         "work": { "issue": item, "project": a.project },
-        // As the person: their own Claude Code settings, as their own
-        // start would have.
-        "user_settings": true,
-        // The person isn't at its terminal: mode `auto` with the lead's
-        // tools, as a board's lead starts (Arugula #1543).
+        // The person isn't at its terminal: mode `auto` (Codex's `agent`).
         "permission_mode": "auto",
-        "allow": LEAD_ALLOW.iter().map(|t| json!({ "tool": t })).collect::<Vec<_>>(),
     });
+    agent.settle(&mut config);
     if let Some(w) = &worktree {
         config["worktree"] = json!(w);
     }
@@ -190,6 +198,159 @@ async fn start(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId
     };
     let at = worktree.as_ref().map(|w| format!(" in {} ({})", w.path, w.branch)).unwrap_or_default();
     let said = format!("started agent block %{block} on #{} on {}{at}, {on}", issue.number, app.hosts.name());
+    Ok((said, Some(block)))
+}
+
+/// The agent a card names (Arugula #1586): Claude Code, or Codex.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Agent {
+    Claude,
+    Codex,
+}
+
+impl Agent {
+    fn name(self) -> &'static str {
+        match self {
+            Agent::Claude => "claude",
+            Agent::Codex => "codex",
+        }
+    }
+
+    /// Claude: the person's own settings and the lead's tools, as a board's
+    /// lead starts (Arugula #1543). Codex: neither, but its own mode `auto`.
+    fn settle(self, config: &mut serde_json::Value) {
+        if self == Agent::Claude {
+            // As the person: their own Claude Code settings, as their own
+            // start would have.
+            config["user_settings"] = json!(true);
+            config["allow"] = json!(LEAD_ALLOW.iter().map(|t| json!({ "tool": t })).collect::<Vec<_>>());
+        }
+    }
+}
+
+/// `agent` as control sent it: none or `claude`, or `codex`; anything else
+/// (an ACP agent's command line, say) is refused, as `ask_approval` does.
+fn agent_of(a: &AskApproved) -> Result<Agent, String> {
+    match a.agent.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        None | Some("claude") => Ok(Agent::Claude),
+        Some("codex") => Ok(Agent::Codex),
+        Some(other) => Err(format!("this machine starts claude or codex from a card, not {other:?}")),
+    }
+}
+
+/// Codex's adapter must be here to start it: else the card fails saying so,
+/// where the block would only show it.
+async fn ready(app: &Arc<App>, agent: Agent) -> Result<(), String> {
+    if agent != Agent::Codex {
+        return Ok(());
+    }
+    let off = || format!("Codex isn't set up on {}: install its adapter in Settings, then ask again", app.hosts.name());
+    let Some(adapter) = crate::agent::adapters::of(crate::agent::defs::Kind::Codex) else { return Err(off()) };
+    let (home, env) = crate::api::agent_env(app).await.map_err(|e| e.1)?;
+    let status = crate::task::spawn_blocking(move || crate::agent::adapters::status(adapter, &home, &env))
+        .await
+        .map_err(|_| "the daemon is stopping".to_owned())?;
+    match status.ok() {
+        true => Ok(()),
+        false => Err(format!("Codex isn't set up on {}: {}", app.hosts.name(), status.why())),
+    }
+}
+
+/// The first words of `prompt`, for a task's title.
+fn task_title(prompt: &str) -> String {
+    let words: Vec<&str> = prompt.split_whitespace().take(6).collect();
+    format!("Task · {}", words.join(" "))
+}
+
+/// The tab an approved task opens in: its card's.
+pub fn task_session_of(ask: &str) -> String {
+    format!("task-{ask}")
+}
+
+/// What a task's agent is told: where it is for, the card's prompt, and
+/// where to say its result.
+pub fn task_prompt_of(prompt: &str, board: Option<&str>, doc: Option<&str>) -> String {
+    let mut out = String::new();
+    if let Some(b) = board {
+        out.push_str(&format!("This task is for board {b}.\n"));
+    }
+    if let Some(d) = doc {
+        out.push_str(&format!("This task is for Doc {d}: read it with doc read.\n"));
+    }
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out.push_str(prompt);
+    out.push_str("\n\n");
+    out.push_str(&match board {
+        Some(b) => format!("When you're done, post your result in board {b}'s thread with post_thread, room {b}."),
+        None => "When you're done, post your result in the staff room with post_thread, where your asker will see it."
+            .to_owned(),
+    });
+    out
+}
+
+/// `task` (Arugula #1586): a prompt-only job with no issue.
+async fn task(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId>), String> {
+    let clean = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+    let prompt = clean(&a.prompt).ok_or("a task names its prompt")?;
+    let agent = agent_of(a)?;
+    let (board, doc) = (clean(&a.board), clean(&a.doc));
+    ready(app, agent).await?;
+    // In a worktree of the asker's repo, as a start's: in mode `auto` it may
+    // write, and the asker's own checkout is never a task's to edit. A
+    // directory that isn't a repo is the task's own. Gone, there's no
+    // telling where, as for a start.
+    let Some(dir) = asker_dir(app, a).await else {
+        return Err(format!(
+            "{} isn't running on {} now (moved or closed), so there's no telling where: ask your chief of staff again",
+            a.session,
+            app.hosts.name()
+        ));
+    };
+    let session = task_session_of(&a.ask);
+    let runner = crate::worktree::local(app).await?;
+    let branch = format!("task/{}", a.ask);
+    let worktree = match crate::worktree::make(&runner, &dir, &branch, "", "", true).await {
+        Ok(made) => Some(crate::worktree::Owned { repo: made.repo, path: made.path, branch, base: made.base }),
+        Err(e) if is_repo(&dir).await => return Err(format!("no worktree for it in {dir}: {e}")),
+        Err(_) => None,
+    };
+    let cwd = worktree.as_ref().map_or(dir, |w| w.path.clone());
+    let mut config = json!({
+        "agent": agent.name(),
+        "prompt": task_prompt_of(&prompt, board.as_deref(), doc.as_deref()),
+        "cwd": cwd,
+        "title": task_title(&prompt),
+        "work": { "project": a.project },
+        "permission_mode": "auto",
+    });
+    agent.settle(&mut config);
+    if let Some(w) = &worktree {
+        config["worktree"] = json!(w);
+    }
+    let req = OpenRequest {
+        kind: BlockType::Agent,
+        config,
+        session: Some(session.clone()),
+        local: true,
+        ..Default::default()
+    };
+    let block = match app.mux.api(|r| Api::Open(req, None, r)).await {
+        Some(Ok(b)) => b,
+        failed => {
+            if let Some(w) = &worktree {
+                crate::worktree::settle(&runner, w).await;
+            }
+            return Err(match failed {
+                Some(Err(why)) => why,
+                _ => "the daemon is stopping".into(),
+            });
+        }
+    };
+    put_in_project(app, &session, &a.project).await;
+    let at = worktree.as_ref().map(|w| format!(" ({})", w.branch)).unwrap_or_default();
+    let said = format!("started a {} task, agent block %{block}, on {} in {cwd}{at}", agent.name(), app.hosts.name());
     Ok((said, Some(block)))
 }
 
@@ -373,6 +534,38 @@ mod tests {
         assert_eq!(prompt_of(12, "Fix it", Some("  only the tests ")), "only the tests");
         assert!(prompt_of(12, "Fix it", Some(" ")).starts_with("Work on #12"));
         assert!(lead_prompt_of("brd_1").contains("board_read {board: \"brd_1\"}"));
+    }
+
+    #[test]
+    fn a_task_is_titled_tabbed_and_told_where_to_say_its_result() {
+        assert_eq!(
+            task_title("  Read the Doc and say what a second model would change in it "),
+            "Task · Read the Doc and say what"
+        );
+        assert_eq!(task_session_of("prp_7"), "task-prp_7");
+        let p = task_prompt_of("Read it.", None, Some("pdc_1"));
+        assert!(p.starts_with("This task is for Doc pdc_1: read it with doc read.\n\nRead it."), "{p}");
+        assert!(p.contains("post_thread") && p.contains("staff room"), "{p}");
+        let p = task_prompt_of("Review.", Some("brd_1"), None);
+        assert!(p.starts_with("This task is for board brd_1.\n\nReview."), "{p}");
+        assert!(p.ends_with("post your result in board brd_1's thread with post_thread, room brd_1."), "{p}");
+        assert_eq!(task_prompt_of("Just this.", None, None).split("\n\n").next(), Some("Just this."));
+    }
+
+    #[test]
+    fn a_card_names_claude_or_codex_and_nothing_else() {
+        let on = |agent: Option<&str>| agent_of(&AskApproved { agent: agent.map(Into::into), ..Default::default() });
+        assert_eq!(on(None), Ok(Agent::Claude));
+        assert_eq!(on(Some(" ")), Ok(Agent::Claude));
+        assert_eq!(on(Some("claude")), Ok(Agent::Claude));
+        assert_eq!(on(Some("codex")), Ok(Agent::Codex));
+        assert!(on(Some("acp")).unwrap_err().contains("claude or codex"));
+        let mut c = json!({ "agent": "codex" });
+        Agent::Codex.settle(&mut c);
+        assert_eq!(c, json!({ "agent": "codex" }), "no Claude's settings or allow list on Codex");
+        Agent::Claude.settle(&mut c);
+        assert_eq!(c["user_settings"], true);
+        assert_eq!(c["allow"][0], json!({ "tool": "Bash" }));
     }
 
     #[test]

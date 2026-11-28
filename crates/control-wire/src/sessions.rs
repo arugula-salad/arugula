@@ -542,6 +542,29 @@ pub enum Proposal {
         prompt: Option<String>,
         #[serde(default)]
         repo: Option<String>,
+        /// `claude` (none: Claude) or `codex` (Arugula #1586): a machine's
+        /// agent's only; no ACP agent, whose command line is arbitrary.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        #[serde(default)]
+        why: String,
+    },
+    /// A prompt-only task (Arugula #1586) a machine's agent asks for, with
+    /// no issue: one agent block on its own machine, in a worktree of the
+    /// asking agent's repo, in mode `auto`. A second model's take on a Doc, a short
+    /// piece of research. It says its result where its asker sees it.
+    Task {
+        /// What the agent is told: not empty, at most [`PROPOSAL_PROMPT_MAX`].
+        prompt: String,
+        /// `claude` (none: Claude) or `codex`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        /// A board it is for (`brd_…`): it posts its result in its thread.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        board: Option<String>,
+        /// A Doc it is for (`pdc_…`, or a local Doc's id).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        doc: Option<String>,
         #[serde(default)]
         why: String,
     },
@@ -609,6 +632,7 @@ impl Proposal {
     pub fn why(&self) -> &str {
         match self {
             Proposal::Start { why, .. }
+            | Proposal::Task { why, .. }
             | Proposal::Close { why, .. }
             | Proposal::RunBoard { why, .. }
             | Proposal::Todo { why, .. } => why,
@@ -1425,7 +1449,7 @@ mod tests {
     #[test]
     fn a_proposal_says_what_it_would_do() {
         let p: Proposal = serde_json::from_value(serde_json::json!({ "action": "start", "number": 1392 })).unwrap();
-        assert_eq!(p, Proposal::Start { number: 1392, prompt: None, repo: None, why: String::new() });
+        assert_eq!(p, Proposal::Start { number: 1392, prompt: None, repo: None, agent: None, why: String::new() });
         let p: Proposal =
             serde_json::from_value(serde_json::json!({ "action": "close", "sessions": ["ses_a"], "why": "idle" }))
                 .unwrap();

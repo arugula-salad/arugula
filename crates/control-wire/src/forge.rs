@@ -507,7 +507,7 @@ pub struct AskApproved {
     pub ask: String,
     /// Its project, `prj_…`: a start's issue is in it.
     pub project: String,
-    /// `start`, `close` or `run_board`.
+    /// `start`, `task`, `close` or `run_board`.
     pub action: String,
     /// The agent that asked: its session's name and its block.
     pub session: String,
@@ -516,13 +516,21 @@ pub struct AskApproved {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<crate::sessions::ProposalIssue>,
     /// `start`: what the new agent is told (none: to work on the issue).
+    /// `task`: what it is told, never empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
+    /// `start`, `task` (Arugula #1586): `claude` (none) or `codex`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// `task`: a Doc it is for (`pdc_…`, or a local Doc's id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc: Option<String>,
     /// `close`: the agent blocks to close, by pane.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<u32>,
     /// `run_board` (Arugula #1416): the board whose lead starts here, under
-    /// the grant control wrote on Approve.
+    /// the grant control wrote on Approve. `task` (Arugula #1586): the board
+    /// it is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board: Option<String>,
     /// `run_board`: the board's title, for its lead's block.
