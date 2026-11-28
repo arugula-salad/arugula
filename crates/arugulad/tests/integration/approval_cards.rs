@@ -725,3 +725,210 @@ fn done_on_an_ended_session_continues_its_conversation_with_the_note() {
     drop(d);
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// A clone with the chief of staff in it, and the fake agent as the adapters
+/// of Claude Code and, when `codex`, of Codex (Arugula #1586).
+struct World {
+    d: Daemon,
+    f: Fake,
+    _rt: tokio::runtime::Runtime,
+    tmp: std::path::PathBuf,
+    work: std::path::PathBuf,
+    chief: u64,
+    mcp: Mcp,
+}
+
+fn fake_adapter(agents: &Path, kind: &str, bin: &str) {
+    let dir = agents.join(kind).join("node_modules/.bin");
+    std::fs::create_dir_all(&dir).unwrap();
+    let acp = dir.join(bin);
+    std::fs::write(&acp, format!("#!/bin/sh\nexec {PYTHON} {} \"$@\"\n", fake())).unwrap();
+    std::fs::set_permissions(&acp, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn world(name: &str, codex: bool) -> World {
+    let f = Fake::default();
+    let (rt, url) = serve(f.clone());
+    let tmp = std::env::temp_dir().join(format!("arugula-cards-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let tmp = tmp.canonicalize().unwrap();
+    git(&tmp, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+    git(&tmp, &["init", "-q", "-b", "main", "work"]);
+    let work = tmp.join("work");
+    git(&work, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    git(&work, &["remote", "add", "origin", tmp.join("origin.git").to_str().unwrap()]);
+    git(&work, &["push", "-q", "origin", "main"]);
+    let agents = tmp.join("agents");
+    fake_adapter(&agents, "claude", "claude-agent-acp");
+    if codex {
+        fake_adapter(&agents, "codex", "codex-acp");
+    }
+    let agents_dir = agents.display().to_string();
+    let d = Daemon::child_in(&[], &[("ARUGULA_AGENTS_DIR", &agents_dir)], |state| enroll(state, &url));
+    d.wait_for("the daemon on the relay", || f.said.lock().unwrap().iter().any(|v| v["t"] == "ops"));
+    let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": work, "title": "Chief of staff",
+        "prompt": "hello" });
+    let chief = d.open_with(json!({ "type": "agent", "config": config }));
+    d.wait(chief, "idle");
+    let mcp = Mcp::bridge(&d, Some(chief));
+    World { d, f, _rt: rt, tmp, work, chief, mcp }
+}
+
+impl World {
+    /// The person approves card `ask`, as control tells this machine.
+    fn approve(&self, id: &str, op: Value) -> Value {
+        let mut op = op;
+        op["op"] = json!("agents.approved");
+        op["project"] = json!("prj_1");
+        op["session"] = json!("Chief of staff");
+        op["pane"] = json!(self.chief);
+        self.f.send(json!({ "t": "op", "id": id, "op": op }));
+        self.d.wait_for("its answer", || self.f.answer(id).is_some());
+        self.f.answer(id).unwrap()
+    }
+
+    fn cards(&self) -> usize {
+        self.f.asked("POST /api/daemon/projects/prj_1/proposals").len()
+    }
+}
+
+#[test]
+fn an_approved_task_opens_a_codex_block_in_auto_mode_with_the_prompt_and_no_worktree() {
+    let w = world("task", true);
+    let (d, f, mcp) = (&w.d, &w.f, &w.mcp);
+    let before = d.get("/api/panes").as_array().unwrap().len();
+    let asked = mcp
+        .call(
+            "ask_approval",
+            json!({ "action": "task", "prompt": "Read the Doc and give a second take", "agent": "codex",
+                "doc": "pdc_9", "board": "brd_1", "why": "a second model's take", "project": "prj_1" }),
+        )
+        .unwrap();
+    assert_eq!(asked["ask"], "prp_0", "{asked}");
+    let card = &f.asked("POST /api/daemon/projects/prj_1/proposals")[0];
+    assert_eq!(
+        card["proposal"],
+        json!({ "action": "task", "prompt": "Read the Doc and give a second take", "agent": "codex",
+            "board": "brd_1", "doc": "pdc_9", "why": "a second model's take" }),
+        "{card}"
+    );
+    assert_eq!(d.get("/api/panes").as_array().unwrap().len(), before, "nothing started by asking");
+
+    let a = w.approve(
+        "task-1",
+        json!({ "ask": "prp_0", "action": "task", "agent": "codex", "board": "brd_1", "doc": "pdc_9",
+            "prompt": "Read the Doc and give a second take" }),
+    );
+    assert_eq!(a["answer"], "approved", "{a}");
+    let block = a["block"].as_u64().unwrap();
+    assert!(a["said"].as_str().unwrap().starts_with(&format!("started a codex task, agent block %{block}")), "{a}");
+    let p = pane(d, block).expect("the new block");
+    assert_eq!(p["session_name"], "task-prp_0", "a tab of its own: {p}");
+    let b = d.get(&format!("/api/blocks/{block}"));
+    let s = &b["state"];
+    assert_eq!(s["agent"], "codex", "{b}");
+    assert_eq!(s["title"], "Task · Read the Doc and give a", "{b}");
+    assert_eq!(s["permission_mode"], "auto", "{b}");
+    // Codex: no Claude Code allow list, no Claude Code settings.
+    assert_eq!((&s["allow"], &s["user_settings"]), (&json!([]), &json!(false)), "{b}");
+    // Research in the asker's own directory: no worktree, no branch.
+    assert_eq!(s["cwd"], w.work.to_str().unwrap(), "{b}");
+    assert!(s["worktree"].is_null(), "{b}");
+    assert_eq!(git(&w.work, &["branch", "--list"]).lines().count(), 1, "no new branch");
+    d.wait(block, "idle");
+    let told = prompts(d, block);
+    assert!(told.contains("This task is for board brd_1."), "{told}");
+    assert!(told.contains("This task is for Doc pdc_9: read it with doc read."), "{told}");
+    assert!(told.contains("Read the Doc and give a second take"), "{told}");
+    assert!(told.contains("post your result in board brd_1's thread with post_thread"), "{told}");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
+
+#[test]
+fn a_task_without_a_prompt_or_with_another_agent_is_refused() {
+    let w = world("refused", true);
+    let (d, mcp) = (&w.d, &w.mcp);
+    let before = d.get("/api/panes").as_array().unwrap().len();
+    // Refused at ask_approval, before control hears of it.
+    for agent in ["acp", "gpt"] {
+        let why = mcp
+            .call(
+                "ask_approval",
+                json!({ "action": "task", "prompt": "p", "agent": agent, "why": "x", "project": "prj_1" }),
+            )
+            .unwrap_err();
+        assert!(why.contains("claude or codex"), "{why}");
+        let why = mcp
+            .call("ask_approval", json!({ "action": "start", "issue": "#12", "agent": agent, "why": "x" }))
+            .unwrap_err();
+        assert!(why.contains("claude or codex"), "{why}");
+    }
+    let why = mcp.call("ask_approval", json!({ "action": "task", "prompt": " ", "why": "x" })).unwrap_err();
+    assert!(why.contains("task needs prompt"), "{why}");
+    assert_eq!(w.cards(), 0, "no card reached control");
+    // An approval that arrives with no prompt, or an agent this machine
+    // doesn't start from a card, starts nothing.
+    let a = w.approve("t-empty", json!({ "ask": "prp_5", "action": "task", "agent": "codex", "prompt": "  " }));
+    assert_eq!(a["answer"], "failed", "{a}");
+    assert!(a["error"].as_str().unwrap().contains("a task names its prompt"), "{a}");
+    let a = w.approve("t-acp", json!({ "ask": "prp_6", "action": "task", "agent": "acp", "prompt": "p" }));
+    assert_eq!(a["answer"], "failed", "{a}");
+    assert!(a["error"].as_str().unwrap().contains("claude or codex"), "{a}");
+    // An older daemon's line for a card it doesn't know, kept clear.
+    let a = w.approve("t-odd", json!({ "ask": "prp_7", "action": "launch" }));
+    assert!(a["error"].as_str().unwrap().contains("start, task, close or run_board"), "{a}");
+    assert_eq!(d.get("/api/panes").as_array().unwrap().len(), before, "nothing opened");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
+
+#[test]
+fn an_approved_start_with_codex_opens_a_codex_block_on_the_issue_in_a_worktree() {
+    let w = world("codex-start", true);
+    let d = &w.d;
+    let a = w.approve(
+        "start-codex",
+        json!({ "ask": "prp_0", "action": "start", "agent": "codex",
+            "issue": { "id": "iss_12", "number": 12, "title": "Fix the login" } }),
+    );
+    assert_eq!(a["answer"], "approved", "{a}");
+    let block = a["block"].as_u64().unwrap();
+    let b = d.get(&format!("/api/blocks/{block}"));
+    let s = &b["state"];
+    assert_eq!((&s["agent"], &s["permission_mode"]), (&json!("codex"), &json!("auto")), "{b}");
+    assert_eq!((&s["allow"], &s["user_settings"]), (&json!([]), &json!(false)), "{b}");
+    assert_eq!(s["work"], json!({ "issue": "#12", "project": "prj_1" }), "{b}");
+    let cwd = s["cwd"].as_str().unwrap();
+    assert_eq!(s["worktree"], cwd, "{b}");
+    assert!(cwd != w.work.to_str().unwrap(), "{cwd}");
+    assert_eq!(git(Path::new(cwd), &["branch", "--show-current"]), "feat/12-fix-the-login");
+    d.wait(block, "idle");
+    let told = prompts(d, block);
+    assert!(told.contains("You lead that issue's thread") && told.contains("Work on #12, Fix the login."), "{told}");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
+
+#[test]
+fn a_card_for_codex_fails_saying_so_where_codex_isnt_set_up() {
+    let w = world("no-codex", false);
+    let d = &w.d;
+    let before = d.get("/api/panes").as_array().unwrap().len();
+    let task = w.approve("nc-task", json!({ "ask": "prp_0", "action": "task", "agent": "codex", "prompt": "p" }));
+    assert_eq!(task["answer"], "failed", "{task}");
+    assert!(task["error"].as_str().unwrap().starts_with("Codex isn't set up on "), "{task}");
+    let start = w.approve(
+        "nc-start",
+        json!({ "ask": "prp_1", "action": "start", "agent": "codex",
+            "issue": { "id": "iss_12", "number": 12, "title": "Fix the login" } }),
+    );
+    assert_eq!(start["answer"], "failed", "{start}");
+    assert!(start["error"].as_str().unwrap().starts_with("Codex isn't set up on "), "{start}");
+    assert_eq!(d.get("/api/panes").as_array().unwrap().len(), before, "nothing opened");
+    // Claude Code, with no agent named, still starts.
+    let ok = w.approve("nc-claude", json!({ "ask": "prp_2", "action": "task", "prompt": "look it up" }));
+    assert_eq!(ok["answer"], "approved", "{ok}");
+    let b = d.get(&format!("/api/blocks/{}", ok["block"]));
+    assert_eq!(b["state"]["agent"], "claude", "{b}");
+    assert_eq!(b["state"]["user_settings"], true, "{b}");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}

@@ -755,6 +755,7 @@ impl Server {
     }
 
     async fn ask_approval(&self, session: &str, args: Value) -> Out {
+        machine_fields(&args)?;
         let proposal = proposal(parse(args)?)?;
         match self.ask(session, SessionIssuesOp::Propose { proposal }).await? {
             SessionIssuesGiven::Proposed { ask, room, seq } => done(
@@ -772,6 +773,17 @@ impl Server {
             SessionIssuesGiven::Doc { view, url } => Ok((view, url)),
             _ => Err("control answered something else".into()),
         }
+    }
+}
+
+/// Arugula #1586: a machine's agent's card fields, not a session's: refused
+/// here, not dropped, so no one thinks the card says them.
+fn machine_fields(args: &Value) -> Result<(), String> {
+    match ["agent", "board", "doc"].into_iter().find(|f| args.get(f).is_some_and(|v| !v.is_null())) {
+        Some(f) => Err(format!(
+            "{f} is for an agent on a machine (action task, or start with agent): a hosted session's start starts a hosted session on the pool"
+        )),
+        None => Ok(()),
     }
 }
 
@@ -796,7 +808,7 @@ fn proposal(a: AskApprovalArgs) -> Result<Proposal, String> {
             if prompt.as_ref().is_some_and(|p| p.chars().count() > PROPOSAL_PROMPT_MAX) {
                 return Err(format!("prompt: at most {PROPOSAL_PROMPT_MAX} characters"));
             }
-            Ok(Proposal::Start { number, prompt, repo: trimmed(a.repo), why })
+            Ok(Proposal::Start { number, prompt, repo: trimmed(a.repo), agent: None, why })
         }
         "close" => {
             if a.issue.is_some() || a.prompt.is_some() || a.repo.is_some() {
@@ -814,6 +826,7 @@ fn proposal(a: AskApprovalArgs) -> Result<Proposal, String> {
             }
             Ok(Proposal::Close { sessions, blocks: vec![], why })
         }
+        "task" => Err("task is for an agent on a machine: a hosted session starts agents on issues (start)".into()),
         a => Err(format!("action {a}: start or close")),
     }
 }
@@ -1109,15 +1122,34 @@ mod tests {
     /// Arugula #1278: a card asks for one thing, said whole, with a why;
     /// the session names neither the person nor the project.
     #[test]
+    fn a_hosted_card_refuses_a_machines_fields() {
+        for f in ["agent", "board", "doc"] {
+            let e = machine_fields(&json!({ "action": "start", "issue": "#1", "why": "x", f: "codex" })).unwrap_err();
+            assert!(e.starts_with(&format!("{f} is for an agent on a machine")), "{e}");
+        }
+        assert!(machine_fields(&json!({ "action": "start", "agent": null })).is_ok());
+        assert!(machine_fields(&json!({ "action": "start", "issue": "#1" })).is_ok());
+        let e = proposal(serde_json::from_value(json!({ "action": "task", "prompt": "p", "why": "x" })).unwrap())
+            .unwrap_err();
+        assert!(e.contains("task is for an agent on a machine"), "{e}");
+    }
+
+    #[test]
     fn ask_approval_proposes_one_thing_with_a_why() {
         let args = |v: Value| serde_json::from_value::<AskApprovalArgs>(v).unwrap();
         assert_eq!(
             proposal(args(json!({ "action": "start", "issue": "#1392", "why": "Jake asked" }))),
-            Ok(Proposal::Start { number: 1392, prompt: None, repo: None, why: "Jake asked".into() })
+            Ok(Proposal::Start { number: 1392, prompt: None, repo: None, agent: None, why: "Jake asked".into() })
         );
         assert_eq!(
             proposal(args(json!({ "action": "start", "issue": "7", "prompt": " fix it ", "repo": "o/r", "why": "w" }))),
-            Ok(Proposal::Start { number: 7, prompt: Some("fix it".into()), repo: Some("o/r".into()), why: "w".into() })
+            Ok(Proposal::Start {
+                number: 7,
+                prompt: Some("fix it".into()),
+                repo: Some("o/r".into()),
+                agent: None,
+                why: "w".into()
+            })
         );
         assert_eq!(
             proposal(args(json!({ "action": "close", "sessions": ["ses_a", "ses_a", "ses_b"], "why": "idle 3 days" }))),
