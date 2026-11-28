@@ -289,7 +289,9 @@ impl Daemon {
                 (p, (self.session_of(p), m.is_some_and(|m| m.private), m.and_then(|m| m.host)))
             })
             .collect();
+        let taken = if client.is_some() { taken(&self.mux, &intent) } else { vec![] };
         let effects = self.mux.apply(intent.clone()).map_err(|e| refused(e.to_string()))?;
+        self.take_from_agents(&taken);
         let was = std::mem::replace(&mut self.was, was);
         info!(?client, ?intent, "intent");
         let rects = self.mux.pane_rects();
@@ -495,6 +497,14 @@ impl Daemon {
     }
 
     /// One pane's details changed (attention, a question, its driver).
+    /// Agent-opened panes a person arranged: theirs now, so Machines' Reset
+    /// leaves them (#1589).
+    fn take_from_agents(&mut self, panes: &[PaneId]) {
+        for p in take(&mut self.meta, panes) {
+            self.touch(p);
+        }
+    }
+
     pub(super) fn touch(&mut self, pane: PaneId) {
         self.procs.borrow_mut().remove(&pane);
         self.mark(pane);
@@ -1009,5 +1019,96 @@ impl Daemon {
         st.machines.retain(|m| machines.contains(&m.id));
         st.roles = Some(roles.into_iter().collect());
         st
+    }
+}
+
+/// The panes a person's layout change makes theirs (#1589): one they move,
+/// focus or take out, a tab's they dock, or those either side of a divider
+/// they drag. Read before the change.
+fn taken(mux: &arugula_core::Mux, intent: &Intent) -> Vec<PaneId> {
+    match intent {
+        Intent::MovePane { pane, .. } | Intent::BreakPane { pane, .. } | Intent::Focus { pane: Some(pane), .. } => {
+            vec![*pane]
+        }
+        Intent::DockTab { tab, .. } => mux.tab(*tab).map(|t| t.root.panes()).unwrap_or_default(),
+        Intent::ResizeSplit { split, .. } => {
+            let Some(t) = mux.tabs.values().find(|t| t.root.has_split(*split)) else { return vec![] };
+            let mut root = t.root.clone();
+            root.find_split_mut(*split)
+                .map(|(_, c)| c.iter().flat_map(|c| c.node.panes()).collect())
+                .unwrap_or_default()
+        }
+        _ => vec![],
+    }
+}
+
+/// Marks those of `panes` an agent opened and nobody has touched as touched,
+/// and says which.
+fn take(meta: &mut HashMap<PaneId, PaneMeta>, panes: &[PaneId]) -> Vec<PaneId> {
+    let mut out = Vec::new();
+    for p in panes {
+        if let Some(m) = meta.get_mut(p)
+            && m.started_by.is_some()
+            && !m.touched
+        {
+            m.touched = true;
+            out.push(*p);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{take, taken};
+    use crate::store::PaneMeta;
+    use arugula_core::{Edge, Intent, Mux};
+    use arugula_proto::StartedBy;
+    use std::collections::HashMap;
+
+    /// A tab of three panes: 1, then 2 and 3 split off it.
+    fn three() -> Mux {
+        let mut m = Mux::new();
+        m.apply(Intent::NewSession { name: Some("s".into()), from_pane: None, project: None }).unwrap();
+        let first = m.panes()[0];
+        m.apply(Intent::Split { pane: first, edge: Edge::Right, local: false, cwd: None }).unwrap();
+        let second = *m.panes().iter().max().unwrap();
+        m.apply(Intent::Split { pane: second, edge: Edge::Bottom, local: false, cwd: None }).unwrap();
+        m
+    }
+
+    #[test]
+    fn a_person_moving_an_agents_pane_makes_it_theirs() {
+        let m = three();
+        let panes = m.panes();
+        let (mine, agents) = (panes[0], panes[1]);
+        let by = StartedBy { by: "mcp:claude-code".into(), from: Some(mine), ..Default::default() };
+        let mut meta: HashMap<_, _> = panes.iter().map(|p| (*p, PaneMeta::default())).collect();
+        meta.get_mut(&agents).unwrap().started_by = Some(by);
+
+        // Moving their own pane takes nothing; moving the agent's takes it, once.
+        let own = taken(&m, &Intent::MovePane { pane: mine, target: agents, edge: Edge::Left });
+        assert_eq!(take(&mut meta, &own), Vec::<u32>::new());
+        let moved = taken(&m, &Intent::MovePane { pane: agents, target: mine, edge: Edge::Left });
+        assert_eq!(moved, vec![agents]);
+        assert_eq!(take(&mut meta, &moved), vec![agents]);
+        assert!(meta[&agents].touched && !meta[&mine].touched);
+        assert_eq!(take(&mut meta, &moved), Vec::<u32>::new(), "touched once");
+    }
+
+    #[test]
+    fn resizing_a_split_or_focusing_takes_the_panes_it_moves() {
+        let m = three();
+        let panes = m.panes();
+        let tab = *m.tabs.keys().next().unwrap();
+        let arugula_core::Node::Split { id, children, .. } = &m.tab(tab).unwrap().root else { panic!("a split") };
+        let inner = children.iter().find_map(|c| match &c.node {
+            arugula_core::Node::Split { id, .. } => Some(*id),
+            _ => None,
+        });
+        assert_eq!(taken(&m, &Intent::ResizeSplit { split: *id, weights: vec![1.0, 1.0] }), panes);
+        assert_eq!(taken(&m, &Intent::ResizeSplit { split: inner.unwrap(), weights: vec![1.0, 1.0] }), panes[1..]);
+        assert_eq!(taken(&m, &Intent::Focus { tab, pane: Some(panes[2]) }), vec![panes[2]]);
+        assert!(taken(&m, &Intent::Focus { tab, pane: None }).is_empty(), "restoring takes nothing");
     }
 }

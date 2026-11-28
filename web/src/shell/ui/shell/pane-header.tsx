@@ -66,6 +66,22 @@ export function paneGlyph(client: Client, id: PaneId, info: PaneInfo | undefined
   return { glyph: info?.type ?? "terminal", word: paneType(info) };
 }
 
+/** Blocks with no process behind them (#1589): a page, a Doc, a PR, an
+ * issue, changes. Machines' Reset may close an agent's; never a terminal's
+ * or an agent's, which are live. */
+const VIEWS = new Set<string | undefined>(["browser", "diff", "file", "forge", "doc", "board", "team_chat", "agents", "workspace"]);
+
+/** An agent opened it and no person has moved it since: Reset's to close. */
+export function agentsToReset(info: PaneInfo | undefined): boolean {
+  return !!info?.started_by && !info.touched && VIEWS.has(info.type);
+}
+
+/** Who opened it, when an agent did: the pane it said it runs in. */
+function agentNote(info: PaneInfo): string {
+  const from = info.started_by?.block ?? info.started_by?.from;
+  return `Opened by ${from !== undefined && from !== null ? `the agent in pane %${from}` : info.started_by?.by}`;
+}
+
 /** Where a pane runs when that isn't here: a VM. */
 function hostOf(client: Client, id: PaneId): string | null {
   const m = client.machine(id);
@@ -160,6 +176,11 @@ export function PaneHeader({
             </span>
           )}
           {host && <span class="pane-header-host" title={`Runs on ${host}`}>{host}</span>}
+          {info?.started_by && (
+            <span class="m-meta dim" data-pane-opened-by={info.started_by.block ?? info.started_by.from ?? ""} title={agentNote(info)}>
+              agent
+            </span>
+          )}
         </>
       }
       where={where && where !== title ? <BarWhere class="pane-header-where" title={cwd ?? where}>{where}</BarWhere> : undefined}

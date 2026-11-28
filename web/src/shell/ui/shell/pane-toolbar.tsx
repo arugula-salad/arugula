@@ -13,7 +13,7 @@ import type { Preset, TabView } from "../../../shared/proto";
 import { keyHint } from "../../../shared/keys";
 import { arrange, arrangeRefusal, layoutRefusal, PRESETS } from "../panes/layout";
 import { AddPaneDrawer, addPane, useAddPane } from "./add-pane";
-import { paneType } from "./pane-header";
+import { agentsToReset, paneType } from "./pane-header";
 import { PlusIcon } from "../../../shared/ui/icons";
 
 export function PaneToolbar({ client, tab }: { client: Client; tab: TabView }) {
@@ -34,6 +34,9 @@ export function PaneToolbar({ client, tab }: { client: Client; tab: TabView }) {
     return () => clearTimeout(t);
   }, [note]);
   const refused = (m: string) => setNote(m.charAt(0).toUpperCase() + m.slice(1));
+  // #1589: an agent's pages, Docs and PRs nobody has arranged since, for
+  // Reset to close. Its terminals stay: they're live.
+  const agents = watching ? [] : ids.filter((id) => agentsToReset(client.info(id)));
 
   return (
     <div class="pane-toolbar" data-pane-toolbar role="toolbar" aria-label="Panes">
@@ -69,6 +72,19 @@ export function PaneToolbar({ client, tab }: { client: Client; tab: TabView }) {
         </span>
       )}
       <span class="pt-fill" />
+      {agents.length > 0 && (
+        <span class="m-meta dim" data-machines-changed={agents.length}>
+          changed by agent ·{" "}
+          <button
+            class="link"
+            data-machines-reset
+            title={`Close the ${agents.length === 1 ? "pane" : `${agents.length} panes`} an agent opened here that nobody has moved`}
+            onClick={() => agents.forEach((pane) => client.intent({ op: "close_pane", pane }))}
+          >
+            Reset
+          </button>
+        </span>
+      )}
       {!watching && (
         <button
           class={`pt-add bar-btn${open ? " on" : ""}`}
