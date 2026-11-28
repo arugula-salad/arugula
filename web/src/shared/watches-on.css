@@ -1,15 +1,8 @@
-/* Agents' watches on a PR or a thread (#1036): one quiet line each, who
+/* Agents' watches on a PR (#1036): one quiet line each, who
    waits, for what, until when. Palette tokens only. */
 
 .watches-on {
   font-size: var(--text-body);
-}
-
-.watches-on.compact {
-  flex: none;
-  padding: 4px 12px;
-  border-bottom: 1px solid var(--line);
-  background: var(--section);
 }
 
 .watches-on h4 {

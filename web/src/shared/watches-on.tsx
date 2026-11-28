@@ -1,4 +1,4 @@
-// Agents' watches waiting on a PR or a thread (Arugula #1036): whose agent
+// Agents' watches waiting on a PR (Arugula #1036): whose agent
 // waits, for what, and until when, for the people of its project who can
 // read what it waits on. A session is named only as its owner's
 // `agent_sessions` setting shows it (aru-133); else it's their agent. The
@@ -48,8 +48,9 @@ export function watcher(w: WatchShown, projectName?: (id: string) => string | un
   return w.session ? `${agentOf(w.owner_name)} ${sessionLabel(w.session, projectName)}` : agentOf(w.owner_name);
 }
 
-/** The watches on a PR or a thread; nothing when there are none. */
-export function WatchesOn({ path, compact }: { path: string | null; compact?: boolean }) {
+/** The watches on a PR; nothing when there are none. A thread doesn't
+ * list them (Arugula #1594): a watch is how an agent's turn ends. */
+export function WatchesOn({ path }: { path: string | null }) {
   const [watches, again] = useWatchesOn(path);
   const [failed, setFailed] = useState<string | null>(null);
   const { projectName } = usePlatformApi();
@@ -61,7 +62,7 @@ export function WatchesOn({ path, compact }: { path: string | null; compact?: bo
       .catch((e: Error) => setFailed(e.message));
   };
   return (
-    <section class={compact ? "watches-on compact" : "watches-on"} aria-label="Agents waiting on this" data-watches-on>
+    <section class="watches-on" aria-label="Agents waiting on this" data-watches-on>
       <h4>Watched by</h4>
       {watches.map((w) => (
         <div key={w.id} class="watch-on" data-watch-on={w.id}>
