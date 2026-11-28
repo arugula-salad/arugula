@@ -38,8 +38,8 @@ import { usePhone, useSubscribe } from "../shared/ui/hooks";
 import { ChevronIcon, IconButton, MoreIcon, PlusIcon } from "../shared/ui/icons";
 import { openMenu, type MenuItem } from "../shared/ui/menu";
 import { Tabs, type TabItem } from "../shared/kit/tabs";
-import { Panes, type PaneItem } from "../shared/kit/panes/panes";
-import { ChangedLine, forYou, layoutItems, PaneBody, paneItem, paneMeta, PromptAsk, tabTitle } from "../shared/boards/arranged";
+import { PlaceDragGhost, TreePanes, type PaneItem } from "../shared/kit/panes/tree";
+import { ChangedLine, layoutItems, PaneBody, paneItem, paneMeta, PromptAsk, tabTitle, useNextMorningTidy, usePlaceDesk } from "../shared/boards/arranged";
 import { busyNow, HOME, usePlaceLayout } from "../shared/place-layout";
 import { agentsPane } from "../shared/chat/room-pane";
 import { fillComposer } from "../shared/chat/room";
@@ -477,7 +477,9 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     if (tabNow.id !== tab) setTabNow(HOME);
     setLooked((s) => (s.has(tabNow.id) ? s : new Set([...s, tabNow.id])));
   }, [tabNow.id]);
-  const tabs: TabItem[] = layout.tabs.map((t, i) => ({ id: t.id, title: tabTitle(t, "Overview"), count: i + 1, closes: t.id !== HOME, dot: t.id !== tab && ((t.for_you && !looked.has(t.id)) || t.panes.some((x) => arranged.quiet.has(x.id))) }));
+  // Its tabs and panes work as Machines' do (#1589): drag a pane to an edge or a tab, drag a divider, rename and order the tabs.
+  const placeDesk = usePlaceDesk(arranged, tabNow, { defaults: [BOARDS, RUNNING], title: (t) => tabTitle(t, "Overview"), setTab });
+  const tabs: TabItem[] = layout.tabs.map((t, i) => ({ id: t.id, title: tabTitle(t, "Overview"), count: i + 1, closes: t.id !== HOME, dot: t.id !== tab && ((t.for_you && !looked.has(t.id)) || t.panes.some((x) => arranged.quiet.has(x.id))), ...placeDesk.tabExtra(t) }));
   useBindings(
     phone
       ? []
@@ -546,32 +548,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   // closed list: its panes in tab 1, and its tabs that no longer wait on you
   // (a prompt's tab waits until it's answered). The header offers them back.
   const place = `overview:${project}`;
-  const [overnight, setOvernight] = useState<LayoutPane[]>([]);
-  const tidiedOn = useRef(0);
-  useEffect(() => {
-    if (phone || !arranged.read || !inbox) return;
-    const since = today();
-    if (tidiedOn.current >= since) return;
-    tidiedOn.current = since;
-    const key = `arugula.ov-tidied:${project}`;
-    try {
-      if (Number(localStorage.getItem(key)) >= since) return;
-      localStorage.setItem(key, String(since));
-    } catch {
-      // Not kept: once a day while the page is up.
-    }
-    const old = (x: { opened_by: { machine?: string | null }; opened_at: number }) => !!x.opened_by.machine && x.opened_at < since;
-    const waiting = new Set(forYou(inbox.items, place).map((i) => i.subject.tab));
-    const panes = layout.tabs[0]!.panes.filter((x) => old(x) && !x.touched);
-    const tabs = layout.tabs.slice(1).filter((t) => old(t) && t.panes.every((x) => !x.touched) && !waiting.has(t.id) && !t.panes.some((x) => x.kind === "prompt"));
-    if (!panes.length && !tabs.length) return;
-    setOvernight([...panes, ...tabs.flatMap((t) => t.panes)]);
-    void (async () => {
-      for (const x of panes) await arranged.change({ op: "close", pane: x.id });
-      for (const t of tabs) await arranged.change({ op: "close_tab", tab: t.id });
-    })();
-  }, [phone, arranged.read, !!inbox, project, refocus]);
-  const reopen = (pane: string) => (setOvernight((xs) => xs.filter((x) => x.id !== pane)), void arranged.change({ op: "reopen", pane }));
+  const { overnight, reopen } = useNextMorningTidy(arranged, place, inbox?.items ?? null, !phone, refocus);
 
   const title = (
     <header class="ov-title" data-ov-title>
@@ -668,16 +645,14 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       </div>
     </div>
   );
-  const defaults: PaneItem[] =
-    tabNow.id !== HOME
-      ? []
-      : [
-          { id: BOARDS, body: boardsPane },
-          { id: RUNNING, body: runningLine },
-        ]
-          .filter((d) => !gone.has(d.id))
-          .map((d): PaneItem => ({ ...d, title: defaultTitle(d.id), default: true, size: layout.default_sizes[d.id], max: () => maxPane(d.id, true), close: () => closePane(d.id), data: { "data-ov-default": d.id } }))
-          .concat(invite ? [{ id: INVITE, title: "Arrange this space", default: true, body: invite, data: { "data-ov-default": INVITE } }] : []);
+  // The invitation sits under Running, in its pane: it isn't one of the record's.
+  const items: Record<string, PaneItem> = Object.fromEntries(opened.map((x) => [x.id, x]));
+  if (tabNow.id === HOME)
+    for (const d of [
+      { id: BOARDS, body: boardsPane },
+      { id: RUNNING, body: invite ? (<>{runningLine}<div data-ov-default={INVITE}>{invite}</div></>) : runningLine },
+    ])
+      if (!gone.has(d.id)) items[d.id] = { ...d, title: defaultTitle(d.id), default: true, max: () => maxPane(d.id, true), close: () => closePane(d.id), data: { "data-ov-default": d.id } };
   const main = phone ? (
     <Surface kind="section" as="section" class="ov-main" aria-label="Overview" tabIndex={-1} data-ov-main data-work>
       {title}
@@ -687,7 +662,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   ) : (
     <Surface kind="section" as="section" class="ov-main" aria-label="Overview" tabIndex={-1} data-ov-main data-work>
       <div class="ov-tabs" data-ov-tabs>
-        <Tabs label="The Overview's tabs" tabs={tabs} current={tabNow.id} onPick={setTab} onClose={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))} />
+        <Tabs label="The Overview's tabs" tabs={tabs} current={tabNow.id} onPick={setTab} onClose={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))} bar={{ "data-place-tabs": "" }} />
         {overnight.length > 0 && (
           <button type="button" class="link m-meta ov-overnight" data-ov-overnight onClick={(e) => menuAt(e, overnight.map((x) => ({ label: `Reopen ${x.title}`, run: () => reopen(x.id), attrs: { "data-ov-reopen": x.id } })))}>
             ↺ {overnight.length} closed overnight
@@ -695,16 +670,20 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
         )}
       </div>
       {tabNow.id === HOME && title}
-      <Panes
-        label={tabNow.id === HOME ? "Overview" : tabTitle(tabNow, "Overview")}
-        defaults={defaults}
-        opened={opened}
-        focused={focused}
-        max={max}
-        min={PANE_MIN}
-        onFocus={(pane) => (pane !== focused && setFocused(pane), arranged.seen(pane))}
-        onResize={(pane, size) => void arranged.change({ op: "resize", pane, size })}
-      />
+      {placeDesk.root && (
+        <TreePanes
+          label={tabNow.id === HOME ? "Overview" : tabTitle(tabNow, "Overview")}
+          root={placeDesk.root}
+          items={items}
+          focused={focused}
+          max={max}
+          min={PANE_MIN}
+          onFocus={(pane) => (pane !== focused && setFocused(pane), arranged.seen(pane))}
+          onWeights={placeDesk.onWeights}
+          onDrop={placeDesk.onDrop}
+        />
+      )}
+      <PlaceDragGhost />
     </Surface>
   );
   // What waits on you in a tab here: its row says which, and opens it.

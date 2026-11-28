@@ -8,13 +8,16 @@
 // here switches you to a tab or moves the keys.
 
 import type { ComponentChildren } from "preact";
-import type { BoardRow, BoardView, InboxItem, LayoutPane, LayoutTab, PlaceLayout } from "../proto";
+import { useEffect, useRef, useState } from "preact/hooks";
+import type { BoardRow, BoardView, InboxItem, LayoutNode, LayoutPane, LayoutTab, PlaceLayout } from "../proto";
 import { usePlatformApi } from "../platform-api";
-import { HOME } from "../place-layout";
+import { HOME, type Arranged } from "../place-layout";
+import { treeOf } from "../place-tree";
+import { placeDrag, startPlaceDrag, type PlaceTarget } from "../kit/panes/place-drag";
 import { RoomPane, isRoomPane } from "../chat/room-pane";
 import { ChatIcon, DocsIcon, IssueIcon, PaneTypeIcon, PrIcon, PulseIcon, ExternalIcon } from "../ui/icons";
 import type { MenuItem } from "../ui/menu";
-import type { PaneItem } from "../kit/panes/panes";
+import type { PaneItem } from "../kit/panes/tree";
 import type { OpenPr } from "./text";
 
 /** The board's place: its layout record's key. */
@@ -154,4 +157,104 @@ export function paneItem(p: LayoutPane, o: { body: ComponentChildren; above?: Co
     above: o.above,
     data: { "data-layout-pane": p.id, "data-pane-kind": p.kind, "data-pane-by": byWord(p.opened_by, o.agent), "data-pane-touched": p.touched ? "" : undefined },
   };
+}
+
+/** A place's tabs and panes, worked as Machines' are (Arugula #1589): the
+ * tree its tab draws, a pane dropped on an edge, its middle or a tab, a
+ * divider let go, and its tabs dragged into order and renamed (double-click
+ * or F2). Resting on a tab while dragging a pane shows that tab. */
+export function usePlaceDesk(arranged: Arranged, tab: LayoutTab, o: { defaults: string[]; title: (t: LayoutTab) => string; setTab: (id: string) => void }) {
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const change = arranged.change;
+  const tabs = arranged.layout.tabs;
+  const onDrop = (pane: string, t: Exclude<PlaceTarget, null>) => {
+    if (pane.startsWith("tab:")) {
+      const moved = pane.slice(4);
+      const i = t.kind === "tab" ? (t.tab ? tabs.findIndex((x) => x.id === t.tab) : tabs.length - 1) : -1;
+      if (i > 0 && tabs[i]!.id !== moved) void change({ op: "move_tab", tab: moved, index: i });
+      return;
+    }
+    if (t.kind === "pane") void change({ op: "place", pane, target: t.pane, edge: t.edge });
+    else if (t.tab !== tab.id && !o.defaults.includes(pane)) void change({ op: "move", pane, tab: t.tab, index: null });
+  };
+  const onWeights = (panes: string[], weights: number[]) => void change({ op: "weights", tab: tab.id, panes, weights });
+  // While a pane is dragged, resting on a tab for half a second shows it, so it can be dropped there.
+  const setTab = useRef(o.setTab);
+  setTab.current = o.setTab;
+  useEffect(() => {
+    let timer: number | undefined;
+    let over: string | null = null;
+    const off = placeDrag.subscribe(() => {
+      const d = placeDrag.current;
+      const t = d && !d.pane.startsWith("tab:") && d.target?.kind === "tab" ? d.target.tab : null;
+      if (t === over) return;
+      over = t;
+      clearTimeout(timer);
+      if (t) timer = window.setTimeout(() => setTab.current(t), 500);
+    });
+    return () => (clearTimeout(timer), off());
+  }, []);
+  const tabExtra = (t: LayoutTab) => ({
+    rename: t.id === HOME ? undefined : () => setRenaming(t.id),
+    renaming:
+      renaming === t.id
+        ? {
+            value: o.title(t),
+            done: (name: string | null) => {
+              setRenaming(null);
+              if (name && name !== o.title(t)) void change({ op: "rename_tab", tab: t.id, title: name });
+            },
+          }
+        : undefined,
+    attrs: {
+      "data-place-tab": t.id,
+      ...(t.id === HOME
+        ? {}
+        : {
+            onPointerDown: (e: PointerEvent) => startPlaceDrag(e, `tab:${t.id}`, o.title(t), { handle: true, drop: (to) => to && onDrop(`tab:${t.id}`, to) }),
+            onDblClick: () => setRenaming(t.id),
+          }),
+    },
+  });
+  const root: LayoutNode | null = treeOf(tab.root, tab.id === HOME ? o.defaults.filter((d) => !arranged.layout.closed_defaults.includes(d)) : [], tab.panes.map((p) => p.id));
+  return { root, onDrop, onWeights, tabExtra };
+}
+
+/** Midnight today, here. */
+const today = () => new Date(new Date().setHours(0, 0, 0, 0)).getTime();
+
+/** The next-morning tidy (§3.12, #1498; boards too since #1589): your first
+ * look at a place on a new day sends what its agent opened before today,
+ * and you haven't touched, to the closed list: its panes in the home tab,
+ * and its tabs that no longer wait on you (a prompt's tab waits until it's
+ * answered). `overnight` is what went, for "↺ N closed overnight". */
+export function useNextMorningTidy(arranged: Arranged, place: string, items: InboxItem[] | null, on: boolean, again?: unknown) {
+  const [overnight, setOvernight] = useState<LayoutPane[]>([]);
+  const tidiedOn = useRef(0);
+  const layout = arranged.layout;
+  useEffect(() => {
+    if (!on || !arranged.read || !items) return;
+    const since = today();
+    if (tidiedOn.current >= since) return;
+    tidiedOn.current = since;
+    const key = place.startsWith("overview:") ? `arugula.ov-tidied:${place.slice(9)}` : `arugula.tidied:${place}`;
+    try {
+      if (Number(localStorage.getItem(key)) >= since) return;
+      localStorage.setItem(key, String(since));
+    } catch {
+      // Not kept: once a day while the page is up.
+    }
+    const old = (x: { opened_by: { machine?: string | null }; opened_at: number }) => !!x.opened_by.machine && x.opened_at < since;
+    const waiting = new Set(forYou(items, place).map((i) => i.subject.tab));
+    const panes = layout.tabs[0]!.panes.filter((x) => old(x) && !x.touched);
+    const tabs = layout.tabs.slice(1).filter((t) => old(t) && t.panes.every((x) => !x.touched) && !waiting.has(t.id) && !t.panes.some((x) => x.kind === "prompt"));
+    if (!panes.length && !tabs.length) return;
+    setOvernight([...panes, ...tabs.flatMap((t) => t.panes)]);
+    void (async () => {
+      for (const x of panes) await arranged.change({ op: "close", pane: x.id });
+      for (const t of tabs) await arranged.change({ op: "close_tab", tab: t.id });
+    })();
+  }, [on, arranged.read, !!items, place, again]);
+  const reopen = (pane: string) => (setOvernight((xs) => xs.filter((x) => x.id !== pane)), void arranged.change({ op: "reopen", pane }));
+  return { overnight, reopen };
 }

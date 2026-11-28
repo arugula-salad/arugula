@@ -253,10 +253,6 @@
     height: 100%;
     overflow: hidden;
   }
-  /* Each column of panes scrolls on its own. */
-  .ov:not(.phone) .k-panes-col {
-    overflow: auto;
-  }
 }
 .ov-needs {
   flex: 0 1 auto;
@@ -322,9 +318,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--gap);
-}
-.ov-main .k-pane.is-default + .k-pane.is-default {
-  margin-top: var(--gap);
 }
 
 /* A narrow window, or a phone: one column, the panel at its own height. */

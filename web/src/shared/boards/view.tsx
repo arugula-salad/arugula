@@ -53,10 +53,9 @@ import { BoardError, STALE_REV, boards } from "./store";
 import { DocLink, DocPicker } from "./docs";
 import { AddRowSheet } from "./add-row";
 import { AlertStrip, BoardNeeds, BoardSide, DeskTabs, PrFold, workerOf, RowItems, rowItemWords, useBoardInbox } from "./desk";
-import { boardPlace, ChangedLine, forYou, PromptAsk, LANES, layoutItems, PaneBody, paneItem, paneMeta, prOf, rowOf, tabTitle } from "./arranged";
+import { boardPlace, ChangedLine, forYou, PromptAsk, LANES, layoutItems, PaneBody, paneItem, paneMeta, prOf, rowOf, tabTitle, useNextMorningTidy, usePlaceDesk } from "./arranged";
 import { busyNow, HOME, usePlaceLayout } from "../place-layout";
-import { LayoutSheet, useLayoutPrefs } from "../layout-prefs";
-import { Panes, type PaneItem } from "../kit/panes/panes";
+import { PlaceDragGhost, TreePanes, type PaneItem } from "../kit/panes/tree";
 import { AgentsPaneKey, roomPaneItems } from "../chat/room-pane";
 import { control } from "../controls";
 import { useBindings } from "../keys";
@@ -205,10 +204,9 @@ export function BoardPanel({
   const [looked, setLooked] = useState<ReadonlySet<string>>(new Set());
   const arranged = usePlaceLayout(desk && shown ? boardPlace(id) : null, (why) => toast(`Couldn't change the layout: ${why}`));
   const layout = arranged.layout;
-  /** The sentences the lead follows (§3.10, `,`); none where the platform keeps none. */
-  const prefs = useLayoutPrefs((why) => toast(`Couldn't keep it: ${why}`));
-  const [prefsOpen, setPrefsOpen] = useState(false);
   const tabNow = layout.tabs.find((t) => t.id === tab) ?? layout.tabs[0]!;
+  // Its tabs and panes work as Machines' do (#1589): drag a pane to an edge or a tab, drag a divider, rename and order the tabs.
+  const placeDesk = usePlaceDesk(arranged, tabNow, { defaults: [LANES], title: (t) => tabTitle(t, view?.board.title ?? "Board"), setTab });
   useEffect(() => {
     if (tabNow.id !== tab) setTabNow(HOME);
     setLooked((s) => (s.has(tabNow.id) ? s : new Set([...s, tabNow.id])));
@@ -220,7 +218,7 @@ export function BoardPanel({
   /** Add row's Sheet is open (the desk's Add row, `a`). */
   const [adding, setAdding] = useState(false);
   const prs = view ? openPrs(view) : [];
-  const tabs: TabItem[] = layout.tabs.map((t, i) => ({ id: t.id, title: tabTitle(t, view?.board.title ?? "Board"), count: i + 1, closes: t.id !== HOME, dot: t.id !== tab && ((t.for_you && !looked.has(t.id)) || t.panes.some((p) => arranged.quiet.has(p.id))) }));
+  const tabs: TabItem[] = layout.tabs.map((t, i) => ({ id: t.id, title: tabTitle(t, view?.board.title ?? "Board"), count: i + 1, closes: t.id !== HOME, dot: t.id !== tab && ((t.for_you && !looked.has(t.id)) || t.panes.some((p) => arranged.quiet.has(p.id))), ...placeDesk.tabExtra(t) }));
   // The desk's keys (Lift 5a): its tabs by number, a row at a time, Filter, Add row and the lead.
   /** The worker `j`/`k` peek in the panel (#1520), by the tile they're on. */
   const [peek, setPeek] = useState<PanelTarget | null>(null);
@@ -250,6 +248,8 @@ export function BoardPanel({
   );
   // The agents' items on the board's issues, from the project's Inbox (Arugula #1469).
   const inbox = useBoardInbox(placement === "desk" ? view : null);
+  // The next-morning tidy, as the Overview's (#1589): what the lead opened before today and you haven't touched goes to the closed list.
+  const tidy = useNextMorningTidy(arranged, boardPlace(id), inbox?.items ?? null, desk && shown && !phone);
   const itemWords = rowItemWords(inbox);
   const byCard = useLiveRowSessions(project, view?.zones.flatMap((z) => z.rows) ?? [], { shown, cards: !!cardSessions }, () => again());
 
@@ -643,7 +643,7 @@ export function BoardPanel({
           <DeskHead
             view={view}
             write={write}
-            more={[...deskMore, ...(prefs.prefs ? [{ label: "Layout…", run: () => setPrefsOpen(true), attrs: { "data-board-layout-prefs": "" } }] : []), ...layoutItems(layout, reset, (pane) => void arranged.change({ op: "reopen", pane }))]}
+            more={[...deskMore, ...layoutItems(layout, reset, (pane) => void arranged.change({ op: "reopen", pane }))]}
             prs={prs}
             actions={
               <>
@@ -737,25 +737,37 @@ export function BoardPanel({
   // The tab's body is its panes (#1565): on the home tab the board is one of
   // them, with its header and lanes scrolling inside it, and what you and the
   // lead open sits beside it at full height.
-  const home: PaneItem[] = tabNow.id === HOME ? [{ id: LANES, title: view.board.title, default: true, size: layout.default_sizes[LANES], body: board, data: { "data-board-default": LANES } }] : [];
+  const items: Record<string, PaneItem> = Object.fromEntries(openedPanes.map((p) => [p.id, p]));
+  if (tabNow.id === HOME && !layout.closed_defaults.includes(LANES)) items[LANES] = { id: LANES, title: view.board.title, default: true, body: board, max: () => (max === LANES ? setMax(null) : (setMax(LANES), setFocused(LANES))), close: () => closePane(LANES), data: { "data-board-default": LANES } };
   return (
     <CardSessions.Provider value={byCard}>
       <RowItems.Provider value={itemWords}>
         <div class={beside ? "board-desk is-beside" : "board-desk"} data-board-desk={id} data-board-beside={beside ? "" : undefined}>
           <section class="board-desk-main" aria-label={view.board.title}>
-            <DeskTabs tabs={tabs} current={tabNow.id} pick={setTab} close={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))} />
-            <Panes
-              label={tabNow.id === HOME ? view.board.title : tabTitle(tabNow, view.board.title)}
-              defaults={home}
-              opened={openedPanes}
-              focused={focused}
-              max={max}
-              min={PANE_MIN}
-              onFocus={(pane) => (pane !== focused && setFocused(pane), arranged.seen(pane))}
-              onResize={(pane, size) => void arranged.change({ op: "resize", pane, size })}
-            />
+            <DeskTabs tabs={tabs} current={tabNow.id} pick={setTab} close={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))}>
+              {tidy.overnight.length > 0 && (
+                <button type="button" class="link m-meta" data-board-overnight onClick={(e) => menuAt(e, tidy.overnight.map((x) => ({ label: `Reopen ${x.title}`, run: () => tidy.reopen(x.id), attrs: { "data-board-reopen-overnight": x.id } })))}>
+                  ↺ {tidy.overnight.length} closed overnight
+                </button>
+              )}
+            </DeskTabs>
+            {placeDesk.root ? (
+              <TreePanes
+                label={tabNow.id === HOME ? view.board.title : tabTitle(tabNow, view.board.title)}
+                root={placeDesk.root}
+                items={items}
+                focused={focused}
+                max={max}
+                min={PANE_MIN}
+                onFocus={(pane) => (pane !== focused && setFocused(pane), arranged.seen(pane))}
+                onWeights={placeDesk.onWeights}
+                onDrop={placeDesk.onDrop}
+              />
+            ) : (
+              <EmptyLine data-board-tab-empty>Nothing here. Reset puts the board back.</EmptyLine>
+            )}
+            <PlaceDragGhost />
           </section>
-          {prefsOpen && prefs.prefs && <LayoutSheet prefs={prefs.prefs} flip={prefs.flip} close={() => setPrefsOpen(false)} />}
           <div class="board-desk-side">
             <BoardSide view={view} id={id} phone={phone} peek={peek} onPeekClose={() => setPeek(null)} above={<BoardNeeds view={view} at={namedAsk?.ask?.id} answer={(r, a) => act(() => boards.answer(id, r.ask!.id, a))} inbox={inbox} platform={platform} tabs={forYou(inbox?.items ?? [], boardPlace(id)).map((i) => ({ item: i, n: layout.tabs.findIndex((t) => t.id === i.subject.tab) + 1, go: () => setTab(i.subject.tab!) }))} />} />
           </div>

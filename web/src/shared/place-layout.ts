@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { LayoutChange, LayoutChanged, LayoutPane, PlaceLayout } from "./proto";
 import { chat } from "./chat-store";
 import { platformFetch, refusalOf } from "./maintenance";
+import { arrangeNew, placeIn, settle, withWeights } from "./place-tree";
 
 /** The place's own tab, always first (`HOME_TAB`). */
 export const HOME = "home";
@@ -58,6 +59,7 @@ export function applyHere(was: PlaceLayout, c: LayoutChange, now = Date.now()): 
       const p: LayoutPane = { id: id("pan"), kind: c.pane.kind, ref: c.pane.ref, title: c.pane.title, machine: c.pane.machine, state: c.pane.state, opened_by: you, opened_at: now, touched: false, in_place_of: c.in_place_of, size: null, offline: false };
       const t = l.tabs.find((x) => x.id === c.tab) ?? l.tabs[0]!;
       t.panes.push(p);
+      arrangeNew(l, t.id, p.id, { agent: false, beside: c.in_place_of ?? c.beside, edge: c.in_place_of ? "bottom" : c.edge });
       if (t.id === HOME) home();
       Object.assign(out, { pane: p.id, tab: t.id });
       break;
@@ -99,9 +101,30 @@ export function applyHere(was: PlaceLayout, c: LayoutChange, now = Date.now()): 
       if (p) (l.closed = l.closed.filter((x) => x !== p)), l.tabs[0]!.panes.push(p), home();
       break;
     }
+    case "place":
+      if (placeIn(l, c.pane, c.target, c.edge)) home();
+      Object.assign(out, { pane: c.pane });
+      break;
+    case "weights": {
+      const t = l.tabs.find((x) => x.id === c.tab);
+      const r = t?.root && withWeights(t.root, c.panes, c.weights);
+      if (t && r) (t.root = r), t.id === HOME && home();
+      break;
+    }
+    case "rename_tab": {
+      const t = l.tabs.find((x) => x.id === c.tab && x.id !== HOME);
+      if (t) t.title = c.title.trim() || t.title;
+      break;
+    }
+    case "move_tab": {
+      const i = l.tabs.findIndex((x) => x.id === c.tab && x.id !== HOME);
+      if (i > 0) l.tabs.splice(Math.max(1, Math.min(c.index, l.tabs.length - 1)), 0, ...l.tabs.splice(i, 1));
+      break;
+    }
     case "reset":
       l.closed.unshift(...l.tabs[0]!.panes);
       l.tabs[0]!.panes = [];
+      l.tabs[0]!.root = undefined;
       l.closed_defaults = [];
       l.default_sizes = {};
       l.changed = null;
@@ -109,6 +132,7 @@ export function applyHere(was: PlaceLayout, c: LayoutChange, now = Date.now()): 
   }
   l.closed = l.closed.slice(0, 20);
   l.rev++;
+  out.layout = settle(l);
   return out;
 }
 
@@ -207,12 +231,17 @@ export function usePlaceLayout(place: string | null, refused: (why: string) => v
         take(r.layout, true);
         return r;
       }
+      // What the person drags (a pane to an edge, a divider, a tab) shows at once; the platform's answer replaces it.
+      if (c.op === "place" || c.op === "weights" || c.op === "rename_tab" || c.op === "move_tab") take(applyHere(now.current ?? blank(place), c).layout, true);
       try {
         const r = await placeLayouts.change(place, c);
         take(r.layout, true);
         return r;
       } catch (e) {
         refused((e as Error).message);
+        // A drag shown at once and refused: the platform's record again.
+        rev.current = -1;
+        void placeLayouts.read(place).then(take, () => {});
         return null;
       }
     },

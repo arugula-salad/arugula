@@ -13,17 +13,47 @@
 // drawn; dividers still name their split by the tree's own first panes.
 
 import type { ComponentChildren } from "preact";
+import type { State } from "../state-mark";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { LayoutChild, LayoutEdge, LayoutNode } from "../../proto";
 import { leaves } from "../../place-tree";
 import { useSubscribe } from "../../ui/hooks";
-import { CloseIcon, ExpandIcon, IconButton, PanesIcon } from "../../ui/icons";
+import { CloseIcon, ExpandIcon, IconButton, PanesIcon, TabsIcon } from "../../ui/icons";
 import { dragLine } from "./drag-line";
 import { len } from "./geometry";
 import { PaneHead } from "./pane-head";
-import type { PaneItem } from "./panes";
 import { placeDrag, startPlaceDrag, type PlaceTarget } from "./place-drag";
 import "../kit.css";
+
+export interface PaneItem {
+  id: string;
+  title: string;
+  icon?: ComponentChildren;
+  /** After the title: who opened it, what it stands in place of. */
+  meta?: ComponentChildren;
+  /** Its state, with its word. */
+  state?: { state: State; word?: string };
+  /** A default pane of the place: no title row of its own. */
+  default?: boolean;
+  /** An agent opened it while you were busy: its dot, until you look. */
+  dot?: boolean;
+  /** It just arrived: it slides in (not when it has a dot). */
+  arriving?: boolean;
+  /** Its source is offline: its last state, dim. */
+  dim?: boolean;
+  /** Its share of the place's width, in thousandths. */
+  size?: number;
+  /** Its controls; each one missing isn't shown. */
+  move?: () => void;
+  max?: () => void;
+  close?: () => void;
+  /** More controls before those (↺, Open). */
+  extra?: ComponentChildren;
+  /** Over its body, under its title row: what it asks you (a prompt's question, a plain `claude`'s ask). */
+  above?: ComponentChildren;
+  body: ComponentChildren;
+  data?: Record<string, string | undefined>;
+}
 
 export interface TreeProps {
   label: string;
@@ -136,7 +166,7 @@ const half: Record<LayoutEdge, string> = { left: "is-left", right: "is-right", t
 
 function Frame({ p, focused, compact, onFocus, onDrop }: TreeProps & { p: PaneItem; compact: boolean }) {
   const d = placeDrag.current;
-  const over = d?.target?.kind === "pane" && d.target.pane === p.id ? d.target.edge : null;
+  const over = d && !d.pane.startsWith("tab:") && d.target?.kind === "pane" && d.target.pane === p.id ? d.target.edge : null;
   const isFocused = focused === p.id;
   const small = !!p.default && compact;
   const cls = ["k-pane", "k-tree-pane", p.default && "is-default", isFocused && "is-focused", small && "is-compact", p.dim && "is-dim", p.arriving && !p.dot && "is-arriving", d?.pane === p.id && "is-dragged"].filter(Boolean).join(" ");
@@ -144,6 +174,11 @@ function Frame({ p, focused, compact, onFocus, onDrop }: TreeProps & { p: PaneIt
   const controls = (
     <span class="k-pane-controls">
       {p.extra}
+      {p.move && (
+        <IconButton label={`Move ${p.title} to its own tab`} class="bar-btn sq" data-pane-move onClick={p.move}>
+          <TabsIcon size="sm" />
+        </IconButton>
+      )}
       {p.max && (
         <IconButton label={`Maximise ${p.title}`} class="bar-btn sq" data-pane-max onClick={p.max}>
           <ExpandIcon size="sm" />

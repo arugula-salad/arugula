@@ -289,12 +289,16 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf }: { me: string |
     if (expand) setOpen(i.id);
     // The page's peek as it is now: the keys are bound once, before its machines are reached.
     now.current.peek?.(i);
-    // Focused, so its answer's keys are pressed in it, not wherever focus was left.
-    requestAnimationFrame(() => {
+    // Focused, so its answer's keys are pressed in it, not wherever focus was left:
+    // at once, so a quick `j a` answers it (#1593's rule reads focus), and again
+    // once it has drawn open, in case the row was drawn anew.
+    const focus = () => {
       const el = document.querySelector(`[data-need-item="${CSS.escape(i.id)}"]`);
       el?.scrollIntoView({ block: "nearest" });
       el?.querySelector<HTMLElement>(":scope > .k-row-line")?.focus({ preventScroll: true });
-    });
+    };
+    focus();
+    requestAnimationFrame(focus);
   };
 
   async function answer(i: InboxItem, a: Answering, o: NeedOption, note?: string) {

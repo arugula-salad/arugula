@@ -196,3 +196,45 @@ export function treeOf(root: LayoutNode | undefined, defaults: string[], panes: 
   for (const id of panes) r = !r ? leaf(id) : contains(r, id) ? r : push(r, id);
   return r;
 }
+
+/** New pane `id` in tab `tab`'s tree, as the platform puts it: beside `beside` at `edge` (right), else an agent's under its own newest untouched pane, else on the right. Mutates `l`; the pane is in the tab's panes already. */
+export function arrangeNew(l: PlaceLayout, tab: string, id: string, o: { agent: boolean; beside?: string | null; edge?: LayoutEdge | null }) {
+  const t = l.tabs.find((x) => x.id === tab);
+  if (!t) return;
+  const defaults = tab === "home" ? defaultsOf(l.place).filter((d) => !l.closed_defaults.includes(d)) : [];
+  const others = t.panes.filter((p) => p.id !== id);
+  let root = treeOf(t.root, defaults, others.map((p) => p.id));
+  const own = o.agent ? others.filter((p) => p.opened_by.machine && !p.touched).sort((a, b) => b.opened_at - a.opened_at)[0]?.id : undefined;
+  if (!root) root = leaf(id);
+  else if (o.beside && contains(root, o.beside)) root = insert(root, id, o.beside, o.edge && o.edge !== "center" ? o.edge : "right")!;
+  else if (own && contains(root, own)) root = insert(root, id, own, "bottom")!;
+  else root = push(root, id);
+  t.root = root;
+}
+
+/** `pane` at `edge` of `target` (any tab; center swaps within one), as the platform's `place` does. Mutates `l`; false if either isn't there. */
+export function placeIn(l: PlaceLayout, pane: string, target: string, edge: LayoutEdge): boolean {
+  const s = settle(l);
+  l.tabs = s.tabs;
+  const at = (id: string) => l.tabs.find((t) => t.root && contains(t.root, id));
+  const from = at(pane);
+  const to = at(target);
+  if (!from || !to || pane === target) return false;
+  if (from === to) {
+    const r = edge === "center" ? swap(to.root!, pane, target) : insert(remove(to.root!, pane)!, pane, target, edge);
+    if (!r) return false;
+    to.root = r;
+  } else {
+    const p = from.panes.find((x) => x.id === pane);
+    if (!p) return false;
+    from.panes = from.panes.filter((x) => x !== p);
+    from.root = remove(from.root!, pane) ?? undefined;
+    if (to.id !== "home") p.in_place_of = null;
+    to.panes.push(p);
+    to.root = insert(to.root!, pane, target, edge === "center" ? "right" : edge)!;
+    l.tabs = l.tabs.filter((t) => t.id === "home" || t.panes.length > 0);
+  }
+  const p = l.tabs.flatMap((t) => t.panes).find((x) => x.id === pane);
+  if (p) p.touched = true;
+  return true;
+}
