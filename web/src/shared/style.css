@@ -7976,11 +7976,18 @@ button.thread-quote:hover {
   margin-right: 8px;
 }
 
+/* A quiet button, not a link's colour (#1588): Open as a pane, Open the board. */
 .chat-go {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  gap: 6px;
   padding: var(--space-1) 10px;
+  border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--card-raised);
+  color: var(--ink);
+  text-decoration: none;
 }
 
 .chat-go:hover {
