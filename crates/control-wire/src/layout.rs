@@ -357,10 +357,11 @@ pub enum LayoutChange {
     /// default in any tab: it moves to that tab, and `center` swaps the
     /// two (Arugula #1589). The person's drag; it touches the pane.
     Place { pane: String, target: String, edge: Edge },
-    /// Set the weights of the split at `path` (child indexes from the
-    /// tab's root) in tab `tab`, in thousandths: a divider dragged. The
-    /// panes whose share changed are touched.
-    Weights { tab: String, path: Vec<u32>, weights: Vec<u32> },
+    /// Set the weights of a split in tab `tab`, in thousandths: a divider
+    /// dragged. `panes` names the split by the first pane (or default) of
+    /// each of its children, in order. The panes whose share changed are
+    /// touched.
+    Weights { tab: String, panes: Vec<String>, weights: Vec<u32> },
     /// Retitle a tab other than home.
     RenameTab { tab: String, title: String },
     /// Move a tab other than home to `index` (1 or more: home stays first).
@@ -654,13 +655,25 @@ pub mod tree {
             self.normalise();
         }
 
-        /// The split at `path` (child indexes from here), with its children.
-        pub fn split_at_mut(&mut self, path: &[u32]) -> Option<(Dir, &mut Vec<Child>)> {
-            let Node::Split { dir, children } = self else { return None };
-            match path.split_first() {
-                None => Some((*dir, children)),
-                Some((i, rest)) => children.get_mut(*i as usize)?.node.split_at_mut(rest),
+        /// Adds pane `id` on the left of the whole tree, as [`Node::push`]
+        /// does on the right: where a default the tree lacks is drawn.
+        pub fn unshift(&mut self, id: &str) {
+            self.push(id, Dir::Row);
+            if let Node::Split { children, .. } = self {
+                children.rotate_right(1);
             }
+        }
+
+        /// The split whose children start with `firsts` (each child's first
+        /// pane, in order), with its children.
+        pub fn split_of_mut(&mut self, firsts: &[String]) -> Option<&mut Vec<Child>> {
+            let Node::Split { children, .. } = self else { return None };
+            let starts = children.len() == firsts.len()
+                && children.iter().zip(firsts).all(|(c, f)| c.node.leaves().first().is_some_and(|l| l == f));
+            if starts {
+                return Some(children);
+            }
+            children.iter_mut().find_map(|c| c.node.split_of_mut(firsts))
         }
 
         /// Pulls a child split in its parent's direction up into it, collapses a
@@ -850,13 +863,17 @@ pub mod tree {
         }
 
         #[test]
-        fn a_split_is_found_by_its_path() {
+        fn a_split_is_found_by_its_childrens_first_panes() {
             let mut n = row(&["a", "b"]);
             n.insert("c", "b", Edge::Bottom);
-            let (dir, children) = n.split_at_mut(&[1]).unwrap();
-            assert_eq!((dir, children.len()), (Dir::Column, 2));
-            assert!(n.split_at_mut(&[0]).is_none(), "a pane");
-            assert!(n.split_at_mut(&[5]).is_none());
+            let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            assert_eq!(n.split_of_mut(&names(&["b", "c"])).map(|c| c.len()), Some(2));
+            assert_eq!(n.split_of_mut(&names(&["a", "b"])).map(|c| c.len()), Some(2), "the row: b starts its column");
+            assert!(n.split_of_mut(&names(&["a", "c"])).is_none());
+            // A default the tree lacks goes on the left.
+            n.unshift("lanes");
+            assert_eq!(n.leaves(), ["lanes", "a", "b", "c"]);
+            assert_eq!(n.split_of_mut(&names(&["lanes", "a", "b"])).map(|c| c.len()), Some(3));
         }
 
         #[test]

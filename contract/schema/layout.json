@@ -133,17 +133,15 @@
           "type": "object"
         },
         {
-          "description": "Set the weights of the split at `path` (child indexes from the\ntab's root) in tab `tab`, in thousandths: a divider dragged. The\npanes whose share changed are touched.",
+          "description": "Set the weights of a split in tab `tab`, in thousandths: a divider\ndragged. `panes` names the split by the first pane (or default) of\neach of its children, in order. The panes whose share changed are\ntouched.",
           "properties": {
             "op": {
               "const": "weights",
               "type": "string"
             },
-            "path": {
+            "panes": {
               "items": {
-                "format": "uint32",
-                "minimum": 0,
-                "type": "integer"
+                "type": "string"
               },
               "type": "array"
             },
@@ -162,7 +160,7 @@
           "required": [
             "op",
             "tab",
-            "path",
+            "panes",
             "weights"
           ],
           "type": "object"
