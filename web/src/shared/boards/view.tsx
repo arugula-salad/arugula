@@ -220,6 +220,9 @@ export function BoardPanel({
   const [adding, setAdding] = useState(false);
   /** + Pane's sheet is open, and the project's Docs it offers once read (#1589). */
   const [paneSheet, setPaneSheet] = useState(false);
+  /** The pane + Pane adds beside (a pane's +), or null for the one you're in. */
+  const [splitAt, setSplitAt] = useState<string | null>(null);
+  const openSheet = (at: string | null) => (setSplitAt(at), setPaneSheet(true));
   const [projectDocs, setProjectDocs] = useState<{ id: string; title: string }[] | null>(null);
   useEffect(() => {
     if (!paneSheet || !view || projectDocs) return;
@@ -613,7 +616,8 @@ export function BoardPanel({
       choices: allRows.flatMap((r) => (r.pointer.kind === "issue" && "id" in r.pointer ? [{ id: r.id, label: r.live?.title ?? pointerLabel(r.pointer, r.live), meta: pointerLabel(r.pointer, r.live), pane: { kind: "card" as const, ref: r.pointer.id, title: r.live?.title ?? pointerLabel(r.pointer, r.live), machine: null, state: null } }] : [])),
     },
   ];
-  const near = focused && tabNow.panes.some((p) => p.id === focused) ? { id: focused, title: tabNow.panes.find((p) => p.id === focused)!.title } : tabNow.id === HOME ? { id: LANES, title: "the board" } : null;
+  const nearId = splitAt ?? (focused && (focused === LANES || tabNow.panes.some((p) => p.id === focused)) ? focused : tabNow.id === HOME ? LANES : (tabNow.panes.at(-1)?.id ?? null));
+  const near = nearId ? { id: nearId, title: nearId === LANES ? "the board" : (tabNow.panes.find((p) => p.id === nearId)?.title ?? "it") } : null;
   const closePane = (pane: string) => {
     void arranged.change({ op: "close", pane });
     if (focused === pane) setFocused(null);
@@ -674,10 +678,6 @@ export function BoardPanel({
               <>
                 {!phone && <Choice label="View" options={views} value={viewNow} onChange={pickView} />}
                 <ChangedLine layout={layout} reset={reset} />
-                <button type="button" class="secondary small" aria-haspopup="dialog" data-board-add-pane-menu onClick={() => setPaneSheet(true)}>
-                  <PlusIcon size="xs" />
-                  pane
-                </button>
                 <button type="button" class="secondary small" aria-pressed={filterOpen || narrows} aria-keyshortcuts="f" data-board-filter onClick={() => (filterOpen && !narrows ? setFilterOpen(false) : openFind())}>
                   Filter
                 </button>
@@ -696,14 +696,6 @@ export function BoardPanel({
           {picking && <DocPicker project={view.board.project} taken={new Set((view.docs ?? []).flatMap((d) => (d.pointer.kind === "doc" ? [d.pointer.id] : [])))} pick={(p) => act(() => boards.addDoc(id, p))} close={() => setPicking(false)} />}
           {(filterOpen || narrows) && findBar}
           {editing === "new" && rowForm}
-          {paneSheet && (
-            <AddPaneSheet
-              groups={paneGroups.map((g) => (g.kind === "doc" && projectDocs === null && !linked.length ? { ...g, choices: null } : g))}
-              near={near}
-              close={() => setPaneSheet(false)}
-              add={(p, where) => void addPane(arranged, tabNow, p, where).then((pane) => pane && setFocused(pane))}
-            />
-          )}
           {adding && <AddRowSheet project={view.board.project} board={id} close={() => setAdding(false)} done={() => (setAdding(false), again())} />}
         </>
       ) : (
@@ -776,6 +768,9 @@ export function BoardPanel({
         <div class={beside ? "board-desk is-beside" : "board-desk"} data-board-desk={id} data-board-beside={beside ? "" : undefined}>
           <section class="board-desk-main" aria-label={view.board.title}>
             <DeskTabs tabs={tabs} current={tabNow.id} pick={setTab} close={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))}>
+              <IconButton label="Add a pane" class="bar-btn sq" aria-haspopup="dialog" data-place-add onClick={() => openSheet(null)}>
+                <PlusIcon size="sm" />
+              </IconButton>
               {tidy.overnight.length > 0 && (
                 <button type="button" class="link m-meta" data-board-overnight onClick={(e) => menuAt(e, tidy.overnight.map((x) => ({ label: `Reopen ${x.title}`, run: () => tidy.reopen(x.id), attrs: { "data-board-reopen-overnight": x.id } })))}>
                   ↺ {tidy.overnight.length} closed overnight
@@ -793,11 +788,26 @@ export function BoardPanel({
                 onFocus={(pane) => (pane !== focused && setFocused(pane), arranged.seen(pane))}
                 onWeights={placeDesk.onWeights}
                 onDrop={placeDesk.onDrop}
+                onSplit={openSheet}
               />
             ) : (
-              <EmptyLine data-board-tab-empty>Nothing here. Reset puts the board back.</EmptyLine>
+              <EmptyLine data-board-tab-empty>
+                Nothing here.{" "}
+                <button type="button" class="link" data-place-add-empty onClick={() => openSheet(null)}>
+                  Add a pane
+                </button>
+                , or Reset puts the board back.
+              </EmptyLine>
             )}
             <PlaceDragGhost />
+            {paneSheet && (
+              <AddPaneSheet
+                groups={paneGroups.map((g) => (g.kind === "doc" && projectDocs === null && !linked.length ? { ...g, choices: null } : g))}
+                near={near}
+                close={() => setPaneSheet(false)}
+                add={(p, where) => void addPane(arranged, tabNow, p, where).then((pane) => pane && setFocused(pane))}
+              />
+            )}
           </section>
           <div class="board-desk-side">
             <BoardSide view={view} id={id} phone={phone} peek={peek} onPeekClose={() => setPeek(null)} above={<BoardNeeds view={view} at={namedAsk?.ask?.id} answer={(r, a) => act(() => boards.answer(id, r.ask!.id, a))} inbox={inbox} platform={platform} tabs={forYou(inbox?.items ?? [], boardPlace(id)).map((i) => ({ item: i, n: layout.tabs.findIndex((t) => t.id === i.subject.tab) + 1, go: () => setTab(i.subject.tab!) }))} />} />

@@ -41,6 +41,7 @@ import { Tabs, type TabItem } from "../shared/kit/tabs";
 import { PlaceDragGhost, TreePanes, type PaneItem } from "../shared/kit/panes/tree";
 import { addPane, ChangedLine, layoutItems, PaneBody, paneItem, paneMeta, PromptAsk, tabTitle, useNextMorningTidy, usePlaceDesk } from "../shared/boards/arranged";
 import { AddPaneSheet, type PaneGroup } from "../shared/boards/add-pane";
+import { EmptyLine } from "../shared/ui/block-states";
 import { boards as boardStore } from "../shared/boards/store";
 import { roomChoices } from "../shared/chat/room-pane";
 import { runTitle } from "../platform/runs-text";
@@ -507,6 +508,9 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   const reset = () => (setMax(null), setFocused(null), void arranged.change({ op: "reset" }));
   // + Pane (#1589): #agents, the project's Docs and its runs, beside the pane you're in or in a tab.
   const [paneSheet, setPaneSheet] = useState(false);
+  /** The pane + Pane adds beside (a pane's +), or null for the one you're in. */
+  const [splitAt, setSplitAt] = useState<string | null>(null);
+  const openSheet = (at: string | null) => (setSplitAt(at), setPaneSheet(true));
   const [offered, setOffered] = useState<{ docs: { id: string; title: string }[] | null; runs: RunView[] | null }>({ docs: null, runs: null });
   useEffect(() => {
     if (!paneSheet) return;
@@ -518,7 +522,8 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     { title: "Docs", kind: "doc", none: "No Docs in this project yet.", choices: offered.docs && offered.docs.map((d) => ({ id: d.id, label: d.title, pane: { kind: "doc" as const, ref: d.id, title: d.title, machine: null, state: null } })) },
     { title: "Runs", kind: "run", none: "No runs yet.", choices: offered.runs && offered.runs.map((r) => ({ id: r.id, label: runTitle(r.op), meta: r.state, pane: { kind: "run" as const, ref: r.id, title: `Run · ${runTitle(r.op)}`, machine: null, state: r.state } })) },
   ];
-  const near = focused && tabNow.panes.some((x) => x.id === focused) ? { id: focused, title: tabNow.panes.find((x) => x.id === focused)!.title } : tabNow.id === HOME ? { id: BOARDS, title: "Boards" } : null;
+  const nearId = splitAt ?? (focused && (focused === BOARDS || focused === RUNNING || tabNow.panes.some((x) => x.id === focused)) ? focused : tabNow.id === HOME ? BOARDS : (tabNow.panes.at(-1)?.id ?? null));
+  const near = nearId ? { id: nearId, title: nearId === BOARDS || nearId === RUNNING ? defaultTitle(nearId) : (tabNow.panes.find((x) => x.id === nearId)?.title ?? "it") } : null;
   /** What the Overview draws itself: a Doc, a run, a PR's way to GitHub. */
   const own = (x: LayoutPane) => {
     if (x.kind === "doc") return <DocPage project={project} doc={x.ref} pane={max !== x.id} />;
@@ -567,12 +572,6 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       <span class="ov-title-end">
         {chat.on && p?.team && <Faces p={p} />}
         {!phone && <ChangedLine layout={layout} reset={reset} agent={CHIEF_WORD} />}
-        {!phone && (
-          <button type="button" class="secondary small" aria-haspopup="dialog" data-ov-add-pane-menu onClick={() => setPaneSheet(true)}>
-            <PlusIcon size="xs" />
-            pane
-          </button>
-        )}
         {!phone && layoutItems(layout, reset, (pane) => void arranged.change({ op: "reopen", pane })).length > 0 && (
           <IconButton label="The Overview's layout" class="bar-btn sq" data-ov-more onClick={(e) => menuAt(e, layoutItems(layout, reset, (pane) => void arranged.change({ op: "reopen", pane })))}>
             <MoreIcon size="sm" />
@@ -674,6 +673,9 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     <Surface kind="section" as="section" class="ov-main" aria-label="Overview" tabIndex={-1} data-ov-main data-work>
       <div class="ov-tabs" data-ov-tabs>
         <Tabs label="The Overview's tabs" tabs={tabs} current={tabNow.id} onPick={setTab} onClose={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))} bar={{ "data-place-tabs": "" }} />
+        <IconButton label="Add a pane" class="bar-btn sq" aria-haspopup="dialog" data-place-add onClick={() => openSheet(null)}>
+          <PlusIcon size="sm" />
+        </IconButton>
         {overnight.length > 0 && (
           <button type="button" class="link m-meta ov-overnight" data-ov-overnight onClick={(e) => menuAt(e, overnight.map((x) => ({ label: `Reopen ${x.title}`, run: () => reopen(x.id), attrs: { "data-ov-reopen": x.id } })))}>
             ↺ {overnight.length} closed overnight
@@ -692,7 +694,17 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
           onFocus={(pane) => (pane !== focused && setFocused(pane), arranged.seen(pane))}
           onWeights={placeDesk.onWeights}
           onDrop={placeDesk.onDrop}
+          onSplit={openSheet}
         />
+      )}
+      {!placeDesk.root && (
+        <EmptyLine data-ov-tab-empty>
+          Nothing here.{" "}
+          <button type="button" class="link" data-place-add-empty onClick={() => openSheet(null)}>
+            Add a pane
+          </button>
+          , or Reset puts Boards and Running back.
+        </EmptyLine>
       )}
       <PlaceDragGhost />
       {paneSheet && <AddPaneSheet groups={paneGroups} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && setFocused(pane))} />}

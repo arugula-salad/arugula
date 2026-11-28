@@ -338,7 +338,7 @@ test("a linked Doc opens from + pane as yours, and its ⋯ takes it off the boar
   const gone: string[] = [];
   await page.route(`**/api/boards/${B}/docs/bdc_1`, (r) => (gone.push(r.request().method()), r.fulfill({ json: { ...VIEW, docs: [] } })));
   await openBoard(page);
-  await page.locator("[data-board-add-pane-menu]").click();
+  await page.locator("[data-place-add]").click();
   await page.locator('[data-add-pane-sheet] [data-board-add-pane="bdc_1"] .k-row-line').click();
   const d = pane(page, "Design pass");
   await expect(d).toHaveAttribute("data-pane-by", "you");
@@ -361,7 +361,7 @@ test("a run beside the board is its run page, with no way back to the Runs list 
 test("+ pane splits the tab's body: the pane is the board's sibling at full height, the board scrolls alone, the divider drags, and a reload keeps the split (#1565)", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 640 });
   const l = await openBoard(page);
-  await page.locator("[data-board-add-pane-menu]").click();
+  await page.locator("[data-place-add]").click();
   await page.locator('[data-add-pane-sheet] [data-board-add-pane="bdc_1"] .k-row-line').click();
   const d = pane(page, "Design pass");
   await expect(d).toBeVisible();
@@ -451,7 +451,7 @@ test("a Doc beside the board at 1440 is its reading view: no margin, contents or
 test("+ Pane is a sheet of the board's rooms, Docs, PRs and rows that says where the pane goes: below the board, or a tab of its own (#1589)", async ({ page }, info) => {
   await page.route(`**/api/projects/${P}/docs`, (r) => r.fulfill({ json: { project: P, docs: [{ id: "pdc_design", title: "Design pass", sections: 1, written: 1 }, { id: "pdc_other", title: "Release plan", sections: 2, written: 2 }] } }));
   const l = await openBoard(page);
-  await page.locator("[data-board-add-pane-menu]").click();
+  await page.locator("[data-place-add]").click();
   const sheet = page.locator("[data-add-pane-sheet]");
   await expect(sheet.locator('[data-add-pane-group="doc"] [data-board-add-pane]')).toHaveText([/Design pass/, /Release plan/]);
   await expect(sheet.locator('[data-board-add-pane="fi_2868"]')).toContainText("Sidebar caret");
@@ -464,9 +464,27 @@ test("+ Pane is a sheet of the board's rooms, Docs, PRs and rows that says where
   await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "show", pane: { kind: "doc", ref: "pdc_other" }, beside: "lanes", edge: "bottom" });
   await expect(page.locator('[data-tree-dir="column"] [data-board-default="lanes"]')).toBeVisible();
   // A tab of its own: shown, then moved there.
-  await page.locator("[data-board-add-pane-menu]").click();
+  await page.locator("[data-place-add]").click();
   await sheet.getByRole("radio", { name: "A tab of its own" }).click();
   await sheet.locator('[data-board-add-pane="bdc_1"] .k-row-line').click();
   await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "move", tab: null });
   await expect(tabs(page)).toHaveCount(2);
+});
+
+test("adding a pane is the layout's, as on Machines: no + pane in the board's header; a pane's + adds beside it, an empty tab offers one (#1589)", async ({ page }) => {
+  const l = await openBoard(page);
+  await expect(page.locator("[data-board-head] [data-place-add], .board-desk-head [data-place-add]")).toHaveCount(0);
+  await expect(page.locator("[data-board-tabs] [data-place-add]")).toBeVisible();
+  await l.lead(doc(1));
+  await pane(page, "Doc 1").locator("[data-pane-split]").click();
+  const sheet = page.locator("[data-add-pane-sheet]");
+  await expect(sheet.getByRole("radio", { name: "Below Doc 1" })).toBeVisible();
+  await sheet.getByRole("radio", { name: "Below Doc 1" }).click();
+  await sheet.locator('[data-board-add-pane="bdc_1"] .k-row-line').click();
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "show", beside: l.layout.tabs[0]!.panes[0]!.id, edge: "bottom" });
+  // The board closed, nothing left: the empty tab offers a pane.
+  for (const t of ["Design pass", "Doc 1"]) await pane(page, t).locator("[data-pane-close]").click();
+  await page.locator('[data-board-default="lanes"] [data-pane-close]').click();
+  await page.locator("[data-place-add-empty]").click();
+  await expect(sheet).toBeVisible();
 });

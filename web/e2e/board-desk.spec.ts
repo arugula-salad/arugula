@@ -209,7 +209,7 @@ test("the board's own tab first; its PRs fold one row each, and + pane offers it
   // GitHub's mark for its state (#1566): queued, and no "PR" word beside it.
   await expect(fold.locator('[data-pr="queued"]')).toBeVisible();
   await expect(fold.locator(".k-row-kind")).toHaveCount(0);
-  await page.locator("[data-board-add-pane-menu]").click();
+  await page.locator("[data-place-add]").click();
   await expect(page.locator('[data-add-pane-sheet] [data-board-add-pane="bdc_1"]')).toContainText("Design pass");
   await expect(page.locator('[data-add-pane-sheet] [data-board-add-pane="fi_2868"]')).toContainText("#2868");
 });

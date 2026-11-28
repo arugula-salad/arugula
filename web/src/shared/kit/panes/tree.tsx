@@ -7,7 +7,8 @@
 //   its middle (a swap), or onto a tab (./place-drag.ts). A default pane
 //   (the board, Boards, Running) has no title row, so it drags by its grip;
 // - every divider drags, across or down, and the split is kept;
-// - its controls (⤢, ×, and the place's own) are always shown.
+// - its controls (+ beside it, ⤢, ×, and the place's own) are always shown:
+//   a pane is added by the layout, beside one, never by the place's header.
 //
 // A leaf with no item (a default standing behind a pane in its place) isn't
 // drawn; dividers still name their split by the tree's own first panes.
@@ -18,7 +19,7 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { LayoutChild, LayoutEdge, LayoutNode } from "../../proto";
 import { leaves } from "../../place-tree";
 import { useSubscribe } from "../../ui/hooks";
-import { CloseIcon, ExpandIcon, IconButton, PanesIcon, TabsIcon } from "../../ui/icons";
+import { CloseIcon, ExpandIcon, IconButton, PanesIcon, PlusIcon, TabsIcon } from "../../ui/icons";
 import { dragLine } from "./drag-line";
 import { len } from "./geometry";
 import { PaneHead } from "./pane-head";
@@ -68,6 +69,8 @@ export interface TreeProps {
   onFocus: (id: string) => void;
   /** A divider let go: the split (each child's first pane) and its weights. */
   onWeights: (firsts: string[], weights: number[]) => void;
+  /** Add a pane beside this one (its ⊞, as Machines' Split): the place's + Pane, there. */
+  onSplit?: (id: string) => void;
   /** A pane dropped on another, or on a tab (null: a tab of its own). */
   onDrop: (pane: string, target: Exclude<PlaceTarget, null>) => void;
 }
@@ -164,7 +167,7 @@ function Split(props: TreeProps & { dir: "row" | "column"; children_: LayoutChil
 
 const half: Record<LayoutEdge, string> = { left: "is-left", right: "is-right", top: "is-top", bottom: "is-bottom", center: "is-center" };
 
-function Frame({ p, focused, compact, onFocus, onDrop }: TreeProps & { p: PaneItem; compact: boolean }) {
+function Frame({ p, focused, compact, onFocus, onDrop, onSplit }: TreeProps & { p: PaneItem; compact: boolean }) {
   const d = placeDrag.current;
   const over = d && !d.pane.startsWith("tab:") && d.target?.kind === "pane" && d.target.pane === p.id ? d.target.edge : null;
   const isFocused = focused === p.id;
@@ -174,6 +177,11 @@ function Frame({ p, focused, compact, onFocus, onDrop }: TreeProps & { p: PaneIt
   const controls = (
     <span class="k-pane-controls">
       {p.extra}
+      {onSplit && (
+        <IconButton label={`Add a pane beside ${p.title}`} class="bar-btn sq" data-pane-split onClick={() => onSplit(p.id)}>
+          <PlusIcon size="sm" />
+        </IconButton>
+      )}
       {p.move && (
         <IconButton label={`Move ${p.title} to its own tab`} class="bar-btn sq" data-pane-move onClick={p.move}>
           <TabsIcon size="sm" />
