@@ -120,7 +120,7 @@ pub(crate) async fn show_place(c: &Call<'_>, a: ShowPlaceArgs) -> Out {
         state: a.state.as_deref().map(|s| line("state", s)).transpose()?,
     };
     let in_place_of = a.in_place_of.map(|d| d.trim().to_owned()).filter(|d| !d.is_empty());
-    let change = LayoutChange::Show { pane, intent, tab: None, in_place_of };
+    let change = LayoutChange::Show { pane, intent, tab: None, in_place_of, beside: None, edge: None };
     let body = serde_json::to_value(&change).map_err(|e| e.to_string())?;
     let v = c.app().control.cloud(Method::POST, &agent_layout(&place), Some(&body)).await.map_err(said)?;
     let got: LayoutChanged = serde_json::from_value(v).map_err(|e| format!("Arugula cloud answered oddly: {e}"))?;
