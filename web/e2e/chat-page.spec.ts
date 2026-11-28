@@ -419,10 +419,10 @@ test.describe("A room as a pane (Arugula #1522)", () => {
 
   test("a board's + pane offers #agents and its channel; #agents opens beside the board as Chat's room", async ({ page }) => {
     await open(page, `/p/${P}/boards/${PI}`);
-    await page.locator("[data-board-add-pane-menu]").click();
-    await expect(page.locator('[role=menu] [data-board-add-pane="channel"]')).toHaveText(/#Product improvements/);
-    await page.locator('[role=menu] [data-board-add-pane="agents"]').click();
-    await expect.poll(() => posted(page)).toEqual([{ place: `board:${PI}`, change: { op: "show", pane: { kind: "room", ref: AGENTS, title: "#agents", machine: null, state: null }, intent: "beside", tab: "home", in_place_of: null } }]);
+    await page.locator("[data-place-add]").click();
+    await expect(page.locator('[data-add-pane-sheet] [data-board-add-pane="channel"]')).toContainText(/#Product improvements/);
+    await page.locator('[data-add-pane-sheet] [data-board-add-pane="agents"] .k-row-line').click();
+    await expect.poll(() => posted(page)).toEqual([{ place: `board:${PI}`, change: { op: "show", pane: { kind: "room", ref: AGENTS, title: "#agents", machine: null, state: null }, intent: "beside", tab: "home", in_place_of: null, beside: "lanes", edge: "right" } }]);
     const pane = page.locator(`[data-pane-kind="room"] [data-room-pane="${AGENTS}"]`);
     await expect(pane.locator(`[data-room-view="${AGENTS}"] [data-msg]`)).toHaveCount(6);
     await expect(pane.getByRole("textbox", { name: "Message #agents" })).toBeAttached();
