@@ -998,6 +998,115 @@ a.k-row-line {
   overflow: auto;
 }
 
+/* Tree panes (./panes/tree.tsx, Arugula #1589): a place's panes in rows and
+   columns, as Machines' sit. Every divider drags; a title row drags its pane
+   to an edge of another (the half it would take shows) or onto a tab; the
+   controls are always shown. */
+.k-tree {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.k-tree-split {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.k-tree-split.is-column {
+  flex-direction: column;
+}
+.k-tree-child {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+.k-tree-split.is-row > .k-tree-child + .k-tree-divider + .k-tree-child {
+  border-left: 1px solid var(--line);
+}
+.k-tree-split.is-column > .k-tree-child + .k-tree-divider + .k-tree-child {
+  border-top: 1px solid var(--line);
+}
+.k-tree-divider {
+  z-index: 1;
+  flex: 0 0 5px;
+}
+.k-tree-split.is-row > .k-tree-divider {
+  margin: 0 -3px;
+  cursor: col-resize;
+}
+.k-tree-split.is-column > .k-tree-divider {
+  margin: -3px 0;
+  cursor: row-resize;
+}
+.k-tree-divider:hover {
+  background: var(--line-strong);
+}
+.k-tree-pane {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.k-tree.is-beside .k-tree-pane > .k-pane-body {
+  overflow: auto;
+}
+.k-tree-pane > .k-pane-head[data-pane-drag] {
+  cursor: grab;
+}
+.k-tree-pane .k-pane-controls {
+  opacity: 1;
+}
+.k-tree-pane.is-dragged {
+  opacity: 0.5;
+}
+.k-tree-grip-head {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+.k-tree-grip {
+  display: inline-flex;
+  padding: 4px;
+  color: var(--ink-faint);
+  cursor: grab;
+}
+.k-tree-grip:hover {
+  color: var(--ink);
+}
+.k-tree-drop {
+  position: absolute;
+  z-index: 2;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  pointer-events: none;
+}
+.k-tree-drop.is-left {
+  inset: 0 50% 0 0;
+}
+.k-tree-drop.is-right {
+  inset: 0 0 0 50%;
+}
+.k-tree-drop.is-top {
+  inset: 0 0 50% 0;
+}
+.k-tree-drop.is-bottom {
+  inset: 50% 0 0 0;
+}
+.k-tree-drop.is-center {
+  inset: 0;
+}
+.k-tree-ghost {
+  position: fixed;
+  z-index: 50;
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--section);
+  font-size: var(--text-meta);
+  pointer-events: none;
+}
+
 /* ---- 10. Composer: a field that glows on focus, a round send. */
 
 .k-composer {
