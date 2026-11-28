@@ -45,6 +45,8 @@ mod doc_share_ask;
 mod editor_swarm;
 #[cfg(feature = "editor")]
 mod editors;
+#[cfg(all(unix, feature = "labs"))]
+mod place_terminal;
 // Reader lists follow control's chat setting, not a Labs flag (native #203).
 #[cfg(unix)]
 mod chat_readers;
