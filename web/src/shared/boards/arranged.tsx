@@ -20,6 +20,8 @@ import { BoardsIcon, ChatIcon, DocsIcon, IssueIcon, PaneTypeIcon, PrIcon, PulseI
 import type { MenuItem } from "../ui/menu";
 import type { PaneItem } from "../kit/panes/tree";
 import type { OpenPr } from "./text";
+import { BoardPanel } from "./view";
+import { IssuePane, issueRef } from "./issue-pane";
 
 /** The board's place: its layout record's key. */
 export const boardPlace = (id: string) => `board:${id}`;
@@ -81,9 +83,18 @@ export function PaneBody({ p, project, platform, own }: { p: LayoutPane; project
   // A prompt's pane is its terminal, its question over it (`PromptAsk`, the pane's `above`).
   if ((p.kind === "terminal" || p.kind === "prompt") && api.LiveWork) return <api.LiveWork machine={p.machine!} pane={pane} />;
   if (p.kind === "prompt" && api.LiveAsk) return <api.LiveAsk machine={p.machine!} pane={pane} />;
-  // A mirrored issue is GitHub's (#1602), as a PR pane's way out is.
-  const issue = p.kind === "issue" ? /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(p.ref) : null;
-  const href = p.kind === "run" ? platform(`/p/${project}/runs/${p.ref}`) : p.kind === "card" ? platform(`/p/${project}/issues/${p.ref}`) : p.kind === "doc" ? platform(`/p/${project}/docs/${p.ref}`) : p.kind === "board" ? platform(`/p/${project}/boards/${p.ref}`) : issue ? `https://github.com/${issue[1]}/issues/${issue[2]}` : /^https?:\/\//.test(p.ref) ? p.ref : undefined;
+  // A board is drawn in the pane (#1613): its lanes, compact, with ⤢ to its page.
+  if (p.kind === "board" && p.ref.startsWith("brd_"))
+    return (
+      <div class="board-in-pane">
+        <BoardPanel id={p.ref} platform={platform} placement="pane" />
+      </div>
+    );
+  // A mirrored issue is GitHub's (#1602), as a PR pane's way out is; it's read into the pane (#1613).
+  const issue = p.kind === "issue" ? issueRef(p.ref) : null;
+  const gh = issue && `https://github.com/${issue.repo}/issues/${issue.number}`;
+  if (gh) return <IssuePane project={project} item={p.ref} title={p.title} href={gh} />;
+  const href = p.kind === "run" ? platform(`/p/${project}/runs/${p.ref}`) : p.kind === "card" ? platform(`/p/${project}/issues/${p.ref}`) : p.kind === "doc" ? platform(`/p/${project}/docs/${p.ref}`) : p.kind === "board" ? platform(`/p/${project}/boards/${p.ref}`) : /^https?:\/\//.test(p.ref) ? p.ref : undefined;
   return (
     <div class="board-pane-note">
       {p.state && <p class="m-meta">{p.state}</p>}
@@ -152,7 +163,8 @@ export function paneItem(p: LayoutPane, o: { body: ComponentChildren; above?: Co
     dim: p.offline,
     size: p.size ?? undefined,
     move: o.move,
-    max: o.max,
+    // A board pane's ⤢ is its page's, in its head (#1613).
+    max: p.kind === "board" ? undefined : o.max,
     close: o.close,
     extra: o.restore ? (
       <button type="button" class="link m-meta" data-pane-restore={p.in_place_of ?? ""} onClick={o.restore.run}>
