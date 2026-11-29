@@ -5445,7 +5445,7 @@
             ]
           },
           "pane": {
-            "description": "place: What the pane shows: doc, pr, preview, run, terminal, card, or prompt (a blocked agent's permission or question, answered there).",
+            "description": "place: What the pane shows: doc, pr, preview, run, terminal, card, prompt (a blocked agent's permission or question, answered there), room, board or issue.",
             "type": "string"
           },
           "path": {
@@ -5494,7 +5494,7 @@
           },
           "ref": {
             "default": "",
-            "description": "place: What it is, by pane: a Doc's id, OWNER/REPO#N, a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_..., or the waiting pane's %N. Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.",
+            "description": "place: What it is, by pane: a Doc's id, OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_... (a card), a room's id, brd_..., or the waiting pane's %N. Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.",
             "type": "string"
           },
           "repo": {
@@ -5693,7 +5693,7 @@
             ]
           },
           "pane": {
-            "description": "place: What the pane shows: doc, pr, preview, run, terminal, card, or prompt (a blocked agent's permission or question, answered there).",
+            "description": "place: What the pane shows: doc, pr, preview, run, terminal, card, prompt (a blocked agent's permission or question, answered there), room, board or issue.",
             "type": "string"
           },
           "path": {
@@ -5734,7 +5734,7 @@
           },
           "ref": {
             "default": "",
-            "description": "place: What it is, by pane: a Doc's id, OWNER/REPO#N, a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_..., or the waiting pane's %N. Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.",
+            "description": "place: What it is, by pane: a Doc's id, OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_... (a card), a room's id, brd_..., or the waiting pane's %N. Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.",
             "type": "string"
           },
           "repo": {

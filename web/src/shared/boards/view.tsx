@@ -785,6 +785,7 @@ export function BoardPanel({
               <AddPaneSheet
                 project={view.board.project}
                 own={paneOwn}
+                here={id}
                 near={near}
                 close={() => setPaneSheet(false)}
                 add={(p, where) => void addPane(arranged, tabNow, p, where).then((pane) => pane && setFocused(pane))}

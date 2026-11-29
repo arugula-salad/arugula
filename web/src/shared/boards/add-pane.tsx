@@ -16,9 +16,9 @@ export type Where = { beside: string | null; edge: LayoutEdge } | { tab: "new" }
 
 type Place = "right" | "below" | "tab";
 
-export function AddPaneSheet({ project, own, near, close, add }: { project: string; own?: Own; near: { id: string; title: string } | null; close: () => void; add: (pane: LayoutNewPane, where: Where) => void }) {
+export function AddPaneSheet({ project, own, here, near, close, add }: { project: string; own?: Own; /** The board it's on, not offered. */ here?: string; near: { id: string; title: string } | null; close: () => void; add: (pane: LayoutNewPane, where: Where) => void }) {
   const [place, setPlace] = useState<Place>("right");
-  const sources = usePlaceSources(project, own);
+  const sources = usePlaceSources(project, own, here);
   const pick = (pane: LayoutNewPane) => {
     add(pane, place === "tab" ? { tab: "new" } : { beside: near?.id ?? null, edge: place === "below" ? "bottom" : "right" });
     close();

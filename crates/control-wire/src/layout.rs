@@ -163,9 +163,14 @@ pub enum PaneKind {
     Card,
     /// A blocked agent's permission or question (`ref` its pane, `%N`).
     Prompt,
-    /// A chat room: #agents or a board's channel (`ref` its room's id,
-    /// `ob_…`; Arugula #1522).
+    /// A chat room: a channel, a DM or an object's thread (`ref` its
+    /// room's id; Arugula #1522, #1602).
     Room,
+    /// A board (`ref` `brd_…`; Arugula #1602).
+    Board,
+    /// A mirrored issue (`ref` `owner/repo#N`; Arugula #1602). A native
+    /// issue is a [`PaneKind::Card`].
+    Issue,
     /// A kind this side doesn't know yet.
     #[serde(other)]
     Other,

@@ -14,7 +14,7 @@
 // made up here (./place-layout-fake.ts).
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { overview, P, staffRoomOn } from "./overview-fixture";
+import { B, overview, P, staffRoomOn } from "./overview-fixture";
 import { fakeLayouts, type FakeLayouts } from "./place-layout-fake";
 
 test.use({ permissions: ["local-network-access"], viewport: { width: 1440, height: 900 } });
@@ -251,4 +251,22 @@ test("Add a pane is Open anything: kinds while empty, a search across them, and 
   await expect(sheet.locator('[data-open-anything-kind="doc"]')).toHaveCount(0);
   await sheet.locator("[data-open-anything-box]").press("Enter");
   await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "show", pane: { kind: "run", ref: "run_1" } });
+});
+
+test("Open anything offers the project's boards and its GitHub issues, as board and issue panes that open their pages (#1602)", async ({ page }) => {
+  await page.route(`**/api/projects/${P}/work?*`, (r) =>
+    r.fulfill({ json: { project: P, items: [{ pointer: { kind: "forge_item", id: "fi_9" }, source: "github", kind: "issue", repo: "arugula-salad/arugula", number: 9, title: "Sidebar caret", state: "open", assignees: [], updated_at: 3 }], next: null } }),
+  );
+  const l = await open(page);
+  await page.locator("[data-place-add]").click();
+  const sheet = page.locator("[data-add-pane-sheet]");
+  await expect(sheet.locator('[data-open-anything-kind="board"]')).toContainText("Launch");
+  await sheet.locator('[data-open-anything-row="arugula-salad/arugula#9"] .k-row-line').click();
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "show", pane: { kind: "issue", ref: "arugula-salad/arugula#9" } });
+  await expect(pane(page, "#9 Sidebar caret").locator("[data-pane-open]")).toHaveAttribute("href", "https://github.com/arugula-salad/arugula/issues/9");
+  await page.locator("[data-place-add]").click();
+  await sheet.locator("[data-open-anything-box]").fill("launch");
+  await sheet.locator(`[data-open-anything-row="${B}"] .k-row-line`).click();
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "show", pane: { kind: "board", ref: B, title: "Launch" } });
+  await expect(pane(page, "Launch").locator("[data-pane-open]")).toBeVisible();
 });

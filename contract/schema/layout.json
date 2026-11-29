@@ -661,7 +661,17 @@
             },
             {
               "const": "room",
-              "description": "A chat room: #agents or a board's channel (`ref` its room's id,\n`ob_…`; Arugula #1522).",
+              "description": "A chat room: a channel, a DM or an object's thread (`ref` its\nroom's id; Arugula #1522, #1602).",
+              "type": "string"
+            },
+            {
+              "const": "board",
+              "description": "A board (`ref` `brd_…`; Arugula #1602).",
+              "type": "string"
+            },
+            {
+              "const": "issue",
+              "description": "A mirrored issue (`ref` `owner/repo#N`; Arugula #1602). A native\nissue is a [`PaneKind::Card`].",
               "type": "string"
             },
             {

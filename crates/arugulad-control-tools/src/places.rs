@@ -38,9 +38,9 @@ pub(crate) const SHOW: Kind = Kind {
 pub struct ShowPlaceArgs {
     /// board brd_... or overview (overview prj_... for another project).
     pub place: String,
-    /// What the pane shows: doc, pr, preview, run, terminal, card, or prompt (a blocked agent's permission or question, answered there).
+    /// What the pane shows: doc, pr, preview, run, terminal, card, prompt (a blocked agent's permission or question, answered there), room, board or issue.
     pub pane: String,
-    /// What it is, by pane: a Doc's id, OWNER/REPO#N, a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_..., or the waiting pane's %N. Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.
+    /// What it is, by pane: a Doc's id, OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_... (a card), a room's id, brd_..., or the waiting pane's %N. Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.
     #[serde(rename = "ref", default)]
     pub target: String,
     /// Its title, one line.
@@ -86,7 +86,7 @@ async fn place_of(c: &Call<'_>, asked: &str) -> Result<String, String> {
 fn kind_of(s: &str) -> Result<PaneKind, String> {
     match serde_json::from_value(json!(s.trim())) {
         Ok(PaneKind::Other) | Err(_) => {
-            Err(format!("pane is doc, pr, preview, run, terminal, card, prompt or room, not {s:?}"))
+            Err(format!("pane is doc, pr, preview, run, terminal, card, prompt, room, board or issue, not {s:?}"))
         }
         Ok(k) => Ok(k),
     }
@@ -339,6 +339,8 @@ mod tests {
     fn a_pane_kind_is_one_of_seven() {
         assert_eq!(kind_of("prompt"), Ok(PaneKind::Prompt));
         assert_eq!(kind_of("room"), Ok(PaneKind::Room));
+        assert_eq!(kind_of("board"), Ok(PaneKind::Board));
+        assert_eq!(kind_of("issue"), Ok(PaneKind::Issue));
         assert_eq!(kind_of(" doc "), Ok(PaneKind::Doc));
         assert!(kind_of("hologram").unwrap_err().contains("doc, pr, preview"));
     }
