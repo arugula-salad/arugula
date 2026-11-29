@@ -707,3 +707,52 @@ test("a board's lead line says when its lead isn't reachable", () => {
   assert.equal(leadReachWords("offline"), "(offline)");
   assert.equal(leadReachWords("lost"), "(not reachable: take the lead with board_write lead_board)");
 });
+
+// The Steps chart (Arugula #1614): columns, arrows, the chain and the strip.
+import { stepChart, stepLinks, linksOf, waitWords } from "../src/shared/boards/steps.ts";
+
+const srow = (id, n, lane, o = {}) => ({ id, lane, status: "none", attachments: [], pointer: { kind: "issue", id: `iss_${n}` }, live: { kind: "native", number: n, title: `T${n}`, state: lane === "done" ? "closed" : "open" }, ...o });
+const rel = (kind, direction, n) => ({ id: `rel_${kind}${direction}${n}`, kind, direction, source: "agent", item: `iss_${n}`, removable: true });
+
+test("Steps: a row's blocks and before links are arrows from what comes first, each once, and a stacked PR's after mark is one too", () => {
+  const a = srow("row_a", 1, "next", { step: 1, place: 1, relations: [rel("before", "out", 2), rel("relates", "out", 3)] });
+  const b = srow("row_b", 2, "next", { step: 2, place: 2, relations: [rel("before", "in", 1), rel("blocks", "out", 3)] });
+  const c = srow("row_c", 3, "next", { step: 3, place: 3, relations: [rel("blocks", "in", 2), rel("relates", "in", 1)] });
+  const pr = { id: "att_1", role: "work", pointer: { kind: "forge_item", id: "fi_9" }, live: { kind: "pr", number: 3100, repo: "acme/app", title: "base", state: "open" } };
+  const d = srow("row_d", 4, "review", { step: 1, place: 1, attachments: [pr] });
+  const e = srow("row_e", 5, "review", { step: 1, place: 1, marks: [{ kind: "after", number: 3100, repo: "acme/app" }] });
+  const links = stepLinks([a, b, c, d, e], ["row_a", "row_b", "row_c"]);
+  assert.deepEqual(
+    links.map((l) => [l.from, l.to, l.kind, l.chain]),
+    [
+      ["row_a", "row_b", "before", true],
+      ["row_b", "row_c", "blocks", true],
+      ["row_d", "row_e", "after", false],
+    ],
+  );
+  assert.deepEqual(linksOf("row_b", links).length, 2);
+  assert.equal(waitWords(links[1], b), "blocked by #2");
+});
+
+test("Steps: bars sit in their step, or their place with done rows shown; rows nothing links to are the phase's strip", () => {
+  const view = {
+    groups: [{ id: "zon_1", title: "Phase A", rev: 1 }],
+    chain: ["row_b", "row_c"],
+    zones: [
+      { id: "lane_next", kind: "lane", title: "Next", rev: 0, rows: [srow("row_b", 2, "next", { group: "zon_1", step: 1, place: 2, relations: [rel("before", "out", 3), rel("before", "in", 1)] }), srow("row_c", 3, "next", { group: "zon_1", step: 2, place: 3, relations: [rel("before", "in", 2)] }), srow("row_x", 9, "next", { group: "zon_1", step: 1, place: 1 })] },
+      { id: "lane_done", kind: "lane", title: "Done", rev: 0, rows: [srow("row_a", 1, "done", { group: "zon_1", place: 1, relations: [rel("before", "out", 2)] })] },
+    ],
+  };
+  const open = stepChart(view, { done: false });
+  assert.equal(open.cols, 2);
+  assert.deepEqual(open.phases[0].lines.map((l) => [l.row.id, l.col, l.chain, l.waiting]), [["row_b", 1, true, false], ["row_c", 2, true, true]]);
+  assert.deepEqual(open.phases[0].loose.map((r) => r.id), ["row_x"]);
+  assert.deepEqual(open.phases[0].lines[1].waits, ["after #2"]);
+  assert.deepEqual(open.chain, ["#2", "#3"]);
+  const all = stepChart(view, { done: true });
+  assert.equal(all.cols, 3);
+  assert.deepEqual(all.phases[0].lines.map((l) => [l.row.id, l.col]), [["row_a", 1], ["row_b", 2], ["row_c", 3]]);
+  assert.deepEqual(all.phases[0].lines[1].waits, ["after #1 (done)"]);
+  assert.equal(all.links.find((l) => l.from === "row_a").met, true);
+  assert.deepEqual([all.phases[0].open, all.phases[0].done], [3, 1]);
+});
