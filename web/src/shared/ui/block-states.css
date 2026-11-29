@@ -99,13 +99,15 @@
   margin-top: var(--space-1);
 }
 
-/* Two classes: a page's own `h3` rule (the phone sheet's) must not win. */
+/* Two classes: a page's own `h3` rule (the phone sheet's) must not win.
+   The headline is quiet, dim in the sans, never the display face: nothing
+   here needs reading first (Arugula #1625). */
 .empty-state-card > .empty-state-title {
   margin: 0;
-  color: var(--ink);
+  color: var(--ink-dim);
   font-family: inherit;
   font-size: var(--text-title);
-  font-weight: 600;
+  font-weight: 500;
   line-height: 20px;
   letter-spacing: 0;
   text-transform: none;
