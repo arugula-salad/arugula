@@ -12,9 +12,10 @@
 // - An agent's tab is its session: its transcript (an agent block's
 //   Markdown, its tool calls folded to a line; a terminal's last lines in a
 //   well), read from its machine through the page's own connection while
-//   the tab is open, never through control (#1271); Claude Code's screen in
-//   a terminal folded the same way (shared/transcript.ts); `v` shows the pane
-//   itself, live, in a well. Its composer writes to it as the peek did: an
+//   the tab is open, never through control (#1271); Claude Code in a
+//   terminal, its conversation read from its transcript file and folded the
+//   same way (#1591), never its screen; `v` shows the pane itself, live, in
+//   a well. It stays where you scrolled; at the bottom, it follows. Its composer writes to it as the peek did: an
 //   agent block at its next tool call, a terminal typed with Enter, a
 //   cloud workspace's session in its thread; Silence and Stop sit beside
 //   it. A teammate's session, or one on a machine this page doesn't reach,
@@ -33,7 +34,7 @@
 
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { ChatRoom, InboxItem, SessionView } from "../shared/proto";
+import type { ChatRoom, InboxItem, PaneConversation, SessionView } from "../shared/proto";
 import { agentName, rungOf } from "../shared/agent-name";
 import { boards } from "../shared/boards/store";
 import { chat } from "../shared/chat-store";
@@ -54,7 +55,7 @@ import { needAge, needsYou, needsYouRank } from "../shared/needs-you";
 import { PlatformApiContext, usePlatformApi, type ChatNav } from "../shared/platform-api";
 import { surfacesFor } from "../shared/surfaces";
 import { cleanTitle } from "../shared/titles";
-import { isClaudeScreen, lastLines } from "../shared/transcript";
+import { lastLines } from "../shared/transcript";
 import { useSubscribe } from "../shared/ui/hooks";
 import type { MenuItem } from "../shared/ui/menu";
 import type { Fleet, FleetPane } from "../shell/fleet";
@@ -339,12 +340,24 @@ function useThread(t: Extract<PanelTarget, { kind: "thread" }> | null): { shown:
   };
 }
 
-/** A transcript that keeps its newest line in sight as it grows. */
+/** How near the bottom counts as at it, in pixels. */
+const AT_END_PX = 24;
+
+/** A transcript that opens at its newest line and follows it as it grows,
+ * while you're at the bottom: scrolled up, it stays where you are (#1591). */
 function Tail({ children, text }: { children: ComponentChildren; text: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  useEffect(() => {
+    const box = ref.current?.closest<HTMLElement>("[data-panel-body]");
+    if (!box) return;
+    const on = () => (atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight <= AT_END_PX);
+    box.addEventListener("scroll", on, { passive: true });
+    return () => box.removeEventListener("scroll", on);
+  }, []);
   useLayoutEffect(() => {
     const box = ref.current?.closest<HTMLElement>("[data-panel-body]");
-    if (box) box.scrollTop = box.scrollHeight;
+    if (box && atEnd.current) box.scrollTop = box.scrollHeight;
   }, [text]);
   return <div ref={ref}>{children}</div>;
 }
@@ -370,7 +383,10 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
   const read = pane ? { host: pane.host, id: pane.id } : box?.state === "connected" && block !== null && !hosted?.card.parked ? { host: box.name, id: block } : null;
   // An agent block's lines (a cloud workspace's too) are its transcript, in Markdown.
   const md = pane ? pane.info.type === "agent" : !!hostedId;
-  const lines = useLines(fleet, read, md);
+  // Claude Code in a terminal: its conversation, not its screen (#1591).
+  const convoOf = !!pane && !md && kindOf(pane) === "agent";
+  const lines = useLines(fleet, convoOf ? null : read, md);
+  const convo = useConversation(fleet, convoOf ? read : null);
 
   // Ended: its agent exited, its cloud session is done, or its pane is gone from a machine the page reaches.
   const exited = pane?.info.reason?.kind === "exited" ? pane.info.reason.since_ms : undefined;
@@ -424,14 +440,27 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
       says = "Its pane is gone from its machine, so its lines are too.";
     }
   }
-  const text = tail?.join("\n") ?? "";
-  // Claude Code in a terminal: its screen, its tool calls folded as an agent block's are.
-  const claude = !md && !!pane && kindOf(pane) === "agent" && isClaudeScreen(text);
+  const text = convoOf ? (convo && "markdown" in convo ? convo.markdown : "") : (tail?.join("\n") ?? "");
   const body = (
     <>
-      <Tail text={text}>
-        {(md || claude) && tail?.length ? (
-          <Transcript text={text} claude={claude} data-panel-transcript={key} data-panel-live={read ? "" : undefined} />
+      <Tail key={key} text={text}>
+        {convoOf && read ? (
+          !convo ? (
+            <PanelNote data-panel-conversation="reading">Reading its conversation…</PanelNote>
+          ) : "none" in convo ? (
+            <PanelNote data-panel-conversation="none">
+              {convo.none}{" "}
+              {term && (
+                <Button data-panel-show-terminal onClick={() => setView("terminal")}>
+                  Show the terminal
+                </Button>
+              )}
+            </PanelNote>
+          ) : (
+            <Transcript text={text} data-panel-transcript={key} data-panel-conversation={convo.session} data-panel-live="" />
+          )
+        ) : md && tail?.length ? (
+          <Transcript text={text} data-panel-transcript={key} data-panel-live={read ? "" : undefined} />
         ) : (
           <Well>
             <pre data-panel-transcript={key} data-panel-live={read ? "" : undefined}>
@@ -649,6 +678,54 @@ function useLines(fleet: Fleet, at: { host: string; id: number } | null, md: boo
     };
   }, [key, md]);
   return lines;
+}
+
+/** A terminal's Claude Code conversation as its machine reads it from the
+ * transcript file (`GET /api/panes/N/conversation`, #1591), read again while
+ * its tab is open: its Markdown comes again only when it grew. `none` says
+ * why there's none to show: no conversation found, or a machine too old to
+ * read one. */
+type Convo = { session: string; markdown: string } | { none: string };
+
+function useConversation(fleet: Fleet, at: { host: string; id: number } | null): Convo | null {
+  const [convo, setConvo] = useState<Convo | null>(null);
+  const key = at ? `${at.host}:${at.id}` : "";
+  useEffect(() => {
+    setConvo(null);
+    if (!at) return;
+    let live = true;
+    let rev = "";
+    const read = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const res = await fleet.request(at.host, "GET", `/api/panes/${at.id}/conversation${rev ? `?rev=${enc(rev)}` : ""}`);
+        if (!live) return;
+        if (res.status === 404 || res.status === 405) {
+          setConvo({ none: `Arugula on ${shortHost(at.host)} is too old to read Claude Code's conversation here: update it.` });
+          return;
+        }
+        if (!res.ok) return;
+        const c = await res.json<PaneConversation>();
+        if (!live) return;
+        if (!c.session) {
+          rev = "";
+          setConvo({ none: c.why ?? "No Claude Code conversation was found in this terminal." });
+        } else if (c.markdown != null) {
+          rev = c.rev;
+          setConvo({ session: c.session, markdown: c.markdown });
+        }
+      } catch {
+        // Its machine isn't reachable now: what it had stays.
+      }
+    };
+    void read();
+    const t = setInterval(() => void read(), LINES_EVERY_MS);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [key]);
+  return convo;
 }
 
 /** A cloud workspace's session as the platform has it, read again while its tab is open. */
