@@ -151,8 +151,10 @@ test.describe("Agents (Arugula #1522)", () => {
     await expect(section.locator('[data-agents-board="brd_00000000000000000000000000000005"]')).toBeVisible();
     // It collapses as the others do.
     await section.locator("h2 button").click();
+    await expect(section.locator("h2 button")).toHaveAttribute("aria-expanded", "false");
     await expect(section.locator("[data-kit=row]")).toHaveCount(0);
     await section.locator("h2 button").click();
+    await expect(section.locator("h2 button")).toHaveAttribute("aria-expanded", "true");
     await expect(section.locator('[data-agents-room]')).toBeVisible();
   });
 

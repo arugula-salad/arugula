@@ -186,6 +186,7 @@ const messages: Record<string, ChatMessage[]> = {
   ],
 };
 
+let sidebar: unknown = { starred: [], sections: [], collapsed: [], sorts: {} };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 window.fetch = async (input, init) => {
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
@@ -206,7 +207,11 @@ window.fetch = async (input, init) => {
       hosted: false,
     });
   if (path === "/api/chat") return json({ rooms, threads_unread: 2, threads_mentions: 0 });
-  if (path === "/api/chat/sidebar") return json({ starred: [], sections: [], collapsed: [], sorts: {} });
+  // Control keeps the sidebar it is given and answers a PUT with it (the store adopts the answer).
+  if (path === "/api/chat/sidebar") {
+    if (method === "PUT") sidebar = JSON.parse(String(init!.body));
+    return json(sidebar);
+  }
   if (path === `/api/projects/${P}/boards`) return json({ project: P, boards: boardList });
   const object = /^\/api\/chat\/targets$/.exec(path);
   if (object && method === "POST") {
