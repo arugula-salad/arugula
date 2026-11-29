@@ -35,7 +35,9 @@ import org.junit.runner.RunWith
  * person signing in). `team` names a team's project with `grant_board`, a
  * board with a grant the person gave, and `run_board`, one with no lead and
  * no grant (Arugula #1456). `todo` is a stand-in agent's to-do in `team`
- * (its prp_ id, Arugula #1470), marked Done under Needs you with `todo_note`. Something else allows the sign-in: the app writes its
+ * (its prp_ id, Arugula #1470), marked Done under Needs you with `todo_note`.
+ * `card` (any value) says `room` has an agent's start card (Arugula #1599):
+ * the test taps Approve on it and sees it read approved. Something else allows the sign-in: the app writes its
  * ticket to `files/handoff/ticket`, and the test waits for the address the
  * Allow was sent to in `files/handoff/callback` and types it in. Screenshots
  * go to `files/handoff` as PNGs.
@@ -281,7 +283,26 @@ class AppFlowTest {
         val page = runBlocking { App.model.control!!.call("GET", "/api/chat/rooms/$room/messages") }
         check(page.contains(marker)) { "the message isn't in its room" }
         shot("4-chat")
+        // An agent's start card (`ask_approval`, Arugula #1599) is in the room: it
+        // shows waiting with Approve and Deny, neither a default; Approve answers
+        // it as the web does, and the card then reads approved.
+        if (!args.getString("card").isNullOrEmpty()) card()
         tap("back")
+    }
+
+    /** The room's start card: waiting with its two buttons, tapped Approve, then approved with no buttons. */
+    private fun card() {
+        fun state() = rule.onAllNodes(hasTestTag("proposal-state")).fetchSemanticsNodes()
+            .flatMap { it.config.getOrElse(SemanticsProperties.Text) { emptyList() } }.joinToString("") { it.text }.lowercase()
+        until("the room's approval card", 30_000) { rule.onAllNodes(hasTestTag("proposal-state")).fetchSemanticsNodes().isNotEmpty() }
+        check(state() == "waiting") { "the card should be waiting: ${state()}" }
+        wait("proposal-approve")
+        wait("proposal-deny")
+        shot("4-card-waiting")
+        tap("proposal-approve")
+        until("the card to read approved", 30_000) { state() == "approved" }
+        shot("4-card-approved")
+        check(rule.onAllNodes(hasTestTag("proposal-approve")).fetchSemanticsNodes().isEmpty()) { "an answered card still has Approve" }
     }
 
     private fun terminalText() = rule.onAllNodes(hasTestTag("terminal")).fetchSemanticsNodes()

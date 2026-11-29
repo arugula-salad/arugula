@@ -236,6 +236,8 @@ data class Need(
         data class Deploy(val item: InboxItem) : Target
         /** An agent's to-do for you (Arugula #1470): it opens in its row, answered Done or Can't with a note. */
         data class Todo(val item: InboxItem) : Target
+        /** An agent's approval card for you (Arugula #1599): answered Approve or Deny in its row. */
+        data class Card(val item: InboxItem) : Target
     }
 }
 
@@ -328,6 +330,11 @@ class HomeState(project: Project?, fleet: HomeFleet, model: HomeModel, inbox: Li
         for (i in inbox) {
             if (!i.isTodo || (i.subject.project ?: project.id) != project.id || i.doneAt != null || i.forTeammate(me)) continue
             needs += Need("todo:${i.id}", i.id, 1, i.since, i.from.name ?: "Your agent", Standing.ASKS, "A to-do for you", i.title, false, Need.Target.Todo(i))
+        }
+        // Your agents' approval cards, as the Inbox lists them (Arugula #1599).
+        for (i in inbox) {
+            if (!i.isCard || (i.subject.project ?: project.id) != project.id || i.doneAt != null || i.forTeammate(me)) continue
+            needs += Need("card:${i.id}", i.id, 1, i.since, i.from.name ?: "Your agent", Standing.ASKS, "An approval card", i.title, false, Need.Target.Card(i))
         }
         needs.sortWith(compareBy({ it.rank }, { it.since }, { it.id }))
 
@@ -456,6 +463,7 @@ fun HomeScreen(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveChat) {
                                     is Need.Target.OnBoard -> nav.push(Dest.BoardThread(t.board))
                                     is Need.Target.Session -> peek = Peeked.Hosted(t.s)
                                     is Need.Target.Deploy -> heading?.let { h -> h.inbox.later { openOnPlatform(context, h.model.url, t.item.subject.url) } }
+                                    is Need.Target.Card -> if (!t.item.seen) heading?.inbox?.later { mark(t.item, seen = true) }
                                     is Need.Target.Todo -> {
                                         expanded[t.item.id] = expanded[t.item.id] != true
                                         if (!t.item.seen) heading?.inbox?.later { mark(t.item, seen = true) }
@@ -471,7 +479,7 @@ fun HomeScreen(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveChat) {
                                     }
                                 }
                             } else {
-                                NeedAnswer(n, api, model) { said ->
+                                NeedAnswer(n, api, model, heading?.inbox) { said ->
                                     folded["${n.id}|${n.ask}"] = true
                                     toast("${n.who}: $said")
                                     coroutines.launch { refresh(soon = true) }

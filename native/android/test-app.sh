@@ -17,7 +17,9 @@
 # test presses, and ARUGULA_RUN_BOARD, one with no lead and no grant, whose
 # Run this board it presses (Arugula #1456). ARUGULA_TODO is a stand-in
 # agent's to-do in ARUGULA_TEAM (its prp_ id, Arugula #1470), marked Done under
-# Needs you there with ARUGULA_TODO_NOTE. Screenshots land in HANDOFF. A URL on 127.0.0.1 is the
+# Needs you there with ARUGULA_TODO_NOTE. ARUGULA_CARD=1: the staff room has an
+# agent's start card (an `ask_approval` proposal, Arugula #1599): the test taps
+# Approve on it and sees it read approved. Screenshots land in HANDOFF. A URL on 127.0.0.1 is the
 # host's: its port is reversed onto the device.
 #
 # It uses the device adb already has (ANDROID_SERIAL), else boots the AVD
@@ -66,7 +68,7 @@ args=(-e control "$url" -e machine "$machine" -e room "$room")
 # vanish, and a question's words would split, so each is quoted for the
 # device's shell, and left out when empty.
 for kv in "board=${ARUGULA_BOARD:-}" "ask=${ARUGULA_ASK:-}" "team=${ARUGULA_TEAM:-}" "grant_board=${ARUGULA_GRANT_BOARD:-}" "run_board=${ARUGULA_RUN_BOARD:-}" \
-  "todo=${ARUGULA_TODO:-}" "todo_note=${ARUGULA_TODO_NOTE:-}"; do
+  "todo=${ARUGULA_TODO:-}" "todo_note=${ARUGULA_TODO_NOTE:-}" "card=${ARUGULA_CARD:-}"; do
   [ -z "${kv#*=}" ] || args+=(-e "${kv%%=*}" "'${kv#*=}'")
 done
 

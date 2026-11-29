@@ -46,6 +46,9 @@ import kotlinx.coroutines.launch
 /** An agent's to-do, answered Done or Can't. */
 val InboxItem.isTodo get() = answer?.via == "todo"
 
+/** An agent's approval card (a proposal answered Approve or Deny). */
+val InboxItem.isCard get() = answer?.via == "card" && subject.type == "proposal"
+
 /** Why the agent can't do it: its `Why: …` line, without the label. */
 val InboxItem.why get() = lines.firstOrNull { it.startsWith("Why: ") }?.removePrefix("Why: ")
 

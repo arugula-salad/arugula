@@ -321,7 +321,7 @@ fun ChatRoomScreen(
                 val prev = shown.getOrNull(i - 1)
                 Column {
                     if (prev == null || !sameDay(prev.at, m.at)) DayRule(m.at)
-                    MessageView(m, prev != null && continues(prev, m))
+                    MessageView(m, prev != null && continues(prev, m), if (m.isProposal) ({ ProposalCard(api, room, m) }) else null)
                 }
             }
             item { Spacer(Modifier.height(8.dp)) }
@@ -393,9 +393,9 @@ private fun DayRule(at: Long) {
 private const val FOLD_LINES = 12
 private const val FOLD_CHARS = 900
 
-/** One message: the avatar beside the first of a run with the name and time on one line, then the text, tight. */
+/** One message: the avatar beside the first of a run with the name and time on one line, then the text, tight. An approval [card] (Arugula #1599) is drawn in place of its text. */
 @Composable
-private fun MessageView(m: ChatMessage, continues: Boolean) {
+private fun MessageView(m: ChatMessage, continues: Boolean, card: (@Composable () -> Unit)? = null) {
     var expanded by remember { mutableStateOf(false) }
     val long = m.text.length > FOLD_CHARS || m.text.split('\n').size > FOLD_LINES
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (continues) 2.dp else 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -414,7 +414,9 @@ private fun MessageView(m: ChatMessage, continues: Boolean) {
                 }
             }
             m.quote?.takeIf { it.isNotEmpty() }?.let { CodeBlock(it) }
-            if (m.text.isNotEmpty()) {
+            if (card != null) {
+                card()
+            } else if (m.text.isNotEmpty()) {
                 ChatText(if (long && !expanded) fold(m.text) else m.text)
                 if (long) Text(if (expanded) "Show less" else "Show more", Modifier.clickable { expanded = !expanded }, style = Face.mono(12.sp, FontWeight.Bold), color = Palette.accent)
             }
