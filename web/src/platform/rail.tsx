@@ -142,7 +142,11 @@ export function PlatformRail() {
     </a>
   );
   const shows = surfacesFor(session.me?.account, shown).rail;
-  return <Rail brand={brand} marks={marks} onProjects={() => openGoTo("projects")} places={places.filter((p) => shows.includes(p.key)).map(railPlace)} foot={foot.map(railPlace)} me={<AccountButton />} />;
+  // What's for you in the project you're in is on its Overview, not its mark; another's stays on its mark (#1617). Not the phone's bar.
+  const here = marks.find((m) => m.here)?.count ?? 0;
+  const railPlaces = places.map((p) => (p.key === "overview" && here ? { ...p, count: { n: here, mention: false } } : p));
+  const railMarks = marks.map((m) => (m.here ? { ...m, count: 0 } : m));
+  return <Rail brand={brand} marks={railMarks} onProjects={() => openGoTo("projects")} places={railPlaces.filter((p) => shows.includes(p.key)).map(railPlace)} foot={foot.map(railPlace)} me={<AccountButton />} />;
 }
 
 /** The place you're in's views, in the bar (Arugula #1345): the Overview's

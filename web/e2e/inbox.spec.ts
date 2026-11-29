@@ -80,7 +80,7 @@ test("a row answers in place, and stays as its receipt", async ({ page }) => {
   await expect(row(page, "prp_1")).toContainText("Start by you");
 });
 
-test("↵ goes to an item's place in another project, and esc comes back", async ({ page }) => {
+test("↵ goes to an item's place in another project, its count moving from its mark to the Overview (#1617), and esc comes back", async ({ page }) => {
   await openInbox(page);
   await away(page);
   // j to the mention: past Arugula's approval.
@@ -91,11 +91,18 @@ test("↵ goes to an item's place in another project, and esc comes back", async
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/p/${SITE}[^/]*/boards`));
   await expect(page.locator(`[data-rail] [data-project-mark="${SITE}"]`)).toHaveAttribute("aria-current", "true");
+  // What's for you in the project you're in is on its Overview; another's, on its mark.
+  await expect(page.locator('[data-rail] [data-open-overview] [data-count]')).toHaveText("1");
+  await expect(page.locator(`[data-rail] [data-project-mark="${SITE}"] [data-count]`)).toHaveCount(0);
+  await expect(page.locator(`[data-rail] [data-project-mark="${ARUGULA}"] [data-count]`)).toHaveText("1");
   // Boards' filter takes the keys as it draws: the page's, then Escape.
   await away(page);
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/inbox$/);
   await expect(page.locator("[data-platform-inbox]")).toBeVisible();
+  // In no project, each count is on its mark.
+  await expect(page.locator(`[data-rail] [data-project-mark="${SITE}"] [data-count]`)).toHaveText("1");
+  await expect(page.locator('[data-rail] [data-open-overview] [data-count]')).toHaveCount(0);
 });
 
 test("moving through the rows peeks each asker in the panel beside it: an agent's session, then the chief of staff", async ({ page }) => {
