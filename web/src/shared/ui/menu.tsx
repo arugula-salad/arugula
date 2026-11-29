@@ -6,6 +6,7 @@
 
 import { Fragment, type ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { SHORT_TOUCH } from "./hooks";
 import { useModal } from "./modal";
 import { CheckIcon, ChevronIcon, DotIcon, ExternalIcon } from "./icons";
 
@@ -82,9 +83,10 @@ export interface MenuOpts {
   onClose?: () => void;
 }
 
-/** A phone's width: a menu is a sheet along the bottom there, over the same
- * `--backdrop` a dialog has. */
-const SHEET = "(max-width: 600px)";
+/** A phone's width, or a phone on its side (Arugula #1608): a menu is a
+ * sheet along the bottom there, over the same `--backdrop` a dialog has. A
+ * computer's window of 600 to 700px keeps its dropdowns. */
+const SHEET = `(max-width: 600px), ${SHORT_TOUCH}`;
 
 interface OpenMenu extends MenuOpts {
   x: number;

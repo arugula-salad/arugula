@@ -550,6 +550,16 @@ test.describe("a phone on its side, at 844×390", () => {
     await expect(page.locator("[data-platform-bar] [data-phone-inbox]")).toBeVisible();
     await onScreen(page, "[data-platform-bar] :is([data-project-switcher], [data-phone-inbox], [data-signed-in-as])");
     expect((await page.locator("[data-platform-bar]").boundingBox())!.x).toBeGreaterThanOrEqual(box.x + box.width - 1);
+    // The phone's forms (#1550's data-phone, menu.tsx's sheet): the page, Go to…, and your menu a sheet on the screen.
+    await expect(page.locator(".platform-main")).toHaveAttribute("data-phone", "");
+    await page.locator("[data-platform-bar] [data-project-switcher]").tap();
+    await expect(page.locator("[data-goto=projects]")).toHaveAttribute("data-phone", "");
+    await page.keyboard.press("Escape");
+    await page.locator("[data-platform-bar] [data-signed-in-as]").tap();
+    await expect(page.locator(".menu.sheet")).toBeVisible();
+    await onScreen(page, ".menu.sheet");
+    await page.locator("[data-menu-backdrop]").tap({ position: { x: 400, y: 20 } });
+    await expect(page.locator(".menu")).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("frame-phone-side-boards.png") });
     const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     for (const [key, url] of [
@@ -590,5 +600,8 @@ test.describe("a short window on a computer", () => {
     await openApp(page, () => `/p/${P}/boards`);
     await expect(page.locator("[data-rail]")).toBeVisible();
     await expect(page.locator("[data-phone-rail], [data-phone-tabs]")).toHaveCount(0);
+    await page.locator("[data-rail] [data-signed-in-as]").click();
+    await expect(page.locator(".menu")).toBeVisible();
+    await expect(page.locator(".menu.sheet")).toHaveCount(0);
   });
 });

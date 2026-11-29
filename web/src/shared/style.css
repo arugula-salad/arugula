@@ -6893,8 +6893,8 @@ html[data-scheme="light"] .doc {
   }
 }
 
-/* On a phone the menu is a sheet along the bottom. */
-@media (max-width: 600px) {
+/* On a phone, either way up (menu.tsx's SHEET), the menu is a sheet along the bottom. */
+@media (max-width: 600px), (pointer: coarse) and (max-height: 500px) {
   .react-menu {
     position: fixed;
     top: auto;
@@ -9682,8 +9682,8 @@ button.chat-agent-name:hover {
   font-size: var(--text-meta);
 }
 
-/* On a phone the popover is a sheet along the bottom of the screen. */
-@media (max-width: 600px) {
+/* On a phone, either way up (menu.tsx's SHEET), the popover is a sheet along the bottom. */
+@media (max-width: 600px), (pointer: coarse) and (max-height: 500px) {
   .emoji-picker {
     height: 45dvh;
   }
