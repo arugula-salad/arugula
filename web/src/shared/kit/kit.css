@@ -161,6 +161,8 @@ a.k-row-line {
 }
 .k-row-body {
   display: grid;
+  /* Nothing in it wider than the row: a long link wraps (#1622). */
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 2px 12px 12px 31px;
   line-height: 1.5;
@@ -176,6 +178,33 @@ a.k-row-line {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+/* An answer as long as a sentence wraps in its button, its key trailing. */
+.k-row-actions > .k-button {
+  max-width: 100%;
+  height: auto;
+  min-height: 26px;
+  padding-block: 3px;
+  white-space: normal;
+  text-align: left;
+}
+.k-need-rec {
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+}
+.k-need-why[data-folded] > div {
+  max-height: 8.8em;
+  overflow: hidden;
+}
+.k-need-more {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-meta);
+  cursor: pointer;
 }
 /* A third of a wide screen, or a phone: two lines, the mark and the title,
    then the kind, who and the age under the title. */

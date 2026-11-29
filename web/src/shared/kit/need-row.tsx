@@ -11,8 +11,12 @@
 // at a third of a wide screen or a phone (360–480px): put rows in a
 // `NeedList`, and the meta wraps under the title.
 //
-// The keys (`a`, `x`, `D`; #1534) are shown on the buttons; the screen's key
-// table binds them, and presses a row's answer by its `data-answer` (the
+// A board ask's why reads as a chat message (#1622): its Markdown, a long
+// link shortened (a Doc's to its title), folded past six lines with "more".
+// Its options wrap in a row; the recommended one carries a quiet label.
+//
+// The keys (`a`, `x`, `D`; #1534) are shown on the buttons, as trailing
+// keycaps; the screen's key table binds them, and presses a row's answer by its `data-answer` (the
 // option's place: 0 is `a` or `D`, 1 is `x`), only in a row that's open and
 // focused (#1593). `extra` holds what a row
 // can do besides answer (Open, where it can't be answered here), and
@@ -26,7 +30,9 @@
 // a list of them) and `question_<n>_custom`, or the schema's own keys.
 
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { ChatMarkdown } from "../chat/chat-markdown";
+import { projectDocs } from "../docs/store";
 import { headline, type Ask, type AskActions, type Question, type Schema } from "../ask";
 import { looksSecret } from "../secret-like";
 import { webLink } from "../web-link";
@@ -42,6 +48,8 @@ export type NeedKind = "ask" | "permission" | "trust" | "approval" | "todo" | (s
 export interface NeedOption {
   id: string;
   label: string;
+  /** The asker's pick: a quiet label on its button. */
+  recommended?: boolean;
 }
 
 /** One item of the A2P wire, as the row draws it. */
@@ -55,8 +63,10 @@ export interface Need {
   subject?: { kind: string; id: string; url?: string };
   /** The decision's lines: the question, the command, the folder, the why. */
   lines?: string[];
+  /** A board ask's why: Markdown, drawn as chat draws a message. */
+  why?: string;
   /** `even`: no option is the default (a board's ask, whose answer starts
-   * work, #1593): each is a plain button, the recommended one says so in its words. */
+   * work, #1593): each is a plain button, the recommended one labelled so. */
   answer?: { via: "card" | "todo"; options?: NeedOption[]; even?: boolean };
   escalated?: boolean;
   /** A to-do's how: one string with newlines, copied as is. */
@@ -196,6 +206,7 @@ export function NeedRow({
           </p>
         ),
       )}
+      {need.why ? <Why text={need.why} /> : null}
       {children}
       {ask && actions ? <AskBody ask={ask} actions={actions} more={extra} /> : null}
       {need.how ? (
@@ -238,7 +249,8 @@ export function NeedRow({
                   disabled={!!secret}
                   onClick={() => onAnswer?.(o, todo ? note : undefined)}
                 >
-                  {o.label}
+                  <span class="k-need-option">{o.label}</span>
+                  {o.recommended ? <span class="k-need-rec">recommended</span> : null}
                 </Button>
               ))
             : null}
@@ -246,6 +258,67 @@ export function NeedRow({
         </div>
       ) : null}
     </Row>
+  );
+}
+
+/** A Doc's address in a why (`/p/prj_…/docs/pdc_…`, each id maybe slugged): its project and its id. */
+const DOC_LINK = /\/p\/(prj_[0-9a-z]+)[^/\s]*\/docs\/(pdc_[0-9a-z]+)/;
+/** A bare link, as chat finds one, not already a Markdown link's target or in code. */
+const BARE = /(`[^`\n]+`|```[\s\S]*?```)|(?<![(<[])(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+/** Projects whose Docs' titles were asked for, once a page. */
+const titled = new Set<string>();
+
+/** A why's long links as Markdown links with short words: a Doc's title
+ * (else its id), else its host and its last part. */
+export function shortLinks(text: string, title: (doc: string) => string | undefined): string {
+  return text.replace(BARE, (all, code: string | undefined, url: string | undefined) => {
+    if (code || !url) return all;
+    const doc = DOC_LINK.exec(url);
+    const name = doc ? (title(doc[2]) ?? `Doc ${doc[2].slice(0, 12)}…`) : url.length > 48 ? shortUrl(url) : null;
+    return name ? `[${name.replace(/[[\]]/g, "")}](${url})` : url;
+  });
+}
+
+/** `github.com/…/pull/3061`: its host and its last part, at most 24 characters of that. */
+function shortUrl(url: string): string {
+  const u = new URL(url);
+  const last = u.pathname.split("/").filter(Boolean).pop() ?? "";
+  return `${u.host}${last ? `/…/${last.length > 24 ? `${last.slice(0, 23)}…` : last}` : ""}`;
+}
+
+/** A board ask's why (#1622): chat's Markdown, its links short, folded past
+ * six lines with "more". */
+function Why({ text }: { text: string }) {
+  const [more, setMore] = useState(false);
+  const [long, setLong] = useState(false);
+  const [, redraw] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
+  // Its Docs' titles: each project's list read once, and drawn again as titles come.
+  useEffect(() => {
+    const off = projectDocs.subscribe(() => redraw((n) => n + 1));
+    for (const m of text.matchAll(new RegExp(DOC_LINK, "g")))
+      if (!projectDocs.title(m[2]) && !titled.has(m[1])) {
+        titled.add(m[1]);
+        projectDocs.list(m[1]).catch(() => {});
+      }
+    return off;
+  }, [text]);
+  // Folded, whether there's more than shows.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el && !more) setLong(el.scrollHeight > el.clientHeight + 1);
+  });
+  return (
+    <div class="k-need-why" data-need-why data-folded={more ? undefined : ""}>
+      <div ref={box}>
+        <ChatMarkdown text={shortLinks(text, projectDocs.title)} />
+      </div>
+      {long || more ? (
+        <button type="button" class="k-need-more" aria-expanded={more} onClick={() => setMore(!more)}>
+          {more ? "less" : "more"}
+        </button>
+      ) : null}
+    </div>
   );
 }
 
