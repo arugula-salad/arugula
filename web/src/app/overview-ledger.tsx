@@ -4,7 +4,7 @@
 // you, those moving, the open ones with nothing moving (never folded), and
 // those closed this week, dimmed, with the questions still open on them.
 // A row says its lead, its phases, done of total, what's going on now and
-// when it last moved; its chevron (or `e` on the row) opens its goal,
+// when it last moved; its chevron, or Enter or Space on the row, opens its goal,
 // phases and live items in place. The pane's own width decides which
 // columns show (a container query), so it reads beside an opened pane too.
 // On a phone the Overview keeps its cards (./overview.tsx).
@@ -178,10 +178,12 @@ export function BoardsLedger({ project, boards, closed, pinned, pin, markOf, bus
         data-ov-standing={b.standing}
         data-asks={mine || undefined}
         data-expanded={expanded || undefined}
+        tabIndex={0}
+        aria-expanded={expanded}
         onKeyDown={(e) => {
-          if (e.key !== "e" || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return;
+          // Enter or Space on the row itself (not its link or buttons) opens it; no key of the Overview's own (#1534).
+          if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
           e.preventDefault();
-          e.stopPropagation();
           toggle(b.id);
         }}
       >

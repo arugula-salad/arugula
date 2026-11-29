@@ -4,7 +4,8 @@
 // the Overview's layout record; a platform from before pins offers none; a
 // board closed this week keeps a dimmed row saying the questions still
 // open on it, one closed before that doesn't; a row opens in place (its
-// chevron, or `e`) to its goal and phases; axe passes it. On the
+// chevron, or Enter or Space on the row; `e` stays unbound, #1534) to its
+// goal and phases; axe passes it. On the
 // Overview's fixture (./overview-fixture.ts) with the platform's layouts
 // made up (./place-layout-fake.ts).
 import AxeBuilder from "@axe-core/playwright";
@@ -71,7 +72,7 @@ test("a board closed this week keeps a dimmed row with its open questions; one c
   await expect(row(page, OLD)).toHaveCount(0);
 });
 
-test("a row opens in place to its goal and phases, by its chevron or e, and axe passes the ledger", async ({ page }) => {
+test("a row opens in place to its goal and phases, by its chevron or Enter or Space on the row, never e, and axe passes the ledger", async ({ page }) => {
   await fakeLayouts(page, PLACE);
   await overview(page);
   const launch = row(page, B);
@@ -79,7 +80,12 @@ test("a row opens in place to its goal and phases, by its chevron or e, and axe 
   await expect(launch.locator("[data-ov-board-more]")).toBeVisible();
   await expect(launch.locator("[data-ov-board-more]")).toContainText("No goal written.");
   await expect(launch.locator("[data-ov-expand]")).toHaveAttribute("aria-expanded", "true");
-  await launch.locator("[data-ov-board-title]").focus();
+  await launch.focus();
+  await page.keyboard.press("Enter");
+  await expect(launch.locator("[data-ov-board-more]")).toHaveCount(0);
+  await page.keyboard.press(" ");
+  await expect(launch.locator("[data-ov-board-more]")).toBeVisible();
+  await page.keyboard.press("Enter");
   await page.keyboard.press("e");
   await expect(launch.locator("[data-ov-board-more]")).toHaveCount(0);
   const r = await new AxeBuilder({ page }).include("[data-ov-ledger]").analyze();
