@@ -1,0 +1,7 @@
+/* Open anything (./picker.tsx, #1602): the box, then each kind's rows under its name. */
+.open-anything > input[type="search"] {
+  width: 100%;
+}
+.open-anything-group > h3 {
+  margin: 12px 0 4px;
+}
