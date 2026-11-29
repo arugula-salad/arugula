@@ -5,8 +5,8 @@
 //! (`overview:prj_…`).
 //!
 //! - **Tabs and panes.** The first tab, [`HOME_TAB`], is the place's own:
-//!   its default panes (a board's lane groups, the Overview's Boards and
-//!   Running) are the client's to draw, and the record keeps only what
+//!   its default panes (a board's lane groups, the Overview's Boards;
+//!   Running is the Overview's footer, Arugula #1626) are the client's to draw, and the record keeps only what
 //!   differs from them: the panes opened beside them, the defaults closed
 //!   ([`PlaceLayout::closed_defaults`]) and sized. Every other tab was
 //!   opened by someone.
