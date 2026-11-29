@@ -1167,13 +1167,7 @@ a.board-tile-title:focus-visible {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-/* + Pane's sheet (./add-pane.tsx, #1589): Open anything's box, where it goes, then its kinds (#1602). */
+/* + Pane's sheet (./add-pane.tsx, #1589): Open anything's box, then where it goes. */
 .add-pane-sheet .k-choice {
   margin: 10px 0;
-}
-.open-anything > input[type="search"] {
-  width: 100%;
-}
-.open-anything-group > h3 {
-  margin: 12px 0 4px;
 }

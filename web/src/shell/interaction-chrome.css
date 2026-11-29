@@ -9,6 +9,7 @@
 .add-pane-seg small { display: block; margin-top: 6px; color: var(--ink-dim); font-size: var(--text-label); line-height: 1.5; }
 .add-pane-kind-icon { flex: none; width: 22px; color: var(--accent); font: 22px/1.1 var(--font-mono); text-align: center; } /* off-scale: glyph */
 .add-pane-input { width: 100%; }
+.add-pane .open-anything { margin-bottom: 16px; }
 .add-pane-directory { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
 .add-pane-dir { padding: var(--space-2) 10px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--canvas); }
 .add-pane-choose { border: 1px solid var(--line); border-radius: var(--radius-control); }

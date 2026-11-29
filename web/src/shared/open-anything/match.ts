@@ -15,6 +15,10 @@ export interface Found<T> {
   meta?: string;
   /** The kind word on its row, when not its kind's ("DM", "person"). */
   word?: string;
+  /** Why it can't be picked here, said in its row. */
+  refused?: string;
+  /** Its row's own `data-` attributes, for a page's specs. */
+  data?: Record<`data-${string}`, string>;
   /** A person or a DM: what `@` narrows to. */
   person?: boolean;
   take: T | (() => Promise<T | null>);

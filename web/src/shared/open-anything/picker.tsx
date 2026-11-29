@@ -10,6 +10,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Row } from "../kit/row";
+import "./open-anything.css";
 import { KINDS, offers, parse, rowsOf, type Found, type OpenKind, type Query } from "./match";
 
 export type { Found, OpenKind, Query };
@@ -29,7 +30,20 @@ export interface Source<T> {
 /** How long typing pauses before the server is asked. */
 const PAUSE = 250;
 
-export function OpenAnything<T>({ sources, pick, children }: { sources: Source<T>[]; pick: (t: T) => void | Promise<void>; children?: ComponentChildren }) {
+export function OpenAnything<T>({
+  sources,
+  pick,
+  chosen,
+  label = "What to open",
+  children,
+}: {
+  sources: Source<T>[];
+  pick: (t: T) => void | Promise<void>;
+  /** The row picked last, when picking one chooses rather than opens (Machines' kinds): marked until something is typed. */
+  chosen?: string;
+  label?: string;
+  children?: ComponentChildren;
+}) {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [found, setFound] = useState<{ words: string; by: Partial<Record<OpenKind, Found<T>[]>>; waiting: Set<OpenKind> }>({ words: "", by: {}, waiting: new Set() });
@@ -64,7 +78,8 @@ export function OpenAnything<T>({ sources, pick, children }: { sources: Source<T
     const reading = s.known === null || found.waiting.has(kind);
     return rows.length || reading ? [{ s, rows, fresh: new Set(fresh), reading }] : [];
   });
-  const top = groups.find((g) => g.rows.length)?.rows[0];
+  const top = groups.flatMap((g) => g.rows).find((f) => f.refused === undefined);
+  const marked = (f: Found<T>) => (chosen !== undefined && !typed.trim() ? f.key === chosen : f === top);
 
   const choose = async (f: Found<T>) => {
     if (busy) return;
@@ -96,7 +111,7 @@ export function OpenAnything<T>({ sources, pick, children }: { sources: Source<T
         type="search"
         value={typed}
         placeholder="Open anything: a name, #room, @person or an address"
-        aria-label="What to open"
+        aria-label={label}
         autoFocus
         autocomplete="off"
         data-open-anything-box
@@ -114,7 +129,7 @@ export function OpenAnything<T>({ sources, pick, children }: { sources: Source<T
           <section key={s.kind} class="open-anything-group" data-open-anything-kind={s.kind}>
             <h3 class="m-meta">{s.title}</h3>
             {rows.map((f) => (
-              <Row key={f.key} kind={f === top ? "selected" : "plain"} label={fresh.has(f) ? undefined : (f.word ?? WORD[f.kind])} title={f.label} meta={f.meta ? [f.meta] : undefined} onClick={() => void choose(f)} data-open-anything-row={f.key} />
+              <Row key={f.key} {...f.data} kind={marked(f) ? "selected" : "plain"} inert={f.refused !== undefined} label={fresh.has(f) ? undefined : (f.word ?? WORD[f.kind])} title={f.label} meta={f.refused ?? f.meta ? [f.refused ?? f.meta] : undefined} onClick={() => void choose(f)} data-open-anything-row={f.key} />
             ))}
             {reading && !rows.length && <p class="m-meta">{s.known === null ? "Reading…" : "Searching…"}</p>}
           </section>

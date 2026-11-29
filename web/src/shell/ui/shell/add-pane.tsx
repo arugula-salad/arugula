@@ -1,5 +1,6 @@
 // Add Pane: a drawer that says what kind
-// of pane, on which machine, in which directory and on which side of the
+// of pane (Open anything's box, #1602: each kind a "new …" line, a typed
+// address a web page or a port, a chat room a pinned room), on which machine, in which directory and on which side of the
 // active pane, shows where that is before it makes it, and then gives the
 // new pane the keys. Each kind is made the way its menu item makes it (a
 // split, the agent dialog, an editor, changes, a port or web page block,
@@ -21,7 +22,12 @@ import { pickConversation } from "../conversations";
 import { SideSheet } from "../../../shared/ui/side-sheet";
 import { openPicker } from "../picker";
 import { ordinal } from "../panes/layout";
-import { KindIcon } from "../../../shared/ui/icons";
+import { OpenAnything, type Found, type Source } from "../../../shared/open-anything/picker";
+import type { OpenKind } from "../../../shared/open-anything/match";
+import { chat } from "../../../shared/chat-store";
+import { dmLabel } from "../../../shared/chat/members";
+import { openTeamChat } from "../../blocks/team-chat";
+import { useSubscribe } from "../../../shared/ui/hooks";
 
 // ---- whether it's open (the toolbar's button and Ctrl+Shift+E)
 
@@ -103,6 +109,13 @@ const NO_DIR: Kind[] = ["port", "chat", "web"];
 
 const whereKey = (w: Where) => (w.kind === "here" ? "here" : `m${w.id}`);
 
+/** Each kind's place in Open anything's order: a "new …" line of it. */
+const PICKED_AS: Record<Kind, OpenKind> = { shell: "terminal", editor: "terminal", changes: "terminal", agent: "agent", chat: "agent", conversation: "agent", pr: "pr", issue: "issue", web: "web", port: "web" };
+const TITLES: Partial<Record<OpenKind, string>> = { terminal: "Terminal", agent: "Agent", chat: "Chat rooms", pr: "Pull requests", issue: "Issues", web: "Web page" };
+
+/** What a row of the box picks: a kind (the drawer's form then says the rest), an address to open now, or a room to pin. */
+type Pick = { kind: Kind } | { address: string } | { room: string };
+
 export function AddPaneDrawer({ client, tab }: { client: Client; tab: TabView }) {
   const anchor = client.active(tab.id) ?? paneIds(tab)[0];
   const anchorMachine = anchor === undefined ? undefined : client.machine(anchor);
@@ -125,10 +138,9 @@ export function AddPaneDrawer({ client, tab }: { client: Client; tab: TabView })
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const first = useRef<HTMLButtonElement>(null);
   /** Stops waiting for the pane being made (it failed). */
   const waiting = useRef<(() => void) | null>(null);
-  useEffect(() => first.current?.focus(), []);
+  useSubscribe((fn) => chat.subscribe(fn));
 
   // What each kind may be, here and for this person (as the pane menu
   // offers them).
@@ -210,8 +222,17 @@ export function AddPaneDrawer({ client, tab }: { client: Client; tab: TabView })
     look();
   };
 
-  const create = async () => {
-    if (refusal || anchor === undefined || busy) return;
+  /** Make it: what the form says, or (`o`) an address typed in the box. */
+  const create = async (o: { kind: "web" | "port"; url?: string; port?: RegExpMatchArray } | null = null) => {
+    const k = o?.kind ?? kind;
+    const pm = o ? (o.port ?? null) : portMatch;
+    const u = o?.url ?? url;
+    const no = o ? (anchor === undefined ? "No pane to put it beside" : kindRefusal(k)) : refusal;
+    if (no) {
+      if (o) setError(no);
+      return;
+    }
+    if (anchor === undefined || busy) return;
     setError(null);
     const before = new Set(paneIds(tab));
     const failed = (m: string) => {
@@ -220,7 +241,7 @@ export function AddPaneDrawer({ client, tab }: { client: Client; tab: TabView })
       setError(m.charAt(0).toUpperCase() + m.slice(1));
     };
     const on = chosenWhere.kind === "machine" ? { host: chosenWhere.id } : tabMachine ? { local: true } : {};
-    if (kind === "agent") {
+    if (k === "agent") {
       // The agent dialog is how an agent starts (which one, its prompt):
       // it takes over from here.
       addPane.close();
@@ -228,16 +249,16 @@ export function AddPaneDrawer({ client, tab }: { client: Client; tab: TabView })
       startAgent(client, { split: anchor, from: anchor, cwd: theDir || undefined });
       return;
     }
-    if (kind === "pr" || kind === "issue" || kind === "conversation") {
+    if (k === "pr" || k === "issue" || k === "conversation") {
       // As *Open beside* opens them: their own question says which.
       addPane.close();
       settle(before, place === "down", true);
-      if (kind === "conversation") pickConversation(client, { split: anchor, cwd: theDir || undefined });
-      else void (kind === "pr" ? openPr : openIssue)(client, { split: anchor, dir: theDir || null });
+      if (k === "conversation") pickConversation(client, { split: anchor, cwd: theDir || undefined });
+      else void (k === "pr" ? openPr : openIssue)(client, { split: anchor, dir: theDir || null });
       return;
     }
     setBusy(true);
-    if (kind === "editor" && editorApp === "nvim") {
+    if (k === "editor" && editorApp === "nvim") {
       // A terminal running nvim, typed as an editor, where the drawer says.
       const body: NvimBlockRequest = { dir: theDir || null, file: null, line: null, local: tabMachine ? chosenWhere.kind === "here" : null };
       try {
@@ -250,7 +271,7 @@ export function AddPaneDrawer({ client, tab }: { client: Client; tab: TabView })
       settle(before, place === "down");
       return;
     }
-    if (kind === "shell") {
+    if (k === "shell") {
       settle(before, false);
       client.intent(
         {
@@ -265,18 +286,65 @@ export function AddPaneDrawer({ client, tab }: { client: Client; tab: TabView })
       return;
     }
     const body: OpenRequest =
-      kind === "chat"
+      k === "chat"
         ? { type: "chat", config: { agent: "claude" }, split: anchor, from_pane: anchor, local: true }
-        : kind === "editor"
+        : k === "editor"
         ? { type: "editor", config: theDir ? { path: theDir } : {}, split: anchor, from_pane: anchor, ...on }
-        : kind === "changes"
+        : k === "changes"
           ? { type: "diff", config: theDir ? { repo: theDir } : {}, split: anchor, from_pane: anchor, ...on }
-          : kind === "web"
-            ? { type: "browser", config: { url: url.trim() }, split: anchor }
-            : { type: "browser", config: { port: Number(portMatch![1]), path: portMatch![2] ?? "/" }, split: anchor, ...on };
+          : k === "web"
+            ? { type: "browser", config: { url: u.trim() }, split: anchor }
+            : { type: "browser", config: { port: Number(pm![1]), path: pm![2] ?? "/" }, split: anchor, ...on };
     const err = await client.make("/api/blocks", body);
     if (err) return failed(err);
     settle(before, place === "down");
+  };
+
+  // Open anything (#1602): each kind a "new …" line in its group; a typed
+  // address opens now, as a web page or a port; a chat room opens pinned.
+  const kindRow = ({ kind: k, label }: (typeof KINDS)[number]): Found<Pick> => ({
+    key: `kind:${k}`,
+    kind: PICKED_AS[k],
+    // Beside the team's chat rooms, Claude's chat says whose it is.
+    label: k === "chat" ? "Chat with Claude" : label,
+    // Its description finds it (fresh's filter); a row says only why it can't.
+    refused: kindRefusal(k) ?? undefined,
+    data: { "data-kind": k },
+    take: { kind: k },
+  });
+  const groupOf = (g: OpenKind): Source<Pick> => ({
+    kind: g,
+    title: TITLES[g]!,
+    known: [],
+    fresh: (q) => {
+      const rows = KINDS.filter((x) => PICKED_AS[x.kind] === g).map(kindRow);
+      if (g === "web" && q.only === "web") {
+        const pm = q.words.replace(/^localhost/i, "").match(/^:(\d{1,5})(\/.*)?$/);
+        return [{ key: `open:${q.words}`, kind: "web", label: pm ? `Open port ${pm[1]}` : `Open ${q.words}`, take: { address: q.words } }, ...rows];
+      }
+      return q.only || !q.words ? (q.only ? [] : rows) : rows.filter((f) => `${f.label} ${KINDS.find((x) => `kind:${x.kind}` === f.key)?.description ?? ""}`.toLowerCase().includes(q.words.toLowerCase()));
+    },
+  });
+  const rooms: Found<Pick>[] = chat.on === true
+    ? chat.rooms
+        .filter((r) => (r.kind === "channel" || r.kind === "dm") && !r.archived)
+        .sort((a, b) => b.last - a.last)
+        .map((r) => ({ key: r.id, kind: "chat", label: r.kind === "dm" ? `@${dmLabel(r)}` : `#${r.name}`, person: r.kind === "dm", word: r.kind === "dm" ? "DM" : "room", take: { room: r.id } }))
+    : [];
+  const sources: Source<Pick>[] = [groupOf("terminal"), groupOf("agent"), ...(rooms.length ? [{ kind: "chat" as const, title: TITLES.chat!, known: rooms }] : []), groupOf("pr"), groupOf("issue"), groupOf("web")];
+  const pick = async (p: Pick) => {
+    setError(null);
+    if ("kind" in p) return void setKind(p.kind);
+    if ("address" in p) {
+      const pm = p.address.replace(/^localhost/i, "").match(/^:(\d{1,5})(\/.*)?$/);
+      return void (await create(pm ? { kind: "port", port: pm } : { kind: "web", url: p.address }));
+    }
+    if (anchor === undefined) return;
+    // A room of yours, pinned beside the active pane (Pin a chat room…), moved below if that's where.
+    const before = new Set(paneIds(tab));
+    addPane.close();
+    settle(before, place === "down", true);
+    await openTeamChat(client, { from: anchor, room: p.room, pinned: true });
   };
 
   // The sheet's Escape and backdrop close it; not while a pane is being made.
@@ -309,28 +377,7 @@ export function AddPaneDrawer({ client, tab }: { client: Client; tab: TabView })
           }
         }}
       >
-      <div class="add-pane-row">
-        <span class="add-pane-label" id="add-pane-kind">
-          Pane type
-        </span>
-        <div class="add-pane-seg add-pane-kinds" role="radiogroup" aria-labelledby="add-pane-kind">
-          {KINDS.map(({ kind: k, label, description }, i) => (
-            <button
-              key={k}
-              ref={i === 0 ? first : undefined}
-              role="radio"
-              aria-checked={kind === k}
-              data-kind={k}
-              aria-label={label}
-              disabled={!!kindRefusal(k)}
-              title={kindRefusal(k) ?? undefined}
-              onClick={() => setKind(k)}
-            >
-              <KindIcon kind={k} /><span><strong>{label}</strong><small>{description}</small></span>
-            </button>
-          ))}
-        </div>
-      </div>
+      <OpenAnything sources={sources} pick={pick} chosen={`kind:${kind}`} label="Pane type, a room or an address" />
       {kind === "editor" && (
         <div class="add-pane-row">
           <span class="add-pane-label" id="add-pane-editor">

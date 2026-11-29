@@ -3,6 +3,7 @@
 // M109): the same panes, the same processes and their scrollback, only
 // placed anew; focus gives back exactly the layout it hid.
 
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import type { Node, PaneId } from "../src/shared/proto";
 import { active, closeContexts, paneEl, panes, ready, reset, run, tab, text } from "./helpers";
@@ -191,6 +192,32 @@ test("Add Pane previews the selected split and keeps its actions reachable in a 
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
   await expect(trigger).toBeFocused();
+});
+
+test("+ Pane is Open anything (#1602): its box filters the kinds, and an address typed there opens at once", async ({ page }) => {
+  await newWorkspace(page);
+  const first = await active(page);
+  await page.locator("[data-add-pane]").click();
+  const drawer = page.locator("[data-add-pane-drawer]");
+  const box = drawer.locator("[data-open-anything-box]");
+  await expect(box).toBeFocused();
+  // Empty: every kind, Shell picked.
+  await expect(drawer.locator('[data-kind="shell"] .k-row-line')).toHaveAttribute("aria-current", "true");
+  const axe = await new AxeBuilder({ page }).include("[data-add-pane-drawer]").withRules(["aria-prohibited-attr", "aria-allowed-attr", "label", "nested-interactive"]).analyze();
+  expect(axe.violations).toEqual([]);
+  await page.screenshot({ path: test.info().outputPath("machines-open-anything.png") });
+  await box.fill("edit");
+  await expect(drawer.locator("[data-kind]")).toHaveCount(1);
+  await box.press("Enter");
+  await box.fill("");
+  await expect(drawer.locator('[data-kind="editor"] .k-row-line')).toHaveAttribute("aria-current", "true");
+  await box.fill("example.com");
+  await expect(drawer.locator('[data-open-anything-kind="web"] .k-row-line').first()).toHaveText(/Open example\.com/);
+  await box.press("Enter");
+  await expect(drawer).toBeHidden();
+  await expect.poll(() => panes(page)).toHaveLength(2);
+  const made = (await panes(page)).find((p) => p !== first)!;
+  expect(await page.evaluate((p) => window.__arugula.client.info(p)?.type, made)).toBe("browser");
 });
 
 test("+ Pane opens a web page, and hands a pull request, an issue or a conversation to its opener", async ({ page }) => {
