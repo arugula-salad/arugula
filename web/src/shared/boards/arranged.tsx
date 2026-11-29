@@ -16,7 +16,7 @@ import { HOME, type Arranged } from "../place-layout";
 import { treeOf } from "../place-tree";
 import { placeDrag, startPlaceDrag, type PlaceTarget } from "../kit/panes/place-drag";
 import { RoomPane, isRoomPane } from "../chat/room-pane";
-import { ChatIcon, DocsIcon, IssueIcon, PaneTypeIcon, PrIcon, PulseIcon, ExternalIcon } from "../ui/icons";
+import { BoardsIcon, ChatIcon, DocsIcon, IssueIcon, PaneTypeIcon, PrIcon, PulseIcon, ExternalIcon } from "../ui/icons";
 import type { MenuItem } from "../ui/menu";
 import type { PaneItem } from "../kit/panes/tree";
 import type { OpenPr } from "./text";
@@ -44,7 +44,10 @@ export function paneIcon(kind: LayoutPane["kind"]): ComponentChildren {
     case "pr":
       return <PrIcon size="sm" />;
     case "card":
+    case "issue":
       return <IssueIcon size="sm" />;
+    case "board":
+      return <BoardsIcon />;
     case "run":
       return <PulseIcon size="sm" />;
     case "preview":
@@ -78,7 +81,9 @@ export function PaneBody({ p, project, platform, own }: { p: LayoutPane; project
   // A prompt's pane is its terminal, its question over it (`PromptAsk`, the pane's `above`).
   if ((p.kind === "terminal" || p.kind === "prompt") && api.LiveWork) return <api.LiveWork machine={p.machine!} pane={pane} />;
   if (p.kind === "prompt" && api.LiveAsk) return <api.LiveAsk machine={p.machine!} pane={pane} />;
-  const href = p.kind === "run" ? platform(`/p/${project}/runs/${p.ref}`) : p.kind === "card" ? platform(`/p/${project}/issues/${p.ref}`) : p.kind === "doc" ? platform(`/p/${project}/docs/${p.ref}`) : /^https?:\/\//.test(p.ref) ? p.ref : undefined;
+  // A mirrored issue is GitHub's (#1602), as a PR pane's way out is.
+  const issue = p.kind === "issue" ? /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(p.ref) : null;
+  const href = p.kind === "run" ? platform(`/p/${project}/runs/${p.ref}`) : p.kind === "card" ? platform(`/p/${project}/issues/${p.ref}`) : p.kind === "doc" ? platform(`/p/${project}/docs/${p.ref}`) : p.kind === "board" ? platform(`/p/${project}/boards/${p.ref}`) : issue ? `https://github.com/${issue[1]}/issues/${issue[2]}` : /^https?:\/\//.test(p.ref) ? p.ref : undefined;
   return (
     <div class="board-pane-note">
       {p.state && <p class="m-meta">{p.state}</p>}

@@ -3,8 +3,8 @@
 // (`show kind place`'s kinds). Your machines' shells and agents (and a new
 // shell on one), every room you can read and the team's people (a DM,
 // made when it's picked) and public channels, the project's Docs, its
-// PRs, issues and runs (the project's work, searched on the server), and
-// an address typed as a web page. What the place has itself (a board's
+// PRs, issues and runs (the project's work, searched on the server), its
+// other boards, and an address typed as a web page. What the place has itself (a board's
 // channel, Docs, PRs and rows) comes first.
 
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -35,24 +35,31 @@ function roomFound(r: ChatRoom): F {
   return { key: r.id, kind: "chat", label, person: r.kind === "dm", word: r.kind === "dm" ? "DM" : r.kind === "object" ? "thread" : undefined, take: pane("room", r.id, label) };
 }
 
-/** A project work item as a pane: a PR, a native issue's card, a run. Mirrored issues and tracker items have no pane yet. */
+/** A project work item as a pane: a PR, a native issue's card, a GitHub issue, a run. Tracker items have no pane yet. */
 function workFound(w: BoardWorkItem): F | null {
   const p = w.pointer;
   if (w.kind === "pr" && w.repo && w.number != null) return { key: `${w.repo}#${w.number}`, kind: "pr", label: w.title, meta: `${w.repo}#${w.number} · ${w.state}`, take: pane("pr", `${w.repo}#${w.number}`, `#${w.number} ${w.title}`) };
   if (w.kind === "issue" && p.kind === "issue") return { key: p.id, kind: "issue", label: w.title, meta: `#${w.number ?? ""} · ${w.state}`, take: pane("card", p.id, w.title) };
+  if (w.kind === "issue" && w.source === "github" && w.repo && w.number != null) return { key: `${w.repo}#${w.number}`, kind: "issue", label: w.title, meta: `${w.repo}#${w.number} · ${w.state}`, take: pane("issue", `${w.repo}#${w.number}`, `#${w.number} ${w.title}`) };
   if (w.kind === "run" && p.kind === "run") return { key: p.id, kind: "run", label: w.title, meta: w.state, take: pane("run", p.id, `Run · ${w.title}`, null, w.state) };
   return null;
 }
 
 /** The sources for a place of `project`: open with the sheet, they read what they offer then. */
-export function usePlaceSources(project: string, own: Own = {}): Source<LayoutNewPane>[] {
+export function usePlaceSources(project: string, own: Own = {}, here?: string): Source<LayoutNewPane>[] {
   const api = usePlatformApi();
   useSubscribe((fn) => chat.subscribe(fn));
   useSubscribe((fn) => api.subscribe(fn));
   useSubscribe((fn) => api.machinePanes?.watch(fn) ?? (() => {}));
   const [docs, setDocs] = useState<F[] | null>(null);
   const [work, setWork] = useState<F[] | null>(null);
+  const [boardList, setBoardList] = useState<F[] | null>(null);
   useEffect(() => {
+    // The project's open boards, newest first; not the one you're on.
+    boards.list(project).then(
+      (l) => setBoardList(l.boards.filter((b) => !b.closed_at && b.id !== here).sort((a, b) => b.updated_at - a.updated_at).map((b) => ({ key: b.id, kind: "board", label: b.title, meta: b.goal || undefined, take: pane("board", b.id, b.title) }))),
+      () => setBoardList([]),
+    );
     boards.docs(project).then(
       (l) => setDocs([...l.docs].sort((a, b) => b.updated_at - a.updated_at).map((d) => ({ key: d.id, kind: "doc", label: d.title, take: pane("doc", d.id, d.title) }))),
       () => setDocs([]),
@@ -123,6 +130,7 @@ export function usePlaceSources(project: string, own: Own = {}): Source<LayoutNe
   sources.push({ kind: "doc", title: TITLES.doc, known: first("doc", docs) });
   sources.push({ kind: "pr", title: TITLES.pr, known: first("pr", of("pr")), search: searchWork("pr") });
   sources.push({ kind: "issue", title: TITLES.issue, known: first("issue", of("issue")), search: searchWork("issue") });
+  sources.push({ kind: "board", title: TITLES.board, known: first("board", boardList) });
   sources.push({ kind: "web", title: TITLES.web, known: [], fresh: (q) => webFound(q, machines) });
   sources.push({ kind: "run", title: TITLES.run, known: first("run", of("run")), search: searchWork("run") });
   return sources;
