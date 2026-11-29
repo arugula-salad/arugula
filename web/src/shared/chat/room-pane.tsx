@@ -15,6 +15,7 @@ import { useSubscribe } from "../ui/hooks";
 import { ChatApp } from "./app";
 import type { ChatRoute } from "./route";
 import { isAgentsRoom } from "./agent-rooms";
+import { loudness, type Loudness } from "./unread";
 
 /** Whether a pane is a room: its kind, or (from a control that keeps no
  * `room` kind yet) a room's id for its ref. */
@@ -40,19 +41,14 @@ export function RoomPane({ room }: { room: string }) {
 
 const pane = (room: string, title: string): LayoutNewPane => ({ kind: "room", ref: room, title, machine: null, state: null });
 
-/** The project's #agents as a pane, once chat lists it. */
-export function agentsPane(project: string): LayoutNewPane | null {
-  const agents = chat.on ? chat.rooms.find((r) => isAgentsRoom(r, project)) : undefined;
-  return agents ? pane(agents.id, "#agents") : null;
-}
-
 /** + Pane's rooms (#1589): #agents once the project has it, and (on a board) the board's channel, made the first time it's opened. */
-export function roomChoices(project: string, board?: { id: string; title: string }): { id: string; label: string; pane: LayoutNewPane | (() => Promise<LayoutNewPane | null>) }[] {
+export function roomChoices(project: string, board?: { id: string; title: string }): { id: string; label: string; pane: LayoutNewPane | (() => Promise<LayoutNewPane | null>); unread?: Loudness }[] {
   if (!chat.on) return [];
-  const agents = agentsPane(project);
+  const agents = chat.rooms.find((r) => isAgentsRoom(r, project));
+  const channel = board && chat.rooms.find((r) => r.kind === "object" && r.target === board.id);
   return [
-    ...(agents ? [{ id: "agents", label: "#agents", pane: agents }] : []),
-    ...(board ? [{ id: "channel", label: `#${board.title}`, pane: () => chat.openObject(board.id).then((r) => pane(r.id, `#${board.title}`), () => null) }] : []),
+    ...(agents ? [{ id: "agents", label: "#agents", pane: pane(agents.id, "#agents"), unread: loudness(agents) }] : []),
+    ...(board ? [{ id: "channel", label: `#${board.title}`, pane: () => chat.openObject(board.id).then((r) => pane(r.id, `#${board.title}`), () => null), unread: channel ? loudness(channel) : undefined }] : []),
   ];
 }
 

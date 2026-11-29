@@ -50,6 +50,13 @@ export function read(r: ChatRoom): boolean {
   return !bold(r) || r.archived || r.level === "nothing" || (r.level === undefined && r.muted);
 }
 
+/** A room's row in a list of rooms (#1623): bold, dim, its count, and
+ * whether it mentions you (the count's `@`). */
+export type Loudness = { bold: boolean; read: boolean; n: number; mention: boolean };
+export function loudness(r: ChatRoom): Loudness {
+  return { bold: bold(r), read: read(r), n: counted(r), mention: r.mentions > 0 };
+}
+
 /** Whether the chat page's sidebar lists a room (`groupsOf` in
  * shared/chat/rooms.tsx): a team's channels and DMs, the threads on
  * panes and sessions, and archives. */

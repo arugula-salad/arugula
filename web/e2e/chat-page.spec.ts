@@ -61,7 +61,7 @@ test.describe("computer", () => {
         return { ink: probe("--ink"), dim: probe("--ink-dim") };
       });
       expect(ink.ink).not.toBe(ink.dim);
-      const looks = async (title: ReturnType<Page["locator"]>) => title.evaluate((el) => ({ weight: Number(getComputedStyle(el).fontWeight), color: getComputedStyle(el).color }));
+      const looks = async (title: Locator) => title.evaluate((el) => ({ weight: Number(getComputedStyle(el).fontWeight), color: getComputedStyle(el).color }));
       const name = (id: string) => page.locator(`.chat-list [data-chat-room="${id}"] .k-row-title`);
       // Unread: full ink and bold; a count where it mentions you, none for plain unread.
       for (const id of ["ch_00000003", "ch_00000004"]) {
@@ -84,17 +84,19 @@ test.describe("computer", () => {
       expect(await contrast(".chat-list")).toEqual([]);
       // The room switcher (⌘K) by the same rule.
       await page.keyboard.press("ControlOrMeta+k");
-      // Each name alone, so it isn't the picked (filled) line.
+      // Every room, the arrows off the one read, so it isn't the picked (filled) line.
       const opt = async (name: string) => {
-        await page.locator("[data-chat-switcher] input").fill(name);
-        await page.keyboard.press("ArrowDown");
-        return looks(page.locator("[data-chat-switcher] li:not(.picked) .chat-label", { hasText: name }).first());
+        const li = page.locator("[data-chat-switcher] li").filter({ has: page.locator(".chat-label", { hasText: new RegExp(`^${name}$`) }) });
+        await expect(li).toHaveCount(1);
+        if (await li.evaluate((el) => el.classList.contains("picked"))) await page.keyboard.press("ArrowDown");
+        await expect(li).not.toHaveClass(/picked/);
+        return li.locator(".chat-label");
       };
       const launch = await opt("launch");
-      expect(launch.color).toBe(ink.ink);
-      expect(launch.weight).toBeGreaterThanOrEqual(600);
-      expect((await opt("noise")).color).toBe(ink.dim);
-      expect((await opt("design")).color).toBe(ink.dim);
+      await expect(launch).toHaveCSS("color", ink.ink);
+      expect((await looks(launch)).weight).toBeGreaterThanOrEqual(600);
+      await expect(await opt("noise")).toHaveCSS("color", ink.dim);
+      await expect(await opt("design")).toHaveCSS("color", ink.dim);
       expect(await contrast("[data-chat-switcher]")).toEqual([]);
     });
 

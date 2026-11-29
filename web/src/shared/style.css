@@ -7567,7 +7567,7 @@ button.thread-quote:hover {
 
 .chat-switcher li.picked {
   background: var(--accent-fill);
-  color: var(--section);
+  color: var(--on-accent);
 }
 
 .chat-switcher li.picked .chat-sigil,
