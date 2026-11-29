@@ -7,6 +7,14 @@
    Only the roles: today's names (`--bg`, `--fg`, `--surface` …) went in
    Lift 7 (#1487), and check-colour refuses them. */
 
+/* The display face (Arugula #1625), bundled by Vite from npm: no network. */
+@font-face {
+  font-family: "Big Shoulders Display";
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/big-shoulders-display/files/big-shoulders-display-latin-wght-normal.woff2") format("woff2");
+}
+
 :root {
   /* Surfaces: the page, the rail, a section and a card on it, a card
      raised off that, a Doc's paper, and the well a terminal sits in. */
@@ -66,12 +74,14 @@
   --sheen: linear-gradient(180deg, rgb(255 255 255 / 0), transparent 90px);
   --glow: linear-gradient(180deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent);
 
-  /* Type: the faces, system stacks with nothing bundled (§4.4), where mono
-     goes, and the sizes. Mono level 2: code and ids (a #N, a sha, a pane
+  /* Type: the faces, system stacks (§4.4) but for the display face, where
+     mono goes, and the sizes. Mono level 2: code and ids (a #N, a sha, a pane
      %N, a key cap) are mono; meta lines (a count, a time, a section label,
-     a row's kind, a state word) and titles, bold, are the sans. */
+     a row's kind, a state word) and titles, bold, are the sans. The display
+     face is the wordmark, a page's title and its big numbers, at 800 (#1625). */
   --font-sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
   --font-title: var(--font-sans);
+  --font-display: "Big Shoulders Display", "Arial Narrow", "Roboto Condensed", sans-serif;
   --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
   --font-id: var(--font-mono);
   --font-meta: var(--font-sans);
