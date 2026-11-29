@@ -964,7 +964,8 @@ mod tests {
         assert_eq!(c, LayoutChange::Place { pane: "pan_2".into(), target: "lanes".into(), edge: Edge::Bottom });
         let c: LayoutChange = serde_json::from_value(serde_json::json!({ "op": "reset" })).unwrap();
         assert_eq!(c, LayoutChange::Reset {});
-        let c: LayoutChange = serde_json::from_value(serde_json::json!({ "op": "pin", "board": "brd_1", "on": true })).unwrap();
+        let c: LayoutChange =
+            serde_json::from_value(serde_json::json!({ "op": "pin", "board": "brd_1", "on": true })).unwrap();
         assert_eq!(c, LayoutChange::Pin { board: "brd_1".into(), on: true });
         let k: PaneKind = serde_json::from_value(serde_json::json!("hologram")).unwrap();
         assert_eq!(k, PaneKind::Other);
