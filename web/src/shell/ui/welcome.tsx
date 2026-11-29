@@ -28,6 +28,7 @@ import { directory } from "../hosts";
 import qrcode from "qrcode-generator";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Modal } from "../../shared/ui/modal";
+import { usePhone } from "../../shared/ui/hooks";
 import { Sheet } from "../../shared/kit/sheet";
 import type { Client } from "../client";
 import { CopyText } from "../../shared/ui/copy";
@@ -236,9 +237,10 @@ function GettingStarted({ section, close }: { section?: Section; close: () => vo
   const offered = useRef(false);
   if (!manual && agents && (section === "agents" || (agents.claude.installed && !claudeReady(agents)))) offered.current = true;
   const claude = offered.current;
+  const phone = usePhone();
   return (
     <Sheet title="Add a machine" onClose={close}>
-      <div class="start" data-getting-started="">
+      <div class="start" data-getting-started="" data-phone={phone ? "" : undefined}>
         <Cloud name={name} setup={setup} early={early} host={host} manual={manual} refresh={refresh} setSetup={setSetup} />
         {claude && (
           <div class="start-offer" data-start-offer>

@@ -6,7 +6,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { control } from "../controls";
 import { useBindings } from "../keys";
-import { useSubscribe } from "./hooks";
+import { usePhone, useSubscribe } from "./hooks";
 import { Modal } from "./modal";
 import { appearance, isDefaultAppearance, lookSliders, onAppearance, resetAppearance, setAppearance, setPreset, THEMES } from "../appearance";
 import { PRESETS, type Sliders } from "../kit/look";
@@ -73,12 +73,14 @@ function ResetAppearance() {
 }
 
 function AppearanceDialog({ close }: { close: () => void }) {
+  // On a phone its buttons stay at its foot while the rest scrolls (Arugula #1550).
+  const phone = usePhone();
   return (
     <Modal
       class="appearance"
       title="Appearance"
       close={close}
-      root={{ "data-appearance": true }}
+      root={phone ? { "data-appearance": true, "data-phone": "" } : { "data-appearance": true }}
       buttons={
         <>
           <ResetAppearance />

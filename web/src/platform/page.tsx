@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { chat } from "../shared/chat-store";
-import { useSubscribe } from "../shared/ui/hooks";
+import { usePhone, useSubscribe } from "../shared/ui/hooks";
 import { usePlatformApi } from "../shared/platform-api";
 import { MaintenanceNote } from "../shared/ui/maintenance-note";
 import { PageGuard } from "../shared/ui/guard";
@@ -194,6 +194,8 @@ function Entering({ to }: { to: Entry }) {
 
 /** `page`: the page's address, for its guard. */
 function Shell({ page, children }: { page?: string; children: preact.ComponentChildren }) {
+  // On a phone the place takes the screen's width (Arugula #1550).
+  const phone = usePhone();
   return (
     <div class="platform" data-platform>
       <WithRail>
@@ -202,7 +204,7 @@ function Shell({ page, children }: { page?: string; children: preact.ComponentCh
         </PlatformBar>
         <MaintenanceNote />
         <SplitNote />
-        <main class="platform-main">
+        <main class="platform-main" data-phone={phone ? "" : undefined}>
           <PageGuard at={page}>{children}</PageGuard>
         </main>
       </WithRail>

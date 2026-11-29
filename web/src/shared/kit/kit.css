@@ -1124,6 +1124,14 @@ a.k-row-line {
   margin: 84px auto 0;
   overflow: auto;
 }
+/* On a phone (Arugula #1550): its padding inside its width (it ran 2px
+   off the screen), nearer the top on a short screen, and never taller
+   than it; what's in it scrolls. */
+.k-sheet[data-phone]:not(.is-side) {
+  box-sizing: border-box;
+  margin-top: min(84px, 10dvh);
+  max-height: calc(100dvh - min(84px, 10dvh) - 12px);
+}
 /* A side sheet: a drawer at the right, the window's height (Running, Lift 6a). */
 .k-sheet.is-side {
   position: absolute;
@@ -1446,6 +1454,35 @@ button.k-foot-key:hover {
 }
 .k-goto-item > :last-child {
   justify-self: end;
+}
+/* On a phone (Arugula #1550) a row is two lines: its title, then its kind
+   and machine on one meta line. The desktop's columns left a name its
+   first letter. The field drops the scope's chip (its placeholder says it). */
+.k-goto[data-phone] .k-goto-field {
+  padding: 12px 14px;
+}
+.k-goto[data-phone] .k-goto-scope {
+  display: none;
+}
+.k-goto[data-phone] .k-goto-heading {
+  padding-inline: 14px;
+}
+.k-goto[data-phone] .k-goto-item {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 0 10px;
+  padding: 6px 14px;
+}
+.k-goto[data-phone] .k-goto-item > :first-child {
+  grid-row: 1 / span 2;
+}
+.k-goto[data-phone] .k-goto-sub {
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: start;
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .k-goto-empty {
   padding: 16px 20px;

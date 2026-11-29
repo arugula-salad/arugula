@@ -18,7 +18,7 @@ import type { State } from "../state-mark";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { LayoutChild, LayoutEdge, LayoutNode } from "../../proto";
 import { leaves } from "../../place-tree";
-import { useSubscribe } from "../../ui/hooks";
+import { usePhone, useSubscribe } from "../../ui/hooks";
 import { CloseIcon, ExpandIcon, IconButton, PanesIcon, PlusIcon, TabsIcon } from "../../ui/icons";
 import { dragLine } from "./drag-line";
 import { len } from "./geometry";
@@ -171,6 +171,10 @@ function Frame({ p, focused, compact, onFocus, onDrop, onSplit }: TreeProps & { 
   const d = placeDrag.current;
   const over = d && !d.pane.startsWith("tab:") && d.target?.kind === "pane" && d.target.pane === p.id ? d.target.edge : null;
   const isFocused = focused === p.id;
+  // No hover on a phone (Arugula #1550): a default pane keeps no grip row
+  // (nothing drags under a finger; Reset puts it back), and an opened
+  // pane's controls show once it's the focused one.
+  const phone = usePhone();
   const small = !!p.default && compact;
   const cls = ["k-pane", "k-tree-pane", p.default && "is-default", isFocused && "is-focused", small && "is-compact", p.dim && "is-dim", p.arriving && !p.dot && "is-arriving", d?.pane === p.id && "is-dragged"].filter(Boolean).join(" ");
   const drag = (e: PointerEvent) => startPlaceDrag(e, p.id, p.title, { drop: (t) => t && onDrop(p.id, t), click: () => onFocus(p.id) });
@@ -201,7 +205,7 @@ function Frame({ p, focused, compact, onFocus, onDrop, onSplit }: TreeProps & { 
   );
   return (
     <section class={cls} aria-label={p.title} data-pane-id={p.id} data-place-pane={p.id} data-pane-focused={isFocused ? "" : undefined} data-pane-compact={small ? "" : undefined} onPointerDown={() => onFocus(p.id)} {...p.data}>
-      {p.default ? (
+      {p.default && phone ? null : p.default ? (
         <div class="k-pane-head k-tree-grip-head">
           <span class="k-tree-grip" title={`Drag ${p.title} to move it`} data-pane-grip onPointerDown={drag}>
             <PanesIcon size="sm" />
@@ -209,7 +213,7 @@ function Frame({ p, focused, compact, onFocus, onDrop, onSplit }: TreeProps & { 
           {controls}
         </div>
       ) : (
-        <PaneHead icon={p.icon} title={p.title} meta={p.meta} dot={p.dot} state={p.state} actions={controls} tip={`${p.title}: drag to move`} onPointerDown={drag} data-pane-drag />
+        <PaneHead icon={p.icon} title={p.title} meta={p.meta} dot={p.dot} state={p.state} actions={phone && !isFocused ? p.extra && <span class="k-pane-controls">{p.extra}</span> : controls} tip={`${p.title}: drag to move`} onPointerDown={drag} data-pane-drag />
       )}
       {p.above && <div class="k-pane-above">{p.above}</div>}
       <div class="k-pane-body">{p.body}</div>

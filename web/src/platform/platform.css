@@ -334,6 +334,21 @@ html[data-native-tabs] .platform {
   margin: 0 20px 16px;
 }
 
+/* On a phone (Arugula #1550) a place is the screen's width: no inset frame
+   round it, so it's canvas, then its own sections and cards, as the kit's
+   material has it. */
+.platform-main[data-phone] {
+  padding: 0;
+}
+.platform-main[data-phone] > .platform-section {
+  border-width: 0;
+  border-radius: 0;
+}
+.platform-main[data-phone] > .platform-section + .platform-section {
+  margin-top: 0;
+  border-top-width: 1px;
+}
+
 /* A page that's one panel fills the frame, as a lone pane does. */
 .platform-main > .platform-section:only-child {
   min-height: 100%;
