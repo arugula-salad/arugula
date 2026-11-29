@@ -5,7 +5,9 @@
 // Machines and Chat; at the foot the Inbox, Settings and you. A place's
 // views are the bar's (`PlaceViews`), beside the path to where you are
 // (./bar). A phone has no rail: the places are a bar along the bottom
-// (`PhoneTabs`), and the Inbox a bell in the top bar (`PhoneInbox`).
+// (`PhoneTabs`), and the Inbox a bell in the top bar (`PhoneInbox`). On its
+// side (Arugula #1608) the bottom is too short to give away, so they're a
+// slim rail down the left instead (`PhoneRail`).
 
 import type { ComponentChildren } from "preact";
 import { chat } from "../shared/chat-store";
@@ -14,7 +16,7 @@ import { isAgentsRoom } from "../shared/chat/agent-rooms";
 import { control } from "../shared/controls";
 import { useBinding } from "../shared/keys";
 import { usePlatformApi } from "../shared/platform-api";
-import { usePhone, useSubscribe } from "../shared/ui/hooks";
+import { usePhone, usePhoneLandscape, useSubscribe } from "../shared/ui/hooks";
 import { BellIcon, BoardsIcon, ChatIcon, DocsIcon, MachinesIcon, Mark, OverviewIcon, SettingsIcon } from "../shared/ui/icons";
 import { Rail, type ProjectMark, type RailPlace } from "../shared/kit/frame/rail";
 import { Count } from "../shared/ui/state-chip";
@@ -190,6 +192,14 @@ export function PhoneTabs() {
   );
 }
 
+/** A phone on its side's places (Arugula #1608): the bottom bar's five,
+ * as the kit's rail draws them, slim, down the left. The top bar keeps the
+ * projects, the Inbox's bell and you, as it does upright. */
+export function PhoneRail() {
+  const { places } = usePlaces();
+  return <Rail slim places={places.map(railPlace)} foot={[]} />;
+}
+
 /** The Inbox on a phone (Arugula #1345): a bell in the top bar, with its count. */
 export function PhoneInbox() {
   const { foot } = usePlaces();
@@ -213,14 +223,17 @@ export function PhoneInbox() {
 
 /** The page's body beside its rail: the rail on a computer; on a phone, the
  * bar along the bottom instead, unless `tabs` is false (a machine's page,
- * whose key bar has the bottom). */
+ * whose key bar has the bottom). On its side, the slim rail on every page:
+ * it takes none of the bottom. */
 export function WithRail({ children, tabs = true }: { children: ComponentChildren; tabs?: boolean }) {
   const phone = usePhone();
+  const side = usePhoneLandscape();
   return (
     <>
       {!phone && <PlatformRail />}
+      {phone && side && <PhoneRail />}
       <div class="ws-shell-body platform-body">{children}</div>
-      {phone && tabs && <PhoneTabs />}
+      {phone && !side && tabs && <PhoneTabs />}
     </>
   );
 }

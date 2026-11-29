@@ -535,7 +535,7 @@ html[data-native-tabs] .platform {
 /* On a phone (M201): the bar's places scroll rather than push the account
    off it, and the search box takes its own row. An issue's own layout is
    shared/issues/issues.css's. */
-@media (max-width: 700px) {
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   /* An edge with places past it glows, so they read as more to scroll
      to: the glow is fixed to the edge, and a cover that scrolls with the
      places hides it once the last (or first) is in view. */
@@ -1480,49 +1480,43 @@ html[data-native-tabs] .platform {
   flex: none;
 }
 
-/* A phone's places, in a bar along the bottom (decision 15, Arugula #1345). */
-.app-tabs {
-  display: none;
+/* A phone's places, drawn only there (./rail): a bar along the bottom (decision 15, Arugula #1345). */
+.platform:has(> .app-tabs) {
+  flex-direction: column;
 }
 
-@media (max-width: 700px) {
-  .platform {
-    flex-direction: column;
-  }
+.app-tabs {
+  display: flex;
+  flex: none;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--line);
+  background: var(--section);
+}
 
-  .app-tabs {
-    display: flex;
-    flex: none;
-    padding-bottom: env(safe-area-inset-bottom);
-    border-top: 1px solid var(--line);
-    background: var(--section);
-  }
+.app-tab {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 56px;
+  border: 0;
+  background: none;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  text-decoration: none;
+}
 
-  .app-tab {
-    position: relative;
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 2px;
-    min-height: 56px;
-    border: 0;
-    background: none;
-    color: var(--ink-dim);
-    font-size: var(--text-label);
-    text-decoration: none;
-  }
+.app-tab.here {
+  color: var(--accent);
+}
 
-  .app-tab.here {
-    color: var(--accent);
-  }
-
-  .app-tab .k-rail-count {
-    top: 4px;
-    right: calc(50% - 22px);
-  }
+.app-tab .k-rail-count {
+  top: 4px;
+  right: calc(50% - 22px);
 }
 
 /* A phone's Inbox: a bell in the top bar, beside you (Arugula #1345). */

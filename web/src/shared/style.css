@@ -7332,8 +7332,8 @@ button.thread-quote:hover {
    the machine, Commands and the account on the first line; the places
    (scrolling, as the platform bar's do) and the page's own tabs on a
    second, so nothing is pushed off the screen. The account is its
-   avatar. */
-@media (max-width: 700px) {
+   avatar. A phone is usePhone's PHONE (Arugula #1608). */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   .app-bar {
     flex-wrap: wrap;
     height: auto;
@@ -7893,8 +7893,8 @@ button.thread-quote:hover {
 }
 
 /* A computer's bar is 34px: a touch screen's wide window keeps the bar's
-   24 there (#686). */
-@media (pointer: coarse) and (min-width: 701px) {
+   24 there (#686), unless it's a phone on its side (usePhone's PHONE). */
+@media (pointer: coarse) and (min-width: 701px) and (min-height: 501px) {
   .hbar :is(.chat-back, .chat-info, .thread-close) {
     min-width: 24px;
     min-height: 0;

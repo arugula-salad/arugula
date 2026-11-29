@@ -57,10 +57,9 @@
   flex: 1 0 0;
 }
 
-/* The phone's bar is a finger's height (the app's phone layout starts at
-   700px). A chat block narrow enough to draw as a phone's is still a
-   computer's bar: this is the window's width. */
-@media (max-width: 700px) {
+/* The phone's bar (usePhone's PHONE, Arugula #1608) is a finger's height. A chat
+   block narrow enough to draw as a phone's is still a computer's bar. */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   :where(.hbar) {
     height: 44px;
     min-height: 44px;
