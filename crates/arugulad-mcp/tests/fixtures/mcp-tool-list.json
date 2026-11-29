@@ -968,7 +968,7 @@
             "type": "string"
           },
           "who": {
-            "description": "ask: The person it is for: an account of the project (the issues'\nassignees and a board's people are named in board_read).",
+            "description": "ask: The person it is for, a member of the project: their login, their\nname, `me` (your person) or their account id. One that names no one\nis refused with the project's people.",
             "type": "string"
           },
           "why": {
