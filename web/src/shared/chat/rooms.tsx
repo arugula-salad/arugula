@@ -13,7 +13,7 @@
 import { EmptyState } from "../ui/block-states";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { chat, type ChatStore } from "../chat-store";
-import { bold, counted, listedInChat } from "./unread";
+import { bold, counted, listedInChat, read } from "./unread";
 import { bellFor, openBell } from "./bell";
 import { loadNotify, subscribeNotify } from "./notify";
 import type { ChatRoom } from "../proto";
@@ -379,8 +379,7 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
         href={nav.roomHref(r.id)}
         data-chat-room={r.id}
         data-room-kind={r.kind}
-        data-quiet={r.last ? undefined : ""}
-        data-muted={r.archived || r.level === "nothing" ? "" : undefined}
+        data-read={read(r) ? "" : undefined}
         data-dragging={dragging === r.id ? "" : undefined}
         lead={
           r.kind === "dm" && r.with && r.others.length < 2 ? (
@@ -431,6 +430,7 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
         <Row
           kind={route.view === "activity" ? "selected" : "plain"}
           bold={mentions > 0}
+          data-read={mentions > 0 ? undefined : ""}
           data-chat-activity
           lead={<span class="chat-sigil">@</span>}
           title="Activity"
@@ -440,6 +440,7 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
         <Row
           kind={route.view === "saved" ? "selected" : "plain"}
           data-chat-saved
+          data-read={savedTodo > 0 ? undefined : ""}
           lead={
             // A bookmark: ★ is Starred's (UI audit #169).
             <span class="chat-sigil">
@@ -453,6 +454,7 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
         <Row
           kind={route.view === "threads" ? "selected" : "plain"}
           bold={threads.n > 0}
+          data-read={threads.n > 0 ? undefined : ""}
           data-chat-threads
           lead={
             <span class="chat-sigil">
@@ -1018,7 +1020,9 @@ function RoomSwitcher({ rooms, open, close }: { rooms: ChatRoom[]; open: boolean
             key={r.id}
             role="option"
             aria-selected={i === pick}
-            class={`${i === pick ? "picked" : ""}${r.unread ? " unread" : ""}`}
+            class={i === pick ? "picked" : ""}
+            data-bold={bold(r) ? "" : undefined}
+            data-read={read(r) ? "" : undefined}
             onMouseDown={(e) => {
               e.preventDefault();
               go(r);
@@ -1028,7 +1032,7 @@ function RoomSwitcher({ rooms, open, close }: { rooms: ChatRoom[]; open: boolean
             <span class="chat-label">{roomLabel(r, api)}</span>
             {r.kind === "channel" && r.topic && <span class="chat-switcher-host">{r.topic}</span>}
             {r.machine_name && <span class="chat-switcher-host">{machineName(api, r.machine, r.machine_name)}</span>}
-            {r.unread ? <Count for={r.mentions ? "mention" : "you"} class="count-after">{r.unread}</Count> : null}
+            {counted(r) > 0 && <Count for={r.mentions ? "mention" : "you"} class="count-after">{r.mentions ? `@${counted(r)}` : counted(r)}</Count>}
           </li>
         ))}
         {list.length === 0 && <li class="chat-none">No room matches.</li>}

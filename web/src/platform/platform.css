@@ -295,10 +295,6 @@ html[data-native-tabs] .platform {
   padding: 0 16px;
   font-size: var(--t-body);
 }
-.chat-list .k-row[data-quiet] .k-row-title,
-.chat-list .k-row[data-muted] .k-row-title {
-  color: var(--ink-dim);
-}
 /* A board's lead, as a DM's presence: a dot at the row's end. */
 .chat-list .chat-lead-dot {
   position: static;

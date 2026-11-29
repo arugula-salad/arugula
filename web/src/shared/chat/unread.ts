@@ -44,6 +44,12 @@ export function bold(r: ChatRoom): boolean {
   return r.level === "nothing" || (r.level === undefined && r.muted) ? r.mentions > 0 : r.unread > 0;
 }
 
+/** Whether the room's row reads as read (#1623): its name dim, as Slack's.
+ * One with nothing new, and a muted or archived one even when it isn't. */
+export function read(r: ChatRoom): boolean {
+  return !bold(r) || r.archived || r.level === "nothing" || (r.level === undefined && r.muted);
+}
+
 /** Whether the chat page's sidebar lists a room (`groupsOf` in
  * shared/chat/rooms.tsx): a team's channels and DMs, the threads on
  * panes and sessions, and archives. */

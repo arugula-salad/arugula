@@ -7565,10 +7565,6 @@ button.thread-quote:hover {
   cursor: pointer;
 }
 
-.chat-switcher li.unread .chat-label {
-  font-weight: 700;
-}
-
 .chat-switcher li.picked {
   background: var(--accent-fill);
   color: var(--section);

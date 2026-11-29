@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chatTeam } from "../src/platform/chat-scope.ts";
-import { bold, counted, chatUnread, dockBadge, listedInChat, objectUnread, projectUnread, threadNews } from "../src/shared/chat/unread.ts";
+import { bold, counted, chatUnread, dockBadge, listedInChat, objectUnread, projectUnread, read, threadNews } from "../src/shared/chat/unread.ts";
 
 const P = "prj_8f2ec0ffee00112233445566778899aa";
 const Q = "prj_00112233445566778899aabbccddeeff";
@@ -146,6 +146,16 @@ test("a channel on mentions counts its mentions and shows its other unread as bo
   assert.equal(counted(thread("iss_x", { level: "mentions", unread: 2 })), 2, "a server from before `wants`");
   // The Chat button follows: a quiet channel adds nothing.
   assert.deepEqual(chatUnread([quiet, room("dm", { level: "all", unread: 1 })]), { n: 1, mention: false });
+});
+
+test("a room reads as read (dim) with nothing new, and muted or archived even with something (#1623)", () => {
+  assert.equal(read(room("channel", { level: "all" })), true);
+  assert.equal(read(room("channel", { level: "all", unread: 2 })), false);
+  assert.equal(read(room("channel", { level: "mentions", unread: 2 })), false, "plain unread is loud too");
+  assert.equal(read(room("channel", { level: "nothing", unread: 2 })), true);
+  assert.equal(read(room("channel", { level: "nothing", unread: 2, mentions: 1 })), true, "muted stays dim, its mention bold");
+  assert.equal(read(room("channel", { muted: true, unread: 2 })), true, "a server from before the level");
+  assert.equal(read(room("archive", { level: "all", unread: 1, archived: true })), true);
 });
 
 test("the Chat count is the current team's: the route's project's, else the current one's (#883)", () => {

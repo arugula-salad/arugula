@@ -16,7 +16,7 @@ import { Row } from "../kit/row";
 import { Count } from "../ui/state-chip";
 import { ChevronIcon } from "../ui/icons";
 import { agentName } from "../agent-name";
-import { counted, bold } from "./unread";
+import { counted, bold, read } from "./unread";
 import { agentRooms, type AgentRooms, type BoardChannel } from "./agent-rooms";
 import { toggleGroup } from "./sections";
 import { useProjectBoards } from "./project-boards";
@@ -89,7 +89,7 @@ export function AgentsSection({ store, rooms, picked, projectName }: { store: Ch
         href={linkOf(r) ?? ""}
         data-agents-board={c.board.id}
         data-chat-room={r?.id}
-        data-quiet={closed ? "" : undefined}
+        data-read={closed || !r || read(r) ? "" : undefined}
         lead={<span class="chat-sigil">#</span>}
         title={c.board.title}
         meta={[
@@ -128,6 +128,7 @@ export function AgentsSection({ store, rooms, picked, projectName }: { store: Ch
             <Row
               kind={rooms.staff.id === picked ? "selected" : "plain"}
               bold={bold(rooms.staff)}
+              data-read={read(rooms.staff) ? "" : undefined}
               href={nav.roomHref(rooms.staff.id)}
               data-chat-room={rooms.staff.id}
               data-agents-staff
@@ -150,6 +151,7 @@ export function AgentsSection({ store, rooms, picked, projectName }: { store: Ch
             <Row
               kind={rooms.agents.id === picked ? "selected" : "plain"}
               bold={bold(rooms.agents)}
+              data-read={read(rooms.agents) ? "" : undefined}
               href={nav.roomHref(rooms.agents.id)}
               data-chat-room={rooms.agents.id}
               data-agents-room

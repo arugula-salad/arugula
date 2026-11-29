@@ -19,6 +19,8 @@ export interface Found<T> {
   refused?: string;
   /** Its row's own `data-` attributes, for a page's specs. */
   data?: Record<`data-${string}`, string>;
+  /** A room's unread (#1623), as Chat's rows: bold, else dim; its count, `@` when it mentions you. */
+  unread?: { bold: boolean; read: boolean; n: number; mention: boolean };
   /** A person or a DM: what `@` narrows to. */
   person?: boolean;
   take: T | (() => Promise<T | null>);
