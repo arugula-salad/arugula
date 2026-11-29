@@ -9,6 +9,28 @@
   min-width: 0;
 }
 
+/* The cards (#1628): stacked on a phone and in the Running drawer; on a
+   computer, columns across the page's width. */
+.machines-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+@media (min-width: 701px) {
+  .platform-section.machines-page {
+    padding-inline: 24px;
+  }
+  .machines-grid {
+    display: block;
+    columns: 440px;
+    column-gap: var(--space-3);
+  }
+  .machines-grid > * {
+    break-inside: avoid;
+    margin-bottom: var(--space-3);
+  }
+}
+
 .machines-machine {
   min-width: 0;
   border: 1px solid var(--line);
@@ -40,6 +62,23 @@
 }
 .machines-count {
   margin-left: auto;
+}
+
+/* A fold (#1628), before a machine's name, a session's row and a tab. */
+.machines-fold {
+  flex: none;
+}
+.machines-session-item > .machines-fold {
+  margin-top: 6px;
+}
+/* A session's tabs, each its fold, its line, then its panes under the line. */
+.machines-tab {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+.machines-tab > .panes-rows {
+  grid-column: 2;
 }
 
 /* The sessions: one row each (Lift 6a), a pinned one's unpin at its end. */
