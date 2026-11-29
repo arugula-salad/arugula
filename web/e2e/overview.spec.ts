@@ -22,7 +22,7 @@ test.use({ permissions: ["local-network-access"] });
 test.describe("on a computer", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("two thirds and one third: the title line, Boards with the quiet ones folded, Running; Needs you over the panel on the right", async ({ page }, info) => {
+  test("two thirds and one third: the title line, Boards as a ledger with the still ones in view, Running; Needs you over the panel on the right", async ({ page }, info) => {
     await overview(page);
     const main = page.locator("[data-ov-main]");
     await expect(main.locator("h1")).toHaveText("Arugula");
@@ -32,10 +32,11 @@ test.describe("on a computer", () => {
     await expect(launch.locator("[data-ov-board-count]")).toHaveText("1/5");
     await expect(launch.locator("[data-ov-board-says]")).not.toBeEmpty();
     await expect(launch.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "1");
-    // Later has nothing in flight: folded into one card naming it.
-    await expect(page.locator(`[data-ov-board="${LATER}"]`)).toHaveCount(0);
-    await expect(page.locator("[data-ov-quiet]")).toHaveText(/1 quiet/);
-    await expect(page.locator("[data-ov-quiet-names]")).toHaveText("Later");
+    // Later has nothing in flight: it keeps its row, under Not moving (Arugula #1607), never folded.
+    await expect(page.locator(`[data-ov-section="moving"] [data-ov-board="${B}"]`)).toBeVisible();
+    await expect(page.locator(`[data-ov-section="still"] [data-ov-board="${LATER}"]`)).toBeVisible();
+    await expect(page.locator(`[data-ov-board="${LATER}"] [data-ov-board-says]`)).toHaveText("1 in Next · nothing moving");
+    await expect(page.locator("[data-ov-quiet]")).toHaveCount(0);
     // Running: what runs here, on to Machines.
     await expect(page.locator("[data-ov-running]")).toContainText(/Running\s*\d+ (agent|shell)/);
     // The right: Needs you above the panel, as wide as the panel (420 by default).
@@ -81,10 +82,9 @@ test.describe("on a computer", () => {
     await expect(page.locator("[data-ov-board], [data-ov-empty], [data-ov-quiet]")).toHaveCount(0);
     release();
     // Launch moves; Later is quiet, folded until it's opened.
-    await expect(page.locator("[data-ov-board]")).toHaveCount(1);
+    await expect(page.locator("[data-ov-board]")).toHaveCount(2);
     await expect(page.locator("[data-ov-boards]")).not.toHaveAttribute("aria-busy");
     await expect(page.locator(`[data-ov-board="${B}"] [data-ov-board-count]`)).toHaveText("1/5");
-    await page.locator("[data-ov-quiet]").click();
     await expect(page.locator(`[data-ov-board="${LATER}"] [data-ov-board-count]`)).toHaveText("0/1");
     const mine = (path: RegExp) => asked.filter((a) => path.test(a));
     expect(mine(/^GET \/api\/projects\/[^/]+\/boards\/views$/)).toHaveLength(1);
@@ -113,7 +113,7 @@ test.describe("on a computer", () => {
     await spyOpened(page);
     await overview(page, null, false, undefined, null);
     await expect(page.locator(`[data-ov-board="${B}"] [data-ov-board-count]`)).toHaveText("1/5");
-    await expect(page.locator("[data-ov-quiet]")).toHaveText(/1 quiet/);
+    await expect(page.locator(`[data-ov-section="still"] [data-ov-board="${LATER}"]`)).toBeVisible();
     expect(asked.filter((a) => a === `GET /api/boards/${B}` || a === `GET /api/boards/${LATER}`).sort()).toEqual([`GET /api/boards/${B}`, `GET /api/boards/${LATER}`].sort());
     expect(await opened(page)).toEqual([B, LATER].sort());
   });
@@ -126,7 +126,7 @@ test.describe("on a computer", () => {
       if (u.pathname.startsWith("/api/") && r.method() === "GET") asked.push(u.pathname);
     });
     await overview(page);
-    await expect(page.locator("[data-ov-board]")).toHaveCount(1);
+    await expect(page.locator("[data-ov-board]")).toHaveCount(2);
     const reads = () => ({
       views: asked.filter((a) => /^\/api\/projects\/[^/]+\/boards\/views$/.test(a)).length,
       boards: asked.filter((a) => a.startsWith("/api/boards/")).length,

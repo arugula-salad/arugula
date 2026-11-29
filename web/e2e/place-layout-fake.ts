@@ -20,11 +20,12 @@ export interface FakeLayouts {
   say(): Promise<void>;
 }
 
-export async function fakeLayouts(page: Page, place: string): Promise<FakeLayouts> {
+/** `pins: false`: a platform from before pins (Arugula #1607), whose record has no `pinned`. */
+export async function fakeLayouts(page: Page, place: string, { pins = true }: { pins?: boolean } = {}): Promise<FakeLayouts> {
   let n = 0;
   const id = (p: string) => `${p}_${++n}`;
   const f: FakeLayouts = {
-    layout: { place, rev: 0, tabs: [{ id: "home", title: "", opened_by: YOU, opened_at: 0, for_you: false, panes: [] }], closed_defaults: [], default_sizes: {}, closed: [], changed: null },
+    layout: { place, rev: 0, tabs: [{ id: "home", title: "", opened_by: YOU, opened_at: 0, for_you: false, panes: [] }], closed_defaults: [], default_sizes: {}, closed: [], changed: null, ...(pins && place.startsWith("overview:") ? { pinned: [] } : {}) },
     posted: [],
     async lead(np, intent = "beside", inPlaceOf) {
       const r = apply({ op: "show", pane: { machine: null, state: null, ...np }, intent, tab: null, in_place_of: inPlaceOf ?? null }, true);
@@ -143,6 +144,12 @@ export async function fakeLayouts(page: Page, place: string): Promise<FakeLayout
         l.closed_defaults = [];
         l.default_sizes = {};
         l.changed = null;
+        break;
+      }
+      case "pin": {
+        if (agent) return { refused: "only your person may pin a board" };
+        const pinned = (l.pinned ?? []).filter((b) => b !== c.board);
+        l.pinned = c.on ? [...pinned, c.board] : pinned;
         break;
       }
     }

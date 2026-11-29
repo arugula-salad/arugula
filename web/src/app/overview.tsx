@@ -23,7 +23,7 @@
 
 import "./overview.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { BoardRow, BoardView, InboxItem, LayoutPane } from "../shared/proto";
+import type { BoardRow, BoardView, InboxItem, LayoutPane, ProjectBoard } from "../shared/proto";
 import { panelKey, type PanelTarget } from "../shared/kit/panel";
 import type { OverviewZoom } from "../shared/platform-api";
 import { boards, BoardError } from "../shared/boards/store";
@@ -49,7 +49,8 @@ import { control } from "../shared/controls";
 import { useBindings } from "../shared/keys";
 import type { Fleet } from "../shell/fleet";
 import { kindOf } from "../shell/fleet-model";
-import { boardSays, overviewOf, type OvBoard, type OvSession, type Standing } from "../shell/fleet-overview";
+import { asksOf, boardSays, overviewOf, type OvBoard, type OvSession, type Standing } from "../shell/fleet-overview";
+import { BoardsLedger, CLOSED_FOR_MS, moving, type ClosedBoard } from "./overview-ledger";
 import { OverviewNeeds } from "./overview-needs";
 import { askerOf, paneOfItem, paneTarget } from "./needs";
 import { AgentPanel, CHIEF, ovPane } from "./panel";
@@ -163,7 +164,7 @@ function useRefocus(): number {
  * together (#1296), each read again when the platform says it changed, and
  * all of them when the page comes back into view after a while (`refocus`).
  * `views` is null until they land. */
-function useBoardViews(project: string, refocus: number): { views: BoardView[] | null; put(v: BoardView): void } {
+function useBoardViews(project: string, refocus: number): { views: BoardView[] | null; put(v: BoardView): void; list: ProjectBoard[] | null } {
   const list = useBoards(project);
   const [read, setRead] = useState<Map<string, BoardView> | null>(null);
   // The hub makes each open board's thread as it answers the one read: that is what pushes a board's change.
@@ -247,7 +248,7 @@ function useBoardViews(project: string, refocus: number): { views: BoardView[] |
     };
   }, [key, each, list !== null]);
   const views = list === null || read === null ? null : ids.flatMap((id) => (read.has(id) ? [read.get(id)!] : []));
-  return { views, put: (v) => setRead((m) => new Map(m ?? []).set(v.board.id, v)) };
+  return { views, put: (v) => setRead((m) => new Map(m ?? []).set(v.board.id, v)), list };
 }
 
 /** The hub's sessions by card, read again a minute later; null where the
@@ -300,8 +301,30 @@ const MARK: Record<Standing, State> = {
   idle: "idle",
 };
 
-/** A board is moving while it has cards in flight or something to say. */
-const moving = (b: OvBoard) => b.doing.length + b.review.length > 0 || b.standing !== "idle";
+
+/** The boards closed in the last week (Arugula #1607), newest first, each
+ * with the questions still open on it once its view is read; none on a
+ * phone, whose Overview keeps its cards. */
+function useClosedThisWeek(list: ProjectBoard[] | null, on: boolean): ClosedBoard[] {
+  const since = Date.now() - CLOSED_FOR_MS;
+  const recent = on ? (list ?? []).filter((b) => b.closed_at && b.closed_at >= since).sort((a, b) => b.closed_at! - a.closed_at!).slice(0, 12) : [];
+  const [asks, setAsks] = useState<Map<string, ClosedBoard["asks"]>>(new Map());
+  const key = recent.map((b) => b.id).join(",");
+  useEffect(() => {
+    let live = true;
+    for (const b of recent)
+      if (!asks.has(b.id))
+        void boards.get(b.id).then(
+          (v) => {
+            const open = asksOf(v.zones.flatMap((z) => z.rows));
+            live && setAsks((m) => new Map(m).set(b.id, { count: open.length, who: open.every((a) => a.who === open[0]?.who) ? (open[0]?.who ?? "") : "" }));
+          },
+          () => {},
+        );
+    return () => void (live = false);
+  }, [key]);
+  return recent.map((b) => ({ id: b.id, title: b.title, closedAt: b.closed_at!, done: b.progress.done, total: b.progress.total, asks: asks.get(b.id) ?? null }));
+}
 
 /** The Overview's default panes, by the names its layout record keeps. */
 const BOARDS = "boards";
@@ -331,7 +354,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   const api = usePlatformApi();
   const phone = usePhone();
   const refocus = useRefocus();
-  const { views, put } = useBoardViews(project, refocus);
+  const { views, put, list: boardList } = useBoardViews(project, refocus);
   const byCard = useByCard(project) ?? null;
   const hostOf = (m: string) => fleet.hostById(m)?.name ?? fleet.host(m)?.name;
   // Whose a machine is, for a session the hub names that no pane here shows: "" for one this page doesn't know.
@@ -413,6 +436,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   };
 
   const moved = o.boards.filter(moving);
+  const closedWeek = useClosedThisWeek(boardList, !phone);
   const quiet = o.boards.filter((b) => !moving(b));
   const [quietOpen, setQuietOpen] = useState(false);
   const all = [...ovCards.flatMap((c) => c.sessions), ...o.loose];
@@ -581,23 +605,25 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       <header class="ov-head">
         <h2>Boards</h2>
         <span class="m-meta">
-          {moved.length} moving{quiet.length ? ` · ${quiet.length} quiet` : ""}
+          {moved.length} moving{quiet.length ? ` · ${quiet.length} ${phone ? "quiet" : "not moving"}` : ""}
         </span>
-        {!compact && <span class="ov-head-end m-meta">↵ opens its desk</span>}
+        {!compact && <span class="ov-head-end m-meta">{phone ? "↵ opens its desk" : "e opens a row"}</span>}
       </header>
-      {views !== null && o.boards.length === 0 ? (
+      {views !== null && o.boards.length === 0 && closedWeek.length === 0 ? (
         <p class="ov-quiet" data-ov-empty>
           No open boards.{" "}
           <a href={pathOf({ page: "boards", project }, names)} onClick={(e) => follow(e, pathOf({ page: "boards", project }, names))}>
             Boards
           </a>
         </p>
+      ) : !phone ? (
+        <BoardsLedger project={project} boards={o.boards} closed={closedWeek} pinned={arranged.layout.pinned} pin={(board, on) => void arranged.change({ op: "pin", board, on })} markOf={(b) => MARK[b.standing]} busy={views === null} compact={compact} />
       ) : (
         <ul class="ov-boards" data-ov-boards data-compact={compact ? "" : undefined} aria-busy={views === null || undefined}>
           {moved.map(tile)}
           {quietOpen && quiet.map(tile)}
           {quiet.length > 0 && !quietOpen && (
-            <li class="ov-board ov-folded" data-wide={moved.length % 3 !== 2 || undefined}>
+            <li class="ov-board ov-folded">
               <button type="button" class="ov-board-title" aria-expanded={false} data-ov-quiet onClick={() => setQuietOpen(true)}>
                 <Mark state="idle" />
                 <span>{quiet.length} quiet</span>

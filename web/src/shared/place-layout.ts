@@ -129,6 +129,12 @@ export function applyHere(was: PlaceLayout, c: LayoutChange, now = Date.now()): 
       l.default_sizes = {};
       l.changed = null;
       break;
+    case "pin": {
+      // Pins aren't the home tab's panes: `changed` stays.
+      const pins = (l.pinned ?? []).filter((b) => b !== c.board);
+      l.pinned = c.on ? [...pins, c.board] : pins;
+      break;
+    }
   }
   l.closed = l.closed.slice(0, 20);
   l.rev++;
@@ -232,7 +238,7 @@ export function usePlaceLayout(place: string | null, refused: (why: string) => v
         return r;
       }
       // What the person drags (a pane to an edge, a divider, a tab) shows at once; the platform's answer replaces it.
-      if (c.op === "place" || c.op === "weights" || c.op === "rename_tab" || c.op === "move_tab") take(applyHere(now.current ?? blank(place), c).layout, true);
+      if (c.op === "place" || c.op === "weights" || c.op === "rename_tab" || c.op === "move_tab" || c.op === "pin") take(applyHere(now.current ?? blank(place), c).layout, true);
       try {
         const r = await placeLayouts.change(place, c);
         take(r.layout, true);
