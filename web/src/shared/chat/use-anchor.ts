@@ -7,7 +7,11 @@
 // back where it was. Nothing else writes `scrollTop` but what the person
 // asks for (a linked message, "Jump to newest"). The browser's own scroll
 // anchoring is off on the list (style.css): two things correcting is the
-// jump this replaces.
+// jump this replaces. At the bottom, only a scroll up from where the view
+// was put leaves it (Arugula #1616): the scroll event of our own write
+// comes a frame late, after the list may have shrunk (an agents' strip or
+// a taller reply box arriving above or below it), and read then it looked
+// like the person scrolling away.
 //
 // Where it was is kept per device, per room (or thread), so it opens there.
 
@@ -62,6 +66,8 @@ export function useAnchor(list: { current: HTMLElement | null }, key: string, on
     mode: AT_BOTTOM as Anchor,
     ready: false,
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
+    /** Where the view was put at the bottom, last: a scroll above it is the person's. */
+    put: 0,
     key,
     onBottom,
     view: undefined as AnchorView | undefined,
@@ -118,6 +124,7 @@ export function useAnchor(list: { current: HTMLElement | null }, key: string, on
       if (!el || !s.ready) return;
       if ("bottom" in s.mode) {
         el.scrollTop = el.scrollHeight;
+        s.put = el.scrollTop;
       } else {
         const at = el.querySelector<HTMLElement>(`[data-msg="${s.mode.seq}"]`);
         // Not there (yet, or gone): leave the view be.
@@ -127,7 +134,9 @@ export function useAnchor(list: { current: HTMLElement | null }, key: string, on
     onScroll() {
       const el = list.current;
       if (!el || !s.ready) return;
-      s.view!.capture();
+      // Not scrolled up from the bottom: the layout moved, so put it back.
+      if ("bottom" in s.mode && el.scrollTop >= s.put - 1) s.view!.restore();
+      else s.view!.capture();
       clearTimeout(s.timer);
       s.timer = setTimeout(save, SAVE_AFTER);
     },
