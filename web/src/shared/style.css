@@ -6068,25 +6068,6 @@ html[data-scheme="light"] .doc {
   font-size: var(--text-meta);
 }
 
-.agents-none b {
-  color: var(--ink);
-}
-
-.agents-inline {
-  padding: 0;
-  color: var(--accent);
-  text-decoration: underline;
-}
-
-.agents-none {
-  margin: 0 8px;
-  color: var(--ink-dim);
-}
-
-.agents-loading {
-  margin: 0 8px;
-}
-
 /* Chat's Activity: what needs you on every machine, above the messages. */
 .activity-head {
   margin: 12px 16px 4px;

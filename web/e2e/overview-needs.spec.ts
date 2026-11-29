@@ -63,7 +63,9 @@ async function boardAsk(page: Page, shot: (name: string) => string) {
   await r.locator("button[aria-expanded]").first().click();
   // Its why and its options, the recommended one first (y) and marked.
   await expect(r).toContainText("Steps put open rows in order by what they wait on.");
-  await expect(r.locator("[data-answer]")).toHaveText([/^A Lanes \| Steps switch · recommended/, /^Lanes only/]);
+  await expect(r.locator("[data-answer] .k-need-option")).toHaveText(["A Lanes | Steps switch", "Lanes only"]);
+  await expect(r.locator("[data-answer]").first().locator(".k-need-rec")).toHaveText("recommended");
+  await expect(r.locator("[data-answer] .k-need-rec")).toHaveCount(1);
   for (const scheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.screenshot({ path: shot(`board-ask-${scheme}.png`) });
@@ -319,6 +321,47 @@ test.describe("on a computer", () => {
     await line.focus();
     await page.keyboard.press("a");
     await expect.poll(() => answers).toEqual([{ option: "A Lanes | Steps switch", text: null }]);
+  });
+
+  test("a long why reads as Markdown in a narrow pane: no sideways scroll, its links short and clickable, folded with more (#1622)", async ({ page }) => {
+    await overview(page);
+    const doc = `https://app.arugula.io/p/${P}/docs/pdc_663b1f4216eaef556${"0".repeat(13)}`;
+    const long = `https://example.com/${"a-very-long-path-segment/".repeat(4)}end?q=${"x".repeat(10)}`;
+    const why = [`Doc: ${doc}`, "", `Three takes. See ${long} for the old one.`, "", "- **A**: the old gantt", "- **B**: step columns", "", "Lorem ipsum dolor sit amet. ".repeat(36)].join("\n");
+    expect(long.length).toBeGreaterThanOrEqual(120);
+    expect(why.length).toBeGreaterThanOrEqual(1_200);
+    const options = ["A: the old gantt, rebuilt (+ C's unlinked strip), which keeps every arrow", "B: step columns of cards", "C: longest chain first, as tracks"];
+    const view = () => {
+      const v = asking();
+      return { ...v, zones: v.zones.map((z) => ({ ...z, rows: z.rows.map((r) => (r.ask ? { ...r, ask: { ...r.ask, why, options, recommend: options[0] } } : r)) })) };
+    };
+    await page.route(`**/api/projects/${P}/boards`, (r) => r.fulfill({ json: { project: P, boards: [board(B, "Design lift")] } }));
+    await page.route(`**/api/boards/${B}`, (r) => r.fulfill({ json: view() }));
+    await page.route(`**/api/projects/${P}/docs`, (r) => r.fulfill({ json: { project: P, writer: false, docs: [{ id: `pdc_663b1f4216eaef556${"0".repeat(13)}`, title: "Steps view: three takes" }] } }));
+    await say(page, [{ ...BOARD_ASK, answer: { via: "board_answer", options } }]);
+    await needs(page).evaluate((e) => ((e as HTMLElement).style.width = "420px"));
+    const r = row(page, BOARD_ASK.id);
+    await r.locator("button[aria-expanded]").first().click();
+    const w = r.locator("[data-need-why]");
+    // Markdown: paragraphs, a list, bold; the Doc's link says its title, the long one its host and its end.
+    await expect(w.locator("li")).toHaveCount(2);
+    await expect(w.locator("strong")).toHaveCount(2);
+    await expect(w.getByRole("link", { name: "Steps view: three takes" })).toHaveAttribute("href", doc);
+    await expect(w.getByRole("link", { name: "example.com/…/end" })).toHaveAttribute("href", long);
+    // Folded past six lines; more shows the rest.
+    const more = w.getByRole("button", { name: "more" });
+    await expect(more).toBeVisible();
+    const folded = (await w.boundingBox())!.height;
+    await more.click();
+    await expect(w.getByRole("button", { name: "less" })).toBeVisible();
+    expect((await w.boundingBox())!.height).toBeGreaterThan(folded);
+    // Nothing scrolls sideways, and every option shows in the pane.
+    for (const el of [needs(page), r]) expect(await el.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+    const pane = (await needs(page).boundingBox())!;
+    for (const b of await r.locator("[data-answer]").all()) {
+      const box = (await b.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(pane.x + pane.width);
+    }
   });
 
   test("moving to a pane's ask peeks its session in the panel", async ({ page }) => {

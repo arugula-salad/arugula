@@ -66,7 +66,7 @@ test("a row's open ask in a Board block is its NeedRow, answered on the tile", a
   await openApp(page, (pane) => pinBoard(page, pane), asking);
   const need = page.locator(`[data-board-block="${B}"] [data-board-row="r_one"] [data-board-ask="ask_1"] [data-need="ask"]`);
   await expect(need).toContainText("asks you");
-  await need.getByRole("button", { name: /^Truncate middle · recommended/ }).click();
+  await need.getByRole("button", { name: /^Truncate middle recommended/ }).click();
   await expect.poll(() => answers).toEqual([{ option: "Truncate middle", text: null }]);
 });
 

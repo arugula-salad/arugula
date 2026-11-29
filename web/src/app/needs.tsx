@@ -410,7 +410,7 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf }: { me: string |
     const a = done || (i.kind === "board_ask" && forTeammate(i, me) && !r?.ask?.can_answer) ? null : answering(fleet, i);
     const base = needOf(i, me, fleet, a);
     const ask = r?.ask && askNeed(r.ask, r.live?.number, Date.now());
-    const drawn = ask ? { ...base, subject: ask.subject ?? base.subject, lines: ask.lines, answer: a ? ask.answer : undefined } : base;
+    const drawn = ask ? { ...base, subject: ask.subject ?? base.subject, lines: ask.lines, why: ask.why, answer: a ? ask.answer : undefined } : base;
     // What waits in a tab here says which one (Lift 9).
     const tab = tabOf?.(i);
     const need = tab ? { ...drawn, kind: `tab ${tab.n}` } : drawn;
