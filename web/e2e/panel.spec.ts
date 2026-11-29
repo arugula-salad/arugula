@@ -9,6 +9,7 @@
 // read from its conversation, not its screen (#1591).
 import { expect, test, type Page } from "@playwright/test";
 import { overview, P, paneItem, proposing, say, START, suiteHost } from "./overview-fixture";
+import { phone390, threadScrolls } from "./thread-scroll";
 
 test.use({ permissions: ["local-network-access"], viewport: { width: 1440, height: 900 } });
 
@@ -347,16 +348,18 @@ test("an ended session is read only: its transcript ends in when it ended, and o
   await page.screenshot({ path: info.outputPath("panel-ended.png") });
 });
 
-/** The reader's staff room, 40 messages long, the 30th with two replies in its thread. */
-async function staffWithThread(page: Page) {
+/** The reader's staff room, 40 messages long, the 30th with two replies in its thread (`long`: forty, #1547). */
+async function staffWithThread(page: Page, long = false) {
   await page.waitForFunction(() => (window as unknown as { __chat?: { on: boolean | null } }).__chat?.on === false);
-  await page.evaluate((P) => {
+  await page.evaluate(({ P, long }) => {
     const room = { id: "dm_cos", kind: "dm", team: "t", name: "Chief of staff · Arugula", machine: null, machine_name: null, target: null, project: P, with: null, others: [], private: false, last: 40, read: 40, unread: 0, mentions: 0, wants: 0, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true, lead: { machine: "m_geek", machine_name: "geek", session: "cos" } };
     const now = Date.now();
     const msg = (seq: number, text: string, more = {}) => ({ seq, at: now - (50 - seq) * 60_000, author: "acct_a", name: "Sam's agent on geek", text, quote: null, pane: null, mentions: [], edited: null, deleted: null, imported: null, agent: { machine: "m_geek", machine_name: "geek" }, reactions: [], files: [], pinned: false, also: false, ...more });
-    const thread = { replies: 2, last: now - 60_000, repliers: [{ account: "acct_a", name: "Sam" }], following: false, read: 0, unread: 0, mentions: 0 };
+    const thread = { replies: long ? 40 : 2, last: now - 60_000, repliers: [{ account: "acct_a", name: "Sam" }], following: false, read: 0, unread: 0, mentions: 0 };
     const list = Array.from({ length: 40 }, (_, i) => msg(i + 1, i + 1 === 30 ? "Launch moved: #12 is in review." : `Line ${i + 1} of the morning's news.`, i + 1 === 30 ? { thread } : {}));
-    const replies = [msg(41, "Which reviewer?", { parent: 30 }), msg(42, "Jo, as last time.", { parent: 30 })];
+    const replies = long
+      ? Array.from({ length: 40 }, (_, i) => msg(41 + i, `Reply ${i + 1}: long enough to wrap once or twice in the panel, so forty of them run well past it.`, { parent: 30 }))
+      : [msg(41, "Which reviewer?", { parent: 30 }), msg(42, "Jo, as last time.", { parent: 30 })];
     const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
     const before = window.fetch;
     window.fetch = async (input, init) => {
@@ -369,7 +372,7 @@ async function staffWithThread(page: Page) {
     c.on = true;
     c.rooms = [...c.rooms, room];
     c.emit();
-  }, P);
+  }, { P, long });
 }
 
 test("a message's replies open in the panel over its room; back and Esc return to the room where it was, and the address never moves", async ({ page }, info) => {
@@ -412,6 +415,26 @@ test("a message's replies open in the panel over its room; back and Esc return t
   expect(Math.abs((await room.evaluate((e) => e.scrollTop)) - at)).toBeLessThanOrEqual(2);
   expect(page.url()).toBe(url);
 });
+
+// A long thread opened in the panel scrolls, its reply box on screen
+// (#1547): the same thread a board's channel tab opens.
+for (const [where, use, touch] of [
+  ["at 1440×900", {}, false],
+  ["on a phone at 390×844", phone390, true],
+] as const)
+  test.describe(where, () => {
+    test.use(use);
+    test(`a long thread in the panel scrolls to its first message, its reply box on screen (#1547)`, async ({ page }) => {
+      await overview(page);
+      await staffWithThread(page, true);
+      const footer = panel(page).locator('[data-ov-staff="dm_cos"] [data-room="dm_cos"] [data-thread-footer="30"]');
+      await footer.scrollIntoViewIfNeeded();
+      await footer.click();
+      const thread = panel(page).locator('[data-thread-panel="30"]');
+      await expect(thread).toContainText("Reply 40:");
+      await threadScrolls(page, thread, touch);
+    });
+  });
 
 test("a tab's × closes it, and the chief of staff comes to the front", async ({ page }) => {
   const { agent } = await overview(page);
