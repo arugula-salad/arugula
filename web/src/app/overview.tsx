@@ -40,11 +40,9 @@ import { openMenu, type MenuItem } from "../shared/ui/menu";
 import { Tabs, type TabItem } from "../shared/kit/tabs";
 import { PlaceDragGhost, TreePanes, type PaneItem } from "../shared/kit/panes/tree";
 import { addPane, ChangedLine, layoutItems, PaneBody, paneItem, paneMeta, PromptAsk, tabTitle, useNextMorningTidy, usePlaceDesk } from "../shared/boards/arranged";
-import { AddPaneSheet, type PaneGroup } from "../shared/boards/add-pane";
+import { AddPaneSheet } from "../shared/boards/add-pane";
 import { EmptyLine } from "../shared/ui/block-states";
-import { boards as boardStore } from "../shared/boards/store";
 import { roomChoices } from "../shared/chat/room-pane";
-import { runTitle } from "../platform/runs-text";
 import { busyNow, HOME, usePlaceLayout } from "../shared/place-layout";
 import { fillComposer } from "../shared/chat/room";
 import { control } from "../shared/controls";
@@ -57,7 +55,7 @@ import { askerOf, paneOfItem, paneTarget } from "./needs";
 import { AgentPanel, CHIEF, ovPane } from "./panel";
 import { useProjectInbox } from "../platform/inbox";
 import { names } from "../platform/links";
-import { runs, type RunView } from "../platform/runs";
+import { runs } from "../platform/runs";
 import { mayWrite } from "../platform/pages/issues";
 import { Faces } from "../platform/pages/project";
 import { useBoards } from "../platform/pages/boards";
@@ -506,22 +504,11 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     if (!own) void arranged.change({ op: "maximise", pane });
   };
   const reset = () => (setMax(null), setFocused(null), void arranged.change({ op: "reset" }));
-  // + Pane (#1589): #agents, the project's Docs and its runs, beside the pane you're in or in a tab.
+  // + Pane (#1589): Open anything (#1602), #agents first, beside the pane you're in or in a tab.
   const [paneSheet, setPaneSheet] = useState(false);
   /** The pane + Pane adds beside (a pane's +), or null for the one you're in. */
   const [splitAt, setSplitAt] = useState<string | null>(null);
   const openSheet = (at: string | null) => (setSplitAt(at), setPaneSheet(true));
-  const [offered, setOffered] = useState<{ docs: { id: string; title: string }[] | null; runs: RunView[] | null }>({ docs: null, runs: null });
-  useEffect(() => {
-    if (!paneSheet) return;
-    boardStore.docs(project).then((l) => setOffered((o) => ({ ...o, docs: l.docs })), () => setOffered((o) => ({ ...o, docs: [] })));
-    runs.list(project, {}, 20).then((l) => setOffered((o) => ({ ...o, runs: l.runs })), () => setOffered((o) => ({ ...o, runs: [] })));
-  }, [paneSheet, project]);
-  const paneGroups: PaneGroup[] = [
-    { title: "Chat", kind: "room", none: "Chat is off here.", choices: roomChoices(project) },
-    { title: "Docs", kind: "doc", none: "No Docs in this project yet.", choices: offered.docs && offered.docs.map((d) => ({ id: d.id, label: d.title, pane: { kind: "doc" as const, ref: d.id, title: d.title, machine: null, state: null } })) },
-    { title: "Runs", kind: "run", none: "No runs yet.", choices: offered.runs && offered.runs.map((r) => ({ id: r.id, label: runTitle(r.op), meta: r.state, pane: { kind: "run" as const, ref: r.id, title: `Run · ${runTitle(r.op)}`, machine: null, state: r.state } })) },
-  ];
   const nearId = splitAt ?? (focused && (focused === BOARDS || focused === RUNNING || tabNow.panes.some((x) => x.id === focused)) ? focused : tabNow.id === HOME ? BOARDS : (tabNow.panes.at(-1)?.id ?? null));
   const near = nearId ? { id: nearId, title: nearId === BOARDS || nearId === RUNNING ? defaultTitle(nearId) : (tabNow.panes.find((x) => x.id === nearId)?.title ?? "it") } : null;
   /** What the Overview draws itself: a Doc, a run, a PR's way to GitHub. */
@@ -707,7 +694,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
         </EmptyLine>
       )}
       <PlaceDragGhost />
-      {paneSheet && <AddPaneSheet groups={paneGroups} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && setFocused(pane))} />}
+      {paneSheet && <AddPaneSheet project={project} own={{ chat: roomChoices(project).map((c) => ({ key: typeof c.pane === "function" ? c.id : c.pane.ref, kind: "chat" as const, label: c.label, take: c.pane })) }} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && setFocused(pane))} />}
     </Surface>
   );
   // What waits on you in a tab here: its row says which, and opens it.

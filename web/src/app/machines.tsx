@@ -118,6 +118,28 @@ export function appOwnPane(session: () => AppSession | null): NonNullable<Platfo
   };
 }
 
+/** `PlatformApi.machinePanes` over `session` (Arugula #1602): the
+ * machines booted as for their own places, read once they are. */
+export function appMachinePanes(session: () => AppSession | null): NonNullable<PlatformApi["machinePanes"]> {
+  let page: Page | null = null;
+  return {
+    watch(fn) {
+      let off: (() => void) | null = null;
+      let live = true;
+      void load().then((p) => {
+        page = p;
+        if (live) off = p.watchMachines(session(), fn);
+      });
+      return () => {
+        live = false;
+        off?.();
+      };
+    },
+    list: () => page?.machinePanes() ?? [],
+    newShell: async (machine) => (page ??= await load()).newShell(machine, session()),
+  };
+}
+
 /** `PlatformApi.Inbox` over `session` (Lift 6d, #1486): the Inbox, in a
  * chunk of its own, drawn at once; a pane's ask answers in place once the
  * machines are reached, and opens its pane while they aren't (or can't be:

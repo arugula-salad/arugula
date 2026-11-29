@@ -228,3 +228,27 @@ test("the grip over Boards and Running is a drag with a tip, which axe passes (n
   const r = await new AxeBuilder({ page }).include("[data-pane-grip]").withRules(["aria-prohibited-attr", "aria-allowed-attr"]).analyze();
   expect(r.violations).toEqual([]);
 });
+
+test("Add a pane is Open anything: kinds while empty, a search across them, and axe passes it (#1602)", async ({ page }) => {
+  await page.route(`**/api/projects/${P}/docs`, (r) => r.fulfill({ json: { project: P, docs: [{ id: "pdc_plan", title: "Release plan", sections: 1, written: 1, updated_at: 2 }] } }));
+  await page.route(`**/api/projects/${P}/work?*`, (r) => {
+    const q = new URL(r.request().url()).searchParams.get("q") ?? "";
+    const items = [
+      { pointer: { kind: "issue", id: "iss_1" }, source: "native", kind: "issue", number: 12, title: "Open anything from Add a pane", state: "open", assignees: [], updated_at: 3 },
+      { pointer: { kind: "run", id: "run_1" }, source: "run", kind: "run", title: "deploy-preview", state: "succeeded", assignees: [], updated_at: 2 },
+    ].filter((i) => !q || i.title.toLowerCase().includes(q.toLowerCase()));
+    return r.fulfill({ json: { project: P, items, next: null } });
+  });
+  const l = await open(page);
+  await page.locator("[data-place-add]").click();
+  const sheet = page.locator("[data-add-pane-sheet]");
+  await expect(sheet.locator('[data-open-anything-kind="doc"]')).toContainText("Release plan");
+  await expect(sheet.locator('[data-open-anything-kind="issue"]')).toContainText("Open anything from Add a pane");
+  await expect(sheet.locator('[data-open-anything-kind="run"]')).toContainText("deploy-preview");
+  const r = await new AxeBuilder({ page }).include("[data-add-pane-sheet]").withRules(["aria-prohibited-attr", "aria-allowed-attr", "label", "nested-interactive"]).analyze();
+  expect(r.violations).toEqual([]);
+  await sheet.locator("[data-open-anything-box]").fill("deploy-preview");
+  await expect(sheet.locator('[data-open-anything-kind="doc"]')).toHaveCount(0);
+  await sheet.locator("[data-open-anything-box]").press("Enter");
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "show", pane: { kind: "run", ref: "run_1" } });
+});

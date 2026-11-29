@@ -54,7 +54,7 @@ import { DocLink, DocPicker } from "./docs";
 import { AddRowSheet } from "./add-row";
 import { AlertStrip, BoardNeeds, BoardSide, DeskTabs, PrFold, workerOf, RowItems, rowItemWords, useBoardInbox } from "./desk";
 import { addPane, boardPlace, ChangedLine, forYou, PromptAsk, LANES, layoutItems, PaneBody, paneItem, paneMeta, prOf, rowOf, tabTitle, useNextMorningTidy, usePlaceDesk } from "./arranged";
-import { AddPaneSheet, type PaneGroup } from "./add-pane";
+import { AddPaneSheet, type Own } from "./add-pane";
 import { busyNow, HOME, usePlaceLayout } from "../place-layout";
 import { PlaceDragGhost, TreePanes, type PaneItem } from "../kit/panes/tree";
 import { AgentsPaneKey, roomChoices } from "../chat/room-pane";
@@ -218,16 +218,11 @@ export function BoardPanel({
   const [picking, setPicking] = useState(false);
   /** Add row's Sheet is open (the desk's Add row, `a`). */
   const [adding, setAdding] = useState(false);
-  /** + Pane's sheet is open, and the project's Docs it offers once read (#1589). */
+  /** + Pane's sheet is open (#1589). */
   const [paneSheet, setPaneSheet] = useState(false);
   /** The pane + Pane adds beside (a pane's +), or null for the one you're in. */
   const [splitAt, setSplitAt] = useState<string | null>(null);
   const openSheet = (at: string | null) => (setSplitAt(at), setPaneSheet(true));
-  const [projectDocs, setProjectDocs] = useState<{ id: string; title: string }[] | null>(null);
-  useEffect(() => {
-    if (!paneSheet || !view || projectDocs) return;
-    boards.docs(view.board.project).then((l) => setProjectDocs(l.docs), () => setProjectDocs([]));
-  }, [paneSheet]);
   const prs = view ? openPrs(view) : [];
   const tabs: TabItem[] = layout.tabs.map((t, i) => ({ id: t.id, title: tabTitle(t, view?.board.title ?? "Board"), count: i + 1, closes: t.id !== HOME, dot: t.id !== tab && ((t.for_you && !looked.has(t.id)) || t.panes.some((p) => arranged.quiet.has(p.id))), ...placeDesk.tabExtra(t) }));
   // The desk's keys (Lift 5a): its tabs by number, a row at a time, Filter, Add row and the lead.
@@ -594,28 +589,14 @@ export function BoardPanel({
   };
   const openPr = (p: OpenPr) => void show({ kind: "pr", ref: p.live.repo ? `${p.live.repo}#${p.live.number}` : p.label, title: `#${p.live.number} ${p.live.title}`, machine: null, state: null });
   const linked = (view.docs ?? []).filter((d) => d.pointer.kind === "doc");
-  // + Pane (#1589): the board's rooms (#1522), its Docs and the project's, its PRs and its rows, beside the pane you're in or in a tab.
+  // + Pane (#1589): Open anything (#1602), the board's rooms (#1522), Docs, PRs and rows first in their kinds, beside the pane you're in or in a tab.
   const docPane = (ref: string, title: string): LayoutNewPane => ({ kind: "doc", ref, title, machine: null, state: null });
-  const linkedIds = new Set(linked.map((d) => ("id" in d.pointer ? d.pointer.id : d.id)));
-  const paneGroups: PaneGroup[] = [
-    { title: "Chat", kind: "room", none: "Chat is off here.", choices: roomChoices(view.board.project, { id, title: view.board.title }) },
-    {
-      title: "Docs",
-      kind: "doc",
-      none: "No Docs in this project yet.",
-      choices: [
-        ...linked.map((d) => ({ id: d.id, label: d.title, meta: "on this board", pane: docPane("id" in d.pointer ? d.pointer.id : d.id, d.title) })),
-        ...(projectDocs ?? []).filter((d) => !linkedIds.has(d.id)).map((d) => ({ id: d.id, label: d.title, pane: docPane(d.id, d.title) })),
-      ],
-    },
-    { title: "Pull requests", kind: "PR", none: "No open PRs on this board.", choices: prs.map((p) => ({ id: p.id, label: p.live.title, meta: p.label, pane: { kind: "pr" as const, ref: p.live.repo ? `${p.live.repo}#${p.live.number}` : p.label, title: `#${p.live.number} ${p.live.title}`, machine: null, state: null } })) },
-    {
-      title: "Rows",
-      kind: "row",
-      none: "No rows yet.",
-      choices: allRows.flatMap((r) => (r.pointer.kind === "issue" && "id" in r.pointer ? [{ id: r.id, label: r.live?.title ?? pointerLabel(r.pointer, r.live), meta: pointerLabel(r.pointer, r.live), pane: { kind: "card" as const, ref: r.pointer.id, title: r.live?.title ?? pointerLabel(r.pointer, r.live), machine: null, state: null } }] : [])),
-    },
-  ];
+  const paneOwn: Own = {
+    chat: roomChoices(view.board.project, { id, title: view.board.title }).map((c) => ({ key: typeof c.pane === "function" ? `board:${c.id}` : c.pane.ref, kind: "chat" as const, label: c.label, meta: "this board", take: c.pane })),
+    doc: linked.map((d) => ({ key: "id" in d.pointer ? d.pointer.id : d.id, kind: "doc" as const, label: d.title, meta: "on this board", take: docPane("id" in d.pointer ? d.pointer.id : d.id, d.title) })),
+    pr: prs.map((p) => ({ key: p.live.repo ? `${p.live.repo}#${p.live.number}` : p.label, kind: "pr" as const, label: p.live.title, meta: `${p.label} · on this board`, take: { kind: "pr" as const, ref: p.live.repo ? `${p.live.repo}#${p.live.number}` : p.label, title: `#${p.live.number} ${p.live.title}`, machine: null, state: null } })),
+    issue: allRows.flatMap((r) => (r.pointer.kind === "issue" && "id" in r.pointer ? [{ key: r.pointer.id, kind: "issue" as const, label: r.live?.title ?? pointerLabel(r.pointer, r.live), meta: `${pointerLabel(r.pointer, r.live)} · on this board`, take: { kind: "card" as const, ref: r.pointer.id, title: r.live?.title ?? pointerLabel(r.pointer, r.live), machine: null, state: null } }] : [])),
+  };
   const nearId = splitAt ?? (focused && (focused === LANES || tabNow.panes.some((p) => p.id === focused)) ? focused : tabNow.id === HOME ? LANES : (tabNow.panes.at(-1)?.id ?? null));
   const near = nearId ? { id: nearId, title: nearId === LANES ? "the board" : (tabNow.panes.find((p) => p.id === nearId)?.title ?? "it") } : null;
   const closePane = (pane: string) => {
@@ -802,7 +783,8 @@ export function BoardPanel({
             <PlaceDragGhost />
             {paneSheet && (
               <AddPaneSheet
-                groups={paneGroups.map((g) => (g.kind === "doc" && projectDocs === null && !linked.length ? { ...g, choices: null } : g))}
+                project={view.board.project}
+                own={paneOwn}
                 near={near}
                 close={() => setPaneSheet(false)}
                 add={(p, where) => void addPane(arranged, tabNow, p, where).then((pane) => pane && setFocused(pane))}
