@@ -239,6 +239,8 @@ test.describe("Agents (Arugula #1522)", () => {
     await expect(page.locator("[data-app-path]")).toHaveText(/#agents/);
     await page.keyboard.press("k");
     await expect(page.locator("[data-app-path]")).toHaveText(/Chief of staff/);
+    // Its room's sigil is the chief of staff's ✦ (#1617).
+    await expect(page.locator('[data-room-view="dm_00000003"] .chat-title-sigil')).toHaveText("✦");
   });
 });
 

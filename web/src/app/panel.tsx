@@ -156,7 +156,8 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
   // thread open in it (null: the room), else the target's own.
   const [drill, setDrill] = useState<{ key: string; parent: number | null } | null>(null);
   const [view, setView] = useState<{ key: string; view: PanelView } | null>(null);
-  const viewOf = view?.key === key ? view.view : "transcript";
+  // Undefined until picked on this tab: each tab says what it opens on.
+  const viewOf = view?.key === key ? view.view : undefined;
   const pickView = (v: PanelView) => setView({ key, view: v });
 
   const chief = useChief(target === undefined, place, viewOf, pickView);
@@ -177,7 +178,8 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
     ) : undefined;
 
   const tabs: TabItem[] = [
-    { id: CHIEF, title: agentName({ role: "chief" }), ...(chiefIcon ? { icon: <span class="k-panel-chief" aria-hidden="true">✦</span>, bare: true } : {}) },
+    // Its ✦ always (#1617); with `chiefIcon`, alone while another tab is in front.
+    { id: CHIEF, title: agentName({ role: "chief" }), icon: <span class="k-panel-chief" aria-hidden="true">✦</span>, bare: chiefIcon && key !== CHIEF },
     ...targets.map((t) => {
       // The place's own tab (named, or with its switch) stays; a visitor is in italics, with its ×.
       const peek = !(t.kind === "agent" ? t.label : toggle?.key === panelKey(t));
@@ -254,7 +256,9 @@ function TerminalWell({ machine, pane, watch }: { machine: string; pane: number;
 }
 
 /** The chief of staff's tab: its room, or Start. */
-function useChief(on: boolean, place: Place, view: PanelView, setView: (v: PanelView) => void): { shown: Shown; room: ChatRoom | null } {
+function useChief(on: boolean, place: Place, picked: PanelView | undefined, setView: (v: PanelView) => void): { shown: Shown; room: ChatRoom | null } {
+  // Its room first: it's where you talk to it.
+  const view = picked ?? "transcript";
   const { fleet, project, hostedIn } = place;
   const { projectName } = usePlatformApi();
   const r = chat.rooms.find((x) => x.staff && x.project === project) ?? null;
@@ -363,7 +367,7 @@ function Tail({ children, text }: { children: ComponentChildren; text: string })
 }
 
 /** An agent's tab: its session, found on the page's machines, else a cloud workspace's. */
-function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Place, view: PanelView, setView: (v: PanelView) => void): Shown {
+function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Place, picked: PanelView | undefined, setView: (v: PanelView) => void): Shown {
   const { fleet, project } = place;
   const api = usePlatformApi();
   const key = t ? panelKey(t) : "";
@@ -395,6 +399,8 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
   const ended = exited !== undefined || hostedEnded !== undefined || gone;
   const endedAt = exited ?? hostedEnded;
   const todo = useTodo(ended && t ? t : null, hostName, project);
+  // Its terminal first (#1617); ended, its transcript, which says when.
+  const view = picked ?? (ended ? "transcript" : "terminal");
 
   const [said, setSaid] = useState<{ key: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);

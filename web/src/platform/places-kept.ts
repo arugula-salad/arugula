@@ -6,7 +6,7 @@
 // - `app.place.<project>`: the page you were last at in it.
 // - `app.pane.<project>`: the machine and pane you last had open in it.
 //
-// Opening the app goes back to the last project's place; the switcher opens
+// Opening the app opens the last project's Overview (#1617); the switcher opens
 // a project at its place; Build's list of panes marks your last one (#1083). Chat,
 // Settings (any scope's: it's the rail's own place, Arugula #1104) and the
 // design reference are no project's place.
