@@ -23,6 +23,10 @@ export const groupLaneFold = (group: string | null, zone: string) => `lane:${gro
 /** Not a heading: the board shows Steps, not its lanes (Arugula #1579), kept with its folds. */
 export const STEPS = "view:steps";
 
+/** Not headings either: whether the Steps chart shows done rows, and every arrow (Arugula #1614). Unset, done rows show unless the chart is narrow, and every arrow shows. */
+export const STEPS_DONE = "steps:done";
+export const STEPS_LINKS = "steps:links";
+
 /** Whether the heading with this key is folded. */
 export function isFolded(folds: Folds, key: string): boolean {
   return folds[key] ?? (FOLD_DONE_BY_DEFAULT && key === laneFold("lane_done"));

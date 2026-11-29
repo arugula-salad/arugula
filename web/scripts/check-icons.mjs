@@ -32,6 +32,7 @@ export const ALLOWED_SVG = {
   "shell/ui/welcome.tsx": "a QR code, drawn from the code's modules",
   "shell/trust/common.tsx": "a QR code, drawn from the code's modules",
   "shell/ui/shell/pane-toolbar.tsx": "the layout presets' thumbnails: rectangles of the layout, not an icon",
+  "shared/boards/steps-view.tsx": "the Steps chart's arrows between its bars, measured from the layout: a chart, not an icon",
 };
 
 /** A path as the rules name it: forward slashes, as on every platform. */

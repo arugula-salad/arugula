@@ -290,8 +290,17 @@ test("a board pane draws the board: its lanes and rows, Lanes | Steps, ⤢ to it
   await expect(b.locator("[data-board-pane-open]")).toHaveAttribute("href", `/p/${P}/boards/${B}`);
   await expect(b.locator("[data-pane-max]")).toHaveCount(0);
   await b.getByRole("radio", { name: "Steps" }).click();
-  await expect(b.locator("[data-board-steps]")).toBeVisible();
+  // Steps in a pane is the chart (#1614); narrow, its done rows start hidden. These rows link to nothing, so they're its strip.
+  const chart = b.locator("[data-board-steps-chart]");
+  await expect(chart).toBeVisible();
   await expect(b.locator("[data-board-zone]")).toHaveCount(0);
+  await expect(chart.locator("[data-board-steps-loose] [data-board-steps-row]").first()).toBeVisible();
+  const steps = await new AxeBuilder({ page })
+    .include("[data-pane-kind=board] .k-pane-body")
+    .withRules(["aria-prohibited-attr", "aria-allowed-attr", "aria-required-children", "button-name", "list", "listitem", "nested-interactive", "color-contrast"])
+    .analyze();
+  expect(steps.violations).toEqual([]);
+  await page.screenshot({ path: info.outputPath("overview-board-pane-steps.png") });
   await b.getByRole("radio", { name: "Lanes" }).click();
   await page.screenshot({ path: info.outputPath("overview-board-pane.png") });
   await l.lead({ kind: "issue", ref: "arugula-salad/arugula#9", title: "#9 Sidebar caret" });
