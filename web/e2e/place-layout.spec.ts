@@ -63,6 +63,21 @@ async function openBoard(page: Page, before?: (l: FakeLayouts) => void): Promise
   return l;
 }
 
+test("a Doc beside the board fills its pane to the bottom (#1603)", async ({ page }) => {
+  const l = await openBoard(page);
+  await l.lead(DOC);
+  const d = page.locator('[data-layout-pane][data-pane-kind="doc"]');
+  const doc = d.locator("[data-doc-page]");
+  await expect(doc).toBeVisible();
+  await expect
+    .poll(async () => {
+      const [p, c] = [await d.boundingBox(), await doc.boundingBox()];
+      return p && c ? p.y + p.height - (c.y + c.height) : -1;
+    })
+    .toBeLessThanOrEqual(16);
+  expect((await d.boundingBox())!.height).toBeGreaterThan(600);
+});
+
 const tabs = (page: Page) => page.locator("[data-board-tabs] [role=tab]");
 const pane = (page: Page, title: string) => page.locator(`[data-layout-pane]`, { has: page.locator(".k-pane-title", { hasText: title }) });
 /** Long enough since the last key or click that the person isn't busy. */

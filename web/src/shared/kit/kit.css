@@ -988,6 +988,16 @@ a.k-row-line {
 .k-tree.is-beside .k-tree-pane > .k-pane-body {
   overflow: auto;
 }
+/* Whatever a pane shows fills its body (#1603): at least its height, and a
+   block that scrolls itself (a room, a Doc, a terminal) takes exactly it.
+   The block's own rule wins over this one. */
+.k-tree-pane > .k-pane-body {
+  display: flex;
+  flex-direction: column;
+}
+:where(.k-tree-pane > .k-pane-body) > * {
+  flex: 1 0 auto;
+}
 .k-tree-pane > .k-pane-head[data-pane-drag] {
   cursor: grab;
 }

@@ -449,6 +449,23 @@ test.describe("A room as a pane (Arugula #1522)", () => {
     await expect(page.locator(`[data-room-pane="${AGENTS}"]`)).toBeVisible();
   });
 
+  test("a room beside the board fills its pane: its composer at the pane's bottom (#1603)", async ({ page }) => {
+    await open(page, `/p/${P}/boards/${PI}`);
+    await expect(page.locator(`[data-board-desk="${PI}"]`)).toBeVisible();
+    await page.keyboard.press("g");
+    await page.keyboard.press("a");
+    const pane = page.locator('[data-pane-kind="room"]');
+    const composer = pane.locator('[data-kit="composer"]', { has: page.getByRole("textbox", { name: "Message #agents" }) });
+    await expect(composer).toBeVisible();
+    await expect
+      .poll(async () => {
+        const [p, c] = [await pane.boundingBox(), await composer.boundingBox()];
+        return p && c ? p.y + p.height - (c.y + c.height) : -1;
+      })
+      .toBeLessThanOrEqual(16);
+    expect((await pane.boundingBox())!.height).toBeGreaterThan(600);
+  });
+
   test("in Chat, o opens a board's channel as a pane on its board; #agents has no board to open on", async ({ page }) => {
     await open(page, `/p/${P}/chat/${AGENTS}`);
     await expect(page.locator(`[data-room-view="${AGENTS}"]`)).toBeVisible();
