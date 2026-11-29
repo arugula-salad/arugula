@@ -150,9 +150,9 @@ export function withWeights(n: LayoutNode, firsts: string[], weights: number[]):
   return done ? out : null;
 }
 
-/** A board's default is the board itself; an Overview's, Boards over Running. */
+/** A board's default is the board itself; an Overview's, Boards (Running is its footer, #1626). */
 export function defaultsOf(place: string): string[] {
-  return place.startsWith("board:") ? ["lanes"] : place.startsWith("overview:") ? ["boards", "running"] : [];
+  return place.startsWith("board:") ? ["lanes"] : place.startsWith("overview:") ? ["boards"] : [];
 }
 
 /** `root` with each open default it lacks: under the one before it, over the one after, else on the left. */

@@ -48,8 +48,10 @@ test("settle: a record before the tree reads as its row, the Overview's defaults
   const l = (place, panes, closed = []) => ({ place, rev: 1, tabs: [tab(panes)], closed_defaults: closed, default_sizes: {}, closed: [], changed: null });
   assert.deepEqual(leaves(settle(l("board:brd_1", ["pan_1", "pan_2"])).tabs[0].root), ["lanes", "pan_1", "pan_2"]);
   const o = settle(l("overview:prj_1", ["pan_1"])).tabs[0].root;
-  assert.deepEqual(leaves(o), ["boards", "running", "pan_1"]);
-  assert.equal(o.children[0].node.dir, "column");
-  assert.deepEqual(leaves(settle(l("overview:prj_1", [], ["boards"])).tabs[0].root), ["running"]);
+  assert.deepEqual(leaves(o), ["boards", "pan_1"]);
+  assert.equal(settle(l("overview:prj_1", [], ["boards"])).tabs[0].root, undefined);
+  // A record from when Running was a pane (before #1626): its leaf goes, Boards takes its room.
+  const old = { type: "split", dir: "column", children: [{ weight: 600, node: { type: "pane", pane: "boards" } }, { weight: 400, node: { type: "pane", pane: "running" } }] };
+  assert.deepEqual(leaves(settle({ ...l("overview:prj_1", []), tabs: [tab([], old)] }).tabs[0].root), ["boards"]);
   assert.deepEqual(leaves(treeOf(undefined, ["lanes"], ["pan_9"])), ["lanes", "pan_9"]);
 });

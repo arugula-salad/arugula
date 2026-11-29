@@ -45,12 +45,19 @@ const idle = (page: Page) => page.waitForTimeout(4_300);
 const forYou = (id: string, title: string, tab: string) => ({ id, kind: "for_you", group: "decide", counts: true, title, lines: [], from: { agent: "claude@dust", machine: "mch_dust" }, subject: { type: "tab", id: tab, url: `/p/${P}`, project: P, place: PLACE, tab }, since: Date.now() });
 const say = (page: Page, items: unknown[]) => page.evaluate((items) => (window as unknown as { __inboxSay(i: unknown[]): void }).__inboxSay(items), items);
 
-test("tab 1 is the title line over Boards and Running, quiet: no title rows, the right column as wide as the panel", async ({ page }, info) => {
+test("tab 1 is the title line over Boards, quiet, with Running a one-line footer under the panes: no title rows, the right column as wide as the panel", async ({ page }, info) => {
   await open(page);
   await expect(tabs(page)).toHaveText(["Overview1"]);
   await expect(page.locator("[data-ov-title] h1")).toHaveText("Arugula");
   await expect(page.locator('[data-ov-default="boards"] [data-ov-boards]')).not.toHaveAttribute("data-compact", "");
-  await expect(page.locator('[data-ov-default="running"] [data-ov-running]')).toBeVisible();
+  // Running isn't a pane (#1626): one line under the panes, across the main column.
+  await expect(page.locator('[data-ov-default="running"]')).toHaveCount(0);
+  const footer = page.locator("[data-ov-main] > [data-ov-running]");
+  await expect(footer).toBeVisible();
+  const [f, boards, main] = await Promise.all([footer.boundingBox(), page.locator('[data-ov-default="boards"]').boundingBox(), page.locator("[data-ov-main]").boundingBox()]);
+  expect(f!.height).toBeLessThanOrEqual(32);
+  expect(f!.y).toBeGreaterThanOrEqual(boards!.y + boards!.height);
+  expect(Math.round(f!.y + f!.height)).toBeGreaterThanOrEqual(Math.round(main!.y + main!.height) - 24);
   await expect(page.locator("[data-ov-default] .k-pane-title")).toHaveCount(0);
   await expect(page.locator("[data-board-changed]")).toHaveCount(0);
   expect(Math.round(await side(page))).toBe(420);
@@ -121,7 +128,7 @@ test("a failing run stands in place of Boards for a while; ↺ Boards puts Board
   const run = pane(page, "Run · main red");
   await expect(run.locator(".k-pane-meta")).toHaveText("in place of Boards · chief of staff");
   await expect(page.locator('[data-ov-default="boards"]')).toHaveCount(0);
-  await expect(page.locator('[data-ov-default="running"]')).toBeVisible();
+  await expect(page.locator("[data-ov-running]")).toBeVisible();
   await page.screenshot({ path: info.outputPath("overview-layout-in-place-of-boards.png") });
   await run.hover();
   await run.locator('[data-pane-restore="boards"]').click();
@@ -133,16 +140,15 @@ test("a closed default pane stays closed, and the layout follows a reload; Reset
   const l = await open(page);
   await l.lead(doc(1));
   await expect(pane(page, "Doc 1")).toBeVisible();
-  const running = page.locator('[data-ov-default="running"]');
-  await running.hover();
-  await running.locator("[data-pane-close]").click();
-  await expect(running).toHaveCount(0);
+  const boards = page.locator('[data-ov-default="boards"]');
+  await boards.hover();
+  await boards.locator("[data-pane-close]").click();
+  await expect(boards).toHaveCount(0);
   await page.reload();
-  await expect(page.locator('[data-ov-default="boards"]')).toBeVisible();
   await expect(pane(page, "Doc 1")).toBeVisible();
-  await expect(page.locator('[data-ov-default="running"]')).toHaveCount(0);
+  await expect(boards).toHaveCount(0);
   await page.locator("[data-board-reset]").click();
-  await expect(page.locator('[data-ov-default="running"]')).toBeVisible();
+  await expect(boards).toBeVisible();
   await expect(pane(page, "Doc 1")).toHaveCount(0);
   await expect(page.locator("[data-board-changed]")).toHaveCount(0);
   await page.locator("[data-ov-more]").click();
@@ -202,7 +208,7 @@ test("the next morning, what the chief of staff opened before today and you have
   await expect(page.locator("[data-ov-overnight]")).toHaveCount(0);
 });
 
-test("while tab 1 has nothing beside Boards and Running, an invitation's asks fill the chief of staff's composer; it goes once something opens", async ({ page }, info) => {
+test("while tab 1 has nothing beside Boards, an invitation's asks fill the chief of staff's composer; it goes once something opens", async ({ page }, info) => {
   await page.route(`**/api/projects/${P}/docs/*`, (r) => r.fulfill({ status: 404, json: { error: "not found" } }));
   const l = await fakeLayouts(page, PLACE);
   await staffRoomOn(page, { machine: "m_suite", machine_name: "suite", session: "Chief of staff · Arugula" });
@@ -220,10 +226,10 @@ test("while tab 1 has nothing beside Boards and Running, an invitation's asks fi
   await expect(invite).toHaveCount(0);
 });
 
-test("the grip over Boards and Running is a drag with a tip, which axe passes (no name on a role-less span)", async ({ page }) => {
+test("the grip over Boards is a drag with a tip, which axe passes (no name on a role-less span)", async ({ page }) => {
   await open(page);
   const grips = page.locator("[data-pane-grip]");
-  await expect(grips).toHaveCount(2);
+  await expect(grips).toHaveCount(1);
   await expect(grips.first()).toHaveAttribute("title", "Drag Boards to move it");
   const r = await new AxeBuilder({ page }).include("[data-pane-grip]").withRules(["aria-prohibited-attr", "aria-allowed-attr"]).analyze();
   expect(r.violations).toEqual([]);

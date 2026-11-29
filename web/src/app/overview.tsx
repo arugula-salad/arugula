@@ -2,13 +2,14 @@
 // opens on, and the chief of staff's view. On the left, tabs of panes
 // (design lift §3.12, the board's since Lift 5b): tab 1 is the title line
 // (the project, then how many sessions work, how many cards fail, how many
-// cards were done today) over its default panes, Boards (each moving board
+// cards were done today) over its default pane, Boards (each moving board
 // a card: its mark, title, lane bar, count and what's going on in words; the
 // quiet ones folded into one card two wide, three to a row as brand v2 drew
-// them, #1567) and Running (what runs in the project and its CI runs, on to
-// Machines). The chief of staff and you open Docs, PRs, runs and a blocked
-// agent's prompt beside them or in tabs; Boards compacts to a list while
-// they're open. The right column, on every tab, is Needs you, To do and a
+// them, #1567). Under the panes, Running is a footer one line high (what
+// runs in the project and its CI runs; it opens the Running drawer, #1626).
+// The chief of staff and you open Docs, PRs, runs and a blocked agent's
+// prompt beside Boards or in tabs; Boards compacts to a list while they're
+// open. The right column, on every tab, is Needs you, To do and a
 // teammate's asks (./overview-needs.tsx) above the agent panel, whose first
 // tab is the chief of staff; moving through Needs you peeks each asker there.
 // On a phone, one column and no panes.
@@ -25,12 +26,11 @@ import "./overview.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { BoardRow, BoardView, InboxItem, LayoutPane, ProjectBoard } from "../shared/proto";
 import { panelKey, type PanelTarget } from "../shared/kit/panel";
-import type { OverviewZoom } from "../shared/platform-api";
 import { boards, BoardError } from "../shared/boards/store";
 import { Drawer } from "../shared/boards/card";
 import { isCard, pointerLabel } from "../shared/boards/text";
 import { chat } from "../shared/chat-store";
-import { usePlatformApi } from "../shared/platform-api";
+import { openRunning, usePlatformApi, type OverviewZoom } from "../shared/platform-api";
 import { BY_CARD_EVERY_MS, sessionsByCard, type SessionsByCard } from "../shared/project-sessions";
 import { Mark, type State } from "../shared/kit/state-mark";
 import { Surface } from "../shared/kit/surface";
@@ -326,11 +326,10 @@ function useClosedThisWeek(list: ProjectBoard[] | null, on: boolean): ClosedBoar
   return recent.map((b) => ({ id: b.id, title: b.title, closedAt: b.closed_at!, done: b.progress.done, total: b.progress.total, asks: asks.get(b.id) ?? null }));
 }
 
-/** The Overview's default panes, by the names its layout record keeps. */
+/** The Overview's default pane, by the name its layout record keeps. */
 const BOARDS = "boards";
-const RUNNING = "running";
 const INVITE = "invite";
-const defaultTitle = (name: string) => (name === BOARDS ? "Boards" : name === RUNNING ? "Running" : name);
+const defaultTitle = (name: string) => (name === BOARDS ? "Boards" : name);
 /** The invitation's example asks (#1498, Jake's): each fills the chief of staff's composer, to edit and send. */
 const ASKS = ["Show me what merged today", "Put the failing runs beside Boards", "Open the Docs that wait on me", "Keep a standup Doc here each morning"];
 /** Who the Overview's agent is, as a pane's title row and the header say it. */
@@ -486,9 +485,9 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   };
 
   // The Overview's tabs and panes (Lift 9, design lift §3.12): the chief of
-  // staff's view. Tab 1 is the title line over its default panes, Boards and
-  // Running; what the chief of staff and you open goes beside them or in a
-  // tab of its own, from the person's layout of `overview:prj_…` (#1496).
+  // staff's view. Tab 1 is the title line over its default pane, Boards;
+  // what the chief of staff and you open goes beside it or in a tab of its
+  // own, from the person's layout of `overview:prj_…` (#1496).
   // Its tab never becomes current and its pane never takes the keys.
   const arranged = usePlaceLayout(phone ? null : `overview:${project}`, (why) => api.toast(`Couldn't change the layout: ${why}`));
   const layout = arranged.layout;
@@ -504,7 +503,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     setLooked((s) => (s.has(tabNow.id) ? s : new Set([...s, tabNow.id])));
   }, [tabNow.id]);
   // Its tabs and panes work as Machines' do (#1589): drag a pane to an edge or a tab, drag a divider, rename and order the tabs.
-  const placeDesk = usePlaceDesk(arranged, tabNow, { defaults: [BOARDS, RUNNING], title: (t) => tabTitle(t, "Overview"), setTab });
+  const placeDesk = usePlaceDesk(arranged, tabNow, { defaults: [BOARDS], title: (t) => tabTitle(t, "Overview"), setTab });
   const tabs: TabItem[] = layout.tabs.map((t, i) => ({ id: t.id, title: tabTitle(t, "Overview"), count: i + 1, closes: t.id !== HOME, dot: t.id !== tab && ((t.for_you && !looked.has(t.id)) || t.panes.some((x) => arranged.quiet.has(x.id))), ...placeDesk.tabExtra(t) }));
   useBindings(
     phone
@@ -533,8 +532,8 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   /** The pane + Pane adds beside (a pane's +), or null for the one you're in. */
   const [splitAt, setSplitAt] = useState<string | null>(null);
   const openSheet = (at: string | null) => (setSplitAt(at), setPaneSheet(true));
-  const nearId = splitAt ?? (focused && (focused === BOARDS || focused === RUNNING || tabNow.panes.some((x) => x.id === focused)) ? focused : tabNow.id === HOME ? BOARDS : (tabNow.panes.at(-1)?.id ?? null));
-  const near = nearId ? { id: nearId, title: nearId === BOARDS || nearId === RUNNING ? defaultTitle(nearId) : (tabNow.panes.find((x) => x.id === nearId)?.title ?? "it") } : null;
+  const nearId = splitAt ?? (focused && (focused === BOARDS || tabNow.panes.some((x) => x.id === focused)) ? focused : tabNow.id === HOME ? BOARDS : (tabNow.panes.at(-1)?.id ?? null));
+  const near = nearId ? { id: nearId, title: nearId === BOARDS ? defaultTitle(nearId) : (tabNow.panes.find((x) => x.id === nearId)?.title ?? "it") } : null;
   /** What the Overview draws itself: a Doc, a run, a PR's way to GitHub. */
   const own = (x: LayoutPane) => {
     if (x.kind === "doc") return <DocPage project={project} doc={x.ref} pane={max !== x.id} />;
@@ -636,8 +635,10 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       )}
     </section>
   );
-  const runningLine = (
-    <a class="ov-running" href={machines} onClick={(e) => follow(e, machines)} data-ov-running>
+  // Running (#1626): one line under the panes, its counts; it opens the
+  // Running drawer. On a phone, a line that goes to Machines, as before.
+  const runningWords = (
+    <>
       <b>Running</b>
       <span class="m-meta">
         {running.length ? running.join(" · ") : "nothing"}
@@ -648,10 +649,20 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
           </>
         ) : null}
       </span>
+    </>
+  );
+  const runningLine = phone ? (
+    <a class="ov-running" href={machines} onClick={(e) => follow(e, machines)} data-ov-running>
+      {runningWords}
       <span class="ov-head-end m-meta">open</span>
     </a>
+  ) : (
+    <button type="button" class="ov-running" aria-haspopup="dialog" data-ov-running onClick={openRunning}>
+      <Mark state={kinds.get("agent") ? "working" : "idle"} />
+      {runningWords}
+    </button>
   );
-  // While tab 1 has nothing beside Boards and Running, its empty space invites you to arrange it (#1498, Jake's idea).
+  // While tab 1 has nothing beside Boards, its empty space invites you to arrange it (#1498, Jake's idea).
   const ask = (text: string) => {
     panelTabs.pick(CHIEF);
     requestAnimationFrame(() => fillComposer(text));
@@ -668,14 +679,18 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       </div>
     </div>
   );
-  // The invitation sits under Running, in its pane: it isn't one of the record's.
+  // The invitation sits under Boards, in its pane: it isn't one of the record's.
   const items: Record<string, PaneItem> = Object.fromEntries(opened.map((x) => [x.id, x]));
-  if (tabNow.id === HOME)
-    for (const d of [
-      { id: BOARDS, body: boardsPane },
-      { id: RUNNING, body: invite ? (<>{runningLine}<div data-ov-default={INVITE}>{invite}</div></>) : runningLine },
-    ])
-      if (!gone.has(d.id)) items[d.id] = { ...d, title: defaultTitle(d.id), default: true, max: () => maxPane(d.id, true), close: () => closePane(d.id), data: { "data-ov-default": d.id } };
+  if (tabNow.id === HOME && !gone.has(BOARDS))
+    items[BOARDS] = {
+      id: BOARDS,
+      body: invite ? (<>{boardsPane}<div data-ov-default={INVITE}>{invite}</div></>) : boardsPane,
+      title: defaultTitle(BOARDS),
+      default: true,
+      max: () => maxPane(BOARDS, true),
+      close: () => closePane(BOARDS),
+      data: { "data-ov-default": BOARDS },
+    };
   const main = phone ? (
     <Surface kind="section" as="section" class="ov-main" aria-label="Overview" tabIndex={-1} data-ov-main data-work>
       {title}
@@ -716,9 +731,10 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
           <button type="button" class="link" data-place-add-empty onClick={() => openSheet(null)}>
             Add a pane
           </button>
-          , or Reset puts Boards and Running back.
+          , or Reset puts Boards back.
         </EmptyLine>
       )}
+      {runningLine}
       <PlaceDragGhost />
       {paneSheet && <AddPaneSheet project={project} own={{ chat: roomChoices(project).map((c) => ({ key: typeof c.pane === "function" ? c.id : c.pane.ref, kind: "chat" as const, label: c.label, unread: c.unread, take: c.pane })) }} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && setFocused(pane))} />}
     </Surface>
