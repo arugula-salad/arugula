@@ -180,40 +180,83 @@ export function ReactRow({ room, m, close, setError, more }: { room: ChatRoom; m
 }
 
 /** How long a finger rests before it is a long-press, and how far it may
- * drift (scrolling) before it isn't. */
+ * drift before it isn't. */
 const HOLD_MS = 450;
 const DRIFT_PX = 10;
 
 /** Handlers that call `open` when a touch rests on the element: the menu a
  * phone has no hover toolbar for. Android's own long-press menu is the
- * `contextmenu` event, which opens it too; iOS has neither, hence the timer. */
-export function longPress(open: () => void) {
-  let timer = 0;
-  let from = { x: 0, y: 0 };
-  const stop = () => {
-    window.clearTimeout(timer);
-    timer = 0;
-  };
-  return {
-    onPointerDown(e: PointerEvent) {
-      if (e.pointerType !== "touch" || (e.target as Element).closest("a, button, textarea, input, pre")) return;
-      from = { x: e.clientX, y: e.clientY };
+ * `contextmenu` event, which opens it too; iOS has neither, hence the timer.
+ *
+ * Only a finger that stays still (Arugula #1549): its moving past the drift,
+ * a second finger or the browser taking the touch for a scroll ends the
+ * press. The finger's own moves, not the list's `scroll`: at the end of a
+ * list a drag scrolls nothing and still isn't a press. They're heard on the
+ * window for as long as the finger is down, and the press is kept across
+ * renders (a list that redraws as it scrolls would drop it otherwise). */
+export function useLongPress(open: () => void) {
+  const opener = useRef(open);
+  opener.current = open;
+  const [press] = useState(() => {
+    let timer = 0;
+    let finger = -1;
+    let from = { x: 0, y: 0 };
+    /** This touch went somewhere: Android's `contextmenu` after it isn't a press either. */
+    let moved = false;
+    const far = (x: number, y: number) => Math.hypot(x - from.x, y - from.y) > DRIFT_PX;
+    const onPointer = (e: PointerEvent) => {
+      if (e.pointerId === finger && far(e.clientX, e.clientY)) cancel();
+    };
+    const onTouch = (e: TouchEvent) => {
+      if (e.touches.length > 1 || Array.from(e.touches).some((t) => far(t.clientX, t.clientY))) cancel();
+    };
+    const onEnd = (e: PointerEvent) => {
+      if (e.pointerId === finger) stop();
+    };
+    const listen = (on: boolean) => {
+      const fn = on ? window.addEventListener : window.removeEventListener;
+      fn("pointermove", onPointer as EventListener, true);
+      fn("touchmove", onTouch as EventListener, { capture: true, passive: true } as never);
+      fn("pointerup", onEnd as EventListener, true);
+      fn("pointercancel", cancel, true);
+    };
+    const stop = () => {
+      window.clearTimeout(timer);
+      if (finger !== -1) listen(false);
+      timer = 0;
+      finger = -1;
+    };
+    const cancel = () => {
+      if (finger !== -1) moved = true;
       stop();
-      timer = window.setTimeout(() => {
-        timer = 0;
-        open();
-      }, HOLD_MS);
-    },
-    onPointerMove(e: PointerEvent) {
-      if (timer && Math.hypot(e.clientX - from.x, e.clientY - from.y) > DRIFT_PX) stop();
-    },
-    onPointerUp: stop,
-    onPointerCancel: stop,
-    onContextMenu(e: MouseEvent) {
-      if (!matchMedia("(pointer: coarse)").matches || (e.target as Element).closest("a, textarea, input")) return;
-      e.preventDefault();
-      stop();
-      open();
-    },
-  };
+    };
+    return {
+      stop,
+      handlers: {
+        onPointerDown(e: PointerEvent) {
+          if (e.pointerType !== "touch") return;
+          // A second finger: a pinch, not a press.
+          if (finger !== -1) return cancel();
+          moved = false;
+          if ((e.target as Element).closest("a, button, textarea, input, pre")) return;
+          from = { x: e.clientX, y: e.clientY };
+          finger = e.pointerId;
+          listen(true);
+          timer = window.setTimeout(() => {
+            stop();
+            opener.current();
+          }, HOLD_MS);
+        },
+        onContextMenu(e: MouseEvent) {
+          if (!matchMedia("(pointer: coarse)").matches || (e.target as Element).closest("a, textarea, input")) return;
+          e.preventDefault();
+          const went = moved;
+          stop();
+          if (!went) opener.current();
+        },
+      },
+    };
+  });
+  useEffect(() => press.stop, []);
+  return press.handlers;
 }
