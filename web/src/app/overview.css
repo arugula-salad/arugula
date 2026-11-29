@@ -89,11 +89,11 @@
   color: var(--ink-dim);
 }
 
-/* Boards: a card each, three to a row (brand v2, #1567); the quiet ones'
-   card two wide. */
+/* Boards on a phone: a card each (brand v2, #1567); the quiet ones folded
+   into one. A computer's are the ledger, below. */
 .ov-boards {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
   gap: var(--gap);
   margin: 0;
   padding: 0;
@@ -168,42 +168,8 @@
   border: 1px dashed var(--line);
   border-radius: var(--radius);
 }
-/* Two wide where the row has two cells left (or none), as brand v2 drew it. */
-.ov-folded[data-wide] {
-  grid-column: span 2;
-}
 .ov-folded .ov-board-title {
   color: var(--ink-dim);
-}
-
-/* Beside opened panes, Boards is a list: mark, name, count, one line of state. */
-.ov-boards[data-compact] {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0;
-}
-.ov-boards[data-compact] > .ov-board {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px 10px;
-  min-height: 0;
-  padding: 10px 0;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-}
-.ov-boards[data-compact] .ov-board-bar {
-  margin: 0;
-}
-.ov-boards[data-compact] .ov-bar {
-  display: none;
-}
-.ov-boards[data-compact] .ov-says {
-  grid-column: 1 / -1;
-}
-.ov-boards[data-compact] > .ov-folded[data-wide] {
-  grid-column: auto;
 }
 
 /* Running: one line, on to Machines, under the hairline that ends Boards (v7: no box). */
@@ -222,6 +188,47 @@
 .ov-running .m-meta {
   color: var(--ink-dim);
   font-size: var(--text-meta);
+}
+
+/* Boards as a ledger (#1607): a row a board; beside opened panes, fewer columns. */
+.ov-ledger h3 {
+  margin: 14px 4px 4px;
+}
+.ov-row {
+  border-top: 1px solid var(--line);
+}
+.ov-row[data-asks] {
+  box-shadow: inset 2px 0 0 var(--needs);
+}
+.ov-row-line {
+  display: grid;
+  grid-template-columns: 20px minmax(140px, 1.2fr) minmax(0, 150px) 110px 52px minmax(0, 1.6fr) 56px 22px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px;
+  color: var(--ink-dim);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
+.ov-ledger[data-compact] .ov-row-line {
+  grid-template-columns: 20px minmax(120px, 1fr) 52px minmax(0, 1.4fr) 56px 22px;
+}
+.ov-row[data-closed] .ov-board-title {
+  color: var(--ink-dim);
+}
+.ov-row-line > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ov-phases {
+  display: flex;
+  gap: 2px;
+}
+[data-standing="review"] {
+  color: var(--review);
+}
+.ov-row-more {
+  padding: 2px 34px 12px;
 }
 
 /* The right: Needs you over the panel, held in the window. */
@@ -324,12 +331,6 @@
 @media (max-width: 1000px) {
   .ov {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .ov-boards {
-    grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
-  }
-  .ov-folded[data-wide] {
-    grid-column: auto;
   }
   .ov-needs {
     max-height: none;

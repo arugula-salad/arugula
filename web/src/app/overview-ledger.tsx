@@ -1,0 +1,274 @@
+// The Overview's Boards as a ledger (Arugula #1607, Aaron's pick of the
+// Doc's four: A, with B's expand and C's closed rule). One row per board,
+// in sections: the boards you pinned whatever they're doing, those that ask
+// you, those moving, the open ones with nothing moving (never folded), and
+// those closed this week, dimmed, with the questions still open on them.
+// A row says its lead, its phases, done of total, what's going on now and
+// when it last moved; its chevron, or Enter or Space on the row, opens its goal,
+// phases and live items in place. Beside an opened pane (`compact`) a row
+// drops its lead and phases.
+// On a phone the Overview keeps its cards (./overview.tsx).
+
+import type { ComponentChildren } from "preact";
+import { useState } from "preact/hooks";
+import type { BoardRow } from "../shared/proto";
+import { isCard, pointerLabel } from "../shared/boards/text";
+import { Mark, type State } from "../shared/kit/state-mark";
+import { ChevronIcon, IconButton, StarIcon } from "../shared/ui/icons";
+import { ago } from "../shared/time";
+import { STATE_WORD, type OvBoard, type OvCard } from "../shell/fleet-overview";
+import { follow, pathOf } from "../platform/router";
+import { names } from "../platform/links";
+
+/** A board closed in the last week, as its row shows it; `asks` is null until its view is read. */
+export interface ClosedBoard {
+  id: string;
+  title: string;
+  closedAt: number;
+  done: number;
+  total: number;
+  asks: { count: number; who: string } | null;
+}
+
+/** How long a closed board stays in Boards. */
+export const CLOSED_FOR_MS = 7 * 24 * 3600_000;
+
+const DAY_FMT = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+
+/** A row's words: `#983 · Its title`. */
+export function rowWords(r: BoardRow): string {
+  const label = pointerLabel(r.pointer, r.live);
+  const title = isCard(r.live) ? r.live.title : (r.note.split("\n").find((l) => l.trim()) ?? "");
+  return [label, title].filter(Boolean).join(" · ") || "A card";
+}
+
+/** A board moves while it has cards in flight or something to say. */
+export const moving = (b: OvBoard) => b.doing.length + b.review.length > 0 || b.standing !== "idle";
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+function leadWords(b: OvBoard): string {
+  if (!b.lead) return "no lead";
+  const s = b.lead.standing;
+  return `${b.lead.session} · ${b.lead.machineName}${s === null ? " · away" : s !== "idle" && STATE_WORD[s] ? ` · ${STATE_WORD[s]}` : ""}`;
+}
+
+/** What's going on now, in one line: your question first, then the first card in flight, then someone else's question, then how much waits in Next. */
+function NowLine({ b }: { b: OvBoard }) {
+  const mine = b.asks.find((a) => a.mine);
+  if (mine)
+    return (
+      <span data-standing="asks">
+        {pointerLabel(mine.row.pointer, mine.row.live)} asks you: {mine.question}
+      </span>
+    );
+  const cards = [...b.doing, ...b.review];
+  const c = cards[0];
+  if (c) {
+    const more = cards.length - 1;
+    return (
+      <span>
+        <span data-standing={c.row.lane === "review" ? "review" : "working"}>{c.row.lane === "review" ? "review" : "doing"}</span> {rowWords(c.row)}
+        {more > 0 && <span> +{more}</span>}
+      </span>
+    );
+  }
+  const other = b.asks[0];
+  if (other) return <span>{`${pointerLabel(other.row.pointer, other.row.live)} asks ${other.who || "someone"}`}</span>;
+  return <span>{b.next ? `${b.next} in Next · nothing moving` : "nothing moving"}</span>;
+}
+
+/** The board's phases as ticks, one a phase, filled by what's done; one bar for a board with none. */
+function Phases({ b }: { b: Pick<OvBoard, "phases" | "done" | "total" | "title"> }) {
+  const ph = b.phases.length ? b.phases : [{ title: "", done: b.done, total: b.total }];
+  return (
+    <span class="ov-phases" role="progressbar" aria-valuemin={0} aria-valuemax={b.total} aria-valuenow={b.done} aria-label={`${b.title}: ${b.done} of ${b.total} done`} title={b.phases.map((p) => `${p.title} · ${p.done}/${p.total}`).join("\n") || undefined}>
+      {ph.map((p, i) => (
+        <span key={i} class="ov-bar">
+          <i style={{ width: `${p.total ? Math.round((100 * p.done) / p.total) : 0}%` }} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function CardLine({ c }: { c: OvCard }) {
+  return (
+    <div>
+      <span data-standing={c.row.lane === "review" ? "review" : "working"}>{c.row.lane === "review" ? "review" : "doing"}</span> {rowWords(c.row)}
+    </div>
+  );
+}
+
+/** A row opened in place: its goal, its phases (the current one strong) and what's live on it. */
+function More({ b }: { b: OvBoard }) {
+  const cur = b.phases.findIndex((p) => p.done < p.total);
+  const cards = [...b.doing, ...b.review];
+  return (
+    <div class="ov-row-more" data-ov-board-more>
+      <div>{b.goal || "No goal written."}</div>
+      {b.phases.length > 0 && (
+        <div class="m-meta" data-ov-phases>
+          {b.phases.map((p, i) => [i > 0 && " · ", i === cur ? <b key={i}>{`${p.title} ${p.done}/${p.total}`}</b> : `${p.title} ${p.done}/${p.total}`])}
+        </div>
+      )}
+      {(b.asks.length > 0 || cards.length > 0) && (
+        <div class="m-meta">
+          {b.asks.slice(0, 3).map((a) => (
+            <div key={a.row.id} data-standing={a.mine ? "asks" : undefined}>
+              {pointerLabel(a.row.pointer, a.row.live)} asks {a.mine ? "you" : a.who || "someone"}: {a.question}
+            </div>
+          ))}
+          {cards.slice(0, Math.max(0, 3 - b.asks.length)).map((c) => (
+            <CardLine key={c.row.id} c={c} />
+          ))}
+          {b.asks.length + cards.length > 3 && <div>+{b.asks.length + cards.length - 3} more</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface Props {
+  project: string;
+  boards: OvBoard[];
+  closed: ClosedBoard[];
+  /** The boards you pinned; undefined where the platform can't keep pins yet, and then nothing offers one. */
+  pinned: string[] | undefined;
+  pin(board: string, on: boolean): void;
+  markOf(b: OvBoard): State;
+  /** Still reading the boards. */
+  busy: boolean;
+  /** Panes are open beside it: it's narrower (its columns follow its width either way). */
+  compact?: boolean;
+  now?: number;
+}
+
+export function BoardsLedger({ project, boards, closed, pinned, pin, markOf, busy, compact, now = Date.now() }: Props) {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (id: string) => setOpen((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set([...s, id])));
+  const pins = new Set(pinned ?? []);
+  const isPinned = (id: string) => pins.has(id);
+  const byLast = (a: { last: number }, b: { last: number }) => b.last - a.last;
+  const free = boards.filter((b) => !isPinned(b.id));
+  const asksYou = free.filter((b) => b.asks.some((a) => a.mine));
+  const moved = free.filter((b) => !asksYou.includes(b) && moving(b));
+  const still = free.filter((b) => !asksYou.includes(b) && !moving(b)).sort(byLast);
+  const pinnedOpen = boards.filter((b) => isPinned(b.id));
+  const pinnedClosed = closed.filter((c) => isPinned(c.id));
+  const closedFree = closed.filter((c) => !isPinned(c.id)).sort((a, b) => b.closedAt - a.closedAt);
+
+  // Without pins the cell stays, so the columns line up.
+  const pinButton = (id: string, title: string) =>
+    !pinned ? (
+      <span />
+    ) : (
+      <IconButton class="ov-pin" aria-pressed={isPinned(id)} label={`${isPinned(id) ? "Unpin" : "Pin"} ${title}`} title={isPinned(id) ? "Pinned: it stays in view. Unpin" : "Pin: keep it in view"} data-ov-pin={id} onClick={() => pin(id, !isPinned(id))}>
+        <StarIcon on={isPinned(id)} size="xs" />
+      </IconButton>
+    );
+
+  const row = (b: OvBoard) => {
+    const to = pathOf({ page: "board", project, board: b.id }, names);
+    const expanded = open.has(b.id);
+    const mine = b.asks.some((a) => a.mine);
+    return (
+      <div
+        key={b.id}
+        role="listitem"
+        class="ov-row"
+        data-ov-board={b.id}
+        data-ov-standing={b.standing}
+        data-asks={mine || undefined}
+        data-expanded={expanded || undefined}
+        tabIndex={0}
+        aria-expanded={expanded}
+        onKeyDown={(e) => {
+          // Enter or Space on the row itself (not its link or buttons) opens it; no key of the Overview's own (#1534).
+          if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+          e.preventDefault();
+          toggle(b.id);
+        }}
+      >
+        <div class="ov-row-line">
+          {pinButton(b.id, b.title)}
+          <a class="ov-board-title" href={to} onClick={(e) => follow(e, to)} data-ov-board-title>
+            <Mark state={mine ? "asks" : markOf(b)} />
+            <span>{b.title}</span>
+          </a>
+          {!compact && (
+            <span class="ov-lead m-meta" data-ov-board-lead>
+              {leadWords(b)}
+            </span>
+          )}
+          {!compact && <Phases b={b} />}
+          <span class="ov-count m-meta" data-ov-board-count>
+            {b.total ? `${b.done}/${b.total}` : "–"}
+          </span>
+          <span class="ov-now m-meta" data-ov-board-says>
+            <NowLine b={b} />
+          </span>
+          <span class="ov-ago m-meta" data-ov-board-last title={new Date(b.last).toLocaleString()}>
+            {ago(b.last, now)}
+          </span>
+          <IconButton class="ov-expand" aria-expanded={expanded} label={`More about ${b.title}`} data-ov-expand onClick={() => toggle(b.id)}>
+            <ChevronIcon dir={expanded ? "down" : "right"} size="xs" />
+          </IconButton>
+        </div>
+        {expanded && <More b={b} />}
+      </div>
+    );
+  };
+
+  const closedRow = (c: ClosedBoard) => {
+    const to = pathOf({ page: "board", project, board: c.id }, names);
+    return (
+      <div key={c.id} role="listitem" class="ov-row" data-ov-board={c.id} data-closed>
+        <div class="ov-row-line">
+          {pinButton(c.id, c.title)}
+          <a class="ov-board-title" href={to} onClick={(e) => follow(e, to)} data-ov-board-title>
+            <Mark state="done" />
+            <span>{c.title}</span>
+          </a>
+          {!compact && <span />}
+          {!compact && <Phases b={{ phases: [], done: c.done, total: c.total, title: c.title }} />}
+          <span class="ov-count m-meta" data-ov-board-count>
+            {c.total ? `${c.done}/${c.total}` : "–"}
+          </span>
+          <span class="ov-now m-meta" data-ov-board-says>
+            closed {DAY_FMT.format(c.closedAt)}
+            {c.asks && c.asks.count > 0 && (
+              <span data-standing="asks" data-ov-closed-asks>
+                {" "}
+                · {plural(c.asks.count, "question")} still open{c.asks.who ? ` for ${c.asks.who}` : ""}
+              </span>
+            )}
+          </span>
+          <span class="ov-ago m-meta">{ago(c.closedAt, now)}</span>
+          <span />
+        </div>
+      </div>
+    );
+  };
+
+  const section = (key: string, title: string, items: ComponentChildren[], note?: string) =>
+    items.length > 0 && (
+      <section class="ov-section" data-ov-section={key} aria-label={title}>
+        <h3 class="m-meta">
+          {title} <span class="m-meta">{items.length}</span>
+          {note && <span class="m-meta"> {note}</span>}
+        </h3>
+        <div role="list">{items}</div>
+      </section>
+    );
+
+  return (
+    <div class="ov-ledger" data-ov-boards data-ov-ledger data-compact={compact ? "" : undefined} aria-busy={busy || undefined}>
+      {section("pinned", "Pinned", [...pinnedOpen.map(row), ...pinnedClosed.map(closedRow)])}
+      {section("asks", "Asks you", asksYou.map(row))}
+      {section("moving", "Moving", moved.map(row))}
+      {section("still", "Not moving", still.map(row))}
+      {section("closed", "Closed this week", closedFree.map(closedRow))}
+    </div>
+  );
+}

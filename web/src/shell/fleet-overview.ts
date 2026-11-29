@@ -111,6 +111,22 @@ export interface OvBoard {
   standing: Standing;
   /** The session that leads it (#414), when one does. */
   lead?: OvLead;
+  /** What it's for, a paragraph; empty for none. */
+  goal: string;
+  /** Its phases (groups) with an issue or a PR in them, in order, each done of total. */
+  phases: { title: string; done: number; total: number }[];
+  /** The open questions on its rows a person was asked, the reader's first (Arugula #1607). */
+  asks: OvAsk[];
+  /** When it or one of its rows last changed (ms). */
+  last: number;
+}
+
+/** An open question on a board's row: `mine` when it's the reader's to answer, else whose it is. */
+export interface OvAsk {
+  row: BoardRow;
+  mine: boolean;
+  who: string;
+  question: string;
 }
 
 /** A board's lead: its machine (id and name) and its session's name there;
@@ -283,6 +299,10 @@ export function overviewOf(project: string, views: BoardView[], panes: OvPane[],
       total: work.length,
       standing: worst([...doing, ...review].map((c) => c.standing)),
       ...(v.board.lead ? { lead: boardLead(v.board.lead, panes, byCard, hostOf) } : {}),
+      goal: v.board.goal,
+      phases: v.groups.filter((g) => g.progress.total > 0).map((g) => ({ title: g.title, done: g.progress.done, total: g.progress.total })),
+      asks: asksOf(all),
+      last: Math.max(v.board.updated_at, ...all.map((r) => r.updated_at)),
     });
   }
   const still = (b: OvBoard) => Number(!b.doing.length && !b.review.length);
@@ -291,6 +311,12 @@ export function overviewOf(project: string, views: BoardView[], panes: OvPane[],
   const leads = boards.flatMap((b) => (b.lead ? [b.lead.peek] : []));
   const leading = (s: OvSession) => leads.some((l) => l.key === s.key || l.panes.some((p) => s.panes.some((q) => q.key === p.key)));
   return { boards, loose: sortSessions(loose.filter((s) => !leading(s))), cardOf };
+}
+
+/** A board's open questions to a person (a raised ask is the board's own, and nobody answers it), the reader's first. */
+export function asksOf(rows: BoardRow[]): OvAsk[] {
+  const asks = rows.flatMap((r): OvAsk[] => (r.ask && !r.ask.raised ? [{ row: r, mine: r.ask.mine, who: r.ask.who_name, question: r.ask.question }] : []));
+  return asks.sort((a, b) => Number(b.mine) - Number(a.mine));
 }
 
 /** A board's lead as the row names it, or a staff room's (#1342): how it
