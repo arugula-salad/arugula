@@ -2940,11 +2940,19 @@ button.agent-image {
    page title too (shared/ui/page-header.css), set with the rule there
    (UI audit #198). */
 
-/* The signed-out page's heading carries the mark (UI audit #179). */
+/* The signed-out page's heading carries the mark (UI audit #179), and the
+   wordmark is the display face in capitals (Arugula #1625): two classes, so
+   the page title's font (page-header.css) and .control-who's weight lose. */
 .control-brand {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+:is(.control-center, .control-account) .control-brand {
+  font-family: var(--font-display);
+  font-weight: 800;
+  text-transform: uppercase;
 }
 
 .control-brand .mark {
@@ -2954,6 +2962,7 @@ button.agent-image {
 
 .control-who.control-brand {
   gap: 8px;
+  font-size: var(--text-title);
 }
 
 .control-who.control-brand .mark {

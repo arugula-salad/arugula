@@ -30,8 +30,9 @@ sizes, each with its line-height, and nothing between them:
   (Helvetica Neue) everywhere, `--font-title` the same, bold. Mono is
   `--font-mono` (SF Mono), never a literal `ui-monospace` stack; ids and meta
   lines take `--font-id` and `--font-meta` (mono, level 3). The
-  display face is for 19 and up; a caps label at 11 is the UI face, not
-  display or mono.
+  display face, `--font-display` (Big Shoulders Display, bundled from npm,
+  OFL; Arugula #1625), is the wordmark in capitals at 800, and nothing
+  else yet; a caps label at 11 is the UI face, not display or mono.
 - **Fields are 16 on a phone**, or iOS zooms.
 - **Off the scale, on purpose:** glyphs and avatar initials sized to their
   box, the terminal, the Doc's paper and body, the start code.

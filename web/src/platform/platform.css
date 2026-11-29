@@ -72,11 +72,6 @@
   margin-left: 8px;
 }
 
-/* On /, the wordmark is the place you're in (UI audit #159). */
-.platform-bar .ws-wordmark[aria-current="page"] {
-  background: var(--chrome-selected);
-}
-
 /* The middle of the bar gives way before the account does (UI audit
    #159): the search narrows and the places scroll, so the account stays
    at the right edge (chat's search pushed it off at ~970px). */
@@ -553,12 +548,6 @@ html[data-native-tabs] .platform {
 
   .platform-bar a.platform-shell,
   .platform-bar .account-login {
-    display: none;
-  }
-
-  /* The places get the room: the shell's phone chrome has no wordmark
-     either, and the project button still says where you are. */
-  .platform-bar .ws-wordmark {
     display: none;
   }
 
