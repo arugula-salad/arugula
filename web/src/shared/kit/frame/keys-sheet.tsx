@@ -1,12 +1,14 @@
 // The `?` card (Lift 3, #1479; Arugula #1534): one screen, the core (the
 // first hour's keys) and then this page's, in three columns, drawn from the
 // one table (shared/keys.ts), so a binding can't be missing from it. `?`
-// opens and closes it; so does the footer's `?`.
+// opens and closes it; so does the footer's `?`. It also has Esc leave a
+// field (leave-field.ts), on every page that has the sheet.
 
 import { control } from "../../controls";
 import { bindings, GROUPS, hintOf, subscribeKeys, useBinding } from "../../keys";
 import { useSubscribe } from "../../ui/hooks";
 import { Kbd } from "../kbd";
+import { useLeaveField } from "./leave-field";
 import { Sheet } from "../sheet";
 import "../kit.css";
 
@@ -28,6 +30,7 @@ export function KeysSheetLayer() {
   });
   useSubscribe(subscribeKeys);
   useBinding({ ...control("keys"), run: () => set(!open) }, []);
+  useLeaveField();
   if (!open) return null;
   const all = bindings();
   const groups = [{ id: "core", label: "The core" }, ...GROUPS];

@@ -10,9 +10,10 @@
 import { both, type Binding, type Context, type Group, type Os } from "./keys.ts";
 
 /** Where a control applies: one page, the agent panel (on any page that
- * has one), the machine's workspace, the desktop app, or everywhere. A
+ * has one), the machine's workspace, the desktop app, a field (any, on any
+ * page), or everywhere. A
  * page's key beats an everywhere one; two in one place may not share one. */
-export type Where = "everywhere" | "panel" | "needs" | "board" | "docs" | "chat" | "workspace" | "app";
+export type Where = "everywhere" | "field" | "panel" | "needs" | "board" | "docs" | "chat" | "workspace" | "app";
 
 export interface Control {
   label: string;
@@ -59,6 +60,8 @@ export const CONTROLS = {
   "board.agents-pane": { label: "#agents, beside the board", where: "board", verb: "agents", group: "go", keys: both("key:g key:a") },
   "chat.agents": { label: "#agents", where: "chat", verb: "agents", group: "go", chip: "#agents", keys: both("key:g key:a") },
   back: { label: "Back a place, across projects", where: "everywhere", verb: "back", group: "switch", core: true, keys: both("key:escape") },
+  // From a field, Escape's last use (Arugula #1615): the draft stays.
+  "field.leave": { label: "Leave the field", where: "field", verb: "back", group: "switch", keys: both("key:escape") },
   // Ctrl+Tab is the browser's: only the desktop app (desktop.ts's `__arugulaApp`) gets it.
   flip: { label: "Flip to your last place in another project", where: "everywhere", group: "switch", chip: "flip back", keys: both("key:g key:;", ...(inApp ? ["Ctrl+Tab"] : [])) },
 
@@ -131,7 +134,7 @@ export const CONTROLS = {
 
 export type ControlId = keyof typeof CONTROLS;
 
-const contextOf = (w: Where): Context => (w === "everywhere" ? "everywhere" : w === "panel" ? "panel" : "screen");
+const contextOf = (w: Where): Context => (w === "everywhere" || w === "field" ? "everywhere" : w === "panel" ? "panel" : "screen");
 
 /** A binding's id, words, place and keys, as the list has them: the
  * binding adds what it does (`run`, `when`). */
