@@ -21,6 +21,7 @@ ide.get GET /api/ide
 links.list GET /api/links
 machines.list GET /api/machines
 notify.get GET /api/notify
+pane.conversation GET /api/panes/{id}/conversation
 pane.detection GET /api/panes/{id}/detection
 pane.diff GET /api/panes/{id}/diff
 pane.drivers GET /api/panes/{id}/drivers

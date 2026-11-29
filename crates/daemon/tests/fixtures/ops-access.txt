@@ -63,6 +63,7 @@ pane.ask_withdraw POST /api/panes/{id}/ask/withdraw Pane(Editor) drives=true cre
 pane.attention POST /api/panes/{id}/attention Pane(Editor) drives=true credential=false
 pane.cd POST /api/panes/{id}/cd Pane(Editor) drives=true credential=false
 pane.close POST /api/panes/{id}/close Pane(Editor) drives=false credential=false
+pane.conversation GET /api/panes/{id}/conversation Pane(Viewer) drives=false credential=false
 pane.detection GET /api/panes/{id}/detection Pane(Viewer) drives=false credential=false
 pane.diff GET /api/panes/{id}/diff Pane(Viewer) drives=false credential=false
 pane.drivers GET /api/panes/{id}/drivers Owner drives=false credential=false
