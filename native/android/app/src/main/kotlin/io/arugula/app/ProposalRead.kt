@@ -22,7 +22,7 @@ data class ProposalRead(
         val word: String
             get() = when (state) {
                 "open" -> "waiting"
-                "cancelled", "withdrawn", "superseded" -> "withdrawn"
+                "withdrawn", "superseded" -> "withdrawn"
                 else -> state
             }
 
