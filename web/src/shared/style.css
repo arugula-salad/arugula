@@ -2961,47 +2961,8 @@ button.agent-image {
   height: 22px;
 }
 
-/* The sign-outs under a screen, apart (they touched). */
-.control-signouts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-/* A screen's buttons in one row (UI audit #179), wrapping on a phone; a
-   recovery code's field, once open, takes a row of its own. */
-.control-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-}
-
 .control-center .control-actions .primary {
   margin-top: 0;
-}
-
-.control-actions .control-code {
-  flex-basis: 100%;
-  margin-top: 0;
-}
-
-/* A waiting screen's one line: a pulsing dot, and how long. */
-.control-waiting {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 8px 0;
-}
-
-.control-waiting-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent-fill);
-  animation: control-waiting 1.6s ease-in-out infinite;
 }
 
 @keyframes control-waiting {
@@ -3299,10 +3260,6 @@ button.agent-image {
   opacity: 0.7;
 }
 
-.control-unused {
-  margin: 4px 0;
-}
-
 /* Labs flags on control (#347): folded, under a team or your machines. */
 .labs-flags {
   margin-top: 12px;
@@ -3523,17 +3480,6 @@ button.agent-image {
   padding: 8px 12px;
   border-left: 2px solid var(--line);
   color: var(--ink-dim);
-}
-
-/* The devices that can approve what waits (#77): one a line, its name in
-   the page's colour and when it was last used dim beside it. */
-.control-approvers {
-  margin: 4px 0 8px;
-  padding-left: 18px;
-}
-
-.control-approvers b {
-  color: var(--ink);
 }
 
 /* Add a phone or browser (#105): the control URL as a QR code. */
@@ -6066,22 +6012,19 @@ html[data-scheme="light"] .doc {
     opacity: 0.25;
   }
 }
-@media (max-width: 600px) {
-  .prompt-backdrop:has(> .start) {
-    padding: 0;
-  }
-  .start {
-    width: 100vw;
-    height: 100dvh;
-    border-radius: 0;
-  }
-  .start-step h2 {
-    font-size: var(--text-hero);
-  }
-  .start-reach {
-    flex-direction: column;
-    align-items: flex-start;
-  }
+/* On a phone (Arugula #1550) it's the Sheet's width: what's in it wraps,
+   and the join command's Copy stays on screen. */
+.start[data-phone] {
+  width: auto;
+  min-width: 0;
+}
+.start[data-phone] code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.start[data-phone] .start-reach {
+  flex-direction: column;
+  align-items: flex-start;
 }
 
 /* ---- an agent's adapter to install (#111) */
@@ -6152,39 +6095,6 @@ html[data-scheme="light"] .doc {
   text-transform: uppercase;
   letter-spacing: var(--track-caps);
   color: var(--ink-dim);
-}
-
-.activity-need {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 0 12px;
-  padding: 8px 4px;
-  border-bottom: 1px solid var(--line);
-}
-
-/* Cleared while the pointer was over the list: held in place, faded. */
-.activity-need.gone {
-  opacity: 0.35;
-  transition: opacity 0.2s;
-}
-
-.activity-need-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.activity-need-text p {
-  margin: 2px 0 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ink);
-}
-
-.activity-need[data-kind="failed"] b,
-.activity-need[data-kind="exited"] b {
-  color: var(--fail);
 }
 
 .agents-shelf-head .dim {
@@ -7923,45 +7833,9 @@ button.thread-quote:hover {
   background: color-mix(in srgb, var(--accent-fill) 12%, transparent);
 }
 
-/* What being a member means, on the invite and the members list. */
-.conv-warning {
-  margin: 0 0 10px;
-  padding: 8px 10px;
-  border-left: 3px solid var(--needs);
-  border-radius: var(--tag-radius);
-  background: var(--well);
-  line-height: 1.45;
-}
-
-.conv-note {
-  margin: 10px 0 0;
-  color: var(--ink-dim);
-  line-height: 1.45;
-}
-
-.conv-dialog h2 {
-  margin: 0 0 12px;
-}
-
-.conv-dialog label + label {
-  margin-top: 10px;
-}
-
 .chat-people li .dim {
   margin-left: auto;
   font-size: var(--text-meta);
-}
-
-.conv-remove {
-  padding: 2px 8px;
-  border-radius: var(--radius-control);
-  color: var(--ink-dim);
-  font-size: var(--text-meta);
-}
-
-.conv-remove:hover {
-  background: var(--card-raised);
-  color: var(--ink);
 }
 
 .chat-thread .thread-msg {
@@ -8371,6 +8245,16 @@ button.thread-quote:hover {
   box-sizing: border-box;
 }
 
+/* On a phone (Arugula #1550) Reset and Done stay at its foot on a short
+   screen, over what scrolls. */
+.prompt.appearance[data-phone] .prompt-buttons {
+  position: sticky;
+  bottom: -16px;
+  margin-bottom: -16px;
+  padding-block: 10px 16px;
+  background: var(--card-raised);
+}
+
 .appearance h2 {
   margin: 0 0 4px;
 }
@@ -8488,17 +8372,6 @@ button.thread-quote:hover {
   }
 }
 
-/* #761: the code a waiting browser shows (a QR code and the text), what
- * the approving device scans or types, and its camera. */
-.control-device-code {
-  margin: 8px 0;
-}
-
-.control-device-code .control-cmd {
-  font-size: var(--text-title);
-  letter-spacing: 0;
-}
-
 .control-older {
   margin: 8px 0;
 }
@@ -8521,14 +8394,6 @@ button.thread-quote:hover {
   object-fit: cover;
   border-radius: var(--radius-control);
   background: #000; /* lint: literal — a camera frame is letterboxed in black in every scheme */
-}
-
-.conv-teammates {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  margin: 8px 0 0;
-  color: var(--ink-dim);
 }
 
 .prompt-backdrop:has(.agent-dialog) { padding-top: 16px; }

@@ -14,7 +14,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { fuzzy } from "../../fuzzy";
 import { control } from "../../controls";
 import { keyHint, os, typingIn, useBinding } from "../../keys";
-import { useSubscribe } from "../../ui/hooks";
+import { usePhone, useSubscribe } from "../../ui/hooks";
 import { Kbd } from "../kbd";
 import { Sheet } from "../sheet";
 import { Mark, type State } from "../state-mark";
@@ -195,9 +195,11 @@ function GoTo({ scope, mode, initial }: { scope: Scope; mode: string | null; ini
   };
   const heading = search ? (found.busy ? "Searching…" : (found.note ?? "")) : query.trim() ? "" : scope === "projects" ? "Projects" : "Recent, every project";
   const hint = keyHint("goto");
+  // On a phone each row is two lines, its title over its kind (Arugula #1550).
+  const phone = usePhone();
   return (
     <Sheet title={scope === "projects" ? "Switch project" : "Go to…"} titled={false} returnFocus={() => !ran.current} onClose={closeGoTo}>
-      <div class="k-goto" data-goto={scope} data-goto-mode={mode ?? undefined}>
+      <div class="k-goto" data-goto={scope} data-goto-mode={mode ?? undefined} data-phone={phone ? "" : undefined}>
         <label class="k-goto-field">
           <span aria-hidden="true">⌕</span>
           {scope === "projects" && <span class="k-goto-scope m-meta">projects</span>}
@@ -248,9 +250,28 @@ function GoTo({ scope, mode, initial }: { scope: Scope; mode: string | null; ini
                 )}
                 {c.title}
               </span>
-              {c.note && <span class="m-meta">{c.note}</span>}
-              <span class="k-goto-kind m-meta">{c.kind}</span>
-              {c.hint ? <Kbd keys={c.hint} /> : <span class="k-goto-machine m-id">{c.machine}</span>}
+              {c.note && <span class="k-goto-note m-meta">{c.note}</span>}
+              {phone ? (
+                <>
+                  <span class="k-goto-sub m-meta">
+                    <span class="k-goto-kind">{c.kind}</span>
+                    {c.machine && (
+                      <>
+                        <span class="k-goto-dot" aria-hidden="true">
+                          ·
+                        </span>
+                        <span class="m-id">{c.machine}</span>
+                      </>
+                    )}
+                  </span>
+                  {c.hint && <Kbd keys={c.hint} />}
+                </>
+              ) : (
+                <>
+                  <span class="k-goto-kind m-meta">{c.kind}</span>
+                  {c.hint ? <Kbd keys={c.hint} /> : <span class="k-goto-machine m-id">{c.machine}</span>}
+                </>
+              )}
             </li>
           ))}
         </ul>
