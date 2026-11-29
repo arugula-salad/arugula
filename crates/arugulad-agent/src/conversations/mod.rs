@@ -21,6 +21,7 @@ pub mod codex;
 pub mod context;
 pub mod convert;
 pub mod moving;
+pub mod panel;
 pub mod signals;
 pub mod spend;
 

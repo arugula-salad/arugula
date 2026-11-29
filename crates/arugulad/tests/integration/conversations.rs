@@ -384,6 +384,18 @@ exec sleep 60
     let again = d.post("/api/conversations/continue", json!({ "id": ID }));
     assert_eq!((again["pane"].as_u64(), again["opened"].as_bool()), (Some(pane), Some(false)), "{again}");
 
+    // The agent panel reads the conversation the pane runs from its
+    // transcript, as a block's Markdown (Arugula #1591), and the same rev
+    // again without it.
+    let read = |rev: &str| d.get(&format!("/api/panes/{pane}/conversation?rev={rev}"));
+    d.wait_for("the pane's conversation", || read("").get("session").and_then(Value::as_str) == Some(ID));
+    let first = read("");
+    let md = first["markdown"].as_str().unwrap_or_default();
+    assert!(md.contains("## You\n\nremember kestrel") && md.contains("Noted.") && md.contains("`echo hi`"), "{first}");
+    let rev = first["rev"].as_str().unwrap();
+    let same = read(rev);
+    assert_eq!((same["rev"].as_str(), same.get("markdown")), (Some(rev), None), "{same}");
+
     // Its folder gone (and the holder too): it says so and opens nothing,
     // then runs in home when asked.
     std::fs::remove_file(&held).unwrap();

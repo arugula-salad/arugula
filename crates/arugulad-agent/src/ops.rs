@@ -14,11 +14,12 @@ use arugula_proto::{
     PaneId,
     api::{
         ContinueConversationRequest, ContinueConversationResponse, ConversationList, ConversationRow,
-        ConversationSignal, ConversationsQuery, OpenConversationRequest, OpenConversationResponse, SessionSignal,
-        SessionSignaled,
+        ConversationSignal, ConversationsQuery, OpenConversationRequest, OpenConversationResponse, PaneConversation,
+        PaneConversationQuery, SessionSignal, SessionSignaled,
     },
     op::ops::{
-        ConversationContinue, ConversationOpen, ConversationSessionSignal, ConversationsList, PaneSessionSignal,
+        ConversationContinue, ConversationOpen, ConversationSessionSignal, ConversationsList, PaneConversationOf,
+        PaneSessionSignal,
     },
 };
 use axum::http::StatusCode;
@@ -117,6 +118,18 @@ impl Handle<AgentBlock> for ConversationContinue {
         req: ContinueConversationRequest,
     ) -> Result<ContinueConversationResponse, OpError> {
         Ok(continue_conversation(cx.app, req).await?)
+    }
+}
+
+impl Handle<AgentBlock> for PaneConversationOf {
+    /// The conversation the mux knows the terminal runs (its hooks, else
+    /// Claude Code's session files), read from its transcript (Arugula #1591).
+    async fn handle(cx: &Cx<'_>, id: PaneId, q: PaneConversationQuery) -> Result<PaneConversation, OpError> {
+        let session = cx.app.mux.api(|r| Api::Conversation(id, r)).await.flatten();
+        let read = crate::task::spawn_blocking(move || {
+            crate::conversations::panel::read(id, session.as_deref(), q.rev.as_deref())
+        });
+        Ok(read.await.map_err(|e| bad(e.to_string()))?)
     }
 }
 

@@ -5346,6 +5346,22 @@ export type OverviewSeenPut = { seq: number, };
  */
 export type Owner = { "pane": number } | { "tab": number };
 
+/**
+ * `GET /api/panes/N/conversation` (Arugula #1591): the Claude Code
+ * conversation a terminal pane runs, read from its transcript file, as an
+ * agent block's Markdown (`capture --text`'s). `session` is None when no
+ * conversation was found, and `why` says why.
+ */
+export type PaneConversation = { session: string | null, 
+/**
+ * What it was read at: the same rev, the same Markdown.
+ */
+rev: string, 
+/**
+ * None when it's the rev asked for (or none was found).
+ */
+markdown?: string | null, why?: string | null, };
+
 export type PaneInfo = { id: number, 
 /**
  * Identifies this pane's output stream. Offsets are only meaningful
@@ -7941,6 +7957,7 @@ export const OPS = {
   "pane.attention": { method: "POST", path: "/api/panes/{id}/attention" },
   "pane.cd": { method: "POST", path: "/api/panes/{id}/cd" },
   "pane.close": { method: "POST", path: "/api/panes/{id}/close" },
+  "pane.conversation": { method: "GET", path: "/api/panes/{id}/conversation" },
   "pane.detection": { method: "GET", path: "/api/panes/{id}/detection" },
   "pane.diff": { method: "GET", path: "/api/panes/{id}/diff" },
   "pane.drivers": { method: "GET", path: "/api/panes/{id}/drivers" },

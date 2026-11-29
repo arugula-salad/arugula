@@ -67,6 +67,7 @@
 //! | GET | `/api/panes/N/diff` | | `PaneDiff`: the edit its diff card shows (M28) |
 //! | GET | `/api/sessions/N/secrets` | | `[SecretFinding]`: panes whose recent output looks like it holds a secret |
 //! | GET | `/api/conversations` | `all`, `q=`, `cwd=`, `live`, `limit=` | `ConversationList` (M33) |
+//! | GET | `/api/panes/N/conversation` | `rev=` | `PaneConversation`: the Claude Code conversation a terminal runs, as Markdown (Arugula #1591) |
 //! | POST | `/api/push/subscribe`, `/api/push/test` | a browser's subscription | `PushSubscriptions` |
 //! | GET | `/api/hosts` | | `HostList`: the daemons a client can switch between |
 //! | POST | `/api/hosts` | `AddHost` | `Host` (replaces one with the same name) |
@@ -1933,6 +1934,34 @@ pub struct ConversationsQuery {
     /// Words in the title, prompts or folder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub q: Option<String>,
+}
+
+/// What `GET /api/panes/N/conversation` takes as its query string
+/// (Arugula #1591): the `rev` the caller has, so an unchanged conversation
+/// answers without its Markdown.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneConversationQuery {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rev: Option<String>,
+}
+
+/// `GET /api/panes/N/conversation` (Arugula #1591): the Claude Code
+/// conversation a terminal pane runs, read from its transcript file, as an
+/// agent block's Markdown (`capture --text`'s). `session` is None when no
+/// conversation was found, and `why` says why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PaneConversation {
+    #[serde(default)]
+    pub session: Option<String>,
+    /// What it was read at: the same rev, the same Markdown.
+    #[serde(default)]
+    pub rev: String,
+    /// None when it's the rev asked for (or none was found).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// A query flag: `1`, `true`, `yes` or empty (`?all`) are on.
