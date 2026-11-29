@@ -134,6 +134,8 @@ declare global {
        * after each change of size, until `stop()`. */
       watch(what: number | "gap"): { clear(): void; stop(): number[] };
       top(seq: number): number | null;
+      /** The store says something changed, as a live room's does all the time: the list draws again. */
+      live(): void;
     };
   }
 }
@@ -158,6 +160,7 @@ window.__fx = {
     fit();
     vv.dispatchEvent(new Event("resize"));
   },
+  live: () => (chat as unknown as { emit(): void }).emit(),
   top(seq) {
     const at = document.querySelector(`[data-msg="${seq}"]`);
     return at ? at.getBoundingClientRect().top - listOf().getBoundingClientRect().top : null;

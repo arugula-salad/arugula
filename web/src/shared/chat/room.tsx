@@ -34,6 +34,7 @@ import { BROADCAST_CONFIRM_OVER, broadcastOptions, usesBroadcast } from "./alert
 import "./saved-hooks";
 import { EmojiPicker } from "./emoji-picker";
 import { MessagePreviews } from "./previews";
+import { useBackCloses } from "../ui/back-closes";
 import { closeMenu, MenuHost, pressedShut, type MenuItem } from "../ui/menu";
 import { hookFor, itemsOf, openMsgMenu } from "./msg-actions";
 import { QUICK } from "./reactions";
@@ -42,7 +43,7 @@ import { PinnedMark, SystemLine } from "./pins-ui";
 // Pins (#119) fill the ⋯ menu's pin hook.
 import "./pins-hooks";
 import { MentionStatus } from "./mention-status";
-import { longPress, mayReact, ReactionChips, ReactMenu, ReactPicker, ReactRow } from "./reactions-ui";
+import { mayReact, ReactionChips, ReactMenu, ReactPicker, ReactRow, useLongPress } from "./reactions-ui";
 import { findEmoji, rememberEmoji, useEmoji } from "./emoji";
 import { useSubscribe } from "../ui/hooks";
 import { useChatShown } from "./shown";
@@ -620,6 +621,9 @@ export function RoomMessage({
   // long-press opens (a sheet on a phone: the emoji row over the items), or
   // the picker that menu's "more…" opens in its place.
   const [panel, setPanel] = useState<"react" | "menu" | "sheet" | "picker" | null>(null);
+  const press = useLongPress(() => setPanel("sheet"));
+  // A phone's back gesture shuts the sheet (and the picker it hands over to), not the room under it.
+  useBackCloses(panel === "sheet" || panel === "picker", () => setPanel(null));
   const msgRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const may = mayReact(room, m);
@@ -683,7 +687,7 @@ export function RoomMessage({
       data-agent={m.agent?.machine}
       data-said={said ?? undefined}
       ref={msgRef}
-      {...longPress(() => setPanel("sheet"))}
+      {...press}
     >
       <div class="msg-gutter">
         {head ? (
