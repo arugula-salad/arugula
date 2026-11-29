@@ -41,7 +41,7 @@ export interface StepPhase {
   key: string;
   group: BoardGroup | null;
   lines: StepLine[];
-  /** Rows with no link to another row on the chart: the strip under the band. */
+  /** Open rows with no link to another row on the chart: the strip under the band. */
   loose: BoardRow[];
   open: number;
   done: number;
@@ -102,7 +102,7 @@ export function waitWords(l: StepLink, from: BoardRow): string {
 export function stepChart(view: Pick<BoardView, "zones" | "groups" | "chain">, opts: { done: boolean; rows?: BoardRow[] }): StepChart {
   const all = view.zones.flatMap((z) => z.rows);
   const keep = new Set((opts.rows ?? all).map((r) => r.id));
-  const shown = all.filter((r) => keep.has(r.id) && (opts.done || r.lane !== "done") && (r.step !== undefined || r.place !== undefined || r.lane === "done"));
+  const shown = all.filter((r) => keep.has(r.id) && (opts.done || r.lane !== "done") && (r.step !== undefined || r.place !== undefined || itemOf(r) !== null));
   const chain = view.chain ?? [];
   const links = stepLinks(shown, chain);
   const by = new Map(shown.map((r) => [r.id, r]));
@@ -121,7 +121,8 @@ export function stepChart(view: Pick<BoardView, "zones" | "groups" | "chain">, o
         return { row: r, col: col(r), chain: onChain.has(r.id), done: r.lane === "done", waiting: r.lane === "next" && into.some((l) => !l.met), waits: into.map((l) => waitWords(l, by.get(l.from)!)) };
       })
       .sort((a, b) => a.col - b.col);
-    const loose = ordered.filter((r) => !linked.has(r.id));
+    // A done row nothing links to says nothing on the chart: it's counted in the band's heading only.
+    const loose = ordered.filter((r) => !linked.has(r.id) && r.lane !== "done");
     if (!lines.length && !loose.length) continue;
     phases.push({ key: sec.group?.id ?? "none", group: sec.group, lines, loose, open: rows.filter((r) => r.lane !== "done").length, done: rows.filter((r) => r.lane === "done").length });
   }
