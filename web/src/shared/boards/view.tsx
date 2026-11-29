@@ -36,7 +36,7 @@ import type { PanelTarget } from "../kit/panel";
 import { chat } from "../chat-store";
 import { usePlatformApi } from "../platform-api";
 import { shownSession } from "../chief-of-staff";
-import { ChevronIcon, EditIcon, IconButton, MoreIcon, PlusIcon } from "../ui/icons";
+import { ChevronIcon, EditIcon, ExpandIcon, IconButton, MoreIcon, PlusIcon } from "../ui/icons";
 import { ConfirmRemove } from "../ui/confirm";
 import { StateChip, Chip } from "../ui/state-chip";
 import { usePhone, useSubscribe } from "../ui/hooks";
@@ -122,8 +122,8 @@ export function BoardPanel({
   onBoard?: (b: ProjectBoard) => void;
   /** Read the project's sessions by card, and show each card's on its row and in its drawer (Arugula #1082): the platform's page, which the Sessions page folded into. */
   cardSessions?: boolean;
-  /** How it's drawn: `column`, the controls over the lanes (the board block's); `desk`, the Boards page's (Lift 5a, ./desk.tsx): tabs, the alert strip, the PR fold and the title block on the left two thirds, Needs you and the lead on the right third. */
-  placement?: "column" | "desk";
+  /** How it's drawn: `column`, the controls over the lanes (the board block's); `desk`, the Boards page's (Lift 5a, ./desk.tsx): tabs, the alert strip, the PR fold and the title block on the left two thirds, Needs you and the lead on the right third; `pane`, a board opened as a pane on a place (Arugula #1613): Lanes | Steps, its Docs and progress over its lanes, with ⤢ to its page, and no title, lead or adds (the pane's title row and the place's own agent have those). */
+  placement?: "column" | "desk" | "pane";
   /** The page's own items for the desk's ⋯ (Workers). */
   extra?: MenuItem[];
   /** A project Doc's tab, as the page draws a Doc; `pane`, beside the board rather than filling it (⤢). */
@@ -194,6 +194,7 @@ export function BoardPanel({
   /** The goal's text while its form is open; null while it's shut. */
   const [goalDraft, setGoalDraft] = useState<string | null>(null);
   const desk = placement === "desk";
+  const inPane = placement === "pane";
   const phone = usePhone();
   /** The desk's tab now: the board's own (home), or one opened beside it. Only you switch it (Lift 5b): an agent's tab never becomes current. */
   const [tab, setTabNow] = useState(HOME);
@@ -645,7 +646,20 @@ export function BoardPanel({
 
   const board = (
     <div class="board" data-board={id}>
-      {desk ? (
+      {inPane ? (
+        <>
+          <div class="board-line" data-board-pane-head>
+            <Choice label="View" options={views} value={viewNow} onChange={pickView} />
+            {path && (
+              <a class="bar-btn sq count-end" href={path} title="Open the board" aria-label="Open the board" data-board-pane-open>
+                <ExpandIcon size="sm" />
+              </a>
+            )}
+          </div>
+          <DocsStrip view={view} act={act} id={id} write={write} platform={platform} />
+          <ProgressBar b={view.board} words={epicLine(view.board.progress).words} />
+        </>
+      ) : desk ? (
         <>
           {agentsKey}
           <AlertStrip project={view.board.project} platform={platform} />
@@ -685,7 +699,7 @@ export function BoardPanel({
           {findBar}
         </>
       )}
-      <Epic b={view.board} closing={epicClosing} setClosing={setEpicClosing} note={epicNote} setNote={setEpicNote} act={act} id={id} write={write} view={view} desk={desk} />
+      {!inPane && <Epic b={view.board} closing={epicClosing} setClosing={setEpicClosing} note={epicNote} setNote={setEpicNote} act={act} id={id} write={write} view={view} desk={desk} />}
       {stale && (
         <p class="board-stale" role="status" data-board-stale>
           {STALE_SAID}
@@ -701,7 +715,8 @@ export function BoardPanel({
           title="No rows yet."
           why={`A row is one piece of work: an issue or a PR. Its lane follows that work, so nobody sets it.${write ? "" : " Its writers add rows."}`}
           action={
-            write && (
+            write &&
+            !inPane && (
               <button type="button" class="secondary small" data-board-add-row onClick={() => (desk ? setAdding(true) : setEditing("new"))}>
                 <PlusIcon size="xs" />
                 Add row
@@ -710,7 +725,7 @@ export function BoardPanel({
           }
         />
       )}
-      {desk && showSteps
+      {(desk || inPane) && showSteps
         ? stepList
         : sections(narrowed)
             .filter((sec) => !desk || !replaced.has(defaultName(sec)))
@@ -720,7 +735,7 @@ export function BoardPanel({
           {view.said}
         </p>
       )}
-      {!desk && (editing === "new" ? rowForm : <p class="board-foot">{adds}</p>)}
+      {!desk && !inPane && (editing === "new" ? rowForm : <p class="board-foot">{adds}</p>)}
       {dropping && (
         <ConfirmRemove
           title={`Delete the group ${dropping.title}?`}

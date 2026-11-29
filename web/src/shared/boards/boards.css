@@ -78,7 +78,7 @@
   box-shadow: var(--shadow-card);
 }
 
-.board-desk-main .k-pane-body > .board {
+:is(.board-desk-main .k-pane-body, .board-in-pane) > .board {
   padding: var(--gap) calc(var(--gap) * 2) 30px;
 }
 
@@ -712,7 +712,7 @@
   }
 }
 
-.board-docs-head {
+.board .board-docs .board-docs-head {
   margin: 0 0 4px;
   font: 600 var(--text-label)/1.4 var(--font-meta);
   letter-spacing: var(--track-caps);

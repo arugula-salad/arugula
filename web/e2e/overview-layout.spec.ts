@@ -268,5 +268,43 @@ test("Open anything offers the project's boards and its GitHub issues, as board 
   await sheet.locator("[data-open-anything-box]").fill("launch");
   await sheet.locator(`[data-open-anything-row="${B}"] .k-row-line`).click();
   await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "show", pane: { kind: "board", ref: B, title: "Launch" } });
-  await expect(pane(page, "Launch").locator("[data-pane-open]")).toBeVisible();
+  await expect(pane(page, "Launch").locator("[data-board-pane-open]")).toBeVisible();
+});
+
+test("a board pane draws the board: its lanes and rows, Lanes | Steps, ⤢ to its page and no lead; an issue pane reads the issue (#1613)", async ({ page }, info) => {
+  await page.route(`**/api/projects/${P}/work?*`, (r) =>
+    r.fulfill({ json: { project: P, items: [{ pointer: { kind: "forge_item", id: "fi_9" }, source: "github", kind: "issue", repo: "arugula-salad/arugula", number: 9, title: "Sidebar caret", state: "open", assignees: [], updated_at: 3 }], next: null } }),
+  );
+  await page.route("**/api/forge/items/fi_9/content", (r) =>
+    r.fulfill({ json: { item: "fi_9", from: "mirror", body: { kind: "body", body: "The caret points the wrong way.", author: "aaron", created_at: 1 }, comments: [{ kind: "comment", body: "Seen on the phone too.", author: "jake", created_at: 2 }] } }),
+  );
+  const l = await open(page);
+  await l.lead({ kind: "board", ref: B, title: "Launch" });
+  const b = pane(page, "Launch");
+  await expect(b).toHaveAttribute("data-pane-kind", "board");
+  for (const lane of ["lane_next", "lane_doing", "lane_review", "lane_done"]) await expect(b.locator(`[data-board-zone="${lane}"]`)).toBeVisible();
+  for (const row of ["row_a", "row_b", "row_c", "row_r"]) await expect(b.locator(`[data-board-row="${row}"]`)).toBeVisible();
+  await expect(b.locator('[data-board-row="row_b"]')).toContainText("Fix the installer");
+  await expect(b.locator("[data-board-docs]")).toBeVisible();
+  await expect(b.locator("[data-board-lead], [data-board-heading], .board-desk-side")).toHaveCount(0);
+  await expect(b.locator("[data-board-pane-open]")).toHaveAttribute("href", `/p/${P}/boards/${B}`);
+  await expect(b.locator("[data-pane-max]")).toHaveCount(0);
+  await b.getByRole("radio", { name: "Steps" }).click();
+  await expect(b.locator("[data-board-steps]")).toBeVisible();
+  await expect(b.locator("[data-board-zone]")).toHaveCount(0);
+  await b.getByRole("radio", { name: "Lanes" }).click();
+  await page.screenshot({ path: info.outputPath("overview-board-pane.png") });
+  await l.lead({ kind: "issue", ref: "arugula-salad/arugula#9", title: "#9 Sidebar caret" });
+  const i = pane(page, "#9 Sidebar caret");
+  await expect(i.locator("[data-issue-pane-title]")).toHaveText("Sidebar caret");
+  await expect(i.locator("[data-issue-pane-state]")).toContainText("open");
+  await expect(i.locator("[data-issue-pane-body]")).toContainText("The caret points the wrong way.");
+  await expect(i.locator("[data-issue-pane-comments]")).toContainText("Seen on the phone too.");
+  await expect(i.locator("[data-pane-open]")).toHaveAttribute("href", "https://github.com/arugula-salad/arugula/issues/9");
+  const r = await new AxeBuilder({ page })
+    .include("[data-pane-kind=board] .k-pane-body")
+    .include("[data-pane-kind=issue] .k-pane-body")
+    .withRules(["aria-prohibited-attr", "aria-allowed-attr", "aria-required-children", "button-name", "link-name", "label", "list", "listitem", "nested-interactive"])
+    .analyze();
+  expect(r.violations).toEqual([]);
 });
