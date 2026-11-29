@@ -466,6 +466,32 @@ test.describe("A room as a pane (Arugula #1522)", () => {
     expect((await pane.boundingBox())!.height).toBeGreaterThan(600);
   });
 
+  test("a room pane's thread opens in the pane, with ‹ #room back, not on Chat's page (#1603)", async ({ page }) => {
+    await open(page, `/p/${P}/boards/${PI}`);
+    await expect(page.locator(`[data-board-desk="${PI}"]`)).toBeVisible();
+    await page.keyboard.press("g");
+    await page.keyboard.press("a");
+    const pane = page.locator('[data-pane-kind="room"]');
+    const view = pane.locator(`[data-room-view="${AGENTS}"]`);
+    // A thread started from a message's hover tools opens here.
+    await view.locator('[data-msg="4"]').hover();
+    await view.locator('[data-msg="4"] [data-msg-thread]').click();
+    const thread = pane.locator('[data-thread-panel="4"]');
+    const box = thread.getByRole("textbox", { name: "Reply in thread" });
+    await box.fill("On it.");
+    await box.press("Enter");
+    await expect(thread.getByText("On it.")).toBeVisible();
+    await thread.locator("[data-thread-back]").click();
+    // Its reply count opens it here again; the page stays the board's.
+    await view.locator('[data-thread-footer="4"]').click();
+    await expect(thread).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/boards/${PI}`));
+    await expect(thread.locator("[data-thread-back]")).toHaveAccessibleName("Back to #agents");
+    await thread.locator("[data-thread-back]").click();
+    await expect(view).toBeVisible();
+    await expect(view.getByRole("textbox", { name: "Message #agents" })).toBeVisible();
+  });
+
   test("in Chat, o opens a board's channel as a pane on its board; #agents has no board to open on", async ({ page }) => {
     await open(page, `/p/${P}/chat/${AGENTS}`);
     await expect(page.locator(`[data-room-view="${AGENTS}"]`)).toBeVisible();
