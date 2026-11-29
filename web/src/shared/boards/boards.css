@@ -216,16 +216,23 @@
 
 .board-desk-name h1 {
   margin: 0;
-  font: 700 var(--text-hero) / 1.15 var(--font-title);
+  font: 800 var(--text-display) / 1.05 var(--font-display);
 }
 
-/* Meta lines are dim (#1588), and a "·" sits evenly between their parts. */
+/* Meta lines are dim (#1588), and a "·" sits evenly between their parts;
+   the done/total count is the display face, on the words' baseline (#1625). */
 .board-desk-meta {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   gap: 0 6px;
   margin: 4px 0 0;
   color: var(--ink-dim);
+}
+
+.board-desk-meta > [data-board-count] {
+  color: var(--ink);
+  font: 800 var(--text-hero) / 1 var(--font-display);
 }
 
 .board-desk-meta > span + span::before {

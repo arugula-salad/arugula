@@ -40,7 +40,7 @@ until each screen's lift drops them).
 | signal | `--accent` (brand, working, primary, send) `--needs` (asks or waits on you) `--fail` `--review` `--done` `--backdrop` |
 | pull request | `--gh-open` `--gh-merged` `--gh-closed` `--gh-queued` `--gh-draft`: GitHub's colours, only in `PrMark` |
 | depth | `--shadow-card` `--shadow-raised` `--highlight` `--sheen` `--glow` |
-| type | `--font-sans` `--font-title` `--font-display` `--font-mono` `--font-id` `--font-meta`; `--text-label` `--text-meta` `--text-body` `--text-title` `--text-hero` `--text-doc` |
+| type | `--font-sans` `--font-title` `--font-display` `--font-mono` `--font-id` `--font-meta`; `--text-label` `--text-meta` `--text-body` `--text-title` `--text-hero` `--text-display` `--text-doc` |
 | shape | `--radius` `--radius-control` `--gap` `--row` `--rail-w` `--panel-w` |
 
 - **Where mono goes is a token, not a class change.** Put `.m-code`, `.m-id`
