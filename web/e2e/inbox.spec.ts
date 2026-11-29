@@ -72,6 +72,23 @@ test("the rail's badge is the server's count, and each project's mark its share"
   await expect(page.locator(`[data-rail] [data-project-mark="${ARUGULA}"] [data-count]`)).toHaveCount(0);
 });
 
+test("in a project, its count is on the rail's Overview, not its mark; another's stays on its mark, and leaving moves it back (#1617)", async ({ page }) => {
+  await openInbox(page);
+  const overviewCount = page.locator("[data-rail] [data-open-overview] [data-count]");
+  const markCount = (p: string) => page.locator(`[data-rail] [data-project-mark="${p}"] [data-count]`);
+  // In no project: each on its mark.
+  await expect(markCount(ARUGULA)).toHaveText("1");
+  await expect(overviewCount).toHaveCount(0);
+  await page.locator(`[data-rail] [data-project-mark="${ARUGULA}"]`).click();
+  await expect(page.locator(`[data-rail] [data-project-mark="${ARUGULA}"]`)).toHaveAttribute("aria-current", "true");
+  await expect(overviewCount).toHaveText("1");
+  await expect(markCount(ARUGULA)).toHaveCount(0);
+  await expect(markCount(SITE)).toHaveText("1");
+  await page.locator("[data-rail] [data-open-inbox]").click();
+  await expect(markCount(ARUGULA)).toHaveText("1");
+  await expect(overviewCount).toHaveCount(0);
+});
+
 test("a row answers in place, and stays as its receipt", async ({ page }) => {
   await openInbox(page);
   await row(page, "prp_1").locator("button[aria-expanded]").first().click();
