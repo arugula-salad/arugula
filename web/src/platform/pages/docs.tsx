@@ -34,7 +34,7 @@ import { TITLE_MAX, titleRefusal } from "../../shared/docs/doc-title.ts";
 import { boards } from "../../shared/boards/store";
 import { onBoardWords } from "../../shared/boards/text";
 import { whoLabel } from "../../shared/issues/text";
-import { useSubscribe } from "../../shared/ui/hooks";
+import { useMedia, useSubscribe } from "../../shared/ui/hooks";
 import { Modal } from "../../shared/ui/modal";
 import { Time } from "../../shared/ui/time";
 import { DocBlock } from "../../shared/docs/doc-render";
@@ -400,6 +400,8 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
   const state = useMemo(() => (view ? stateOf(view) : null), [view]);
   const images = useProjectImages(project, doc);
   const reader = useRef<HTMLElement>(null);
+  // Where the contents' rail folds away (docs.css), they're in the ⋯ (Arugula #1548).
+  const narrow = useMedia("(max-width: 1100px)");
   const AgentPanel = usePanel();
   if (!p) return <Missing what="That project isn't one of yours (or it's gone)." />;
   const writer = !!view?.writer;
@@ -423,9 +425,13 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
   // may have been restarted since.
   const agent = view?.doc.agent;
   const sections = view && docLayout(view.doc.layout) === "doc" ? tocOf(view.sections) : [];
-  // In a pane the contents are the ⋯'s last items.
+  // In a pane, and on a page too narrow for the rail, the contents are the
+  // ⋯'s last items; on the page, its boards (Linked) after them.
   const toSection = (i: number) => reader.current?.querySelectorAll("[data-section]")[i]?.scrollIntoView({ block: "start" });
-  const contents: MenuItem[] = pane && sections.length ? ["separator", { header: "On this page" }, ...sections.map((s, i) => ({ label: s.heading, run: () => toSection(i), attrs: { "data-doc-toc-go": "" } }))] : [];
+  const folded = pane || narrow;
+  const contents: MenuItem[] = folded && sections.length ? ["separator", { header: "On this page" }, ...sections.map((s, i) => ({ label: s.heading, run: () => toSection(i), attrs: { "data-doc-toc-go": "" } }))] : [];
+  if (!pane && narrow && onBoards.length)
+    contents.push("separator", { header: "Linked" }, ...onBoards.map((b) => ({ label: b.title, detail: onBoardWords(b), run: () => go(pathOf({ page: "board", project, board: b.board }, names)), attrs: { "data-doc-board": b.board } })));
   const menu = [...(more ?? []), ...contents];
   const byChief = !!agent && chiefProject(agent.session) === project;
   const author = agent && !byChief ? authorOf(agent) : null;

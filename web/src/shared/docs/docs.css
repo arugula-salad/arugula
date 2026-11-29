@@ -40,7 +40,8 @@
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  padding-inline: 24px;
+  /* 24px, down to none on a phone (Arugula #1548). */
+  padding-inline: clamp(0px, 6vw - 24px, 24px);
   /* The Doc centres its own measure (#783), in this container, so the
      wider tiers can be reached. */
   container: doc / inline-size;
@@ -143,9 +144,21 @@
   }
 }
 
+/* Under it the work fills, the folded panel a bar at its foot (#1548). */
 @media (max-width: 1000px) {
   .doc-place {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .doc-place > .k-panel-col.is-shut {
+    width: auto;
+    height: auto;
+  }
+  .doc-place .k-panel-strip svg {
+    transform: rotate(90deg);
+  }
+  .doc-place .doc-head-row {
+    display: block;
   }
 }
 
