@@ -230,7 +230,8 @@ export function Panel({
       <div ref={col} class="k-panel-col is-shut" data-panel-col data-panel-shut="">
         <button type="button" class="k-panel-strip" aria-label="Open the agent panel" title="Open the agent panel" data-panel-open onClick={() => put({ ...size, shut: false })}>
           <ChevronIcon dir="left" size="sm" />
-          <Kbd keys={"\\"} />
+          {/* No key to press on a touch screen (Arugula #1548). */}
+          {!matchMedia("(pointer: coarse)").matches && <Kbd keys={"\\"} />}
         </button>
       </div>
     );

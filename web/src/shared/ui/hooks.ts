@@ -15,13 +15,18 @@ export function useSubscribe(subscribe: (fn: () => void) => () => void) {
 
 /** True below the phone breakpoint, tracking window resizes. */
 export function usePhone(): boolean {
-  const query = "(max-width: 700px)";
-  const [phone, setPhone] = useState(() => matchMedia(query).matches);
+  return useMedia("(max-width: 700px)");
+}
+
+/** Whether `query` matches, tracking window resizes. */
+export function useMedia(query: string): boolean {
+  const [on, setOn] = useState(() => matchMedia(query).matches);
   useEffect(() => {
     const m = matchMedia(query);
-    const fn = () => setPhone(m.matches);
+    const fn = () => setOn(m.matches);
+    fn();
     m.addEventListener("change", fn);
     return () => m.removeEventListener("change", fn);
-  }, []);
-  return phone;
+  }, [query]);
+  return on;
 }
