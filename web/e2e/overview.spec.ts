@@ -37,7 +37,7 @@ test.describe("on a computer", () => {
     await expect(page.locator(`[data-ov-section="still"] [data-ov-board="${LATER}"]`)).toBeVisible();
     await expect(page.locator(`[data-ov-board="${LATER}"] [data-ov-board-says]`)).toHaveText("1 in Next · nothing moving");
     await expect(page.locator("[data-ov-quiet]")).toHaveCount(0);
-    // Running: what runs here, on to Machines.
+    // Running: what runs here, one line.
     await expect(page.locator("[data-ov-running]")).toContainText(/Running\s*\d+ (agent|shell)/);
     // The right: Needs you above the panel, as wide as the panel (420 by default).
     const [m, side] = await Promise.all([main.boundingBox(), page.locator("[data-ov-side]").boundingBox()]);
@@ -50,8 +50,11 @@ test.describe("on a computer", () => {
     await launch.locator("[data-ov-board-title]").click();
     await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/boards/${B}`));
     await page.goBack();
+    // Running's footer opens the Running drawer over the page, not Machines (#1626).
+    const at = page.url();
     await page.locator("[data-ov-running]").click();
-    await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/machines`));
+    await expect(page.getByRole("dialog", { name: "Running" }).locator("[data-kit=sheet]")).toBeVisible();
+    expect(page.url()).toBe(at);
   });
 
   test("the old zoom addresses land where their things live: a board on its board, a card in its drawer here (Arugula #1287)", async ({ page }) => {

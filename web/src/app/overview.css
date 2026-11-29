@@ -172,20 +172,32 @@
   color: var(--ink-dim);
 }
 
-/* Running: one line, on to Machines, under the hairline that ends Boards (v7: no box). */
+/* Running (#1626): a footer one line high under the panes, across the
+   page, that opens the Running drawer; on a phone, a line on to Machines. */
 .ov .ov-running {
+  flex: none;
   display: flex;
   align-items: baseline;
-  gap: 12px;
-  padding: 12px 0;
-  border-radius: var(--radius);
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
   color: var(--ink);
+  font: inherit;
+  text-align: left;
   text-decoration: none;
+  cursor: pointer;
 }
 .ov-running:hover {
   background: var(--hover);
 }
 .ov-running .m-meta {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--ink-dim);
   font-size: var(--text-meta);
 }
@@ -342,10 +354,12 @@
   top: var(--ov-bar-bottom, 0px);
 }
 
-/* Running (./running.tsx, Lift 6a): a pane's last lines under the list. */
-.running-peek {
+/* The Running drawer (./running.tsx, #1626): Machines' cards, stacked. */
+.running {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
+  gap: var(--space-3);
+}
+.running > a {
+  align-self: flex-start;
 }

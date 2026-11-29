@@ -26,7 +26,7 @@
 .machines-machine > .machines-head {
   margin-bottom: var(--space-2);
 }
-.platform-section .machines-name {
+.machines-head .machines-name {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -70,7 +70,7 @@
   display: flex;
   flex-direction: column;
 }
-.platform-section .panes-row {
+.panes-rows .panes-row {
   min-width: 0;
   display: flex;
   align-items: center;

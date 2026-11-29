@@ -82,6 +82,39 @@ function sessionPane(m: MachineSection, s: SessionCard, last: Last): number {
 
 type To = (at: MachineAt) => string;
 
+/** The project's machines, in the page's order: this computer is the
+ * page's own daemon's; in a browser, the machine you used last leads yours. */
+function sectionsOf(project: string, fleet: Fleet, session: AppSession | null, last: Last) {
+  const hosted = (id: string | undefined) => (id ? session?.daemons.find((d) => d.id === id)?.hosted : undefined);
+  return machineSections(fleet.list, fleet.panes, {
+    shows: (p, yours) => inShown(p, yours),
+    here: directory.home,
+    recent: last?.machine ?? null,
+    // With nothing of the project: your machines, and the project's cloud workspaces.
+    keep: (h) => (h.hosted ? hosted(h.id)?.project === project : !h.owner),
+  });
+}
+
+/** The project's machines as the page draws them, each its card with its
+ * sessions, stacked: the Running drawer's (Arugula #1626). No pins, and
+ * the machines with nothing of the project aren't listed. */
+export function MachineCards({ project, fleet, session }: { project: string; fleet: Fleet; session: AppSession | null }) {
+  useSubscribe((fn) => directory.subscribe(fn));
+  useSubscribe((fn) => fleet.subscribe(fn));
+  useSubscribe(onShownProject);
+  const phone = usePhone();
+  const to: To = (at) => pathOf({ page: "machines", project, at }, names);
+  const last = lastPane(project);
+  const { machines } = sectionsOf(project, fleet, session, last);
+  return (
+    <>
+      {machines.map((m) => (
+        <Machine key={m.name} m={m} count={m.sessions.length} to={to} last={last} phone={phone} picked={false} />
+      ))}
+    </>
+  );
+}
+
 export function MachinesList({
   project,
   fleet,
@@ -109,16 +142,8 @@ export function MachinesList({
   const here = (adding = false) => to({ at: "machines", ...(adding ? { add: true } : {}) });
   const p = platform.project(project);
   const name = platform.project(project)?.name ?? "this project";
-  const hosted = (id: string | undefined) => (id ? session?.daemons.find((d) => d.id === id)?.hosted : undefined);
   const last = lastPane(project);
-  // This computer is the page's own daemon's; in a browser, the machine you used last leads yours.
-  const { machines, quiet } = machineSections(fleet.list, fleet.panes, {
-    shows: (p, yours) => inShown(p, yours),
-    here: directory.home,
-    recent: last?.machine ?? null,
-    // With nothing of the project: your machines, and the project's cloud workspaces.
-    keep: (h) => (h.hosted ? hosted(h.id)?.project === project : !h.owner),
-  });
+  const { machines, quiet } = sectionsOf(project, fleet, session, last);
   const idOf = (m: MachineSection) => m.id ?? machineOfHost(m.name);
   if (machines.some(idOf)) sessionPins.want();
   const { pinned, machines: below } = pinnedCards(machines, sessionPins.on ? sessionPins.pins : [], idOf);
