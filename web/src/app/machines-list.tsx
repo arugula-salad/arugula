@@ -11,12 +11,12 @@
 // palette, its mark and its session crumb open it.
 
 import "./machines-list.css";
-import { useLayoutEffect, useRef } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { parseMachines, type MachineAt } from "../shared/machine-paths";
 import { needsYou, NEEDS_YOU } from "../shared/needs-you";
 import { EmptyState } from "../shared/ui/block-states";
 import { usePhone, useSubscribe } from "../shared/ui/hooks";
-import { Caret, IconButton, PinIcon } from "../shared/ui/icons";
+import { Caret, ChevronIcon, IconButton, PinIcon } from "../shared/ui/icons";
 import { PINNED, unpin } from "../shared/session-pins";
 import { sessionPins } from "../shared/session-pins-store";
 import { machineOfHost } from "../shell/pins";
@@ -32,7 +32,7 @@ import { names } from "../platform/links";
 import { session as platform } from "../platform/session";
 import { paneOf } from "../platform/places-kept";
 import { follow, go, pathOf } from "../platform/router";
-import { machineSections, pinnedCards, statsLine, type MachineSection, type SessionCard } from "./machine-list";
+import { machineSections, pinnedCards, statsLine, type MachineSection, type SessionCard, type SessionTab } from "./machine-list";
 import { inShown, onShownProject } from "../shell/project-view";
 import { AddMachine } from "./add-machine";
 import type { AppSession } from "./session";
@@ -81,6 +81,41 @@ function sessionPane(m: MachineSection, s: SessionCard, last: Last): number {
 
 
 type To = (at: MachineAt) => string;
+
+/** The machines and sessions you folded (Arugula #1628), kept on this
+ * browser: a machine by its id or name, a session as `machine/session`. */
+const FOLDED = "arugula.machines.folded";
+function useFold(key: string): [boolean, () => void] {
+  const read = () => {
+    try {
+      return new Set<string>(JSON.parse(localStorage.getItem(FOLDED) ?? "[]"));
+    } catch {
+      return new Set<string>();
+    }
+  };
+  const [folded, setFolded] = useState(() => read().has(key));
+  const flip = () => {
+    const all = read();
+    if (folded) all.delete(key);
+    else all.add(key);
+    try {
+      localStorage.setItem(FOLDED, JSON.stringify([...all]));
+    } catch {
+      /* It's only remembered while storage works. */
+    }
+    setFolded(!folded);
+  };
+  return [folded, flip];
+}
+
+/** The fold's button: what it folds, and whether it's open. */
+function Fold({ name, open, flip, controls }: { name: string; open: boolean; flip: () => void; controls: string }) {
+  return (
+    <IconButton label={`${open ? "Fold" : "Unfold"} ${name}`} class="machines-fold" aria-expanded={open} aria-controls={controls} data-machines-fold onClick={flip}>
+      <ChevronIcon open={open} />
+    </IconButton>
+  );
+}
 
 /** The project's machines, in the page's order: this computer is the
  * page's own daemon's; in a browser, the machine you used last leads yours. */
@@ -194,6 +229,7 @@ export function MachinesList({
       ) : (
         <>
           {!machines.length && <EmptyState where="page" title={`No ${name} sessions yet.`} why="Start one with New session." data-machines-empty data-project-empty />}
+          <div class="machines-grid" data-machines-grid>
           {pinned.length > 0 && (
             <section class="machines-machine" data-machines-pinned aria-labelledby="machines-pinned-head">
               <header class="machines-head">
@@ -221,6 +257,7 @@ export function MachinesList({
           {below.map((m) => (
             <Machine key={m.name} m={m} count={machines.find((x) => x.name === m.name)!.sessions.length} to={to} last={last} phone={phone} picked={picked(m)} card={picked(m) ? at : undefined} />
           ))}
+          </div>
           {quiet.length > 0 && <Quiet quiet={quiet} to={to} name={name} picked={quiet.find(picked)?.name} />}
         </>
       )}
@@ -255,12 +292,17 @@ function Head({ m, to, count }: { m: MachineSection; to: To; count?: number }) {
 /** `picked`: the machine the address names, marked unless it names one of
  * its sessions' cards (`card`), which is. */
 function Machine({ m, count, to, last, phone, picked, card }: { m: MachineSection; count: number; to: To; last: Last; phone: boolean; picked: boolean; card?: number }) {
+  const key = m.id ?? m.name;
+  const [folded, flip] = useFold(key);
+  const open = !folded || picked;
+  const list = `machines-of-${key}`;
   return (
-    <section class="machines-machine" data-machines-group={m.id ?? m.name} data-machines-picked={(picked && card === undefined) || undefined} aria-label={shortHost(m.name)}>
+    <section class="machines-machine" data-machines-group={key} data-machines-picked={(picked && card === undefined) || undefined} data-folded={open ? undefined : ""} aria-label={shortHost(m.name)}>
       <header class="machines-head">
+        {!phone && <Fold name={shortHost(m.name)} open={open} flip={flip} controls={list} />}
         <Head m={m} to={to} count={count} />
       </header>
-      <ul class="machines-sessions">
+      <ul class="machines-sessions" id={list} hidden={!open}>
         {m.sessions.map((s) => (
           <Session key={s.id} m={m} s={s} to={to} last={last} phone={phone} picked={s.id === card} />
         ))}
@@ -269,11 +311,13 @@ function Machine({ m, count, to, last, phone, picked, card }: { m: MachineSectio
   );
 }
 
-/** A session as one row (Lift 6a, v6's Machines): its state, its name (it
+/** A session as a row (Lift 6a, v6's Machines): its state, its name (it
  * opens at its last tab), what it is (lead, worker, server, shell) or that
- * it asks you, and its panes' count. Under it, only the panes that need you
- * and the one you had open last. A pinned one says so, unpins (`pinned`),
- * and names its machine. */
+ * it asks you, and its panes' count. Under it on a computer, its tabs
+ * (Arugula #1628), each opening to its panes, and a fold that's
+ * remembered; on a phone, only the panes that need you and the one you had
+ * open last. A pinned one says so, unpins (`pinned`), and names its
+ * machine. */
 function Session({ m, s, to, last, phone, picked, pinned, ...data }: { m: MachineSection; s: SessionCard; to: To; last: Last; phone: boolean; picked?: boolean; pinned?: () => void; [k: `data-${string}`]: unknown }) {
   const open = to(machineAt(m, sessionPane(m, s, last)));
   const panes = s.tabs.flatMap((t) => t.panes);
@@ -281,28 +325,65 @@ function Session({ m, s, to, last, phone, picked, pinned, ...data }: { m: Machin
   const shown = [...asks, ...panes.filter((p) => isLast(last, m, p) && !asks.includes(p))];
   const first = panes.find((p) => kindOf(p) === "agent") ?? panes[0];
   const word = asks.length ? NEEDS_YOU : first ? KIND_LABEL[kindOf(first)] : "";
+  const key = `${m.id ?? m.name}/${s.id}`;
+  const [folded, flip] = useFold(key);
+  const body = `machines-tabs-${key}`;
+  const tabs = s.tabs.length;
   return (
     <li class="machines-session-item" data-machines-session={s.id} data-machines-picked={picked || undefined} aria-current={picked ? "true" : undefined} data-attention={s.state} {...data}>
+      {!phone && <Fold name={s.name} open={!folded} flip={flip} controls={body} />}
       <Row
         kind={picked ? "selected" : asks.length ? "need" : "plain"}
         mark={MARK[s.state] ?? "idle"}
         title={s.name}
-        meta={[pinned ? `on ${shortHost(m.name)}` : "", word, `${s.panes} ${s.panes === 1 ? "pane" : "panes"}`].filter(Boolean)}
+        meta={[pinned ? `on ${shortHost(m.name)}` : "", word, phone ? "" : `${tabs} ${tabs === 1 ? "tab" : "tabs"}`, `${s.panes} ${s.panes === 1 ? "pane" : "panes"}`].filter(Boolean)}
         href={open}
         onClick={(e) => follow(e, open)}
         line={{ title: `Open ${s.name} at its last tab`, "data-machines-session-link": "" } as Parameters<typeof Row>[0]["line"]}
-        open={shown.length > 0}
+        open={phone ? shown.length > 0 : !folded}
       >
-        <ul class="panes-rows">
-          {shown.map((p) => (
-            <PaneLine key={p.key} p={p} to={to(machineAt(m, p.id))} last={isLast(last, m, p)} phone={phone} />
-          ))}
+        <ul class="panes-rows" id={body}>
+          {phone
+            ? shown.map((p) => <PaneLine key={p.key} p={p} to={to(machineAt(m, p.id))} last={isLast(last, m, p)} phone />)
+            : s.tabs.map((t, i) => <Tab key={t.id} m={m} t={t} n={i + 1} to={to} last={last} />)}
         </ul>
       </Row>
       {pinned && (
         <IconButton label={`Unpin ${s.name}`} title="Unpin session" class="machines-unpin" data-machines-unpin onClick={pinned}>
           <PinIcon size="sm" />
         </IconButton>
+      )}
+    </li>
+  );
+}
+
+/** A session's tab (Arugula #1628): its mark (it needs you, it works, else
+ * idle), its name, its panes' count; it opens at its first pane, or the one
+ * you had open last. Open, its panes under it: open to begin with while one
+ * needs you or is where you were. */
+function Tab({ m, t, n, to, last }: { m: MachineSection; t: SessionTab; n: number; to: To; last: Last }) {
+  const asks = t.panes.some((p) => needsYou(p.info));
+  const here = t.panes.find((p) => isLast(last, m, p));
+  const [open, setOpen] = useState(asks || !!here);
+  const name = t.name ?? `Tab ${n}`;
+  const at = to(machineAt(m, (here ?? t.panes[0]).id));
+  const panes = `machines-panes-${m.id ?? m.name}-${t.id}`;
+  return (
+    <li class="machines-tab" data-machines-tab={t.id}>
+      <Fold name={name} open={open} flip={() => setOpen(!open)} controls={panes} />
+      <a class="panes-row" href={at} onClick={(e) => follow(e, at)} data-machines-tab-link>
+        <Mark state={asks ? "asks" : t.panes.some((p) => p.info.attention === "working") ? "working" : "idle"} />
+        <span class="panes-row-what">{name}</span>
+        <span class="panes-row-meta dim">
+          {t.panes.length} {t.panes.length === 1 ? "pane" : "panes"}
+        </span>
+      </a>
+      {open && (
+        <ul class="panes-rows" id={panes}>
+          {t.panes.map((p) => (
+            <PaneLine key={p.key} p={p} to={to(machineAt(m, p.id))} last={isLast(last, m, p)} phone={false} />
+          ))}
+        </ul>
       )}
     </li>
   );
@@ -318,7 +399,7 @@ function PaneLine({ p, to, last, phone }: { p: FleetPane; to: string; last: bool
   const asks = needsYou(p.info);
   const what = whatItDoes(p);
   const kind = KIND_LABEL[kindOf(p)];
-  const meta = phone ? "" : [asks ? NEEDS_YOU : "where you were", kind !== what && kind].filter(Boolean).join(" · ");
+  const meta = phone ? "" : [asks ? NEEDS_YOU : last && "where you were", kind !== what && kind].filter(Boolean).join(" · ");
   return (
     <li>
       <a class={`panes-row${p.stale ? " stale" : ""}`} href={to} title={last ? "The pane you had open last" : undefined} data-panes-pane={p.id} data-panes-host={p.host} data-panes-last={last || undefined} onClick={(e) => follow(e, to)}>

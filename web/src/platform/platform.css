@@ -88,24 +88,8 @@
   min-width: 80px;
 }
 
-.platform-bar .platform-shell,
 .platform-bar .platform-me {
   flex: none;
-}
-
-/* What's unread in a project's issues' or runs' threads, on its place:
-   the rows' dot and count (./thread-unread.tsx). */
-.frame-place .place-unread {
-  margin: 0 0 0 6px;
-}
-
-.place-unread-said {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 
 /* The desktop app on macOS: its buttons sit over the rail's top, in a strip
@@ -546,7 +530,6 @@ html[data-native-tabs] .platform {
       radial-gradient(farthest-side at 100% 50%, var(--edge), transparent) right / 10px 100% no-repeat scroll;
   }
 
-  .platform-bar a.platform-shell,
   .platform-bar .account-login {
     display: none;
   }
@@ -602,7 +585,6 @@ html[data-native-tabs] .platform {
   color: var(--fail);
 }
 
-.agent-token-warning,
 .agent-grants-note,
 .deploy-form .control-warning {
   margin: 0;
@@ -1207,17 +1189,6 @@ html[data-native-tabs] .platform {
   height: 100%;
 }
 
-.boards-middle {
-  flex: 1;
-  min-height: 0;
-  padding: var(--space-4) var(--space-6) 30px;
-  overflow: auto;
-}
-
-.boards-middle > .list-back {
-  margin: 0 0 var(--space-3);
-}
-
 /* A board's own page (Lift 5a): the desk fills it. */
 .boards-board {
   height: 100%;
@@ -1531,17 +1502,6 @@ html[data-native-tabs] .platform {
 .platform-inbox-bell .k-rail-count {
   top: 2px;
   right: 0;
-}
-
-/* Swarm, the Overview's view (Arugula #1348): under the bar, beside the
-   rail, filling the rest. Wall mode's swarm still fills the screen. */
-.app-swarm {
-  flex: 1;
-  min-height: 0;
-  position: relative;
-}
-.app-swarm > .swarm:not([data-wall]) {
-  position: absolute;
 }
 
 /* Placeholders are --subtle, which reads where --dim doesn't (Latte). */

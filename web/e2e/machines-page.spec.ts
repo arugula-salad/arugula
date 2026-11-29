@@ -6,6 +6,7 @@
 // one column and nothing wider than the screen. On the app's fixture page
 // (app-frame-page.tsx) over the suite's daemon, with made-up machines
 // added to the page's fleet beside it, as their summaries would come.
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
 import { inProject, panes, reset } from "./helpers";
@@ -129,7 +130,7 @@ async function openApp(page: Page, path: (pane: number) => string): Promise<numb
 }
 
 const groups = (page: Page) =>
-  page.locator("[data-machines-list] > [data-machines-group]").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
+  page.locator("[data-machines-grid] > [data-machines-group]").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
 
 test.describe("on a computer", () => {
   test.use({ viewport: { width: 1280, height: 900 } });
@@ -148,12 +149,12 @@ test.describe("on a computer", () => {
     await expect.poll(() => groups(page)).toHaveLength(4);
     const order = await groups(page);
     expect(order.slice(1)).toEqual(["amy-laptop", "bob-mini", "zed-box"]);
-    const suite = list.locator("> [data-machines-group]").first();
+    const suite = list.locator("[data-machines-grid] > [data-machines-group]").first();
     await expect(suite.locator("[data-machines-here]")).toHaveText("this computer");
-    await expect(list.locator('> [data-machines-group="b0b0000000000001"] .machines-head')).toContainText("Bob's");
+    await expect(list.locator('[data-machines-grid] > [data-machines-group="b0b0000000000001"] .machines-head')).toContainText("Bob's");
 
-    // Grouped: amy's sessions are rows (Lift 6a), what each is and its panes' count; only a pane that needs you shows under it.
-    const amy = list.locator('> [data-machines-group="a11a000000000001"]');
+    // Grouped: amy's sessions are rows (Lift 6a), what each is and its panes' count; under each its tabs (#1628), only one that needs you open to its panes.
+    const amy = list.locator('[data-machines-grid] > [data-machines-group="a11a000000000001"]');
     await expect(amy.locator("[data-machines-session]")).toHaveCount(2);
     // What needs you first.
     await expect(amy.locator("[data-machines-session]").first()).toHaveAttribute("data-machines-session", "3");
@@ -168,10 +169,10 @@ test.describe("on a computer", () => {
 
     // Pinned first; not again under its machine.
     const pinned = list.locator("[data-machines-pinned]");
-    const firsts = await list.locator("> [data-machines-pinned], > [data-machines-group]").evaluateAll((els) => els.map((e) => (e.hasAttribute("data-machines-pinned") ? "pinned" : "machine")));
+    const firsts = await list.locator("[data-machines-grid] > :is([data-machines-pinned], [data-machines-group])").evaluateAll((els) => els.map((e) => (e.hasAttribute("data-machines-pinned") ? "pinned" : "machine")));
     expect(firsts[0]).toEqual("pinned");
     await expect(pinned.locator('[data-machines-pinned-session="b0b0000000000001/2"]')).toContainText("on bob-mini");
-    await expect(list.locator('> [data-machines-group="b0b0000000000001"] [data-machines-session]')).toHaveCount(1);
+    await expect(list.locator('[data-machines-grid] > [data-machines-group="b0b0000000000001"] [data-machines-session]')).toHaveCount(1);
 
     // The pane you had open last is lit, where you were.
     const last = list.locator("[data-panes-last]");
@@ -211,7 +212,7 @@ for (const width of [1440, 2000]) {
         await openApp(page, () => `/p/${P}/machines`);
         const long = "arugula-salad/arugula#2999 A Doc's panel opens the live chief of staff, its tabs switch, and a chief of staff reads it, then much more ".repeat(2);
         await addMachines(page, [{ name: "amy-laptop", id: "a11a000000000001", online: true, sessions: [[1, P, [[10, [1, 2]]]]], asks: [2], prs: { 2: long } }]);
-        const card = page.locator('[data-machines-list] > [data-machines-group="a11a000000000001"]');
+        const card = page.locator('[data-machines-grid] > [data-machines-group="a11a000000000001"]');
         const row = card.locator('[data-panes-pane="2"]');
         await expect(row).toContainText("Needs you · Pull request");
         await expect(row.locator('[data-state="asks"]')).toHaveCount(1);
@@ -230,10 +231,57 @@ for (const width of [1440, 2000]) {
   }
 }
 
+test.describe("wide", () => {
+  test.use({ viewport: { width: 2000, height: 1000 } });
+
+  test("Machines fills the page in columns; a session lists its tabs, a tab opens to its panes, and a fold is remembered (#1628)", async ({ page }, info) => {
+    await stubPins(page, []);
+    await openApp(page, () => `/p/${P}/machines`);
+    await addMachines(page, HOSTS);
+    const list = page.locator("[data-machines-list]");
+    await expect.poll(() => groups(page)).toHaveLength(4);
+    // Not a centred column: the page's width, the cards side by side.
+    const [page_, main] = await Promise.all([list.boundingBox(), page.locator("[data-machines-grid]").boundingBox()]);
+    expect(main!.width).toBeGreaterThan(page_!.width - 80);
+    const xs = await page.locator("[data-machines-grid] > [data-machines-group]").evaluateAll((els) => new Set(els.map((e) => Math.round(e.getBoundingClientRect().x))).size);
+    expect(xs).toBeGreaterThanOrEqual(3);
+
+    // amy's two-tab session lists its tabs, named, each its panes' count, shut.
+    const amy = list.locator('[data-machines-grid] > [data-machines-group="a11a000000000001"]');
+    const two = amy.locator('[data-machines-session="1"]');
+    await expect(two.locator("[data-machines-tab]")).toHaveCount(2);
+    await expect(two.locator('[data-machines-tab="10"]')).toContainText(/build\s*2 panes/);
+    await expect(two.locator('[data-machines-tab="11"]')).toContainText(/logs\s*1 pane/);
+    await expect(two.locator('[data-machines-tab="10"] [data-machines-tab-link]')).toHaveAttribute("href", /\?pane=1$/);
+    // A tab opens to its panes.
+    const fold = two.locator('[data-machines-tab="10"] [data-machines-fold]');
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await fold.click();
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
+    await expect(two.locator('[data-machines-tab="10"] [data-panes-pane]')).toHaveCount(2);
+    await page.screenshot({ path: info.outputPath("machines-wide.png") });
+
+    // Fold the session and bob's machine; a reload keeps both folded.
+    await two.locator(":scope > [data-machines-fold]").click();
+    await expect(two.locator("[data-machines-tab]")).toHaveCount(0);
+    const bob = list.locator('[data-machines-grid] > [data-machines-group="b0b0000000000001"]');
+    await bob.locator(".machines-head [data-machines-fold]").click();
+    await expect(bob.locator("[data-machines-session]").first()).toBeHidden();
+    await page.reload();
+    await addMachines(page, HOSTS);
+    await expect.poll(() => groups(page)).toHaveLength(4);
+    await expect(amy.locator('[data-machines-session="1"] > [data-machines-fold]')).toHaveAttribute("aria-expanded", "false");
+    await expect(bob.locator(".machines-head [data-machines-fold]")).toHaveAttribute("aria-expanded", "false");
+    await expect(bob.locator("[data-machines-session]").first()).toBeHidden();
+    const axe = await new AxeBuilder({ page }).include("[data-machines-list]").analyze();
+    expect(axe.violations).toEqual([]);
+  });
+});
+
 test.describe("on a laptop", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test("a session of many tabs is one row, the pane that needs you under it, so the next machine's still on the first screen", async ({ page }) => {
+  test("a session of many tabs lists them, only the one that needs you open to its pane, so the next machine's still on the first screen (#1628)", async ({ page }) => {
     await stubPins(page, []);
     await openApp(page, () => `/p/${P}/machines`);
     // Fifteen tabs of one pane each, the tenth's asking; then a teammate's machine.
@@ -243,14 +291,16 @@ test.describe("on a laptop", () => {
       { name: "bob-mini", id: "b0b0000000000001", online: true, owner: "Bob", sessions: [[1, P, [[10, [1]]]]] },
     ]);
     const list = page.locator("[data-machines-list]");
-    const busy = list.locator('> [data-machines-group="a11a000000000001"] [data-machines-session="1"]');
+    const busy = list.locator('[data-machines-grid] > [data-machines-group="a11a000000000001"] [data-machines-session="1"]');
     await expect(busy).toContainText("15 panes");
     await expect(busy).toContainText("Needs you");
     await expect(busy.locator("[data-panes-pane]")).toHaveCount(1);
     await expect(busy.locator("[data-panes-pane]")).toHaveAttribute("data-panes-pane", "10");
+    await expect(busy.locator("[data-machines-tab]")).toHaveCount(15);
+    await expect(busy.locator('[data-machines-tab="29"] [data-machines-fold]')).toHaveAttribute("aria-expanded", "true");
 
     // The next machine's heading is above the fold.
-    const bob = list.locator('> [data-machines-group="b0b0000000000001"] [data-machines-machine-link]');
+    const bob = list.locator('[data-machines-grid] > [data-machines-group="b0b0000000000001"] [data-machines-machine-link]');
     await expect(bob).toBeVisible();
     const box = (await bob.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(800);
@@ -265,7 +315,7 @@ test.describe("on a phone", () => {
     await openApp(page, () => `/p/${P}/machines`);
     await addMachines(page, HOSTS);
     const list = page.locator("[data-machines-list]");
-    const amy = list.locator('> [data-machines-group="a11a000000000001"]');
+    const amy = list.locator('[data-machines-grid] > [data-machines-group="a11a000000000001"]');
     await expect(amy.locator("[data-machines-session]")).toHaveCount(2);
     // One column: every card starts at the same x.
     const xs = await amy.locator("[data-machines-session]").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().x)));
