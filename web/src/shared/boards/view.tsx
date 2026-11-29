@@ -225,7 +225,8 @@ export function BoardPanel({
   const [splitAt, setSplitAt] = useState<string | null>(null);
   const openSheet = (at: string | null) => (setSplitAt(at), setPaneSheet(true));
   const prs = view ? openPrs(view) : [];
-  const tabs: TabItem[] = layout.tabs.map((t, i) => ({ id: t.id, title: tabTitle(t, view?.board.title ?? "Board"), count: i + 1, closes: t.id !== HOME, dot: t.id !== tab && ((t.for_you && !looked.has(t.id)) || t.panes.some((p) => arranged.quiet.has(p.id))), ...placeDesk.tabExtra(t) }));
+  // A tab's count is its number key; a phone has none (Arugula #1619).
+  const tabs: TabItem[] = layout.tabs.map((t, i) => ({ id: t.id, title: tabTitle(t, view?.board.title ?? "Board"), count: phone ? undefined : i + 1, closes: t.id !== HOME, dot: t.id !== tab && ((t.for_you && !looked.has(t.id)) || t.panes.some((p) => arranged.quiet.has(p.id))), ...placeDesk.tabExtra(t) }));
   // The desk's keys (Lift 5a): its tabs by number, a row at a time, Filter, Add row and the lead.
   /** The worker `j`/`k` peek in the panel (#1520), by the tile they're on. */
   const [peek, setPeek] = useState<PanelTarget | null>(null);
@@ -666,6 +667,7 @@ export function BoardPanel({
           <PrFold prs={prs} open={openPr} />
           <DeskHead
             view={view}
+            phone={phone}
             write={write}
             more={[...deskMore, ...layoutItems(layout, reset, (pane) => void arranged.change({ op: "reopen", pane }))]}
             prs={prs}
@@ -901,18 +903,21 @@ function ProgressBar({ b, words }: { b: ProjectBoard; words: string }) {
 }
 
 /** The desk's title block (Lift 5a): the title, the meta line (`140/191 · 2 ask you · #2868 queued`) and the actions (Filter, Add row, ⋯) at the right (the lead is the panel's Lead tab, #1571); the grant, the goal, and the progress line under it. */
-function DeskHead({ view, write, more: items, actions, prs, goal: draft, setGoal: setDraft, act, id }: { view: BoardView; write: boolean; more: MenuItem[]; actions: preact.ComponentChildren; prs: OpenPr[]; goal: string | null; setGoal: (g: string | null) => void; act: Act; id: string }) {
+function DeskHead({ view, phone, write, more: items, actions, prs, goal: draft, setGoal: setDraft, act, id }: { view: BoardView; phone: boolean; write: boolean; more: MenuItem[]; actions: preact.ComponentChildren; prs: OpenPr[]; goal: string | null; setGoal: (g: string | null) => void; act: Act; id: string }) {
   const b = view.board;
   const mine = view.zones.flatMap((z) => z.rows).filter((r) => r.ask?.mine && !r.ask.raised).length;
   const words = progressWords(b.progress);
+  // The progress line under it says the count; a phone doesn't say it twice (Arugula #1619).
+  const line = deskLine(b.progress, mine, prs).slice(phone && b.progress.total ? 1 : 0);
+  const asks = mine ? `${mine} ask${mine === 1 ? "s" : ""} you` : "";
   return (
     <header class="board-desk-head" data-board-head>
       <div class="board-desk-title">
         <div class="board-desk-name">
           <h1 data-board-heading>{b.title}</h1>
           <p class="m-meta board-desk-meta" data-board-meta>
-            {deskLine(b.progress, mine, prs).map((w, i) => (
-              <span key={i} class={i === 1 && mine ? "k-needs" : undefined}>
+            {line.map((w, i) => (
+              <span key={i} class={asks && w === asks ? "k-needs" : undefined}>
                 {w}
               </span>
             ))}
