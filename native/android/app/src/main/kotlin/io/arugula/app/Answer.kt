@@ -50,7 +50,7 @@ import org.json.JSONObject
 
 /** The answer under a row of Needs you, as its kind takes one. [done] says what was done, and the row folds away. */
 @Composable
-fun NeedAnswer(need: Need, api: Api, model: HomeModel, done: (String) -> Unit) {
+fun NeedAnswer(need: Need, api: Api, model: HomeModel, inbox: InboxModel? = null, done: (String) -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -107,6 +107,10 @@ fun NeedAnswer(need: Need, api: Api, model: HomeModel, done: (String) -> Unit) {
             }
             // Approved with a passkey on the platform's page, where the row opens.
             is Need.Target.Deploy, is Need.Target.Todo -> {}
+            // An approval starts work: plain buttons, none prominent (Arugula #1593).
+            is Need.Target.Card -> if (inbox != null) {
+                Choices(t.item.answer?.options.orEmpty().ifEmpty { listOf("Approve", "Deny") }, !busy, primary = false) { c -> submit { inbox.choose(t.item, c); c } }
+            }
             is Need.Target.Session -> {
                 val v = model.opened[t.s.session]
                 when {
@@ -149,11 +153,11 @@ fun optionLabel(id: String): String {
     return if (w.isEmpty()) id else w.replaceFirstChar { it.uppercase() }
 }
 
-/** A button per choice, the first one prominent. */
+/** A button per choice, the first one prominent unless [primary] is off (an approval starts work: no default, Arugula #1593). */
 @Composable
-internal fun Choices(all: List<String>, enabled: Boolean, pick: (String) -> Unit) {
+internal fun Choices(all: List<String>, enabled: Boolean, primary: Boolean = true, pick: (String) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        all.forEachIndexed { i, c -> AnswerButton(c, Modifier.testTag("answer-$c"), primary = i == 0, enabled = enabled) { pick(c) } }
+        all.forEachIndexed { i, c -> AnswerButton(c, Modifier.testTag("answer-$c"), primary = primary && i == 0, enabled = enabled) { pick(c) } }
     }
 }
 

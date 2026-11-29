@@ -445,7 +445,7 @@ native-check:
 # control.arugula.io). Needs native/android/setup.sh's toolchain, and /dev/kvm on
 # Linux. native-android.yml runs it nightly.
 native-android:
-    cd native/android && mise exec -- ./gradlew -q :core:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest
+    cd native/android && mise exec -- ./gradlew -q :core:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
     mise exec -- native/android/test-emulator.sh
 
 # The core for iPhones and the iOS simulator, on a Mac with Xcode's iOS SDK

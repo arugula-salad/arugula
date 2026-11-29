@@ -461,7 +461,7 @@ private fun InPlace(i: InboxItem, heading: Heading) {
     }
     Column(Modifier.padding(top = 5.dp).alpha(if (busy) 0.5f else 1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         when (a.via) {
-            "card" -> Choices(a.options, !busy) { c -> send { inbox.choose(i, c) } }
+            "card" -> Choices(a.options.ifEmpty { listOf("Approve", "Deny") }, !busy, primary = false) { c -> send { inbox.choose(i, c) } }
             "board_answer" -> {
                 val board = i.subject.board
                 if (board != null) {
