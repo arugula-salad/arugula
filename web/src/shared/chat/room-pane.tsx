@@ -1,16 +1,19 @@
 // A chat room as a pane (Arugula #1522): #agents or a board's channel
 // beside a board's lanes, as its place layout keeps it (a `room` pane, its
 // `ref` the room's id). The pane is Chat's own room, pinned: its messages,
-// threads in place, tags and composer. + Pane offers #agents and a board's
+// threads in place (#1603: the pane keeps its own route, as Machines' chat
+// block does), tags and composer. + Pane offers #agents and a board's
 // channel (`roomChoices`), and `g a` opens #agents beside a board.
 
-import { useRef } from "preact/hooks";
+import { useMemo, useRef, useState } from "preact/hooks";
 import { chat } from "../chat-store";
 import type { LayoutNewPane } from "../proto";
 import { control } from "../controls";
+import { PlatformApiContext, usePlatformApi, type PlatformApi } from "../platform-api";
 import { useBinding } from "../keys";
 import { useSubscribe } from "../ui/hooks";
 import { ChatApp } from "./app";
+import type { ChatRoute } from "./route";
 import { isAgentsRoom } from "./agent-rooms";
 
 /** Whether a pane is a room: its kind, or (from a control that keeps no
@@ -19,9 +22,18 @@ export const isRoomPane = (p: { kind: string; ref: string }) => p.kind === "room
 
 /** The room, drawn as a pane: one room, no sidebar, the narrow layout. */
 export function RoomPane({ room }: { room: string }) {
+  const base = usePlatformApi();
+  // Where the pane is: the room, or one of its threads. Another room is Chat's page.
+  const [at, setAt] = useState<ChatRoute>({ room });
+  const api = useMemo<PlatformApi>(
+    () => ({ ...base, nav: { ...base.nav, openRoom: (r, msg, thread) => (r === room ? setAt({ room, msg, thread }) : base.nav.openRoom(r, msg, thread)) } }),
+    [base, room],
+  );
   return (
     <div class="chat-room-pane" data-room-pane={room}>
-      <ChatApp route={{ room }} fit={{ pinned: true, narrow: true, scoped: true }} />
+      <PlatformApiContext.Provider value={api}>
+        <ChatApp route={at.room === room ? at : { room }} fit={{ pinned: true, narrow: true, scoped: true }} />
+      </PlatformApiContext.Provider>
     </div>
   );
 }
