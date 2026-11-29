@@ -427,6 +427,9 @@ struct Need: Identifiable {
         /// An agent's to-do for the reader (Arugula #1470): it opens in its
         /// row, answered Done or Can't with a note.
         case todo(InboxModel.Item)
+        /// An agent's approval card for the reader (Arugula #1513), answered
+        /// Approve or Deny in its row.
+        case card(InboxModel.Item)
     }
     let id: String
     /// What it asks, exactly: answered, the row folds away until it asks
@@ -592,6 +595,12 @@ struct HomeState {
                 id: "todo:\(t.id)", ask: t.id, rank: 1, since: t.since,
                 who: t.from?.name ?? "Your agent", standing: .asks, on: "A to-do for you",
                 text: t.title, mono: false, target: .todo(t)))
+        }
+        for t in todos where t.isCard && (t.subject.project ?? project.id) == project.id {
+            needs.append(Need(
+                id: "card:\(t.id)", ask: t.id, rank: 1, since: t.since,
+                who: t.from?.name ?? "Your agent", standing: .asks, on: "An approval card",
+                text: t.title, mono: false, target: .card(t)))
         }
         needs.sort { ($0.rank, $0.since, $0.id) < ($1.rank, $1.since, $1.id) }
 
@@ -1040,7 +1049,7 @@ struct PhoneHome: View {
 
     /// The reader's own to-dos waiting in the Inbox, not a teammate's.
     private var todos: [InboxModel.Item] {
-        inbox.shown.filter { $0.isTodo && ($0.waitsOn == nil || $0.waitsOn == scope.me?.account) }
+        inbox.shown.filter { ($0.isTodo || $0.isCard) && ($0.waitsOn == nil || $0.waitsOn == scope.me?.account) }
     }
 
     private var state: HomeState {
@@ -1165,6 +1174,8 @@ struct PhoneHome: View {
                 case .session(let s): peek = .hosted(s)
                 case .todo(let t):
                     if expanded.remove(t.id) == nil { expanded.insert(t.id) }
+                    if !t.seen { Task { try? await inbox.mark(control, item: t.id, seen: true) } }
+                case .card(let t):
                     if !t.seen { Task { try? await inbox.mark(control, item: t.id, seen: true) } }
                 }
             } label: {

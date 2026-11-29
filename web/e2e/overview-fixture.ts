@@ -153,13 +153,13 @@ export const RUN = {
  * (`POST /api/inbox/<prp>`, its Needs you row), it's answered in the room
  * too, as the hub does it: the message changes and the card reads it again.
  * The fixture page answers chat itself, so it's made up in the page. */
-export async function proposing(page: Page, proposal: typeof START | typeof CLOSE | typeof RUN) {
+export async function proposing(page: Page, proposal: typeof START | typeof CLOSE | typeof RUN, first = "open") {
   await page.waitForFunction(() => (window as unknown as { __chat?: { on: boolean | null } }).__chat?.on === false);
   await page.evaluate(
-    ({ P, proposal }) => {
+    ({ P, proposal, first }) => {
       const room = { id: "dm_cos", kind: "dm", team: "t", name: "Chief of staff · Arugula", machine: null, machine_name: null, target: null, project: P, with: null, others: [], private: false, last: 2, read: 1, unread: 1, mentions: 1, wants: 1, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true, lead: { machine: "m_geek", machine_name: "geek", session: "cos" } };
       const msg = (seq: number, author: string, text: string, more = {}) => ({ seq, at: Date.now() - (3 - seq) * 60_000, author, name: author ? "Sam's agent on geek" : "", text, quote: null, pane: null, mentions: [], edited: null, deleted: null, imported: null, agent: author ? { machine: "m_geek", machine_name: "geek" } : null, reactions: [], files: [], pinned: false, also: false, ...more });
-      let state = "open";
+      let state = first;
       const ask = () => ({
         room: "dm_cos", seq: 2, parent: null, kind: "proposal", asker: "acct_a", asker_name: "Sam", question: "", choices: ["Approve", "Deny"], open: state === "open", mine: true, session: null,
         proposal: { ...proposal, state, answered_by_name: state === "open" ? null : "Sam", outcome: state === "approved" ? "Started a session on #12." : null, started: state === "approved" && proposal.action === "start" ? "ses_started" : null },
@@ -199,7 +199,7 @@ export async function proposing(page: Page, proposal: typeof START | typeof CLOS
       c.rooms = [...c.rooms, room];
       c.emit();
     },
-    { P, proposal },
+    { P, proposal, first },
   );
   // And the Inbox lists it (Arugula #1433).
   await say(page, [{ id: proposal.id, kind: "proposal", group: "decide", counts: true, for: "acct_a", title: proposal.why, from: {}, subject: { type: "proposal", id: proposal.id, url: "/", project: P }, since: 1 }]);

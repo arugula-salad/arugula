@@ -407,6 +407,15 @@ test.describe("on a computer", () => {
     await expect(done.locator("[data-proposal-started]")).toHaveAttribute("href", /ses_started/);
   });
 
+  test("a card its agent withdrew reads withdrawn, not approved (Arugula #1513)", async ({ page }) => {
+    await overview(page);
+    await proposing(page, START, "cancelled");
+    const done = page.locator('[data-ov-staff="dm_cos"] [data-proposal="prp_start"]');
+    await expect(done).toHaveAttribute("data-proposal-state", "cancelled");
+    await expect(done).toHaveText("Its agent withdrew it.");
+    await expect(done.locator("[data-proposal-approve]")).toHaveCount(0);
+  });
+
 test("the team's faces are in the header while chat is on", async ({ page }) => {
     await overview(page);
     await expect(page.locator("[data-project-faces]")).toHaveCount(0);

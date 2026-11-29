@@ -128,7 +128,7 @@ struct ChatRoomView: View {
                             if i == 0 || !Calendar.current.isDate(shown[i - 1].date, inSameDayAs: m.date) {
                                 DayRule(date: m.date)
                             }
-                            MessageView(message: m, continues: i > 0 && continues(shown[i - 1], m))
+                            MessageView(message: m, continues: i > 0 && continues(shown[i - 1], m), card: m.isProposal ? AnyView(ProposalCardView(control: control, room: room, message: m)) : nil)
                                 .id(m.seq)
                         }
                     }
@@ -307,6 +307,8 @@ struct Avatar: View {
 struct MessageView: View {
     let message: ChatMessage
     let continues: Bool
+    /// An approval card (Arugula #1513), drawn in place of the message's text.
+    var card: AnyView? = nil
     @State private var expanded = false
 
     /// How much shows before "Show more".
@@ -340,7 +342,9 @@ struct MessageView: View {
                 if let quote = message.quote, !quote.isEmpty {
                     CodeBlock(text: quote)
                 }
-                if !message.text.isEmpty {
+                if let card {
+                    card
+                } else if !message.text.isEmpty {
                     ChatText(text: folded ? Self.fold(message.text) : message.text)
                     if long {
                         Button(expanded ? "Show less" : "Show more") { expanded.toggle() }
