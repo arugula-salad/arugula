@@ -30,11 +30,14 @@ import type { FleetHost } from "../shell/fleet";
 import type { AppSession } from "./session";
 import type { Client } from "../shell/client";
 import { OPS, opPath } from "../shell/ops";
-import type { DocLinkUrl, DocMoveRequest, DocOpened, DocOpenRequest, DocRow } from "../shared/proto.gen";
+import type { DocLinkUrl, DocMoveRequest, DocOpened, DocOpenRequest, DocRow, OpenRequest, OpenResponse } from "../shared/proto.gen";
 import { notePane } from "../platform/places-kept";
 import { popOutIn } from "../shell/ui/panes/pop-out";
 import { MachinesList } from "./machines-list";
-import { yours } from "./needs";
+import { sessionName, yours } from "./needs";
+import { kindOf } from "../shell/fleet-model";
+import { cleanTitle } from "../shared/titles";
+import type { MachinePanes } from "../shared/platform-api";
 import { newSessionsIn } from "../shell/new-session";
 import { projectRef } from "../shell/ui/session-project";
 import { inShown, projectOf, showProject } from "../shell/project-view";
@@ -193,6 +196,28 @@ export async function unshareLink(id: string, link: string, session: AppSession 
   if (!h || !up || h.owner || h.state !== "connected") return false;
   const res = await up.machines.fleet.request(h.name, OPS["doc_link.delete"].method, opPath("doc_link.delete", { id: link }));
   return res.ok;
+}
+
+/** The reader's own machines that answer, and their panes (Open anything, Arugula #1602): a shell or an agent to show in a place. */
+export function machinePanes(): MachinePanes[] {
+  const fleet = up?.machines.fleet;
+  if (!fleet) return [];
+  return fleet.list.flatMap((h) =>
+    h.id && !h.owner && h.state === "connected"
+      ? [{ machine: h.id, name: h.name, panes: fleet.panes.filter((p) => p.host === h.name && !p.stale).map((p) => ({ pane: p.id, title: cleanTitle(p.info.title ?? "") || sessionName(p), agent: kindOf(p) === "agent", last: p.info.activity?.last_ms ?? 0 })) }]
+      : [],
+  );
+}
+
+/** A new shell on the reader's own machine `id`: its pane. */
+export async function newShell(id: string, session: AppSession | null): Promise<number> {
+  const h = hostById(id, session);
+  if (!h || !up || h.owner || h.state !== "connected") throw new Error("its machine is offline");
+  // `POST /api/blocks`, as Add a pane on Machines opens a block: a new tab there.
+  const res = await up.machines.fleet.request(h.name, "POST", "/api/blocks", { type: "terminal" } satisfies OpenRequest);
+  const v = await res.json<Partial<OpenResponse> & { error?: string }>().catch(() => null);
+  if (!res.ok || typeof v?.block !== "number") throw new Error(v?.error ?? `${h.name} said ${res.status}`);
+  return v.block;
 }
 
 /** A machine's name, by control's id. */

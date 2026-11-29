@@ -36,7 +36,7 @@ import { go, pathOf } from "../platform/router";
 import { controlOrigin, session } from "../platform/session";
 import { fromControl } from "../shared/machine-paths";
 import type { PlatformApi } from "../shared/platform-api";
-import { appAgentPanel, appDocLinks, appInbox, appMachineDocs, appMachines, appOverview, appOwnPane, appRunning } from "./machines";
+import { appAgentPanel, appDocLinks, appInbox, appMachineDocs, appMachines, appOverview, appOwnPane, appMachinePanes, appRunning } from "./machines";
 import { appLive } from "./live";
 import { appMachineSettings } from "./settings";
 import { AppSession } from "./session";
@@ -90,6 +90,8 @@ const api: PlatformApi = {
   docLinks: appDocLinks(appSession),
   // A board's lead whose pane is the reader's own opens it, as the Overview's does.
   ownPane: appOwnPane(appSession),
+  // Open anything's shells and agents (#1602): the reader's machines' panes, and a new shell on one.
+  machinePanes: appMachinePanes(appSession),
   // A board card's session, drawn in its drawer with the app's own clients.
   ...appLive(appSession),
   // Settings › Machines: each machine's own settings, through the hub.

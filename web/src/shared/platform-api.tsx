@@ -34,6 +34,15 @@ export interface PlatformMachine {
   up: boolean;
 }
 
+/** One of the reader's own machines that answers, and its panes, for
+ * Open anything's shells and agents (Arugula #1602). `machine` is
+ * control's id for it, as a place's terminal pane names it. */
+export interface MachinePanes {
+  machine: string;
+  name: string;
+  panes: { pane: number; title: string; agent: boolean; last: number }[];
+}
+
 /** Where the platform's chat links and buttons go: the shell's `#chat`
  * routes, or the platform page's paths. */
 export interface ChatNav {
@@ -175,6 +184,10 @@ export interface PlatformApi {
    * called. Where the page reaches machines itself (the app); a page
    * without it opens no lead's pane. */
   ownPane?: { watch(fn: () => void): () => void; here(machine: string, pane: number): boolean };
+  /** The reader's machines and their panes, and a new shell on one
+   * (its pane), for Open anything (#1602); a page with no machines
+   * leaves it out. */
+  machinePanes?: { watch(fn: () => void): () => void; list(): MachinePanes[]; newShell(machine: string): Promise<number> };
   /** A live pane in a fixed slot: the shell draws its own PaneSlot; a page that can't draw one leaves it out and the drawer shows the session's state card. */
   LivePane?: ComponentType<{ machine: string; pane: string }>;
   /** A pane at the Overview's Work level (Arugula #1289): the view Panes mounts, filling its slot, typed into unless `watch` (a teammate's session) or the reader only views it. Where the page reaches machines itself (the app). */
