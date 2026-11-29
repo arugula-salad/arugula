@@ -65,10 +65,11 @@ test.describe("on a computer", () => {
 
   test("the rail is a button per place, Inbox and Settings at its foot; the bar is the path and the place's views", async ({ page }, info) => {
     await openApp(page, () => `/p/${P}/boards`);
-    // Your projects' marks (this one ringed, with what's for you), the five
+    // Your projects' marks (this one ringed; what's for you in it is on its Overview, #1617), the five
     // places, then the Inbox, Settings and you.
     const mark = page.locator("[data-rail] [data-project-switcher]");
-    await expect(mark).toHaveAttribute("aria-label", /^Arugula, 3 for you: your projects$/);
+    await expect(mark).toHaveAttribute("aria-label", /^Arugula: your projects$/);
+    await expect(page.locator("[data-rail] [data-open-overview] [data-count]")).toHaveText("3");
     await expect(mark).toHaveAttribute("aria-current", "true");
     await expect(page.locator(`[data-rail] [data-project-mark="prj_aaaa0003"]`)).toBeVisible();
     expect(await hooks(page, "[data-rail] > *", "open")).toEqual(["overview", "boards", "docs", "machines", "chat", "inbox", "settings"]);
@@ -148,7 +149,6 @@ test.describe("on a computer", () => {
     await seedThreads(page);
     await expect(rail(page, "boards").locator("[data-count]")).toHaveText("3");
     await expect(rail(page, "machines").locator("[data-count]")).toHaveCount(0);
-    await expect(rail(page, "overview").locator("[data-count]")).toHaveCount(0);
     await expect(rail(page, "docs").locator("[data-count]")).toHaveCount(0);
     await expect(rail(page, "chat").locator("[data-count]")).toHaveText("2");
   });

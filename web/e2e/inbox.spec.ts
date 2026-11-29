@@ -72,6 +72,23 @@ test("the rail's badge is the server's count, and each project's mark its share"
   await expect(page.locator(`[data-rail] [data-project-mark="${ARUGULA}"] [data-count]`)).toHaveCount(0);
 });
 
+test("in a project, its count is on the rail's Overview, not its mark; another's stays on its mark, and leaving moves it back (#1617)", async ({ page }) => {
+  await openInbox(page);
+  const overviewCount = page.locator("[data-rail] [data-open-overview] [data-count]");
+  const markCount = (p: string) => page.locator(`[data-rail] [data-project-mark="${p}"] [data-count]`);
+  // In no project: each on its mark.
+  await expect(markCount(ARUGULA)).toHaveText("1");
+  await expect(overviewCount).toHaveCount(0);
+  await page.locator(`[data-rail] [data-project-mark="${ARUGULA}"]`).click();
+  await expect(page.locator(`[data-rail] [data-project-mark="${ARUGULA}"]`)).toHaveAttribute("aria-current", "true");
+  await expect(overviewCount).toHaveText("1");
+  await expect(markCount(ARUGULA)).toHaveCount(0);
+  await expect(markCount(SITE)).toHaveText("1");
+  await page.locator("[data-rail] [data-open-inbox]").click();
+  await expect(markCount(ARUGULA)).toHaveText("1");
+  await expect(overviewCount).toHaveCount(0);
+});
+
 test("a row answers in place, and stays as its receipt", async ({ page }) => {
   await openInbox(page);
   await row(page, "prp_1").locator("button[aria-expanded]").first().click();
@@ -80,7 +97,7 @@ test("a row answers in place, and stays as its receipt", async ({ page }) => {
   await expect(row(page, "prp_1")).toContainText("Start by you");
 });
 
-test("↵ goes to an item's place in another project, its count moving from its mark to the Overview (#1617), and esc comes back", async ({ page }) => {
+test("↵ goes to an item's place in another project, and esc comes back", async ({ page }) => {
   await openInbox(page);
   await away(page);
   // j to the mention: past Arugula's approval.
@@ -91,18 +108,11 @@ test("↵ goes to an item's place in another project, its count moving from its 
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/p/${SITE}[^/]*/boards`));
   await expect(page.locator(`[data-rail] [data-project-mark="${SITE}"]`)).toHaveAttribute("aria-current", "true");
-  // What's for you in the project you're in is on its Overview; another's, on its mark.
-  await expect(page.locator('[data-rail] [data-open-overview] [data-count]')).toHaveText("1");
-  await expect(page.locator(`[data-rail] [data-project-mark="${SITE}"] [data-count]`)).toHaveCount(0);
-  await expect(page.locator(`[data-rail] [data-project-mark="${ARUGULA}"] [data-count]`)).toHaveText("1");
   // Boards' filter takes the keys as it draws: the page's, then Escape.
   await away(page);
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/inbox$/);
   await expect(page.locator("[data-platform-inbox]")).toBeVisible();
-  // In no project, each count is on its mark.
-  await expect(page.locator(`[data-rail] [data-project-mark="${SITE}"] [data-count]`)).toHaveText("1");
-  await expect(page.locator('[data-rail] [data-open-overview] [data-count]')).toHaveCount(0);
 });
 
 test("moving through the rows peeks each asker in the panel beside it: an agent's session, then the chief of staff", async ({ page }) => {
