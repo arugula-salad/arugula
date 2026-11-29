@@ -70,6 +70,7 @@ fn generate() -> String {
     c.visit::<crate::api::DocContent>();
     c.visit::<crate::api::DocAsset>();
     c.visit::<crate::api::Ports>();
+    c.visit::<crate::api::PaneConversation>();
     c.visit::<crate::api::NvimOpenRequest>();
     c.visit::<crate::api::NvimOpened>();
     c.visit::<crate::api::NvimPluginInstalled>();

@@ -181,6 +181,7 @@ impl Request for crate::api::NvimBlockRequest {}
 impl Request for crate::api::NvimTheme {}
 
 impl Request for crate::api::ConversationsQuery {}
+impl Request for crate::api::PaneConversationQuery {}
 
 impl Request for crate::api::OpenConversationRequest {}
 
@@ -346,6 +347,7 @@ macro_rules! every_op {
         $m!($crate::op::ops::ConversationContinue);
         $m!($crate::op::ops::PaneSessionSignal);
         $m!($crate::op::ops::ConversationSessionSignal);
+        $m!($crate::op::ops::PaneConversationOf);
         $m!($crate::op::ops::MachinesList);
         $m!($crate::op::ops::MachineReset);
         $m!($crate::op::ops::PushKeyGet);
@@ -416,11 +418,11 @@ pub mod ops {
             InviteRequest, Invited, KeysRequest, LinkRequest, LinksQuery, McpTokenRequest, MentionsRequest,
             MouseRequest, NotifyPref, NotifyRequest, NvimBlockOpened, NvimBlockRequest, NvimHelpRequest,
             NvimOpenRequest, NvimOpened, NvimPluginCopies, NvimPluginInstalled, NvimPluginRemoved, NvimTheme,
-            NvimThemed, OpenConversationRequest, OpenConversationResponse, PaneDiff, PaneSummary, PermitAnswer,
-            PermitRequest, Ports, PortsQuery, Process, PromptRequest, PromptResult, PushKey, PushSubscriptions, Rules,
-            RunResponse, SendRequest, SessionLink, Share, ShareRequest, ShellEnv, SigninLink, StudioApps,
-            StudioLoggedIn, StudioLoginRequest, StudioStatus, Subscription, TeamPins, TeamPinsRequest, TokenInfo,
-            WaitRequest, WaitResult, WithdrawRequest,
+            NvimThemed, OpenConversationRequest, OpenConversationResponse, PaneConversation, PaneConversationQuery,
+            PaneDiff, PaneSummary, PermitAnswer, PermitRequest, Ports, PortsQuery, Process, PromptRequest,
+            PromptResult, PushKey, PushSubscriptions, Rules, RunResponse, SendRequest, SessionLink, Share,
+            ShareRequest, ShellEnv, SigninLink, StudioApps, StudioLoggedIn, StudioLoginRequest, StudioStatus,
+            Subscription, TeamPins, TeamPinsRequest, TokenInfo, WaitRequest, WaitResult, WithdrawRequest,
         },
         feedback::{FeedbackSendRequest, FeedbackSent},
         flags::{FlagInfo, FlagSetRequest},
@@ -1413,6 +1415,21 @@ pub mod ops {
         type Res = crate::api::SessionSignaled;
     }
 
+    /// `GET /api/panes/N/conversation` (Arugula #1591): the Claude Code
+    /// conversation a terminal pane runs, as an agent block's Markdown, for
+    /// the agent panel's Transcript. The query string is the request.
+    pub struct PaneConversationOf;
+
+    impl Op for PaneConversationOf {
+        const NAME: &'static str = "pane.conversation";
+        const METHOD: Method = Method::Get;
+        const PATH: &'static str = "/api/panes/{id}/conversation";
+        const ACCESS: Access = Access::Pane(Role::Viewer);
+        type Path = PaneId;
+        type Req = PaneConversationQuery;
+        type Res = PaneConversation;
+    }
+
     /// `POST /api/conversations/open` (M33): a conversation as an agent
     /// block, stopped, showing its transcript; the block that already has
     /// it, if one does. `then` continues or forks it.
@@ -2165,6 +2182,7 @@ mod tests {
             ("ports", ops::PanePorts::path(&7)),
             ("detection", ops::PaneDetection::path(&7)),
             ("diff", ops::PaneDiffOf::path(&7)),
+            ("conversation", ops::PaneConversationOf::path(&7)),
             ("drivers", ops::PaneDrivers::path(&7)),
             ("nvim", ops::PaneNvimOpen::path(&7)),
             ("nvim-block", ops::NvimBlockOpen::path(&7)),
