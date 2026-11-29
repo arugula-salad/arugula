@@ -12,3 +12,4 @@ crate's test reads its file and writes it back unchanged:
 | `mention-reports.json` | `<state>/mention-reports.json`, the turn reports control hasn't taken (#630) | `arugulad-base`'s `agent_mentions::tests::stored_mention_reports_load` |
 | `followups.json` | `<state>/followups.json`, every field set (#630) | `arugula-mux`'s `mux::followups::tests::stored_followups_load` |
 | `sharing.json` | `<state>/sharing.json` | `arugula-proto`'s `sharing::tests::release_sharing_loads` |
+| `acp-agents.json` | `<state>/acp-agents.json`, this machine's named ACP agents (#1598) | `arugulad-base`'s `acp_agents::tests::release_acp_agents_load` |

@@ -81,6 +81,8 @@ fn generate() -> String {
     c.visit::<crate::api::NvimTheme>();
     c.visit::<crate::api::NvimThemed>();
     c.visit::<FlagSetRequest>();
+    c.visit::<crate::api::AcpAgent>();
+    c.visit::<crate::api::AcpAgents>();
     c.visit::<crate::flags::Source>();
     c.visit::<crate::telemetry::TelemetryInfo>();
     c.visit::<crate::telemetry::TelemetrySetRequest>();

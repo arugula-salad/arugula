@@ -198,7 +198,7 @@
           "type": "string"
         },
         "agent": {
-          "description": "`start`, `task` (Arugula #1586): `claude` (none) or `codex`.",
+          "description": "`start`, `task` (Arugula #1586): `claude` (none), `codex` or, as\nof Arugula #1598, the name of an ACP agent set up in this machine's\nSettings.",
           "type": [
             "string",
             "null"

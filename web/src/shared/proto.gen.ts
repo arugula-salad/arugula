@@ -114,6 +114,28 @@ rows: Array<AccessRow>,
 notes: Array<string>, };
 
 /**
+ * One of this machine's named ACP agents (Arugula #1598): a short name an
+ * approval card can start, and the command line it runs. Kept by the
+ * daemon in its own settings, owner only.
+ */
+export type AcpAgent = { 
+/**
+ * Lowercase `a-z`, `0-9` and `-`, 1 to 32 characters; never `claude`
+ * or `codex`.
+ */
+name: string, 
+/**
+ * The command line, split on whitespace with simple quotes.
+ */
+command: string, };
+
+/**
+ * `GET /api/agents/acp` (Arugula #1598): this machine's named ACP agents,
+ * by name.
+ */
+export type AcpAgents = { agents: Array<AcpAgent>, };
+
+/**
  * `POST /api/attention/act`: do something about one pane's reason, or
  * several at once ("allow all 3", "dismiss all 11"). Each pane needs
  * editor on its session.
@@ -7858,6 +7880,9 @@ export const OPS = {
   "access.get": { method: "GET", path: "/api/access" },
   "acl.get": { method: "GET", path: "/api/acl" },
   "acl.set": { method: "POST", path: "/api/acl" },
+  "acp_agent.add": { method: "POST", path: "/api/agents/acp" },
+  "acp_agent.remove": { method: "DELETE", path: "/api/agents/acp/{name}" },
+  "acp_agents.list": { method: "GET", path: "/api/agents/acp" },
   "adapter.install": { method: "POST", path: "/api/agents/adapters/{kind}/install" },
   "adapters.list": { method: "GET", path: "/api/agents/adapters" },
   "agent_can.get": { method: "GET", path: "/api/agent-can" },

@@ -1,0 +1,12 @@
+{
+  "agents": [
+    {
+      "name": "gemini",
+      "command": "gemini --acp"
+    },
+    {
+      "name": "goose",
+      "command": "goose acp --profile \"work\""
+    }
+  ]
+}

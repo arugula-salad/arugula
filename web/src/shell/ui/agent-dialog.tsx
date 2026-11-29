@@ -8,10 +8,11 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Client } from "../client";
-import type { PaneId } from "../../shared/proto";
+import type { AcpAgent, PaneId } from "../../shared/proto";
 import { AdapterHelp, installAdapter, loadAdapters, type Adapter } from "./adapter";
 import { pickConversation } from "./conversations";
 import { AgentCanCard } from "./agent-can";
+import { loadAcpAgents } from "./acp-agents";
 import { Modal } from "../../shared/ui/modal";
 
 type Kind = "claude" | "codex" | "acp";
@@ -113,6 +114,11 @@ function AgentDialog({ client, where, close }: { client: Client; where: AgentWhe
   useEffect(() => {
     void loadAdapters(client).then(setAdapters);
   }, [client]);
+  // Arugula #1598: the ACP agents set up in Settings, by name.
+  const [named, setNamed] = useState<AcpAgent[]>([]);
+  useEffect(() => {
+    void loadAcpAgents(client).then(setNamed);
+  }, [client]);
   const adapter = vm && canVm ? undefined : adapters?.find((a) => a.kind === kind);
   const blocked = !!adapter && adapter.state !== "installed";
 
@@ -186,6 +192,26 @@ function AgentDialog({ client, where, close }: { client: Client; where: AgentWhe
             <option value="acp">Another ACP agent…</option>
           </select>
         </label>
+        {kind === "acp" && named.length > 0 && (
+          <label>
+            Set up in Settings
+            <select
+              name="acp-named"
+              value={named.find((a) => a.command === acp.trim())?.name ?? ""}
+              onChange={(e) => {
+                const a = named.find((n) => n.name === (e.currentTarget as HTMLSelectElement).value);
+                if (a) setAcp(a.command);
+              }}
+            >
+              <option value="">Type a command</option>
+              {named.map((a) => (
+                <option key={a.name} value={a.name}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {kind === "acp" && (
           <label>
             Command

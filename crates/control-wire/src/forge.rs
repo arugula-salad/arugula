@@ -519,7 +519,9 @@ pub struct AskApproved {
     /// `task`: what it is told, never empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
-    /// `start`, `task` (Arugula #1586): `claude` (none) or `codex`.
+    /// `start`, `task` (Arugula #1586): `claude` (none), `codex` or, as
+    /// of Arugula #1598, the name of an ACP agent set up in this machine's
+    /// Settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     /// `task`: a Doc it is for (`pdc_…`, or a local Doc's id).
