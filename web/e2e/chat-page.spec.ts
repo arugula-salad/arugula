@@ -50,6 +50,8 @@ test.describe("computer", () => {
       await prepare(page);
       await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
       await open(page, `/p/${P}/chat/${GENERAL}`);
+      // The palette follows the system once the page has read its Look: probe the ink after it settles, not before.
+      await settle(page);
       const ink = await page.evaluate(() => {
         const probe = (v: string) => {
           const el = document.body.appendChild(document.createElement("i"));
@@ -65,25 +67,24 @@ test.describe("computer", () => {
       const name = (id: string) => page.locator(`.chat-list [data-chat-room="${id}"] .k-row-title`);
       // Unread: full ink and bold; a count where it mentions you, none for plain unread.
       for (const id of ["ch_00000003", "ch_00000004"]) {
-        const l = await looks(name(id));
-        expect(l.color).toBe(ink.ink);
-        expect(l.weight).toBeGreaterThanOrEqual(600);
+        await expect(name(id)).toHaveCSS("color", ink.ink);
+        expect((await looks(name(id))).weight).toBeGreaterThanOrEqual(600);
       }
       await expect(page.locator('[data-chat-room="ch_00000003"] .count')).toHaveText("@2");
       await expect(page.locator('[data-chat-room="ch_00000004"] .count')).toHaveCount(0);
       // Read, and muted though unread: dim and regular.
       for (const id of ["ch_00000002", "ch_00000005"]) {
-        const l = await looks(name(id));
-        expect(l.color).toBe(ink.dim);
-        expect(l.weight).toBeLessThan(600);
+        await expect(name(id)).toHaveCSS("color", ink.dim);
+        expect((await looks(name(id))).weight).toBeLessThan(600);
       }
       // The open room is read, but it's where you are: full ink.
-      expect((await looks(name(GENERAL))).color).toBe(ink.ink);
-      await settle(page);
+      await expect(name(GENERAL)).toHaveCSS("color", ink.ink);
       const contrast = async (sel: string) => (await new AxeBuilder({ page }).include(sel).withRules(["color-contrast"]).analyze()).violations.flatMap((v) => v.nodes.map((n) => n.target.join(" ")));
       expect(await contrast(".chat-list")).toEqual([]);
       // The room switcher (⌘K) by the same rule.
       await page.keyboard.press("ControlOrMeta+k");
+      // The switcher focuses its field once it's open: an arrow before that goes elsewhere.
+      await expect(page.locator("[data-chat-switcher] input")).toBeFocused();
       // Every room, the arrows off the one read, so it isn't the picked (filled) line.
       const opt = async (name: string) => {
         const li = page.locator("[data-chat-switcher] li").filter({ has: page.locator(".chat-label", { hasText: new RegExp(`^${name}$`) }) });
