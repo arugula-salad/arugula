@@ -306,6 +306,8 @@ export function answeredLine(a: ChatAsk): string {
   const p = a.proposal!;
   const who = p.answered_by_name || "Someone";
   if (p.state === "denied") return `${who} denied it.`;
+  // Its agent took it back (withdrawn, or superseded by a newer card): nobody approved it.
+  if (p.state === "cancelled" || p.state === "withdrawn" || p.state === "superseded") return "Its agent withdrew it.";
   if (p.state === "failed") return `${who} approved it, and it failed: ${p.outcome ?? "no reason given"}`;
   return `${who} approved: ${p.outcome ?? "done"}`;
 }

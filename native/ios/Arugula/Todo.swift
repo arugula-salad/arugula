@@ -13,6 +13,9 @@ extension InboxModel.Item {
     /// An agent's to-do, answered Done or Can't.
     var isTodo: Bool { answer?.via == "todo" }
 
+    /// An agent's approval card (a proposal answered Approve or Deny).
+    var isCard: Bool { answer?.via == "card" && subject.type == "proposal" }
+
     /// Why the agent can't do it: its `Why: …` line, without the label.
     var why: String? {
         lines?.first { $0.hasPrefix("Why: ") }.map { String($0.dropFirst(5)) }

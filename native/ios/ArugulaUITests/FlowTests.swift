@@ -503,6 +503,23 @@ final class FlowTests: XCTestCase {
             staffRoom = app.staticTexts["chat-live"].value as? String
             try ask.write(to: handoff.appendingPathComponent("staff"), atomically: true, encoding: .utf8)
             shot(app, "5-staff-room")
+            // An agent's start card (`ask_approval`, Arugula #1513) is in the room:
+            // it shows waiting with Approve and Deny, neither a default; Approve
+            // answers it as the web does, and the card then reads approved.
+            if let card = env["ARUGULA_CARD"], !card.isEmpty {
+                let state = app.descendants(matching: .any)["proposal-state"].firstMatch
+                XCTAssertTrue(state.shows(within: 30), "the staff room has no approval card: \(app.debugDescription)")
+                XCTAssertEqual(state.label.lowercased(), "waiting", "the card should be waiting")
+                let approve = app.buttons["proposal-approve"]
+                XCTAssertTrue(approve.shows(within: 10) && app.buttons["proposal-deny"].exists, "the card has no Approve and Deny")
+                shot(app, "5-card-waiting")
+                approve.tap()
+                let approvedBy = Date().addingTimeInterval(30)
+                while state.label.lowercased() != "approved" && Date() < approvedBy { sleep(1) }
+                shot(app, "5-card-approved")
+                XCTAssertEqual(state.label.lowercased(), "approved", "the card's message didn't read approved: \(app.debugDescription)")
+                XCTAssertFalse(app.buttons["proposal-approve"].exists, "an answered card still has Approve")
+            }
             peekAtLead(app, "5-staff-peek")
             if !iPad { goBack(app) }
 

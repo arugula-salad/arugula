@@ -212,6 +212,9 @@ struct ChatMessage: Decodable, Identifiable {
     var files: [File]?
     var id: Int { seq }
 
+    /// An agent's approval card: the platform's message `ask:prp_…`, no author.
+    var isProposal: Bool { author == nil && (via ?? "").hasPrefix("ask:prp_") }
+
     /// Who it's from, as the web says it.
     var from: String {
         if let agent { return "\(name)'s agent on \(agent.machine_name)" }

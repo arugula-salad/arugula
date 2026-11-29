@@ -45,6 +45,9 @@ let v = try JSONSerialization.jsonObject(with: said) as? [String: Any]
 check(v?["title"] as? String == "Needs you", "a daemon's notification decrypts: \(String(decoding: said, as: UTF8.self))")
 check(v?["pane"] as? Int == 3 && v?["daemon"] as? String == "d1", "with its pane and machine")
 
+try checkProposals()
+failed += failedProposal
+
 if failed > 0 {
     print("\(failed) failed")
     exit(1)

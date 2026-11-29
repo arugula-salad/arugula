@@ -78,15 +78,21 @@ struct NeedAnswer: View {
         case .todo:
             // Answered by its own row (TodoAnswer).
             EmptyView()
+        case .card(let item):
+            // An approval starts work: plain buttons, none prominent (Arugula #1593).
+            choices(item.answer?.options ?? ["Approve", "Deny"], primary: false) { c in
+                try await InboxModel.shared.answer(control, item: item.id, choice: c)
+                return c
+            }
         }
     }
 
     /// A button per choice, the first one prominent.
-    private func choices(_ all: [String], _ send: @escaping (String) async throws -> String) -> some View {
+    private func choices(_ all: [String], primary: Bool = true, _ send: @escaping (String) async throws -> String) -> some View {
         FlowRow(spacing: 6) {
             ForEach(Array(all.enumerated()), id: \.offset) { i, c in
                 Button(c) { run { try await send(c) } }
-                    .buttonStyle(AnswerButton(primary: i == 0))
+                    .buttonStyle(AnswerButton(primary: primary && i == 0))
                     .accessibilityIdentifier("answer-\(c)")
             }
         }
