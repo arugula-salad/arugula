@@ -146,6 +146,8 @@ export function ThreadPanel({
         if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
         if (document.querySelector("[data-react-menu], [data-msg-menu], [data-emoji-picker], .mention-pick, .menu, .prompt")) return;
         if ((e.target as Element | null)?.closest(".msg-edit")) return;
+        // Taken: the reply box's Escape closes the thread, not leaves the box (Arugula #1615).
+        e.preventDefault();
         close();
       }}
     >

@@ -1050,7 +1050,11 @@ export function RoomCompose({
   }, [files.add]);
 
   const caret = input.current?.selectionStart ?? text.length;
-  const typing = /(?:^|[^\w])@([\w./-]*)$/.exec(text.slice(0, caret));
+  // Esc shuts the lists until what's before the caret changes; the next Esc
+  // leaves the box (Arugula #1615).
+  const [shut, setShut] = useState<string | null>(null);
+  const lists = shut !== text.slice(0, caret);
+  const typing = lists ? /(?:^|[^\w])@([\w./-]*)$/.exec(text.slice(0, caret)) : null;
   // Ask after every machine at once, so the dots are known by the first `@`.
   const agents = chat.agents(room.id);
   const hearing = agents.filter((a) => a.mentionable).map((a) => a.machine);
@@ -1118,7 +1122,7 @@ export function RoomCompose({
 
   // `:jo` after a space or at the start: the shortcodes that begin so (two
   // letters, so a time like 10:3 doesn't ask). The table loads on the first.
-  const coloned = /(?:^|[^\w:]):([\w+-]{2,})$/.exec(text.slice(0, caret));
+  const coloned = lists ? /(?:^|[^\w:]):([\w+-]{2,})$/.exec(text.slice(0, caret)) : null;
   const table = useEmoji(!!coloned);
   const emojis = coloned && table && !options.length ? findEmoji(table, coloned[1], 8) : [];
   const chooseEmoji = (char: string) => {
@@ -1351,6 +1355,11 @@ export function RoomCompose({
           }}
           onKeyDown={(e) => {
             const n = options.length || emojis.length;
+            if (n && e.key === "Escape" && !e.isComposing) {
+              handled(e);
+              setShut(text.slice(0, caret));
+              return;
+            }
             if (n && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
               e.preventDefault();
               setPick((p) => (p + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
