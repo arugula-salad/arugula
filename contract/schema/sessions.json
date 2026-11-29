@@ -627,7 +627,7 @@
               "type": "string"
             },
             "agent": {
-              "description": "`claude` (none: Claude) or `codex` (Arugula #1586): a machine's\nagent's only; no ACP agent, whose command line is arbitrary.",
+              "description": "`claude` (none: Claude), `codex` (Arugula #1586) or (Arugula\n#1598) the name of an ACP agent set up in the machine's\nSettings. Never a command line.",
               "type": [
                 "string",
                 "null"
@@ -671,7 +671,7 @@
               "type": "string"
             },
             "agent": {
-              "description": "`claude` (none: Claude) or `codex`.",
+              "description": "`claude` (none: Claude), `codex` or the name of an ACP agent set\nup in the machine's Settings (Arugula #1598).",
               "type": [
                 "string",
                 "null"

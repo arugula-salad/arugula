@@ -863,11 +863,11 @@ fn a_task_without_a_prompt_or_with_another_agent_is_refused() {
                 json!({ "action": "task", "prompt": "p", "agent": agent, "why": "x", "project": "prj_1" }),
             )
             .unwrap_err();
-        assert!(why.contains("claude or codex"), "{why}");
+        assert!(why.contains("no ACP agent named") && why.contains("none are set up"), "{why}");
         let why = mcp
             .call("ask_approval", json!({ "action": "start", "issue": "#12", "agent": agent, "why": "x" }))
             .unwrap_err();
-        assert!(why.contains("claude or codex"), "{why}");
+        assert!(why.contains("no ACP agent named"), "{why}");
     }
     let why = mcp.call("ask_approval", json!({ "action": "task", "prompt": " ", "why": "x" })).unwrap_err();
     assert!(why.contains("task needs prompt"), "{why}");
@@ -879,7 +879,7 @@ fn a_task_without_a_prompt_or_with_another_agent_is_refused() {
     assert!(a["error"].as_str().unwrap().contains("a task names its prompt"), "{a}");
     let a = w.approve("t-acp", json!({ "ask": "prp_6", "action": "task", "agent": "acp", "prompt": "p" }));
     assert_eq!(a["answer"], "failed", "{a}");
-    assert!(a["error"].as_str().unwrap().contains("claude or codex"), "{a}");
+    assert!(a["error"].as_str().unwrap().contains("acp isn't set up on "), "{a}");
     // An older daemon's line for a card it doesn't know, kept clear.
     let a = w.approve("t-odd", json!({ "ask": "prp_7", "action": "launch" }));
     assert!(a["error"].as_str().unwrap().contains("start, task, close or run_board"), "{a}");
@@ -935,5 +935,108 @@ fn a_card_for_codex_fails_saying_so_where_codex_isnt_set_up() {
     let b = d.get(&format!("/api/blocks/{}", ok["block"]));
     assert_eq!(b["state"]["agent"], "claude", "{b}");
     assert_eq!(b["state"]["user_settings"], true, "{b}");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
+
+/// The fake ACP agent as a person would type its command line in Settings.
+fn fake_command() -> String {
+    format!("'{PYTHON}' '{}'", fake())
+}
+
+#[test]
+fn an_approved_task_with_a_named_acp_agent_opens_an_acp_block_running_its_command() {
+    let w = world("named", false);
+    let (d, f, mcp) = (&w.d, &w.f, &w.mcp);
+    let command = fake_command();
+    let listed = d.post("/api/agents/acp", json!({ "name": "fakey", "command": command }));
+    assert_eq!(listed, json!({ "agents": [{ "name": "fakey", "command": command }] }));
+    assert_eq!(d.get("/api/agents/acp"), listed);
+    // Only a short slug that isn't claude or codex, once.
+    for bad in [json!({ "name": "Fakey 2", "command": "x" }), json!({ "name": "codex", "command": "x" })] {
+        assert_eq!(d.raw("POST", "/api/agents/acp", Some(bad)).0, 400);
+    }
+    assert_eq!(d.raw("POST", "/api/agents/acp", Some(json!({ "name": "fakey", "command": "x" }))).0, 400);
+
+    let asked = mcp
+        .call(
+            "ask_approval",
+            json!({ "action": "task", "prompt": "Say hi", "agent": "fakey", "why": "a third model", "project": "prj_1" }),
+        )
+        .unwrap();
+    assert_eq!(asked["ask"], "prp_0", "{asked}");
+    let card = &f.asked("POST /api/daemon/projects/prj_1/proposals")[0];
+    assert_eq!(card["proposal"]["agent"], "fakey", "{card}");
+
+    let a = w.approve("named-1", json!({ "ask": "prp_0", "action": "task", "agent": "fakey", "prompt": "Say hi" }));
+    assert_eq!(a["answer"], "approved", "{a}");
+    let block = a["block"].as_u64().unwrap();
+    assert!(a["said"].as_str().unwrap().starts_with(&format!("started a fakey task, agent block %{block}")), "{a}");
+    let b = d.get(&format!("/api/blocks/{block}"));
+    let s = &b["state"];
+    assert_eq!((&s["agent"], &s["permission_mode"]), (&json!("acp"), &json!("auto")), "{b}");
+    // It runs its configured command: the process says so.
+    let ps = std::process::Command::new("ps")
+        .args(["-o", "command=", "-p", &s["pid"].as_u64().unwrap().to_string()])
+        .output()
+        .unwrap();
+    let ran = String::from_utf8_lossy(&ps.stdout).into_owned();
+    assert!(ran.contains(&fake()), "its configured command: {ran:?} {b}");
+    // No Claude Code allow list or settings on an ACP agent.
+    assert_eq!((&s["allow"], &s["user_settings"]), (&json!([]), &json!(false)), "{b}");
+    d.wait(block, "idle");
+    assert!(prompts(d, block).contains("Say hi"));
+
+    // A start names it the same way, on the issue.
+    let a = w.approve(
+        "named-2",
+        json!({ "ask": "prp_1", "action": "start", "agent": "fakey",
+            "issue": { "id": "iss_12", "number": 12, "title": "Fix the login" } }),
+    );
+    assert_eq!(a["answer"], "approved", "{a}");
+    assert!(a["said"].as_str().unwrap().contains("#12 (fakey)"), "{a}");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
+
+#[test]
+fn a_card_for_a_named_acp_agent_removed_since_fails_and_a_command_never_goes_on_a_card() {
+    let w = world("named-gone", false);
+    let (d, mcp) = (&w.d, &w.mcp);
+    d.post("/api/agents/acp", json!({ "name": "fakey", "command": fake_command() }));
+    let asked = mcp
+        .call(
+            "ask_approval",
+            json!({ "action": "task", "prompt": "p", "agent": "fakey", "why": "x", "project": "prj_1" }),
+        )
+        .unwrap();
+    assert_eq!(asked["ask"], "prp_0", "{asked}");
+    let (status, _) = d.raw("DELETE", "/api/agents/acp/fakey", None);
+    assert_eq!(status, 200);
+    assert_eq!(d.get("/api/agents/acp"), json!({ "agents": [] }));
+    let before = d.get("/api/panes").as_array().unwrap().len();
+    let a = w.approve("gone-1", json!({ "ask": "prp_0", "action": "task", "agent": "fakey", "prompt": "p" }));
+    assert_eq!(a["answer"], "failed", "{a}");
+    assert!(a["error"].as_str().unwrap().starts_with("fakey isn't set up on "), "{a}");
+    assert!(a["error"].as_str().unwrap().ends_with(" any more"), "{a}");
+    assert_eq!(d.get("/api/panes").as_array().unwrap().len(), before, "nothing opened");
+    // A command line is refused where the card is asked, and an unknown
+    // name lists this machine's.
+    d.post("/api/agents/acp", json!({ "name": "other", "command": "other --acp" }));
+    for agent in ["gemini --acp", "/usr/bin/gemini"] {
+        let why = mcp
+            .call(
+                "ask_approval",
+                json!({ "action": "task", "prompt": "p", "agent": agent, "why": "x", "project": "prj_1" }),
+            )
+            .unwrap_err();
+        assert!(why.contains("never a command") && why.contains("Settings"), "{why}");
+    }
+    let why = mcp
+        .call(
+            "ask_approval",
+            json!({ "action": "task", "prompt": "p", "agent": "gemini", "why": "x", "project": "prj_1" }),
+        )
+        .unwrap_err();
+    assert!(why.contains("\"gemini\"") && why.contains("other"), "{why}");
+    assert_eq!(w.cards(), 1, "only the first card reached control");
     let _ = std::fs::remove_dir_all(&w.tmp);
 }

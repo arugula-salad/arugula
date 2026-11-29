@@ -2,6 +2,9 @@
 access.get GET /api/access Owner drives=false credential=false
 acl.get GET /api/acl Owner drives=false credential=false
 acl.set POST /api/acl Owner drives=false credential=false
+acp_agent.add POST /api/agents/acp Owner drives=false credential=true
+acp_agent.remove DELETE /api/agents/acp/{name} Owner drives=false credential=true
+acp_agents.list GET /api/agents/acp Owner drives=false credential=true
 adapter.install POST /api/agents/adapters/{kind}/install Owner drives=false credential=false
 adapters.list GET /api/agents/adapters Owner drives=false credential=false
 agent_can.get GET /api/agent-can Owner drives=false credential=false

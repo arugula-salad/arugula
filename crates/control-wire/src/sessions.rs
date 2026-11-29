@@ -542,8 +542,9 @@ pub enum Proposal {
         prompt: Option<String>,
         #[serde(default)]
         repo: Option<String>,
-        /// `claude` (none: Claude) or `codex` (Arugula #1586): a machine's
-        /// agent's only; no ACP agent, whose command line is arbitrary.
+        /// `claude` (none: Claude), `codex` (Arugula #1586) or (Arugula
+        /// #1598) the name of an ACP agent set up in the machine's
+        /// Settings. Never a command line.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
         #[serde(default)]
@@ -556,7 +557,8 @@ pub enum Proposal {
     Task {
         /// What the agent is told: not empty, at most [`PROPOSAL_PROMPT_MAX`].
         prompt: String,
-        /// `claude` (none: Claude) or `codex`.
+        /// `claude` (none: Claude), `codex` or the name of an ACP agent set
+        /// up in the machine's Settings (Arugula #1598).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
         /// A board it is for (`brd_…`): it posts its result in its thread.

@@ -23,6 +23,7 @@ import { useSubscribe } from "../../shared/ui/hooks";
 import { Section } from "../../shared/ui/settings-section";
 import type { Client } from "../client";
 import { AccessSection } from "./access";
+import { AcpAgentsSection } from "./acp-agents";
 import { removePluginSaid } from "../hints/nvim-remove";
 import { DeveloperSection } from "./developer";
 import { RemoteSessionsSection, RemoteTypingSection } from "./remote-sessions";
@@ -58,7 +59,10 @@ const PARTS: Record<Id, { id: string; title: string }[]> = {
     { id: "remote-typing", title: "Remote typing" },
     { id: "remote-sessions", title: "Remote sessions" },
   ],
-  agents: [{ id: "rules", title: "Permission rules" }],
+  agents: [
+    { id: "rules", title: "Permission rules" },
+    { id: "acp-agents", title: "ACP agents" },
+  ],
   advanced: [
     { id: "reports", title: "Usage and crash reports" },
     { id: "developer", title: "Developer settings" },
@@ -132,6 +136,7 @@ export function MachineSections({ client, away, grants, children }: { client: Cl
             <>
               {grants}
               <RulesSection client={c} />
+              <AcpAgentsSection client={c} />
             </>
           )}
         </Sec>

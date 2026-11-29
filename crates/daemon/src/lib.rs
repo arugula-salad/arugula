@@ -8,6 +8,7 @@ mod acl {
     pub use arugula_mux::acl::*;
 }
 mod acl_api;
+pub mod acp_agents;
 pub mod agent;
 pub mod agent_mentions;
 pub mod approvals;

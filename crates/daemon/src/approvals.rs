@@ -14,6 +14,9 @@
 //!   start's, with control's start ticket (aru-143, #1415).
 //!   `agent: codex` (Arugula #1586) opens Codex there instead, in mode
 //!   `auto` (Codex's own `agent`) with no allow list: that is Claude's.
+//!   `agent: <name>` (Arugula #1598) opens the ACP agent of that name in
+//!   this machine's Settings, in mode `auto`, with the command it has
+//!   *now*: removed since the card was asked, the card fails.
 //! - **`task`** (Arugula #1586): a prompt-only job, one agent block (Claude
 //!   or Codex) with no issue, in a worktree of its own of the asking
 //!   agent's repo (branch `task/<card>`; no repo: its directory), so it
@@ -113,8 +116,8 @@ pub fn prompt_of(number: u64, title: &str, prompt: Option<&str>) -> String {
 
 async fn start(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId>), String> {
     let issue = a.issue.as_ref().ok_or("a start names its issue")?;
-    let agent = agent_of(a)?;
-    ready(app, agent).await?;
+    let agent = agent_of(a, app.hosts.name(), &crate::acp_agents::load(app.control.state_dir()))?;
+    ready(app, &agent).await?;
     let item = format!("#{}", issue.number);
     let session = session_of(issue.number);
     let home = Some(a.project.clone());
@@ -197,51 +200,78 @@ async fn start(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId
         Err(NotKept::Why(why)) => format!("on no row ({why})"),
     };
     let at = worktree.as_ref().map(|w| format!(" in {} ({})", w.path, w.branch)).unwrap_or_default();
-    let said = format!("started agent block %{block} on #{} on {}{at}, {on}", issue.number, app.hosts.name());
+    let who = if agent == Agent::Claude { String::new() } else { format!(" ({})", agent.name()) };
+    let said = format!("started agent block %{block} on #{}{who} on {}{at}, {on}", issue.number, app.hosts.name());
     Ok((said, Some(block)))
 }
 
-/// The agent a card names (Arugula #1586): Claude Code, or Codex.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// The agent a card names (Arugula #1586): Claude Code, Codex, or (Arugula
+/// #1598) an ACP agent set up in this machine's Settings, by name.
+#[derive(Clone, PartialEq, Eq, Debug)]
 enum Agent {
     Claude,
     Codex,
+    /// Its name, and the command it has now.
+    Acp {
+        name: String,
+        command: String,
+    },
 }
 
 impl Agent {
-    fn name(self) -> &'static str {
+    fn name(&self) -> &str {
         match self {
             Agent::Claude => "claude",
             Agent::Codex => "codex",
+            Agent::Acp { name, .. } => name,
         }
     }
 
     /// Claude: the person's own settings and the lead's tools, as a board's
     /// lead starts (Arugula #1543). Codex: neither, but its own mode `auto`.
-    fn settle(self, config: &mut serde_json::Value) {
-        if self == Agent::Claude {
-            // As the person: their own Claude Code settings, as their own
-            // start would have.
-            config["user_settings"] = json!(true);
-            config["allow"] = json!(LEAD_ALLOW.iter().map(|t| json!({ "tool": t })).collect::<Vec<_>>());
+    /// An ACP agent: its command, the mode `auto` it was given, and no
+    /// allow list, which is Claude's.
+    fn settle(&self, config: &mut serde_json::Value) {
+        match self {
+            Agent::Claude => {
+                // As the person: their own Claude Code settings, as their own
+                // start would have.
+                config["user_settings"] = json!(true);
+                config["allow"] = json!(LEAD_ALLOW.iter().map(|t| json!({ "tool": t })).collect::<Vec<_>>());
+            }
+            Agent::Codex => {}
+            Agent::Acp { command, .. } => {
+                config["agent"] = json!("acp");
+                config["command"] = json!(command);
+            }
         }
     }
 }
 
-/// `agent` as control sent it: none or `claude`, or `codex`; anything else
-/// (an ACP agent's command line, say) is refused, as `ask_approval` does.
-fn agent_of(a: &AskApproved) -> Result<Agent, String> {
+/// `agent` as control sent it: none or `claude`, `codex`, or the name of an
+/// ACP agent in `named`, as it is now. Anything else is refused, as
+/// `ask_approval` does; a name that was removed since the card was asked
+/// fails the card.
+fn agent_of(a: &AskApproved, machine: &str, named: &[arugula_proto::api::AcpAgent]) -> Result<Agent, String> {
     match a.agent.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
         None | Some("claude") => Ok(Agent::Claude),
         Some("codex") => Ok(Agent::Codex),
-        Some(other) => Err(format!("this machine starts claude or codex from a card, not {other:?}")),
+        Some(name) => match named.iter().find(|n| n.name == name) {
+            Some(n) => Ok(Agent::Acp { name: n.name.clone(), command: n.command.clone() }),
+            None if !crate::acp_agents::looks_like_command(name) && crate::acp_agents::name_problem(name).is_none() => {
+                Err(format!("{name} isn't set up on {machine} any more"))
+            }
+            None => Err(format!(
+                "this machine starts claude, codex or an ACP agent from its Settings from a card, not {name:?}"
+            )),
+        },
     }
 }
 
 /// Codex's adapter must be here to start it: else the card fails saying so,
 /// where the block would only show it.
-async fn ready(app: &Arc<App>, agent: Agent) -> Result<(), String> {
-    if agent != Agent::Codex {
+async fn ready(app: &Arc<App>, agent: &Agent) -> Result<(), String> {
+    if *agent != Agent::Codex {
         return Ok(());
     }
     let off = || format!("Codex isn't set up on {}: install its adapter in Settings, then ask again", app.hosts.name());
@@ -294,9 +324,9 @@ pub fn task_prompt_of(prompt: &str, board: Option<&str>, doc: Option<&str>) -> S
 async fn task(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId>), String> {
     let clean = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
     let prompt = clean(&a.prompt).ok_or("a task names its prompt")?;
-    let agent = agent_of(a)?;
+    let agent = agent_of(a, app.hosts.name(), &crate::acp_agents::load(app.control.state_dir()))?;
     let (board, doc) = (clean(&a.board), clean(&a.doc));
-    ready(app, agent).await?;
+    ready(app, &agent).await?;
     // In a worktree of the asker's repo, as a start's: in mode `auto` it may
     // write, and the asker's own checkout is never a task's to edit. A
     // directory that isn't a repo is the task's own. Gone, there's no
@@ -554,18 +584,43 @@ mod tests {
 
     #[test]
     fn a_card_names_claude_or_codex_and_nothing_else() {
-        let on = |agent: Option<&str>| agent_of(&AskApproved { agent: agent.map(Into::into), ..Default::default() });
+        let on = |agent: Option<&str>| {
+            agent_of(&AskApproved { agent: agent.map(Into::into), ..Default::default() }, "dust", &[])
+        };
         assert_eq!(on(None), Ok(Agent::Claude));
         assert_eq!(on(Some(" ")), Ok(Agent::Claude));
         assert_eq!(on(Some("claude")), Ok(Agent::Claude));
         assert_eq!(on(Some("codex")), Ok(Agent::Codex));
-        assert!(on(Some("acp")).unwrap_err().contains("claude or codex"));
+        assert!(on(Some("acp")).unwrap_err().contains("isn't set up on dust any more"));
+        assert!(on(Some("gemini --acp")).unwrap_err().contains("not \"gemini --acp\""));
         let mut c = json!({ "agent": "codex" });
         Agent::Codex.settle(&mut c);
         assert_eq!(c, json!({ "agent": "codex" }), "no Claude's settings or allow list on Codex");
         Agent::Claude.settle(&mut c);
         assert_eq!(c["user_settings"], true);
         assert_eq!(c["allow"][0], json!({ "tool": "Bash" }));
+    }
+
+    #[test]
+    fn an_acp_agent_is_looked_up_again_when_its_card_is_approved() {
+        use arugula_proto::api::AcpAgent;
+        let a = AskApproved { agent: Some("gemini".into()), ..Default::default() };
+        let set_up = [AcpAgent { name: "gemini".into(), command: "gemini --acp".into() }];
+        let got = agent_of(&a, "dust", &set_up).unwrap();
+        assert_eq!(got, Agent::Acp { name: "gemini".into(), command: "gemini --acp".into() });
+        assert_eq!(got.name(), "gemini");
+        // Changed since the card was asked: what runs is its command now.
+        let changed = [AcpAgent { name: "gemini".into(), command: "gemini --acp --new".into() }];
+        assert_eq!(
+            agent_of(&a, "dust", &changed).unwrap(),
+            Agent::Acp { name: "gemini".into(), command: "gemini --acp --new".into() }
+        );
+        // Removed since: the card fails, saying so.
+        assert_eq!(agent_of(&a, "dust", &[]).unwrap_err(), "gemini isn't set up on dust any more");
+        // Its block: ACP, with that command, mode auto's own, and no allow list.
+        let mut c = json!({ "agent": "gemini", "permission_mode": "auto" });
+        got.settle(&mut c);
+        assert_eq!(c, json!({ "agent": "acp", "command": "gemini --acp", "permission_mode": "auto" }));
     }
 
     #[test]

@@ -198,6 +198,8 @@ impl Request for crate::api::NotifyRequest {}
 
 impl Request for crate::api::StudioLoginRequest {}
 
+impl Request for crate::api::AcpAgent {}
+
 impl Request for crate::api::FollowerLinkRequest {}
 
 impl Request for crate::api::InstallAdapterRequest {
@@ -336,6 +338,9 @@ macro_rules! every_op {
         $m!($crate::op::ops::AgentsRefresh);
         $m!($crate::op::ops::AdaptersList);
         $m!($crate::op::ops::AdapterInstall);
+        $m!($crate::op::ops::AcpAgentsList);
+        $m!($crate::op::ops::AcpAgentAdd);
+        $m!($crate::op::ops::AcpAgentRemove);
         $m!($crate::op::ops::ConversationsList);
         $m!($crate::op::ops::ConversationOpen);
         $m!($crate::op::ops::ConversationContinue);
@@ -402,19 +407,20 @@ pub mod ops {
     use crate::{
         Machine, PaneId,
         api::{
-            AccessView, AclSetRequest, Adapters, AgentCan, AgentsInventory, AskAnswer, AskRequest, AttentionRequest,
-            ContinueConversationRequest, ContinueConversationResponse, ConversationList, ConversationsQuery,
-            DetectionAnswer, DocAsset, DocContent, DocLinkUrl, DocMoveRequest, DocMoved, DocOpenRequest, DocOpened,
-            DocPreview, DocRow, DocShareRequest, DocTeams, DriverEntry, Empty, FollowUpAck, FollowUpRequest,
-            FollowedUp, FollowerLinkRequest, GuestInvite, GuestInviteRequest, IdeDiffs, IdeDiffsRequest, IdeInfo,
-            IdeMentionRequest, IdeMentioned, InboxAnswer, InstallAdapterRequest, InviteRequest, Invited, KeysRequest,
-            LinkRequest, LinksQuery, McpTokenRequest, MentionsRequest, MouseRequest, NotifyPref, NotifyRequest,
-            NvimBlockOpened, NvimBlockRequest, NvimHelpRequest, NvimOpenRequest, NvimOpened, NvimPluginCopies,
-            NvimPluginInstalled, NvimPluginRemoved, NvimTheme, NvimThemed, OpenConversationRequest,
-            OpenConversationResponse, PaneDiff, PaneSummary, PermitAnswer, PermitRequest, Ports, PortsQuery, Process,
-            PromptRequest, PromptResult, PushKey, PushSubscriptions, Rules, RunResponse, SendRequest, SessionLink,
-            Share, ShareRequest, ShellEnv, SigninLink, StudioApps, StudioLoggedIn, StudioLoginRequest, StudioStatus,
-            Subscription, TeamPins, TeamPinsRequest, TokenInfo, WaitRequest, WaitResult, WithdrawRequest,
+            AccessView, AclSetRequest, AcpAgent, AcpAgents, Adapters, AgentCan, AgentsInventory, AskAnswer, AskRequest,
+            AttentionRequest, ContinueConversationRequest, ContinueConversationResponse, ConversationList,
+            ConversationsQuery, DetectionAnswer, DocAsset, DocContent, DocLinkUrl, DocMoveRequest, DocMoved,
+            DocOpenRequest, DocOpened, DocPreview, DocRow, DocShareRequest, DocTeams, DriverEntry, Empty, FollowUpAck,
+            FollowUpRequest, FollowedUp, FollowerLinkRequest, GuestInvite, GuestInviteRequest, IdeDiffs,
+            IdeDiffsRequest, IdeInfo, IdeMentionRequest, IdeMentioned, InboxAnswer, InstallAdapterRequest,
+            InviteRequest, Invited, KeysRequest, LinkRequest, LinksQuery, McpTokenRequest, MentionsRequest,
+            MouseRequest, NotifyPref, NotifyRequest, NvimBlockOpened, NvimBlockRequest, NvimHelpRequest,
+            NvimOpenRequest, NvimOpened, NvimPluginCopies, NvimPluginInstalled, NvimPluginRemoved, NvimTheme,
+            NvimThemed, OpenConversationRequest, OpenConversationResponse, PaneDiff, PaneSummary, PermitAnswer,
+            PermitRequest, Ports, PortsQuery, Process, PromptRequest, PromptResult, PushKey, PushSubscriptions, Rules,
+            RunResponse, SendRequest, SessionLink, Share, ShareRequest, ShellEnv, SigninLink, StudioApps,
+            StudioLoggedIn, StudioLoginRequest, StudioStatus, Subscription, TeamPins, TeamPinsRequest, TokenInfo,
+            WaitRequest, WaitResult, WithdrawRequest,
         },
         feedback::{FeedbackSendRequest, FeedbackSent},
         flags::{FlagInfo, FlagSetRequest},
@@ -1309,6 +1315,54 @@ pub mod ops {
         type Path = String;
         type Req = InstallAdapterRequest;
         type Res = RunResponse;
+    }
+
+    /// `GET /api/agents/acp` (Arugula #1598): this machine's named ACP
+    /// agents, which an approval card may start by name.
+    pub struct AcpAgentsList;
+
+    impl Op for AcpAgentsList {
+        const NAME: &'static str = "acp_agents.list";
+        const METHOD: Method = Method::Get;
+        const PATH: &'static str = "/api/agents/acp";
+        const ACCESS: Access = Access::Owner;
+        // A command line can carry a key: the owner's in person, as
+        // telemetry's is.
+        const CREDENTIAL: bool = true;
+        type Path = ();
+        type Req = Empty;
+        type Res = AcpAgents;
+    }
+
+    /// `POST /api/agents/acp` (Arugula #1598): set up a named ACP agent
+    /// here. A name already taken, or one that isn't a short slug, is
+    /// refused.
+    pub struct AcpAgentAdd;
+
+    impl Op for AcpAgentAdd {
+        const NAME: &'static str = "acp_agent.add";
+        const METHOD: Method = Method::Post;
+        const PATH: &'static str = "/api/agents/acp";
+        const ACCESS: Access = Access::Owner;
+        const CREDENTIAL: bool = true;
+        type Path = ();
+        type Req = AcpAgent;
+        type Res = AcpAgents;
+    }
+
+    /// `DELETE /api/agents/acp/NAME` (Arugula #1598): take a named ACP
+    /// agent away. A card that names it fails when it's approved.
+    pub struct AcpAgentRemove;
+
+    impl Op for AcpAgentRemove {
+        const NAME: &'static str = "acp_agent.remove";
+        const METHOD: Method = Method::Delete;
+        const PATH: &'static str = "/api/agents/acp/{name}";
+        const ACCESS: Access = Access::Owner;
+        const CREDENTIAL: bool = true;
+        type Path = String;
+        type Req = Empty;
+        type Res = AcpAgents;
     }
 
     /// `GET /api/conversations` (M33): Claude Code conversations on this

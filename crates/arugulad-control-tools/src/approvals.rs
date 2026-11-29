@@ -14,8 +14,9 @@
 //! approves nothing, so the agent points its person at the card's link.
 //!
 //! A `task` (Arugula #1586) is the card for a prompt-only job with no issue,
-//! and `start` and `task` may name the agent: `claude` or `codex`, never an
-//! ACP agent, whose command line is arbitrary.
+//! and `start` and `task` may name the agent: `claude`, `codex` or an ACP
+//! agent set up in this machine's Settings, by name (Arugula #1598), never a
+//! command line.
 //!
 //! The agent does nothing itself. A start on another of the person's
 //! machines is a ladder start's (aru-143, #1415), under a board's grant;
@@ -27,7 +28,7 @@ use arugula_control_wire::sessions::{
     Proposal, ProposalCancelled, ProposalSession, RUN_BOARD_CAP_MAX, RUN_BOARD_LAPSE_DAYS_MAX, RUN_BOARD_MACHINES_MAX,
     agent_proposal_cancel, agent_proposals,
 };
-use arugula_proto::{BlockType, PaneId};
+use arugula_proto::{BlockType, PaneId, api::AcpAgent};
 use reqwest::Method;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -41,7 +42,7 @@ use crate::{
 
 pub(crate) const TOOL: &str = "ask_approval";
 
-pub(crate) const DESCRIPTION: &str = "Ask your person to approve something only they may do: start an agent on one of the project's issues here, in auto mode (action start: issue #N, prompt, agent claude (default) or codex), run a prompt-only task here with no issue, in a worktree of its own (action task: prompt, agent claude or codex, optional board or doc it is for; research, a second model's take; no other agents), close agent blocks here (action close: blocks, by pane), or run a board (action run_board: board, machine for its lead (default this one), machines its issue agents may also use, cap at once (default 3), lapse_days (default: until the board closes), prompt for the lead). Say why. It puts a card with Approve and Deny in their staff room, under Needs you and on their phone; Approve does it as them (run_board: writes the board's grant and starts its lead on its machine), and Deny drops it. You never do it yourself, and nothing said in chat approves it. Call it from your agent block. Returns the card's id (prp_…) and the link to answer it: when they say approve in chat, give them the link. A newer card for the same ask: supersedes the old one's id, so two never stand. action withdraw (ask: the id) takes a card back that is no longer wanted; Their answer wakes you here with what they chose, no watch needed: end your turn or go on with other work.";
+pub(crate) const DESCRIPTION: &str = "Ask your person to approve something only they may do: start an agent on one of the project's issues here, in auto mode (action start: issue #N, prompt, agent claude (default), codex, or an ACP agent's name from this machine's Settings), run a prompt-only task here with no issue, in a worktree of its own (action task: prompt, agent claude or codex, optional board or doc it is for; research, a second model's take; no other agents), close agent blocks here (action close: blocks, by pane), or run a board (action run_board: board, machine for its lead (default this one), machines its issue agents may also use, cap at once (default 3), lapse_days (default: until the board closes), prompt for the lead). Say why. It puts a card with Approve and Deny in their staff room, under Needs you and on their phone; Approve does it as them (run_board: writes the board's grant and starts its lead on its machine), and Deny drops it. You never do it yourself, and nothing said in chat approves it. Call it from your agent block. Returns the card's id (prp_…) and the link to answer it: when they say approve in chat, give them the link. A newer card for the same ask: supersedes the old one's id, so two never stand. action withdraw (ask: the id) takes a card back that is no longer wanted; Their answer wakes you here with what they chose, no watch needed: end your turn or go on with other work.";
 
 /// What a control from before the cards means for the agent.
 const NOT_YET: &str =
@@ -69,7 +70,8 @@ pub struct AskApprovalArgs {
     /// board). task needs it.
     #[serde(default)]
     pub prompt: Option<String>,
-    /// start, task: `claude` (the default) or `codex`. No other agent.
+    /// start, task: `claude` (the default), `codex`, or the name of an ACP
+    /// agent set up in this machine's Settings. Never a command line.
     #[serde(default)]
     pub agent: Option<String>,
     /// task: a Doc it is for (pdc_…, or a local Doc's id).
@@ -106,19 +108,19 @@ pub struct AskApprovalArgs {
     pub project: Option<String>,
 }
 
-/// `agent` as a card says it: `claude` or `codex`, or none for Claude.
-fn agent_of(a: &AskApprovalArgs) -> Result<Option<String>, String> {
+/// `agent` as a card says it: `claude` or `codex`, the name of one of this
+/// machine's ACP agents in `known` (Arugula #1598), or none for Claude. A
+/// command line never goes on a card.
+fn agent_of(a: &AskApprovalArgs, known: &[AcpAgent], machine: &str) -> Result<Option<String>, String> {
     let Some(agent) = a.agent.as_deref().map(str::trim).filter(|v| !v.is_empty()) else { return Ok(None) };
     match agent.to_ascii_lowercase().as_str() {
         v @ ("claude" | "codex") => Ok(Some(v.to_owned())),
-        _ => Err(format!(
-            "agent {agent:?}: claude or codex. No other agent goes on a card: an ACP agent is a command line, which your person doesn't approve here"
-        )),
+        _ => arugulad_base::acp_agents::card_name(agent, known, machine).map(Some),
     }
 }
 
 /// What it proposes, checked here as control checks it again.
-fn proposal(a: &AskApprovalArgs, blocks: Vec<PaneId>) -> Result<Proposal, String> {
+fn proposal(a: &AskApprovalArgs, blocks: Vec<PaneId>, known: &[AcpAgent], machine: &str) -> Result<Proposal, String> {
     let why = a.why.trim().to_owned();
     if why.is_empty() {
         return Err("say why: the card shows it".into());
@@ -155,7 +157,7 @@ fn proposal(a: &AskApprovalArgs, blocks: Vec<PaneId>) -> Result<Proposal, String
             let issue = a.issue.as_deref().ok_or("start needs issue: #N")?;
             let number =
                 issue.trim().trim_start_matches('#').parse().map_err(|_| format!("an issue is #N, not {issue:?}"))?;
-            Ok(Proposal::Start { number, prompt, repo: None, agent: agent_of(a)?, why })
+            Ok(Proposal::Start { number, prompt, repo: None, agent: agent_of(a, known, machine)?, why })
         }
         "task" => {
             if !blocks.is_empty() || a.issue.is_some() {
@@ -176,7 +178,7 @@ fn proposal(a: &AskApprovalArgs, blocks: Vec<PaneId>) -> Result<Proposal, String
                 }
                 d => d.map(str::to_owned),
             };
-            Ok(Proposal::Task { prompt, agent: agent_of(a)?, board, doc, why })
+            Ok(Proposal::Task { prompt, agent: agent_of(a, known, machine)?, board, doc, why })
         }
         "close" => {
             if a.issue.is_some() || a.prompt.is_some() {
@@ -348,7 +350,8 @@ pub(crate) async fn ask_approval(c: &Call<'_>, a: AskApprovalArgs) -> Out {
         }
     }
     let supersedes = card_id(a.supersedes.as_deref(), "supersedes")?;
-    let proposal = proposal(&a, blocks.clone())?;
+    let known = arugulad_base::acp_agents::load(c.app().control.state_dir());
+    let proposal = proposal(&a, blocks.clone(), &known, c.app().hosts.name())?;
     let session = arugulad_base::agent_mentions::session_name(c.app(), me)
         .await
         .ok_or("your block has no session name for the card: give its tab a name")?;
@@ -410,16 +413,16 @@ mod tests {
     fn a_machines_card_proposes_one_thing_with_a_why() {
         let a = args(json!({ "action": "start", "issue": "#12", "why": "it's next" }));
         assert_eq!(
-            proposal(&a, vec![]).unwrap(),
+            proposal(&a, vec![], &[], "dust").unwrap(),
             Proposal::Start { number: 12, prompt: None, repo: None, agent: None, why: "it's next".into() }
         );
         let a = args(json!({ "action": "close", "blocks": [4, "%9"], "why": "done" }));
         let blocks: Vec<PaneId> = a.blocks.iter().map(|b| b.id().unwrap()).collect();
         assert_eq!(
-            proposal(&a, blocks).unwrap(),
+            proposal(&a, blocks, &[], "dust").unwrap(),
             Proposal::Close { sessions: vec![], blocks: vec![4, 9], why: "done".into() }
         );
-        let refused = |v| proposal(&args(v), vec![]).unwrap_err();
+        let refused = |v| proposal(&args(v), vec![], &[], "dust").unwrap_err();
         assert!(refused(json!({ "action": "start", "issue": "#12", "why": " " })).contains("say why"));
         assert!(refused(json!({ "action": "start", "why": "x" })).contains("needs issue"));
         assert!(refused(json!({ "action": "close", "why": "x" })).contains("needs blocks"));
@@ -443,7 +446,7 @@ mod tests {
             json!({ "action": "run_board", "board": " brd_1 ", "machines": ["mini", " mini", ""], "why": "ready" }),
         );
         assert_eq!(
-            proposal(&a, vec![]).unwrap(),
+            proposal(&a, vec![], &[], "dust").unwrap(),
             Proposal::RunBoard {
                 board: "brd_1".into(),
                 machine: None,
@@ -454,13 +457,15 @@ mod tests {
                 why: "ready".into()
             }
         );
-        assert!(proposal(&args(json!({ "action": "start", "issue": "#1", "why": "x" })), vec![3]).is_err());
+        assert!(
+            proposal(&args(json!({ "action": "start", "issue": "#1", "why": "x" })), vec![3], &[], "dust").is_err()
+        );
     }
 
     #[test]
     fn a_card_starts_claude_or_codex_and_a_task_needs_its_prompt() {
-        let ok = |v| proposal(&args(v), vec![]).unwrap();
-        let refused = |v| proposal(&args(v), vec![]).unwrap_err();
+        let ok = |v| proposal(&args(v), vec![], &[], "dust").unwrap();
+        let refused = |v| proposal(&args(v), vec![], &[], "dust").unwrap_err();
         assert_eq!(
             ok(json!({ "action": "start", "issue": "#12", "agent": " Codex ", "why": "w" })),
             Proposal::Start { number: 12, prompt: None, repo: None, agent: Some("codex".into()), why: "w".into() }
@@ -480,12 +485,17 @@ mod tests {
             ok(json!({ "action": "task", "prompt": "p", "why": "w" })),
             Proposal::Task { prompt: "p".into(), agent: None, board: None, doc: None, why: "w".into() }
         );
-        // No ACP agent, nor any other, on a card.
-        for agent in ["acp", "gpt", "my-agent --yolo"] {
+        // With none set up, no other agent goes on a card, and a command line
+        // is never one.
+        for agent in ["acp", "gpt"] {
             let e = refused(json!({ "action": "task", "prompt": "p", "agent": agent, "why": "w" }));
-            assert!(e.contains("claude or codex") && e.contains("ACP"), "{e}");
+            assert!(e.contains("no ACP agent named") && e.contains("none are set up"), "{e}");
             let e = refused(json!({ "action": "start", "issue": "#1", "agent": agent, "why": "w" }));
-            assert!(e.contains("claude or codex"), "{e}");
+            assert!(e.contains("no ACP agent named"), "{e}");
+        }
+        for agent in ["gemini --acp", "my-agent --yolo", "/usr/bin/gemini", "./x"] {
+            let e = refused(json!({ "action": "task", "prompt": "p", "agent": agent, "why": "w" }));
+            assert!(e.contains("never a command") && e.contains("Settings"), "{e}");
         }
         assert!(refused(json!({ "action": "task", "why": "w" })).contains("task needs prompt"));
         assert!(refused(json!({ "action": "task", "prompt": "  ", "why": "w" })).contains("task needs prompt"));
@@ -532,5 +542,36 @@ mod tests {
         assert_eq!(card_id(Some(" prp_1 "), "ask").unwrap().as_deref(), Some("prp_1"));
         assert_eq!(card_id(Some(" "), "ask").unwrap(), None);
         assert!(card_id(Some("12"), "supersedes").unwrap_err().contains("prp_"));
+    }
+
+    #[test]
+    fn a_card_names_an_acp_agent_this_machine_has_set_up() {
+        let known = [
+            AcpAgent { name: "gemini".into(), command: "gemini --acp".into() },
+            AcpAgent { name: "goose".into(), command: "goose acp".into() },
+        ];
+        let ok = |v| proposal(&args(v), vec![], &known, "dust");
+        assert_eq!(
+            ok(json!({ "action": "task", "prompt": "p", "agent": " Gemini ", "why": "w" })).unwrap(),
+            Proposal::Task {
+                prompt: "p".into(),
+                agent: Some("gemini".into()),
+                board: None,
+                doc: None,
+                why: "w".into()
+            }
+        );
+        assert_eq!(
+            ok(json!({ "action": "start", "issue": "#3", "agent": "goose", "why": "w" })).unwrap(),
+            Proposal::Start { number: 3, prompt: None, repo: None, agent: Some("goose".into()), why: "w".into() }
+        );
+        // An unknown name says which this machine has.
+        let e = ok(json!({ "action": "task", "prompt": "p", "agent": "llama", "why": "w" })).unwrap_err();
+        assert!(e.contains("no ACP agent named \"llama\" on dust") && e.contains("gemini, goose"), "{e}");
+        // Its command, spelled out, is a command line, not its name.
+        for cmd in ["gemini --acp", "goose acp", "/usr/local/bin/goose"] {
+            let e = ok(json!({ "action": "task", "prompt": "p", "agent": cmd, "why": "w" })).unwrap_err();
+            assert!(e.contains("never a command"), "{e}");
+        }
     }
 }

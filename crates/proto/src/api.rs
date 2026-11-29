@@ -1949,6 +1949,27 @@ fn is_off(b: &bool) -> bool {
     !b
 }
 
+/// One of this machine's named ACP agents (Arugula #1598): a short name an
+/// approval card can start, and the command line it runs. Kept by the
+/// daemon in its own settings, owner only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct AcpAgent {
+    /// Lowercase `a-z`, `0-9` and `-`, 1 to 32 characters; never `claude`
+    /// or `codex`.
+    pub name: String,
+    /// The command line, split on whitespace with simple quotes.
+    pub command: String,
+}
+
+/// `GET /api/agents/acp` (Arugula #1598): this machine's named ACP agents,
+/// by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct AcpAgents {
+    pub agents: Vec<AcpAgent>,
+}
+
 /// What `POST /api/agents/adapters/KIND/install` takes, all of it optional
 /// (a call with no body is `Default`): where its pane goes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

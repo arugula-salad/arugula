@@ -78,7 +78,7 @@ test("a machine's own settings, its agents' grants and its name, each a row with
   // What's set, read from the machine: each part's, in a line.
   const S = "data-settings-summary";
   await said(page, "access").toHaveAttribute(S, /^(Only you|You \+ .+) · Guest SSH (on|off)/);
-  await said(page, "agents").toHaveAttribute(S, /^No grants yet · (No rules yet|\d+ rules?)$/);
+  await said(page, "agents").toHaveAttribute(S, /^No grants yet · (No rules yet|\d+ rules?) · (None yet|\d+ set up)$/);
   await said(page, "advanced").toHaveAttribute(S, /^(On|Off|Off on this machine|Not answered yet) · (All off|\d+ of \d+ on)$/);
   await said(page, "name").toHaveAttribute(S, "studio-mini");
   await expect(section(page, "access")).toBeHidden();
@@ -116,7 +116,7 @@ test("a machine's own settings, its agents' grants and its name, each a row with
   // Agents: its grants, a row per project and your DMs, then its permission rules; a switch gives, and the row says so.
   await line(page, "agents").click();
   await expect(section(page, "agents")).toBeVisible();
-  await expect(section(page, "agents").locator("[data-settings-part]")).toHaveText([/^Agents' grants/, /^Permission rules/]);
+  await expect(section(page, "agents").locator("[data-settings-part]")).toHaveText([/^Agents' grants/, /^Permission rules/, /^ACP agents/]);
   const grants = part(page, "grants");
   await expect(grants.locator("tbody tr")).toHaveCount(4);
   await grants.locator(`[data-agent-cell="${SUITE}/${P}/threads"]`).click();
@@ -160,7 +160,7 @@ test("a machine the app can't reach explains itself in place, its parts dimmed; 
   await line(page, "agents").click();
   await expect(section(page, "agents").locator("[data-machine-away]")).toContainText("grants are Arugula cloud's");
   await expect(part(page, "grants").locator("tbody tr")).toHaveCount(4);
-  await expect(section(page, "agents").locator("[data-machine-away-parts] [data-settings-part]")).toHaveText(["Permission rules"]);
+  await expect(section(page, "agents").locator("[data-machine-away-parts] [data-settings-part]")).toHaveText(["Permission rules", "ACP agents"]);
   await line(page, "name").click();
   await section(page, "name").locator("[data-machine-rename-name]").fill("near-box");
   await section(page, "name").locator("[data-machine-rename]").click();
@@ -168,6 +168,29 @@ test("a machine the app can't reach explains itself in place, its parts dimmed; 
   await expect(section(page, "name")).toContainText("Request failed (404)");
   await expect(section(page, "name").locator("[data-settings-control]")).toHaveCount(0);
   await said(page, "name").toHaveAttribute(S, "zoo-box");
+});
+
+// Arugula #1598: the ACP agents an approval card may start, by name.
+test("ACP agents set up on a machine are listed, added by name and command, refused when they're not a slug, and removed", async ({ page }) => {
+  await open(page, `/settings/machine/${SUITE}/agents`, false);
+  const acp = part(page, "acp-agents");
+  await expect(acp).toBeVisible();
+  await expect(acp).toContainText("No ACP agents set up yet");
+  await acp.locator('input[name="acp-name"]').fill("gemini");
+  await acp.locator('input[name="acp-command"]').fill("gemini --acp");
+  await acp.locator("[data-acp-agent-add]").click();
+  const gemini = acp.locator('[data-acp-agent="gemini"]');
+  await expect(gemini).toContainText("gemini --acp");
+  await said(page, "agents").toHaveAttribute("data-settings-summary", /· 1 set up$/);
+  // Not a slug, or a name that's already one: the daemon's word, in place.
+  await acp.locator('input[name="acp-name"]').fill("codex");
+  await acp.locator('input[name="acp-command"]').fill("x");
+  await acp.locator("[data-acp-agent-add]").click();
+  await expect(acp.locator("[data-acp-agent-error]")).toContainText("already an agent");
+  await expect(acp.locator("[data-acp-agent]")).toHaveCount(1);
+  await gemini.locator("[data-acp-agent-remove]").click();
+  await expect(acp.locator("[data-acp-agent]")).toHaveCount(0);
+  await expect(acp).toContainText("No ACP agents set up yet");
 });
 
 test("the old address of Agents on your machines opens the first machine's Agents", async ({ page }) => {

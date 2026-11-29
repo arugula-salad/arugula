@@ -5,13 +5,17 @@
 
 use arugula_proto::{
     Machine,
-    api::{Adapters, AgentsInventory, Empty, InstallAdapterRequest, RunRequest, RunResponse},
-    op::ops::{AdapterInstall, AdaptersList, AgentsGet, AgentsRefresh, MachineReset, MachinesList},
+    api::{AcpAgent, AcpAgents, Adapters, AgentsInventory, Empty, InstallAdapterRequest, RunRequest, RunResponse},
+    op::ops::{
+        AcpAgentAdd, AcpAgentRemove, AcpAgentsList, AdapterInstall, AdaptersList, AgentsGet, AgentsRefresh,
+        MachineReset, MachinesList,
+    },
 };
 use axum::http::StatusCode;
 
 use super::{Cx, Handle, OpError};
 use crate::{
+    acp_agents,
     api::{agent_env, agents_json, bad},
     mux::Api,
 };
@@ -62,6 +66,37 @@ impl Handle for AdapterInstall {
             Some(Err(e)) => Err(bad(e).into()),
             None => Err(shutting_down()),
         }
+    }
+}
+
+impl Handle for AcpAgentsList {
+    async fn handle(cx: &Cx<'_>, _: (), _: Empty) -> Result<AcpAgents, OpError> {
+        Ok(AcpAgents { agents: acp_agents::load(cx.app.control.state_dir()) })
+    }
+}
+
+fn acp_refused(r: acp_agents::Refused) -> OpError {
+    use acp_agents::Refused;
+    match r {
+        Refused::Said(why) => bad(why).into(),
+        Refused::NoSuch(why) => OpError::Status(StatusCode::NOT_FOUND, why),
+        Refused::Io(e) => OpError::Failed(format!("couldn't write {}: {e}", acp_agents::FILE)),
+    }
+}
+
+impl Handle for AcpAgentAdd {
+    async fn handle(cx: &Cx<'_>, _: (), agent: AcpAgent) -> Result<AcpAgents, OpError> {
+        let all = acp_agents::add(cx.app.control.state_dir(), agent).map_err(acp_refused)?;
+        tracing::info!(agents = all.agents.len(), "acp agent added");
+        Ok(all)
+    }
+}
+
+impl Handle for AcpAgentRemove {
+    async fn handle(cx: &Cx<'_>, name: String, _: Empty) -> Result<AcpAgents, OpError> {
+        let all = acp_agents::remove(cx.app.control.state_dir(), &name).map_err(acp_refused)?;
+        tracing::info!(agent = %name, "acp agent removed");
+        Ok(all)
     }
 }
 
