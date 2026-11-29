@@ -31,8 +31,11 @@ sizes, each with its line-height, and nothing between them:
   `--font-mono` (SF Mono), never a literal `ui-monospace` stack; ids and meta
   lines take `--font-id` and `--font-meta` (mono, level 3). The
   display face, `--font-display` (Big Shoulders Display, bundled from npm,
-  OFL; Arugula #1625), is the wordmark in capitals at 800, and nothing
-  else yet; a caps label at 11 is the UI face, not display or mono.
+  OFL; Arugula #1625), at 800: the wordmark in capitals; the Overview's,
+  a board's and a Doc's title as written (`--text-display` 30, the Doc's
+  38); a board desk's done/total (24) and the Overview ledger's (15). Not
+  an empty state's headline (dim, the sans), and no other title; a caps
+  label at 11 is the UI face, not display or mono.
 - **Fields are 16 on a phone**, or iOS zooms.
 - **Off the scale, on purpose:** glyphs and avatar initials sized to their
   box, the terminal, the Doc's paper and body, the start code.

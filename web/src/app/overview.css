@@ -46,7 +46,7 @@
 }
 .ov-title h1 {
   margin: 0;
-  font: 700 var(--text-hero) var(--font-title);
+  font: 800 var(--text-display)/1.05 var(--font-display);
   color: var(--ink);
 }
 .ov-title p {
@@ -231,6 +231,12 @@
 .ov-row-line > * {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* A board's done/total, the display face sized to the row (#1625). */
+.ov-row-line > .ov-count {
+  color: var(--ink);
+  font: 800 var(--text-title)/1 var(--font-display);
+  text-align: end;
 }
 .ov-phases {
   display: flex;

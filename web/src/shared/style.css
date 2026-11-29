@@ -5006,7 +5006,7 @@ html[data-scheme="light"] .doc {
 
 .doc-title {
   margin: 0;
-  font: 700 var(--text-doc)/1.02 var(--font-title);
+  font: 800 var(--text-doc)/1.02 var(--font-display);
   letter-spacing: var(--track-display);
   text-wrap: balance;
 }

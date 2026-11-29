@@ -918,6 +918,8 @@ function DeskHead({ view, phone, write, more: items, actions, prs, goal: draft, 
   const words = progressWords(b.progress);
   // The progress line under it says the count; a phone doesn't say it twice (Arugula #1619).
   const line = deskLine(b.progress, mine, prs).slice(phone && b.progress.total ? 1 : 0);
+  // Its first word is the done/total count, in the display face (Arugula #1625), when there is one and it's shown.
+  const count = !phone && b.progress.total > 0;
   const asks = mine ? `${mine} ask${mine === 1 ? "s" : ""} you` : "";
   return (
     <header class="board-desk-head" data-board-head>
@@ -926,7 +928,7 @@ function DeskHead({ view, phone, write, more: items, actions, prs, goal: draft, 
           <h1 data-board-heading>{b.title}</h1>
           <p class="m-meta board-desk-meta" data-board-meta>
             {line.map((w, i) => (
-              <span key={i} class={asks && w === asks ? "k-needs" : undefined}>
+              <span key={i} class={asks && w === asks ? "k-needs" : undefined} data-board-count={count && i === 0 ? "" : undefined}>
                 {w}
               </span>
             ))}
