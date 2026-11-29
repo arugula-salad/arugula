@@ -7,6 +7,7 @@
 // lead's panel. The sidebar is gone: Filter and Add row are in the title
 // block, the rest in its ⋯. On the app's frame fixture (app-frame-page.tsx),
 // with the cloud's answers made up here.
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
 import { reset } from "./helpers";
@@ -350,11 +351,25 @@ test("Add row is a sheet: a title, a description and Start an agent on it; it op
   await expect(sheet).toHaveCount(0);
 });
 
-// The board as board_read orders it: Doing and Review are step 1; #1622 waits on #1443, so it is step 2 and the chain's end.
-const at = (r: (typeof ROWS.next)[number], step: number, more: Record<string, unknown> = {}) => ({ ...r, step, ...more });
+// The board as board_read orders it: Doing and Review are step 1; #1622 waits on #1443, so it is step 2 and the chain's end. #1416's PR is stacked on #1443's (its `after` mark), so that's an arrow too; #1448 links to nothing.
+const at = (r: (typeof ROWS.next)[number], step: number, more: Record<string, unknown> = {}) => ({ ...r, step, place: step, ...more });
+const rel = (kind: string, direction: string, n: number) => ({ id: `rel_${kind}_${direction}_${n}`, kind, direction, source: "agent", item: `iss_${n}`, removable: true });
 const STEPPED = {
   ...VIEW,
-  zones: VIEW.zones.map((z) => ({ ...z, rows: z.rows.map((r) => (r.id === "row_1622" ? at(r, 2, { marks: [{ kind: "blocked_by", number: 1443, title: "Sidebar caret beside the crumb" }] }) : r.lane === "done" ? r : at(r, 1))) })),
+  zones: VIEW.zones.map((z) => ({
+    ...z,
+    rows: z.rows.map((r) =>
+      r.id === "row_1622"
+        ? at(r, 2, { marks: [{ kind: "blocked_by", number: 1443, title: "Sidebar caret beside the crumb" }], relations: [rel("blocks", "in", 1443)] })
+        : r.id === "row_1443"
+          ? at(r, 1, { relations: [rel("blocks", "out", 1622)] })
+          : r.id === "row_1416"
+            ? at(r, 1, { marks: [{ kind: "after", number: 2868 }] })
+            : r.lane === "done"
+              ? r
+              : at(r, 1),
+    ),
+  })),
   sequence: ["row_1443", "row_1448", "row_1416", "row_1622"],
   chain: ["row_1443", "row_1622"],
 };
@@ -364,35 +379,63 @@ async function openStepped(page: Page) {
   await page.reload();
 }
 
-test("Lanes | Steps (#1579): Steps lists the open rows in board_read's order by step, with blockers and the longest chain; the pick stays across a reload", async ({ page }, info) => {
+test("Lanes | Steps (#1614): Steps is the chart: bars by step, arrows for blocks and a stacked PR, the longest chain ringed, the rest in a strip; the pick stays across a reload", async ({ page }, info) => {
   await openStepped(page);
   const pick = page.getByRole("radiogroup", { name: "View" });
   await expect(pick.getByRole("radio", { name: "Lanes" })).toHaveAttribute("aria-checked", "true");
-  await expect(page.locator("[data-board-steps]")).toHaveCount(0);
+  await expect(page.locator("[data-board-steps-chart]")).toHaveCount(0);
   await pick.getByRole("radio", { name: "Steps" }).click();
-  const steps = page.locator("[data-board-steps]");
-  await expect(steps.locator("[data-board-step]")).toHaveCount(2);
-  // The order is the data's: the sequence, Done left out.
-  await expect(steps.locator("[data-board-row]")).toHaveCount(4);
-  expect(await steps.locator("[data-board-row]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.boardRow))).toEqual(STEPPED.sequence);
-  const last = steps.locator('[data-board-step="2"] [data-board-row="row_1622"]');
-  await expect(last).toContainText("blocked by #1443");
-  await expect(last.locator("[data-board-waits]")).toHaveText("on the longest chain");
-  await expect(steps.locator("[data-board-on-chain]")).toHaveCount(2);
-  await expect(steps.locator("[data-board-chain]")).toHaveText("Longest chain: #1443 → #1622");
+  const chart = page.locator("[data-board-steps-chart]");
+  await expect(chart).toBeVisible();
+  await expect(page.locator("[data-board-steps]")).toHaveCount(0);
+  // Linked rows are lines, in their step's column; #1448 links to nothing, so it's in the strip.
+  const line = (n: number) => chart.locator(`.steps-line[data-board-steps-row="row_${n}"]`);
+  await expect(chart.locator(".steps-line")).toHaveCount(3);
+  await expect(line(1443)).toHaveAttribute("data-step", "1");
+  await expect(line(1622)).toHaveAttribute("data-step", "2");
+  await expect(chart.locator('[data-board-steps-loose] [data-board-steps-row="row_1448"]')).toBeVisible();
+  // The arrows: #1443 blocks #1622, on the chain; #1416's PR is stacked on #1443's.
+  const arrow = (from: number, to: number) => chart.locator(`path[data-steps-from="row_${from}"][data-steps-to="row_${to}"]`);
+  await expect(chart.locator("path[data-steps-link]")).toHaveCount(2);
+  await expect(arrow(1443, 1622)).toHaveAttribute("data-steps-link-chain", "");
+  await expect(arrow(1443, 1416)).toHaveAttribute("data-steps-link", "after");
+  await expect(arrow(1443, 1416)).not.toHaveAttribute("data-steps-link-chain", "");
+  await expect(chart.locator("[data-board-steps-links]")).toHaveAttribute("aria-hidden", "true");
+  // The chain: its bars are ringed, and it's in words above the chart and on each of its lines.
+  await expect(chart.locator(".steps-line[data-steps-chain]")).toHaveCount(2);
+  await expect(chart.locator("[data-board-chain]")).toHaveText("Longest chain: #1443 → #1622");
+  // The arrows' words: what each line waits on.
+  await expect(line(1622).locator("[data-board-steps-waits]")).toHaveText("blocked by #1443");
+  await expect(line(1416).locator("[data-board-steps-waits]")).toHaveText("after #1443");
+  await expect(line(1622)).toHaveAccessibleName("#1622 Chat: polls, as cards blocked by #1443 on the longest chain, step 2");
+  // Hovering a line draws only its links and fades the rest.
+  await line(1416).hover();
+  await expect(chart.locator("path[data-steps-link]")).toHaveCount(1);
+  await expect(chart).toHaveAttribute("data-steps-held", "");
+  await page.mouse.move(5, 5);
+  await expect(chart.locator("path[data-steps-link]")).toHaveCount(2);
+  // All arrows off: only the chain's.
+  await chart.locator("[data-board-steps-arrows]").getByRole("switch", { name: "All arrows" }).click();
+  await expect(chart.locator("path[data-steps-link]")).toHaveCount(1);
+  await chart.locator("[data-board-steps-arrows]").getByRole("switch", { name: "All arrows" }).click();
   await page.screenshot({ path: info.outputPath("board-steps-dark.png") });
+  // axe on the chart, WCAG A and AA with target-size, in both themes: the lines are named buttons, the arrows a hidden picture.
+  const axe = async () => (await new AxeBuilder({ page }).include("[data-board-steps-chart]").options({ rules: { "target-size": { enabled: true } } }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+  expect(await axe()).toEqual([]);
   // Kept for this board across a reload (in the light theme); Lanes brings the lanes back.
   await page.evaluate(() => localStorage.setItem("arugula-appearance", JSON.stringify({ theme: "light", preset: "arugula", light: null, warmth: 0, depth: 0 })));
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-scheme", "light");
-  await expect(page.locator("[data-board-steps] [data-board-row]")).toHaveCount(4);
+  await expect(page.locator("[data-board-steps-chart] .steps-line")).toHaveCount(3);
+  await expect(page.locator("[data-board-steps-chart] path[data-steps-link]")).toHaveCount(2);
   await page.screenshot({ path: info.outputPath("board-steps-light.png") });
+  expect(await axe()).toEqual([]);
   await page.getByRole("radiogroup", { name: "View" }).getByRole("radio", { name: "Lanes" }).click();
-  await expect(page.locator("[data-board-steps]")).toHaveCount(0);
+  await expect(page.locator("[data-board-steps-chart]")).toHaveCount(0);
   await expect(page.locator('[data-board-zone="lane_next"]')).toBeVisible();
   await page.reload();
   await expect(page.locator('[data-board-zone="lane_next"]')).toBeVisible();
-  await expect(page.locator("[data-board-steps]")).toHaveCount(0);
+  await expect(page.locator("[data-board-steps-chart]")).toHaveCount(0);
 });
 
 test("on a phone Lanes | Steps is a tab (#1579)", async ({ page }, info) => {

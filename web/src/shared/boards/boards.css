@@ -1171,3 +1171,111 @@ a.board-tile-title:focus-visible {
 .add-pane-sheet .k-choice {
   margin: 10px 0;
 }
+
+/* The Steps chart (Arugula #1614, ./steps-view.tsx): a kit row per linked row, its title then a bar in its step's column; the arrows are drawn in the TSX. */
+.steps-chart {
+  --lw: 300px;
+  position: relative;
+}
+.steps-chart[data-narrow] {
+  --lw: 150px;
+}
+.steps-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+.steps-tools > p {
+  flex: 1;
+  margin: 0;
+  color: var(--accent);
+}
+.steps-head,
+.steps-line {
+  display: grid;
+  grid-template-columns: var(--lw) 1fr;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--radius-control);
+}
+.steps-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--section);
+  color: var(--ink-dim);
+  font: var(--text-label) var(--font-meta);
+}
+.steps-cols,
+.steps-trk {
+  display: grid;
+  grid-template-columns: repeat(var(--n), 1fr);
+  align-items: center;
+  height: 100%;
+}
+.steps-cols > span {
+  padding: 0 6px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.steps-cols > span,
+.steps-trk {
+  border-left: 1px solid var(--line);
+}
+.steps-lines {
+  gap: 0;
+}
+.steps-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+.steps-line:hover,
+.steps-line[aria-current] {
+  background: var(--hover);
+}
+.steps-chart[data-steps-held] .steps-line:not([data-steps-near]) {
+  opacity: 0.35;
+}
+.steps-lab {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  padding-left: 6px;
+}
+.steps-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.steps-bar {
+  grid-column: var(--c);
+  height: 14px;
+  margin: 0 3px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ink-dim) 45%, transparent);
+}
+.steps-bar[data-bar="doing"] {
+  background: var(--accent-fill);
+}
+.steps-bar[data-bar="review"] {
+  background: var(--review);
+}
+.steps-bar[data-bar="ask"] {
+  background: var(--needs);
+}
+.steps-bar[data-bar="wait"] {
+  background: none;
+  border: 1.5px dashed var(--ink-dim);
+}
+.steps-bar[data-bar="done"] {
+  background: none;
+  border: 1px solid var(--done);
+}
+.steps-line[data-steps-chain] .steps-bar {
+  box-shadow: 0 0 0 2px var(--section), 0 0 0 3.5px var(--accent);
+}

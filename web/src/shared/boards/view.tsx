@@ -67,6 +67,7 @@ import { CardSessions, Drawer, useRowSessions, type Act } from "./card";
 import { useLiveRowSessions } from "./live-sessions";
 import "./bar.css";
 import "./boards.css";
+import { StepsChart } from "./steps-view";
 import { STEPS, groupFold, groupLaneFold, isFolded, laneFold, loadFolds, saveFolds, type Folds } from "./folds";
 import { PICK_DELAY_MS, groupMove, PICK_LIMIT, GOAL_MAX, debounced, epicLine, groupLine, isCard, laneCount, marksOf, waitingOf, needsYou, pointerHref, pointerLabel, pointerText, pointerToSend, sections, sourceLine, sourceLinked, leftOutLine, stepActive, stepsOf, workLabel, rowRef, findLine, openPrs, needsFirst, DONE_SHOWN, tileState, tileMeta, liveSessions, firstLine, progressWords, deskLine, askNeed, type OpenPr, type BoardFilter, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, leadReachWords } from "./text";
 
@@ -145,6 +146,12 @@ export function BoardPanel({
   useEffect(() => setFolds(loadFolds(id)), [id]);
   const toggleFold = (key: string) => {
     const next = { ...folds, [key]: !isFolded(folds, key) };
+    setFolds(next);
+    saveFolds(id, next);
+  };
+  /** A fold set to `on`, not flipped: the Steps chart's Done and arrows (Arugula #1614), whose default isn't off. */
+  const setFold = (key: string, on: boolean) => {
+    const next = { ...folds, [key]: on };
     setFolds(next);
     saveFolds(id, next);
   };
@@ -549,7 +556,7 @@ export function BoardPanel({
     );
   };
 
-  // Steps (Arugula #1579): the open rows in board_read's order, by step, each tile as its lane draws it, with what it waits on and the longest open chain marked.
+  // Steps on a phone (Arugula #1579; elsewhere the chart, #1614): the open rows in board_read's order, by step, each tile as its lane draws it, with what it waits on and the longest open chain marked.
   const chain = new Set(view.chain ?? []);
   const inChain = (view.chain ?? []).flatMap((c) => allRows.find((r) => r.id === c) ?? []);
   const ordered = stepsOf(view, found);
@@ -726,7 +733,9 @@ export function BoardPanel({
         />
       )}
       {(desk || inPane) && showSteps
-        ? stepList
+        ? phone
+          ? stepList
+          : <StepsChart view={view} rows={found} folds={folds} setFold={setFold} open={openRow} opened={drawer} />
         : sections(narrowed)
             .filter((sec) => !desk || !replaced.has(defaultName(sec)))
             .map(drawSection)}
