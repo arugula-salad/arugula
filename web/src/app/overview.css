@@ -190,16 +190,9 @@
   font-size: var(--text-meta);
 }
 
-/* Boards as a ledger (#1607): a row a board; the pane's width decides the columns. */
-.ov-ledger {
-  container-type: inline-size;
-  display: grid;
-  gap: 14px;
-}
+/* Boards as a ledger (#1607): a row a board; beside opened panes, fewer columns. */
 .ov-ledger h3 {
-  margin: 0 4px 4px;
-  color: var(--ink-dim);
-  font: 600 var(--text-label) var(--font-sans);
+  margin: 14px 4px 4px;
 }
 .ov-row {
   border-top: 1px solid var(--line);
@@ -217,6 +210,9 @@
   font-size: var(--text-meta);
   white-space: nowrap;
 }
+.ov-ledger[data-compact] .ov-row-line {
+  grid-template-columns: 20px minmax(120px, 1fr) 52px minmax(0, 1.4fr) 56px 22px;
+}
 .ov-row[data-closed] .ov-board-title {
   color: var(--ink-dim);
 }
@@ -233,15 +229,6 @@
 }
 .ov-row-more {
   padding: 2px 34px 12px;
-}
-@container (max-width: 760px) {
-  .ov-row-line {
-    grid-template-columns: 20px minmax(120px, 1fr) 52px minmax(0, 1.4fr) 56px 22px;
-  }
-  .ov-lead,
-  .ov-phases {
-    display: none;
-  }
 }
 
 /* The right: Needs you over the panel, held in the window. */

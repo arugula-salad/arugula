@@ -5,8 +5,8 @@
 // those closed this week, dimmed, with the questions still open on them.
 // A row says its lead, its phases, done of total, what's going on now and
 // when it last moved; its chevron, or Enter or Space on the row, opens its goal,
-// phases and live items in place. The pane's own width decides which
-// columns show (a container query), so it reads beside an opened pane too.
+// phases and live items in place. Beside an opened pane (`compact`) a row
+// drops its lead and phases.
 // On a phone the Overview keeps its cards (./overview.tsx).
 
 import type { ComponentChildren } from "preact";
@@ -158,8 +158,11 @@ export function BoardsLedger({ project, boards, closed, pinned, pin, markOf, bus
   const pinnedClosed = closed.filter((c) => isPinned(c.id));
   const closedFree = closed.filter((c) => !isPinned(c.id)).sort((a, b) => b.closedAt - a.closedAt);
 
+  // Without pins the cell stays, so the columns line up.
   const pinButton = (id: string, title: string) =>
-    pinned && (
+    !pinned ? (
+      <span />
+    ) : (
       <IconButton class="ov-pin" aria-pressed={isPinned(id)} label={`${isPinned(id) ? "Unpin" : "Pin"} ${title}`} title={isPinned(id) ? "Pinned: it stays in view. Unpin" : "Pin: keep it in view"} data-ov-pin={id} onClick={() => pin(id, !isPinned(id))}>
         <StarIcon on={isPinned(id)} size="xs" />
       </IconButton>
@@ -193,10 +196,12 @@ export function BoardsLedger({ project, boards, closed, pinned, pin, markOf, bus
             <Mark state={mine ? "asks" : markOf(b)} />
             <span>{b.title}</span>
           </a>
-          <span class="ov-lead m-meta" data-ov-board-lead>
-            {leadWords(b)}
-          </span>
-          <Phases b={b} />
+          {!compact && (
+            <span class="ov-lead m-meta" data-ov-board-lead>
+              {leadWords(b)}
+            </span>
+          )}
+          {!compact && <Phases b={b} />}
           <span class="ov-count m-meta" data-ov-board-count>
             {b.total ? `${b.done}/${b.total}` : "–"}
           </span>
@@ -225,8 +230,8 @@ export function BoardsLedger({ project, boards, closed, pinned, pin, markOf, bus
             <Mark state="done" />
             <span>{c.title}</span>
           </a>
-          <span class="ov-lead m-meta" />
-          <Phases b={{ phases: [], done: c.done, total: c.total, title: c.title }} />
+          {!compact && <span />}
+          {!compact && <Phases b={{ phases: [], done: c.done, total: c.total, title: c.title }} />}
           <span class="ov-count m-meta" data-ov-board-count>
             {c.total ? `${c.done}/${c.total}` : "–"}
           </span>
@@ -249,7 +254,7 @@ export function BoardsLedger({ project, boards, closed, pinned, pin, markOf, bus
   const section = (key: string, title: string, items: ComponentChildren[], note?: string) =>
     items.length > 0 && (
       <section class="ov-section" data-ov-section={key} aria-label={title}>
-        <h3>
+        <h3 class="m-meta">
           {title} <span class="m-meta">{items.length}</span>
           {note && <span class="m-meta"> {note}</span>}
         </h3>
