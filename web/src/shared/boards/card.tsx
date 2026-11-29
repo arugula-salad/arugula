@@ -21,15 +21,17 @@ import { ChevronIcon, CloseIcon, ExternalIcon, IconButton, PlusIcon } from "../u
 import { escapeTaken } from "../ui/menu";
 import { SideSheet } from "../ui/side-sheet";
 import { StateChip, Chip, ObjectChip } from "../ui/state-chip";
-import { useSubscribe } from "../ui/hooks";
+import { usePhone, useSubscribe } from "../ui/hooks";
 import { Avatar } from "../kit/avatar";
 import { PrMark, prMarkOf } from "../kit/pr-mark";
+import { Button } from "../kit/button";
+import { StateMark } from "../kit/state-mark";
 import { day } from "../time";
 import { boards, type ForgeChecks } from "./store";
 import { DocLink, DocPicker } from "./docs";
 import { rowSessions, type RowSession } from "./row-sessions";
 import type { SessionsByCard } from "../project-sessions";
-import { LANES, closedWithLine, checkTone, checkWord, liveTone, prsOf, assigneesLine, blockFacts, BLOCK_LABEL, chipOf, settledFacts, holdsRow, isCard, liveWord, queueChip, marksOf, waitingOf, type NotFinished, pointerHref, pointerLabel, relationLine, RELATION_KINDS, liveSessions, type LiveSession, topAndMore } from "./text";
+import { LANES, closedWithLine, checkTone, checkWord, liveTone, prsOf, assigneesLine, blockFacts, BLOCK_LABEL, chipOf, settledFacts, holdsRow, isCard, liveWord, queueChip, marksOf, waitingOf, type NotFinished, pointerHref, pointerLabel, relationLine, RELATION_KINDS, liveSessions, type LiveSession, tileState, topAndMore } from "./text";
 
 export type Act = (write: () => Promise<BoardView>) => Promise<boolean>;
 
@@ -334,18 +336,28 @@ export function Drawer({ r, platform, close, project, others, write, act, id, wh
   // The card's other sessions, from the project's by-card list (Arugula #1082).
   const cardSessions = useRowSessions(r);
   const cls = full ? "board-drawer board-drawer-live" : "board-drawer";
+  const phone = usePhone();
+  // On a phone the state is the tile's mark and its word, with the lane (Arugula #1619); the desktop keeps its chip.
+  const st = phone ? tileState(r) : null;
   const body = (
     <>
       {Ask && shown?.kind === "block" && <Ask key={shown.key} machine={shown.machine} pane={shown.pane} />}
       {/* The lane follows the work, so it's said here and set nowhere (Arugula #1383). */}
-      <div class="board-line board-drawer-lane">
-        <span class="dim" data-board-drawer-lane-name title="A row's lane follows its work: its issue, its PRs and its sessions.">
-          {LANES.find((l) => l.lane === r.lane)?.title}
-        </span>
-      </div>
-      <div class="board-line" title={r.live?.state === "closed" && r.lane === "done" ? liveWord(r.live) : undefined}>
+      {!st && (
+        <div class="board-line board-drawer-lane">
+          <span class="dim" data-board-drawer-lane-name title="A row's lane follows its work: its issue, its PRs and its sessions.">
+            {LANES.find((l) => l.lane === r.lane)?.title}
+          </span>
+        </div>
+      )}
+      <div class="board-line" title={r.live?.state === "closed" && r.lane === "done" ? liveWord(r.live) : undefined} data-board-drawer-state={st?.mark}>
+        {st && (
+          <span title="A row's lane follows its work: its issue, its PRs and its sessions." data-board-drawer-lane-name>
+            <StateMark state={st.mark} word={[LANES.find((l) => l.lane === r.lane)?.title, st.word].filter(Boolean).join(" · ")} />
+          </span>
+        )}
         {r.live?.kind === "pr" && <PrMark {...prMarkOf(r.live)} />}
-        {r.live && !(r.live.state === "closed" && r.lane === "done") && <StateChip tone={queueChip(r.live)?.tone ?? liveTone(r.live.state)}>{queueChip(r.live)?.word ?? liveWord(r.live)}</StateChip>}
+        {r.live && !(r.live.state === "closed" && r.lane === "done") && (st ? <span class="m-meta dim" data-board-drawer-item-state>{queueChip(r.live)?.word ?? liveWord(r.live)}</span> : <StateChip tone={queueChip(r.live)?.tone ?? liveTone(r.live.state)}>{queueChip(r.live)?.word ?? liveWord(r.live)}</StateChip>)}
         {href && (
           <a class="board-ptr" href={href} target={external ? "_blank" : undefined} rel="noopener noreferrer" data-board-drawer-link>
             {pointerLabel(r.pointer, r.live)} <ExternalIcon size="xs" />
@@ -485,19 +497,19 @@ export function Drawer({ r, platform, close, project, others, write, act, id, wh
   );
   if (place === "column")
     return (
-      <DrawerColumn title={title} row={r.id} close={close} class={cls}>
+      <DrawerColumn title={title} row={r.id} close={close} class={cls} phone={phone}>
         {body}
       </DrawerColumn>
     );
   return (
-    <SideSheet title={title} close={close} class={cls} root={{ "data-board-drawer": r.id }} titleAttrs={{ "data-board-drawer-title": true }} closeAttrs={{ "data-board-drawer-close": true }}>
+    <SideSheet title={title} close={close} class={cls} root={phone ? { "data-board-drawer": r.id, "data-phone": "" } : { "data-board-drawer": r.id }} titleAttrs={{ "data-board-drawer-title": true }} closeAttrs={{ "data-board-drawer-close": true }}>
       {body}
     </SideSheet>
   );
 }
 
 /** The drawer in the board's right column (Arugula #1129): not a dialog, so the board beside it still works. ‹ Board controls (and Escape, unless a field, a menu, a dialog or a driven terminal has it) goes back to the controls, and the focus to the row when it was in here. It takes the focus as it opens on a row. */
-function DrawerColumn({ title, row, close, class: cls, children }: { title: string; row: string; close: () => void; class: string; children: preact.ComponentChildren }) {
+function DrawerColumn({ title, row, close, class: cls, phone, children }: { title: string; row: string; close: () => void; class: string; phone: boolean; children: preact.ComponentChildren }) {
   const ref = useRef<HTMLElement>(null);
   const id = useId();
   const back = () => {
@@ -525,7 +537,7 @@ function DrawerColumn({ title, row, close, class: cls, children }: { title: stri
     return () => document.removeEventListener("keydown", esc);
   }, []);
   return (
-    <section ref={ref} tabIndex={-1} class={`${cls} board-drawer-col`} aria-labelledby={id} data-board-drawer={row}>
+    <section ref={ref} tabIndex={-1} class={`${cls} board-drawer-col`} aria-labelledby={id} data-board-drawer={row} data-phone={phone ? "" : undefined}>
       <button type="button" class="link board-drawer-back" data-board-drawer-back data-board-drawer-close onClick={back}>
         <ChevronIcon dir="left" /> Board controls
       </button>
@@ -669,6 +681,7 @@ function Relations({ r, project, others, write, act, id }: { r: BoardRow; projec
   const mine = itemId(r);
   const words = RELATION_KINDS.find((k) => k.kind === kind)!;
   const choices = others.filter((o) => o.id !== r.id && itemId(o));
+  const phone = usePhone();
   /** A relation write, then the board as it is. */
   const then = (write: () => Promise<unknown>) => async () => {
     await write();
@@ -680,6 +693,16 @@ function Relations({ r, project, others, write, act, id }: { r: BoardRow; projec
     const [from, target] = dir === "out" ? [mine, itemId(other)!] : [itemId(other)!, mine];
     if (await act(then(() => boards.relate(project, { from, to: target, kind })))) setTo("");
   };
+  const pick = (
+    <select aria-label="Other item" value={to} onChange={(e) => setTo(e.currentTarget.value)}>
+      <option value="">Pick a row…</option>
+      {choices.map((o) => (
+        <option key={o.id} value={o.id}>
+          {isCard(o.live) ? `#${o.live.number} ${o.live.title}` : pointerLabel(o.pointer, o.live)}
+        </option>
+      ))}
+    </select>
+  );
   return (
     <section data-board-drawer-relations>
       <h3>Relations</h3>
@@ -694,7 +717,33 @@ function Relations({ r, project, others, write, act, id }: { r: BoardRow; projec
           )}
         </div>
       ))}
-      {write && mine && choices.length > 0 && (
+      {write && mine && choices.length > 0 && phone && (
+        // On a phone (Arugula #1619): one select for the relation both ways ("Blocks", "Blocked by"), not two that say it twice, and the kit's Button.
+        <div class="board-line board-relation-add" data-board-relation-add>
+          <select
+            aria-label="Relation"
+            value={`${dir}:${kind}`}
+            onChange={(e) => {
+              const [d, k] = e.currentTarget.value.split(":") as ["out" | "in", RelationKind];
+              setDir(d);
+              setKind(k);
+            }}
+          >
+            {RELATION_KINDS.flatMap((k) =>
+              (k.in === k.out ? (["out"] as const) : (["out", "in"] as const)).map((d) => (
+                <option key={`${d}:${k.kind}`} value={`${d}:${k.kind}`}>
+                  {d === "out" ? k.out : k.in}
+                </option>
+              )),
+            )}
+          </select>
+          {pick}
+          <Button disabled={!to} data-board-relation-submit onClick={() => void add()}>
+            Add
+          </Button>
+        </div>
+      )}
+      {write && mine && choices.length > 0 && !phone && (
         <div class="board-line board-relation-add" data-board-relation-add>
           <select aria-label="This item" value={dir} onChange={(e) => setDir(e.currentTarget.value as "out" | "in")}>
             <option value="out">{words.out}</option>
@@ -707,14 +756,7 @@ function Relations({ r, project, others, write, act, id }: { r: BoardRow; projec
               </option>
             ))}
           </select>
-          <select aria-label="Other item" value={to} onChange={(e) => setTo(e.currentTarget.value)}>
-            <option value="">Pick a row…</option>
-            {choices.map((o) => (
-              <option key={o.id} value={o.id}>
-                {isCard(o.live) ? `#${o.live.number} ${o.live.title}` : pointerLabel(o.pointer, o.live)}
-              </option>
-            ))}
-          </select>
+          {pick}
           <button type="button" class="btn" disabled={!to} data-board-relation-submit onClick={() => void add()}>
             Add
           </button>

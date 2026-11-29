@@ -44,6 +44,20 @@
   grid-template-columns: minmax(0, 3fr) minmax(280px, 1fr);
 }
 
+/* On a phone the tabs' + sits at their end, not on a line of its own
+   (Arugula #1619). */
+.platform-main[data-phone] .board-desk-tabs {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+
+.platform-main[data-phone] .board-desk-tabs > .k-tabs {
+  flex: 0 1 auto;
+  min-width: 0;
+  border-bottom: 0;
+}
+
 /* The tab's body is its panes (#1565): the board is one, full height, and
    scrolls alone; each pane is its content's container. */
 .board-desk .k-pane-body {
@@ -176,6 +190,12 @@
   border-radius: var(--radius-control);
 }
 
+/* On a phone a PR's mark keeps no room for a checks mark it hasn't got
+   (Arugula #1619); the kit's column lines up marks on a wider list. */
+.platform-main[data-phone] .board-prs .k-row-line > .k-pr {
+  min-width: 0;
+}
+
 .board-desk-head {
   display: flex;
   flex-direction: column;
@@ -249,8 +269,29 @@
     max-height: none;
   }
 
-  .board-desk-side > .k-panel {
-    height: 70vh;
+  /* Under the lanes the column has no height to share (Arugula #1619): the
+     panel takes its own, and Needs you stays over it at its size. */
+  .board-desk-side > .k-panel,
+  .board-desk-side > .k-panel-col:not(.is-shut) > .k-panel {
+    flex: none;
+    height: max(70vh, 300px);
+  }
+
+  .board-desk-side > .k-panel-col:not(.is-shut) {
+    flex: none;
+    height: auto;
+  }
+
+  /* Collapsed, it's a bar across the column to tap open, not a 36px post. */
+  .board-desk-side > .k-panel-col.is-shut {
+    width: auto;
+    height: auto;
+  }
+
+  .board-desk-side > .k-panel-col.is-shut > .k-panel-strip {
+    flex-direction: row;
+    justify-content: center;
+    padding: 8px 0;
   }
 }
 
@@ -931,6 +972,23 @@
   letter-spacing: var(--track-caps);
   text-transform: uppercase;
   color: var(--ink-dim);
+}
+
+/* On a phone a section's label is sentence case, as the lifted places'
+   (Arugula #1619). */
+.board-drawer[data-phone] h3 {
+  margin: 16px 0 6px;
+  font-size: var(--text-body);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+}
+
+.board-drawer[data-phone] .board-relation-add > select {
+  flex: 1 1 140px;
+  min-width: 0;
+  font-size: var(--t-field);
 }
 
 .board-drawer .md {

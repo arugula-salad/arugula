@@ -1,0 +1,123 @@
+// A board's page and a card on a phone, under a finger (Arugula #1619, the
+// #1550 audit's batch 3): portrait 390×844 and landscape 844×390. The board's
+// side (Needs you, then the agent panel with the board's Lead 🔒 ⇄ # channel
+// tab) sits under the lanes and has a height of its own; the desk's chrome
+// before the board is the tab strip and the panes, no more; the card's
+// labels are sentence case, its Relations are the kit's, and its state is a
+// mark and a word. On the app's frame fixture (app-frame-page.tsx), with the
+// cloud's answers made up here.
+import { expect, test, type Page } from "@playwright/test";
+import { fixturePage } from "./fixture-page";
+import { reset } from "./helpers";
+
+const P = "prj_aaaa0002";
+const B = "brd_0d01";
+
+test.use({ permissions: ["local-network-access"], viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+
+const SIZES = [
+  { name: "portrait", width: 390, height: 844 },
+  { name: "landscape", width: 844, height: 390 },
+] as const;
+
+const row = (id: string, lane: string, number: number, title: string, more: Record<string, unknown> = {}) => ({ id, rev: 1, pointer: { kind: "issue", id: `iss_${number}` }, note: "", status: "none", lane, attachments: [], live: { state: "open", kind: "native", number, title }, created_at: 1, updated_at: 1, ...more });
+const pr = { id: "att_pr", role: "work", pointer: { kind: "forge_item", id: "fi_2868" }, live: { state: "open", kind: "pr", repo: null, number: 2868, title: "Sidebar caret sits beside the crumb, a title long enough to be cut" } };
+const ROWS = {
+  next: [row("row_1622", "next", 1622, "Chat: polls, as cards")],
+  // A GitHub issue: the desk opens its card (the drawer); a native issue goes to its page.
+  doing: [row("row_1448", "doing", 1448, "Row hover shows actions", { pointer: { kind: "forge_item", id: "fi_1448" }, live: { state: "open", kind: "issue", repo: "acme/web", number: 1448, title: "Row hover shows actions" }, relations: [{ id: "rel_1", kind: "blocks", direction: "out", source: "person", removable: true, item: "iss_1622", other: { state: "open", kind: "native", number: 1622, title: "Chat: polls, as cards" } }] })],
+  review: [row("row_1443", "review", 1443, "Sidebar caret beside the crumb", { attachments: [pr] })],
+  done: [1444, 1445].map((n) => row(`row_${n}`, "done", n, `Done ${n}`, { live: { state: "merged", kind: "pr", number: n, title: `Done ${n}` } })),
+};
+const VIEW = {
+  board: { id: B, project: P, title: "Product improvements", goal: "Make Arugula better to use.", created_by: "acct_a", created_at: 1, updated_at: 1, done_note: "", closed_by: "", progress: { done: 2, total: 5, proven: 0, review: 1, doing: 1 }, lead: { machine: "mch_dust", machine_name: "dust", session: "claude@dust", at: 1 } },
+  zones: (["next", "doing", "review", "done"] as const).map((lane) => ({ id: `lane_${lane}`, rev: 1, title: lane[0].toUpperCase() + lane.slice(1), kind: "lane", rows: ROWS[lane] })),
+  groups: [],
+  docs: [],
+};
+
+async function openDesk(page: Page) {
+  await reset(page);
+  await page.route(/\/api\/projects\/prj_[0-9a-f]+\/boards$/, (r) => r.fulfill({ json: { project: P, boards: r.request().url().includes(P) ? [VIEW.board] : [] } }));
+  await page.route(`**/api/boards/${B}`, (r) => r.fulfill({ json: VIEW }));
+  await page.route(`**/api/projects/${P}/sessions/by-card`, (r) => r.fulfill({ json: { project: P, groups: [] } }));
+  const body = await fixturePage("./app-frame-page.tsx");
+  await page.route((u) => u.pathname.startsWith("/p/"), (r) => r.fulfill({ contentType: "text/html", body }));
+  await page.goto(`/p/${P}/boards/${B}`);
+  await expect(page.locator(`[data-board-desk="${B}"]`)).toBeVisible();
+}
+
+test("the board's Lead ⇄ channel panel has a height under the lanes, portrait and landscape, and a tap flips it", async ({ page }, info) => {
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await openDesk(page);
+    const side = page.locator(".board-desk-side");
+    const panel = side.locator("[data-kit=panel]");
+    await panel.scrollIntoViewIfNeeded();
+    // It was a few pixels tall: now most of the screen, Needs you over it.
+    const box = (await panel.boundingBox())!;
+    expect(box.height, size.name).toBeGreaterThan(Math.min(size.height * 0.6, 280));
+    const needs = (await side.locator("[data-board-needs]").boundingBox())!;
+    expect(needs.y + needs.height).toBeLessThanOrEqual(box.y + 1);
+    // The board's tab is in front on its channel (#1617); a tap on ⇄ flips it to its lead, privately, and back.
+    const tabs = panel.locator("[role=tab]");
+    await expect(tabs.nth(1)).toHaveText("# Product improvements");
+    await page.screenshot({ path: info.outputPath(`board-side-${size.name}.png`) });
+    await panel.locator("[data-panel-toggle]").tap();
+    await expect(tabs.nth(1)).toHaveText("Lead 🔒");
+    expect((await panel.boundingBox())!.height).toBeGreaterThan(Math.min(size.height * 0.6, 280));
+    await panel.locator("[data-panel-toggle]").tap();
+    await expect(tabs.nth(1)).toHaveText("# Product improvements");
+    // Collapsed, it's a bar across the column; a tap opens it again.
+    await panel.locator("[data-panel-collapse]").tap();
+    const bar = side.locator("[data-panel-open]");
+    const strip = (await bar.boundingBox())!;
+    expect(strip.width).toBeGreaterThan(size.width / 2);
+    await bar.tap();
+    await expect(panel).toBeVisible();
+  }
+});
+
+test("a card on a phone: sentence-case labels, its state as a mark and a word, Relations in one menu", async ({ page }, info) => {
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await openDesk(page);
+    // The tile's empty space opens its card (its title is a link out).
+    const tile = page.locator('[data-board-row="row_1448"]').first();
+    await tile.scrollIntoViewIfNeeded();
+    const t = (await tile.boundingBox())!;
+    await tile.tap({ position: { x: t.width - 24, y: t.height - 12 } });
+    const drawer = page.locator('[data-board-drawer="row_1448"]');
+    await expect(drawer).toBeVisible();
+    // Nothing in the card is wider than the screen.
+    expect(await drawer.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    // Landscape is a phone once usePhone() says so there (Arugula #1608); until then it draws the desktop's card.
+    if (!(await page.locator(".platform-main[data-phone]").count())) {
+      await page.screenshot({ path: info.outputPath(`card-${size.name}.png`) });
+      continue;
+    }
+    // The state: the tile's mark and its word beside the lane, the item's state as words, no chip.
+    const state = drawer.locator("[data-board-drawer-state] [data-kit=state]");
+    await expect(state).toHaveAttribute("data-state", "working");
+    await expect(state).toContainText("Doing");
+    await expect(drawer.locator("[data-board-drawer-item-state]")).toHaveText("open");
+    await expect(drawer.locator("[data-board-drawer-state] .chip")).toHaveCount(0);
+    // Labels as the lifted places write them.
+    const label = drawer.locator("[data-board-drawer-relations] h3");
+    await expect(label).toHaveText("Relations");
+    await expect(label).toHaveCSS("text-transform", "none");
+    // Relations: one menu that says it both ways, the row, and the kit's Add.
+    const add = drawer.locator("[data-board-relation-add]");
+    await expect(add.getByRole("combobox")).toHaveCount(2);
+    const kinds = await add.getByLabel("Relation").locator("option").allTextContents();
+    expect(kinds).toEqual(expect.arrayContaining(["Blocks", "Blocked by", "Relates to"]));
+    expect(new Set(kinds).size).toBe(kinds.length);
+    await expect(add.locator("[data-board-relation-submit]")).toHaveAttribute("data-kit", "button");
+    await drawer.locator("[data-board-drawer-relations]").scrollIntoViewIfNeeded();
+    for (const sel of ["[data-board-relation-add]", "[data-board-drawer-state]"]) {
+      const b = (await drawer.locator(sel).boundingBox())!;
+      expect(b.x + b.width, `${size.name} ${sel}`).toBeLessThanOrEqual(size.width + 1);
+    }
+    await page.screenshot({ path: info.outputPath(`card-${size.name}.png`) });
+  }
+});
