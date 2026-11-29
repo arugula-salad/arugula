@@ -341,8 +341,9 @@ pub struct AskArgs {
     /// The row, by its item (an issue or a PR; one open ask per row). A note
     /// row is refused.
     pub item: String,
-    /// The person it is for: an account of the project (the issues'
-    /// assignees and a board's people are named in board_read).
+    /// The person it is for, a member of the project: their login, their
+    /// name, `me` (your person) or their account id. One that names no one
+    /// is refused with the project's people.
     pub who: String,
     /// One line, at most 200 characters.
     pub question: String,

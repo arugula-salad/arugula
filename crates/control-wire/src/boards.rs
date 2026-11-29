@@ -2021,9 +2021,9 @@ pub struct HoldRow {
 /// The longest reason a ticket is marked Not finished with.
 pub const HOLD_MAX: usize = 200;
 
-/// [`BOARD_ROW_ASK`]'s body: `who` is an account of the project. `options`
-/// are 0 to [`ASK_OPTIONS_MAX`] (none: free text), and `recommend` is one
-/// of them.
+/// [`BOARD_ROW_ASK`]'s body: `who` is a member of the project, by account
+/// id, login, display name or `me` (Arugula #1552). `options` are 0 to
+/// [`ASK_OPTIONS_MAX`] (none: free text), and `recommend` is one of them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "BoardNewAsk"))]

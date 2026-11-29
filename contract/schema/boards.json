@@ -2230,7 +2230,7 @@
     },
     "NewAsk": {
       "additionalProperties": false,
-      "description": "[`BOARD_ROW_ASK`]'s body: `who` is an account of the project. `options`\nare 0 to [`ASK_OPTIONS_MAX`] (none: free text), and `recommend` is one\nof them.",
+      "description": "[`BOARD_ROW_ASK`]'s body: `who` is a member of the project, by account\nid, login, display name or `me` (Arugula #1552). `options` are 0 to\n[`ASK_OPTIONS_MAX`] (none: free text), and `recommend` is one of them.",
       "properties": {
         "conversation": {
           "anyOf": [
