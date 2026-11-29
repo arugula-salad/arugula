@@ -4,8 +4,9 @@
 // remembered), `l` and `h` moving focus, the Terminal (`v`) live in a well,
 // the floor (`f`: the body over the page; ⤢ or Esc out), an ended session
 // read only, a message's replies opening in the panel (one Back, Follow in
-// its ⋯) and back to the same place, a tab's ×, and a picture dropped on
-// an agent's composer reaching it (#1557).
+// its ⋯) and back to the same place, a tab's ×, a picture dropped on
+// an agent's composer reaching it (#1557), and Claude Code in a terminal
+// read from its conversation, not its screen (#1591).
 import { expect, test, type Page } from "@playwright/test";
 import { overview, P, paneItem, proposing, say, START, suiteHost } from "./overview-fixture";
 
@@ -198,6 +199,73 @@ test("v shows the peeked session's pane live in a well, and back to its transcri
   await page.keyboard.press("v");
   await expect(panel(page).locator("[data-panel-transcript]")).toBeVisible();
   await expect(panel(page).locator("[data-panel-terminal]")).toHaveCount(0);
+});
+
+test("Claude Code in a terminal: its whole conversation, its tool calls folded; it follows at the bottom and stays where you scrolled; none found says so (#1591)", async ({ page }) => {
+  await overview(page);
+  const host = await suiteHost(page);
+  // A lead's terminal running Claude Code, its conversation as the machine reads it from its transcript.
+  const ID = 4242;
+  const turns = (n: number) => Array.from({ length: n }, (_, i) => `## You\n\nmessage ${i}\n\nanswer ${i}\n\n**Bash** \`ls ${i}\` (completed, exit 0)\n\n\`\`\`\nfile-${i}\n\`\`\`\n`).join("\n");
+  let convo: Record<string, unknown> = { session: "s1", rev: "s1:80", markdown: turns(80) };
+  const asked: string[] = [];
+  await page.route(`**/api/panes/${ID}/conversation*`, (r) => {
+    const rev = new URL(r.request().url()).searchParams.get("rev");
+    asked.push(rev ?? "");
+    return r.fulfill({ json: rev && rev === convo.rev ? { session: convo.session, rev } : convo });
+  });
+  await page.evaluate(
+    ({ P, host, ID }) => {
+      const fleet = (window as unknown as { __app: { fleet: { inject(p: unknown[]): void } } }).__app.fleet;
+      fleet.inject([
+        {
+          key: `${host}:${ID}`,
+          host,
+          id: ID,
+          session: { id: 9, name: "lead-chat" },
+          stale: false,
+          person: { id: "me", name: "me", kind: "me" },
+          driver: null,
+          watchers: [],
+          unread: 0,
+          mention: false,
+          info: { id: ID, title: "lead", kind: "agent", type: "terminal", session_project: { id: P, name: "Arugula" }, activity: { bps: 0, last_ms: Date.now() } },
+        },
+      ]);
+    },
+    { P, host, ID },
+  );
+  await say(page, [{ ...paneItem(host, ID), title: "Which colour?" }]);
+  await row(page, `${host}.${ID}:1`).locator("button[aria-expanded]").first().click();
+  const t = panel(page).locator('[data-panel-transcript][data-panel-conversation="s1"]');
+  // The whole of it, from its first message, the tool calls folded to their line.
+  await expect(t).toContainText("message 0", { timeout: 20_000 });
+  await expect(t).toContainText("answer 79");
+  await expect(t.locator("[data-panel-tool]")).toHaveCount(80);
+  await expect(t.locator("[data-panel-tool]").first()).not.toHaveAttribute("open");
+  const body = panel(page).locator("[data-panel-body]");
+  const gap = () => body.evaluate((b) => b.scrollHeight - b.scrollTop - b.clientHeight);
+  // It opens at the bottom.
+  await expect.poll(gap).toBeLessThan(30);
+  // Read again with the rev it has: unchanged, nothing new.
+  await expect.poll(() => asked.includes("s1:80"), { timeout: 10_000 }).toBe(true);
+  // Scrolled up, a new turn doesn't move it.
+  await body.evaluate((b) => b.scrollTo({ top: 0 }));
+  convo = { session: "s1", rev: "s1:81", markdown: turns(81) };
+  await expect(t).toContainText("answer 80", { timeout: 10_000 });
+  expect(await body.evaluate((b) => b.scrollTop)).toBe(0);
+  // Back at the bottom, it follows the next one.
+  await body.evaluate((b) => b.scrollTo({ top: b.scrollHeight }));
+  convo = { session: "s1", rev: "s1:82", markdown: turns(82) };
+  await expect(t).toContainText("answer 81", { timeout: 10_000 });
+  await expect.poll(gap).toBeLessThan(30);
+  // No conversation found: it says so, never the screen, and offers the terminal.
+  convo = { session: null, rev: "", why: "No Claude Code conversation is running in this terminal that Arugula knows of." };
+  const none = panel(page).locator('[data-panel-conversation="none"]');
+  await expect(none).toContainText("No Claude Code conversation", { timeout: 10_000 });
+  await expect(panel(page).locator("[data-panel-transcript]")).toHaveCount(0);
+  await none.locator("[data-panel-show-terminal]").click();
+  await expect(panel(page).locator('[data-panel-view="terminal"]')).toHaveAttribute("aria-pressed", "true");
 });
 
 test("s flips to the chief of staff's tab, and back to the tab before (#1534)", async ({ page }) => {

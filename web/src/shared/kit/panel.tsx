@@ -23,7 +23,7 @@ import { useBindings, type Binding } from "../keys";
 import { usePlatformApi } from "../platform-api";
 import { ChatMarkdown } from "../chat/chat-markdown";
 import { surfacesFor } from "../surfaces";
-import { claudeParts, partsOf } from "../transcript";
+import { partsOf } from "../transcript";
 import { dialogUp } from "../ui/modal";
 import { ChevronIcon, ExpandIcon, IconButton, MoreIcon } from "../ui/icons";
 import { escapeTaken, menuBelow, openMenu, type MenuItem } from "../ui/menu";
@@ -320,12 +320,12 @@ export function PanelNote({ children, end, ...data }: { children: ComponentChild
   );
 }
 
-/** An agent's transcript (its Markdown; `claude`: Claude Code's screen in a
- * terminal): prose as chat draws a message, sans with ids and code in mono,
- * and each tool call folded to its one line, which opens; with
- * surfacesFor's `said`, no tool calls. */
-export function Transcript({ text, claude, ...data }: { text: string; claude?: boolean } & { [d: `data-${string}`]: unknown }) {
-  const parts = (claude ? claudeParts : partsOf)(text, surfacesFor().transcript);
+/** An agent's transcript (its Markdown: an agent block's, or a terminal's
+ * Claude Code conversation, #1591): prose as chat draws a message, sans with
+ * ids and code in mono, and each tool call folded to its one line, which
+ * opens; with surfacesFor's `said`, no tool calls. */
+export function Transcript({ text, ...data }: { text: string } & { [d: `data-${string}`]: unknown }) {
+  const parts = partsOf(text, surfacesFor().transcript);
   return (
     <div class="k-panel-transcript" {...data}>
       {parts.map((p, i) =>
