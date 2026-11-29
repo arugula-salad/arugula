@@ -160,6 +160,10 @@
   .doc-place .doc-head-row {
     display: block;
   }
+  /* A tap target at least 24px tall, as axe asks (#3058's title). */
+  .doc-title-edit {
+    min-height: 24px;
+  }
 }
 
 /* In a narrow pane beside a board (Lift 5b): the same, by the pane's width. */
