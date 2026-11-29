@@ -334,7 +334,7 @@
           "type": "object"
         },
         {
-          "description": "Put the home tab back to its default: its closed defaults open,\ntheir sizes even, and what was opened there to the closed list.",
+          "description": "Put the home tab back to its default: its closed defaults open,\ntheir sizes even, and what was opened there to the closed list.\nPins stay.",
           "properties": {
             "op": {
               "const": "reset",
@@ -343,6 +343,27 @@
           },
           "required": [
             "op"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Pin a board on an Overview, or unpin it (Arugula #1607). The\nperson's own: an agent's is refused (403), and so is one on a place\nthat isn't an Overview (400). A board pinned already, or not pinned,\nchanges nothing; a pin past [`PINNED_MAX`] is refused (400). It\ncounts in `rev` but isn't a change to the home tab's panes, so it\nleaves `changed` as it was.",
+          "properties": {
+            "board": {
+              "type": "string"
+            },
+            "on": {
+              "type": "boolean"
+            },
+            "op": {
+              "const": "pin",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "board",
+            "on"
           ],
           "type": "object"
         }
@@ -727,6 +748,16 @@
           "default": {},
           "description": "The home tab's default panes the person sized, by name, in\nthousandths.",
           "type": "object"
+        },
+        "pinned": {
+          "description": "An Overview's boards the person pinned (`brd_…`, Arugula #1607),\noldest first, at most [`PINNED_MAX`]: its Boards pane keeps them in\nview whatever they're doing. `None` from a server before it, and\nfor a place that isn't an Overview.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "place": {
           "type": "string"

@@ -108,6 +108,8 @@ pub const CLOSED_MAX: usize = 20;
 pub const TITLE_MAX: usize = 200;
 /// The longest `ref`, in characters.
 pub const REF_MAX: usize = 400;
+/// The most boards [`PlaceLayout::pinned`] keeps.
+pub const PINNED_MAX: usize = 20;
 
 /// What a place is, as its path names it: `board:brd_…` or
 /// `overview:prj_…`.
@@ -309,6 +311,13 @@ pub struct PlaceLayout {
     /// While the home tab differs from the default: who changed it last.
     #[serde(default)]
     pub changed: Option<Changed>,
+    /// An Overview's boards the person pinned (`brd_…`, Arugula #1607),
+    /// oldest first, at most [`PINNED_MAX`]: its Boards pane keeps them in
+    /// view whatever they're doing. `None` from a server before it, and
+    /// for a place that isn't an Overview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub pinned: Option<Vec<String>>,
 }
 
 /// A pane to show.
@@ -392,7 +401,15 @@ pub enum LayoutChange {
     Reopen { pane: String },
     /// Put the home tab back to its default: its closed defaults open,
     /// their sizes even, and what was opened there to the closed list.
+    /// Pins stay.
     Reset {},
+    /// Pin a board on an Overview, or unpin it (Arugula #1607). The
+    /// person's own: an agent's is refused (403), and so is one on a place
+    /// that isn't an Overview (400). A board pinned already, or not pinned,
+    /// changes nothing; a pin past [`PINNED_MAX`] is refused (400). It
+    /// counts in `rev` but isn't a change to the home tab's panes, so it
+    /// leaves `changed` as it was.
+    Pin { board: String, on: bool },
 }
 
 /// What a change answers.
@@ -922,6 +939,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(old.prefs, None, "a server before prefs");
+        assert_eq!(old.layout.pinned, None, "a server before pins");
         let tab: Tab = serde_json::from_value(serde_json::json!({
             "id": "home", "title": "", "opened_by": { "account": "a" }, "opened_at": 0, "panes": [],
         }))
@@ -946,6 +964,9 @@ mod tests {
         assert_eq!(c, LayoutChange::Place { pane: "pan_2".into(), target: "lanes".into(), edge: Edge::Bottom });
         let c: LayoutChange = serde_json::from_value(serde_json::json!({ "op": "reset" })).unwrap();
         assert_eq!(c, LayoutChange::Reset {});
+        let c: LayoutChange =
+            serde_json::from_value(serde_json::json!({ "op": "pin", "board": "brd_1", "on": true })).unwrap();
+        assert_eq!(c, LayoutChange::Pin { board: "brd_1".into(), on: true });
         let k: PaneKind = serde_json::from_value(serde_json::json!("hologram")).unwrap();
         assert_eq!(k, PaneKind::Other);
     }

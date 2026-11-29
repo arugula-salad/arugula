@@ -4406,7 +4406,7 @@ machine: string | null, };
  * show, and close or move a pane an agent opened that the person hasn't
  * touched; the rest is the person's (403).
  */
-export type LayoutChange = { "op": "show", pane: LayoutNewPane, intent: LayoutIntent, tab: string | null, in_place_of: string | null, beside?: string, edge?: LayoutEdge, } | { "op": "place", pane: string, target: string, edge: LayoutEdge, } | { "op": "weights", tab: string, panes: Array<string>, weights: Array<number>, } | { "op": "rename_tab", tab: string, title: string, } | { "op": "move_tab", tab: string, index: number, } | { "op": "move", pane: string, tab: string | null, index: number | null, } | { "op": "resize", pane: string, size: number, } | { "op": "maximise", pane: string, } | { "op": "close", pane: string, } | { "op": "close_tab", tab: string, } | { "op": "reopen", pane: string, } | { "op": "reset", };
+export type LayoutChange = { "op": "show", pane: LayoutNewPane, intent: LayoutIntent, tab: string | null, in_place_of: string | null, beside?: string, edge?: LayoutEdge, } | { "op": "place", pane: string, target: string, edge: LayoutEdge, } | { "op": "weights", tab: string, panes: Array<string>, weights: Array<number>, } | { "op": "rename_tab", tab: string, title: string, } | { "op": "move_tab", tab: string, index: number, } | { "op": "move", pane: string, tab: string | null, index: number | null, } | { "op": "resize", pane: string, size: number, } | { "op": "maximise", pane: string, } | { "op": "close", pane: string, } | { "op": "close_tab", tab: string, } | { "op": "reopen", pane: string, } | { "op": "reset", } | { "op": "pin", board: string, on: boolean, };
 
 /**
  * What a change answers.
@@ -5594,7 +5594,14 @@ closed: Array<LayoutPane>,
 /**
  * While the home tab differs from the default: who changed it last.
  */
-changed: LayoutChangedBy | null, };
+changed: LayoutChangedBy | null, 
+/**
+ * An Overview's boards the person pinned (`brd_…`, Arugula #1607),
+ * oldest first, at most [`PINNED_MAX`]: its Boards pane keeps them in
+ * view whatever they're doing. `None` from a server before it, and
+ * for a place that isn't an Overview.
+ */
+pinned?: Array<string>, };
 
 /**
  * The signed-in person, as the hub knows them.
