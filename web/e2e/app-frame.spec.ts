@@ -418,11 +418,11 @@ test.describe("on a phone", () => {
     await tabs.locator("[data-tab-chat]").click();
     await expect(page).toHaveURL(/\/chat/);
     await expect(tabs.locator("[data-tab-chat]")).toHaveAttribute("aria-current", "page");
-    // Machines' views, in the top bar.
+    // Machines' views would be the top bar's, but its one view would only repeat the tab (Arugula #1620).
     await tabs.locator("[data-tab-machines]").click();
     await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/machines$`));
     await expect(tabs.locator("[data-tab-machines]")).toHaveAttribute("aria-current", "page");
-    expect(await hooks(page, "[data-place-views=machines] > *", "view")).toEqual(["machines"]);
+    await expect(page.locator("[data-place-views]")).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("frame-phone-machines.png") });
     // The Inbox, by its bell: no tab lit.
     await bell.click();

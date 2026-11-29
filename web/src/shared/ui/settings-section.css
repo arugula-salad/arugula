@@ -182,6 +182,28 @@
   padding-left: 10px;
 }
 
+/* A phone, either way up (usePhone's PHONE): what's set wraps under the
+   section's name, and the picker is a row's width from the left (Arugula #1620). */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .settings-sections .k-row-line {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    padding-block: 6px;
+  }
+  .settings-sections .k-row-title {
+    flex-basis: 100%;
+  }
+  .settings-sections .k-row-meta {
+    max-width: none;
+    flex: 0 1 auto;
+    white-space: normal;
+  }
+  .settings-pick {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+}
+
 .settings-sec-body {
   display: grid;
   gap: 8px;

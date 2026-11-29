@@ -7,10 +7,19 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import { onAppearance, palette, TERMINAL_FONT, terminalTheme } from "../shared/appearance";
+import { PHONE } from "../shared/ui/hooks";
 import type { Chip } from "./upload";
 
 export const FONT_FAMILY = TERMINAL_FONT;
 export const FONT_SIZE = 14;
+/** The palette's theme; on a phone (`PHONE`) the overview ruler's edge is
+ * the background, as its 1px line read as a stray scrollbar there
+ * (Arugula #1620). */
+function themeHere(): ITheme {
+  const t = terminalTheme();
+  return typeof matchMedia === "function" && matchMedia(PHONE).matches ? { ...t, overviewRulerBorder: t.background } : t;
+}
+
 /** Rows of scrollback a pane keeps; snapshots bring no more than this. */
 export const SCROLLBACK = 10000;
 /** About what xterm parses between chances for the page to draw. */
@@ -141,7 +150,7 @@ export class TerminalView {
     this.host = document.createElement("div");
     this.host.className = "term-host";
     this.term = new Terminal({
-      theme: terminalTheme(),
+      theme: themeHere(),
       // Programs can mix explicit backgrounds with palette/default text.
       // Keep those cells readable when this device switches light/dark.
       minimumContrastRatio: 4.5,
@@ -437,7 +446,7 @@ export class TerminalView {
   }
 
   private applyTheme() {
-    const t: ITheme = { ...terminalTheme() };
+    const t: ITheme = { ...themeHere() };
     const extended: string[] = [];
     for (const [i, c] of this.custom) {
       if (i < 16) (t as Record<string, unknown>)[ANSI_NAMES[i]] = c;

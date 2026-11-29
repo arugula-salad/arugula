@@ -190,6 +190,9 @@ test.describe("on a computer", () => {
     await expect(quiet.locator("[data-machines-machine-link]")).toHaveText(["idle-box", "old-box"]);
     await expect(list).not.toContainText("eve-pc");
     await expect(list.locator("[data-machines-stats]")).toHaveText(/^6 machines · \d+ sessions · \d+ panes · 1 needs you$/);
+    // A computer keeps the bar's Machines view and the title in capitals (a phone's are Arugula #1620's).
+    await expect(page.locator("[data-place-views] [data-view-machines]")).toBeVisible();
+    await expect(list.locator(".page-head h1")).toHaveCSS("text-transform", "uppercase");
     await page.screenshot({ path: info.outputPath("machines-desktop.png"), fullPage: true });
 
     // A session's name opens it on its machine's page.
@@ -326,6 +329,45 @@ test.describe("on a phone", () => {
     await page.screenshot({ path: info.outputPath("machines-phone.png"), fullPage: true });
   });
 });
+
+// Arugula #1620: a phone, upright and on its side, under a finger. The bar
+// has no lone Machines view (it repeats the tab), the title is set as the
+// other places' are, its buttons start at the left, and a machine's words
+// are its name's size.
+for (const [width, height] of [
+  [390, 844],
+  [844, 390],
+] as const) {
+  test.describe(`on a phone at ${width}×${height}`, () => {
+    test.use({ viewport: { width, height }, isMobile: true, hasTouch: true });
+
+    test("the Machines head and list: no lone view in the bar, the title in its case, buttons from the left, the owner's word at the name's size", async ({ page }, info) => {
+      await stubPins(page, []);
+      await openApp(page, () => `/p/${P}/machines`);
+      await addMachines(page, HOSTS);
+      const list = page.locator("[data-machines-list]");
+      await expect(list.locator('> [data-machines-group="b0b0000000000001"] .machines-head')).toContainText("Bob's");
+      await expect(page.locator("[data-platform-bar]")).toBeVisible();
+      await expect(page.locator("[data-place-views]")).toHaveCount(0);
+      const h1 = list.locator(".page-head h1");
+      await expect(h1).toHaveText("Machines");
+      await expect(h1).toHaveCSS("text-transform", "none");
+      // The buttons start where the title does, on its line or under it.
+      const add = (await list.locator("[data-machines-add]").boundingBox())!;
+      const title = (await h1.boundingBox())!;
+      if (add.y >= title.y + title.height) expect(Math.round(add.x)).toBe(Math.round(title.x));
+      else expect(add.x).toBeGreaterThan(title.x + title.width);
+      const bob = list.locator('> [data-machines-group="b0b0000000000001"]');
+      const size = (sel: string) => bob.locator(sel).first().evaluate((e) => getComputedStyle(e).fontSize);
+      expect(await size(".machines-head > .m-meta:not(.machines-count)")).toBe(await size("[data-machines-machine-link]"));
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(await page.evaluate(() => document.documentElement.clientWidth));
+      await page.screenshot({ path: info.outputPath(`machines-phone-${width}.png`) });
+      // A tap on a session's name opens it.
+      await bob.locator("[data-machines-session-link]").first().tap();
+      await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/machines/b0b0000000000001`));
+    });
+  });
+}
 
 // Lift 7: Add a machine is Machines', a sheet from its header, with the line
 // to run on the machine; the project's old Settings › Machines lands on it.
