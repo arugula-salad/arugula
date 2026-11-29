@@ -89,6 +89,9 @@ const rooms: ChatRoom[] = [
   room("ch_00000001", "general", { topic: "everyone on the team", tag_projects: [P] }),
   room("ch_00000002", "design", { tag_projects: [P] }),
   room("ch_00000003", "launch", { unread: 2, mentions: 1, last: 5 }),
+  // Unread on "mentions" with none of you: bold, no count; and a muted room's unread: dim (#1623).
+  room("ch_00000004", "random", { unread: 3, level: "mentions" }),
+  room("ch_00000005", "noise", { unread: 4, level: "nothing", muted: true }),
   room("dm_00000001", "Jake", { kind: "dm", with: person("acct_b", "Jake"), others: [person("acct_b", "Jake")] }),
   room("dm_00000002", "Mira", { kind: "dm", with: person("acct_c", "Mira"), others: [person("acct_c", "Mira")] }),
   // The reader's chief of staff (#1275): a DM of them and their agents.

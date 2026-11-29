@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { boards } from "../boards/store";
 import { chat } from "../chat-store";
 import { dmLabel } from "../chat/members";
+import { loudness } from "../chat/unread";
 import { usePlatformApi } from "../platform-api";
 import type { BoardWorkItem, ChatRoom, LayoutNewPane } from "../proto";
 import { useSubscribe } from "../ui/hooks";
@@ -32,7 +33,7 @@ const TITLES: Record<OpenKind, string> = { terminal: "Terminal", agent: "Agent",
 /** A room as a row: a channel's `#name`, a DM's people, a thread's title. */
 function roomFound(r: ChatRoom): F {
   const label = r.kind === "channel" ? `#${r.name}` : r.kind === "dm" ? `@${dmLabel(r)}` : r.name;
-  return { key: r.id, kind: "chat", label, person: r.kind === "dm", word: r.kind === "dm" ? "DM" : r.kind === "object" ? "thread" : undefined, take: pane("room", r.id, label) };
+  return { key: r.id, kind: "chat", label, person: r.kind === "dm", word: r.kind === "dm" ? "DM" : r.kind === "object" ? "thread" : undefined, unread: loudness(r), take: pane("room", r.id, label) };
 }
 
 /** A project work item as a pane: a PR, a native issue's card, a GitHub issue, a run. Tracker items have no pane yet. */

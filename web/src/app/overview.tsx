@@ -720,7 +720,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
         </EmptyLine>
       )}
       <PlaceDragGhost />
-      {paneSheet && <AddPaneSheet project={project} own={{ chat: roomChoices(project).map((c) => ({ key: typeof c.pane === "function" ? c.id : c.pane.ref, kind: "chat" as const, label: c.label, take: c.pane })) }} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && setFocused(pane))} />}
+      {paneSheet && <AddPaneSheet project={project} own={{ chat: roomChoices(project).map((c) => ({ key: typeof c.pane === "function" ? c.id : c.pane.ref, kind: "chat" as const, label: c.label, unread: c.unread, take: c.pane })) }} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && setFocused(pane))} />}
     </Surface>
   );
   // What waits on you in a tab here: its row says which, and opens it.

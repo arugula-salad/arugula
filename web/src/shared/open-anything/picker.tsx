@@ -10,6 +10,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Row } from "../kit/row";
+import { Count } from "../ui/state-chip";
 import "./open-anything.css";
 import { KINDS, offers, parse, rowsOf, type Found, type OpenKind, type Query } from "./match";
 
@@ -129,7 +130,7 @@ export function OpenAnything<T>({
           <section key={s.kind} class="open-anything-group" data-open-anything-kind={s.kind}>
             <h3 class="m-meta">{s.title}</h3>
             {rows.map((f) => (
-              <Row key={f.key} {...f.data} kind={marked(f) ? "selected" : "plain"} inert={f.refused !== undefined} label={fresh.has(f) ? undefined : (f.word ?? WORD[f.kind])} title={f.label} meta={f.refused ?? f.meta ? [f.refused ?? f.meta] : undefined} onClick={() => void choose(f)} data-open-anything-row={f.key} />
+              <Row key={f.key} {...f.data} kind={marked(f) ? "selected" : "plain"} inert={f.refused !== undefined} label={fresh.has(f) ? undefined : (f.word ?? WORD[f.kind])} title={f.label} bold={f.unread?.bold} data-read={f.unread?.read ? "" : undefined} meta={metaOf(f)} onClick={() => void choose(f)} data-open-anything-row={f.key} />
             ))}
             {reading && !rows.length && <p class="m-meta">{s.known === null ? "Reading…" : "Searching…"}</p>}
           </section>
@@ -144,3 +145,11 @@ const without = <K,>(s: Set<K>, k: K) => new Set([...s].filter((x) => x !== k));
 
 /** The kind word on a row, unless it says its own. */
 const WORD: Record<OpenKind, string> = { terminal: "shell", agent: "agent", chat: "room", doc: "doc", pr: "PR", issue: "issue", board: "board", web: "page", run: "run" };
+
+/** A row's meta: why it's refused, else its words and a room's unread count. */
+function metaOf<T>(f: Found<T>): ComponentChildren[] | undefined {
+  if (f.refused) return [f.refused];
+  const u = f.unread;
+  const m = [f.meta, u && u.n > 0 && <Count for={u.mention ? "mention" : "you"}>{u.mention ? `@${u.n}` : u.n}</Count>].filter(Boolean);
+  return m.length ? m : undefined;
+}

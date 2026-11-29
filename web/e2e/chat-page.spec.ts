@@ -3,7 +3,9 @@
 // as another), each room a kit Row, the room the bar's last step, and your
 // presence behind your picture. On a fixture page with no daemon
 // (chat-page.tsx): the platform page itself over a fake control.
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { prepare, settle, THEMES } from "./a11y";
 import { fixturePage } from "./fixture-page";
 import { pixel7 } from "./phones";
 
@@ -42,6 +44,61 @@ test.describe("computer", () => {
     await expect(page.locator('[data-room-view="ch_00000002"]')).toBeVisible();
     await expect(page.locator("[data-app-path]")).toHaveText(/Chat\s*#design/);
   });
+
+  for (const theme of THEMES)
+    test(`unread rooms are loud and read ones quiet, in every room list, at AA (#1623, ${theme})`, async ({ page }) => {
+      await prepare(page);
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+      await open(page, `/p/${P}/chat/${GENERAL}`);
+      const ink = await page.evaluate(() => {
+        const probe = (v: string) => {
+          const el = document.body.appendChild(document.createElement("i"));
+          el.style.color = `var(${v})`;
+          const c = getComputedStyle(el).color;
+          el.remove();
+          return c;
+        };
+        return { ink: probe("--ink"), dim: probe("--ink-dim") };
+      });
+      expect(ink.ink).not.toBe(ink.dim);
+      const looks = async (title: Locator) => title.evaluate((el) => ({ weight: Number(getComputedStyle(el).fontWeight), color: getComputedStyle(el).color }));
+      const name = (id: string) => page.locator(`.chat-list [data-chat-room="${id}"] .k-row-title`);
+      // Unread: full ink and bold; a count where it mentions you, none for plain unread.
+      for (const id of ["ch_00000003", "ch_00000004"]) {
+        const l = await looks(name(id));
+        expect(l.color).toBe(ink.ink);
+        expect(l.weight).toBeGreaterThanOrEqual(600);
+      }
+      await expect(page.locator('[data-chat-room="ch_00000003"] .count')).toHaveText("@2");
+      await expect(page.locator('[data-chat-room="ch_00000004"] .count')).toHaveCount(0);
+      // Read, and muted though unread: dim and regular.
+      for (const id of ["ch_00000002", "ch_00000005"]) {
+        const l = await looks(name(id));
+        expect(l.color).toBe(ink.dim);
+        expect(l.weight).toBeLessThan(600);
+      }
+      // The open room is read, but it's where you are: full ink.
+      expect((await looks(name(GENERAL))).color).toBe(ink.ink);
+      await settle(page);
+      const contrast = async (sel: string) => (await new AxeBuilder({ page }).include(sel).withRules(["color-contrast"]).analyze()).violations.flatMap((v) => v.nodes.map((n) => n.target.join(" ")));
+      expect(await contrast(".chat-list")).toEqual([]);
+      // The room switcher (⌘K) by the same rule.
+      await page.keyboard.press("ControlOrMeta+k");
+      // Every room, the arrows off the one read, so it isn't the picked (filled) line.
+      const opt = async (name: string) => {
+        const li = page.locator("[data-chat-switcher] li").filter({ has: page.locator(".chat-label", { hasText: new RegExp(`^${name}$`) }) });
+        await expect(li).toHaveCount(1);
+        if (await li.evaluate((el) => el.classList.contains("picked"))) await page.keyboard.press("ArrowDown");
+        await expect(li).not.toHaveClass(/picked/);
+        return li.locator(".chat-label");
+      };
+      const launch = await opt("launch");
+      await expect(launch).toHaveCSS("color", ink.ink);
+      expect((await looks(launch)).weight).toBeGreaterThanOrEqual(600);
+      await expect(await opt("noise")).toHaveCSS("color", ink.dim);
+      await expect(await opt("design")).toHaveCSS("color", ink.dim);
+      expect(await contrast("[data-chat-switcher]")).toEqual([]);
+    });
 
   test("one key, one action (#1535): ⌘K on Chat is the room switcher alone; Ctrl+Shift+K still opens Go to…", async ({ page }) => {
     await open(page, `/p/${P}/chat/${GENERAL}`);
@@ -432,6 +489,18 @@ test.describe("A room as a pane (Arugula #1522)", () => {
     await expect(pane.getByRole("textbox", { name: "Message #agents" })).toBeAttached();
     // The pane is the room alone: no rooms list.
     await expect(pane.locator(".chat-side")).toHaveCount(0);
+  });
+
+  test("Open anything's rooms are Chat's: unread bold with its count, read dim (#1623)", async ({ page }) => {
+    await open(page, `/p/${P}/boards/${PI}`);
+    await page.locator("[data-place-add]").click();
+    const row = (id: string) => page.locator(`[data-add-pane-sheet] [data-open-anything-row="${id}"]`);
+    await expect(row(AGENTS)).toHaveAttribute("data-bold", "true");
+    await expect(row(AGENTS).locator(".count")).toHaveText("1");
+    await page.locator("[data-add-pane-sheet] [data-open-anything] input").fill("#design");
+    await expect(row("ch_00000002")).toHaveAttribute("data-read", "");
+    await expect(row("ch_00000002")).not.toHaveAttribute("data-bold");
+    await expect(row("ch_00000002").locator(".count")).toHaveCount(0);
   });
 
   test("g a from any page goes to #agents (#1534)", async ({ page }) => {

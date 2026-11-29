@@ -90,8 +90,15 @@ div.k-row-line {
 a.k-row-line {
   text-decoration: none;
 }
-.k-row[data-bold] .k-row-title {
+/* A room with something new is loud, one with nothing new (or muted) quiet
+   (#1623), in Chat's rows and its room switcher (⌘K) alike. */
+.k-row[data-bold] .k-row-title,
+.chat-switcher li[data-bold] .chat-label {
   font-weight: 600;
+}
+.k-row[data-read]:not(.is-selected) .k-row-title,
+.chat-switcher li[data-read]:not(.picked) .chat-label {
+  color: var(--ink-dim);
 }
 .k-row:hover {
   background: var(--hover);

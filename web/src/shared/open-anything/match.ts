@@ -6,6 +6,8 @@
 export const KINDS = ["terminal", "agent", "chat", "doc", "pr", "issue", "board", "web", "run"] as const;
 export type OpenKind = (typeof KINDS)[number];
 
+import type { Loudness } from "../chat/unread";
+
 /** One thing the picker offers; `take` is what picking it gives (made then, for a DM or a new shell). */
 export interface Found<T> {
   /** Unique in its kind. */
@@ -19,6 +21,8 @@ export interface Found<T> {
   refused?: string;
   /** Its row's own `data-` attributes, for a page's specs. */
   data?: Record<`data-${string}`, string>;
+  /** A room's unread (#1623), as Chat's rows: bold, else dim; its count, `@` when it mentions you. */
+  unread?: Loudness;
   /** A person or a DM: what `@` narrows to. */
   person?: boolean;
   take: T | (() => Promise<T | null>);

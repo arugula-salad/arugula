@@ -594,7 +594,7 @@ export function BoardPanel({
   // + Pane (#1589): Open anything (#1602), the board's rooms (#1522), Docs, PRs and rows first in their kinds, beside the pane you're in or in a tab.
   const docPane = (ref: string, title: string): LayoutNewPane => ({ kind: "doc", ref, title, machine: null, state: null });
   const paneOwn: Own = {
-    chat: roomChoices(view.board.project, { id, title: view.board.title }).map((c) => ({ key: typeof c.pane === "function" ? `board:${c.id}` : c.pane.ref, kind: "chat" as const, label: c.label, meta: "this board", take: c.pane })),
+    chat: roomChoices(view.board.project, { id, title: view.board.title }).map((c) => ({ key: typeof c.pane === "function" ? `board:${c.id}` : c.pane.ref, kind: "chat" as const, label: c.label, meta: "this board", unread: c.unread, take: c.pane })),
     doc: linked.map((d) => ({ key: "id" in d.pointer ? d.pointer.id : d.id, kind: "doc" as const, label: d.title, meta: "on this board", take: docPane("id" in d.pointer ? d.pointer.id : d.id, d.title) })),
     pr: prs.map((p) => ({ key: p.live.repo ? `${p.live.repo}#${p.live.number}` : p.label, kind: "pr" as const, label: p.live.title, meta: `${p.label} · on this board`, take: { kind: "pr" as const, ref: p.live.repo ? `${p.live.repo}#${p.live.number}` : p.label, title: `#${p.live.number} ${p.live.title}`, machine: null, state: null } })),
     issue: allRows.flatMap((r) => (r.pointer.kind === "issue" && "id" in r.pointer ? [{ key: r.pointer.id, kind: "issue" as const, label: r.live?.title ?? pointerLabel(r.pointer, r.live), meta: `${pointerLabel(r.pointer, r.live)} · on this board`, take: { kind: "card" as const, ref: r.pointer.id, title: r.live?.title ?? pointerLabel(r.pointer, r.live), machine: null, state: null } }] : [])),
