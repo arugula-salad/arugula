@@ -192,7 +192,8 @@ test.describe("on a computer", () => {
     await page.waitForFunction(() => (window as unknown as { __chat?: { on: boolean | null } }).__chat?.on === false);
     // Chat off: the tab is there, and says rooms come with chat.
     const tab = panel.locator('[data-tab="chief"]');
-    await expect(tab).toHaveText("Chief of staff");
+    // Its ✦, by its name (#1617).
+    await expect(tab).toHaveText("✦Chief of staff");
     await expect(panel.locator("[data-panel-chat-off]")).toBeVisible();
     await page.evaluate((P) => {
       const room = { id: "dm_cos", kind: "dm", team: "t", name: "Chief of staff · Arugula", machine: null, machine_name: null, target: null, project: P, with: null, others: [], private: false, last: 1, read: 0, unread: 1, mentions: 0, wants: 1, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true, lead: { machine: "m_geek", machine_name: "geek", session: "cos" } };
@@ -247,7 +248,7 @@ test.describe("on a computer", () => {
     await expect(panel.locator("[data-ov-staff-start]")).toHaveCount(0);
     await chatOn(page);
     const tab = panel.locator('[data-tab="chief"]');
-    await expect(tab).toHaveText("Chief of staff");
+    await expect(tab).toHaveText("✦Chief of staff");
     await expect(tab).toHaveAttribute("aria-selected", "true");
     await expect(panel.locator('[data-tab-x="chief"]')).toHaveCount(0);
     await expect(panel.locator("[data-panel-head]")).toHaveAttribute("data-panel-state", "none");

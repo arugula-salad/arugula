@@ -100,8 +100,8 @@ test("the peek follows the selection: j and k put each asker in front, the chief
   // A visitor's tab is in italics, with its ×.
   await expect(panel(page).locator(`[data-tab="${a}"]`)).toHaveClass(/is-peek/);
   await expect(panel(page).locator(`[data-tab-x="${a}"]`)).toBeVisible();
-  await expect(panel(page).locator("[data-panel-transcript]")).toContainText("hello", { timeout: 20_000 });
-  await expect(panel(page).locator("[data-kit=composer]")).toBeVisible();
+  // On its terminal (#1617).
+  await expect(panel(page).locator("[data-panel-terminal]")).toBeVisible({ timeout: 20_000 });
   await page.screenshot({ path: info.outputPath("panel-worker.png") });
   await page.keyboard.press("j");
   await expect(panel(page).locator(`[data-tab="${s}"]`)).toHaveAttribute("aria-selected", "true");
@@ -119,6 +119,8 @@ test("a picture dropped on an agent's composer is outlined while it's dragged, t
   await say(page, [{ ...paneItem(host, agent), title: "Which colour?", since: 1 }]);
   await row(page, `${host}.${agent}:1`).locator("button[aria-expanded]").first().click();
   await expect(panel(page).locator(`[data-tab="${a}"]`)).toHaveAttribute("aria-selected", "true");
+  // The composer is under its transcript; it opens on its terminal (#1617).
+  await panel(page).locator('[data-panel-view="transcript"]').click();
   const box = panel(page).locator("[data-kit=composer]");
   const drag = (type: string) =>
     box.evaluate((el, type) => {
@@ -181,7 +183,7 @@ test("l focuses the panel; h is unbound by default (#1534)", async ({ page }) =>
   expect(ids).not.toContain("panel-work");
 });
 
-test("v shows the peeked session's pane live in a well, and back to its transcript", async ({ page }) => {
+test("a peeked session opens on its terminal, live in a well (#1617); v flips to its transcript and back", async ({ page }) => {
   await suiteIsListed(page);
   const { term } = await overview(page);
   const host = await suiteHost(page);
@@ -190,15 +192,16 @@ test("v shows the peeked session's pane live in a well, and back to its transcri
   await say(page, [{ ...paneItem(host, term), title: "Run the migration?" }]);
   await row(page, `${host}.${term}:1`).locator("button[aria-expanded]").first().click();
   await expect(panel(page).locator(`[data-tab="${key}"]`)).toHaveAttribute("aria-selected", "true");
-  await expect(panel(page).locator('[data-panel-view="transcript"]')).toHaveAttribute("aria-pressed", "true");
-  await blur(page);
-  await page.keyboard.press("v");
   await expect(panel(page).locator('[data-panel-view="terminal"]')).toHaveAttribute("aria-pressed", "true");
   await expect(panel(page).locator(`[data-kit=well] [data-panel-terminal="${term}"] .xterm`)).toBeVisible({ timeout: 20_000 });
   await blur(page);
   await page.keyboard.press("v");
+  await expect(panel(page).locator('[data-panel-view="transcript"]')).toHaveAttribute("aria-pressed", "true");
   await expect(panel(page).locator("[data-panel-transcript]")).toBeVisible();
   await expect(panel(page).locator("[data-panel-terminal]")).toHaveCount(0);
+  await blur(page);
+  await page.keyboard.press("v");
+  await expect(panel(page).locator(`[data-kit=well] [data-panel-terminal="${term}"] .xterm`)).toBeVisible({ timeout: 20_000 });
 });
 
 test("Claude Code in a terminal: its whole conversation, its tool calls folded; it follows at the bottom and stays where you scrolled; none found says so (#1591)", async ({ page }) => {
@@ -237,6 +240,8 @@ test("Claude Code in a terminal: its whole conversation, its tool calls folded; 
   );
   await say(page, [{ ...paneItem(host, ID), title: "Which colour?" }]);
   await row(page, `${host}.${ID}:1`).locator("button[aria-expanded]").first().click();
+  // It opens on its terminal (#1617): Transcript shows its conversation.
+  await panel(page).locator('[data-panel-view="transcript"]').click();
   const t = panel(page).locator('[data-panel-transcript][data-panel-conversation="s1"]');
   // The whole of it, from its first message, the tool calls folded to their line.
   await expect(t).toContainText("message 0", { timeout: 20_000 });
@@ -461,7 +466,7 @@ test.describe("shots", () => {
     await say(page, [...around(host, term), ask]);
     await row(page, ask.id).locator("button[aria-expanded]").first().click();
     await expect(row(page, ask.id).getByRole("button", { name: /^Truncate middle/ })).toBeVisible();
-    await expect(panel(page).locator("[data-panel-transcript]")).toContainText("hello", { timeout: 20_000 });
+    await expect(panel(page).locator("[data-panel-terminal]")).toBeVisible({ timeout: 20_000 });
     await shoot(page, info, "shot-1");
   });
 
@@ -480,7 +485,7 @@ test.describe("shots", () => {
     await say(page, [...around(host, term), todo]);
     await row(page, todo.id).locator("button[aria-expanded]").first().click();
     await expect(row(page, todo.id).getByRole("textbox", { name: /Note/ })).toBeVisible();
-    await expect(panel(page).locator("[data-panel-transcript]")).toContainText("hello", { timeout: 20_000 });
+    await expect(panel(page).locator("[data-panel-terminal]")).toBeVisible({ timeout: 20_000 });
     await shoot(page, info, "shot-2");
   });
 

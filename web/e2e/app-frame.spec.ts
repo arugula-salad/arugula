@@ -331,17 +331,19 @@ test.describe("where you were", () => {
   // answer `/` before the route that serves the app there.
   test.use({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
 
-  test("opening the app goes back to your place in your last project; Go to… opens a project there", async ({ page }) => {
+  test("opening the app lands on your last project's Overview (#1617); Go to… opens a project at your place in it", async ({ page }) => {
     await openApp(page, () => `/p/${P}/boards`);
     // The app's own `/`, too, from here on.
     const body = await fixturePage("./app-frame-page.tsx");
     await page.route(/^https?:\/\/[^/]+\/$/, (r) => r.fulfill({ contentType: "text/html", body }));
     await rail(page, "docs").click();
     await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/docs$`));
-    // Closing the page saves it; opening the app comes back to it.
+    // Closing the page saves it; opening the app lands on that project's Overview, not there.
     await page.goto("/");
+    await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*$`));
+    await lit(page, "overview");
+    await rail(page, "docs").click();
     await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/docs$`));
-    await lit(page, "docs");
     await page.locator("[data-rail] [data-project-switcher]").click();
     await expect(page.locator(`[data-command="project/${P}"]`)).toContainText("Docs");
     await page.locator('[data-command="project/prj_aaaa0003"]').click();

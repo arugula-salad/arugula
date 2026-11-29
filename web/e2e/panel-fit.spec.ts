@@ -36,7 +36,10 @@ async function boardLedBy(page: Page, pane: number): Promise<Locator> {
   const board = { id: B, project: P, title: "Launch", created_by: "acct_a", created_at: 1, updated_at: 1, goal: "", done_note: "", closed_by: "", progress: { done: 0, total: 0, proven: 0, review: 0, doing: 0 }, lead };
   await page.route(new RegExp(`/api/boards/${B}$`), (r) => r.fulfill({ json: { board, zones: [], groups: [], docs: [] } }));
   await page.goto(`/p/${P}/boards/${B}`);
-  return page.locator(".board-desk-side [data-kit=panel]");
+  // The board's channel is in front (#1617): ⇄ to its lead.
+  const panel = page.locator(".board-desk-side [data-kit=panel]");
+  await panel.locator("[data-panel-toggle]").click();
+  return panel;
 }
 
 /** What overflows: each box from the terminal (or the transcript) up to the page, and the tab row. */

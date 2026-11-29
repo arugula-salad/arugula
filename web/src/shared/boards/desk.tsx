@@ -271,12 +271,13 @@ export function workerOf(r: BoardRow, board: string): PanelTarget | null {
   return { kind: "agent", role: "worker", machine: w.machine, pane: Number.isFinite(pane) ? pane : undefined, board, row: r.id, title: r.live && "number" in r.live ? `#${r.live.number}` : w.name };
 }
 
-/** The board's right third under Needs you (#1520): the agent panel, with ✦ and the board's tab (Lead 🔒 ⇄ # channel), and `peek` (a card's worker, `j`/`k`) as a visitor; the board's thread alone where the page has no agent panel. */
+/** The board's right third under Needs you (#1520): the agent panel, with ✦ and the board's tab (# channel first, ⇄ Lead 🔒), and `peek` (a card's worker, `j`/`k`) as a visitor; the board's thread alone where the page has no agent panel. */
 export function BoardSide({ view, id, phone, above, peek, onPeekClose }: { view: BoardView; id: string; phone: boolean; above: ComponentChildren; peek?: PanelTarget | null; onPeekClose?: () => void }) {
   const AgentPanel = usePanel();
   const b = view.board;
   const lead = b.lead;
-  const [side, setSide] = useState<"lead" | "channel">(lead ? "lead" : "channel");
+  // The channel first (#1617); ⇄ goes to the lead.
+  const [side, setSide] = useState<"lead" | "channel">("channel");
   // The other boards this lead leads: one session, so the same conversation on each.
   const [also, setAlso] = useState<string[]>([]);
   useEffect(() => {

@@ -118,6 +118,8 @@ function titled(room: string, now: string): string {
  * object's thread (M196), ⌂ an archive; # #agents and a board's channel
  * (Arugula #1522), which are channels to the people in them. */
 export function roomSigil(r: ChatRoom): string {
+  // The chief of staff's room: its ✦, wherever it shows (#1617).
+  if (r.staff) return "✦";
   if (isAgentRoom(r)) return "#";
   if (r.kind === "object") return "◇";
   return r.kind === "channel" ? "#" : r.kind === "dm" ? "@" : r.kind === "pane" ? "↳" : r.kind === "session" ? "▤" : "⌂";

@@ -84,7 +84,7 @@ test("the board fills its tab body to the right panel, as a Doc tab does, at 144
   }
 });
 
-test("the right third is the agent panel (#1520): ✦ alone, and the board's one tab flipping Lead 🔒 ⇄ # channel; Also leads names its other boards", async ({ page }, info) => {
+test("the right third is the agent panel (#1520): ✦ alone until it's in front, and the board's one tab opening on # channel and flipping ⇄ Lead 🔒 (#1617); Also leads names its other boards", async ({ page }, info) => {
   await openDesk(page);
   // The same lead (claude@dust on mch_dust) leads another board of the project.
   const other = { ...VIEW.board, id: "brd_0d02", title: "One Inbox" };
@@ -96,24 +96,28 @@ test("the right third is the agent panel (#1520): ✦ alone, and the board's one
   // ✦: an icon, named for the chief of staff.
   await expect(tabs.first()).toHaveAttribute("aria-label", "Chief of staff");
   await expect(tabs.first()).toHaveText("✦");
-  // The board's tab, in front: its lead, privately, with what else it leads.
-  await expect(tabs.nth(1)).toHaveText("Lead 🔒");
-  await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
-  await expect(side.locator("[data-panel-note]")).toHaveText("Also leads: One Inbox");
-  await expect(side.locator("[data-board-needs]")).toBeVisible();
-  await page.screenshot({ path: info.outputPath("board-panel-lead.png") });
-  // ⇄ flips it to the board's channel, its thread; clicking the tab again flips it back.
-  const toggle = side.locator("[data-panel-toggle]");
-  await expect(toggle).toHaveText("⇄ channel");
-  await toggle.click();
+  // The board's tab, in front: its channel, its thread.
   await expect(tabs.nth(1)).toHaveText("# Product improvements");
+  await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(side.locator("[data-board-needs]")).toBeVisible();
+  // ⇄ flips it to its lead, privately, with what else it leads; clicking the tab again flips it back.
+  const toggle = side.locator("[data-panel-toggle]");
   await expect(toggle).toHaveText("⇄ lead");
-  await tabs.nth(1).click();
+  await toggle.click();
   await expect(tabs.nth(1)).toHaveText("Lead 🔒");
-  // ✦ the chief of staff; the board's tab stays, with no ×.
+  await expect(toggle).toHaveText("⇄ channel");
+  await expect(side.locator("[data-panel-note]")).toHaveText("Also leads: One Inbox");
+  await page.screenshot({ path: info.outputPath("board-panel-lead.png") });
+  await tabs.nth(1).click();
+  await expect(tabs.nth(1)).toHaveText("# Product improvements");
+  // ✦ the chief of staff, in front with its name; the board's tab stays, with no ×.
   await tabs.first().click();
   await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+  await expect(tabs.first()).toHaveText("✦Chief of staff");
   await expect(side.locator("[data-tab-x]")).toHaveCount(0);
+  // Another in front again, it's ✦ alone.
+  await tabs.nth(1).click();
+  await expect(tabs.first()).toHaveText("✦");
   // No key of its own (#1534): the switch is clicked.
   const ids = await page.evaluate(() => (window as unknown as { __arugulaKeys(): string[] }).__arugulaKeys());
   expect(ids.filter((k) => /toggle|channel/.test(k))).toEqual([]);
@@ -451,7 +455,7 @@ test("an ask's link in the board's channel unfurls into the ask (#1581): answere
     { P, B, view: VIEW },
   );
   const side = page.locator(".board-desk-side");
-  await side.locator("[data-panel-toggle]").click();
+  // The board's channel is in front (#1617).
   const card = side.locator('[data-link-card-ask="ask_1"][data-ask-state="open"]');
   await expect(card).toContainText("Truncate the middle, or hide the project?");
   await expect(card).toContainText("#1448");

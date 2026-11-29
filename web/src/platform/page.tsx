@@ -44,7 +44,7 @@ import { MachinesPage } from "./pages/machines";
 import { runs } from "./runs";
 import { runTitle } from "./runs-text";
 import { titleOf } from "./titles";
-import { lastProject, notePlace, placeOf } from "./places-kept";
+import { lastProject, notePlace } from "./places-kept";
 import { seenReady, subscribeSeen } from "../shared/seen";
 import { barProject, where } from "./where";
 import { KeysSheetLayer } from "../shared/kit/frame/keys-sheet";
@@ -297,13 +297,13 @@ function useFind(r: Route): string | null {
   return lost;
 }
 
-/** The app opened at `/` (not a step to it inside the page): it goes back
- * to where you were in your last project (Arugula #989, decision 4). */
+/** The app opened at `/` (not a step to it inside the page): it opens your
+ * last project's Overview (Arugula #989, decision 4; #1617). */
 let reopening = location.pathname === "/" && location.search === "";
 
-/** Keep where you are, per project; and on opening the app, go back there
- * once your prefs and projects have loaded. A project you've never opened
- * a page of opens on its Overview; with no project kept, the list stays. */
+/** Keep where you are, per project (the switcher opens a project there);
+ * and on opening the app, go to your last project's Overview once your prefs
+ * and projects have loaded. With no project kept, the list stays. */
 function useWhereIWas(r: Route) {
   useSubscribe(subscribeSeen);
   const ready = session.state === "ready";
@@ -317,7 +317,7 @@ function useWhereIWas(r: Route) {
     reopening = false;
     const project = lastProject();
     if (!project || !session.project(project)) return;
-    go(placeOf(project) ?? pathOf({ page: "project", project }, names), true);
+    go(pathOf({ page: "project", project }, names), true);
   }, [r.page, ready, seenReady()]);
 }
 
