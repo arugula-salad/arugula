@@ -153,7 +153,7 @@
 .ov-bar i {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--joy);
 }
 .ov-says {
   margin: 0;

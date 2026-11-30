@@ -983,7 +983,7 @@ a.k-ref:hover {
   color: var(--ink);
 }
 .k-tab[aria-selected="true"] {
-  border-bottom-color: var(--ink);
+  border-image: var(--joy) 1;
   font-weight: 600;
 }
 .k-tab-title {
@@ -1702,7 +1702,7 @@ button.k-foot-key:hover {
   padding: 0;
   border: 0;
   border-radius: 8px;
-  background: var(--accent-fill);
+  background: var(--joy);
   color: var(--on-accent);
   cursor: pointer;
 }

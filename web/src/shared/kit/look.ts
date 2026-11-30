@@ -1,9 +1,9 @@
 // Look (design lift §4.3, §4.4): the page's role tokens (./tokens.css)
 // painted from the brand and three sliders, light↔dark, cool↔warm and
-// flat↔deep, each 0 to 1. A preset (Arugula, the default, and four
-// others) is the accent's hue and loudness and the neutrals' tint in each
-// theme; the sliders move the neutrals (surfaces, ink and lines) from
-// there. Needs-you amber, failing red and in-review blue are the same
+// flat↔deep, each 0 to 1. A preset (Lagoon, the default, and six others)
+// is the accent's hue and loudness, the neutrals' tint and the five joy
+// colors in each theme (Joy, #1679); the sliders move the neutrals
+// (surfaces, ink and lines) from there. Needs-you amber, failing red and in-review blue are the same
 // whatever the preset. Whatever the sliders, every word reads at WCAG AA
 // (4.5:1) on the surfaces it sits on. Ported from the brand v2 prototype's
 // `theme()` (design-pass/prototypes/brand2).
@@ -139,6 +139,11 @@ export interface Hue {
   chroma: number;
   tint: number;
   tintStrength: number;
+  /** In light, a bright fill's OKLCH lightness: 0.86 unless set. */
+  fill?: number;
+  /** The joy colors (#1679), `#rrggbb`, the gradient's three first; unset,
+   * they step around the wheel from the accent (`joyOf`). */
+  joy?: string[];
 }
 
 /** A named starting point: its hues in each theme, and where it puts the
@@ -150,20 +155,44 @@ export interface Preset {
   light: Hue;
   warmth: number;
   depth: number;
+  /** Where light starts the light slider: 38 of the light range's 49
+   * unless set. */
+  paper?: number;
 }
 
 const both = (h: Hue) => ({ dark: h, light: h });
 
-/** Arugula first, the default: Aaron's picks after brand v2 (plan §4.4),
- * a near-black with a faint blue tint and a saturated green (#78ce57), and
- * a flat, faintly cool grey paper with no tint, a deep olive-green
- * (#3e5a05) and bright fills. */
+/** Lagoon first, the default (Joy, #1679, Aaron's seq 557): teal-black
+ * surfaces and a teal accent (#3fd8c6), a pale teal paper with a deep teal
+ * (#0b6b60) and bright fills, and joy in green, teal, violet, magenta and
+ * apricot. Then Violet, the same in violet, and Calm, the brand v2 look
+ * that was Arugula until Joy (plan §4.4): a near-black with a faint blue
+ * tint and a saturated green (#78ce57), and a flat, faintly cool grey
+ * paper with no tint, a deep olive-green (#3e5a05) and bright fills. */
 export const PRESETS: Preset[] = [
   {
-    id: "arugula",
-    name: "Arugula",
-    dark: { hue: 138, chroma: 1.4, tint: 243, tintStrength: 1 },
-    light: { hue: 128, chroma: 1.38, tint: 0, tintStrength: 0 },
+    id: "lagoon",
+    name: "Lagoon",
+    dark: { hue: 183, chroma: 1, tint: 214, tintStrength: 1, joy: ["#8bdc6a", "#3fd8c6", "#a594ff", "#f06bc9", "#ffa26b"] },
+    light: { hue: 182, chroma: 1.35, tint: 195, tintStrength: 0.9, fill: 0.78, joy: ["#4fa82a", "#14a89a", "#7c5cff", "#d63fa6", "#f07a2e"] },
+    warmth: 0.5,
+    depth: 0,
+    paper: 0.5,
+  },
+  {
+    id: "violet",
+    name: "Violet",
+    dark: { hue: 289, chroma: 1.2, tint: 286, tintStrength: 1.6, joy: ["#a594ff", "#f06bc9", "#ffa26b", "#45d3c4", "#8bdc6a"] },
+    light: { hue: 284, chroma: 1.5, tint: 292, tintStrength: 1.2, fill: 0.68, joy: ["#7c5cff", "#d63fa6", "#f07a2e", "#14a89a", "#4fa82a"] },
+    warmth: 0.5,
+    depth: 0,
+    paper: 0.5,
+  },
+  {
+    id: "calm",
+    name: "Calm",
+    dark: { hue: 138, chroma: 1.4, tint: 243, tintStrength: 1, joy: ["#78ce57", "#4fc9a8", "#5fb3d9", "#8fb4dc", "#c9b26b"] },
+    light: { hue: 128, chroma: 1.38, tint: 0, tintStrength: 0, joy: ["#6cc417", "#1fae8c", "#2c8fcf", "#255387", "#b08f2a"] },
     warmth: 0,
     depth: 0,
   },
@@ -173,13 +202,17 @@ export const PRESETS: Preset[] = [
   { id: "graphite-acid", name: "Graphite & acid", ...both({ hue: 114, chroma: 1.7, tint: 0, tintStrength: 0 }), warmth: 0.5, depth: 0.6 },
 ];
 
-/** The preset with this id, or Arugula. */
+/** The preset with this id, or Lagoon: Arugula, the default before Joy,
+ * is Lagoon too, as nobody can tell it from a pick (#1679). */
 export const preset = (id?: string): Preset => PRESETS.find((p) => p.id === id) ?? PRESETS[0];
 
-/** Where a preset starts the sliders in a theme: the darkest dark, or a
- * grey paper (38 of the light range's 49, Aaron's), and the preset's warmth
- * and depth. */
-export const sliders = (dark: boolean, p: Preset = PRESETS[0]): Sliders => ({ light: dark ? 1 : 38 / 49, warmth: p.warmth, depth: p.depth });
+/** The look a Doc wears: Calm, the brand's look before Joy. */
+const CALM = preset("calm");
+
+/** Where a preset starts the sliders in a theme: the darkest dark, or its
+ * paper (a grey one, 38 of the light range's 49, Aaron's, unless it says),
+ * and the preset's warmth and depth. */
+export const sliders = (dark: boolean, p: Preset = PRESETS[0]): Sliders => ({ light: dark ? 1 : (p.paper ?? 38 / 49), warmth: p.warmth, depth: p.depth });
 
 /** The fixed signals' OKLCH hues: needs-you amber, failing red, in-review
  * blue. */
@@ -231,6 +264,20 @@ function accentText(h: number, C: number, dark: boolean, on: Rgb[], fill?: Rgb):
   return c;
 }
 
+/** The status colors (Joy, #1679): the same in every preset, Calm's at its
+ * own sliders, each stepped only where a surface needs it to read. */
+const STATUS = {
+  dark: { needs: "#eea54a", fail: "#ec6c5f", review: "#8fb4dc", done: "#6fc884" },
+  light: { needs: "#764300", fail: "#952b23", review: "#255387", done: "#07602b" },
+};
+
+const status = (s: typeof STATUS.dark, on: Rgb[], dark: boolean) => ({
+  needs: lift(channels(s.needs), on, dark),
+  fail: lift(channels(s.fail), on, dark),
+  review: lift(channels(s.review), on, dark),
+  done: lift(channels(s.done), on, dark),
+});
+
 /** The neutrals, ink and fixed signals for a theme and sliders, tinted by
  * the preset's hue. */
 function neutrals(dark: boolean, s: Sliders, hue: Hue) {
@@ -246,7 +293,7 @@ function neutrals(dark: boolean, s: Sliders, hue: Hue) {
   // color.
   const tc = hue.tintStrength * (dark ? 0.026 : 0.02);
   const r = (hue.tint * Math.PI) / 180;
-  const cap = dark ? 0.024 : 0.028;
+  const cap = (dark ? 0.024 : 0.028) * Math.max(1, hue.tintStrength);
   const N = (k: number, l: number): Rgb => {
     const [L0, a, b] = oklab(hsl(wh, sat * k, l));
     let [A, B] = [a + tc * Math.cos(r) * k, b + tc * Math.sin(r) * k];
@@ -274,9 +321,7 @@ function neutrals(dark: boolean, s: Sliders, hue: Hue) {
       on,
       dim: lift(N(0.6, 65), on, true),
       wellDim: lift(N(0.5, 66), [v.well, v.raised], true),
-      needs: lift(channels("#eea54a"), on, true),
-      fail: lift(channels("#ec6c5f"), on, true),
-      review: lift(channels("#8fb4dc"), on, true),
+      ...status(STATUS.dark, on, true),
       onNeeds: channels("#2a1d00"),
       lines: [0.085, 0.16, 0.035],
       shadow: 1,
@@ -301,9 +346,7 @@ function neutrals(dark: boolean, s: Sliders, hue: Hue) {
     on,
     dim: lift(N(0.8, 40), on, false),
     wellDim: lift(N(0.8, 36), [v.well, v.raised], false),
-    needs: lift(channels("#8f5000"), on, false),
-    fail: lift(channels("#b3342a"), on, false),
-    review: lift(channels("#2c64a3"), on, false),
+    ...status(STATUS.light, on, false),
     onNeeds: channels("#ffffff"),
     lines: [0.13, 0.25, 0.04],
     shadow: 0.5,
@@ -379,7 +422,7 @@ export function paint(dark: boolean, s: Sliders, p: Preset = PRESETS[0]): Record
   // brighter than the accent's words: in light, a loud or yellow-green
   // accent stays bright, with dark words on it, rather than going olive.
   const lit = !dark && (own.chroma > 1.3 || (own.hue >= 85 && own.hue <= 118));
-  const bright = lit ? lch(0.86, (0.14 + 0.02 * own.chroma) * own.chroma, own.hue) : undefined;
+  const bright = lit ? lch(own.fill ?? 0.86, (0.14 + 0.02 * own.chroma) * own.chroma, own.hue) : undefined;
   const accent = accentText(own.hue, (dark ? 0.126 : 0.14) * own.chroma, dark, [...b.on, b.well], bright);
   const fill = bright ?? accent;
   let onAccent: Rgb = [255, 255, 255];
@@ -388,7 +431,7 @@ export function paint(dark: boolean, s: Sliders, p: Preset = PRESETS[0]): Record
     onAccent = lch(l, 0.05, own.hue);
     for (let i = 0; i < 20 && contrast(toHex(onAccent), toHex(fill)) < FLOOR; i++) onAccent = lch((l -= 0.02), 0.05, own.hue);
   }
-  const hue = (h: keyof typeof HUES) => toHex(tone(HUES[h], dark, b.on));
+  const joy = joyOf(own, dark, onAccent);
   const [line, lineStrong, hover] = b.lines;
   const [dp, k] = [s.depth, b.shadow];
   return {
@@ -415,7 +458,9 @@ export function paint(dark: boolean, s: Sliders, p: Preset = PRESETS[0]): Record
     needs: toHex(b.needs),
     fail: toHex(b.fail),
     review: toHex(b.review),
-    done: hue("green"),
+    done: toHex(b.done),
+    // Joy (#1679): five fills for the layer, the gradient (--joy) the first three.
+    ...Object.fromEntries(joy.map((c, i) => [`joy-${i + 1}`, toHex(c)])),
     // A PR's state (#1566): GitHub's own colours (Primer's, dark and light), lifted to read.
     ...Object.fromEntries(Object.entries(GH).map(([k, [d, l]]) => [`gh-${k}`, toHex(lift(channels(dark ? d : l), b.on, dark))])),
     // Flat to deep: the shadows, a top highlight and a sheen, none at 0.
@@ -435,6 +480,30 @@ const GH = {
   queued: ["#d29922", "#9a6700"],
   draft: ["#9198a1", "#59636e"],
 } as const;
+
+// ---- joy (#1679)
+
+/** Where a preset that names no joy colors finds them: steps around the
+ * OKLCH wheel from its accent, Violet's (violet, magenta, apricot, teal,
+ * green). */
+const JOY_STEPS = [0, 55, 125, -105, -155];
+
+/** A preset's five joy colors in a theme: its own, or stepped from its
+ * accent's hue (one that lands on failing's red is moved off it), each
+ * lifted until a mark on it (--on-accent's: the brand's letter, a win's ✓)
+ * reads at 3:1. */
+function joyOf(own: Hue, dark: boolean, on: Rgb): Rgb[] {
+  const away = (h: number) => {
+    const d = ((h - SIGNAL_HUES.fail + 540) % 360) - 180;
+    return Math.abs(d) < 30 ? (SIGNAL_HUES.fail + (d < 0 ? -30 : 30) + 360) % 360 : h;
+  };
+  const base = own.joy?.map(channels) ?? JOY_STEPS.map((s) => lch(dark ? 0.78 : 0.62, 0.15, away((own.hue + s + 360) % 360)));
+  const up = luminance(toHex(on)) < 0.18;
+  return base.map((c) => {
+    for (let i = 0; i < 50 && contrast(toHex(c), toHex(on)) < 3; i++) c = c.map((v) => Math.round(up ? v + (255 - v) * 0.06 : v * 0.94));
+    return c;
+  });
+}
 
 /** Halfway between two colors. */
 const N2 = (a: Rgb, b: Rgb): Rgb => a.map((v, i) => Math.round((v + b[i]) / 2));
@@ -487,10 +556,10 @@ export function uiOf(t: Record<string, string>, dark: boolean): Ui {
   );
 }
 
-/** The prototype kit's colors (shared/ui/runner.html): Arugula's at its
- * own sliders, on a Doc's paper rather than the well. */
+/** The prototype kit's colors (shared/ui/runner.html): Calm's at its own
+ * sliders, as a Doc's, on a Doc's paper rather than the well. */
 export function paperUi(dark: boolean): Ui {
-  const t = paint(dark, sliders(dark));
+  const t = paint(dark, sliders(dark, CALM), CALM);
   return uiOf({ ...t, well: t.paper, "well-ink": t.ink, "well-dim": t["ink-dim"] }, dark);
 }
 
@@ -506,13 +575,13 @@ export function ansi(t: Record<string, string>, dark: boolean): string[] {
   return [t["card-raised"], ...base, t["well-dim"], t["ink-faint"], ...bright, t["well-ink"]];
 }
 
-/** A Doc's house pair (#729): Arugula at its own sliders, whatever the
+/** A Doc's house pair (#729): Calm at its own sliders, whatever the
  * reader picked, so a shared Doc reads the same for everyone. Its tokens
  * without the `--doc-` (`paper`, `ink-soft`, `leaf-soft`…), which the app
  * and the share page set on the root, and shared/docs/colours.json holds
  * for the daemon. */
 export function house(dark: boolean): Record<string, string> {
-  const t = paint(dark, sliders(dark));
+  const t = paint(dark, sliders(dark, CALM), CALM);
   const paper = t.paper;
   const on = [paper, t["card-raised"]].map(channels);
   const line = mix(paper, t.ink, 0.2);

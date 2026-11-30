@@ -3,13 +3,13 @@
 // the preview. One dialog, Look (`s`, the top bar's Look, the phone's
 // settings menu and Go to…): Settings has no Appearance of its own (Lift 7).
 
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { control } from "../controls";
 import { useBindings } from "../keys";
 import { usePhone, useSubscribe } from "./hooks";
 import { Modal } from "./modal";
-import { appearance, isDefaultAppearance, lookSliders, onAppearance, resetAppearance, setAppearance, setPreset, THEMES } from "../appearance";
-import { PRESETS, type Sliders } from "../kit/look";
+import { appearance, isDefaultAppearance, isLight, lookSliders, onAppearance, resetAppearance, setAppearance, setPreset, THEMES } from "../appearance";
+import { paint, PRESETS, sliders, type Preset, type Sliders } from "../kit/look";
 
 let shown = false;
 const listeners = new Set<() => void>();
@@ -62,7 +62,7 @@ function close() {
   changed();
 }
 
-/** Back to nothing picked: Dark, Arugula and its sliders. */
+/** Back to nothing picked: Dark, Lagoon and its sliders. */
 function ResetAppearance() {
   useSubscribe(onAppearance);
   return (
@@ -119,11 +119,9 @@ function AppearanceControls() {
         ))}
       </div>
       <h3 id="appearance-preset">Preset</h3>
-      <div class="seg" role="radiogroup" aria-labelledby="appearance-preset">
+      <div class="appearance-presets" role="radiogroup" aria-labelledby="appearance-preset">
         {PRESETS.map((p) => (
-          <button key={p.id} type="button" role="radio" aria-checked={a.preset === p.id} class={a.preset === p.id ? "on" : undefined} data-preset-choice={p.id} onClick={() => setPreset(p.id)}>
-            {p.name}
-          </button>
+          <PresetCard key={p.id} p={p} dark={!isLight(a)} on={a.preset === p.id} />
         ))}
       </div>
       <h3>Look</h3>
@@ -145,5 +143,29 @@ function AppearanceControls() {
         ))}
       </div>
     </div>
+  );
+}
+
+/** A preset as a card: its own colors in the theme now, at its own
+ * sliders (the canvas, a section with a line of ink and the accent, and
+ * the joy gradient's three), beside its name, as the picker before Look
+ * showed a palette (#1679). */
+function PresetCard({ p, dark, on }: { p: Preset; dark: boolean; on: boolean }) {
+  const t = useMemo(() => paint(dark, sliders(dark, p), p), [p, dark]);
+  return (
+    <button type="button" role="radio" aria-checked={on} class={on ? "appearance-preset on" : "appearance-preset"} data-preset-choice={p.id} onClick={() => setPreset(p.id)}>
+      <span class="preset-sample" style={{ background: t.canvas }} aria-hidden="true" data-preset-sample>
+        <span class="preset-sample-section" style={{ background: t.section }}>
+          <i style={{ background: t.ink }} />
+          <i style={{ background: t.accent }} />
+        </span>
+        <span class="preset-sample-joy">
+          {[1, 2, 3].map((n) => (
+            <i key={n} style={{ background: t[`joy-${n}`] }} />
+          ))}
+        </span>
+      </span>
+      {p.name}
+    </button>
   );
 }

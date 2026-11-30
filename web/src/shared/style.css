@@ -8147,6 +8147,45 @@ button.thread-quote:hover {
 /* A theme not picked reads at 4.5:1 on the segments' fill in Latte too. */
 .appearance-controls .seg > button:not(.on) { color: var(--ink); }
 
+/* The presets as cards, each in its own colors beside its name (#1679). */
+.appearance-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 6px;
+}
+
+.appearance-preset {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.appearance-preset:hover { background: var(--hover); }
+.appearance-preset.on { border-color: var(--accent); font-weight: 600; }
+
+.preset-sample {
+  display: grid;
+  gap: 4px;
+  flex: none;
+  width: 44px;
+  padding: 5px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.preset-sample :is(.preset-sample-section, .preset-sample-joy) { display: flex; gap: 3px; }
+.preset-sample-section { padding: 3px; border-radius: 2px; }
+.preset-sample-section i { width: 14px; height: 3px; border-radius: 2px; }
+.preset-sample-joy i { width: 8px; height: 8px; border-radius: 50%; }
+
 .appearance-sliders {
   display: grid;
   gap: 8px;

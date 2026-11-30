@@ -11,7 +11,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { houseColours } from "../src/shared/appearance";
-import { paint, sliders } from "../src/shared/kit/look";
+import { paint, preset, sliders } from "../src/shared/kit/look";
 import { cssVar, HUES, hex, NAMES, resolve, usesNames } from "../src/shared/docs/colours";
 import { buildChart, checkChart, checkSpec, niceTicks, parseChart, summary, type El, type Spec } from "../src/shared/ui/chart";
 import { assetName, checkEmbeds, checkPrototype, checkSvg, fences, prototypeInfo, imageRefs, plain, svgUrl } from "../src/shared/ui/embeds";
@@ -270,9 +270,10 @@ test("the named colours are the house pair's Doc tokens, in both schemes", () =>
     const house = houseColours(scheme);
     for (const name of NAMES) expect(hex(name, scheme), `${name} ${scheme}`).toBe(house[cssVar(name).slice("--doc-".length)]);
   }
-  // The pair is the look's paper, as kit/look.ts paints Arugula.
-  expect(houseColours("dark").paper).toBe(paint(true, sliders(true)).paper);
-  expect(houseColours("light").paper).toBe(paint(false, sliders(false)).paper);
+  // The pair is the look's paper, as kit/look.ts paints Calm (#1679).
+  const calm = preset("calm");
+  expect(houseColours("dark").paper).toBe(paint(true, sliders(true, calm), calm).paper);
+  expect(houseColours("light").paper).toBe(paint(false, sliders(false, calm), calm).paper);
   // style.css defines no colour of a Doc's: a chart's default series are
   // the first four hues.
   expect(tokens(".doc")).toMatchObject(Object.fromEntries(["--c1", "--c2", "--c3", "--c4"].map((c, i) => [c, `var(--doc-${HUES[i]})`])));

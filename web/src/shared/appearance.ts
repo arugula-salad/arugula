@@ -1,5 +1,5 @@
 // How the page looks, on this device: a theme (dark, light, or the
-// system's pick), a preset (Arugula unless picked) and Look's three
+// system's pick), a preset (Lagoon unless picked) and Look's three
 // sliders (kit/look.ts).
 // Kept in this browser (and, on arugula.io, in a cookie every arugula.io
 // host reads: appearance-cookie.ts), applied before the first draw so a
@@ -46,7 +46,8 @@ export type Theme = (typeof THEMES)[number]["id"];
 export interface Appearance extends Omit<Sliders, "light"> {
   /** Dark unless picked; "system" follows the system's. */
   theme: Theme;
-  /** A preset's id (kit/look.ts's PRESETS): Arugula unless picked. */
+  /** A preset's id (kit/look.ts's PRESETS): Lagoon unless picked; a
+   * stored Arugula, the default before Joy (#1679), is Lagoon too. */
   preset: string;
   /** The light slider, or null for the theme's own (each theme starts
    * somewhere else). */
@@ -62,7 +63,7 @@ const slider = <D,>(v: unknown, d: D) => (typeof v === "number" && v >= 0 && v <
 
 /** A stored appearance, or one from before the brand: its theme stays (a
  * light palette from before Look is Light, "system" is System, any other
- * Dark), and sliders set for the interim look start again at Arugula's. */
+ * Dark), and sliders set for the interim look start again at Lagoon's. */
 export function parseAppearance(raw: string): Appearance | null {
   try {
     const v = JSON.parse(raw) as (Partial<Appearance> & { palette?: string }) | null;
@@ -167,7 +168,7 @@ export function onAppearance(fn: () => void): () => void {
 /** The sliders as they paint: the light slider's own value, or the
  * theme's. */
 export function lookSliders(a: Appearance = current): Sliders {
-  return { light: a.light ?? sliders(!isLight(a)).light, warmth: a.warmth, depth: a.depth };
+  return { light: a.light ?? sliders(!isLight(a), preset(a.preset)).light, warmth: a.warmth, depth: a.depth };
 }
 
 /** Picks a preset: its hues, and the warmth and depth it starts at. */
@@ -176,7 +177,7 @@ export function setPreset(id: string) {
   setAppearance({ preset: p.id, warmth: p.warmth, depth: p.depth });
 }
 
-/** Back to nothing picked: Dark, Arugula, its sliders. */
+/** Back to nothing picked: Dark, Lagoon, its sliders. */
 export const resetAppearance = () => setAppearance(DEFAULT);
 
 export const isDefaultAppearance = (a: Appearance = current) => (Object.keys(DEFAULT) as (keyof Appearance)[]).every((k) => a[k] === DEFAULT[k]);
@@ -212,7 +213,7 @@ function applyHouse(scheme: Scheme, root: HTMLElement) {
 
 /** Puts the appearance on the document: kit/tokens.css's role tokens, as
  * kit/look.ts paints them from the theme, the preset and the sliders
- * (tokens.css holds Arugula dark's, for a page that never runs this). */
+ * (tokens.css holds Lagoon dark's, for a page that never runs this). */
 export function apply() {
   const { tokens, palette: p } = look();
   const root = document.documentElement;
