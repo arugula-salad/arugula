@@ -276,7 +276,7 @@ function GoTo({ scope, mode, initial }: { scope: Scope; mode: string | null; ini
             </li>
           ))}
         </ul>
-        <p class="k-goto-foot m-meta">
+        <p class="k-goto-foot m-meta" data-key-chip>
           <span>
             <Kbd keys="↵" /> go
           </span>

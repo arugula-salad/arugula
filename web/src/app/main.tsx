@@ -22,6 +22,7 @@ import "../shared/fields.css";
 // The one button set (UI audit #158), last: what it draws, it draws everywhere.
 import "../shared/buttons.css";
 import { apply as applyAppearance } from "../shared/appearance";
+import { watchKeyboard } from "../shared/ui/keyboard";
 import { chat } from "../shared/chat-store";
 import { followChatBadge, setupDesktop } from "../shared/desktop";
 import { setProtoOrigin } from "../shared/ui/prototype-frame";
@@ -53,6 +54,7 @@ import { PlatformPage } from "../platform/page";
 // app.arugula.io, the one picked on control's page too (the cookie,
 // shared/appearance-cookie.ts).
 applyAppearance();
+watchKeyboard();
 // In the desktop app: macOS's buttons over the bar's left end, Linux's
 // own buttons in it (the bar's CSS reads this).
 setupDesktop();
