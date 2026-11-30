@@ -20,6 +20,7 @@ import { startPageKey } from "../src/shell/local-key";
 import { PlatformApiContext } from "../src/shared/platform-api";
 import { MenuLayer, PromptLayer } from "../src/shared/ui/menu";
 import { apply as applyAppearance } from "../src/shared/appearance";
+import { watchKeyboard } from "../src/shared/ui/keyboard";
 import { AppearanceLayer } from "../src/shared/ui/appearance";
 import { platformApi } from "../src/platform/api";
 import { PlatformPage } from "../src/platform/page";
@@ -142,6 +143,7 @@ setHomeMachine(SUITE);
 
 // The reader's Look, and its keys (`s`, `t`, `d`), as the app's (app/main.tsx).
 applyAppearance();
+watchKeyboard();
 
 // In the frame, as app.html's root is (shared/frame.css).
 const root = document.getElementById("root")!;

@@ -31,6 +31,7 @@ import "../shared/fields.css";
 // The one button set (UI audit #158), last: what it draws, it draws everywhere.
 import "../shared/buttons.css";
 import { apply as applyAppearance } from "../shared/appearance";
+import { watchKeyboard } from "../shared/ui/keyboard";
 import { AppearanceLayer } from "../shared/ui/appearance";
 import { Client } from "./client";
 import { directory } from "./hosts";
@@ -67,6 +68,7 @@ import { followMachine, machineTelemetryChanged, MachineTelemetryLayer } from ".
 // (M19, `#link=…`) needs no account: its key is in the fragment.
 // This device's palette and finish, before anything draws.
 applyAppearance();
+watchKeyboard();
 // UI audit #149: a link made since says when it ends, after the key.
 const linkMatch = /^#link=([0-9a-f]+)\.([0-9a-f]{64})\.([0-9a-f]{64})\.([0-9a-f]{64})(?:\.(\d+))?$/.exec(location.hash);
 // A read-only link says what it is and waits to be opened: nothing is
