@@ -109,9 +109,9 @@ export function tagAt(
 }
 
 /** What `@word/session` may be read as (Arugula #1653), when no tag of the
- * message's says: `machine` the room's agent whose handle `word` is (its
- * owner's name with it), `person` the name of the room's person whose word
- * it is, and `lead` the board a machine's session leads ("Design lift"). */
+ * message's says: `person` the name of the room's person whose word it is,
+ * `machine` the room's agent whose handle `word` is (its owner's name with
+ * it), and `lead` the board a machine's session leads ("Design lift"). */
 export interface RoleLookup {
   machine: (word: string) => { machine: string; owner_name: string } | undefined;
   person: (word: string) => string | undefined;
@@ -122,12 +122,12 @@ export interface RoleLookup {
  * name's (`chief-of-staff-prj-…`). */
 const CHIEF_SLUG = /^(?:cos|chief-of-staff(?:-[\p{L}\p{N}-]*)?)$/u;
 
-/** An `@machine/session` or `@person/cos` at the start of `from` drawn as
- * the role it names (Arugula #1653): an old `@dust/cos` or
- * `@dust/chief-of-staff-prj-…` as "Aaron's chief of staff", a lead's
- * session as "Design lift lead", `@jake/cos` as "Jake's chief of staff".
- * A machine with the word wins over a person: old messages meant it. Null
- * for any other session, which stays a machine's chip. Display only. */
+/** An `@person/cos` or `@machine/session` at the start of `from` drawn as
+ * the role it names (Arugula #1653): `@jake/cos` as "Jake's chief of
+ * staff", an old `@dust/cos` or `@dust/chief-of-staff-prj-…` as "Aaron's
+ * chief of staff", a lead's session as "Design lift lead". A person's word
+ * wins over a machine called the same, as control reads it. Null for any
+ * other session, which stays a machine's chip. Display only. */
 export function roleAt(from: string, find: RoleLookup): { len: number; kind: "cos" | "lead"; name: string } | null {
   const m = /^@([\p{L}\p{N}_.-]+)\/([\p{L}\p{N}_.-]+)/u.exec(from);
   if (!m) return null;
@@ -135,14 +135,15 @@ export function roleAt(from: string, find: RoleLookup): { len: number; kind: "co
   const session = m[2]!.replace(/[.-]+$/, "").toLowerCase();
   if (!word || !session || m[1]!.length !== word.length) return null;
   const len = 1 + m[1]!.length + 1 + session.length;
+  const person = session === "cos" ? find.person(word) : undefined;
+  if (person) return { len, kind: "cos", name: cosName(person) };
   const machine = find.machine(word);
   if (machine) {
     if (CHIEF_SLUG.test(session)) return { len, kind: "cos", name: cosName(machine.owner_name) };
     const board = find.lead(machine.machine, session);
     return board ? { len, kind: "lead", name: `${board} lead` } : null;
   }
-  const person = session === "cos" ? find.person(word) : undefined;
-  return person ? { len, kind: "cos", name: cosName(person) } : null;
+  return null;
 }
 
 /** The line under the composer: who a post here reaches. */

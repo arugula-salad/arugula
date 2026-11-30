@@ -65,7 +65,7 @@ test("another person's chief of staff is tagged by their account and drawn by th
 test("an old @machine/session is drawn as the role it names, never the machine's path (Arugula #1653)", () => {
   const find = {
     machine: (w) => (w === "dust" ? { machine: "m_dust", owner_name: "Aaron Biller" } : undefined),
-    person: (w) => (w === "jake" ? "Jake" : w === "dust" ? "Dusty" : undefined),
+    person: (w) => (w === "jake" ? "Jake" : undefined),
     lead: (m, s) => (m === "m_dust" && s === "design-lift" ? "Design lift" : undefined),
   };
   assert.deepEqual(roleAt("@dust/cos thanks", find), { len: 9, kind: "cos", name: "Aaron's chief of staff" });
@@ -75,4 +75,8 @@ test("an old @machine/session is drawn as the role it names, never the machine's
   assert.deepEqual(roleAt("@jake/cos", find), { len: 9, kind: "cos", name: "Jake's chief of staff" });
   assert.equal(roleAt("@jake/docs", find), null);
   assert.equal(roleAt("@nobody/cos", find), null);
+  // dust is a person's word too: theirs wins, as control reads it.
+  const clash = { ...find, person: (w) => (w === "dust" ? "Dusty Rhodes" : undefined) };
+  assert.deepEqual(roleAt("@dust/cos", clash), { len: 9, kind: "cos", name: "Dusty's chief of staff" });
+  assert.deepEqual(roleAt("@dust/chief-of-staff-prj-1", clash).name, "Aaron's chief of staff");
 });

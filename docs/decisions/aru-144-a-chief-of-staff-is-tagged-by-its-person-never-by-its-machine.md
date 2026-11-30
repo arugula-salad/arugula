@@ -11,7 +11,7 @@ options:
   - id: "a"
     label: "By account plus role: `@cos` is yours, `@<person>/cos` is theirs"
     how: "A tag resolves at send time to the session leading that account's staff room in the room's project. The @ menu offers \"Jake's chief of staff\" right under \"Jake\", and the tag carries Jake's account (`ChatTag::Cos { account }`). Machine-prefixed session tags leave the menu's defaults: they show once you type a machine's name. Old `@dust/cos` and lead-session chips are drawn as the role."
-    tradeoff: "A second written form (`@jake/cos`) beside `@<machine>/cos`. Where a person's word and a machine's name clash, the text alone can't tell them apart: the account on the tag decides, and an old message without one means the machine."
+    tradeoff: "A second written form (`@jake/cos`) beside `@<machine>/cos`. Where a person's word and a machine's name clash, the person wins, as a bare `@word` already did, so that machine's chief of staff is reached as its owner's (`@<owner>/cos`)."
   - id: "b"
     label: "By machine, as today"
     how: "`@dust/cos` keeps naming the chief of staff on dust; the menu lists every machine and its sessions."
@@ -69,11 +69,12 @@ every machine and its sessions before you'd typed a letter.
 - **Machine prefixes leave the defaults.** With nothing typed, the @ menu
   shows no machine and no session. Typing part of a machine's name offers
   the machine. Its sessions show after `machine/`.
-- **Name clashes.** In the menu, a person's chief of staff wins over a
-  machine with the same word, and the machine isn't offered. In a post,
-  the account on the tag wins over the text. A post with no such tag, as
-  every old message is, reads `@<word>/cos` as the machine's first, as it
-  always did.
+- **Name clashes.** A person's word wins over a machine called the same,
+  in the menu (the machine isn't offered) and in a post, with or without
+  the tag. That's how a bare `@word` already resolved: before this, an
+  `@<word>/cos` that clashed mentioned the person and told the machine
+  nothing. The tag's account is checked against the room's people and the
+  post's text.
 - **Old chips** that name a chief of staff's session (`@dust/cos`,
   `@dust/chief-of-staff-prj-…`) are drawn as "@Aaron's chief of staff" (the
   machine's owner's), and a board lead's session as "@Design lift lead".
