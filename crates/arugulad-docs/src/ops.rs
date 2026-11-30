@@ -405,6 +405,15 @@ pub struct DocMoveArgs {
     pub project: Option<String>,
 }
 
+/// `doc move` takes a Doc kept on this machine: a team Doc's `pdc_` id stays
+/// in its project (Arugula #1649).
+fn kept_here(doc: &str) -> Result<(), String> {
+    if doc.starts_with("pdc_") {
+        return Err("pdc_… is a team Doc: it stays in its project. doc move takes a Doc kept on this machine (doc list shows them).".into());
+    }
+    Ok(())
+}
+
 impl McpOp<Docs> for DocMove {
     const SURFACE: Surface = Surface::Kind {
         tool: "doc",
@@ -415,6 +424,7 @@ impl McpOp<Docs> for DocMove {
     type Answer = serde_json::Value;
 
     async fn args(_: &Call<'_>, a: &DocMoveArgs) -> Result<(String, DocMoveRequest), String> {
+        kept_here(&a.doc)?;
         Ok((a.doc.clone(), DocMoveRequest { project: a.project.clone() }))
     }
 
@@ -455,6 +465,15 @@ mod tests {
 
     fn chosen(team: bool, person: Option<&str>) -> Chosen {
         Chosen { id: "prj_1".into(), name: "Rhythm".into(), team, person: person.map(Into::into), rule: Rule::Asked }
+    }
+
+    /// Arugula #1649: a team Doc's id gets a plain sentence, not "isn't a Doc id".
+    #[test]
+    fn doc_move_refuses_a_team_docs_id_plainly() {
+        let why = kept_here("pdc_abc123").unwrap_err();
+        assert!(why.starts_with("pdc_… is a team Doc: it stays in its project."), "{why}");
+        assert!(why.contains("doc move takes a Doc kept on this machine"), "{why}");
+        assert_eq!(kept_here("0123456789abcdef"), Ok(()));
     }
 
     /// Arugula #1026: a Doc goes where its project goes, a team's or the
