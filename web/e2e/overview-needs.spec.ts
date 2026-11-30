@@ -189,6 +189,30 @@ test.describe("on a computer", () => {
     await expect(r.getByRole("button", { name: /^Open/ })).toBeVisible();
   });
 
+  test("every row has Open to its source, answered here or not: an approval's staff room at its card, a prompt's agent on its machine (Arugula #1654)", async ({ page }) => {
+    await overview(page);
+    const CARD = item("prp_card", "approval", "Close the stale sessions?", { subject: { type: "proposal", id: "prp_card", url: `/p/${P}/chat`, project: P, room: "room_staff", seq: 9 }, answer: { via: "card", options: ["Close", "Not now"] } });
+    const PROMPT = paneItem("geek", 4);
+    await say(page, [CARD, PROMPT]);
+    const opened = async (id: string) => {
+      await page.evaluate(() => {
+        const w = window as unknown as { __pushed: string[] };
+        w.__pushed = [];
+        const push = history.pushState.bind(history);
+        history.pushState = (s, t, u) => (w.__pushed.push(String(u)), push(s, t, u));
+      });
+      await row(page, id).locator("button[aria-expanded]").first().click();
+      // Answered here, and still Open.
+      await row(page, id).getByRole("button", { name: /^Open/ }).click();
+      return page.evaluate(() => (window as unknown as { __pushed: string[] }).__pushed.at(-1));
+    };
+    await expect(row(page, CARD.id).locator("button[aria-expanded]").first()).toBeVisible();
+    expect(await opened(CARD.id)).toMatch(/\/chat\/room_staff.*9/);
+    await page.goBack();
+    await say(page, [CARD, PROMPT]);
+    expect(await opened(PROMPT.id)).toMatch(/machines\/geek.*4/);
+  });
+
   test("a pane waiting at a gate offers Approve and Expire in its row, answered on its machine with the gate's key (#1546)", async ({ page }) => {
     await overview(page);
     const gate = { member: "delivery", op: "release", gate: "approve-release", env: "local", approvals: 0, needed: 1, source: { kind: "chant" } };
