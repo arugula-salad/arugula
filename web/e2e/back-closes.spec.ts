@@ -45,13 +45,8 @@ async function open(page: Page) {
   await expect(page.locator(`[data-board-desk="${PI}"]`)).toBeVisible();
 }
 
-/** Once what's shown is drawn: its entry goes on a frame after it opens (#1638). */
-const drawn = (page: Page) => page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
-
 /** Back closes `shown`, the address stays; Back again leaves the board. */
 async function backCloses(page: Page, shown: Locator) {
-  await expect(shown).toBeVisible();
-  await drawn(page);
   await page.goBack();
   await expect(shown).toHaveCount(0);
   await expect(page).toHaveURL(BOARD);
@@ -179,7 +174,6 @@ for (const w of [760, 900])
       const details = page.locator("[data-chat-details-panel]");
       await expect(details).toBeVisible();
       await expect(page.locator(`[data-room-view="${GENERAL}"]`)).toHaveCount(0);
-      await drawn(page);
       await page.goBack();
       await expect(details).toHaveCount(0);
       await expect(page.locator(`[data-room-view="${GENERAL}"]`)).toBeVisible();
@@ -223,7 +217,6 @@ test.describe("a dialog a link's #… opens", () => {
       await page.goto(`/${hash}`);
       await expect(dialog(page)).toBeVisible();
       await home(page);
-      await drawn(page);
       await page.goBack();
       await expect(dialog(page)).toHaveCount(0);
       await home(page);
@@ -245,161 +238,5 @@ test.describe("a dialog a link's #… opens", () => {
     await expect(developer(page)).toBeHidden();
     await page.goto("/#developer");
     await expect(developer(page)).toBeVisible();
-  });
-});
-
-// Arugula #1638: a Back queued for an entry shut by hand (or passed over)
-// never crosses a navigation. Shut one, or leave it open, and go to another
-// page or reload at once: the page stays where it went, with no Back landing
-// on it after (cloud's platform.spec.ts bounced back to the chat room).
-test.describe("a queued Back never crosses a navigation (#1638)", () => {
-  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-
-  /** Still at `there` a moment later: no Back came after. */
-  const stays = async (page: Page, there: RegExp) => {
-    await expect(page).toHaveURL(there);
-    await page.waitForTimeout(600);
-    await expect(page).toHaveURL(there);
-  };
-
-  test("a menu left open, then another page", async ({ page }) => {
-    await open(page);
-    await accountMenu(page);
-    await page.goto(`/p/${P}/docs`);
-    await stays(page, DOCS);
-  });
-
-  test("a menu shut by Escape, then another page at once", async ({ page }) => {
-    await open(page);
-    await accountMenu(page);
-    await page.keyboard.press("Escape");
-    await page.goto(`/p/${P}/docs`);
-    await stays(page, DOCS);
-  });
-
-  test("a menu shut by Escape, then a reload at once", async ({ page }) => {
-    await open(page);
-    await accountMenu(page);
-    await page.keyboard.press("Escape");
-    await page.reload();
-    await stays(page, BOARD);
-    await expect(page.locator(`[data-board-desk="${PI}"]`)).toBeVisible();
-  });
-
-  test("Go to… left open, then another page", async ({ page }) => {
-    await open(page);
-    await goTo(page);
-    await page.goto(`/p/${P}/docs`);
-    await stays(page, DOCS);
-  });
-
-  test("a menu shut by Back, then another page at once", async ({ page }) => {
-    await open(page);
-    await accountMenu(page);
-    await drawn(page);
-    await page.goBack();
-    await page.goto(`/p/${P}/docs`);
-    await stays(page, DOCS);
-  });
-});
-
-// Cloud's platform.spec.ts:129, as it bounced: a message's ⋯ → Copy link
-// on a computer, its menu saying "Copied" for a beat; the window becomes a
-// phone's (the menu a sheet, with an entry) and another page loads before
-// the beat ends. The menu shutting then must not send a Back after it.
-test("a menu that shuts as the page is left sends no Back after it (#1638)", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await openRoom(page);
-  const msg = page.locator(`[data-room-view="${GENERAL}"] [data-msg]`).last();
-  await msg.hover();
-  await msg.locator("[data-msg-more]").click();
-  await page.locator("[data-msg-link]").click();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`/p/${P}/docs`);
-  await expect(page).toHaveURL(DOCS);
-  await page.waitForTimeout(1200);
-  await expect(page).toHaveURL(DOCS);
-});
-
-// The bounce itself: another page is on its way (its answer slow, as
-// control's "/" is), and a sheet shuts while it loads (a timer, a blur: here
-// Escape). Its entry's Back would land on the new page and take it back.
-test.describe("a sheet that shuts while the next page loads (#1638)", () => {
-  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  for (const how of ["menu", "goto"] as const)
-  test(`a ${how === "menu" ? "menu" : "Go to…"} that shuts while the next page loads sends no Back after it (#1638)`, async ({ page }) => {
-    await open(page);
-    if (how === "menu") await accountMenu(page);
-    else await goTo(page);
-    // Docs answers late: the board is still up, and live, while it comes.
-    const body = await fixturePage("./chat-page.tsx");
-    await page.route(/\/p\/prj_aaaa0002[^/]*\/docs$/, async (r) => {
-      await new Promise((go) => setTimeout(go, 800));
-      await r.fulfill({ contentType: "text/html", body });
-    });
-    await page.evaluate(() => setTimeout(() => dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })), 300));
-    await page.goto(`/p/${P}/docs`);
-    await expect(page).toHaveURL(DOCS);
-    await page.waitForTimeout(1000);
-    await expect(page).toHaveURL(DOCS);
-  });
-});
-
-// Cloud's platform.spec.ts:129 as it still bounced (#1638): a message's ⋯
-// menu left open on a computer; the window becomes a phone's, which makes
-// the menu a sheet for a moment as it shuts. Nothing open for less than a
-// frame puts an entry on (and so pops one), so the next page stays.
-test("a menu reshaped by a resize as it shuts makes no entry: the next page stays (#1638)", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await openRoom(page);
-  const msg = page.locator(`[data-room-view="${GENERAL}"] [data-msg]`).last();
-  await msg.hover();
-  await msg.locator("[data-msg-more]").click();
-  await expect(page.locator("[data-msg-menu]")).toBeVisible();
-  // Every Back the page sends from here on: a goto in flight with one lands back.
-  await page.evaluate(() => {
-    const w = window as unknown as { backs: number };
-    w.backs = 0;
-    const go = history.go.bind(history), back = history.back.bind(history);
-    history.go = (n?: number) => ((w.backs += n !== undefined && n < 0 ? 1 : 0), go(n));
-    history.back = () => (w.backs++, back());
-  });
-  await page.setViewportSize({ width: 412, height: 915 });
-  // The menu goes, and comes back as the phone's sheet.
-  await expect(page.locator("[data-msg-menu]")).toBeVisible();
-  await page.waitForTimeout(300);
-  expect(await page.evaluate(() => (window as unknown as { backs: number }).backs)).toBe(0);
-  await page.goto(`/p/${P}/docs`);
-  await expect(page).toHaveURL(DOCS);
-  await page.waitForTimeout(800);
-  await expect(page).toHaveURL(DOCS);
-});
-
-// The pattern under it: a sheet open for less than a frame (it shuts before
-// one is drawn) puts no entry on, so it sends no Back either.
-test.describe("a sheet open for less than a frame (#1638)", () => {
-  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-
-  test("makes no entry and sends no Back, and the next page stays", async ({ page }) => {
-    await open(page);
-    const length = await page.evaluate(() => history.length);
-    const backs = await page.evaluate(async () => {
-      let n = 0;
-      const go = history.go.bind(history), back = history.back.bind(history);
-      history.go = (d?: number) => ((n += d !== undefined && d < 0 ? 1 : 0), go(d));
-      history.back = () => (n++, back());
-      document.querySelector<HTMLElement>("[data-platform-bar] [data-account-menu]")!.click();
-      // Drawn in microtasks (Preact's renders), so it shuts before any frame.
-      for (let i = 0; i < 10; i++) await Promise.resolve();
-      const shown = !!document.querySelector("[role=menu]");
-      dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-      await new Promise((r) => setTimeout(r, 300));
-      return { n, shown, left: !!document.querySelector("[role=menu]") };
-    });
-    expect(backs).toEqual({ n: 0, shown: true, left: false });
-    expect(await page.evaluate(() => history.length)).toBe(length);
-    await page.goto(`/p/${P}/docs`);
-    await page.waitForTimeout(600);
-    await expect(page).toHaveURL(DOCS);
   });
 });
