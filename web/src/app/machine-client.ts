@@ -63,6 +63,16 @@ function letGo(machine: string) {
   }, 2000);
 }
 
+// Arugula #1657: back on a network, or the page shown again: a held
+// machine backing off for minutes is tried now, as the shell's are.
+const retryHeld = () => {
+  for (const h of held.values()) h.client.retryNow();
+};
+window.addEventListener("online", retryHeld);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") retryHeld();
+});
+
 // For end-to-end tests: the clients the drawer holds.
 Object.assign(window, { __live: { client: (machine: string) => held.get(machine)?.client } });
 

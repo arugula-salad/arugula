@@ -167,9 +167,18 @@ export class Machines {
    * page shows its one daemon, so it doesn't. */
   followDirectory() {
     if (this.link) return;
+    let picks = directory.picks;
     const follow = () => {
       const base = directory.base();
-      if (base === this.client.base) return;
+      const picked = directory.picks !== picks;
+      picks = directory.picks;
+      if (base === this.client.base) {
+        // Arugula #1647: picking the machine this client already reaches
+        // (on control's page, the one the list showed first) opens it:
+        // dialed now, even if control said it was away.
+        if (picked) this.client.wake();
+        return;
+      }
       this.client.close();
       this.client = this.make(base);
       for (const fn of [...this.swaps]) fn();

@@ -76,6 +76,7 @@ export function appMachineDocs(session: () => AppSession | null): NonNullable<Pl
     },
     here: (machine) => !!page?.docsHere(machine, session()),
     move: async (machine, doc, project) => (await load()).moveDoc(machine, doc, project, session()),
+    open: async (machine, doc) => (await load()).openDoc(machine, doc, session()),
   };
 }
 

@@ -404,8 +404,8 @@ test.describe("Tags (Arugula #1522)", () => {
     const box = page.getByRole("textbox", { name: "Message #general" });
     await box.fill("@");
     await expect(page.locator("[data-tag-list]")).toHaveCount(0);
-    await expect(page.locator("[data-tag-option] b")).toHaveText(["@Design lift", "@A2P", "@Product improvements", "@Rail and Machines"]);
-    await expect(page.locator('[data-tag-option="here"], [data-tag-option="cos"]')).toHaveCount(0);
+    await expect(page.locator("[data-tag-option] b")).toHaveText(["@cos", "@Design lift", "@A2P", "@Product improvements", "@Rail and Machines"]);
+    await expect(page.locator('[data-tag-option="here"]')).toHaveCount(0);
   });
 });
 
@@ -423,7 +423,7 @@ test.describe("Board tags everywhere, agents by what they are (Arugula #1582)", 
     await expect(box).toHaveValue("Ready for review @Design lift ");
     await box.press("Enter");
     await expect.poll(() => page.evaluate(() => window.__fx.posted.at(-1))).toEqual({ text: "Ready for review @Design lift ", tags: [{ kind: "board", board: "brd_00000000000000000000000000000001", text: "Design lift" }] });
-    const sent = view.locator('[data-msg="3"]');
+    const sent = view.locator('[data-msg="4"]');
     await expect(sent.locator('[data-tag="board"]')).toHaveText("@Design lift");
     await sent.locator(".receipt-icon").click();
     await expect(sent.locator("[data-receipt-card] .mention-line")).toHaveText(["Design lift lead read"]);
@@ -780,3 +780,41 @@ for (const [where, use, touch] of [
         await threadScrolls(page, thread, touch);
       });
   });
+
+test.describe("A chief of staff is a person's, not a machine's (Arugula #1653)", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("@ lists no machines until one is typed; Jake's chief of staff sits under Jake, wins over a machine called jake, and is sent by his account", async ({ page }) => {
+    await open(page, `/p/${P}/chat/ch_00000002`);
+    const view = page.locator('[data-room-view="ch_00000002"]');
+    const box = view.getByRole("textbox", { name: "Message #design" });
+    await box.fill("@");
+    await expect(page.locator('[data-tag-option="cos"] span').last()).toHaveText("your chief of staff");
+    await expect(page.locator("[data-mention-machine], [data-mention-session]")).toHaveCount(0);
+    await expect(page.locator('[role="listbox"]')).not.toContainText("dust/");
+    await box.fill("@ja");
+    await expect(page.locator('[role="option"] b')).toHaveText(["Jake", "Jake's chief of staff"]);
+    await expect(page.locator('[data-mention-cos="acct_b"] span').last()).toHaveText("@jake/cos");
+    await expect(page.locator("[data-mention-machine]")).toHaveCount(0);
+    await box.fill("@du");
+    await expect(page.locator("[data-mention-machine]")).toHaveText([/dust/]);
+    await expect(page.locator("[data-mention-session]")).toHaveCount(0);
+    await box.fill("@dust/");
+    await expect(page.locator("[data-mention-session]")).toHaveCount(2);
+    await box.fill("Pin status? @jake/");
+    await expect(page.locator('[role="option"]')).toHaveCount(1);
+    await box.press("Enter");
+    await expect(box).toHaveValue("Pin status? @jake/cos ");
+    await box.press("Enter");
+    await expect.poll(() => page.evaluate(() => window.__fx.posted.at(-1))).toEqual({ text: "Pin status? @jake/cos ", tags: [{ kind: "cos", text: "jake/cos", account: "acct_b" }] });
+    await expect(view.locator('[data-msg="4"] [data-tag="cos"]')).toHaveText("@Jake's chief of staff");
+  });
+
+  test("an old @dust/… chip for a chief of staff or a lead is drawn as the role", async ({ page }) => {
+    await open(page, `/p/${P}/chat/ch_00000002`);
+    const old = page.locator('[data-room-view="ch_00000002"] [data-msg="3"]');
+    await expect(old.locator('[data-tag="cos"]')).toHaveText(["@Sam's chief of staff", "@Sam's chief of staff"]);
+    await expect(old.locator('[data-tag="lead"]')).toHaveText("@Design lift lead");
+    await expect(old).not.toContainText("dust/");
+  });
+});

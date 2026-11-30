@@ -15,10 +15,12 @@ import type { E2ETarget } from "../shell/client";
 import type { DirDaemon, ForeignEntry, Phase, Team } from "../shell/control";
 import { controlBlockGrants, controlTokens, gatedTokens, NoTokenError, tokenEntry, type BlockGrants, type MachineTokens } from "../shell/e2e/machine-token.ts";
 import type { MachineSource } from "../shell/machines";
+import { whileVisible } from "../shared/while-visible";
 
 type Send = typeof fetch;
 
-/** How often the machine list is read again, as control's page does. */
+/** How often the machine list is read again while the page is shown, as
+ * control's page does. */
 export const REFRESH_MS = 10_000;
 
 export class AppSession implements MachineSource {
@@ -42,7 +44,7 @@ export class AppSession implements MachineSource {
   private tokens: MachineTokens;
   /** #1001: grants for blocks' frames, which hold no device key. */
   private blockGrants: BlockGrants;
-  private timer: ReturnType<typeof setInterval> | undefined;
+  private stopPoll: (() => void) | undefined;
   private readonly account: () => { account: string; login: string } | null;
   private readonly control: string;
   private readonly origin: string;
@@ -88,14 +90,15 @@ export class AppSession implements MachineSource {
   }
 
   /** Read the hub's config, then the machine list, and the list again
-   * every `REFRESH_MS`; the answer stops. The config comes first, so every
-   * target the page makes has its block domain. */
+   * every `REFRESH_MS` while the page is shown, and at once when it's shown
+   * again (Arugula #1656); the answer stops. The config comes first, so
+   * every target the page makes has its block domain. */
   start(): () => void {
     void this.config().then(() => this.refresh());
-    this.timer ??= setInterval(() => void this.refresh(), REFRESH_MS);
+    this.stopPoll ??= whileVisible(() => void this.refresh(), REFRESH_MS);
     return () => {
-      clearInterval(this.timer);
-      this.timer = undefined;
+      this.stopPoll?.();
+      this.stopPoll = undefined;
     };
   }
 
