@@ -17,6 +17,9 @@ import { ConfirmRemove } from "../shared/ui/confirm";
 import { session } from "./session";
 import { toast } from "./toast";
 import { CloseIcon, ExternalIcon, IconButton } from "../shared/ui/icons";
+import { Button } from "../shared/kit/button";
+import { NeedList, NeedRow } from "../shared/kit/need-row";
+import { needAge } from "../shared/needs-you";
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const init: RequestInit = { method, credentials: "same-origin" };
@@ -207,31 +210,53 @@ export function DraftList({
       setBusy(null);
     }
   };
+  const [open, setOpen] = useState<string | null>(null);
+  // Each a need row (Arugula #1629): what it is and where, who wrote it,
+  // its first line and Send (yours) or Discard; a failed send in red.
   return (
     <>
-    <ul class="platform-list platform-drafts" data-drafts>
-      {drafts.map((d) => (
-        <li key={d.id} data-draft={d.id}>
-          <div class="platform-draft-head">
-            <span class="platform-draft-kind">{draftKind(d)}</span>
-            <span>{draftTarget(d)}</span>
-          </div>
-          <div class="dim">{draftBy(d, nameOf)}</div>
-          {d.body.trim() && <div class="platform-draft-body">{firstLine(d.body)}</div>}
-          {(d.error || d.state !== "waiting") && <div class="dim platform-draft-why">{outcome(d)}</div>}
-          <div class="platform-draft-actions">
-            {d.author === me && (
-              <button class="primary small" data-draft-send={d.id} disabled={busy === d.id || d.state === "sending"} onClick={() => send(d)}>
-                {busy === d.id ? "Sending…" : "Send"}
-              </button>
+    <NeedList label="Drafts" class="platform-drafts">
+      {drafts.map((d) => {
+        const sending = busy === d.id || d.state === "sending";
+        const mine = d.author === me;
+        return (
+          <NeedRow
+            key={d.id}
+            data-draft={d.id}
+            need={{
+              kind: "draft",
+              title: `${draftKind(d)} on ${draftTarget(d)}`,
+              from: { name: draftBy(d, nameOf) },
+              for: mine ? "you" : nameOf(d.author),
+              lines: d.body.trim() ? [firstLine(d.body)] : [],
+              age: needAge(d.created_at),
+            }}
+            mark={d.error ? "failing" : undefined}
+            meta={[draftBy(d, nameOf)]}
+            open={open === d.id}
+            onToggle={() => setOpen(open === d.id ? null : d.id)}
+            extra={
+              <>
+                {mine && (
+                  <Button kind="primary" data-draft-send={d.id} disabled={sending} onClick={() => void send(d)}>
+                    {busy === d.id ? "Sending…" : "Send"}
+                  </Button>
+                )}
+                <Button data-draft-discard={d.id} disabled={sending} onClick={() => setDiscarding(d)}>
+                  Discard
+                </Button>
+              </>
+            }
+          >
+            {(d.error || d.state !== "waiting") && (
+              <p class={d.error ? "platform-draft-why is-failed" : "platform-draft-why"} data-draft-why>
+                {outcome(d)}
+              </p>
             )}
-            <button class="secondary danger small" data-draft-discard={d.id} disabled={busy === d.id || d.state === "sending"} onClick={() => setDiscarding(d)}>
-              Discard
-            </button>
-          </div>
-        </li>
-      ))}
-    </ul>
+          </NeedRow>
+        );
+      })}
+    </NeedList>
     {discarding && (
       <ConfirmRemove
         title="Discard this draft?"

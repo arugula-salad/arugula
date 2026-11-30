@@ -433,44 +433,14 @@ html[data-native-tabs] .platform {
   flex: 1;
 }
 
-/* Drafts waiting on a project's linked repos (M170). */
-.platform-drafts li {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 2px 12px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line);
+/* Drafts waiting on a project's linked repos (M170): need rows (Arugula #1629); a failed send says why in red. */
+.platform-draft-why {
+  margin: 0;
+  color: var(--ink-dim);
 }
 
-.platform-drafts li > :not(.platform-draft-actions) {
-  grid-column: 1;
-  min-width: 0;
-}
-
-.platform-draft-head {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.platform-draft-kind {
-  margin-right: 6px;
-  font-weight: 600;
-}
-
-.platform-draft-body {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.platform-draft-actions {
-  grid-column: 2;
-  grid-row: 1 / span 4;
-  align-self: center;
-  display: flex;
-  gap: 10px;
-  align-items: center;
+.platform-draft-why.is-failed {
+  color: var(--fail);
 }
 
 /* What became of a send (M168). */
@@ -487,17 +457,6 @@ html[data-native-tabs] .platform {
 
 .platform-send-result.sent {
   border-color: var(--done, var(--line));
-}
-
-@media (max-width: 700px) {
-  .platform-drafts li {
-    grid-template-columns: 1fr;
-  }
-  .platform-draft-actions {
-    grid-column: 1;
-    grid-row: auto;
-    justify-self: start;
-  }
 }
 
 /* A phone's width doesn't hold every place and the account: the bar
