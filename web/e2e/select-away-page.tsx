@@ -34,13 +34,16 @@ const emit = () => {
   for (const fn of [...listeners]) fn();
 };
 
-// As control's page boots: the machines first, then the list comes, and
-// the client swaps from a stand-in to the first machine's, and dials.
+// As the app's page boots (app/machine-page.tsx): control's list first,
+// then the machines, whose client is the first one listed's, then the
+// list again (control's next refresh), then the client dials.
 followSource(source);
+emit();
 const machines = new Machines(source);
 machines.followDirectory();
 machines.onSwap(() => machines.client.connect());
 emit();
+machines.client.connect();
 
 declare global {
   interface Window {
