@@ -2,9 +2,10 @@
 // account menu, a sheet on a phone; Go to…; a thread opened in place in a
 // room's pane) and leaves the address as it was; only the next Back leaves
 // the page. One closed by hand (Escape, a tap) takes its entry with it, so
-// one Back leaves the page then. Running's sheet is running.spec.ts's. On
-// the chat page's fixture (the platform page over a fake control), upright
-// and on its side, with touch.
+// one Back leaves the page then. A row that goes somewhere gives its entry
+// to the page it goes to, so Back comes back, on a computer too. Running's
+// sheet is running.spec.ts's. On the chat page's fixture (the platform page
+// over a fake control), upright and on its side with touch, and at 1440×900.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
 
@@ -13,6 +14,25 @@ const PI = "brd_00000000000000000000000000000003";
 const AGENTS = "ob_00000001";
 const BOARD = new RegExp(`/p/${P}[^/]*/boards/${PI}[^/]*$`);
 const DOCS = new RegExp(`/p/${P}[^/]*/docs$`);
+const LIFT = "brd_00000000000000000000000000000001";
+
+/** A row of Go to… goes where it says: that page takes Go to…'s entry, so
+ * one Back goes to the page Go to… was opened over (the board before it),
+ * and nothing pops the step back. */
+async function goToRow(page: Page, dialog: Locator, query: string, key: string, there: RegExp) {
+  await dialog.getByRole("combobox", { name: "Go to" }).fill(query);
+  const row = dialog.locator(`[data-command="${key}"]`);
+  await expect(row).toBeVisible();
+  await row.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(there);
+  // It stays: no pop came after it.
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(there);
+  await page.goBack();
+  await expect(page).toHaveURL(BOARD);
+  await expect(page.locator(`[data-board-desk="${PI}"]`)).toBeVisible();
+}
 
 /** Docs, then the board: Back from the board goes to Docs. */
 async function open(page: Page) {
@@ -64,6 +84,11 @@ for (const [width, height] of [
       await backCloses(page, await goTo(page));
     });
 
+    test("a row of Go to… goes to its board, and one Back comes back here", async ({ page }) => {
+      await open(page);
+      await goToRow(page, await goTo(page), "Design lift", `board/${LIFT}`, new RegExp(`/p/${P}[^/]*/boards/${LIFT}[^/]*$`));
+    });
+
     test("Escape closes Go to… and takes its entry: one Back leaves the page", async ({ page }) => {
       await open(page);
       const dialog = await goTo(page);
@@ -89,3 +114,21 @@ for (const [width, height] of [
     });
   });
 }
+
+test.describe("on a computer", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("a row of Go to… goes to its place, and one Back comes back here", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("Control+Shift+KeyK");
+    const dialog = page.getByRole("dialog", { name: "Go to…" });
+    await expect(dialog).toBeVisible();
+    await goToRow(page, dialog, "Docs", `place/${P}/docs`, DOCS);
+  });
+
+  test("Back closes Go to… and stays on the page", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("Control+Shift+KeyK");
+    await backCloses(page, page.getByRole("dialog", { name: "Go to…" }));
+  });
+});

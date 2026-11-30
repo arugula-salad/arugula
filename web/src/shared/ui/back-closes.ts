@@ -43,10 +43,22 @@ const onTop = () => {
 };
 
 // A route put right while one is open (a replace) keeps its token, so its
-// entry is still known as ours. A step to a new place puts ours under it.
+// entry is still known as ours. A step to a new place from one takes its
+// entry; any other puts ours under it.
 const replace = history.replaceState.bind(history);
 const push = history.pushState.bind(history);
 history.pushState = (data: unknown, unused: string, url?: string | URL | null) => {
+  const t = tokenOf(data) === undefined ? onTop() : undefined;
+  if (t !== undefined) {
+    // Going somewhere from what's open (a row of Go to…, Open anything):
+    // the new page takes its entry, so it's never popped (that would undo
+    // the step) and Back goes to the page it was opened over.
+    entries.pop();
+    live.delete(t);
+    floor = entries.length;
+    replace(data, unused, url);
+    return;
+  }
   if (tokenOf(data) === undefined) floor = entries.length;
   push(data, unused, url);
 };
