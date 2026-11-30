@@ -236,6 +236,8 @@ export interface PlatformApi {
   /** The Inbox (Lift 6d, #1486): every project's items, answered in place,
    * a pane's ask through its machine where the page reaches machines. */
   Inbox?: ComponentType;
+  /** An Inbox pane of a place (Arugula #1648): the Inbox's rows matching `filter` (a pane's `ref`, shared/inbox-filter.ts), its chips changing it through `setFilter`. Where the page reaches machines itself (the app); a page without it shows the pane as a note. */
+  InboxPane?: ComponentType<{ filter: string; setFilter: (ref: string) => void }>;
   /** The agent panel (Lift 4, #1480): the project's chief of staff first,
    * then agents, rooms and reply threads as tabs (kit/panel.tsx's
    * `usePanel`). Where the page reaches machines itself (the app); a page

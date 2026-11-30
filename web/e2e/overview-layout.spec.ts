@@ -373,3 +373,60 @@ test("a private Doc kept on a machine shows where it is, not as a project Doc (A
   // Never asked of the project: a library id isn't one of its Docs.
   expect(asked).toEqual([]);
 });
+
+// The Inbox as a pane of a place (#1648): its rows are the Inbox's, filtered by the pane's ref.
+const item = (id: string, kind: string, title: string, url: string, since: number) => ({ id, kind, group: kind === "checks_failed" ? "decide" : "named", counts: kind !== "checks_failed", title, lines: [], from: { name: "sam" }, subject: { type: "pr", id, url, project: P }, since });
+const WEB_REVIEW = item("fi_1:review_requested", "review_request", "Review the sidebar", "https://github.com/acme/web/pull/1", 1);
+const API_REVIEW = item("fi_2:review_requested", "review_request", "Review the api", "https://github.com/acme/api/pull/2", 2);
+const MENTION = item("fi_3:mentioned", "mention", "Sam mentioned you", "https://github.com/acme/web/issues/3", 3);
+const FAILED = item("fi_4:checks_failed", "checks_failed", "Checks failed on the api", "https://github.com/acme/api/pull/4", 4);
+const rowsOf = (page: Page) => page.locator("[data-inbox-pane] [data-need-item]");
+
+test("An Inbox pane shows the Inbox's rows its filter keeps, and a chip changes the filter and saves it as the pane's ref (#1648)", async ({ page }) => {
+  const l = await open(page);
+  await say(page, [WEB_REVIEW, API_REVIEW, MENTION, FAILED]);
+  await l.lead({ kind: "inbox", ref: "review_requested", title: "Waiting for my review" });
+  const p = pane(page, "Waiting for my review");
+  await expect(p.locator("[data-inbox-pane]")).toHaveAttribute("data-inbox-filter", "review_requested");
+  await expect(rowsOf(page)).toHaveCount(2);
+  await expect(rowsOf(page).filter({ hasText: "Review the sidebar" })).toHaveCount(1);
+  await expect(rowsOf(page).filter({ hasText: "Sam mentioned you" })).toHaveCount(0);
+  await expect(p.locator('[data-inbox-reason="review_requested"]')).toHaveAttribute("aria-pressed", "true");
+
+  // A reason ORs with the others: the mention joins, the failed checks don't.
+  await p.locator('[data-inbox-reason="mentioned"]').click();
+  await expect.poll(() => l.posted.filter((c) => c.op === "show").at(-1)).toMatchObject({ op: "show", pane: { kind: "inbox", ref: "review_requested mentioned", title: "Waiting for my review" } });
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "close" });
+  await expect(rowsOf(page)).toHaveCount(3);
+  await expect(rowsOf(page).filter({ hasText: "Checks failed" })).toHaveCount(0);
+  await expect(pane(page, "Waiting for my review")).toHaveCount(1);
+
+  // Turned off again, then another kind of word ANDs: a repo.
+  await pane(page, "Waiting for my review").locator('[data-inbox-reason="mentioned"]').click();
+  await expect(rowsOf(page)).toHaveCount(2);
+  expect(l.layout.tabs[0]!.panes.map((x) => x.ref)).toEqual(["review_requested"]);
+});
+
+test("An Inbox pane's repo chip comes off, and a filter nothing matches says so in words (#1648)", async ({ page }) => {
+  const l = await open(page);
+  await say(page, [WEB_REVIEW, API_REVIEW, MENTION, FAILED]);
+  await l.lead({ kind: "inbox", ref: "review_requested repo:acme/web", title: "Web reviews" });
+  await expect(rowsOf(page)).toHaveCount(1);
+  await expect(rowsOf(page).first()).toContainText("Review the sidebar");
+  await pane(page, "Web reviews").locator('[data-inbox-repo-chip="acme/web"] [data-chip-remove]').click();
+  await expect.poll(() => l.posted.filter((c) => c.op === "show").at(-1)).toMatchObject({ pane: { kind: "inbox", ref: "review_requested" } });
+  await expect(rowsOf(page)).toHaveCount(2);
+  await say(page, [MENTION]);
+  await expect(page.locator("[data-inbox-empty]")).toHaveText("Nothing waiting · review requested");
+});
+
+test("Add a pane offers Inbox: one unfiltered pane (#1648)", async ({ page }) => {
+  const l = await open(page);
+  await say(page, [WEB_REVIEW, MENTION]);
+  await page.locator("[data-place-add]").click();
+  const sheet = page.locator("[data-add-pane-sheet]");
+  await expect(sheet.locator('[data-open-anything-kind="inbox"]')).toContainText("Inbox");
+  await sheet.locator('[data-open-anything-row="inbox"] .k-row-line').click();
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "show", pane: { kind: "inbox", ref: "", title: "Inbox" } });
+  await expect(rowsOf(page)).toHaveCount(2);
+});

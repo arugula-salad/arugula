@@ -28,7 +28,7 @@ export type Own = Partial<Record<OpenKind, F[]>>;
 /** How many of the project's newest work items the empty box reads. */
 const NEWEST = 30;
 
-const TITLES: Record<OpenKind, string> = { terminal: "Terminal", agent: "Agent", chat: "Chat", doc: "Docs", pr: "Pull requests", issue: "Issues", board: "Boards", web: "Web page", run: "Runs" };
+const TITLES: Record<OpenKind, string> = { terminal: "Terminal", agent: "Agent", chat: "Chat", doc: "Docs", pr: "Pull requests", issue: "Issues", board: "Boards", inbox: "Inbox", web: "Web page", run: "Runs" };
 
 /** A room as a row: a channel's `#name`, a DM's people, a thread's title. */
 function roomFound(r: ChatRoom): F {
@@ -132,6 +132,8 @@ export function usePlaceSources(project: string, own: Own = {}, here?: string): 
   sources.push({ kind: "pr", title: TITLES.pr, known: first("pr", of("pr")), search: searchWork("pr") });
   sources.push({ kind: "issue", title: TITLES.issue, known: first("issue", of("issue")), search: searchWork("issue") });
   sources.push({ kind: "board", title: TITLES.board, known: first("board", boardList) });
+  // One entry: an unfiltered Inbox, filtered from the pane (#1648).
+  sources.push({ kind: "inbox", title: TITLES.inbox, known: first("inbox", [{ key: "inbox", kind: "inbox", label: "Inbox", meta: "everything waiting on you", take: pane("inbox", "", "Inbox") }]) });
   sources.push({ kind: "web", title: TITLES.web, known: [], fresh: (q) => webFound(q, machines) });
   sources.push({ kind: "run", title: TITLES.run, known: first("run", of("run")), search: searchWork("run") });
   return sources;

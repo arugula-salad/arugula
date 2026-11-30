@@ -173,9 +173,106 @@ pub enum PaneKind {
     /// A mirrored issue (`ref` `owner/repo#N`; Arugula #1602). A native
     /// issue is a [`PaneKind::Card`].
     Issue,
+    /// The Inbox, filtered (`ref` an [`InboxFilter`], empty for all of it;
+    /// Arugula #1648).
+    Inbox,
     /// A kind this side doesn't know yet.
     #[serde(other)]
     Other,
+}
+
+/// The words an Inbox pane's filter may use for what an item is about
+/// (Arugula #1648): each is one of the Inbox's kinds ([`REASONS`] pairs
+/// them), except `done`, which asks for the items marked done.
+pub const REASONS: [(&str, &str); 6] = [
+    ("review_requested", "review_request"),
+    ("checks_failed", "checks_failed"),
+    ("changes_requested", "changes_requested"),
+    ("mentioned", "mention"),
+    ("assigned", "assigned"),
+    ("done", ""),
+];
+
+/// An Inbox pane's `ref`: space-separated words, `review_requested`,
+/// `checks_failed`, `changes_requested`, `mentioned`, `assigned`, `done`,
+/// `project:prj_…` and `repo:OWNER/NAME`. Words of one kind are alternatives
+/// (any of them); different kinds all must hold. No words: the whole Inbox.
+/// The web reads the same rules (`web/src/shared/inbox-filter.ts`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InboxFilter {
+    /// Reason words, as written ([`REASONS`]), in the order given.
+    pub reasons: Vec<String>,
+    /// Project ids (`prj_…`).
+    pub projects: Vec<String>,
+    /// Repos, `OWNER/NAME`.
+    pub repos: Vec<String>,
+}
+
+impl InboxFilter {
+    /// What a word may be, for an error.
+    pub fn words() -> String {
+        let reasons: Vec<&str> = REASONS.iter().map(|(w, _)| *w).collect();
+        format!("{}, project:prj_… or repo:OWNER/NAME", reasons.join(", "))
+    }
+
+    /// The filter `s` says; an unknown word is refused, naming the valid ones.
+    pub fn parse(s: &str) -> Result<InboxFilter, String> {
+        let mut f = InboxFilter::default();
+        for w in s.split_whitespace() {
+            let (list, word) = if let Some(id) = w.strip_prefix("project:") {
+                let ok = id
+                    .strip_prefix("prj_")
+                    .is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_alphanumeric()));
+                (ok.then_some(&mut f.projects), id)
+            } else if let Some(repo) = w.strip_prefix("repo:") {
+                let name = |p: &str| {
+                    !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+                };
+                let ok = repo.split_once('/').is_some_and(|(o, n)| name(o) && name(n) && !n.contains('/'));
+                (ok.then_some(&mut f.repos), repo)
+            } else if REASONS.iter().any(|(r, _)| *r == w) {
+                (Some(&mut f.reasons), w)
+            } else {
+                (None, w)
+            };
+            let Some(list) = list else {
+                return Err(format!("{w:?} isn't an Inbox filter word: use {}", Self::words()));
+            };
+            if !list.iter().any(|x| x == word) {
+                list.push(word.to_owned());
+            }
+        }
+        Ok(f)
+    }
+
+    /// Whether an item passes: its kind, whether it's done, its project and
+    /// its repo (`None` where it has none; such an item fails a repo word).
+    pub fn matches(&self, kind: &str, done: bool, project: Option<&str>, repo: Option<&str>) -> bool {
+        let asks_done = self.reasons.iter().any(|r| r == "done");
+        // A done item shows only when asked for.
+        let reason = if done {
+            asks_done
+        } else {
+            self.reasons.is_empty()
+                || REASONS.iter().any(|(w, k)| *k == kind && !k.is_empty() && self.reasons.iter().any(|r| r == w))
+        };
+        reason
+            && (self.projects.is_empty() || project.is_some_and(|p| self.projects.iter().any(|x| x == p)))
+            && (self.repos.is_empty() || repo.is_some_and(|r| self.repos.iter().any(|x| x.eq_ignore_ascii_case(r))))
+    }
+}
+
+impl std::fmt::Display for InboxFilter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let words = self
+            .reasons
+            .iter()
+            .cloned()
+            .chain(self.projects.iter().map(|p| format!("project:{p}")))
+            .chain(self.repos.iter().map(|r| format!("repo:{r}")))
+            .collect::<Vec<_>>();
+        f.write_str(&words.join(" "))
+    }
 }
 
 /// Where a shown pane goes.
@@ -922,6 +1019,68 @@ pub mod tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_inbox_filter_reads_its_words_and_says_them_back() {
+        let f =
+            InboxFilter::parse(" review_requested  project:prj_a1 repo:acme/web mentioned review_requested ").unwrap();
+        assert_eq!(f.reasons, ["review_requested", "mentioned"]);
+        assert_eq!(f.projects, ["prj_a1"]);
+        assert_eq!(f.repos, ["acme/web"]);
+        assert_eq!(f.to_string(), "review_requested mentioned project:prj_a1 repo:acme/web");
+        assert_eq!(InboxFilter::parse(&f.to_string()), Ok(f));
+        assert_eq!(InboxFilter::parse(""), Ok(InboxFilter::default()));
+        assert_eq!(InboxFilter::default().to_string(), "");
+    }
+
+    #[test]
+    fn an_unknown_inbox_filter_word_is_refused_naming_the_valid_ones() {
+        for bad in [
+            "urgent",
+            "review_requested bogus",
+            "project:board",
+            "project:prj_",
+            "repo:acme",
+            "repo:a/b/c",
+            "repo:/b",
+            "Review_Requested",
+        ] {
+            let e = InboxFilter::parse(bad).unwrap_err();
+            assert!(
+                e.contains("review_requested, checks_failed, changes_requested, mentioned, assigned, done"),
+                "{bad}: {e}"
+            );
+            assert!(e.contains("project:prj_") && e.contains("repo:OWNER/NAME"), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn inbox_filter_words_of_a_kind_are_alternatives_and_kinds_all_hold() {
+        let none = InboxFilter::default();
+        assert!(none.matches("dm", false, None, None));
+        assert!(!none.matches("review_request", true, Some("prj_a"), None), "done is hidden unless asked");
+
+        let r = InboxFilter::parse("review_requested").unwrap();
+        assert!(r.matches("review_request", false, Some("prj_a"), Some("acme/web")));
+        assert!(!r.matches("mention", false, Some("prj_a"), None));
+        let two = InboxFilter::parse("review_requested mentioned").unwrap();
+        assert!(two.matches("review_request", false, None, None) && two.matches("mention", false, None, None));
+        assert!(!two.matches("assigned", false, None, None));
+
+        let both = InboxFilter::parse("review_requested project:prj_a repo:acme/web repo:acme/api").unwrap();
+        assert!(both.matches("review_request", false, Some("prj_a"), Some("acme/api")));
+        assert!(!both.matches("mention", false, Some("prj_a"), Some("acme/api")), "reason ANDs the rest");
+        assert!(!both.matches("review_request", false, Some("prj_b"), Some("acme/api")), "project ANDs the rest");
+        assert!(!both.matches("review_request", false, Some("prj_a"), Some("acme/cli")), "repo ANDs the rest");
+        assert!(!both.matches("review_request", false, Some("prj_a"), None), "no repo fails a repo word");
+        let done = InboxFilter::parse("done").unwrap();
+        assert!(done.matches("mention", true, None, None) && !done.matches("mention", false, None, None));
+    }
+
+    #[test]
+    fn an_inbox_pane_is_a_pane_kind() {
+        assert_eq!(serde_json::to_value(PaneKind::Inbox).unwrap(), "inbox");
+    }
 
     #[test]
     fn a_place_is_a_board_or_an_overview() {

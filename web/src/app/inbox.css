@@ -64,3 +64,16 @@
   position: static;
   height: auto;
 }
+
+/* The Inbox as a pane (./inbox-pane.tsx): its filter's chips over its rows. */
+.inbox-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-width: 0;
+}
+.inbox-pane-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

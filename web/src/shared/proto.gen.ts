@@ -4525,7 +4525,7 @@ offline: boolean, };
 /**
  * What a pane shows.
  */
-export type LayoutPaneKind = "doc" | "pr" | "preview" | "run" | "terminal" | "card" | "prompt" | "room" | "board" | "issue" | "other";
+export type LayoutPaneKind = "doc" | "pr" | "preview" | "run" | "terminal" | "card" | "prompt" | "room" | "board" | "issue" | "inbox" | "other";
 
 /**
  * A person's layout prefs: each of [`PREFS`]' keys on or off; a key left

@@ -37,7 +37,7 @@ import { go, pathOf } from "../platform/router";
 import { controlOrigin, session } from "../platform/session";
 import { fromControl } from "../shared/machine-paths";
 import type { PlatformApi } from "../shared/platform-api";
-import { appAgentPanel, appNeedsYou, appDocLinks, appInbox, appMachineDocs, appMachines, appOverview, appOwnPane, appMachinePanes, appRunning } from "./machines";
+import { appAgentPanel, appNeedsYou, appDocLinks, appInbox, appInboxPane, appMachineDocs, appMachines, appOverview, appOwnPane, appMachinePanes, appRunning } from "./machines";
 import { appLive } from "./live";
 import { appMachineSettings } from "./settings";
 import { AppSession } from "./session";
@@ -85,6 +85,7 @@ const api: PlatformApi = {
   Machines: appMachines(appSession),
   Overview: appOverview(appSession),
   Inbox: appInbox(appSession),
+  InboxPane: appInboxPane(appSession),
   AgentPanel: appAgentPanel(appSession),
   NeedsYou: appNeedsYou(appSession),
   Running: appRunning(appSession),

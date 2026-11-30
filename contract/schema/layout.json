@@ -713,6 +713,11 @@
               "type": "string"
             },
             {
+              "const": "inbox",
+              "description": "The Inbox, filtered (`ref` an [`InboxFilter`], empty for all of it;\nArugula #1648).",
+              "type": "string"
+            },
+            {
               "const": "other",
               "description": "A kind this side doesn't know yet.",
               "type": "string"
