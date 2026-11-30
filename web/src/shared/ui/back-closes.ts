@@ -185,16 +185,26 @@ function enter(token: string) {
 export function useBackCloses(on: boolean, close: () => void) {
   const closer = useRef(close);
   closer.current = close;
-  // At the commit, not after the paint: a Back the moment it shows is its.
   useLayoutEffect(() => {
     if (!on) return;
     const token = `${boot}.${++tokens}`;
     live.set(token, () => closer.current());
-    // A pop on its way would take a new entry instead of its own: wait for it.
-    if (ours) waiting.push(token);
-    else enter(token);
+    // Its entry goes on once it's drawn, a frame after it opens (Arugula
+    // #1638): what shuts sooner (a menu reshaped as a window turns into a
+    // phone's) puts none on, so has none to pop. A pop sent then is still on
+    // its way a moment later, and a page gone to in that moment came back.
+    let frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!live.has(token) || leaving) return;
+      // A pop on its way would take a new entry instead of its own: wait for it.
+      if (ours) waiting.push(token);
+      else enter(token);
+    });
     return () => {
+      if (frame) return void (cancelAnimationFrame(frame), live.delete(token));
       if (!live.delete(token)) return; // Back shut it: its entry is gone already.
+      // Not on yet (a pop was on its way): nothing to pop.
+      if (!entries.includes(token)) return;
       shutAt = here();
       flush();
     };
