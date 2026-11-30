@@ -6,15 +6,17 @@
 // the rest follow, never hidden. Each is the Inbox's row (./needs), answered
 // in place, with its keys; what an agent put in a tab on this page (Lift 9)
 // says which and opens it. Its keys are the Overview's alone (`keyed`): elsewhere `j` `k` are the page's. Alerts (checks or a run failed) aren't here:
-// they're the board's and Running's, and the Inbox's.
+// they're the board's and Running's, and the Inbox's. Cleared to zero, the
+// section wins (kit/win.ts).
 
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { InboxItem } from "../shared/proto";
 import type { NeedsYouProps } from "../shared/platform-api";
 import { ChevronIcon } from "../shared/ui/icons";
 import { NeedList } from "../shared/kit/need-row";
 import { Row } from "../shared/kit/row";
 import { Surface } from "../shared/kit/surface";
+import { win } from "../shared/kit/win";
 import { needAge } from "../shared/needs-you";
 import type { Fleet } from "../shell/fleet";
 import { session as platform } from "../platform/session";
@@ -55,6 +57,13 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
   needs.order([...shownAsks, ...todos, ...theirs.flatMap(([who, list]) => (unfolded.has(who) ? list : []))]);
 
   const count = needsCount(live, me);
+  // The count going from some to none, in this project, is a win.
+  const box = useRef<HTMLDivElement>(null);
+  const was = useRef({ project, count });
+  useEffect(() => {
+    if (was.current.project === project && was.current.count > 0 && count === 0) win(box.current?.querySelector("section"), "needs");
+    was.current = { project, count };
+  }, [project, count]);
   const oldest = needAge(mine.find((i) => !receipts.has(i.id))?.since);
   const hereAsks = shownAsks.filter(isHere);
   const elsewhere = shownAsks.filter((i) => !isHere(i));
@@ -62,7 +71,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
   const top = mine.find((i) => !receipts.has(i.id));
   if (shut && !open)
     return (
-      <div class="k-needs-list" data-needs-list={project} data-needs-folded="">
+      <div ref={box} class="k-needs-list" data-needs-list={project} data-needs-folded="">
         <Surface kind="section" as="section" aria-label="Needs you">
           <button type="button" class="k-needs-head k-needs-fold" aria-expanded={false} data-needs-unfold onClick={() => setShut(false)}>
             <h2>Needs you</h2>
@@ -76,7 +85,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
       </div>
     );
   return (
-    <div class="k-needs-list" data-needs-list={project}>
+    <div ref={box} class="k-needs-list" data-needs-list={project}>
       <Surface kind="section" as="section" aria-label="Needs you">
         <header class="k-needs-head">
           <h2>Needs you</h2>

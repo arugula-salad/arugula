@@ -6,14 +6,16 @@
 // A row says its lead, its phases, done of total, what's going on now and
 // when it last moved; its chevron, or Enter or Space on the row, opens its goal,
 // phases and live items in place. Beside an opened pane (`compact`) a row
-// drops its lead and phases.
+// drops its lead and phases. A board's done count going up wins its row,
+// and its bar grows; reaching all of it wins its title and bar (kit/win.ts).
 // On a phone the Overview keeps its cards (./overview.tsx).
 
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { BoardRow } from "../shared/proto";
 import { isCard, pointerLabel } from "../shared/boards/text";
 import { Mark, type State } from "../shared/kit/state-mark";
+import { win } from "../shared/kit/win";
 import { ChevronIcon, IconButton, StarIcon } from "../shared/ui/icons";
 import { ago } from "../shared/time";
 import { STATE_WORD, type OvBoard, type OvCard } from "../shell/fleet-overview";
@@ -144,6 +146,21 @@ interface Props {
   now?: number;
 }
 
+/** Each board's done count since the last draw: one that went up wins. */
+function useBoardWins(boards: OvBoard[]) {
+  const was = useRef(new Map<string, number>());
+  useEffect(() => {
+    for (const b of boards) {
+      const before = was.current.get(b.id);
+      if (before === undefined || b.done <= before) continue;
+      const row = document.querySelector(`.ov-ledger [data-ov-board="${CSS.escape(b.id)}"]`);
+      if (b.total > 0 && b.done >= b.total) win([row?.querySelector("[data-ov-board-title]"), row?.querySelector(".ov-phases")], "finished");
+      else win(row, "board");
+    }
+    was.current = new Map(boards.map((b) => [b.id, b.done]));
+  }, [boards]);
+}
+
 export function BoardsLedger({ project, boards, closed, pinned, pin, markOf, busy, compact, now = Date.now() }: Props) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const toggle = (id: string) => setOpen((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set([...s, id])));
@@ -157,6 +174,7 @@ export function BoardsLedger({ project, boards, closed, pinned, pin, markOf, bus
   const pinnedOpen = boards.filter((b) => isPinned(b.id));
   const pinnedClosed = closed.filter((c) => isPinned(c.id));
   const closedFree = closed.filter((c) => !isPinned(c.id)).sort((a, b) => b.closedAt - a.closedAt);
+  useBoardWins(boards);
 
   // Without pins the cell stays, so the columns line up.
   const pinButton = (id: string, title: string) =>

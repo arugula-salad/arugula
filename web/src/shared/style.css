@@ -9273,16 +9273,15 @@ html[data-workspace="new"] .thread-panel {
   outline-offset: -2px;
 }
 
-/* Less motion, when asked for: nothing pulses, slides or fades. */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
+/* Less motion, when asked for (the system's reduced motion, or Look's
+   Motion off: kit/win.ts's data-motion): nothing pulses, slides or fades. */
+[data-motion="off"] *,
+[data-motion="off"] *::before,
+[data-motion="off"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }
 
 /* An agent's message (M197): its owner's, named by its tab, `machine/tab`,

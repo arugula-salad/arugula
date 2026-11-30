@@ -1,4 +1,4 @@
-// Appearance: this device's theme, preset and Look's three sliders
+// Appearance: this device's theme, preset, Look's three sliders and Motion
 // (design lift §4.3, §4.4). Each change applies at once, so the page is
 // the preview. One dialog, Look (`s`, the top bar's Look, the phone's
 // settings menu and Go to…): Settings has no Appearance of its own (Lift 7).
@@ -102,7 +102,7 @@ const LOOK: { key: keyof Sliders; name: string; ends: [string, string] }[] = [
   { key: "depth", name: "Depth", ends: ["Flat", "Deep"] },
 ];
 
-/** What the dialog holds: the theme and the preset, then the sliders. */
+/** What the dialog holds: the theme and the preset, then the sliders and Motion. */
 function AppearanceControls() {
   useSubscribe(onAppearance);
   const a = appearance();
@@ -142,6 +142,9 @@ function AppearanceControls() {
           </label>
         ))}
       </div>
+      <label class="control-check">
+        <input type="checkbox" role="switch" class="sw-switch" data-motion-switch checked={a.motion} onChange={(e) => setAppearance({ motion: (e.target as HTMLInputElement).checked })} /> Motion
+      </label>
     </div>
   );
 }

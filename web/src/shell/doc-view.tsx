@@ -17,6 +17,10 @@ import { DocBlock, type DocState } from "../shared/docs/doc-render";
 import { protoOfViewer } from "../shared/ui/prototype-messages";
 import { setProtoOrigin } from "../shared/ui/prototype-frame";
 import { Broken, keyFromHash, layoutOf, openSnapshot, toBase64, type Opened } from "./doc-link";
+import { setMotion } from "../shared/kit/win";
+
+// No Look here: the system's reduced motion alone stops the motion.
+setMotion(true);
 
 type View =
   | { kind: "loading" }
