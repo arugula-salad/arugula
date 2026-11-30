@@ -25,12 +25,14 @@ import { needsCount, needsOf, useNeeds } from "./needs";
 /** The rows past which the list folds ("N more ›"), so the panel keeps its room. */
 const SHOWN = 5;
 
-export function NeedsYou({ project, here, tabOf, peek, open, fleet, toast, keyed = false }: NeedsYouProps & { fleet: Fleet | null; toast: (text: string) => void; keyed?: boolean }) {
+export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fleet, toast, keyed = false }: NeedsYouProps & { fleet: Fleet | null; toast: (text: string) => void; keyed?: boolean }) {
   useSubscribe((fn) => platform.subscribe(fn));
   const me = platform.me?.account;
   const inbox = useProjectInbox(project);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const [more, setMore] = useState(false);
+  // Folded to its line until it's clicked open, where the page asks (a Doc's, for reading).
+  const [shut, setShut] = useState(!!oneLine);
   const needs = useNeeds({ me, fleet, toast, peek, tabOf, keyed, refOf: here?.ref });
   const listed = !!open && !!inbox?.items.some((i) => i.id === open);
   // The row a link names, open and in view once the list has it.
@@ -56,6 +58,23 @@ export function NeedsYou({ project, here, tabOf, peek, open, fleet, toast, keyed
   const oldest = needAge(mine.find((i) => !receipts.has(i.id))?.since);
   const hereAsks = shownAsks.filter(isHere);
   const elsewhere = shownAsks.filter((i) => !isHere(i));
+  // Folded: one line, its count and what's first (a link to an ask opens it).
+  const top = mine.find((i) => !receipts.has(i.id));
+  if (shut && !open)
+    return (
+      <div class="k-needs-list" data-needs-list={project} data-needs-folded="">
+        <Surface kind="section" as="section" aria-label="Needs you">
+          <button type="button" class="k-needs-head k-needs-fold" aria-expanded={false} data-needs-unfold onClick={() => setShut(false)}>
+            <h2>Needs you</h2>
+            <span class="m-meta" data-needs-count>
+              {count || ""}
+            </span>
+            <span class="k-needs-top">{top?.title ?? "Nothing needs you."}</span>
+            <ChevronIcon dir="down" size="xs" />
+          </button>
+        </Surface>
+      </div>
+    );
   return (
     <div class="k-needs-list" data-needs-list={project}>
       <Surface kind="section" as="section" aria-label="Needs you">
@@ -65,6 +84,11 @@ export function NeedsYou({ project, here, tabOf, peek, open, fleet, toast, keyed
             {count || ""}
           </span>
           {oldest && <span class="k-needs-end m-meta">oldest {oldest}</span>}
+          {oneLine && (
+            <button type="button" class="k-needs-more" aria-expanded data-needs-fold onClick={() => setShut(true)}>
+              Fold <ChevronIcon dir="up" size="xs" />
+            </button>
+          )}
         </header>
         {asks.length === 0 && todos.length === 0 ? (
           <p class="k-needs-quiet" data-needs-none>

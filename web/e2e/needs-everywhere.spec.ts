@@ -48,6 +48,13 @@ async function same(page: Page, path: string) {
   const list = page.locator("[data-needs-list]");
   await expect(list).toBeVisible({ timeout: 20_000 });
   await expect(list.locator("[data-needs-count]")).toHaveText("3");
+  // A Doc's is one line, its count and what's first, until it's opened: the Doc is for reading.
+  if (path.includes("/docs/")) {
+    await expect(list).toHaveAttribute("data-needs-folded", "");
+    await expect(list).toContainText(QUESTION);
+    await expect(list.locator("[data-need-item]")).toHaveCount(0);
+    await list.locator("[data-needs-unfold]").click();
+  }
   for (const i of ITEMS) {
     const r = list.locator(`[data-need-item="${i.id}"]`);
     await expect(r).toContainText(i.title);

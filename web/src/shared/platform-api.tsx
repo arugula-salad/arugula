@@ -40,6 +40,8 @@ export interface NeedsYouProps {
   peek?: (i: InboxItem) => void;
   /** The item a link names (a board's ask), drawn open and in view once it's listed. */
   open?: string;
+  /** One line ("Needs you 3" and what's first) until it's clicked open: a page for reading (a Doc's). */
+  folded?: boolean;
 }
 
 /** One of the reader's machines, by control's id for it. */

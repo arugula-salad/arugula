@@ -281,6 +281,26 @@ a.k-row-line {
 .k-needs-end {
   margin-left: auto;
 }
+/* Folded to one line (a Doc's): the whole line opens it. */
+.k-needs-fold {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.k-needs-top {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .k-needs-quiet {
   margin: 0;
   color: var(--ink-dim);

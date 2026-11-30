@@ -441,8 +441,8 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
     <div class={pane ? "doc-place doc-place-pane" : "doc-place"} data-doc-page={doc} data-doc-pane={pane ? "" : undefined} data-writer={view ? String(writer) : undefined}>
       <div class="doc-place-work" data-work tabIndex={-1}>
         <section class="project-doc" ref={reader}>
-          {/* Needs you, the one list (Arugula #1654), over the Doc: its rail is too narrow to answer in, and its panel starts folded. */}
-          {NeedsYou && !pane && <NeedsYou project={project} here={{ label: "On this Doc", has: (i) => i.subject.type === "doc" && i.subject.id === doc }} />}
+          {/* Needs you, the one list (Arugula #1654), over the Doc and folded to its line, so the Doc isn't pushed down: its rail is too narrow to answer in, and its panel starts folded. */}
+          {NeedsYou && !pane && <NeedsYou project={project} folded here={{ label: "On this Doc", has: (i) => i.subject.type === "doc" && i.subject.id === doc }} />}
           {missing && !view && (
             <p class="dim" data-doc-missing>
               That Doc can't be read: {missing}.
