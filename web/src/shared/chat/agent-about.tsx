@@ -8,7 +8,8 @@ import type { ChatStore } from "../chat-store";
 import { useSubscribe } from "../ui/hooks";
 import type { ChatRoom } from "../proto";
 import { Avatar } from "../kit/avatar";
-import { ChevronIcon } from "../ui/icons";
+import { ChevronIcon, CloseIcon, IconButton } from "../ui/icons";
+import { Bar as HeadBar, BarTitle } from "../ui/bar";
 import { usePlatformApi } from "../platform-api";
 import { agentName } from "../agent-name";
 import { isAgentsRoom } from "./agent-rooms";
@@ -39,7 +40,9 @@ function Reach({ rows }: { rows: [string, string][] }) {
   );
 }
 
-export function AgentAbout({ store, room }: { store: ChatStore; room: ChatRoom }) {
+/** `close`: in the room's own column at mid widths (Arugula #1618), with a
+ * head and × back to the room. */
+export function AgentAbout({ store, room, close }: { store: ChatStore; room: ChatRoom; close?: () => void }) {
   const { nav } = usePlatformApi();
   useSubscribe((fn) => store.subscribe(fn));
   // Its people, though a thread has the room's column.
@@ -51,7 +54,18 @@ export function AgentAbout({ store, room }: { store: ChatStore; room: ChatRoom }
   const leads = agents ? boards.filter((b) => !b.closed_at) : board ? [board] : [];
   const href = board && room.project && nav.boardHref?.(room.project, board.id);
   return (
-    <aside class="chat-details chat-about-agents" aria-label={`About #${room.name}`} data-agents-about={agents ? "agents" : "board"}>
+    <aside class={close ? "chat-thread chat-about-agents" : "chat-details chat-about-agents"} aria-label={`About #${room.name}`} data-agents-about={agents ? "agents" : "board"}>
+      {close && (
+        <HeadBar
+          class="chat-head"
+          title={<BarTitle>About</BarTitle>}
+          actions={
+            <IconButton label="Close" class="thread-close" onClick={close}>
+              <CloseIcon size="sm" />
+            </IconButton>
+          }
+        />
+      )}
       <div class="chat-details-body">
         <h3>In #{room.name}</h3>
         <ul class="chat-about-list">

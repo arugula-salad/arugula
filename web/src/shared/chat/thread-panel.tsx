@@ -255,7 +255,7 @@ export function ThreadPanel({
         )}
       </div>
       {room.writable && first ? (
-        <RoomCompose room={room} phone={phone} setQuote={() => {}} setError={setError} name="Reply" thread={{ parent }} threadAgents={agents} editLast={lastOwn ? () => setEditing(lastOwn.seq) : undefined} target={inPanel ? `thread · ${label}` : inPlace ? composerLine("agents", true) : phone ? undefined : ""} />
+        <RoomCompose room={room} phone={phone} setQuote={() => {}} setError={setError} name="Reply" thread={{ parent }} threadAgents={agents} editLast={lastOwn ? () => setEditing(lastOwn.seq) : undefined} target={inPanel ? `thread · ${label}` : isAgentRoom(room) && (inPlace || phone) ? composerLine("agents", true) : ""} />
       ) : null}
     </aside>
   );
