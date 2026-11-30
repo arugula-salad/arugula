@@ -631,7 +631,7 @@ export function BoardPanel({
   const reset = () => (setMax(null), setFocused(null), void arranged.change({ op: "reset" }));
   /** The board's own panes: a Doc, a PR, a card's drawer. */
   const own = (p: LayoutPane) => {
-    if (p.kind === "doc") {
+    if (p.kind === "doc" && !p.machine) {
       const d = linked.find((x) => "id" in x.pointer && x.pointer.id === p.ref);
       const unlink = d && write ? () => (closePane(p.id), void act(() => boards.removeDoc(id, d.id))) : undefined;
       const menu = unlink && d ? [{ label: "Take off this board", run: unlink, attrs: { "data-board-doc-remove": d.id } }] : [];

@@ -562,6 +562,12 @@ test("for_you: a PR's tab shows the PR", async ({ page }) => {
   await expect(pane(page, "#2868").locator('[data-pr-pane="fi_2868"]')).toBeVisible();
 });
 
+test("a Doc kept on a machine is the pane's own note on a board, not a project Doc (Arugula #1649)", async ({ page }) => {
+  const l = await openBoard(page);
+  await l.lead({ kind: "doc", ref: "0123456789abcdef", title: "My briefing", machine: "mch_dust", state: "Doc on dust" });
+  await expect(pane(page, "My briefing").locator('[data-pane-machine-doc="0123456789abcdef"]')).toContainText("is kept on its machine");
+});
+
 /** A Doc an agent put in a tab for you, and its Needs you item (Arugula #1680). */
 const LOOK = { kind: "doc" as const, ref: "pdc_0d0c", title: "Launch plan" };
 const lookItem = (tab: string) => ({ id: `tab:${PLACE}:${tab}`, kind: "for_you", group: "decide", counts: true, title: "Launch plan", lines: [], from: { agent: "claude@dust", machine: "mch_dust" }, subject: { type: "tab", id: tab, url: `/p/${P}/boards/${B}`, project: P, place: PLACE, tab }, since: Date.now() });

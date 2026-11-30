@@ -79,8 +79,15 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
     const visible = () => {
       if (document.visibilityState === "visible") client.wake();
     };
+    // Arugula #1657: back on a network: a daemon backing off for minutes
+    // is tried now.
+    const online = () => client.retryNow();
     document.addEventListener("visibilitychange", visible);
-    return () => document.removeEventListener("visibilitychange", visible);
+    window.addEventListener("online", online);
+    return () => {
+      document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("online", online);
+    };
   }, [client]);
 
   // Following someone stops as soon as you do something yourself.

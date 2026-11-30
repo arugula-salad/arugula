@@ -198,9 +198,14 @@ export class HostDirectory {
     return this.shown ?? this.home ?? this.names[0] ?? "";
   }
 
+  /** Arugula #1647: how many times a machine was picked, the one shown
+   * too: a pick opens it, so its client dials now, even if it was away. */
+  picks = 0;
+
   select(name: string) {
     const shown = name === this.home ? null : name;
-    if (shown === this.shown) return;
+    this.picks++;
+    if (shown === this.shown) return this.emit();
     this.shown = shown;
     save(this.control ? CONTROL_SHOWN_KEY : SHOWN_KEY, shown);
     this.syncUrl();

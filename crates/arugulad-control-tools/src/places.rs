@@ -40,7 +40,7 @@ pub struct ShowPlaceArgs {
     pub place: String,
     /// What the pane shows: doc, pr, preview, run, terminal, card, prompt (a blocked agent's permission or question, answered there), room, board or issue.
     pub pane: String,
-    /// What it is, by pane: a Doc's id, OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_... (a card), a room's id, brd_..., or the waiting pane's %N. Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.
+    /// What it is, by pane: a Doc's id (a team's pdc_…, or one kept on this machine), OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_... (a card), a room's id, brd_..., or the waiting pane's %N. Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.
     #[serde(rename = "ref", default)]
     pub target: String,
     /// Its title, one line.
@@ -176,6 +176,19 @@ async fn check_ref(c: &Call<'_>, kind: PaneKind, target: &str) -> Result<(), Str
     pane_fits(kind, &format!("%{id}"), &p.info)
 }
 
+/// Whether `id` is what a library Doc is called: 16 lower-case hex digits.
+fn is_library_id(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// That this machine's library has the Doc `id`.
+fn kept_doc(state: &std::path::Path, id: &str) -> Result<(), String> {
+    if state.join("docs").join(id).join("meta.json").is_file() {
+        return Ok(());
+    }
+    Err(format!("no Doc {id} is kept on this machine: doc list has them, and a team Doc is its pdc_ id"))
+}
+
 /// A new shell for the person, in a session of theirs named for the place
 /// (not the agent's tab), which the agent started and so may type into.
 async fn open_shell(c: &Call<'_>, place: &str) -> Result<PaneId, String> {
@@ -263,6 +276,21 @@ pub(crate) async fn show_place(c: &Call<'_>, a: ShowPlaceArgs) -> Out {
     let machine = a.machine.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty());
     let title = line("title", &a.title)?;
     let here = on_this_machine(c, machine.as_deref());
+    let mut machine = machine;
+    // A Doc kept on this machine (Arugula #1649) is shown through it.
+    if kind == PaneKind::Doc && is_library_id(target.trim()) {
+        let state = c.app().control.state_dir().to_owned();
+        kept_doc(&state, target.trim())?;
+        let own = c
+            .app()
+            .control
+            .enrolled()
+            .ok_or("this machine hasn't joined Arugula cloud: its Docs can't be shown there")?;
+        if !here {
+            return Err("a Doc kept on this machine is shown through this one: leave machine out".into());
+        }
+        machine = Some(own.saved.cert.device.clone());
+    }
     let mut opened = None;
     if target.is_empty() && kind == PaneKind::Terminal {
         if !here {
@@ -334,6 +362,23 @@ pub(crate) async fn show_place(c: &Call<'_>, a: ShowPlaceArgs) -> Out {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Arugula #1649: a library Doc's id is shown through this machine; one
+    /// this machine doesn't keep is refused; a team Doc's is not a library id.
+    #[test]
+    fn a_library_doc_is_known_by_its_id_and_the_library() {
+        let dir = std::env::temp_dir().join(format!("arugula-places-{}", std::process::id()));
+        let id = "0123456789abcdef";
+        std::fs::create_dir_all(dir.join("docs").join(id)).unwrap();
+        std::fs::write(dir.join("docs").join(id).join("meta.json"), "{}").unwrap();
+        assert!(is_library_id(id));
+        assert!(!is_library_id("pdc_0123456789abcdef0123456789abcdef"));
+        assert!(!is_library_id("0123456789ABCDEF"));
+        assert_eq!(kept_doc(&dir, id), Ok(()));
+        let why = kept_doc(&dir, "ffffffffffffffff").unwrap_err();
+        assert!(why.contains("no Doc ffffffffffffffff is kept on this machine"), "{why}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_pane_kind_is_one_of_seven() {

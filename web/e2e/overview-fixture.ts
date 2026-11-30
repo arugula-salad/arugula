@@ -70,6 +70,9 @@ export async function overview(page: Page, byCard: unknown = null, live = false,
   await page.addInitScript(() => void ((window as unknown as { __inbox?: unknown[] }).__inbox ??= []));
   await page.goto(`/p/${P}`);
   await expect(page.locator("[data-overview]")).toBeVisible({ timeout: 20_000 });
+  // The Overview opens no machine's full link (Arugula #1658): the setup
+  // below drives the machine's client, so it's dialed as its page would.
+  await page.evaluate(() => (window as unknown as { __app: { show(): void } }).__app.show());
   await expect.poll(() => page.evaluate(() => (window as unknown as { __app?: { client: { state: unknown } } }).__app?.client.state !== null)).toBe(true);
   const made = await page.evaluate(
     async ({ fakeAgent, term, P, B }) => {

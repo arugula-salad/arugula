@@ -86,6 +86,20 @@ export function statsSummary(source: string): string {
 /** A delta's tone: the one given, else its sign's. */
 export const toneOf = (t: Tile): "up" | "down" | "flat" => t.tone ?? (/^\+/.test(t.delta ?? "") ? "up" : /^[-−]/.test(t.delta ?? "") ? "down" : "flat");
 
+/** A value that starts with a number (`~240,000 queries/h`): the number
+ * kept whole, the words after it in a smaller size, beside it or on a line
+ * of their own (#1676). One word is kept whole too; any other value
+ * wraps at its spaces. */
+function Value({ text }: { text: string }) {
+  const m = /^(\S*\d\S*)\s+(.+)$/s.exec(text);
+  if (!m) return /\s/.test(text) ? <>{text}</> : <span class="doc-stat-num">{text}</span>;
+  return (
+    <>
+      <span class="doc-stat-num">{m[1]}</span> <span class="doc-stat-unit">{m[2]}</span>
+    </>
+  );
+}
+
 /** A stats fence: the tiles, or why they aren't drawn and the source. */
 export function Stats({ source }: { source: string }) {
   const p = parseStats(source);
@@ -105,7 +119,9 @@ export function Stats({ source }: { source: string }) {
           return (
             <div key={i} class="doc-stat">
               <dt>{t.label}</dt>
-              <dd class="doc-stat-value">{t.value}</dd>
+              <dd class="doc-stat-value">
+                <Value text={t.value} />
+              </dd>
               {t.delta !== undefined && (
                 <dd class={`doc-stat-delta ${tone}`} data-tone={tone}>
                   <span role="img" aria-label={tone}>
