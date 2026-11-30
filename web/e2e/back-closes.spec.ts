@@ -132,3 +132,64 @@ test.describe("on a computer", () => {
     await backCloses(page, page.getByRole("dialog", { name: "Go to…" }));
   });
 });
+
+// Arugula #1618: below 1000px a thread or Details takes the room's column.
+// Back goes back as ‹ and × do: a thread is the route's, so Back pops it to
+// the room; Details is the room's own, so Back puts the room back and the
+// address stays. Only then does Back leave the room.
+const GENERAL = "ch_00000001";
+const ROOM = new RegExp(`/p/${P}[^/]*/chat/${GENERAL}[^/?]*$`);
+
+/** Docs, then #general: Back from the room goes to Docs. */
+async function openRoom(page: Page) {
+  const body = await fixturePage("./chat-page.tsx");
+  await page.route(/\/p\/prj_aaaa0002/, (r) => r.fulfill({ contentType: "text/html", body }));
+  await page.goto(`/p/${P}/docs`);
+  await expect(page.locator("main h1")).toHaveText("Docs");
+  await page.goto(`/p/${P}/chat/${GENERAL}`);
+  await expect(page.locator(`[data-room-view="${GENERAL}"]`)).toBeVisible();
+}
+
+for (const w of [760, 900])
+  test.describe(`a window ${w} wide`, () => {
+    test.use({ viewport: { width: w, height: 800 } });
+
+    test("Back closes a thread in the room's column, then leaves the room", async ({ page }) => {
+      await openRoom(page);
+      await page.locator(`[data-room-view="${GENERAL}"] [data-thread-footer="1"]`).click();
+      const thread = page.locator('[data-thread-panel="1"][data-thread-in-place]');
+      await expect(thread).toBeVisible();
+      await page.goBack();
+      await expect(thread).toHaveCount(0);
+      await expect(page.locator(`[data-room-view="${GENERAL}"]`)).toBeVisible();
+      await expect(page).toHaveURL(ROOM);
+      await page.goBack();
+      await expect(page).toHaveURL(DOCS);
+    });
+
+    test("Back closes Details in the room's column, the address as it was, then leaves the room", async ({ page }) => {
+      await openRoom(page);
+      await page.locator("[data-chat-details]").click();
+      const details = page.locator("[data-chat-details-panel]");
+      await expect(details).toBeVisible();
+      await expect(page.locator(`[data-room-view="${GENERAL}"]`)).toHaveCount(0);
+      await page.goBack();
+      await expect(details).toHaveCount(0);
+      await expect(page.locator(`[data-room-view="${GENERAL}"]`)).toBeVisible();
+      await expect(page).toHaveURL(ROOM);
+      await page.goBack();
+      await expect(page).toHaveURL(DOCS);
+    });
+
+    test("Details closed by its × takes its entry: one Back leaves the room", async ({ page }) => {
+      await openRoom(page);
+      await page.locator("[data-chat-details]").click();
+      const details = page.locator("[data-chat-details-panel]");
+      await expect(details).toBeVisible();
+      await details.getByRole("button", { name: /close|hide/i }).first().click();
+      await expect(details).toHaveCount(0);
+      await expect(page).toHaveURL(ROOM);
+      await page.goBack();
+      await expect(page).toHaveURL(DOCS);
+    });
+  });
