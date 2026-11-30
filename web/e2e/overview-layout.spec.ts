@@ -365,7 +365,7 @@ test("a private Doc kept on a machine shows where it is, not as a project Doc (A
   await expect(p).toBeVisible();
   const body = p.locator('[data-pane-machine-doc="0123456789abcdef"]');
   await expect(body).toContainText("Doc on dust");
-  await expect(body).toContainText("is kept on mch_dust: open it there.");
+  await expect(body).toContainText("is kept on its machine: open it there.");
   // Never asked of the project: a library id isn't one of its Docs.
   expect(asked).toEqual([]);
 });

@@ -16,6 +16,7 @@ import { HOME, type Arranged } from "../place-layout";
 import { treeOf } from "../place-tree";
 import { placeDrag, startPlaceDrag, type PlaceTarget } from "../kit/panes/place-drag";
 import { RoomPane, isRoomPane } from "../chat/room-pane";
+import { machineName } from "../chat/room";
 import { BoardsIcon, ChatIcon, DocsIcon, IssueIcon, PaneTypeIcon, PrIcon, PulseIcon, ExternalIcon } from "../ui/icons";
 import type { MenuItem } from "../ui/menu";
 import type { PaneItem } from "../kit/panes/tree";
@@ -68,7 +69,8 @@ export const rowOf = (ref: string, view: BoardView): BoardRow | undefined => vie
 
 /** A Doc kept on a machine (`machine` set), where the page reaches that machine: its title and Open, which opens the Doc there (`PlatformApi.machineDocs.open`). Elsewhere it says where the Doc is. Its machine away is `PaneBody`'s saved state. */
 function MachineDocPane({ p }: { p: LayoutPane }) {
-  const docs = usePlatformApi().machineDocs;
+  const api = usePlatformApi();
+  const docs = api.machineDocs;
   const [, tick] = useState(0);
   const [why, setWhy] = useState<string | null>(null);
   useEffect(() => docs?.watch(() => tick((n) => n + 1)), []);
@@ -81,7 +83,7 @@ function MachineDocPane({ p }: { p: LayoutPane }) {
           Open {p.title}
         </button>
       ) : (
-        <p class="m-meta">{p.title} is kept on {p.machine}: open it there.</p>
+        <p class="m-meta">{p.title} is kept on {machineName(api, p.machine, "its machine")}: open it there.</p>
       )}
       {why && <p class="m-meta" data-pane-machine-doc-why>{why}</p>}
     </div>
