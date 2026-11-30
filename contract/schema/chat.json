@@ -2689,8 +2689,14 @@
           "type": "object"
         },
         {
-          "description": "`@cos`: the poster's chief of staff.",
+          "description": "`@cos`: the poster's chief of staff; with `account`\n(`@<person>/cos`), that person's (Arugula #1653). Either is a role of\nan account in the project, never a machine's.",
           "properties": {
+            "account": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "const": "cos",
               "type": "string"

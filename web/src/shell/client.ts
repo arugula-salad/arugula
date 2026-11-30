@@ -67,9 +67,35 @@ const ACK_EVERY = 64 * 1024;
 /** #369: a link up this long was a good one: the next reconnect starts
  * from the shortest delay again. */
 const STABLE_MS = 10_000;
-/** Arugula #1647: a machine control says is away is tried again only this
- * often (give or take a quarter), in case its presence "up" was missed. */
-const AWAY_MS = 60_000;
+/** Arugula #1647, #1652: a machine control says is away is tried again,
+ * in case its presence "up" was missed, after this long, then twice as
+ * long each time (give or take a quarter)... */
+const AWAY_MS = 5_000;
+/** ...up to about this long, so one asleep for hours costs next to nothing. */
+const AWAY_MAX_MS = 10 * 60_000;
+/** Arugula #1657: any other failed dial is tried again after this long,
+ * then twice as long each time... */
+const RETRY_MS = 250;
+/** ...the first few as they are (250 ms to 4 s), so a blip such as a
+ * daemon restarting is over at once, and after that give or take a
+ * quarter... */
+const FAST_TRIES = 5;
+/** ...up to about this long: a machine that never answers costs a dial
+ * (a token and a relay open) every few minutes, not every 5 s. */
+const RETRY_MAX_MS = 5 * 60_000;
+
+/** ...but this page's own daemon is dialed at most this far apart: it's
+ * on this machine, so a dial costs nothing, and its restart (an update)
+ * is the commonest reconnect there is. */
+const OWN_MAX_MS = 5_000;
+
+/** Arugula #1657: how long to wait before try `n + 1` after a failure;
+ * `own`, to this page's own daemon. */
+function retryDelay(n: number, own: boolean): number {
+  if (own) return Math.min(RETRY_MS * 2 ** n, OWN_MAX_MS);
+  const ms = Math.min(RETRY_MS * 2 ** n, RETRY_MAX_MS);
+  return n < FAST_TRIES ? ms : ms * (0.75 + Math.random() / 2);
+}
 
 /** Arugula #1647: why control's relay had no channel to a machine, when
  * it's a state and not a failure: `asleep` (a hosted machine's paused
@@ -537,6 +563,8 @@ export class Client {
 
   private link: Link | undefined;
   private retry = 0;
+  /** Arugula #1657: when the next try after a failure is due (ms), or 0. */
+  private retryAt = 0;
   /** When this link's daemon said hello (ms). */
   private helloAt = 0;
   /** The version the first `hello` said: another one means an update (#419). */
@@ -1178,10 +1206,17 @@ export class Client {
 
   // ---- talking to the daemon
 
+  /** Arugula #1657: a retry's timer may dial: not one from before a wake
+   * whose own dial failed meanwhile, and whose next try is due later. */
+  private due(): boolean {
+    return Date.now() >= this.retryAt - 100;
+  }
+
   connect() {
     // Already connecting or connected (a retry and a wake can both ask),
     // or away and not yet due (Arugula #1647).
     if (this.closed || this.asleep || this.link || this.awayTimer !== undefined) return;
+    this.retryAt = 0;
     let link: Link;
     if (this.e2e) {
       const wake = this.wakeNext && !this.summary;
@@ -1253,29 +1288,34 @@ export class Client {
       // Control's relay is full (#344): say so, and wait half a minute or
       // so (spread out, as everyone's page is waiting) rather than seconds.
       const hold = link instanceof E2ELink ? link.hold : undefined;
-      const delay = link.full ? 30_000 + Math.random() * 30_000 : hold ? hold.ms + Math.random() * 1000 : Math.min(250 * 2 ** this.retry, 5000);
+      const delay = link.full ? 30_000 + Math.random() * 30_000 : hold ? hold.ms + Math.random() * 1000 : retryDelay(this.retry, !this.e2e && !this.base);
       if (link.full) {
         console.warn(`relay: ${link.full}`);
         this.showError(link.full);
       } else if (hold && /limiting/.test(hold.message)) this.showError(hold.message);
       if (away) {
-        // Arugula #1647: no backoff: the next dial is when control's
+        // Arugula #1647: no fast backoff: the next dial is when control's
         // presence says it's up (`presenceUp`), or someone opens it (`wake`),
-        // or, in case that word was missed, about a minute from now.
+        // or, in case that word was missed, a slow try that backs off to
+        // about ten minutes (#1652).
         this.retry = 0;
         this.emit();
+        const ms = Math.min(AWAY_MS * 2 ** this.awayTries, AWAY_MAX_MS);
+        this.awayTries++;
         this.awayTimer = setTimeout(
           () => {
             this.awayTimer = undefined;
             this.schedule(() => this.connect(), 0);
           },
-          AWAY_MS * (0.75 + Math.random() / 2),
+          ms * (0.75 + Math.random() / 2),
         );
         return;
       }
+      this.awayTries = 0;
       this.retry++;
+      this.retryAt = Date.now() + delay;
       this.emit();
-      this.schedule(() => this.connect(), delay);
+      this.schedule(() => this.due() && this.connect(), delay);
     };
   }
 
@@ -1285,6 +1325,9 @@ export class Client {
   away: Away | null = null;
   /** Arugula #1647: the slow try while it's away. */
   private awayTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Arugula #1652: slow tries since it went away, or was last said up or
+   * opened: the next waits longer. */
+  private awayTries = 0;
 
   private stopAwayTimer() {
     clearTimeout(this.awayTimer);
@@ -1292,10 +1335,25 @@ export class Client {
   }
 
   /** Arugula #1647: control's presence says this machine is up: dial it
-   * once, now, if it was away. */
+   * once, now, if it was away, or down and backing off (#1657), and back
+   * off from the shortest delay again. Not one that was never dialed: a
+   * page that only lists machines leaves the shown one's client so (#1658). */
   presenceUp() {
-    if (!this.away || this.closed || this.link) return;
+    if (this.closed || this.link || (!this.away && !this.retryAt)) return;
     this.stopAwayTimer();
+    this.awayTries = 0;
+    this.retry = 0;
+    this.retryAt = 0;
+    this.schedule(() => this.connect(), 0);
+  }
+
+  /** Arugula #1657: the page is back (online again, or shown): one down
+   * and backing off is dialed now, from the shortest delay again. One away
+   * still waits for its presence, and a hosted box isn't woken for it. */
+  retryNow() {
+    if (this.closed || this.link || this.away) return;
+    this.retry = 0;
+    this.retryAt = 0;
     this.schedule(() => this.connect(), 0);
   }
 
@@ -1339,10 +1397,17 @@ export class Client {
     // M182: someone's here (or pressed Wake): a hosted machine's box is
     // woken by the next try, even one already under way's successor.
     if (fresh) this.wakeNext = true;
-    // Arugula #1647: opened, or Wake pressed: dialed now, away or not.
-    if (fresh) this.stopAwayTimer();
+    // Arugula #1647: opened, or Wake pressed: dialed now, away or not, and
+    // the slow tries start short again (#1652).
+    if (fresh) {
+      this.stopAwayTimer();
+      this.awayTries = 0;
+    }
     if (!this.link && !this.closed) {
-      if (fresh) this.retry = 0;
+      if (fresh) {
+        this.retry = 0;
+        this.retryAt = 0;
+      } else if (!this.due()) return;
       this.connect();
     }
   }
@@ -1444,6 +1509,7 @@ export class Client {
           }, 4000);
         } else this.box = null;
         this.away = null;
+        this.awayTries = 0;
         this.clientId = msg.client;
         this.connected = true;
         this.focused = undefined;

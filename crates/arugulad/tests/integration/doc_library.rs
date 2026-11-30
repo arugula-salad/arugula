@@ -10,6 +10,7 @@
 
 use std::{path::PathBuf, sync::atomic::Ordering};
 
+use axum::response::IntoResponse;
 use serde_json::{Value, json};
 
 use crate::agentd::*;
@@ -599,4 +600,104 @@ fn an_agent_or_a_guest_cant_share_a_doc_by_its_id() {
     assert!(text.contains("ask with the doc tool's share"), "{text}");
     assert_eq!(w.fake.commits.load(Ordering::SeqCst), 0, "nothing was made");
     assert!(!d.state.join("doc-links.json").exists());
+}
+
+/// Arugula #1649: in a team's project, `doc new` makes the team's Doc; with
+/// `private: true` it makes a library Doc instead, and control is never asked
+/// to make a project Doc.
+#[test]
+fn a_private_doc_in_a_team_project_is_kept_in_the_library() {
+    use axum::{Router, routing::get};
+    use std::sync::{Arc, Mutex};
+
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let shown: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let url = rt.block_on(async {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        let seen = asked.clone();
+        let shown = shown.clone();
+        let app = Router::new()
+            .route("/control.json", get(|| async { axum::Json(json!({ "daemon_auth": 2 })) }))
+            .route("/api/daemon/trust", get(|| async { axum::Json(json!({ "certs": [], "revocations": [] })) }))
+            .route("/api/daemon/peers", get(|| async { axum::Json(json!({ "a1": { "name": "lex00" } })) }))
+            .route("/api/daemon/push-subs", get(|| async { axum::Json(json!({ "subs": [] })) }))
+            .fallback(move |req: axum::extract::Request| {
+                let (seen, shown) = (seen.clone(), shown.clone());
+                async move {
+                    let at = format!("{} {}", req.method(), req.uri().path());
+                    if at.starts_with("POST /api/daemon/layouts/") {
+                        let bytes = axum::body::to_bytes(req.into_body(), 1 << 20).await.unwrap();
+                        shown.lock().unwrap().push(serde_json::from_slice(&bytes).unwrap());
+                        let tab = json!({ "id": "home", "title": "", "opened_by": { "account": "a1" }, "opened_at": 0, "for_you": false, "panes": [] });
+                        let layout = json!({ "place": "overview:prj_1", "rev": 1, "tabs": [tab], "closed_defaults": [], "default_sizes": {}, "closed": [], "changed": null });
+                        seen.lock().unwrap().push(at);
+                        return axum::Json(json!({ "layout": layout, "pane": "pan_1", "tab": "home", "closed": [] }))
+                            .into_response();
+                    }
+                    seen.lock().unwrap().push(at.clone());
+                    if at == "GET /api/daemon/issue-home" {
+                        let owner = json!({ "kind": "team", "id": "tm_1", "name": "Acme" });
+                        return axum::Json(json!({ "project": "prj_1", "name": "Acme", "owner": owner, "team": true }))
+                            .into_response();
+                    }
+                    axum::http::StatusCode::NOT_FOUND.into_response()
+                }
+            });
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        at
+    });
+    let args = ["--tailscale-socket", "/nonexistent/sock"];
+    let d = Daemon::child_in(&args, &[], |state| crate::doc_share_ask::enroll(state, &url));
+    let agent = d.open("hello");
+    d.wait(agent, "idle");
+    let sections = json!([{ "heading": "One", "intent": "first" }]);
+    let made = agent_mcp(
+        &d,
+        agent,
+        "doc",
+        json!({ "kind": "new", "title": "My briefing", "sections": sections, "private": true }),
+    )
+    .unwrap();
+    assert_eq!(made["home"], "machine", "{made}");
+    let block = made["block"].as_u64().unwrap();
+    let id = id_of(&d, block);
+    assert_eq!(made["doc"], id);
+    assert!(lib(&d, &id).join("meta.json").exists(), "the Doc is in the library");
+    assert!(made.to_string().contains("only your person sees it"), "{made}");
+    assert!(
+        asked.lock().unwrap().iter().all(|a| !a.starts_with("POST") || !a.contains("/docs")),
+        "control was asked to make a project Doc: {:?}",
+        asked.lock().unwrap()
+    );
+    // On the Overview: shown through this machine, with the library's id; an
+    // id the library lacks is refused and nothing is sent.
+    let place = |doc: &str| {
+        agent_mcp(
+            &d,
+            agent,
+            "show",
+            json!({ "kind": "place", "place": "overview prj_1", "pane": "doc", "ref": doc, "title": "My briefing" }),
+        )
+    };
+    place(&id).unwrap();
+    let sent = shown.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let pane = &sent[0]["pane"];
+    assert_eq!((pane["kind"].as_str(), pane["ref"].as_str()), (Some("doc"), Some(id.as_str())), "{pane}");
+    let device = std::fs::read_to_string(d.state.join("control.json")).unwrap();
+    let device = serde_json::from_str::<Value>(&device).unwrap()["cert"]["device"].as_str().unwrap().to_owned();
+    assert_eq!(pane["machine"], device.as_str(), "{pane}");
+    let why = place("ffffffffffffffff").unwrap_err();
+    assert!(why.contains("no Doc ffffffffffffffff is kept on this machine"), "{why}");
+    assert_eq!(shown.lock().unwrap().len(), 1, "nothing was sent for an unknown id");
+    // Without it, the project is the team's, so control is the one asked.
+    let _ = agent_mcp(&d, agent, "doc", json!({ "kind": "new", "title": "Team's", "sections": sections }));
+    assert!(
+        asked.lock().unwrap().iter().any(|a| a.starts_with("POST") && a.contains("/docs")),
+        "a non-private Doc in a team project goes to the team: {:?}",
+        asked.lock().unwrap()
+    );
+    drop(rt);
 }

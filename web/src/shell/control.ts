@@ -65,6 +65,7 @@ import {
 } from "./e2e/team.ts";
 import { makeInvite, nextRoster, type MadeInvite, type PresignedInvite } from "../shared/team-roster.ts";
 import { movesInto } from "../shared/team-adds.ts";
+import { whileVisible } from "../shared/while-visible.ts";
 import { checkRoster, ClosureStore, RosterStore, takeLock, TrustStore, withTimeout, type RootChange, type RosterProblem } from "./team-rosters.ts";
 
 export interface ControlInfo {
@@ -909,7 +910,8 @@ export class ControlSession {
    * this browser pinned: don't trust anything new from it. */
   rootMismatch = false;
   private listeners = new Set<() => void>();
-  private timer: number | undefined;
+  /** Stops reading the directory again (Arugula #1656). */
+  private stopPoll: (() => void) | undefined;
   readonly info: ControlInfo;
 
   constructor(info: ControlInfo) {
@@ -984,7 +986,9 @@ export class ControlSession {
       if (this.enrollment) void api("/api/me/sessions/device", { device: this.keys.id }).catch(() => {});
       await this.refresh();
       this.set("ready");
-      this.timer = window.setInterval(() => void this.refresh(), 10_000);
+      // Every 10 s while the page is shown, and at once when it's shown
+      // again: a hidden tab reads nothing (Arugula #1656).
+      this.stopPoll = whileVisible(() => void this.refresh(), 10_000);
       // M104: the account's answer about usage counts from this page.
       void this.loadTelemetry();
     } catch (e) {
@@ -1165,7 +1169,7 @@ export class ControlSession {
       void saveWorkerDirectory(this.workerDirectory()).catch(() => {});
     } catch (err) {
       if (err instanceof HttpError && err.status === 401) {
-        window.clearInterval(this.timer);
+        this.stopPoll?.();
         return this.set("signed-out");
       }
       this.stale = true;
@@ -1786,7 +1790,7 @@ export class ControlSession {
       void saveWorkerDirectory(this.workerDirectory()).catch(() => {});
     } catch (err) {
       if (err instanceof HttpError && err.status === 401) {
-        window.clearInterval(this.timer);
+        this.stopPoll?.();
         return this.set("signed-out");
       }
       this.stale = true;
