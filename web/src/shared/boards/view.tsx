@@ -946,7 +946,7 @@ function DeskHead({ view, phone, write, more: items, actions, prs, goal: draft, 
   return (
     <header class="board-desk-head" data-board-head>
       <div class="board-desk-title">
-        <div class="board-desk-name">
+        <div class="board-desk-name" style={idStyle(b.id)}>
           <h1 data-board-heading>
             <IdChip id={b.id} big />{b.title}
           </h1>
