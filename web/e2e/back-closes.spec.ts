@@ -240,3 +240,99 @@ test.describe("a dialog a link's #… opens", () => {
     await expect(developer(page)).toBeVisible();
   });
 });
+
+// Arugula #1638: a Back queued for an entry shut by hand (or passed over)
+// never crosses a navigation. Shut one, or leave it open, and go to another
+// page or reload at once: the page stays where it went, with no Back landing
+// on it after (cloud's platform.spec.ts bounced back to the chat room).
+test.describe("a queued Back never crosses a navigation (#1638)", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  /** Still at `there` a moment later: no Back came after. */
+  const stays = async (page: Page, there: RegExp) => {
+    await expect(page).toHaveURL(there);
+    await page.waitForTimeout(600);
+    await expect(page).toHaveURL(there);
+  };
+
+  test("a menu left open, then another page", async ({ page }) => {
+    await open(page);
+    await accountMenu(page);
+    await page.goto(`/p/${P}/docs`);
+    await stays(page, DOCS);
+  });
+
+  test("a menu shut by Escape, then another page at once", async ({ page }) => {
+    await open(page);
+    await accountMenu(page);
+    await page.keyboard.press("Escape");
+    await page.goto(`/p/${P}/docs`);
+    await stays(page, DOCS);
+  });
+
+  test("a menu shut by Escape, then a reload at once", async ({ page }) => {
+    await open(page);
+    await accountMenu(page);
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await stays(page, BOARD);
+    await expect(page.locator(`[data-board-desk="${PI}"]`)).toBeVisible();
+  });
+
+  test("Go to… left open, then another page", async ({ page }) => {
+    await open(page);
+    await goTo(page);
+    await page.goto(`/p/${P}/docs`);
+    await stays(page, DOCS);
+  });
+
+  test("a menu shut by Back, then another page at once", async ({ page }) => {
+    await open(page);
+    await accountMenu(page);
+    await page.goBack();
+    await page.goto(`/p/${P}/docs`);
+    await stays(page, DOCS);
+  });
+});
+
+// Cloud's platform.spec.ts:129, as it bounced: a message's ⋯ → Copy link
+// on a computer, its menu saying "Copied" for a beat; the window becomes a
+// phone's (the menu a sheet, with an entry) and another page loads before
+// the beat ends. The menu shutting then must not send a Back after it.
+test("a menu that shuts as the page is left sends no Back after it (#1638)", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRoom(page);
+  const msg = page.locator(`[data-room-view="${GENERAL}"] [data-msg]`).last();
+  await msg.hover();
+  await msg.locator("[data-msg-more]").click();
+  await page.locator("[data-msg-link]").click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/p/${P}/docs`);
+  await expect(page).toHaveURL(DOCS);
+  await page.waitForTimeout(1200);
+  await expect(page).toHaveURL(DOCS);
+});
+
+// The bounce itself: another page is on its way (its answer slow, as
+// control's "/" is), and a sheet shuts while it loads (a timer, a blur: here
+// Escape). Its entry's Back would land on the new page and take it back.
+test.describe("a sheet that shuts while the next page loads (#1638)", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  for (const how of ["menu", "goto"] as const)
+  test(`a ${how === "menu" ? "menu" : "Go to…"} that shuts while the next page loads sends no Back after it (#1638)`, async ({ page }) => {
+    await open(page);
+    if (how === "menu") await accountMenu(page);
+    else await goTo(page);
+    // Docs answers late: the board is still up, and live, while it comes.
+    const body = await fixturePage("./chat-page.tsx");
+    await page.route(/\/p\/prj_aaaa0002[^/]*\/docs$/, async (r) => {
+      await new Promise((go) => setTimeout(go, 800));
+      await r.fulfill({ contentType: "text/html", body });
+    });
+    await page.evaluate(() => setTimeout(() => dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })), 300));
+    await page.goto(`/p/${P}/docs`);
+    await expect(page).toHaveURL(DOCS);
+    await page.waitForTimeout(1000);
+    await expect(page).toHaveURL(DOCS);
+  });
+});

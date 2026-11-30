@@ -72,13 +72,28 @@ history.replaceState = (data: unknown, unused: string, url?: string | URL | null
 // that fires popstate too: not a Back. The Navigation API says which.
 let stepped = false;
 (globalThis as { navigation?: EventTarget }).navigation?.addEventListener("navigate", (e) => {
-  stepped = (e as Event & { navigationType?: string }).navigationType !== "traverse";
+  const n = e as Event & { navigationType?: string; destination?: { sameDocument?: boolean } };
+  stepped = n.navigationType !== "traverse";
+  if (n.destination?.sameDocument === false) leaving = true;
 });
+
+// Leaving the page (Arugula #1638): another one is on its way (a link, the
+// address bar, a reload). A Back sent now isn't applied until it has come,
+// so it would abort it or take the new page back: none is sent. What was
+// shut stays under the page left, spent. A page put back (Back to it from
+// the next, or a leaving that was called off and Back pressed) is here.
+let leaving = false;
+addEventListener("beforeunload", () => (leaving = true));
+addEventListener("pagehide", () => (leaving = true));
+addEventListener("pageshow", () => (leaving = false));
 
 // Capture, at the window: before the router's own listener.
 addEventListener(
   "popstate",
   (e) => {
+    // A Back on this page: it's still here (a leaving called off). A Back
+    // passed on below is sent in answer to it, so no load is under way.
+    leaving = false;
     if (stepped) {
       // Ours are under it now, as under any step to a new place.
       stepped = false;
@@ -143,8 +158,8 @@ function flush() {
   queueMicrotask(() => {
     flushing = false;
     if (ours) return void (again = true);
-    // Gone somewhere since: what's under it stays, spent.
-    if (onTop() === undefined) return;
+    // Gone somewhere since, or going: what's under it stays, spent.
+    if (leaving || onTop() === undefined) return;
     let n = 0;
     while (entries.length && !live.has(entries.at(-1)!)) (entries.pop(), n++);
     if (!n) return;
