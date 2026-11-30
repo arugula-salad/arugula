@@ -56,7 +56,8 @@ import { PlatformApiContext, usePlatformApi, type ChatNav } from "../shared/plat
 import { surfacesFor } from "../shared/surfaces";
 import { cleanTitle } from "../shared/titles";
 import { lastLines } from "../shared/transcript";
-import { useSubscribe } from "../shared/ui/hooks";
+import { usePhone, useSubscribe } from "../shared/ui/hooks";
+import { useBackCloses } from "../shared/ui/back-closes";
 import type { MenuItem } from "../shared/ui/menu";
 import type { Fleet, FleetPane } from "../shell/fleet";
 import { activityOf, kindOf, shortHost } from "../shell/fleet-model";
@@ -165,6 +166,8 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
   const thread = useThread(target?.kind === "thread" ? target : null);
   const room = target === undefined ? chief.room : target.kind === "thread" ? thread.room : null;
   const parent = drill?.key === key ? drill.parent : target?.kind === "thread" ? (target.parent ?? null) : null;
+  // On a phone, Back shuts a thread opened here before it leaves the page (Arugula #1609).
+  useBackCloses(usePhone() && !!room && drill?.key === key && drill.parent !== null, () => setDrill({ key, parent: null }));
   const shown: Shown = target === undefined ? chief.shown : target.kind === "agent" ? agent : thread.shown;
 
   // The room's nav, with its threads opening here.

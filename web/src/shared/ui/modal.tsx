@@ -16,6 +16,7 @@
 
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { escapeTaken } from "./menu";
+import { useBackCloses } from "./back-closes";
 import { CloseIcon, IconButton } from "./icons";
 
 interface Open {
@@ -155,6 +156,8 @@ export function useModal(
 ) {
   const latest = useRef(close);
   latest.current = close;
+  // Back closes a dialog over the window, as Escape does (Arugula #1609).
+  useBackCloses(open && !covers && !!close, () => latest.current?.());
   useLayoutEffect(() => {
     if (!open) return;
     install();

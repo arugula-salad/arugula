@@ -8,6 +8,7 @@ import { Fragment, type ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { SHORT_TOUCH } from "./hooks";
 import { useModal } from "./modal";
+import { useBackCloses } from "./back-closes";
 import { CheckIcon, ChevronIcon, DotIcon, ExternalIcon } from "./icons";
 
 export type MenuItem =
@@ -401,6 +402,8 @@ export function MenuLayer() {
   }, []);
 
   const top = layers.at(-1) === me;
+  // A menu that is a sheet (a phone's) closes on Back (Arugula #1609).
+  useBackCloses(top && !!current && matchMedia(SHEET).matches, closeMenu);
   // Keep the menu on screen, a gutter from its edges (UI audit #171).
   const focusIn = useRef(false);
   const placedFor = useRef<OpenMenu | null>(null);

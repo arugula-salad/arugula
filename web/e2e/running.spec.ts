@@ -123,6 +123,22 @@ for (const [width, height] of [
       await close.tap();
       await expect(drawer).toHaveCount(0);
       await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/machines$`));
+      // Its entry went with it (#1609): one Back leaves Machines.
+      await page.goBack();
+      await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/boards/${B}[^/]*$`));
+    });
+
+    // Arugula #1609: Back closes the sheet before it leaves the page.
+    test("Back closes Running and takes ?running off; Back again leaves Machines", async ({ page }) => {
+      await openBoard(page, true);
+      await page.goto(`/p/${P}/machines?running`);
+      const drawer = page.getByRole("dialog", { name: "Running" });
+      await expect(drawer.locator("[data-kit=sheet]")).toBeVisible();
+      await page.goBack();
+      await expect(drawer).toHaveCount(0);
+      await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/machines$`));
+      await page.goBack();
+      await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/boards/${B}[^/]*$`));
     });
   });
 }

@@ -31,7 +31,8 @@ import type { ChatRoute } from "../../shared/chat/route";
 import { ChatShown } from "../../shared/chat/shown";
 import { PlatformApiContext, type PlatformApi } from "../../shared/platform-api";
 import { askText } from "../../shared/ui/menu";
-import { useSubscribe } from "../../shared/ui/hooks";
+import { usePhone, useSubscribe } from "../../shared/ui/hooks";
+import { useBackCloses } from "../../shared/ui/back-closes";
 import { QuotePicker, shellPlatformApi } from "../platform-api";
 import { setRoomAsBlock } from "../ui/threads";
 import { useControlState } from "../ui/control-state";
@@ -216,6 +217,8 @@ function TeamChatBlock({ client, id, s, shown }: { client: Client; id: PaneId; s
       clearTimeout(save.current);
     };
   }, [client, id, go]);
+  // On a phone, Back shuts a thread open here before it leaves the page (Arugula #1609).
+  useBackCloses(usePhone() && shown && route.room !== undefined && route.thread !== undefined, () => go({ room: route.room }));
   const pin = useRef(pinned);
   pin.current = pinned;
   const api = useMemo(() => hostApi(client, id, go, () => pin.current), [client, id, go]);
