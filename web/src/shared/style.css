@@ -5594,9 +5594,11 @@ html[data-scheme="light"] .doc {
   text-transform: uppercase;
 }
 
-/* Stat tiles (#254): one row of up to six, two columns when the Doc is
-   phone-narrow. The value in the display face, the label in small caps,
-   the delta an arrow and its tone. */
+/* Stat tiles (#254): as many columns as fit tiles of 8.5rem, five or six
+   tiles three to a row at most, so they reflow instead of squeezing (#1676).
+   The value in the display face, sized to its tile, its number never broken
+   and the words after it smaller; the label in small caps, broken only at a
+   space; the delta an arrow and its tone. */
 .doc .md .doc-stats-box {
   container-type: inline-size;
   margin: 0 0 1em;
@@ -5604,26 +5606,23 @@ html[data-scheme="light"] .doc {
 
 .doc .md .doc-stats {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
   gap: 10px;
   margin: 0;
 }
 
-@container (max-width: 480px) {
-  .doc .md .doc-stats {
-    grid-auto-flow: row;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.doc .md .doc-stats:is([data-tiles="5"], [data-tiles="6"]) {
+  grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 8.5rem), (100% - 20px) / 3), 1fr));
 }
 
 .doc .md .doc-stat {
+  container-type: inline-size;
   padding: 12px 14px;
   background: var(--doc-tint);
   border: 1px solid var(--doc-line-quiet);
   border-top: 2px solid var(--doc-rule);
   border-radius: 8px;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
 }
 
 .doc .md .doc-stat dt {
@@ -5632,6 +5631,7 @@ html[data-scheme="light"] .doc {
   font-weight: 600;
   letter-spacing: var(--track-caps);
   text-transform: uppercase;
+  hyphens: manual;
 }
 
 .doc .md .doc-stat dd {
@@ -5640,8 +5640,16 @@ html[data-scheme="light"] .doc {
 
 .doc .md .doc-stat-value {
   margin-top: 2px;
-  font: 700 30px/1.1 var(--font-title);
+  font: 700 clamp(18px, 15cqi, 30px)/1.1 var(--font-title);
   font-variant-numeric: tabular-nums;
+}
+
+.doc .md .doc-stat-num {
+  white-space: nowrap;
+}
+
+.doc .md .doc-stat-unit {
+  font-size: 0.55em;
 }
 
 .doc .md .doc-stat-delta {
