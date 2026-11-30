@@ -146,6 +146,10 @@ test("an issue opens from the menu, given to you; an agent's new issue is a draf
   await expect(el.locator('[data-item-next="warn"]')).toContainText("assigned to you by sam");
   await expect.poll(async () => (await info(page, block))?.reason?.kind).toBe("input");
   await expect(el.locator('[data-linked="14571"]')).toContainText("enh: add org members");
+  // A ForgeRef (Arugula #1629): the PR's mark, its id in mono, the whole of it the link.
+  const ref = el.locator('[data-linked="14571"] a.k-ref');
+  await expect(ref.locator("[data-pr]")).toBeVisible();
+  await expect(ref.locator(".k-ref-id.m-id")).toHaveText("#14571");
   // Closed, it waits on no one: no strip, and the description going leaves
   // no line saying so.
   issues[N].state = "closed";
