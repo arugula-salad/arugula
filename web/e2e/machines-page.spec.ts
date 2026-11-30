@@ -346,7 +346,7 @@ for (const [width, height] of [
       await openApp(page, () => `/p/${P}/machines`);
       await addMachines(page, HOSTS);
       const list = page.locator("[data-machines-list]");
-      await expect(list.locator('> [data-machines-group="b0b0000000000001"] .machines-head')).toContainText("Bob's");
+      await expect(list.locator('[data-machines-grid] > [data-machines-group="b0b0000000000001"] .machines-head')).toContainText("Bob's");
       await expect(page.locator("[data-platform-bar]")).toBeVisible();
       await expect(page.locator("[data-place-views]")).toHaveCount(0);
       const h1 = list.locator(".page-head h1");
@@ -357,7 +357,7 @@ for (const [width, height] of [
       const title = (await h1.boundingBox())!;
       if (add.y >= title.y + title.height) expect(Math.round(add.x)).toBe(Math.round(title.x));
       else expect(add.x).toBeGreaterThan(title.x + title.width);
-      const bob = list.locator('> [data-machines-group="b0b0000000000001"]');
+      const bob = list.locator('[data-machines-grid] > [data-machines-group="b0b0000000000001"]');
       const size = (sel: string) => bob.locator(sel).first().evaluate((e) => getComputedStyle(e).fontSize);
       expect(await size(".machines-head > .m-meta:not(.machines-count)")).toBe(await size("[data-machines-machine-link]"));
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(await page.evaluate(() => document.documentElement.clientWidth));

@@ -8,7 +8,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
-import { panes, reset } from "./helpers";
+import { inProject, panes, reset } from "./helpers";
 
 const P = "prj_aaaa0002";
 const B = "brd_0123456789abcdef0123456789abcdef";
@@ -22,10 +22,11 @@ const VIEW = {
   docs: [],
 };
 
-/** A pane on the suite's daemon, then the board in the app. */
-async function openBoard(page: Page): Promise<number> {
+/** A pane on the suite's daemon (its session in the project, `inP`), then the board in the app. */
+async function openBoard(page: Page, inP = false): Promise<number> {
   await reset(page);
   const [pane] = await panes(page);
+  if (inP) await inProject(page, P, "Arugula");
   const body = await fixturePage("./app-frame-page.tsx");
   await page.route(new RegExp(`/p/${P}`), (r) => r.fulfill({ contentType: "text/html", body }));
   await page.route(new RegExp(`/api/boards/${B}$`), (r) => r.fulfill({ json: VIEW }));
@@ -98,7 +99,7 @@ for (const [width, height] of [
     test.use({ viewport: { width, height }, isMobile: true, hasTouch: true });
 
     test("?running opens Running as a sheet along the bottom, and its × closes it", async ({ page }, info) => {
-      await openBoard(page);
+      await openBoard(page, true);
       await page.goto(`/p/${P}/machines?running`);
       const drawer = page.getByRole("dialog", { name: "Running" });
       const sheet = drawer.locator("[data-kit=sheet]");
