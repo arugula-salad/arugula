@@ -15,13 +15,13 @@ import { Time } from "../../shared/ui/time";
 export type PushDevice = {
   id: string;
   label: string;
-  kind: "browser" | "desktop" | "iphone";
+  kind: "browser" | "desktop" | "iphone" | "android";
   created: number | null;
   used: number | null;
   on: boolean;
 };
 
-const KINDS: Record<PushDevice["kind"], string> = { browser: "Browser", desktop: "Desktop app", iphone: "iPhone app" };
+const KINDS: Record<PushDevice["kind"], string> = { browser: "Browser", desktop: "Desktop app", iphone: "iPhone app", android: "Android app" };
 
 /** `/api/push/subscriptions…` through the app's host: its answer, or null for a 404. */
 async function call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T | null> {

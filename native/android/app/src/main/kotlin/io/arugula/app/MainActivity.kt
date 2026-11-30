@@ -4,7 +4,8 @@
 // A link into the app (`arugula://inbox`, `arugula://inbox/<item>`,
 // `arugula://overview` and the other places, Arugula #1365; an Overview
 // address, `arugula://p/…`, Arugula #1634) waits on the model for the shell
-// to follow.
+// to follow. Signed in, it asks to notify and subscribes for push (Push.kt);
+// a tapped notification comes back as one of those links.
 
 package io.arugula.app
 
@@ -14,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
@@ -38,6 +41,9 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val model get() = App.model
 
+    /** Android 13's ask to notify: whatever the answer, push stays subscribed, and nothing shows without it. */
+    private val notify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(Palette.void.toArgb()), SystemBarStyle.dark(Palette.void.toArgb()))
         super.onCreate(savedInstanceState)
@@ -51,6 +57,10 @@ class MainActivity : ComponentActivity() {
         }
         callback(intent)
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { model.checkApp() } }
+        // Push, once signed in, and again with each new sign-in.
+        lifecycleScope.launch {
+            snapshotFlow { model.control }.collect { api -> if (api != null) Push.start(this@MainActivity, api, notify) }
+        }
         setContent {
             ArugulaTheme {
                 Root(model)

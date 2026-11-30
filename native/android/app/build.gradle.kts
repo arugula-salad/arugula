@@ -27,6 +27,18 @@ android {
             "CONTROL_URL",
             "\"" + (providers.gradleProperty("arugula.control").orNull ?: "https://control.arugula.io") + "\"",
         )
+        // Firebase, for push (Arugula #1436): its public client config, which
+        // the google-services plugin would read from a JSON file. It's set up
+        // in code instead (Push.setUp), with these, and a fork's build points
+        // at its own project with -Parugula.firebase.project=… and the rest.
+        fun firebase(name: String, default: String) =
+            buildConfigField("String", name, "\"" + (providers.gradleProperty("arugula.firebase.${name.lowercase().removePrefix("firebase_")}").orNull ?: default) + "\"")
+        firebase("FIREBASE_PROJECT", "arugula-2bd0f")
+        firebase("FIREBASE_APP", "1:115570650995:android:f0dc97dc46b5f447345f06")
+        firebase("FIREBASE_SENDER", "115570650995")
+        // A Firebase API key names the project to Google's APIs; it isn't a
+        // secret (Firebase's docs say as much), so gitleaks lets this line be.
+        firebase("FIREBASE_KEY", "AIzaSyD-KFdc-ceAqdm2jVU8mttGTZrLNQIW9gU") // gitleaks:allow
     }
 
     buildFeatures {
@@ -53,6 +65,9 @@ dependencies {
     // A Doc's page: its links come to the app through a message listener (Docs.kt).
     implementation("androidx.webkit:webkit:1.18.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // Push (Arugula #1436): FCM's token and its messages.
+    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation("com.google.firebase:firebase-messaging")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     // The read models, on the JVM: Android's org.json is a stub there.

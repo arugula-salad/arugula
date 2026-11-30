@@ -35,6 +35,7 @@ class App : Application() {
         // Before anything reaches control: TLS checks its certificate against
         // Android's trust store through it.
         Core.init(this)
+        Push.setUp(this)
         model = AppModel(this)
     }
 
@@ -150,7 +151,11 @@ class AppModel(private val context: Context) {
         store.forget()
         forgetWebCookies()
         control = null
-        if (c != null) scope.launch { withContext(Dispatchers.IO) { runCatching { c.control.signOut() } } }
+        // This device hears nothing more for the account: unsubscribed while the session still works.
+        if (c != null) scope.launch {
+            Push.stop(context, c)
+            withContext(Dispatchers.IO) { runCatching { c.control.signOut() } }
+        }
     }
 
     companion object {
@@ -166,17 +171,18 @@ class AppModel(private val context: Context) {
 /**
  * The sign-in: where, and the session control gave. Encrypted with an AES key
  * in the Android Keystore, in noBackupFilesDir: never backed up or moved to
- * another phone.
+ * another phone. Push's keys are kept the same way, in a file and under a
+ * key of their own (Push.kt).
  */
-class SessionStore(context: Context) {
-    private val file = File(context.noBackupFilesDir, "session")
+class SessionStore(context: Context, name: String = "session", private val alias: String = "arugula-session") {
+    private val file = File(context.noBackupFilesDir, name)
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        (ks.getKey(alias, null) as? SecretKey)?.let { return it }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         gen.init(
-            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256)
@@ -206,7 +212,6 @@ class SessionStore(context: Context) {
     }
 
     private companion object {
-        const val ALIAS = "arugula-session"
         const val CIPHER = "AES/GCM/NoPadding"
     }
 }
