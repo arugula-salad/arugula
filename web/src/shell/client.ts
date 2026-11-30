@@ -73,6 +73,22 @@ const STABLE_MS = 10_000;
 const AWAY_MS = 5_000;
 /** ...up to about this long, so one asleep for hours costs next to nothing. */
 const AWAY_MAX_MS = 10 * 60_000;
+/** Arugula #1657: any other failed dial is tried again after this long,
+ * then twice as long each time... */
+const RETRY_MS = 250;
+/** ...the first few as they are (250 ms to 4 s), so a blip such as a
+ * daemon restarting is over at once, and after that give or take a
+ * quarter... */
+const FAST_TRIES = 5;
+/** ...up to about this long: a machine that never answers costs a dial
+ * (a token and a relay open) every few minutes, not every 5 s. */
+const RETRY_MAX_MS = 5 * 60_000;
+
+/** Arugula #1657: how long to wait before try `n + 1` after a failure. */
+function retryDelay(n: number): number {
+  const ms = Math.min(RETRY_MS * 2 ** n, RETRY_MAX_MS);
+  return n < FAST_TRIES ? ms : ms * (0.75 + Math.random() / 2);
+}
 
 /** Arugula #1647: why control's relay had no channel to a machine, when
  * it's a state and not a failure: `asleep` (a hosted machine's paused
@@ -540,6 +556,8 @@ export class Client {
 
   private link: Link | undefined;
   private retry = 0;
+  /** Arugula #1657: when the next try after a failure is due (ms), or 0. */
+  private retryAt = 0;
   /** When this link's daemon said hello (ms). */
   private helloAt = 0;
   /** The version the first `hello` said: another one means an update (#419). */
@@ -1181,10 +1199,17 @@ export class Client {
 
   // ---- talking to the daemon
 
+  /** Arugula #1657: a retry's timer may dial: not one from before a wake
+   * whose own dial failed meanwhile, and whose next try is due later. */
+  private due(): boolean {
+    return Date.now() >= this.retryAt - 100;
+  }
+
   connect() {
     // Already connecting or connected (a retry and a wake can both ask),
     // or away and not yet due (Arugula #1647).
     if (this.closed || this.asleep || this.link || this.awayTimer !== undefined) return;
+    this.retryAt = 0;
     let link: Link;
     if (this.e2e) {
       const wake = this.wakeNext && !this.summary;
@@ -1256,7 +1281,7 @@ export class Client {
       // Control's relay is full (#344): say so, and wait half a minute or
       // so (spread out, as everyone's page is waiting) rather than seconds.
       const hold = link instanceof E2ELink ? link.hold : undefined;
-      const delay = link.full ? 30_000 + Math.random() * 30_000 : hold ? hold.ms + Math.random() * 1000 : Math.min(250 * 2 ** this.retry, 5000);
+      const delay = link.full ? 30_000 + Math.random() * 30_000 : hold ? hold.ms + Math.random() * 1000 : retryDelay(this.retry);
       if (link.full) {
         console.warn(`relay: ${link.full}`);
         this.showError(link.full);
@@ -1281,8 +1306,9 @@ export class Client {
       }
       this.awayTries = 0;
       this.retry++;
+      this.retryAt = Date.now() + delay;
       this.emit();
-      this.schedule(() => this.connect(), delay);
+      this.schedule(() => this.due() && this.connect(), delay);
     };
   }
 
@@ -1302,11 +1328,24 @@ export class Client {
   }
 
   /** Arugula #1647: control's presence says this machine is up: dial it
-   * once, now, if it was away. */
+   * once, now, if it was away, or down and backing off (#1657), and back
+   * off from the shortest delay again. */
   presenceUp() {
-    if (!this.away || this.closed || this.link) return;
+    if (this.closed || this.link) return;
     this.stopAwayTimer();
     this.awayTries = 0;
+    this.retry = 0;
+    this.retryAt = 0;
+    this.schedule(() => this.connect(), 0);
+  }
+
+  /** Arugula #1657: the page is back (online again, or shown): one down
+   * and backing off is dialed now, from the shortest delay again. One away
+   * still waits for its presence, and a hosted box isn't woken for it. */
+  retryNow() {
+    if (this.closed || this.link || this.away) return;
+    this.retry = 0;
+    this.retryAt = 0;
     this.schedule(() => this.connect(), 0);
   }
 
@@ -1357,7 +1396,10 @@ export class Client {
       this.awayTries = 0;
     }
     if (!this.link && !this.closed) {
-      if (fresh) this.retry = 0;
+      if (fresh) {
+        this.retry = 0;
+        this.retryAt = 0;
+      } else if (!this.due()) return;
       this.connect();
     }
   }
