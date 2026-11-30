@@ -3,29 +3,29 @@
   "commit": "71ef5191c25b6195f9192a0ead7a778e2f4d86ee",
   "branch": "main",
   "state": "green",
-  "at": "2026-11-30T14:44:26Z",
+  "at": "2026-11-30T14:46:10Z",
   "phases": {
     "lint": {
-      "verdict": "pass",
+      "verdict": "pending",
       "build": "newest",
       "runs": [
         {
           "name": "lint",
-          "id": 141922591693,
-          "conclusion": "success",
-          "url": "https://github.com/arugula-salad/arugula/actions/runs/46440127850/job/141922591693"
+          "id": 141930390920,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46442321539/job/141930390920"
         },
         {
           "name": "changes",
-          "id": 141922592054,
+          "id": 141930390229,
           "conclusion": "success",
-          "url": "https://github.com/arugula-salad/arugula/actions/runs/46440127850/job/141922592054"
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46442321539/job/141930390229"
         },
         {
           "name": "suite-changed",
-          "id": 141922593293,
+          "id": 141930390013,
           "conclusion": "success",
-          "url": "https://github.com/arugula-salad/arugula/actions/runs/46440128287/job/141922593293"
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46442321372/job/141930390013"
         }
       ]
     },
@@ -75,6 +75,12 @@
       "verdict": "pass",
       "build": "newest",
       "runs": [
+        {
+          "name": "e2e",
+          "id": 141930569593,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46442321539/job/141930569593"
+        },
         {
           "name": "e2e (1)",
           "id": 141924984728,
@@ -203,9 +209,9 @@
       "runs": [
         {
           "name": "desktop",
-          "id": 141922759651,
+          "id": 141930578337,
           "conclusion": "skipped",
-          "url": "https://github.com/arugula-salad/arugula/actions/runs/46440127721/job/141922759651"
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46442321257/job/141930578337"
         }
       ]
     }
