@@ -137,3 +137,26 @@ test("moving through the rows peeks each asker in the panel beside it: an agent'
   await expect(row(page, "prp_cos")).toContainText("Start by you");
   await expect(panel).toBeVisible();
 });
+
+test("your forge drafts are need rows (Arugula #1629): what and where, who wrote it; Send yours, Discard asks; a failed send says why in red", async ({ page }, info) => {
+  const draft = (id: string, more: Record<string, unknown>) => ({ id, project: ARUGULA, repo: "arugula-salad/arugula", repo_id: 1, number: 71, item: "pr", item_title: "Rows show checks", kind: "comment", event: null, title: null, body: "Rebased on main.", state: "waiting", author: "acct_a", agent: "mcp:claude", machine: "m1", machine_name: "dust", created_at: NOW - 180_000, updated_at: NOW, sent_at: null, sent_url: null, error: null, ...more });
+  await page.route("**/api/forge/drafts", (r) =>
+    r.fulfill({ json: { drafts: [draft("fd_1", {}), draft("fd_2", { kind: "review", event: "APPROVE", body: "", state: "failed", error: 'Required status check "webkit" is failing' })] } }),
+  );
+  await openInbox(page);
+  const list = page.locator('[data-inbox-group="draft"]');
+  const one = list.locator('[data-draft="fd_1"]');
+  await expect(one).toHaveAttribute("data-need", "draft");
+  await expect(one.locator("[data-row-title]")).toHaveText("Comment on arugula-salad/arugula#71 Rows show checks");
+  await expect(one).toContainText("claude on dust, for you");
+  await one.locator(".k-row-line").click();
+  await expect(one.locator("[data-need-line]")).toHaveText("Rebased on main.");
+  await expect(one.locator("[data-draft-send]")).toHaveClass(/is-primary/);
+  const failed = list.locator('[data-draft="fd_2"]');
+  await failed.locator(".k-row-line").click();
+  await expect(failed.locator("[data-draft-why]")).toHaveClass(/is-failed/);
+  await expect(failed.locator("[data-draft-why]")).toContainText("webkit");
+  await page.screenshot({ path: info.outputPath("inbox-drafts.png") });
+  await failed.locator("[data-draft-discard]").click();
+  await expect(page.getByText("Discard this draft?")).toBeVisible();
+});
