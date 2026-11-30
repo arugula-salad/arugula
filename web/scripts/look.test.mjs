@@ -108,6 +108,21 @@ test("an avatar's initials and a project mark's read at 4.5:1 on any identity ti
           }
 });
 
+test("a lane's name reads at 4.5:1 on its pill, 22% of its role color over a section, whatever the preset, theme and sliders (#1686)", () => {
+  const steps = [0, 0.25, 0.5, 0.75, 1];
+  for (const p of PRESETS)
+    for (const [name, dark] of themes)
+      for (const light of steps)
+        for (const warmth of steps)
+          for (const depth of steps) {
+            const t = paint(dark, { light, warmth, depth }, p);
+            for (const role of ["ink-dim", "accent", "review", "done"]) {
+              const r = contrast(t.ink, mix(t.section, t[role], 0.22));
+              assert.ok(r >= 4.5, `${p.id} ${name} ${light}/${warmth}/${depth}: ink on the ${role} pill is ${r.toFixed(2)}`);
+            }
+          }
+});
+
 test("the sliders move the surfaces and leave the signals", () => {
   for (const [name, dark] of themes) {
     const at = (s) => paint(dark, { ...sliders(dark), ...s });

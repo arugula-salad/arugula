@@ -1,9 +1,10 @@
 // Look's sweep (design lift §4.3–4.4, Arugula #1477, #1482, #1679): Look's
 // seven presets and three sliders, walked to the sliders' ends
 // in both themes, as the page paints them. Every word reads at WCAG AA
-// (4.5:1) on the page, a section, a card and a raised card, and an
-// avatar's initials on its identity tint; --needs (amber,
-// asks you) never lands in the olive band; the sliders move the page; and
+// (4.5:1) on the page, a section, a card and a raised card, as do an
+// avatar's initials on its identity tint and a lane's name on its pill;
+// --needs (amber, asks you) never lands in the olive band; the sliders
+// move the page; and
 // Reset brings back Lagoon's dark. Each preset is a card in its own
 // colors; a stored Arugula, the default before Joy, loads as Lagoon.
 import { expect, test } from "@playwright/test";
@@ -69,6 +70,11 @@ test("whatever the preset, theme and sliders, every word reads at 4.5:1 and need
               for (const n of [1, 2, 3, 4, 5]) {
                 const r = ratio(v("ink"), mix(ground, v(`joy-${n}`), 0.42));
                 if (r < min) [min, at] = [r, `--ink on an avatar's joy-${n} tint at ${light}/${warmth}/${depth}`];
+              }
+              // A lane's name on its pill (#1686): 22% of its role color over a section.
+              for (const role of ["ink-dim", "accent", "review", "done"]) {
+                const r = ratio(v("ink"), mix(v("section"), v(role), 0.22));
+                if (r < min) [min, at] = [r, `--ink on the ${role} lane pill at ${light}/${warmth}/${depth}`];
               }
               const h = hue(v("needs"));
               if (h >= 45 && h <= 75) olive.push(`${light}/${warmth}/${depth}: ${v("needs")}`);

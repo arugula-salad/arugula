@@ -35,3 +35,27 @@ test("a board's chip wears its id's joy color in the ledger and the Boards list,
   await expect(listed).toBeVisible({ timeout: 20_000 });
   expect(await fill(listed)).toBe(color);
 });
+
+test("each place in the rail wears its hue, and the current place sits on a tile of it (#1686)", async ({ page }) => {
+  test.setTimeout(90_000);
+  await overview(page);
+  const paint = (css: string) =>
+    page.evaluate((css) => {
+      const probe = document.createElement("i");
+      probe.style.background = css;
+      document.body.append(probe);
+      const c = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return c;
+    }, css);
+  const here = page.locator("[data-rail] [data-open-overview]");
+  await expect(here).toHaveAttribute("aria-current", "page");
+  // The Overview is joy-2: its icon, and its tile 22% of it over the rail.
+  const icon = here.locator(".k-rail-icon");
+  expect(await icon.evaluate((e) => getComputedStyle(e).color)).toBe(await paint("var(--joy-2)"));
+  expect(await fill(icon)).toBe(await paint("color-mix(in srgb, var(--joy-2) 22%, var(--canvas))"));
+  // Boards is joy-1, and not current: no tile.
+  const boards = page.locator("[data-rail] [data-open-boards] .k-rail-icon");
+  expect(await boards.evaluate((e) => getComputedStyle(e).color)).toBe(await paint("var(--joy-1)"));
+  expect(await fill(boards)).toBe("rgba(0, 0, 0, 0)");
+});

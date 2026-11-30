@@ -49,7 +49,8 @@ export const Mark = () => (
   </svg>
 );
 
-// The rail's (M108, #376; the platform page's rail too).
+// The rail's (M108, #376; the platform page's rail too). A place's icon has
+// one `.d` sub-path, which the rail fills 35% in the place's hue (Joy, #1679).
 
 export const SessionsIcon = () => (
   <Svg>
@@ -78,14 +79,14 @@ export const SwarmIcon = () => (
 
 export const BoardsIcon = () => (
   <Svg>
-    <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+    <rect class="d" x="3.5" y="4.5" width="17" height="15" rx="2" />
     <path d="M8 8v3M12 8v6M16 8v4" />
   </Svg>
 );
 
 export const ChatIcon = ({ size = "lg" }: Sized = {}) => (
   <Svg size={size}>
-    <path d="M4.5 6.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H10l-4 3.5v-3.5h0.5a2 2 0 0 1-2-2z" />
+    <path class="d" d="M4.5 6.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H10l-4 3.5v-3.5h0.5a2 2 0 0 1-2-2z" />
   </Svg>
 );
 
@@ -107,7 +108,7 @@ export const DeploysIcon = () => (
 
 export const DocsIcon = () => (
   <Svg>
-    <path d="M7 4h7l4 4v12H7z" />
+    <path class="d" d="M7 4h7l4 4v12H7z" />
     <path d="M14 4v4h4M10 12h5M10 15.5h5" />
   </Svg>
 );
@@ -115,7 +116,7 @@ export const DocsIcon = () => (
 export const SettingsIcon = () => (
   <Svg>
     <path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1" />
-    <circle cx="15" cy="7" r="2" />
+    <circle class="d" cx="15" cy="7" r="2" />
     <circle cx="9" cy="12" r="2" />
     <circle cx="17" cy="17" r="2" />
   </Svg>
@@ -125,7 +126,7 @@ export const SettingsIcon = () => (
  * Overview, four tiles of a dashboard; Machines, a screen on a stand. */
 export const OverviewIcon = () => (
   <Svg>
-    <rect x="4" y="4" width="7" height="9" rx="1.5" />
+    <rect class="d" x="4" y="4" width="7" height="9" rx="1.5" />
     <rect x="13" y="4" width="7" height="5" rx="1.5" />
     <rect x="4" y="15" width="7" height="5" rx="1.5" />
     <rect x="13" y="11" width="7" height="9" rx="1.5" />
@@ -134,7 +135,7 @@ export const OverviewIcon = () => (
 
 export const MachinesIcon = () => (
   <Svg>
-    <rect x="3.5" y="4.5" width="17" height="11.5" rx="2" />
+    <rect class="d" x="3.5" y="4.5" width="17" height="11.5" rx="2" />
     <path d="M12 16v3.5M8 19.5h8" />
   </Svg>
 );
@@ -309,7 +310,7 @@ export const SourceGlyph = ({ kind, size = "md" }: { kind: keyof typeof FORGE_PA
 
 const Bell = ({ size, children }: { size: IconSize; children?: ComponentChildren }) => (
   <Svg size={size}>
-    <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z" />
+    <path class="d" d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z" />
     <path d="M10 20.5a2 2 0 0 0 4 0" />
     {children}
   </Svg>

@@ -392,6 +392,19 @@
   overflow-wrap: anywhere;
 }
 
+/* A lane's name is a pill tinted 22% with the lane's own role color, in
+   ink (Joy, #1679): Next dim ink, Doing the accent, Review in-review blue,
+   Done done green. */
+.board-zone[data-board-zone^="lane_"] .board-fold {
+  padding: 1px 8px 1px 4px;
+  border-radius: 999px;
+  color: var(--ink);
+}
+[data-board-zone="lane_next"] .board-fold { background: color-mix(in srgb, var(--ink-dim) 22%, var(--section)); }
+[data-board-zone="lane_doing"] .board-fold { background: color-mix(in srgb, var(--accent) 22%, var(--section)); }
+[data-board-zone="lane_review"] .board-fold { background: color-mix(in srgb, var(--review) 22%, var(--section)); }
+[data-board-zone="lane_done"] .board-fold { background: color-mix(in srgb, var(--done) 22%, var(--section)); }
+
 /* A lane's tiles: a column with the card gap, no list marks. */
 .board-rows {
   display: grid;
@@ -1067,6 +1080,12 @@
 
 .board-tile[data-needs-you] {
   border-left: 2px solid var(--needs);
+}
+
+/* A tile in a phase (a group) has a 2px top edge in the phase's identity
+   color (--id, kit/identity.ts; #1679). */
+.board-tile[data-phase] {
+  border-top: 2px solid var(--id);
 }
 
 .board-tile-head {

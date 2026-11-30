@@ -1845,15 +1845,22 @@ button.k-foot-key:hover {
 .k-rail-place[aria-current] {
   color: var(--ink);
 }
+/* A place's icon in its hue (--place, place.ts; Joy, #1679): the stroke,
+   and its `.d` sub-path filled 35%; the current place on a tile of it. */
 .k-rail-icon {
   display: grid;
   place-items: center;
   width: 34px;
   height: 26px;
   border-radius: 7px;
+  color: var(--place, inherit);
+}
+.k-rail-icon .d {
+  fill: currentColor;
+  fill-opacity: 0.35;
 }
 .k-rail-place[aria-current] .k-rail-icon {
-  background: var(--card-raised);
+  background: color-mix(in srgb, var(--place, var(--ink)) 22%, var(--canvas));
   box-shadow: var(--highlight);
 }
 .k-rail-count {
