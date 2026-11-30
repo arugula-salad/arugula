@@ -78,7 +78,7 @@ export function itemBlockSpecs(tag: string) {
     const facts = b.locator("[data-item-facts]");
     await expect(facts.locator("[data-item-fact='branch']")).toHaveText("land/rail-and-ux → main");
     await expect(facts.locator("[data-item-fact='checks']")).toHaveText(/29\s*1\s*1/);
-    await expect(facts.locator("[data-item-fact='checks'] .item-warn svg")).toHaveCount(1);
+    await expect(facts.locator("[data-item-fact='checks'] .item-run svg")).toHaveCount(1);
     await expect(facts.locator("[data-item-avatar='reviewer'][data-name='jake']")).toHaveAttribute("title", "jake approved");
     await expect(facts.locator("[data-item-avatar='reviewer'][data-name='alec']")).toHaveAttribute("data-ring", "asked");
     await expect(facts.locator("[data-item-avatar='reviewer'][data-name='jake']")).not.toHaveAttribute("data-ring", /.*/);
@@ -172,6 +172,16 @@ export function itemBlockSpecs(tag: string) {
     // The first tab is shown, and a failing one is red.
     await expect(b.locator("[data-item-panel]")).toHaveAttribute("data-item-panel", "checks");
     await expect(b.locator("[data-item-tab='checks']")).toHaveAttribute("data-tone", "danger");
+    // The checks (Arugula #1629): failed first, then running, the passed folded behind one row.
+    const checks = b.locator("[data-kit='checks'] > [role=listitem] > [data-check]");
+    await expect(checks.locator("[data-row-title]")).toHaveText(["e2e (10)", "windows", "webkit"]);
+    await expect(checks.nth(1)).toContainText("optional");
+    await expect(b.locator("[data-checks-passed]")).toContainText("6 passed");
+    await expect(b.locator("[data-checks-passed] [data-check='success']")).toHaveCount(6);
+    await expect(b.locator("[data-checks-passed] [data-check='success']").first()).toBeHidden();
+    await b.locator("[data-checks-passed] > .k-row-line").click();
+    await expect(b.locator("[data-checks-passed] [data-check='success']").first()).toBeVisible();
+    await expect(b.locator("[data-checks-passed] > .k-row-line")).toHaveAttribute("aria-expanded", "true");
     await expect(b.locator("[data-item-tab='checks']")).toContainText("31");
     await b.locator("[data-item-tab='reviews']").click();
     await expect(b.locator("[data-item-panel]")).toHaveAttribute("data-item-panel", "reviews");

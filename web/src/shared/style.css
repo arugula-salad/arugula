@@ -5658,30 +5658,6 @@ html[data-scheme="light"] .doc {
   --tone: var(--doc-pepper);
 }
 
-.forge-dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  margin-right: 6px;
-  background: var(--ink-dim);
-}
-
-.forge-dot.success {
-  background: var(--done);
-}
-
-.forge-dot.failure,
-.forge-dot.cancelled,
-.forge-dot.action_required {
-  background: var(--fail);
-}
-
-.forge-dot.running,
-.forge-dot.queued {
-  background: var(--needs);
-}
-
 .forge-draft {
   padding: 4px 0;
 }

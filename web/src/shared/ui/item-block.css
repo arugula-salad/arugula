@@ -140,8 +140,9 @@
   color: var(--done);
 }
 
-.item-warn {
-  color: var(--needs);
+/* Running is working's colour; amber is what waits on you (Arugula #1629). */
+.item-run {
+  color: var(--accent);
 }
 
 .item-danger {
@@ -149,7 +150,6 @@
 }
 
 .item-fact.item-ok,
-.item-fact.item-warn,
 .item-fact.item-danger {
   gap: var(--space-1);
 }
