@@ -17,6 +17,7 @@
 // extension, Firefox before 152, the Linux app's window with no WebAuthn),
 // it offers control's `#deploy=` dialog instead, and says why.
 
+import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import {
   DEFAULT_LIFE_MS,
@@ -35,17 +36,16 @@ import {
 import { desktopPlatform, openOutside } from "../../shared/desktop";
 import { platformFetch, refusalOf } from "../../shared/maintenance";
 import { deployEventState, deployStateText, deployTitle, plannerText, staleNote } from "../../shared/deploys";
-import { DeployAsked } from "../../shared/ui/deploy-asked";
-import { CopyButton } from "../../shared/ui/copy";
+import { DeployAsked, DeployState } from "../../shared/ui/deploy-asked";
 import { PageHeader } from "../../shared/ui/page-header";
-import { StateChip } from "../../shared/ui/state-chip";
 import { Time } from "../../shared/ui/time";
+import { Button } from "../../shared/kit/button";
+import { Surface } from "../../shared/kit/surface";
+import { CheckIcon, ChevronIcon, CopyIcon, IconButton } from "../../shared/ui/icons";
 import { controlOrigin, session } from "../session";
 import { names } from "../links";
 import { follow, followRow, pathOf } from "../router";
 import { lastMoved, shortRef, type DeploySummary } from "../deploys-text";
-import { deployTone } from "../swarm";
-import { cardToneClass } from "../../shared/ui/card";
 import { where } from "../where";
 
 export interface Deploy {
@@ -110,12 +110,39 @@ export const planner = (d: Pick<Deploy, "planned_by_name" | "agent">) => planner
  * same words (UI audit #183). */
 export const stateText = deployStateText;
 
-/** A deploy's state as its chip, wherever it shows (UI audit #183). */
-export const DeployState = ({ state }: { state: string }) => (
-  <StateChip tone={deployTone(state)} class="deploy-state" data-deploy-state-chip={state}>
-    {stateText(state)}
-  </StateChip>
-);
+export { DeployState };
+
+/** The plan's digest to the clipboard: an icon, a tick once it's there. */
+function CopyDigest({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () =>
+    navigator.clipboard.writeText(text).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1600);
+      },
+      () => {},
+    );
+  return (
+    <IconButton label={copied ? "Copied" : "Copy the plan's digest"} data-copy onClick={() => void copy()}>
+      {copied ? <CheckIcon size="xs" /> : <CopyIcon size="xs" />}
+    </IconButton>
+  );
+}
+
+/** A fold (the plan, the operation): a chevron that turns, not the
+ * browser's triangle. */
+function Fold({ summary, open, children, ...data }: { summary: string; open?: boolean; children: ComponentChildren; [data: `data-${string}`]: unknown }) {
+  return (
+    <details class="deploy-op" open={open} {...data}>
+      <summary>
+        <ChevronIcon dir="right" />
+        {summary}
+      </summary>
+      {children}
+    </details>
+  );
+}
 
 async function post<T>(path: string, body: unknown): Promise<T> {
   const r = await platformFetch(path, {
@@ -238,18 +265,16 @@ export function DeployDecide({ d, onDecided }: { d: Deploy; onDecided: (after: D
   const folded = (
     <>
       {d.plan_text ? (
-        <details class="deploy-op" data-deploy-plan-text>
-          <summary>{d.roll_back ? "The plan: a rollback" : "The plan"}</summary>
+        <Fold summary={d.roll_back ? "The plan: a rollback" : "The plan"} data-deploy-plan-text>
           <pre>{d.plan_text}</pre>
-        </details>
+        </Fold>
       ) : null}
-      <details class="deploy-op">
-      <summary>The operation an approval signs</summary>
-      <pre data-deploy-op>{d.operation.body}</pre>
-      <p class="dim">
-        Its hash <code class="deploy-digest">{d.operation.hash}</code>
-      </p>
-    </details>
+      <Fold summary="The operation an approval signs">
+        <pre data-deploy-op>{d.operation.body}</pre>
+        <p class="dim">
+          Its hash <code class="m-id deploy-digest">{d.operation.hash}</code>
+        </p>
+      </Fold>
     </>
   );
   // A ready phase another deploy's (for the moment before the effect runs)
@@ -297,7 +322,7 @@ export function DeployDecide({ d, onDecided }: { d: Deploy; onDecided: (after: D
         <>
           {folded}
           <div class="deploy-actions" data-deploy-decide="elsewhere">
-            <a class="primary" href={href} onClick={(e) => toControl(e, href)} data-deploy-on-control>
+            <a class="k-button is-primary" href={href} onClick={(e) => toControl(e, href)} data-deploy-on-control>
               Approve on your machines page
             </a>
             <p class="dim deploy-why" data-deploy-why-elsewhere>
@@ -313,8 +338,8 @@ export function DeployDecide({ d, onDecided }: { d: Deploy; onDecided: (after: D
       return (
         <div class="deploy-decide" data-deploy-decide="ready">
           <p>
-            <b>{d.project.name}</b>: {ok.op.source.kind} <code title={ok.op.source.ref}>{shortRef(ok.op.source.ref)}</code> to <b>{ok.op.name}</b> from{" "}
-            <code>{ok.op.source.where}</code>, planned by {ok.planner}.
+            <b>{d.project.name}</b>: {ok.op.source.kind} <code class="m-id" title={ok.op.source.ref}>{shortRef(ok.op.source.ref)}</code> to <b>{ok.op.name}</b> from{" "}
+            <code class="m-id">{ok.op.source.where}</code>, planned by {ok.planner}.
           </p>
           {d.subject || d.expected_version ? (
             // Not signed: beside the checked facts, never in place of them (#333).
@@ -324,10 +349,10 @@ export function DeployDecide({ d, onDecided }: { d: Deploy; onDecided: (after: D
           ) : null}
           {ok.plan.rollBack ? (
             <p class="control-error" data-deploy-roll-back={ok.plan.rollBack.deploy}>
-              This is a rollback to <code>{ok.plan.rollBack.deploy}</code>
+              This is a rollback to <code class="m-id">{ok.plan.rollBack.deploy}</code>
               {ok.plan.rollBack.image ? (
                 <>
-                  , running the image <code>{ok.plan.rollBack.image}</code> again
+                  , running the image <code class="m-id">{ok.plan.rollBack.image}</code> again
                 </>
               ) : null}
               .
@@ -339,7 +364,7 @@ export function DeployDecide({ d, onDecided }: { d: Deploy; onDecided: (after: D
             <p class="dim">The operation your passkey confirms:</p>
             <pre data-deploy-op-signed>{d.operation.body}</pre>
             <p class="dim">
-              Its hash <code class="deploy-digest" data-deploy-op-hash>{d.operation.hash}</code>
+              Its hash <code class="m-id deploy-digest" data-deploy-op-hash>{d.operation.hash}</code>
             </p>
             {ok.chant ? <ChantPlan g={ok.chant} /> : null}
           </div>
@@ -349,12 +374,12 @@ export function DeployDecide({ d, onDecided }: { d: Deploy; onDecided: (after: D
             </p>
           ) : null}
           <div class="deploy-actions">
-            <button class="secondary" data-deploy-deny disabled={busy} onClick={() => void decide("deny")}>
+            <Button data-deploy-deny disabled={busy} onClick={() => void decide("deny")}>
               Deny with passkey
-            </button>
-            <button class="primary" data-deploy-approve disabled={busy} onClick={() => void decide("once")}>
+            </Button>
+            <Button kind="primary" data-deploy-approve disabled={busy} onClick={() => void decide("once")}>
               Approve with passkey
-            </button>
+            </Button>
             <p class="dim deploy-why">
               Or{" "}
               <a href={href} onClick={(e) => toControl(e, href)} data-deploy-on-control>
@@ -372,8 +397,9 @@ export function DeployDecide({ d, onDecided }: { d: Deploy; onDecided: (after: D
 /** One deploy's card. `link`: its heading opens the deploy's own page.
  * The plan's text is open on the deploy's own page, or with `planOpen`.
  * On the deploy's own page its heading and state are the page's
- * (`headless`); elsewhere it's a card in the swarm's language, its bar
- * its state's tone (UI audit #167). A pending one is approved or denied
+ * (`headless`). It's the kit's card (Arugula #1629): its state a mark and
+ * words, and while it waits for approval a 2px edge in the needs colour,
+ * never a fill. A pending one is approved or denied
  * on it (DK5); `onDecided` hears the deploy after. */
 export function DeployCard({
   d: given,
@@ -400,7 +426,7 @@ export function DeployCard({
   const path = `/deploys/${d.id}`;
   const project = pathOf({ page: "project", project: d.project.id }, names);
   return (
-    <article class={headless ? "deploy-card" : `deploy-card card ${cardToneClass(deployTone(d.state))}`} data-deploy-card={d.id} data-deploy-state={d.state}>
+    <Surface as="article" class="deploy-card" data-deploy-card={d.id} data-deploy-state={d.state}>
       {!headless && (
         <header class="deploy-card-head">
           <h2>
@@ -427,15 +453,15 @@ export function DeployCard({
         </dd>
         <dt>Source</dt>
         <dd>
-          {d.source.kind} <code title={d.source.ref}>{shortRef(d.source.ref)}</code> from <code>{d.source.where}</code>
+          {d.source.kind} <code class="m-id" title={d.source.ref}>{shortRef(d.source.ref)}</code> from <code class="m-id">{d.source.where}</code>
         </dd>
         <dt>Plan</dt>
         <dd>
           {/* Its first 12 hex, the whole digest to copy (UI audit #167). */}
-          <code class="deploy-digest" title={d.plan} data-deploy-plan={d.plan}>
+          <code class="m-id deploy-digest" title={d.plan} data-deploy-plan={d.plan}>
             {shortRef(d.plan)}
-          </code>{" "}
-          <CopyButton text={d.plan} />
+          </code>
+          <CopyDigest text={d.plan} />
         </dd>
         <dt>Planned</dt>
         <dd>
@@ -443,19 +469,17 @@ export function DeployCard({
         </dd>
       </dl>
       {d.plan_text && !deciding ? (
-        <details class="deploy-op" open={planOpen ?? !link} data-deploy-plan-text>
-          <summary>{d.roll_back ? "The plan: a rollback" : "The plan"}</summary>
+        <Fold summary={d.roll_back ? "The plan: a rollback" : "The plan"} open={planOpen ?? !link} data-deploy-plan-text>
           <pre>{d.plan_text}</pre>
-        </details>
+        </Fold>
       ) : null}
       {deciding ? null : (
-        <details class="deploy-op">
-          <summary>The operation an approval signs</summary>
+        <Fold summary="The operation an approval signs">
           <pre data-deploy-op>{d.operation.body}</pre>
           <p class="dim">
-            Its hash <code class="deploy-digest">{d.operation.hash}</code>
+            Its hash <code class="m-id deploy-digest">{d.operation.hash}</code>
           </p>
-        </details>
+        </Fold>
       )}
       {d.stale ? (
         <p class="deploy-note" data-deploy-stale={d.stale.why}>
@@ -470,7 +494,7 @@ export function DeployCard({
       ) : d.state === "pending" ? (
         <DeployDecide key={`${d.id} ${d.operation.hash}`} d={d} onDecided={decided} />
       ) : null}
-    </article>
+    </Surface>
   );
 }
 
@@ -563,7 +587,7 @@ export function DeployPage({ id }: { id: string }) {
               by{" "}
               {e.run ? (
                 <a href={runPath(d, e.run)} onClick={(ev) => follow(ev, runPath(d, e.run!))}>
-                  run <code>{e.run}</code>
+                  run <code class="m-id">{e.run}</code>
                 </a>
               ) : (
                 e.by
@@ -592,7 +616,7 @@ export function DeployRow({ d }: { d: DeploySummary }) {
         {/* An image's digest says so; a commit is the default (UI audit #166). */}
         {d.source.kind !== "commit" && <span class="deploy-source-kind">{d.source.kind === "artifact" ? "digest" : d.source.kind}</span>}
         <a href={path} onClick={(e) => follow(e, path)} title={`${d.source.kind} ${d.source.ref} from ${d.source.where}, planned by ${planner(d)}`}>
-          <code>{shortRef(d.source.ref)}</code>
+          <code class="m-id">{shortRef(d.source.ref)}</code>
         </a>
       </td>
       <td>
@@ -644,8 +668,8 @@ export function WaitingDeploys({ list }: { list: Deploy[] | null }) {
 function ChantPlan({ g }: { g: ChantGate }) {
   return (
     <p class="dim" data-deploy-chant={g.plan}>
-      chant planned it: op <code>{g.op}</code> stopped at gate <code>{g.gate}</code> with plan{" "}
-      <code class="deploy-digest">{g.plan}</code>. Approving signs chant's own statement of that plan, which chant checks again
+      chant planned it: op <code class="m-id">{g.op}</code> stopped at gate <code class="m-id">{g.gate}</code> with plan{" "}
+      <code class="m-id deploy-digest">{g.plan}</code>. Approving signs chant's own statement of that plan, which chant checks again
       before it applies.
     </p>
   );
