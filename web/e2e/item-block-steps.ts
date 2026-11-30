@@ -66,15 +66,15 @@ export function itemBlockSpecs(tag: string) {
     await expect(b.locator("[data-item-next='danger']")).toContainText("e2e (10) failed");
     await expect(b.locator("[data-item-next]")).toHaveCount(1);
     await expect(b.locator("[data-item-next] button")).toHaveText(["Rerun", "Open run ↗"]);
-    // The strip's primary takes its tone (red here), with the page's background as its text.
-    const [fill, danger, text, bg] = await Promise.all([
+    // The strip is a need row's line (Arugula #1629): the failing mark and a red edge, no fill; its primary is the page's, never its tone.
+    await expect(b.locator("[data-item-next]")).toHaveAttribute("data-mark", "failing");
+    const [strip, fill, danger] = await Promise.all([
+      b.locator("[data-item-next]").evaluate((e) => getComputedStyle(e).backgroundColor),
       b.locator("[data-item-next] .primary").evaluate((e) => getComputedStyle(e).backgroundColor),
       cssColor(page, "--fail"),
-      b.locator("[data-item-next] .primary").evaluate((e) => getComputedStyle(e).color),
-      cssColor(page, "--canvas"),
     ]);
-    expect(fill).toBe(danger);
-    expect(text).toBe(bg);
+    expect(strip).toBe("rgba(0, 0, 0, 0)");
+    expect(fill).not.toBe(danger);
     const facts = b.locator("[data-item-facts]");
     await expect(facts.locator("[data-item-fact='branch']")).toHaveText("land/rail-and-ux → main");
     await expect(facts.locator("[data-item-fact='checks']")).toHaveText(/29\s*1\s*1/);

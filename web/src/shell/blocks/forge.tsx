@@ -914,6 +914,7 @@ function nextStep(
     const { hold } = s;
     return {
       tone: "info",
+      mark: "waits",
       text: `Held by ${hold.by}: ${hold.reason}`,
       actions: (
         <button class="secondary small" data-hold-pane onClick={() => on.focus(hold.pane)}>
@@ -923,7 +924,7 @@ function nextStep(
     };
   }
   // In the merge queue (#878): it merges when its group passes, so no Merge.
-  if (it.queued) return { tone: "info", text: "In the merge queue: it merges when its group passes" };
+  if (it.queued) return { tone: "info", mark: "working", text: "In the merge queue: it merges when its group passes" };
   const settled = !it.draft && it.mergeable === true && !it.blocked && !pr.checks.some((c) => [...FAILED, ...RUNNING].includes(c.state));
   if (settled && mayWrite) {
     return {
