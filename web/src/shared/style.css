@@ -9635,7 +9635,6 @@ button.chat-agent-name:hover {
   max-width: 440px;
   padding: 8px 10px;
   border: 1px solid var(--line);
-  border-left: 3px solid var(--line-strong);
   border-radius: var(--radius);
   background: var(--section);
   color: var(--ink);
@@ -9644,8 +9643,12 @@ button.chat-agent-name:hover {
 }
 
 .link-card:hover {
-  border-left-color: var(--accent);
   background: var(--well);
+}
+
+/* An edge only for what waits on someone (brand v2, Arugula #1629). */
+.link-card[data-tone="wait"] {
+  box-shadow: inset 2px 0 0 var(--needs);
 }
 
 .link-card.web {
@@ -9706,32 +9709,21 @@ button.chat-agent-name:hover {
   background: var(--well);
 }
 
-.link-card-state {
-  padding: 0 6px;
-  border: 1px solid currentColor;
-  border-radius: var(--chip-radius);
-  font-size: var(--text-label);
-  font-weight: 600;
+/* An issue's mark and word in GitHub's colours (Arugula #1629). */
+.link-card-issue {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--gh-open);
 }
 
-.link-card-state.tone-open {
-  color: var(--done);
+.link-card-issue[data-closed] {
+  color: var(--gh-merged);
 }
 
-.link-card-state.tone-done {
-  color: var(--accent);
-}
-
-.link-card-state.tone-bad {
-  color: var(--fail);
-}
-
-.link-card-state.tone-wait {
-  color: var(--needs);
-}
-
-.link-card-state.tone-off {
+.link-card-id {
   color: var(--ink-dim);
+  font-size: var(--text-meta);
 }
 
 .link-card.board-link .board-bar {
