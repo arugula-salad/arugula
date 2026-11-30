@@ -1436,8 +1436,10 @@ html[data-native-tabs] .platform {
   right: calc(50% - 22px);
 }
 
-/* A phone's Inbox: a bell in the top bar, beside you (Arugula #1345). */
-.platform-inbox-bell {
+/* A phone's Inbox: a bell in the top bar, beside you (Arugula #1345);
+   Go to…'s ⌕ before it (Arugula #1611). */
+.platform-inbox-bell,
+.platform-bar-icon {
   position: relative;
   flex: none;
   display: inline-flex;

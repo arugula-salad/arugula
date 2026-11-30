@@ -1527,6 +1527,24 @@ button.k-foot-key:hover {
 /* On a phone (Arugula #1550) a row is two lines: its title, then its kind
    and machine on one meta line. The desktop's columns left a name its
    first letter. The field drops the scope's chip (its placeholder says it). */
+/* On a phone Go to… is the whole screen (Arugula #1611), its list the
+   height that's left under the field: the keyboard comes up over it. */
+.k-sheet[data-phone]:has(> .k-goto) {
+  width: 100%;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
+}
+.k-goto[data-phone] {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.k-goto[data-phone] .k-goto-list {
+  flex: 1;
+  max-height: none;
+}
 .k-goto[data-phone] .k-goto-field {
   padding: 12px 14px;
 }
