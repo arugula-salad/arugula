@@ -1,4 +1,4 @@
-// #427: a PR block's Merge ▾ against a fake GitHub that is squash-only (the
+// #427: a PR block's Merge… against a fake GitHub that is squash-only (the
 // shape of arugula-salad/arugula), shared by the Chromium and WebKit specs.
 // Two things: Merge offers only what the repository allows, including when
 // the first ask for it failed and the PR has not moved since (a 304 read
@@ -45,7 +45,7 @@ export function mergeSpecs(tag: string) {
     item = fixture("item.json");
     item.user.login = "jhgaylor";
     item.requested_reviewers = [];
-    // Green and settled: the strip's own Merge ▾ shows too.
+    // Green and settled: the strip's own Merge… shows too.
     const runs = fixture("check_runs.json").check_runs.map((c: any) => ({ ...c, conclusion: "success", status: "completed" }));
     server = createServer((req, res) => {
       const u = new URL(req.url!, "http://github");
@@ -169,17 +169,17 @@ export function mergeSpecs(tag: string) {
     expect(await hold(page, block, holder)).toBe(200);
     await expect(el.locator("[data-merge]")).toHaveCount(0);
     await foot.getByRole("button", { name: "Merge anyway…" }).click();
-    await page.locator(".prompt-choices button", { hasText: "Squash" }).click();
-    await expect(foot.locator("[data-merge-held]")).toContainText("waiting on e2e");
-    const confirm = foot.locator("[data-merge-confirm]");
-    await expect(confirm).toHaveText("Confirm squash");
+    await page.getByRole("radio", { name: "Squash" }).click();
+    await expect(page.locator("[data-merge-held]")).toContainText("waiting on e2e");
+    const confirm = page.locator("[data-merge-confirm]");
+    await expect(confirm).toHaveAccessibleName("Confirm squash");
     expect(merges).toEqual([]);
     await confirm.click();
     await expect.poll(() => merges.length).toBe(1);
     await expect(el.locator("[data-item-pill]")).toHaveText("Merged");
   });
 
-  test(`${tag}: after a failed first ask and an unchanged PR, Merge ▾ still offers only Squash`, async ({ page }) => {
+  test(`${tag}: after a failed first ask and an unchanged PR, Merge… still offers only Squash`, async ({ page }) => {
     await reset(page);
     // The first ask for the repository's methods fails; the PR doesn't move
     // afterwards, so what follows are 304 reads, not "moved" ones.
@@ -189,14 +189,14 @@ export function mergeSpecs(tag: string) {
     await expect(el.locator("[data-item-head] .item-number")).toHaveText(`#${N}`);
     await expect.poll(() => repoReads).toBeGreaterThan(1);
     await expect.poll(() => pullNotModified).toBeGreaterThan(1);
-    await el.locator("[data-item-foot]").getByRole("button", { name: "Merge", exact: true }).click();
-    await expect(page.locator(".prompt-choices button")).toHaveText(["Squash"]);
+    await el.locator("[data-item-foot]").getByRole("button", { name: "Merge…", exact: true }).click();
+    await expect(page.locator("[data-merge-sheet] [role=radio]")).toHaveText(["Squash"]);
     await page.keyboard.press("Escape");
     // After a reload, with the PR still unchanged: the same.
     await page.reload();
     await expect(el.locator("[data-item-head] .item-number")).toHaveText(`#${N}`);
-    await el.locator("[data-item-foot]").getByRole("button", { name: "Merge", exact: true }).click();
-    await expect(page.locator(".prompt-choices button")).toHaveText(["Squash"]);
+    await el.locator("[data-item-foot]").getByRole("button", { name: "Merge…", exact: true }).click();
+    await expect(page.locator("[data-merge-sheet] [role=radio]")).toHaveText(["Squash"]);
   });
 
   test(`${tag}: choosing a method asks for a confirm click; only that merges`, async ({ page }) => {
@@ -205,12 +205,12 @@ export function mergeSpecs(tag: string) {
     const el = page.locator(`[data-forge-block="${block}"]`);
     const foot = el.locator("[data-item-foot]");
     await expect.poll(() => repoReads).toBeGreaterThan(0);
-    await foot.getByRole("button", { name: "Merge", exact: true }).click();
-    await page.locator(".prompt-choices button", { hasText: "Squash" }).click();
-    // ONE click: the button asks, the PR is still open and nothing reached the fake.
-    const confirm = foot.locator("[data-merge-confirm]");
-    await expect(confirm).toHaveText("Confirm squash");
-    await expect(confirm).toHaveClass(/danger/);
+    await foot.getByRole("button", { name: "Merge…", exact: true }).click();
+    await page.getByRole("radio", { name: "Squash" }).click();
+    // Picking a method: the sheet asks, the PR is still open and nothing reached the fake.
+    const confirm = page.locator("[data-merge-confirm]");
+    await expect(confirm).toHaveAccessibleName("Confirm squash");
+    await expect(confirm).toHaveClass(/is-primary/);
     await expect(el.locator("[data-item-pill]")).not.toHaveText("Merged");
     expect(merges).toEqual([]);
     await confirm.click();
@@ -219,26 +219,26 @@ export function mergeSpecs(tag: string) {
     await expect(el.locator("[data-item-pill]")).toHaveText("Merged");
   });
 
-  test(`${tag}: Escape, a click elsewhere and the clock all take the confirm back`, async ({ page }) => {
+  test(`${tag}: Escape and a click outside put the merge sheet away; M opens it and Enter merges`, async ({ page }) => {
     await reset(page);
     const block = await open(page);
     const el = page.locator(`[data-forge-block="${block}"]`);
     const foot = el.locator("[data-item-foot]");
     await expect.poll(() => repoReads).toBeGreaterThan(0);
-    const ask = async () => {
-      await foot.getByRole("button", { name: "Merge", exact: true }).click();
-      await page.locator(".prompt-choices button", { hasText: "Squash" }).click();
-      await expect(foot.locator("[data-merge-confirm]")).toBeVisible();
-    };
-    await ask();
+    const sheet = page.locator("[data-merge-sheet]");
+    await foot.getByRole("button", { name: "Merge…", exact: true }).click();
+    await expect(sheet).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(foot.locator("[data-merge-confirm]")).toHaveCount(0);
-    await ask();
-    await el.locator("[data-item-head] .item-title").click();
-    await expect(foot.locator("[data-merge-confirm]")).toHaveCount(0);
-    await ask();
-    await expect(foot.locator("[data-merge-confirm]")).toHaveCount(0, { timeout: 8000 });
-    await expect(foot.getByRole("button", { name: "Merge", exact: true })).toBeVisible();
+    await expect(sheet).toHaveCount(0);
+    await foot.getByRole("button", { name: "Merge…", exact: true }).click();
+    await page.mouse.click(5, 5);
+    await expect(sheet).toHaveCount(0);
     expect(merges).toEqual([]);
+    // The block's key (Arugula #1629): focus in it, Shift+M opens the sheet; Enter there merges.
+    await foot.getByRole("button", { name: "Comment" }).focus();
+    await page.keyboard.press("Shift+KeyM");
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => merges.length).toBe(1);
   });
 }

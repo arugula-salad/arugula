@@ -73,15 +73,16 @@ const open = (page: Page, kind: "pr" | "issue", number: number) =>
     [kind, number] as const,
   );
 
-// #427: the pin has no GitHub to ask, so Merge ▾ offers what the platform said the repository allows.
-test("a pinned squash-only PR's Merge ▾ offers only Squash", async ({ page }) => {
+// #427: the pin has no GitHub to ask, so Merge… offers what the platform said the repository allows.
+test("a pinned squash-only PR's Merge… offers only Squash", async ({ page }) => {
   await pin(page);
   await reset(page);
   const block = await open(page, "pr", 1);
   const el = page.locator(`[data-forge-block="${block}"]`);
   await expect(el.locator("[data-item-head] .item-number")).toHaveText("#1");
-  await el.locator("[data-item-foot]").getByRole("button", { name: "Merge", exact: true }).click();
-  await expect(page.locator(".prompt-choices button")).toHaveText(["Squash"]);
+  // Ready, so Merge is the next step's (Arugula #1629: shown once).
+  await el.locator("[data-merge]").click();
+  await expect(page.locator("[data-merge-sheet] [role=radio]")).toHaveText(["Squash"]);
 });
 
 test("a pinned PR looks as GitHub's does, read through Arugula cloud", async ({ page }) => {
