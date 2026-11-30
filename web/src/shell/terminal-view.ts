@@ -7,7 +7,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import { onAppearance, palette, TERMINAL_FONT, terminalTheme } from "../shared/appearance";
-import { PHONE } from "../shared/ui/hooks";
+import { PHONE } from "../shared/ui/phone";
 import type { Chip } from "./upload";
 
 export const FONT_FAMILY = TERMINAL_FONT;
