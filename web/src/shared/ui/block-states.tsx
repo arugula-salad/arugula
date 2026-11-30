@@ -85,18 +85,33 @@ export function BlockError({
   );
 }
 
+/** Joy's empty shapes (#1689): a circle, a tilted rounded square and a
+ * small circle in the Look's joy colors, beside "nothing here" where
+ * that's good news. No character and no words; they settle in once. */
+export function Shapes() {
+  return (
+    <span class="joy-shapes" aria-hidden="true" data-joy-shapes>
+      <i />
+      <i />
+      <i />
+    </span>
+  );
+}
+
 /**
  * An empty place: a statement with a full stop for a title, what the thing
  * is and where it comes from in a line or two, and at most one action (a
  * `.primary` the caller draws; none when the action is already on screen or
  * the reader can't take it). `where="page"` is a card in a page's column;
- * `"pane"` fills a block and centres the card. `children` go under the why.
+ * `"pane"` fills a block and centres the card. `children` go under the why;
+ * `shapes`, Joy's shapes above the title.
  */
 export function EmptyState({
   title,
   why,
   action,
   where = "pane",
+  shapes = false,
   children,
   ...data
 }: {
@@ -104,12 +119,14 @@ export function EmptyState({
   why?: ComponentChildren;
   action?: ComponentChildren;
   where?: "page" | "pane";
+  shapes?: boolean;
   children?: ComponentChildren;
   [attr: `data-${string}`]: unknown;
 }) {
   return (
     <div class={`empty-state in-${where}`} {...data}>
       <div class="empty-state-card">
+        {shapes && <Shapes />}
         <h3 class="empty-state-title">{title}</h3>
         {why && <p class="empty-state-why">{why}</p>}
         {children}

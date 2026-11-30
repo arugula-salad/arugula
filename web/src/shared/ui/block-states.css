@@ -126,6 +126,51 @@
   margin-top: var(--space-3);
 }
 
+/* Joy's empty shapes (#1689), 52×44: a circle in joy-1, a rounded square
+   in joy-3 tilted 18°, and a small circle in joy-5, settling in once. */
+.joy-shapes {
+  position: relative;
+  display: inline-block;
+  width: 52px;
+  height: 44px;
+  margin-right: var(--space-3);
+  vertical-align: middle;
+  animation: joy-shapes-in 0.5s ease-out;
+}
+.joy-shapes i {
+  position: absolute;
+  border-radius: 50%;
+}
+.joy-shapes i:nth-child(1) {
+  top: 6px;
+  left: 0;
+  width: 26px;
+  height: 26px;
+  background: var(--joy-1);
+}
+.joy-shapes i:nth-child(2) {
+  top: 16px;
+  left: 20px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--joy-3);
+  transform: rotate(18deg);
+}
+.joy-shapes i:nth-child(3) {
+  top: 2px;
+  right: 0;
+  width: 10px;
+  height: 10px;
+  background: var(--joy-5);
+}
+@keyframes joy-shapes-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+}
+
 /* No match, "None yet.", and the phone's Here with nothing waiting. */
 .empty-line {
   margin: var(--space-2) 0;
