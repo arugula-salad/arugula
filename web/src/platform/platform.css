@@ -712,12 +712,6 @@ html[data-native-tabs] .platform {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .run-dot.going {
-    animation: none;
-  }
-}
-
 .run-start {
   display: flex;
   flex-wrap: wrap;

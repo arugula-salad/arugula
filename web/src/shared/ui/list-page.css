@@ -584,12 +584,6 @@ button.list-count:hover {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .list-handle::after {
-    transition: none;
-  }
-}
-
 /* A Doc's row has no second line: its title and time share one (#1134). */
 .list-row[data-doc] {
   grid-template-columns: minmax(0, 1fr) auto auto;

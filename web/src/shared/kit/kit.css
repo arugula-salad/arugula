@@ -1134,12 +1134,6 @@ a.k-ref:hover {
     transform: translateX(12px);
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .k-pane.is-arriving {
-    animation: none;
-  }
-}
-
 /* A win (./win.ts, #1679), two marks over what won for 1.2s: a ring of
    joy-2 blooms 14px out with a faint glow and fades, and a band of the joy
    colors runs once along its edge. */

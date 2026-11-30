@@ -1519,13 +1519,6 @@ button.att {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .att.needs_input,
-  :is(.receipt-icon, .receipt-mark)[data-tone="pending"] {
-    animation: none;
-  }
-}
-
 .needs-you h2 {
   color: var(--accent);
 }
@@ -2985,12 +2978,6 @@ button.agent-image {
 @keyframes control-waiting {
   50% {
     opacity: 0.3;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .control-waiting-dot {
-    animation: none;
   }
 }
 
@@ -5028,12 +5015,6 @@ html[data-scheme="light"] .doc {
   }
   to {
     background: transparent;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .doc-fresh {
-    animation: none;
   }
 }
 
