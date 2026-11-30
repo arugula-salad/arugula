@@ -13,7 +13,7 @@
 // list doesn't jump; a to-do's says its note as control kept it, read from
 // its card's record (#1462), never from what was typed or a live event.
 //
-// The keys are the screen's, in the one key table: `j` `k` move (and open
+// The keys (where the page gives the list them: `keyed`) are the screen's, in the one key table: `j` `k` move (and open
 // the row, and peek its asker where the screen has a panel), `e` expands,
 // `a` `x` answer, `D` is a to-do's Done (in the open row, focused: #1593),
 // `n` the next thing that needs you, `↵` opens it where it lives (through
@@ -289,7 +289,7 @@ export interface Tabbed {
  * told of the row the keys move to; `goes`, the footer shows `↵`'s chip
  * (where going there is the point: the Inbox). Give `order` the rows as
  * they're drawn, every render. */
-export function useNeeds({ me, fleet, toast, peek, goes, tabOf }: { me: string | null | undefined; fleet: Fleet | null; toast: (text: string) => void; peek?: (i: InboxItem) => void; goes?: boolean; tabOf?: (i: InboxItem) => Tabbed | null }) {
+export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true }: { me: string | null | undefined; fleet: Fleet | null; toast: (text: string) => void; peek?: (i: InboxItem) => void; goes?: boolean; tabOf?: (i: InboxItem) => Tabbed | null; keyed?: boolean }) {
   // Answered rows stay where they were, as receipts, while the page is up.
   const [receipts, setReceipts] = useState<ReadonlyMap<string, { item: InboxItem; receipt: Receipt }>>(new Map());
   const [open, setOpen] = useState<string | null>(null);
@@ -410,7 +410,8 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf }: { me: string |
       },
     },
   ];
-  useBindings(keys, []);
+  // Bound where the list is the page's own (the Overview, the Inbox); a board's `j` `k` are its tiles'.
+  useBindings(keyed ? keys : [], []);
 
   // Each board with an ask not read yet, read once.
   useEffect(() => {
@@ -473,6 +474,12 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf }: { me: string |
   return {
     receipts,
     busy,
+    /** Open a row and bring it into view, as a link to it does. */
+    show: (id: string) => {
+      setSelected(id);
+      setOpen(id);
+      requestAnimationFrame(() => document.querySelector(`[data-need-item="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" }));
+    },
     kept,
     row,
     dismiss,

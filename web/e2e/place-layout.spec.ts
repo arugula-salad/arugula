@@ -296,12 +296,13 @@ test("for_you: a prompt opens a tab of its own that never becomes current, with 
   await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "false");
   await expect(tabs(page).nth(1).locator("[data-tab-dot]")).toBeVisible();
   await expect(page.locator('[data-board-group="zon_ux"]')).toBeVisible();
-  const row = page.locator('[data-board-for-you]');
+  const row = page.locator('[data-needs-list] [data-need-item="fy_1"]');
   await expect(row).toContainText("Allow git clone");
   await expect(row).toContainText("tab 2");
   await page.screenshot({ path: info.outputPath("board-for-you.png") });
   // You go there from the row: the prompt pane, answered in place.
-  await row.locator("[data-board-item-tab]").click();
+  await row.locator("button[aria-expanded]").first().click();
+  await row.getByRole("button", { name: /^Open/ }).click();
   await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
   const p = page.locator('[data-pane-kind="prompt"]');
   await expect(p).toBeVisible();
@@ -313,7 +314,7 @@ test("for_you: a prompt opens a tab of its own that never becomes current, with 
   await page.evaluate(() => (window as unknown as { __inboxSay(i: unknown[]): void }).__inboxSay([]));
   await expect(tabs(page)).toHaveCount(1);
   await expect(tabs(page).first()).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator("[data-board-for-you]")).toHaveCount(0);
+  await expect(row).toHaveCount(0);
 });
 
 test("the panes' controls: ⤢ maximises and esc comes back, × closes a pane, a tab's × closes the tab; 1–4 pick a tab (no new keys until #1534)", async ({ page }) => {

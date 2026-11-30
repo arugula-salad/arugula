@@ -53,8 +53,8 @@ import { day } from "../time";
 import { BoardError, STALE_REV, boards } from "./store";
 import { DocLink, DocPicker } from "./docs";
 import { AddRowSheet } from "./add-row";
-import { AlertStrip, BoardNeeds, BoardSide, DeskTabs, PrFold, workerOf, RowItems, rowItemWords, useBoardInbox } from "./desk";
-import { addPane, boardPlace, ChangedLine, forYou, PromptAsk, LANES, layoutItems, PaneBody, paneItem, paneMeta, prOf, rowOf, tabTitle, useNextMorningTidy, usePlaceDesk } from "./arranged";
+import { AlertStrip, BoardNeedsYou, BoardSide, DeskTabs, PrFold, workerOf, RowItems, rowItemWords, useBoardInbox } from "./desk";
+import { addPane, boardPlace, ChangedLine, PromptAsk, LANES, layoutItems, PaneBody, paneItem, paneMeta, prOf, rowOf, tabTitle, useNextMorningTidy, usePlaceDesk } from "./arranged";
 import { AddPaneSheet, type Own } from "./add-pane";
 import { busyNow, HOME, usePlaceLayout } from "../place-layout";
 import { PlaceDragGhost, TreePanes, type PaneItem } from "../kit/panes/tree";
@@ -303,7 +303,8 @@ export function BoardPanel({
   const namedAsk = desk && rowKey ? view?.zones.flatMap((z) => z.rows).find((r) => r.id === rowKey && r.ask && !r.ask.raised) : undefined;
   useEffect(() => {
     if (!rowKey) return;
-    document.querySelector(namedAsk ? `[data-board-needs] [data-board-ask-row="${rowKey}"]` : `[data-board-row="${rowKey}"]`)?.scrollIntoView({ block: "center" });
+    // An ask's row in Needs you scrolls itself into view once its list has it.
+    if (!namedAsk) document.querySelector(`[data-board-row="${rowKey}"]`)?.scrollIntoView({ block: "center" });
     if (!namedAsk && view?.zones.some((z) => z.rows.some((r) => r.id === rowKey))) setDrawer(rowKey);
   }, [rowKey, !!view]);
 
@@ -835,7 +836,7 @@ export function BoardPanel({
             )}
           </section>
           <div class="board-desk-side">
-            <BoardSide view={view} id={id} phone={phone} peek={peek} onPeekClose={() => setPeek(null)} above={<BoardNeeds view={view} at={namedAsk?.ask?.id} answer={(r, a) => act(() => boards.answer(id, r.ask!.id, a))} inbox={inbox} platform={platform} tabs={forYou(inbox?.items ?? [], boardPlace(id)).map((i) => ({ item: i, n: layout.tabs.findIndex((t) => t.id === i.subject.tab) + 1, go: () => setTab(i.subject.tab!) }))} />} />
+            <BoardSide view={view} id={id} phone={phone} peek={peek} onPeekClose={() => setPeek(null)} above={<BoardNeedsYou view={view} id={id} at={namedAsk?.ask?.id} tabs={layout.tabs} setTab={setTab} />} />
           </div>
         </div>
       </RowItems.Provider>

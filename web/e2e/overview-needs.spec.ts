@@ -15,7 +15,7 @@ import { board, cli, launch, overview, P, paneItem, say } from "./overview-fixtu
 test.use({ permissions: ["local-network-access"] });
 
 const fixtures = fileURLToPath(new URL("../../crates/daemon/tests/fixtures/", import.meta.url));
-const needs = (page: Page) => page.locator("[data-needs-you]");
+const needs = (page: Page) => page.locator("[data-needs-list]");
 const row = (page: Page, id: string) => page.locator(`[data-need-item="${id}"]`);
 const posted = (page: Page) => page.evaluate(() => (window as unknown as { __inboxPosted?: unknown[] }).__inboxPosted ?? []);
 
@@ -82,7 +82,7 @@ async function boardAsk(page: Page, shot: (name: string) => string) {
   await r.getByRole("button", { name: /^Open/ }).click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __pushed: string[] }).__pushed.at(-1))).toMatch(new RegExp(`/p/${P}[^/]*/boards/${B}[^/#]*#row=row_b$`));
   await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/boards/${B}[^/#]*(#.*)?$`));
-  const there = page.locator(`[data-board-needs] [data-board-ask="${BOARD_ASK.id}"]`);
+  const there = page.locator(`[data-needs-list] [data-need-item="${BOARD_ASK.id}"]`);
   await expect(there).toContainText(QUESTION);
   await expect(there.getByRole("button", { name: /recommended/ })).toBeInViewport();
   await expect(page.locator("[data-board-drawer]")).toHaveCount(0);

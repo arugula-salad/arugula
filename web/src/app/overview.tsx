@@ -737,7 +737,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     const n = layout.tabs.findIndex((t) => t.id === i.subject.tab) + 1;
     return n > 0 ? { n, go: () => setTab(i.subject.tab!) } : null;
   };
-  const needs = <NeedsYou project={project} fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={phone ? undefined : tabOf} />;
+  const needs = <NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={phone ? undefined : tabOf} />;
   const panel = (above?: typeof needs) => (
     <AgentPanel project={project} above={above} targets={panelTabs.targets} current={panelTabs.current} onPick={panelTabs.pick} onClose={panelTabs.close} fleet={fleet} session={session} />
   );

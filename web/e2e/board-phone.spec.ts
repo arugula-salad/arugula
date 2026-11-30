@@ -129,7 +129,7 @@ test("the board's Lead ⇄ channel panel has a height under the lanes, portrait 
     // It was a few pixels tall: now most of the screen, Needs you over it.
     const box = (await panel.boundingBox())!;
     expect(box.height, size.name).toBeGreaterThan(Math.min(size.height * 0.6, 280));
-    const needs = (await side.locator("[data-board-needs]").boundingBox())!;
+    const needs = (await side.locator("[data-needs-list]").boundingBox())!;
     expect(needs.y + needs.height).toBeLessThanOrEqual(box.y + 1);
     // The board's tab is in front on its channel (#1617); a tap on ⇄ flips it to its lead, privately, and back.
     const tabs = panel.locator("[role=tab]");

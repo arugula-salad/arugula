@@ -5,10 +5,10 @@
 // ›"). A page's own rows (`here`: this board's) come first under its label;
 // the rest follow, never hidden. Each is the Inbox's row (./needs), answered
 // in place, with its keys; what an agent put in a tab on this page (Lift 9)
-// says which and opens it. Alerts (checks or a run failed) aren't here:
+// says which and opens it. Its keys are the Overview's alone (`keyed`): elsewhere `j` `k` are the page's. Alerts (checks or a run failed) aren't here:
 // they're the board's and Running's, and the Inbox's.
 
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import type { InboxItem } from "../shared/proto";
 import type { NeedsYouProps } from "../shared/platform-api";
 import { ChevronIcon } from "../shared/ui/icons";
@@ -25,13 +25,18 @@ import { needsCount, needsOf, useNeeds } from "./needs";
 /** The rows past which the list folds ("N more ›"), so the panel keeps its room. */
 const SHOWN = 5;
 
-export function NeedsYou({ project, here, tabOf, peek, fleet, toast }: NeedsYouProps & { fleet: Fleet | null; toast: (text: string) => void }) {
+export function NeedsYou({ project, here, tabOf, peek, open, fleet, toast, keyed = false }: NeedsYouProps & { fleet: Fleet | null; toast: (text: string) => void; keyed?: boolean }) {
   useSubscribe((fn) => platform.subscribe(fn));
   const me = platform.me?.account;
   const inbox = useProjectInbox(project);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const [more, setMore] = useState(false);
-  const needs = useNeeds({ me, fleet, toast, peek, tabOf });
+  const needs = useNeeds({ me, fleet, toast, peek, tabOf, keyed });
+  const listed = !!open && !!inbox?.items.some((i) => i.id === open);
+  // The row a link names, open and in view once the list has it.
+  useEffect(() => {
+    if (listed) needs.show(open!);
+  }, [open, listed]);
   const { receipts, row } = needs;
 
   const live = needsOf(inbox?.items ?? []);
@@ -52,7 +57,7 @@ export function NeedsYou({ project, here, tabOf, peek, fleet, toast }: NeedsYouP
   const hereAsks = shownAsks.filter(isHere);
   const elsewhere = shownAsks.filter((i) => !isHere(i));
   return (
-    <div class="k-needs-list" data-needs-you={project}>
+    <div class="k-needs-list" data-needs-list={project}>
       <Surface kind="section" as="section" aria-label="Needs you">
         <header class="k-needs-head">
           <h2>Needs you</h2>

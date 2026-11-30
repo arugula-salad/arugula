@@ -101,7 +101,7 @@ test("a review moves to a tab of its own, never current, with a Needs-you row th
   await expect(tabs(page).nth(0)).toHaveAttribute("aria-selected", "true");
   await expect(tabs(page).nth(1).locator("[data-tab-dot]")).toBeVisible();
   await expect(page.locator("[data-ov-boards]")).not.toHaveAttribute("data-compact", "");
-  const row = page.locator('[data-needs-you] [data-need-item="fy_review"]');
+  const row = page.locator('[data-needs-list] [data-need-item="fy_review"]');
   await expect(row).toContainText("Review: Needs you on boards");
   await expect(row).toContainText("tab 2");
   await page.screenshot({ path: info.outputPath("overview-layout-review-tab.png") });
@@ -162,7 +162,7 @@ test("a blocked agent's prompt waits in a tab of its own while you're away, and 
   await say(page, [forYou("fy_prompt", "Allow git clone", r.tab)]);
   await expect(tabs(page)).toHaveCount(2);
   await expect(tabs(page).nth(0)).toHaveAttribute("aria-selected", "true");
-  const row = page.locator('[data-needs-you] [data-need-item="fy_prompt"]');
+  const row = page.locator('[data-needs-list] [data-need-item="fy_prompt"]');
   await expect(row).toContainText("tab 2");
   await page.keyboard.press("2");
   await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
