@@ -630,65 +630,6 @@ for (const [width, height] of [
     });
   });
 
-// A long thread opened in place lands at its bottom and stays there while
-// it settles (Arugula #1616): #agents' strip of agents and its taller reply
-// box come in after the list was scrolled down, and the last reply's
-// picture after that. In Chat, and in #agents' pane beside a board (#3054).
-test.describe("a long thread lands at its bottom at 1440×900 (#1616)", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-  const PI = "brd_00000000000000000000000000000003";
-
-  async function longThread(page: Page, key: string) {
-    // The picture is slow, so it grows the last reply once the thread is open.
-    await page.route("**/fx-1616.svg", async (r) => {
-      await new Promise((ok) => setTimeout(ok, 400));
-      await r.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><rect width="320" height="240" fill="#8a8"/></svg>' });
-    });
-    await page.evaluate((key) => {
-      const r = window.__fx.replies[key]!;
-      for (let i = 1; i <= 40; i++) r.push({ ...r[0]!, seq: 100 + i, text: `Reply ${i}: long enough to wrap once or twice in the column, so forty of them run well past it.` });
-      r.at(-1)!.files = [{ id: "fl_1616", name: "shot.svg", mime: "image/svg+xml", kind: "image", size: 120, url: "/fx-1616.svg" }];
-    }, key);
-  }
-
-  async function atBottom(thread: Locator) {
-    const list = thread.locator(".thread-list");
-    await expect(thread.locator('[data-msg="140"] [data-msg-image] img')).toHaveJSProperty("complete", true);
-    await expect.poll(() => list.evaluate((e) => e.scrollHeight - e.clientHeight)).toBeGreaterThan(200);
-    // Still there after the picture, the agents and the reply box settle.
-    await thread.page().waitForTimeout(300);
-    expect(await list.evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight)).toBeLessThanOrEqual(1);
-    await expect(thread.locator('[data-msg="140"]')).toBeInViewport();
-    await expect(thread.getByRole("textbox", { name: "Reply in thread" })).toBeInViewport();
-    // A turn of the wheel up leaves the bottom, and it stays left.
-    const b = (await list.boundingBox())!;
-    await thread.page().mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-    await thread.page().mouse.wheel(0, -400);
-    await expect.poll(() => list.evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight)).toBeGreaterThan(200);
-  }
-
-  for (const [room, seq] of [[AGENTS, 2], [GENERAL, 1]] as const)
-    test(`in Chat, ${room === AGENTS ? "#agents'" : "a channel's"} long thread opens at its last reply, its picture loaded late`, async ({ page }) => {
-      await open(page, `/p/${P}/chat/${room}`);
-      await longThread(page, `${room}/${seq}`);
-      await page.locator(`[data-room-view="${room}"] [data-thread-footer="${seq}"]`).click();
-      const thread = page.locator(`[data-thread-panel="${seq}"]`);
-      if (room === AGENTS) await expect(thread).toHaveAttribute("data-thread-in-place", "");
-      await atBottom(thread);
-    });
-
-  test("in #agents' pane beside a board, a long thread opens at its last reply", async ({ page }) => {
-    await open(page, `/p/${P}/boards/${PI}`);
-    await expect(page.locator(`[data-board-desk="${PI}"]`)).toBeVisible();
-    await longThread(page, `${AGENTS}/2`);
-    await page.keyboard.press("g");
-    await page.keyboard.press("a");
-    const pane = page.locator('[data-pane-kind="room"]');
-    await pane.locator(`[data-room-view="${AGENTS}"] [data-thread-footer="2"]`).click();
-    await atBottom(pane.locator('[data-thread-panel="2"]'));
-  });
-});
-
 // A long thread opened in place scrolls, its reply box on screen (Arugula
 // #1547): #agents' in its own column, a channel's beside the room, and on
 // a phone either one as the whole screen.

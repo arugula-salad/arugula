@@ -1025,8 +1025,14 @@ export function RoomCompose({
   useLayoutEffect(() => {
     const el = input.current;
     if (!el) return;
+    // Measured with its box held at its height, so the list above never
+    // grows for the moment it's "auto" and the browser pulls its scroll up
+    // (Arugula #1616).
+    const box = el.parentElement;
+    if (box) box.style.minHeight = `${box.offsetHeight}px`;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, innerHeight * 0.4)}px`;
+    if (box) box.style.minHeight = "";
   }, [text]);
   useEffect(() => {
     handle.current = {

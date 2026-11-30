@@ -790,12 +790,12 @@ a.k-ref:hover {
   flex-direction: column;
   background: var(--section);
 }
-.k-panel-over > * {
+/* A thread drawn beside a room elsewhere fills the panel here. Specific
+   enough to beat its own rules (.chat-details' flex: none) in any order:
+   the built app loads this sheet before style.css (Arugula #1616). */
+.k-panel-col .k-panel .k-panel-over > * {
   flex: 1 1 auto;
   min-height: 0;
-}
-/* A thread drawn beside a room elsewhere fills the panel here. */
-.k-panel-col .k-panel .k-panel-over > * {
   position: static;
   width: auto;
   border: 0;
