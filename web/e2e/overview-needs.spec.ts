@@ -151,6 +151,39 @@ test.describe("on a computer", () => {
     }
   });
 
+  test("a pane's several questions are answered in its row with its own form, on its machine (Arugula #1654)", async ({ page }) => {
+    const { term } = await overview(page);
+    // Claude Code's AskUserQuestion (three questions, one of several answers) through its hook, which prints what it was told.
+    const input = fileURLToPath(new URL("s13-hook-ask.json", `file://${fixtures}`));
+    await page.evaluate(
+      ({ term, line }) => fetch(`/api/panes/${term}/send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: line, enter: true }) }),
+      { term, line: `out=$(${cli} ask < ${input}); echo "asked-$((6*7))"; echo "$out" | grep -o '"Which [a-z ]*?":"[^"]*"'` },
+    );
+    await expect
+      .poll(() => page.evaluate((t) => !!(window as unknown as { __app: { fleet: { panes: { id: number; info: { ask?: unknown } }[] } } }).__app.fleet.panes.find((p) => p.id === t)?.info.ask, term), { timeout: 15_000 })
+      .toBe(true);
+    const host = await page.evaluate((t) => (window as unknown as { __app: { fleet: { panes: { id: number; host: string }[] } } }).__app.fleet.panes.find((p) => p.id === t)!.host, term);
+    const it = { ...paneItem(host, term), title: "Which colour do you prefer?" };
+    await say(page, [it]);
+    const r = row(page, it.id);
+    await r.locator("button[aria-expanded]").first().click();
+    // The pane's own form: every question, and Open beside Submit.
+    const form = r.getByRole("dialog", { name: "Which colour do you prefer?" });
+    await expect(form.locator("[data-question]")).toHaveCount(3);
+    await expect(form.getByRole("button", { name: /^Open/ })).toBeVisible();
+    await form.locator('[data-question="0"]').getByText("Blue", { exact: true }).click();
+    await form.locator('[data-question="1"]').getByText("Apple", { exact: true }).click();
+    await form.locator('[data-question="1"]').getByText("Plum", { exact: true }).click();
+    await form.locator('[data-question="2"]').getByText("Cat", { exact: true }).click();
+    await form.locator("[data-ask-submit]").click();
+    // Answered on its machine: the hook was told each answer.
+    const said = () => page.evaluate(async (p) => (await fetch(`/api/panes/${p}/capture?format=text`)).text(), term);
+    await expect.poll(said, { timeout: 15_000 }).toContain("asked-42");
+    expect(await said()).toContain('"Which colour do you prefer?":"Blue"');
+    await say(page, []);
+    await expect(r).toContainText(/answered by you/);
+  });
+
   test("an approval answers through the Inbox with its option; a teammate's asks fold under one line and are neutral; alerts aren't here", async ({ page }) => {
     await overview(page);
     await say(page, [APPROVAL, item("prp_jo1", "approval", "Close the stale sessions?", { for: "acct_b" }), item("prp_jo2", "approval", "Start a lead on Later?", { for: "acct_b" }), ALERT]);
