@@ -182,6 +182,41 @@ export function ReactRow({ room, m, close, setError, more }: { room: ChatRoom; m
 /** How long a finger rests before it is a long-press, and how far it may
  * drift before it isn't. */
 const HOLD_MS = 450;
+/** How long after the finger lifts its mouse events can still come. */
+const LIFT_MS = 800;
+
+/** The finger that opened the sheet lifts over it: the browser's mouse
+ * events and click for that touch (Chrome sends them; Safari may) would
+ * choose the row under it and shut the sheet (Arugula #1631). Swallow them,
+ * from now until a moment after it lifts, or the next touch. */
+function swallowLift(finger: number) {
+  const kinds = ["mousedown", "mouseup", "click"] as const;
+  let timer = 0;
+  const eat = (e: Event) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  const done = () => {
+    window.clearTimeout(timer);
+    for (const k of kinds) window.removeEventListener(k, eat, true);
+    window.removeEventListener("pointerup", lifted, true);
+    window.removeEventListener("pointercancel", lifted, true);
+    window.removeEventListener("pointerdown", next, true);
+  };
+  const lifted = (e: PointerEvent) => {
+    if (e.pointerId !== finger) return;
+    window.clearTimeout(timer);
+    timer = window.setTimeout(done, LIFT_MS);
+  };
+  // A new touch is a tap of its own (outside, on a row): it goes through.
+  const next = (e: PointerEvent) => e.pointerId !== finger && done();
+  for (const k of kinds) window.addEventListener(k, eat, true);
+  window.addEventListener("pointerup", lifted, true);
+  window.addEventListener("pointercancel", lifted, true);
+  window.addEventListener("pointerdown", next, true);
+  // A lift never heard (the page lost the touch): not for ever.
+  timer = window.setTimeout(done, 5000);
+}
 const DRIFT_PX = 10;
 
 /** Handlers that call `open` when a touch rests on the element: the menu a
@@ -243,7 +278,9 @@ export function useLongPress(open: () => void) {
           finger = e.pointerId;
           listen(true);
           timer = window.setTimeout(() => {
+            const held = finger;
             stop();
+            swallowLift(held);
             opener.current();
           }, HOLD_MS);
         },
@@ -251,8 +288,11 @@ export function useLongPress(open: () => void) {
           if (!matchMedia("(pointer: coarse)").matches || (e.target as Element).closest("a, textarea, input")) return;
           e.preventDefault();
           const went = moved;
+          const held = finger;
           stop();
-          if (!went) opener.current();
+          if (went) return;
+          swallowLift(held);
+          opener.current();
         },
       },
     };
