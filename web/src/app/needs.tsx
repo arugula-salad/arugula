@@ -2,13 +2,12 @@
 // Lift 6d, #1486): what the Overview's Needs you (this project's slice) and
 // the Inbox (every project's) share. A row expands in place and answers
 // there: an approval or a to-do through the Inbox (`POST /api/inbox/{id}`,
-// its `choice` and a to-do's note), a pane's permission, one-question ask
-// or gate (Approve, and Expire for a chant gate, #1546; a decision point's
-// choices) through its machine, a board's ask as its board's card does
-// (`POST /api/boards/{id}/asks/{ask}/answer`, #1580: its why and the
-// recommended option read from its board). One that can't be answered
-// here (a form, a deploy, a mention) has Open; a board's ask has it too,
-// to its row on its board.
+// its `choice` and a to-do's note), a pane's permission, question, form
+// (its own form, Arugula #1654) or gate (Approve, and Expire for a chant
+// gate, #1546; a decision point's choices) through its machine, a board's
+// ask as its board's card does (`POST /api/boards/{id}/asks/{ask}/answer`,
+// #1580: its why and the recommended option read from its board). Every
+// row has Open, to its source (`whereOf`, Arugula #1654).
 // Answered, a row stays as a dim receipt until you leave the page, so the
 // list doesn't jump; a to-do's says its note as control kept it, read from
 // its card's record (#1462), never from what was typed or a live event.
@@ -338,6 +337,24 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     }
   }
 
+  /** A pane's form, or its several questions, answered or skipped in its row, on its machine (Arugula #1654). */
+  async function answerForm(i: InboxItem, p: FleetPane, form: Ask, action: "answer" | "deny", content?: Record<string, unknown>) {
+    if (busy || !fleet) return;
+    setBusy(i.id);
+    try {
+      const err = await act(fleet, [p], action, { id: form.id, ...(content ? { content } : {}) });
+      if (err) throw new Error(err);
+      reloadInbox();
+      const receipt = await receiptOf(i, action === "answer" ? "answered" : "skipped");
+      setReceipts((m) => new Map(m).set(i.id, { item: i, receipt }));
+      setOpen(null);
+    } catch (e) {
+      toast(`Couldn't answer it: ${(e as Error).message}`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function dismiss(i: InboxItem) {
     if (busy) return;
     setBusy(i.id);
@@ -431,6 +448,9 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     // A board's ask as its board draws it: its why, and the option it recommends; a teammate's answered here only where its board says you may.
     const r = asked.get(i.id);
     const a = done || (i.kind === "board_ask" && forTeammate(i, me) && !r?.ask?.can_answer) ? null : answering(fleet, i);
+    // A form, or several questions, that no option answers: the pane's own form, in the row, where it's yours to steer.
+    const p = !done && !a && fleet ? paneOfItem(fleet, i) : undefined;
+    const form = p && yours(fleet!, p) && (p.info.ask as Ask | null | undefined)?.kind !== "permission" ? ((p.info.ask as Ask | null | undefined) ?? null) : null;
     const said = needOf(i, me, fleet, a);
     // The page's own reference for it, where it knows one (a board's `#issue`).
     const ref = refOf?.(i);
@@ -457,6 +477,8 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
           peek?.(i);
         }}
         onAnswer={a ? (o, note) => void answer(i, a, o, note) : undefined}
+        ask={form ?? undefined}
+        actions={form && p ? { answer: (content) => void answerForm(i, p, form, "answer", content), decline: () => void answerForm(i, p, form, "deny") } : undefined}
         keyed={keyed}
         data-inbox-item={i.id}
         data-inbox-kind={i.kind}
