@@ -113,6 +113,8 @@ struct ChatRoomView: View {
     /// a session's conversation hangs off its first message.
     var thread: Int?
     @State private var messages: [ChatMessage] = []
+    /// The asks its messages link to, unfurled (Arugula #1583), by message.
+    @State private var asks: [Int: [AskPreview]] = [:]
     @State private var draft = ""
     @State private var problem: String?
     @State private var sending = false
@@ -128,7 +130,9 @@ struct ChatRoomView: View {
                             if i == 0 || !Calendar.current.isDate(shown[i - 1].date, inSameDayAs: m.date) {
                                 DayRule(date: m.date)
                             }
-                            MessageView(message: m, continues: i > 0 && continues(shown[i - 1], m), card: m.isProposal ? AnyView(ProposalCardView(control: control, room: room, message: m)) : nil)
+                            MessageView(message: m, continues: i > 0 && continues(shown[i - 1], m), card: m.isProposal ? AnyView(ProposalCardView(control: control, room: room, message: m)) : nil, under: asks[m.seq].map { cards in
+                                AnyView(ForEach(cards, id: \.url) { AskCardView(control: control, card: $0, again: loadAsks) })
+                            })
                                 .id(m.seq)
                         }
                     }
@@ -183,6 +187,17 @@ struct ChatRoomView: View {
         }
         .onChange(of: live.changed[room.id]) { _, _ in Task { await load() } }
         .onChange(of: live.epoch) { _, _ in Task { await load() } }
+        // An ask's board changed (answered anywhere): its cards read again.
+        .onChange(of: live.objects) { old, now in
+            let boards = Set(asks.values.joined().map(\.board))
+            if boards.contains(where: { old[$0] != now[$0] }) { Task { await loadAsks() } }
+        }
+        // An ask's link opens its board at the row, in the app.
+        .environment(\.openURL, OpenURLAction { url in
+            guard AskLink(url: url) != nil else { return .systemAction }
+            Task { await openAsk(control, url) }
+            return .handled
+        })
         .toolbar {
             // Whether the room is live: the stream is up, or it's coming back.
             ToolbarItem(placement: .topBarTrailing) {
@@ -216,6 +231,7 @@ struct ChatRoomView: View {
             let page = try await control.get(path, as: ChatMessages.self)
             messages = page.messages.sorted { $0.seq < $1.seq }
             problem = nil
+            await loadAsks()
             if let last = messages.last?.seq {
                 let read = thread.map { "/api/chat/rooms/\(room.id)/threads/\($0)/read" } ?? "/api/chat/rooms/\(room.id)/read"
                 _ = try? await control.call("POST", read, body: ["seq": last])
@@ -224,6 +240,17 @@ struct ChatRoomView: View {
         } catch {
             problem = describe(error)
         }
+    }
+
+    /// The asks the messages link to, as control unfurls them.
+    private func loadAsks() async {
+        let seqs = messages.filter { $0.deleted == nil && AskLink.mayBeIn($0.text) }.map(\.seq)
+        var got: [Int: [AskPreview]] = [:]
+        for path in askPreviewPaths(room: room.id, seqs: seqs) {
+            guard let data = try? await control.call("GET", path), let page = try? askPreviews(data) else { continue }
+            got.merge(page) { $1 }
+        }
+        if got != asks { asks = got }
     }
 
     private func send() async {
@@ -309,6 +336,8 @@ struct MessageView: View {
     let continues: Bool
     /// An approval card (Arugula #1513), drawn in place of the message's text.
     var card: AnyView? = nil
+    /// Under its text: the asks it links to, unfurled (Arugula #1583).
+    var under: AnyView? = nil
     @State private var expanded = false
 
     /// How much shows before "Show more".
@@ -355,6 +384,7 @@ struct MessageView: View {
                     // The Docs it links to (Arugula #1259), each a card that opens it.
                     ForEach(DocRef.all(in: message.text)) { DocCard(ref: $0) }
                 }
+                if let under { under }
                 if message.edited != nil {
                     Text("(edited)").font(Face.mono(10)).foregroundStyle(Palette.muted)
                 }
@@ -516,6 +546,9 @@ final class LiveChat: ObservableObject {
     @Published private(set) var changed: [String: Int] = [:]
     @Published private(set) var epoch = 0
     @Published private(set) var inbox = 0
+    /// Moves when what an object room is on changes, by its target (a
+    /// board, `brd_…`): an ask's card reads again (Arugula #1583).
+    @Published private(set) var objects: [String: Int] = [:]
     @Published private(set) var connected = false
     private let control: Control
     nonisolated(unsafe) private var live: OpaquePointer?
@@ -597,6 +630,8 @@ final class LiveChat: ObservableObject {
                 rooms += 1
             case "inbox":
                 inbox += 1
+            case "object":
+                if let target = ev["target"] as? String { objects[target, default: 0] += 1 }
             case "closed":
                 aru_chat_live_free(l)
                 live = nil

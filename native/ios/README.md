@@ -58,6 +58,13 @@ Lanes buttons open its thread and its lanes; then the channels and DMs. On an iP
 left column, and what it opens sits beside it. A notification opens its place:
 a pane's on Machines, a room's on Chat, an issue's beside the Overview.
 
+In a chat room, an **ask's link** (`…/p/P/boards/B/asks/ask_…`) unfurls under
+its message (`Arugula/AskCard.swift`, #1583, the web's #1581): control's `ask`
+preview (`GET /api/chat/rooms/{id}/previews`), answered through the board
+(`POST /api/boards/{id}/asks/{ask}/answer`) and then its receipt. It reads
+again when the stream says its board changed, and its board's name (or the
+link) zooms the Overview to the board at its row.
+
 A row of Needs you is **answered where it is** (`Arugula/Answer.swift`, #1256),
 and folds away with a word of what was done: a pane's permission (Allow,
 Deny) or question (its choices) through its daemon's `POST
@@ -170,7 +177,7 @@ a browser's Web Push is, so neither control nor Apple reads them:
   question), a chat room, an issue, or a deploy waiting for approval.
 
 `PushTests/run.sh` checks the decrypting on a Mac against RFC 8291's example
-and a daemon's own bytes (`just native-ios` runs it). The App IDs need Push
+and a daemon's own bytes, and an ask preview's reading (`PushTests/ask.swift`) (`just native-ios` runs it). The App IDs need Push
 Notifications (`io.arugula.ios`) and to exist (`io.arugula.ios.notify`):
 `build.sh` with `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER_ID` set signs
 with the App Store Connect key in place of Xcode's account.

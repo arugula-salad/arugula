@@ -47,6 +47,8 @@ check(v?["pane"] as? Int == 3 && v?["daemon"] as? String == "d1", "with its pane
 
 try checkProposals()
 failed += failedProposal
+try checkAsks()
+failed += failedAsk
 
 if failed > 0 {
     print("\(failed) failed")
