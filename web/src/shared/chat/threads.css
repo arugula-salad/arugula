@@ -28,7 +28,6 @@
 .thread-footer-faces .msg-avatar {
   --msg-gutter: 20px;
   margin-left: -4px;
-  border-radius: 5px;
   font-size: 9px; /* off-scale: avatar initials */
   box-shadow: 0 0 0 2px var(--canvas);
 }

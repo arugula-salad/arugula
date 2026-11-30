@@ -158,7 +158,6 @@ html[data-native-tabs] .platform {
 .project-faces .msg-avatar {
   width: 24px;
   height: 24px;
-  border-radius: 50%;
   font-size: var(--text-label);
 }
 
@@ -366,11 +365,9 @@ html[data-native-tabs] .platform {
   margin-left: auto;
 }
 
-/* A member's picture as the bar's account button has it: round (UI audit
-   #162). */
+/* A member's picture as the bar's account button has it (UI audit #162). */
 .platform-members .msg-avatar {
   --msg-gutter: 24px;
-  border-radius: 50%;
   font-size: 10px; /* off-scale: avatar initials */
 }
 

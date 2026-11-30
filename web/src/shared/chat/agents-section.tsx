@@ -20,6 +20,7 @@ import { counted, bold, read } from "./unread";
 import { agentRooms, type AgentRooms, type BoardChannel } from "./agent-rooms";
 import { toggleGroup } from "./sections";
 import { useProjectBoards } from "./project-boards";
+import { IdChip } from "../kit/avatar";
 
 export const AGENTS_GROUP = "agents";
 
@@ -91,7 +92,11 @@ export function AgentsSection({ store, rooms, picked, projectName }: { store: Ch
         data-chat-room={r?.id}
         data-read={closed || !r || read(r) ? "" : undefined}
         lead={<span class="chat-sigil">#</span>}
-        title={c.board.title}
+        title={
+          <>
+            <IdChip id={c.board.id} />{c.board.title}
+          </>
+        }
         meta={[
           n > 0 && <Count for={r?.mentions ? "mention" : "you"}>{n}</Count>,
           closed ? (

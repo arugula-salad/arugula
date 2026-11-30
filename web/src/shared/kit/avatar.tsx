@@ -1,8 +1,10 @@
 // Avatar (kit §4.1, 8): a person is their initials on a disc; an agent is
-// the ✻ mark on a well. The name is its label, so the initials are never
-// the only way to tell who.
+// the ✻ mark on a rounded square. Each is tinted with its identity color
+// (Joy, #1679). The name is its label, so the initials are never the only
+// way to tell who.
 
 import "./kit.css";
+import { idStyle } from "./identity";
 
 /** Up to two initials: the first letters of the first two words. */
 export const initials = (name: string) =>
@@ -13,10 +15,17 @@ export const initials = (name: string) =>
     .map((w) => w[0]!.toUpperCase())
     .join("");
 
-export function Avatar({ name, agent }: { name: string; agent?: boolean }) {
+/** `id`: whose color (an account, an agent's name): the name unless given. */
+export function Avatar({ name, agent, id }: { name: string; agent?: boolean; id?: string }) {
   return (
-    <span class={agent ? "k-avatar is-agent" : "k-avatar"} role="img" aria-label={name} title={name} data-kit="avatar">
+    <span class={agent ? "k-avatar is-agent" : "k-avatar"} style={idStyle(id ?? name)} role="img" aria-label={name} title={name} data-kit="avatar">
       {agent ? "✻" : initials(name)}
     </span>
   );
+}
+
+/** A thing's identity chip (a board's, a project's) before its name: `big`
+ * on a page's title. */
+export function IdChip({ id, big }: { id: string; big?: boolean }) {
+  return <i class={big ? "k-id is-big" : "k-id"} style={idStyle(id)} aria-hidden="true" data-id-chip={id} />;
 }

@@ -127,6 +127,9 @@
   text-decoration: none;
   cursor: pointer;
 }
+.ov-board-title .k-id {
+  margin: 0;
+}
 .ov-board-title > span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;

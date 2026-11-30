@@ -1,6 +1,6 @@
 // A person's picture in chat: their GitHub avatar as control serves it
-// (never github's own host), or their initials on their color while it
-// loads and when they have none. An agent shows its owner's, with the agent
+// (never github's own host), or their initials on their identity tint
+// (kit/identity.ts) while it loads and when they have none. An agent shows its owner's, with the agent
 // icon in a teal-ringed circle on its corner. A dot says who's around (#110).
 
 import { useState } from "preact/hooks";
@@ -8,8 +8,9 @@ import { useSubscribe } from "../ui/hooks";
 import { chat } from "../chat-store";
 import { presence } from "./presence";
 import { MachineIcon } from "../ui/icons";
+import { idStyle } from "../kit/identity";
 
-/** A steady colour per person. */
+/** A steady colour per person: the shell's presence outlines (people.tsx). */
 export function colorOf(who: string): string {
   let h = 0;
   for (const c of who) h = (h * 31 + c.charCodeAt(0)) >>> 0;
@@ -66,7 +67,7 @@ export function MsgAvatar({
   const [shown, setShown] = useState(false);
   const [failed, setFailed] = useState(() => !!account && none.has(account));
   const face = (
-    <span class="msg-avatar" style={{ background: colorOf(who) }} aria-hidden="true">
+    <span class="msg-avatar" style={idStyle(who)} aria-hidden="true">
       {initialsOf(name)}
       {account && !failed && (
         <img

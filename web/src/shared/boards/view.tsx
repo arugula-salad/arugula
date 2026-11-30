@@ -72,6 +72,7 @@ import "./boards.css";
 import { StepsChart } from "./steps-view";
 import { STEPS, groupFold, groupLaneFold, isFolded, laneFold, loadFolds, saveFolds, type Folds } from "./folds";
 import { PICK_DELAY_MS, groupMove, PICK_LIMIT, GOAL_MAX, debounced, epicLine, groupLine, isCard, laneCount, marksOf, waitingOf, needsYou, pointerHref, pointerLabel, pointerText, pointerToSend, sections, sourceLine, sourceLinked, leftOutLine, stepActive, stepsOf, workLabel, rowRef, findLine, openPrs, needsFirst, DONE_SHOWN, tileState, tileMeta, liveSessions, firstLine, progressWords, deskLine, askNeed, type OpenPr, type BoardFilter, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, leadReachWords } from "./text";
+import { IdChip } from "../kit/avatar";
 
 /** The narrowest a pane gets before the next one stacks under it: at 1440, the board and two panes beside it, the third stacked. */
 const PANE_MIN = 280;
@@ -945,7 +946,9 @@ function DeskHead({ view, phone, write, more: items, actions, prs, goal: draft, 
     <header class="board-desk-head" data-board-head>
       <div class="board-desk-title">
         <div class="board-desk-name">
-          <h1 data-board-heading>{b.title}</h1>
+          <h1 data-board-heading>
+            <IdChip id={b.id} big />{b.title}
+          </h1>
           <p class="m-meta board-desk-meta" data-board-meta>
             {line.map((w, i) => (
               <span key={i} class={asks && w === asks ? "k-needs" : undefined} data-board-count={count && i === 0 ? "" : undefined}>
