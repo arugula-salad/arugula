@@ -1,5 +1,6 @@
 // Look (shared/kit/look.ts): the brand (design lift §4.4) paints Aaron's
-// picks at Arugula's own sliders; every preset keeps its accent clear of
+// picks: Lagoon by default (Joy, #1679), and Calm, the Arugula look before
+// it, as it was; every preset keeps its accent clear of
 // the signals; the sliders move the neutrals and leave the signals; and
 // whatever the preset, theme and sliders, every word reads at 4.5:1; and
 // the terminals, editors and Docs are drawn from the same paint (#1511). Run
@@ -10,22 +11,39 @@ import { ansi, contrast, house, mix, oklch, paint, paperUi, PRESETS, preset, sli
 
 const themes = [["dark", true], ["light", false]];
 
-test("Arugula at its own sliders is Aaron's picks: #78ce57 in dark, #3e5a05 in light", () => {
-  assert.equal(PRESETS[0].id, "arugula");
-  assert.equal(paint(true, sliders(true)).accent, "#78ce57");
-  assert.equal(paint(false, sliders(false)).accent, "#3e5a05");
-  // Light's fills stay bright, with dark words on them.
-  const light = paint(false, sliders(false));
-  assert.ok(oklch(light["accent-fill"])[0] > 0.8, light["accent-fill"]);
-  assert.ok(contrast(light["on-accent"], light["accent-fill"]) >= 4.5);
-  assert.deepEqual(sliders(true), { light: 1, warmth: 0, depth: 0 });
-  assert.equal(preset("nope").id, "arugula");
+test("Lagoon is the default, teal on teal-black and a deep teal on pale teal paper", () => {
+  assert.equal(PRESETS[0].id, "lagoon");
+  assert.equal(preset("nope").id, "lagoon");
+  assert.equal(preset().id, "lagoon");
+  for (const [name, dark] of themes) {
+    const t = paint(dark, sliders(dark));
+    const [l, c, h] = oklch(t.accent);
+    assert.ok(h > 170 && h < 195 && c > 0.07, `${name}: accent ${t.accent} is teal`);
+    assert.ok(dark ? l > 0.7 : l < 0.5, `${name}: accent ${t.accent}`);
+    const canvas = oklch(t.canvas);
+    assert.ok(canvas[2] > 180 && canvas[2] < 230 && canvas[1] > 0.01, `${name}: canvas ${t.canvas} is teal-tinted`);
+    assert.ok(contrast(t["on-accent"], t["accent-fill"]) >= 4.5, `${name}: on-accent`);
+  }
+  assert.deepEqual(sliders(true), { light: 1, warmth: 0.5, depth: 0 });
 });
 
-test("five presets, each accent kept 28° from amber and red, 22° from in-review blue", () => {
+test("Calm is the Arugula look before Joy, unchanged, and a stored Arugula reads as Calm", () => {
+  const calm = preset("calm");
+  assert.equal(preset("arugula"), calm);
+  assert.equal(paint(true, sliders(true, calm), calm).accent, "#78ce57");
+  assert.equal(paint(true, sliders(true, calm), calm).canvas, "#08121b");
+  assert.equal(paint(false, sliders(false, calm), calm).accent, "#3e5a05");
+  // Light's fills stay bright, with dark words on them.
+  const light = paint(false, sliders(false, calm), calm);
+  assert.ok(oklch(light["accent-fill"])[0] > 0.8, light["accent-fill"]);
+  assert.ok(contrast(light["on-accent"], light["accent-fill"]) >= 4.5);
+  assert.deepEqual(sliders(true, calm), { light: 1, warmth: 0, depth: 0 });
+});
+
+test("seven presets, each accent kept 28° from amber and red, 22° from in-review blue", () => {
   assert.deepEqual(
     PRESETS.map((p) => p.name),
-    ["Arugula", "Moss", "Sea glass", "Stone & ink", "Graphite & acid"],
+    ["Lagoon", "Violet", "Calm", "Moss", "Sea glass", "Stone & ink", "Graphite & acid"],
   );
   for (const p of PRESETS)
     for (const [name, dark] of themes) {
@@ -35,6 +53,31 @@ test("five presets, each accent kept 28° from amber and red, 22° from in-revie
     }
   assert.deepEqual(tooClose(60), ["needs"]);
   assert.deepEqual(tooClose(10), ["fail"]);
+});
+
+test("every preset has five joy colors, a mark reads on each at 3:1, and Lagoon, Violet and Calm share today's status colors", () => {
+  const signals = (dark) => (dark ? ["#eea54a", "#ec6c5f", "#8fb4dc", "#6fc884"] : ["#764300", "#952b23", "#255387", "#07602b"]);
+  for (const p of PRESETS)
+    for (const [name, dark] of themes) {
+      const t = paint(dark, sliders(dark, p), p);
+      const at = `${p.id} ${name}`;
+      const joy = [1, 2, 3, 4, 5].map((n) => t[`joy-${n}`]);
+      for (const c of joy) assert.match(c, /^#[0-9a-f]{6}$/, at);
+      assert.equal(new Set(joy).size, 5, `${at}: five joy colors ${joy}`);
+      for (const c of joy) assert.ok(contrast(t["on-accent"], c) >= 3, `${at}: --on-accent on ${c} is ${contrast(t["on-accent"], c).toFixed(2)}`);
+      // Ink, dim ink, the accent and the status colors on the canvas, a section and a card.
+      for (const word of ["ink", "ink-dim", "accent", "needs", "fail", "review", "done"])
+        for (const on of ["canvas", "section", "card"]) assert.ok(contrast(t[word], t[on]) >= 4.5, `${at}: --${word} on --${on}`);
+      // The Doc's three palettes share them exactly; a deeper preset's step only as far as its surfaces need.
+      if (["lagoon", "violet", "calm"].includes(p.id)) assert.deepEqual(["needs", "fail", "review", "done"].map((k) => t[k]), signals(dark), `${at}: the status colors are Calm's`);
+    }
+  // The Doc's picks, where a preset names them.
+  assert.deepEqual([1, 2, 3, 4, 5].map((n) => paint(true, sliders(true))[`joy-${n}`]), ["#8bdc6a", "#3fd8c6", "#a594ff", "#f06bc9", "#ffa26b"]);
+  const violet = preset("violet");
+  assert.equal(paint(true, sliders(true, violet), violet)["joy-1"], "#a594ff");
+  // Moss's are stepped around the wheel from its accent, none on failing's red.
+  const moss = paint(true, sliders(true, preset("moss")), preset("moss"));
+  for (const n of [1, 2, 3, 4, 5]) assert.deepEqual(tooClose(oklch(moss[`joy-${n}`])[2]).filter((s) => s === "fail"), [], `moss joy-${n}`);
 });
 
 test("the sliders move the surfaces and leave the signals", () => {
@@ -98,10 +141,11 @@ test("a terminal and an editor wear the look: the well, its ink, and sixteen col
       }
 });
 
-test("a Doc's house pair is Arugula at its own sliders, whatever is picked, and reads on its paper", () => {
+test("a Doc's house pair is Calm at its own sliders, whatever is picked, and reads on its paper", () => {
+  const calm = preset("calm");
   for (const [name, dark] of themes) {
     const h = house(dark);
-    const t = paint(dark, sliders(dark));
+    const t = paint(dark, sliders(dark, calm), calm);
     assert.equal(h.paper, t.paper, name);
     assert.equal(h.ink, t.ink, name);
     assert.equal(h.live, t.accent, name);

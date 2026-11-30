@@ -1,4 +1,4 @@
-/* The progress bar of a board: the board's own page and a board's card in chat (shared/chat/previews.tsx). */
+/* The progress bar of a board: the board's own page and a board's card in chat (shared/chat/previews.tsx). What's done is joy's gradient (#1679). */
 .board-bar {
   display: flex;
   height: 6px;
@@ -10,11 +10,11 @@
 .board-bar i {
   display: block;
   height: 100%;
-  background: var(--done);
+  background: var(--joy);
   transition: width 0.2s;
 }
 
-/* Done ok, Review in-review blue, Doing the accent (working): the lanes' own tones. Amber is only for what needs you. */
+/* Done joy, Review in-review blue, Doing the accent (working): the lanes' own tones. Amber is only for what needs you. */
 .board-bar i[data-lane="review"] {
   background: var(--review);
 }

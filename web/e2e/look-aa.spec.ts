@@ -1,13 +1,14 @@
-// Look's sweep (design lift §4.3–4.4, Arugula #1477, #1482): Settings ›
-// Appearance's five presets and three sliders, walked to the sliders' ends
+// Look's sweep (design lift §4.3–4.4, Arugula #1477, #1482, #1679): Look's
+// seven presets and three sliders, walked to the sliders' ends
 // in both themes, as the page paints them. Every word reads at WCAG AA
 // (4.5:1) on the page, a section, a card and a raised card; --needs (amber,
 // asks you) never lands in the olive band; the sliders move the page; and
-// Reset brings back Arugula's dark.
+// Reset brings back Lagoon's dark. Each preset is a card in its own
+// colors; a stored Arugula, from before Joy, loads as Calm.
 import { expect, test } from "@playwright/test";
 import { closeLook, openLook, reset } from "./helpers";
 
-const PRESETS = ["arugula", "moss", "sea-glass", "stone-ink", "graphite-acid"];
+const PRESETS = ["lagoon", "violet", "calm", "moss", "sea-glass", "stone-ink", "graphite-acid"];
 
 test("whatever the preset, theme and sliders, every word reads at 4.5:1 and needs-you stays amber", async ({ page }) => {
   await reset(page);
@@ -71,17 +72,48 @@ test("whatever the preset, theme and sliders, every word reads at 4.5:1 and need
       expect(worst.canvases, `${preset} ${theme}: light and warmth move the page`).toBe(4);
     }
 
-  // Reset: Dark, Arugula, its sliders (darkest, cool, flat): Aaron's pick.
+  // Reset: Dark, Lagoon, its sliders (darkest, neutral, flat): Aaron's pick (#1679).
   await look.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-scheme", "dark");
-  await expect(page.locator("html")).toHaveAttribute("data-preset", "arugula");
-  for (const [key, v] of [["light", "100"], ["warmth", "0"], ["depth", "0"]] as const) await expect(look.locator(`[data-look-slider="${key}"]`)).toHaveValue(v);
+  await expect(page.locator("html")).toHaveAttribute("data-preset", "lagoon");
+  for (const [key, v] of [["light", "100"], ["warmth", "50"], ["depth", "0"]] as const) await expect(look.locator(`[data-look-slider="${key}"]`)).toHaveValue(v);
   const token = (k: string) => page.evaluate((k) => getComputedStyle(document.documentElement).getPropertyValue(`--${k}`).trim(), k);
-  expect(await token("canvas")).toBe("#08121b");
-  expect(await token("accent")).toBe("#78ce57");
-  // Light starts at its own lightness, with Aaron's olive.
+  expect(await token("canvas")).toBe("#051519");
+  expect(await token("accent")).toBe("#35cebc");
+  expect(await token("joy-1")).toBe("#8bdc6a");
+  // Light starts at Lagoon's paler paper, with a deep teal.
   await look.locator('[data-theme-choice="light"]').click();
-  await expect(look.locator('[data-look-slider="light"]')).toHaveValue("78");
-  expect(await token("accent")).toBe("#3e5a05");
+  await expect(look.locator('[data-look-slider="light"]')).toHaveValue("50");
+  expect(await token("accent")).toBe("#07665b");
   await closeLook(page);
+});
+
+test("Look shows each preset as a card in its own colors, and picking Violet repaints the page", async ({ page }) => {
+  await reset(page);
+  const look = await openLook(page);
+  await look.locator('[data-theme-choice="dark"]').click();
+  const cards = look.locator("[data-preset-choice]");
+  await expect(cards).toHaveText(["Lagoon", "Violet", "Calm", "Moss", "Sea glass", "Stone & ink", "Graphite & acid"]);
+  await expect(look.locator('[data-preset-choice="lagoon"]')).toHaveAttribute("aria-checked", "true");
+  // Every card has its canvas, a section with ink and the accent, and three joy dots.
+  for (const card of await cards.all()) await expect(card.locator("[data-preset-sample] i")).toHaveCount(5);
+  // Violet's card wears Violet's colors, whatever is picked.
+  const violet = look.locator('[data-preset-choice="violet"]');
+  await expect(violet.locator("[data-preset-sample]")).toHaveCSS("background-color", "rgb(17, 15, 34)");
+  await expect(violet.locator(".preset-sample-joy i").first()).toHaveCSS("background-color", "rgb(165, 148, 255)");
+  await violet.click();
+  await expect(page.locator("html")).toHaveAttribute("data-preset", "violet");
+  await expect(violet).toHaveAttribute("aria-checked", "true");
+  const token = (k: string) => page.evaluate((k) => getComputedStyle(document.documentElement).getPropertyValue(`--${k}`).trim(), k);
+  expect(await token("canvas")).toBe("#110f22");
+  expect(await token("joy-1")).toBe("#a594ff");
+  await closeLook(page);
+});
+
+test("a preset of Arugula stored from before Joy loads as Calm", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("arugula-appearance", JSON.stringify({ theme: "dark", preset: "arugula", light: null, warmth: 0, depth: 0 })));
+  await reset(page);
+  await expect(page.locator("html")).toHaveAttribute("data-preset", "calm");
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim())).toBe("#78ce57");
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("arugula-appearance")!).preset)).toBe("calm");
 });

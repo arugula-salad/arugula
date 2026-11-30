@@ -1,10 +1,10 @@
 {
   "max": {
     "duplicateComponentNames": 17,
-    "cssLines": 23930,
+    "cssLines": 24100,
     "cssFiles": 49,
-    "customPropertiesDefined": 135,
-    "customPropertiesReferenced": 143,
+    "customPropertiesDefined": 137,
+    "customPropertiesReferenced": 151,
     "important": 9,
     "looks": 2,
     "htmlEntries": 5,

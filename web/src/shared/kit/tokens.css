@@ -1,8 +1,8 @@
 /* The role tokens (design lift §4.2): every color, face, size and shape the
    page draws with, by what it is for, never by value. ./look.ts paints the
    colors and the depth on the root from the theme, the preset and the
-   Look sliders; the values here, Arugula dark's (design lift §4.4), are
-   what a page that never runs it shows.
+   Look sliders; the values here, Lagoon dark's (Joy, #1679), are what a
+   page that never runs it shows.
 
    Only the roles: today's names (`--bg`, `--fg`, `--surface` …) went in
    Lift 7 (#1487), and check-colour refuses them. */
@@ -18,28 +18,28 @@
 :root {
   /* Surfaces: the page, the rail, a section and a card on it, a card
      raised off that, a Doc's paper, and the well a terminal sits in. */
-  --canvas: #08121b;
-  --rail: #050e17;
-  --section: #0f1922;
-  --card: #16202a;
-  --card-raised: #212b35;
-  --paper: #1a242e;
-  --well: #01080f;
+  --canvas: #051519;
+  --rail: #021114;
+  --section: #0a1b1f;
+  --card: #132327;
+  --card-raised: #1f2e31;
+  --paper: #1a2629;
+  --well: #00090d;
 
   /* Ink: words, on the surfaces and in a well, and on a colored fill. */
-  --ink: #e2ebf4;
-  --ink-dim: #99a5b2;
-  --ink-faint: #697481;
-  --well-ink: #dbe4ec;
-  --well-dim: #9ba8b5;
-  --on-accent: #172a11;
+  --ink: #e2eef0;
+  --ink-dim: #9ca9ac;
+  --ink-faint: #6d777a;
+  --well-ink: #dce5e7;
+  --well-dim: #9faaad;
+  --on-accent: #002b26;
   --on-needs: #2a1d00;
 
   /* Lines: a rule or a border; the frame and a border on a raised fill; a
      hovered row; the focus ring. */
-  --line: rgb(211 225 238 / 0.085);
-  --line-strong: rgb(211 225 238 / 0.16);
-  --hover: rgb(211 225 238 / 0.035);
+  --line: rgb(207 229 234 / 0.085);
+  --line-strong: rgb(207 229 234 / 0.16);
+  --hover: rgb(207 229 234 / 0.035);
   --focus: var(--accent);
 
   /* Signal: the brand and live work (its words, and a fill: a primary
@@ -47,13 +47,24 @@
      words); what asks or waits on you; what failed; what's in review;
      what's done; what dims the page under a sheet. --on-accent is a word
      on the accent's fill, --on-needs one on a needs or fail fill. */
-  --accent: #78ce57;
+  --accent: #35cebc;
   --accent-fill: var(--accent);
   --needs: #eea54a;
   --fail: #ec6c5f;
   --review: #8fb4dc;
   --done: #6fc884;
   --backdrop: rgb(0 0 0 / 0.4);
+
+  /* Joy (#1679): five colors for the joy layer, never a state and never
+     under a word (identity chips, tints, edges), and the gradient of the
+     first three, on progress bars, the open tab's underline and the brand
+     mark. A mark on one (--on-accent's) reads at 3:1. */
+  --joy-1: #8bdc6a;
+  --joy-2: #3fd8c6;
+  --joy-3: #a594ff;
+  --joy-4: #f06bc9;
+  --joy-5: #ffa26b;
+  --joy: linear-gradient(90deg, var(--joy-1), var(--joy-2), var(--joy-3));
 
   /* A pull request's state, in GitHub's colours (#1566), so a PR reads
      as it does there: open, merged, closed, in the merge queue, a draft.
@@ -66,7 +77,7 @@
 
   /* Depth: a card's shadow, a raised thing's (a popover, a menu), a top
      highlight, a sheen down a surface and the composer's glow. look.ts
-     sets the first four from the theme and the depth slider; Arugula's
+     sets the first four from the theme and the depth slider; Lagoon's
      default is flat. */
   --shadow-card: none;
   --shadow-raised: 0 2px 6px rgb(0 0 0 / 0.3), 0 18px 40px -10px rgb(0 0 0 / 0.6);

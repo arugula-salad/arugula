@@ -229,13 +229,13 @@ test.describe("on a computer", () => {
     await expect(page.locator(".app-bar")).toHaveCount(0);
     await expect(page.locator("html")).toHaveAttribute("data-scheme", "light");
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("arugula-appearance") ?? "null"));
-    expect(saved).toEqual({ theme: "light", preset: "arugula", light: null, warmth: 0, depth: 0 });
+    expect(saved).toEqual({ theme: "light", preset: "lagoon", light: null, warmth: 0.5, depth: 0 });
     // Look has no switch for it any more.
     const look = await openLook(page);
     await expect(page.locator("[data-workspace-choice]")).toHaveCount(0);
     await look.locator('[data-theme-choice="dark"]').click();
     await expect(page.locator("html")).toHaveAttribute("data-scheme", "dark");
-    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("arugula-appearance")!))).toEqual({ theme: "dark", preset: "arugula", light: null, warmth: 0, depth: 0 });
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("arugula-appearance")!))).toEqual({ theme: "dark", preset: "lagoon", light: null, warmth: 0.5, depth: 0 });
 
     // Nobody's pick: Slate, in a dark scheme.
     const fresh = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "dark" });
