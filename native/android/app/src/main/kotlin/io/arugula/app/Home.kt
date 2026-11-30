@@ -867,7 +867,7 @@ const val RUN_BOARD_AGAIN = "Its Run this board card is waiting in Needs you on 
  * team's), offers Run this board, whose card goes in the reader's Needs you on the web (#1459).
  */
 @Composable
-private fun BoardGrantLine(api: Api, board: Board, model: HomeModel, toast: (String) -> Unit) {
+fun BoardGrantLine(api: Api, board: Board, model: HomeModel, toast: (String) -> Unit) {
     val team = LocalScope.current.current?.team != null
     val coroutines = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
