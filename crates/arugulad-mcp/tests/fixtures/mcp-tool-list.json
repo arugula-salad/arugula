@@ -3378,6 +3378,14 @@
             },
             "type": "array"
           },
+          "held": {
+            "default": null,
+            "description": "When the loop guard holds agents' posts in the thread of `parent`\n(you're told so): `release` tells them now, `stop` ends the loop, so\nthey're never told and agents' posts there wake no agent until a\nperson posts. Instead of posting.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "lead": {
             "default": false,
             "description": "Lead the room instead of posting (a staff room or an issue's thread):\nposts there are delivered to this session, never its own. With\nremove: let it go.",

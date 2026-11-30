@@ -9113,7 +9113,12 @@
           },
           {
             "const": "chain",
-            "description": "Not delivered (#575): an agent's post, in a chain of agents' replies\nor past the thread's rate limit. A person's message restarts it.",
+            "description": "Held by the loop guard (#575, Arugula #1621): an agent's post in a\nloop of agents waking each other, or past the thread's rate. It is\nkept, not dropped: told at its session's next wake, or when the\nthread's chief of staff releases the thread ([`agent_held`]).",
+            "type": "string"
+          },
+          {
+            "const": "stopped",
+            "description": "Held, and then the thread's loop was stopped (Arugula #1621,\n[`agent_held`]): never told. Final.",
             "type": "string"
           },
           {

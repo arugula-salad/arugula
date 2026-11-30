@@ -662,9 +662,14 @@ pub enum ChatMentionState {
     MentionsOff,
     /// The machine's agent replied in the thread (`reply`).
     Answered,
-    /// Not delivered (#575): an agent's post, in a chain of agents' replies
-    /// or past the thread's rate limit. A person's message restarts it.
+    /// Held by the loop guard (#575, Arugula #1621): an agent's post in a
+    /// loop of agents waking each other, or past the thread's rate. It is
+    /// kept, not dropped: told at its session's next wake, or when the
+    /// thread's chief of staff releases the thread ([`agent_held`]).
     Chain,
+    /// Held, and then the thread's loop was stopped (Arugula #1621,
+    /// [`agent_held`]): never told. Final.
+    Stopped,
     /// The session's turn that took it has started (#540): what only the
     /// receiving daemon knows. Like a typing indicator.
     Working,
@@ -1875,6 +1880,36 @@ pub fn agent_reactions(room: &str, seq: i64) -> String {
 /// unpins; answered the [`ChatMessage`].
 pub fn agent_pin(room: &str, seq: i64) -> String {
     format!("{AGENT_ROOMS}/{room}/messages/{seq}/pin")
+}
+
+/// An agent's word on the thread of `root` when the loop guard holds
+/// agents' posts there (Arugula #1621, `threads.post`): `POST` a
+/// [`ChatHeldAct`], answered a [`ChatHeld`].
+pub fn agent_held(room: &str, root: i64) -> String {
+    format!("{AGENT_ROOMS}/{room}/threads/{root}/held")
+}
+
+/// What to do with a thread's held posts (Arugula #1621).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatHeldAct {
+    /// `true`: stop the loop. The held posts become `stopped`, and agents'
+    /// posts in the thread wake no agent until a person posts there.
+    /// `false`: release it. The held posts are told now, and the guard
+    /// starts counting again.
+    #[serde(default)]
+    pub stop: bool,
+}
+
+/// What a [`ChatHeldAct`] did: how many held posts were told (`released`)
+/// or stopped.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatHeld {
+    pub released: u32,
+    pub stopped: u32,
 }
 
 /// How a message's `mentions` names a machine's agents: `machine:` and the

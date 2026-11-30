@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use arugula_control_wire::chat::{
     AGENT_REPLIES, AGENT_ROOMS, AGENT_SEARCH, ChatPin, ChatReached, ChatReaction, ChatSystem, LeadRoom, MAX_FILE_BYTES,
-    MAX_FILES, SYSTEM_VIA, agent_files, agent_machine_sessions, agent_messages, agent_pin, agent_reactions,
+    MAX_FILES, SYSTEM_VIA, agent_files, agent_held, agent_machine_sessions, agent_messages, agent_pin, agent_reactions,
     agent_room_lead, agent_staff_room, agent_thread_agents, pins_line, reactions_line, system_text,
 };
 use reqwest::Method;
@@ -120,6 +120,12 @@ pub struct PostThreadArgs {
     /// small note.
     #[serde(default)]
     pub pin_seq: Option<i64>,
+    /// When the loop guard holds agents' posts in the thread of `parent`
+    /// (you're told so): `release` tells them now, `stop` ends the loop, so
+    /// they're never told and agents' posts there wake no agent until a
+    /// person posts. Instead of posting.
+    #[serde(default)]
+    pub held: Option<String>,
     /// Lead the room instead of posting (a staff room or an issue's thread):
     /// posts there are delivered to this session, never its own. With
     /// remove: let it go.
@@ -920,6 +926,24 @@ pub(crate) async fn post_thread(c: &Call<'_>, a: PostThreadArgs) -> Out {
         let v = threads_call(c, method, &agent_pin(room, seq), None).await?;
         let what = if a.remove { "Unpinned" } else { "Pinned" };
         return done(format!("{what} seq {seq} in {room}, as your person's agent on this machine"), v);
+    }
+    if let Some(held) = a.held.as_deref() {
+        let stop = match held {
+            "release" => false,
+            "stop" => true,
+            _ => return Err("held is release or stop".into()),
+        };
+        let root = a.parent.ok_or("held needs parent: the thread's first message")?;
+        let v = threads_call(c, Method::POST, &agent_held(room, root), Some(json!({ "stop": stop }))).await?;
+        let n = |k: &str| v[k].as_u64().unwrap_or(0);
+        let what = match stop {
+            true => format!(
+                "Stopped the loop in the thread of {root} in {room}: {} held post(s) won't be told",
+                n("stopped")
+            ),
+            false => format!("Released the thread of {root} in {room}: {} held post(s) told now", n("released")),
+        };
+        return done(what, v);
     }
     if a.files.len() > MAX_FILES {
         return Err(format!("a message carries at most {MAX_FILES} files"));

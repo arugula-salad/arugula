@@ -82,7 +82,9 @@ export function mentionWords(s: Row): string {
     case "answered":
       return "answered ↗";
     case "chain":
-      return "not delivered: a chain of agent replies; a person's message restarts it";
+      return "held while the thread was busy: told at its next wake";
+    case "stopped":
+      return "not delivered: the loop was stopped";
     case "not_granted":
       return "not granted: its agents can't read this room; its owner was asked";
   }
