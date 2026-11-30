@@ -116,9 +116,9 @@ test("a still press opens the menu, which stays when the finger lifts; a tap out
   expect(page.url()).toBe(url);
   await expect(page.locator(`[data-room="${ROOM}"]`)).toBeVisible();
 
-  // The entries a sheet shut by tap and by Escape put on top are gone: one Back leaves the page.
+  // The entries a sheet shut by tap and by Escape left are spent (#1640): one Back passes over them and leaves the page.
   await page.goBack();
-  expect(page.url()).not.toBe(url);
+  await expect(page).not.toHaveURL(url);
 });
 
 test("a mouse is as before: a press and hold opens nothing", async ({ browser }) => {

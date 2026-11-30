@@ -242,6 +242,9 @@ for (const whole of [true, false]) {
     }
     await add.click();
     await expect(dialog).toBeHidden();
+    // It stays shut (#1640: cloud's journey-j1 saw it stay open after Add).
+    await page.waitForTimeout(600);
+    await expect(dialog).toBeHidden();
     expect(added).toEqual([{ team: null, mac: await oneClickMac("ABCD-EFGH-JKMN-PQRS", "a1", joining) }]);
     expect(enrolled).toEqual([]);
   });

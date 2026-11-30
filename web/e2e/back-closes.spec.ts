@@ -240,3 +240,183 @@ test.describe("a dialog a link's #… opens", () => {
     await expect(developer(page)).toBeVisible();
   });
 });
+
+// Arugula #1640: one shut by hand (its own action, ×, Escape, a tap
+// outside) sends no Back: a Back is a navigation on its way, and one still
+// on its way when the page or a link goes somewhere aborts that load or
+// takes the new page back (#1638; cloud's chat-sidebar.spec.ts:101 and
+// platform.spec.ts:129). Its entry stays, spent, and one Back still leaves
+// the page.
+
+/** Counts every Back the page sends from here on. */
+const countBacks = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as { backs: number };
+    w.backs = 0;
+    const go = history.go.bind(history);
+    const back = history.back.bind(history);
+    history.go = (n?: number) => ((w.backs += n !== undefined && n < 0 ? 1 : 0), go(n));
+    history.back = () => (w.backs++, back());
+  });
+const backs = (page: Page) => page.evaluate(() => (window as unknown as { backs: number }).backs);
+
+/** Still at `there` a moment later: no Back came after. */
+async function stays(page: Page, there: RegExp) {
+  await expect(page).toHaveURL(there);
+  await page.waitForTimeout(600);
+  await expect(page).toHaveURL(there);
+}
+
+test.describe("one shut by hand sends no Back (#1640)", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("a menu shut by Escape sends none; one Back leaves the page", async ({ page }) => {
+    await open(page);
+    await countBacks(page);
+    const menu = await accountMenu(page);
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(await backs(page)).toBe(0);
+    await expect(page).toHaveURL(BOARD);
+    await page.goBack();
+    await expect(page).toHaveURL(DOCS);
+  });
+
+  test("opened and shut again and again, one Back still leaves the page", async ({ page }) => {
+    await open(page);
+    const length = await page.evaluate(() => history.length);
+    for (let i = 0; i < 3; i++) {
+      const dialog = await goTo(page);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+    }
+    // One spent entry at most, taken over by each one opened after it.
+    expect(await page.evaluate(() => history.length)).toBe(length + 1);
+    await page.goBack();
+    await expect(page).toHaveURL(DOCS);
+  });
+
+  test("Back closes one opened over a spent entry, and the page stays", async ({ page }) => {
+    await open(page);
+    const first = await accountMenu(page);
+    await page.keyboard.press("Escape");
+    await expect(first).toHaveCount(0);
+    await backCloses(page, await goTo(page));
+  });
+
+  test("a menu shut by Escape, then another page at once", async ({ page }) => {
+    await open(page);
+    await accountMenu(page);
+    await page.keyboard.press("Escape");
+    await page.goto(`/p/${P}/docs`);
+    await stays(page, DOCS);
+  });
+
+  test("a menu shut by Escape, then a reload at once", async ({ page }) => {
+    await open(page);
+    await accountMenu(page);
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await stays(page, BOARD);
+    await expect(page.locator(`[data-board-desk="${PI}"]`)).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(DOCS);
+  });
+
+  test("a menu left open, then another page", async ({ page }) => {
+    await open(page);
+    await accountMenu(page);
+    await page.goto(`/p/${P}/docs`);
+    await stays(page, DOCS);
+  });
+
+  test("a menu shut by Back, then another page at once", async ({ page }) => {
+    await open(page);
+    await accountMenu(page);
+    await page.goBack();
+    await page.goto(`/p/${P}/docs`);
+    await stays(page, DOCS);
+  });
+
+  // The bounce itself: the next page answers late (as control's "/" does),
+  // and a sheet shuts while it loads (a timer, a blur: here Escape).
+  for (const how of ["menu", "Go to…"] as const)
+    test(`a ${how} that shuts while the next page loads sends no Back after it`, async ({ page }) => {
+      await open(page);
+      if (how === "menu") await accountMenu(page);
+      else await goTo(page);
+      const body = await fixturePage("./chat-page.tsx");
+      await page.route(/\/p\/prj_aaaa0002[^/]*\/docs$/, async (r) => {
+        await new Promise((go) => setTimeout(go, 800));
+        await r.fulfill({ contentType: "text/html", body });
+      });
+      await page.evaluate(() => setTimeout(() => dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })), 300));
+      await page.goto(`/p/${P}/docs`);
+      await stays(page, DOCS);
+    });
+});
+
+// Cloud's platform.spec.ts:129 (#1638): a message's ⋯ menu open on a
+// computer; the window becomes a phone's, which makes the menu a sheet for a
+// moment as it shuts, and another page loads at once. It stays.
+test("a menu reshaped by a resize as it shuts sends no Back: the next page stays (#1638)", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRoom(page);
+  const msg = page.locator(`[data-room-view="${GENERAL}"] [data-msg]`).last();
+  await msg.hover();
+  await msg.locator("[data-msg-more]").click();
+  await expect(page.locator("[data-msg-menu]")).toBeVisible();
+  await countBacks(page);
+  await page.setViewportSize({ width: 412, height: 915 });
+  await page.waitForTimeout(300);
+  expect(await backs(page)).toBe(0);
+  await page.goto(`/p/${P}/docs`);
+  await stays(page, DOCS);
+});
+
+// A sheet open for less than a frame (it shuts before one is drawn) leaves
+// one spent entry and sends no Back.
+test.describe("a sheet open for less than a frame (#1638)", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("sends no Back, and the next page stays", async ({ page }) => {
+    await open(page);
+    await countBacks(page);
+    const seen = await page.evaluate(async () => {
+      document.querySelector<HTMLElement>("[data-platform-bar] [data-account-menu]")!.click();
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      const shown = !!document.querySelector("[role=menu]");
+      dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await new Promise((r) => setTimeout(r, 300));
+      return { shown, left: !!document.querySelector("[role=menu]") };
+    });
+    expect(seen).toEqual({ shown: true, left: false });
+    expect(await backs(page)).toBe(0);
+    await page.goto(`/p/${P}/docs`);
+    await stays(page, DOCS);
+  });
+});
+
+// A dialog a `#…` opened, closed by its own button (Add a machine? closes
+// as its Add puts the address back, cloud's journey-j1.spec.ts): it stays
+// shut, sends no Back, and one Back leaves the page.
+test.describe("a dialog closed by its own action (#1640)", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+  const developer = (page: Page) => page.getByRole("dialog", { name: "Developer settings" });
+
+  test("stays closed and sends no Back; Back doesn't bring it back", async ({ page }) => {
+    await openDaemon(page);
+    await page.goto("/#developer");
+    await expect(developer(page)).toBeVisible();
+    await countBacks(page);
+    await developer(page).getByRole("button", { name: /close/i }).first().click();
+    await expect(developer(page)).toHaveCount(0);
+    await page.waitForTimeout(600);
+    await expect(developer(page)).toHaveCount(0);
+    expect(await backs(page)).toBe(0);
+    await page.goBack();
+    await page.waitForTimeout(300);
+    await expect(developer(page)).toHaveCount(0);
+  });
+});

@@ -6,49 +6,71 @@
 // While one is open, the page has an entry of its own on top: the same
 // address and state (chat's marks, chat-nav.ts) with a token. Back pops it
 // and shuts the one it was for; neither the router nor the page hears that
-// Back. Shut any other way, its entry is popped if it's still on top (after
-// the task that shut it, so one opened in its place takes the entry over).
-// If something went somewhere first (an item that opens a thread), the entry
-// stays under it, spent, and a Back that lands on it passes on over it.
+// Back. If something went somewhere first (an item that opens a thread), the
+// new page takes the entry over.
+//
+// Shut any other way (its own action, ×, Escape, a tap outside), nothing is
+// popped (Arugula #1640): a pop is a navigation on its way, and one still
+// on its way when the page or a link goes somewhere aborts that load or
+// takes the new page back (#1638). Its entry stays, spent: the same address
+// with no token. The next one opened takes it over, and a Back off it goes on
+// over the page's own entry under it, so one Back still leaves the page.
 //
 // What opens one stacks: a menu over a sheet has an entry over the sheet's,
-// and each Back shuts one. The address put right while one is open (Running
-// taking `?running` off it) is kept when its entry is popped.
+// and each Back shuts one.
 
 import { useLayoutEffect, useRef } from "preact/hooks";
 
 const KEY = "arugula.sheet";
+/** On an entry left by one shut by hand: the page's own, once more. */
+const SPENT = "arugula.spent";
 /** Tokens of this page load: a reload's old entries are never ours. */
 const boot = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 let tokens = 0;
-/** Our entries, bottom first, by token: open, or shut by hand and not yet popped. */
+/** The entries of open ones, bottom first, by token. */
 let entries: string[] = [];
 /** What each open one's Back calls. */
 const live = new Map<string, () => void>();
-/** Backs that only pop our own entries: their popstate is no one else's. */
-let ours = 0;
-/** The address while our entries were on top, for the entry they uncover. */
-let keep: string | null = null;
-/** The address when one was last shut by hand, before its entry is popped. */
-let shutAt: string | null = null;
-const here = () => location.pathname + location.search + location.hash;
 /** Our entries under this index are under a page gone to since: Back to a
  * page's own entry shuts only those over it. */
 let floor = 0;
+/** A Back off a spent entry, under way: the page's own entries it still
+ * passes over before the one it stops at. */
+let passing = -1;
 
-const tokenOf = (s: unknown) => (s && typeof s === "object" ? ((s as Record<string, unknown>)[KEY] as string | undefined) : undefined);
+type State = Record<string, unknown>;
+const fields = (s: unknown): State => (s && typeof s === "object" ? (s as State) : {});
+const tokenOf = (s: unknown) => fields(s)[KEY] as string | undefined;
+/** Left by one shut by hand, or by one of another load: the page's own,
+ * once more. */
+const spent = (s: unknown) => !!fields(s)[SPENT] || (tokenOf(s) !== undefined && !live.has(tokenOf(s)!));
 const onTop = () => {
   const t = tokenOf(history.state);
   return t !== undefined && t === entries.at(-1) ? t : undefined;
 };
+const without = (s: unknown): State => {
+  const { [KEY]: _t, [SPENT]: _s, ...rest } = fields(s);
+  return rest;
+};
+
+/** The state of the entry we're on, as we last saw it. */
+let at: unknown = history.state;
+/** Its index, where the Navigation API says it: a Forward is no Back. */
+type Nav = EventTarget & { currentEntry?: { index: number } | null };
+const nav = (globalThis as { navigation?: Nav }).navigation;
+const index = () => nav?.currentEntry?.index ?? -1;
+let atIndex = index();
+const seen = () => ((at = history.state), (atIndex = index()));
 
 // A route put right while one is open (a replace) keeps its token, so its
-// entry is still known as ours. A step to a new place from one takes its
-// entry; any other puts ours under it.
+// entry is still known as ours; on a spent one, it stays spent. A step to a
+// new place from one, or from a spent one, takes its entry; any other puts
+// ours under it.
 const replace = history.replaceState.bind(history);
 const push = history.pushState.bind(history);
 history.pushState = (data: unknown, unused: string, url?: string | URL | null) => {
-  const t = tokenOf(data) === undefined ? onTop() : undefined;
+  passing = -1;
+  const t =tokenOf(data) === undefined ? onTop() : undefined;
   if (t !== undefined) {
     // Going somewhere from what's open (a row of Go to…, Open anything):
     // the new page takes its entry, so it's never popped (that would undo
@@ -57,21 +79,33 @@ history.pushState = (data: unknown, unused: string, url?: string | URL | null) =
     live.delete(t);
     floor = entries.length;
     replace(data, unused, url);
-    return;
+  } else if (tokenOf(data) === undefined && fields(history.state)[SPENT]) {
+    // From a spent one: the page's own, once more, so the new page has it.
+    floor = entries.length;
+    replace(data, unused, url);
+  } else {
+    if (tokenOf(data) === undefined) floor = entries.length;
+    push(data, unused, url);
   }
-  if (tokenOf(data) === undefined) floor = entries.length;
-  push(data, unused, url);
+  seen();
 };
 history.replaceState = (data: unknown, unused: string, url?: string | URL | null) => {
+  const now = fields(history.state);
   const t = onTop();
-  const kept = t !== undefined && tokenOf(data) === undefined ? { ...(data && typeof data === "object" ? data : {}), [KEY]: t } : data;
+  let kept = data;
+  if (tokenOf(data) === undefined && !fields(data)[SPENT]) {
+    if (t !== undefined) kept = { ...fields(data), [KEY]: t };
+    // Only on the same page: a redirect to another makes it that page's own.
+    else if (now[SPENT] && (url == null || new URL(url, location.href).pathname === location.pathname)) kept = { ...fields(data), [SPENT]: now[SPENT] };
+  }
   replace(kept, unused, url);
+  seen();
 };
 
 // A link to `#…` on this page (`/#developer`) is a step to a new entry
 // that fires popstate too: not a Back. The Navigation API says which.
 let stepped = false;
-(globalThis as { navigation?: EventTarget }).navigation?.addEventListener("navigate", (e) => {
+nav?.addEventListener("navigate", (e) => {
   stepped = (e as Event & { navigationType?: string }).navigationType !== "traverse";
 });
 
@@ -79,27 +113,21 @@ let stepped = false;
 addEventListener(
   "popstate",
   (e) => {
+    const from = at;
+    const fromIndex = atIndex;
+    seen();
     if (stepped) {
       // Ours are under it now, as under any step to a new place.
       stepped = false;
+      passing = -1;
       floor = entries.length;
       return;
     }
-    if (ours) {
-      ours--;
-      e.stopImmediatePropagation();
-      if (keep !== null && keep !== here()) replace(history.state, "", keep);
-      keep = null;
-      if (!ours) {
-        for (const tok of waiting.splice(0)) if (live.has(tok)) enter(tok);
-        if (again) ((again = false), flush());
-      }
-      return;
-    }
-    const t = tokenOf(history.state);
+    const state = history.state;
+    const t = tokenOf(state);
     const mine = t === undefined ? -1 : entries.indexOf(t);
-    const at = mine === -1 ? floor - 1 : mine;
-    const over = entries.splice(at + 1);
+    const there = mine === -1 ? floor - 1 : mine;
+    const over = entries.splice(there + 1);
     floor = Math.min(floor, entries.length);
     let shut = false;
     for (const tok of over.reverse()) {
@@ -107,63 +135,56 @@ addEventListener(
       live.delete(tok);
       if (fn) (fn(), (shut = true));
     }
-    // A spent one, or one shut by hand: on to the entry under it, which the router hears.
-    if (t !== undefined && !live.has(t)) {
-      if (mine !== -1) entries.splice(mine);
-      floor = Math.min(floor, entries.length);
+    if (shut) {
+      // It shut what was open: the page stays, where it was.
+      passing = -1;
+      e.stopImmediatePropagation();
+      return;
+    }
+    // A Back off a spent entry: it was the page itself, so the Back goes on
+    // over the page's own entry under it, and the router hears where it
+    // stops. A Back off any other page stops at the first that isn't spent.
+    const back = fromIndex === -1 || atIndex === -1 || atIndex < fromIndex;
+    if (passing === -1 && back) passing = spent(from) ? 1 : 0;
+    if (passing === -1) {
+      // A Forward onto one: the page it's on, once more.
+      return;
+    }
+    if (spent(state)) {
       e.stopImmediatePropagation();
       history.back();
       return;
     }
-    if (!over.length) return;
-    e.stopImmediatePropagation();
-    if (shut) return;
-    // A Back before the ones shut by hand were popped: they go, the address
-    // they had stays, and the Back goes on to the page.
-    if (shutAt !== null && shutAt !== here()) replace(history.state, "", shutAt);
-    history.back();
+    if (passing > 0) {
+      passing--;
+      e.stopImmediatePropagation();
+      history.back();
+      return;
+    }
+    passing = -1;
   },
   true,
 );
 
-let flushing = false;
-/** One shut while a pop was on its way: popped once that lands. */
-let again = false;
-/** Ones opened while a pop was on its way: their entries go on once it lands. */
-const waiting: string[] = [];
-/** Pop the entries on top that were shut by hand. */
-function flush() {
-  // The address is the one being left until the pop lands: wait for it.
-  if (ours) return void (again = true);
-  if (flushing) return;
-  flushing = true;
-  // Straight after the render that shut it (one opened in the same render
-  // has taken its entry over by then), before a reload or a step from
-  // outside the page can start: a pop still on its way would abort it.
-  queueMicrotask(() => {
-    flushing = false;
-    if (ours) return void (again = true);
-    // Gone somewhere since: what's under it stays, spent.
-    if (onTop() === undefined) return;
-    let n = 0;
-    while (entries.length && !live.has(entries.at(-1)!)) (entries.pop(), n++);
-    if (!n) return;
-    ours++;
-    keep = here();
-    history.go(-n);
-  });
+/** Put `token`'s entry on top: over the page, or in place of a spent one. */
+function enter(token: string) {
+  const state = without(history.state);
+  if (fields(history.state)[SPENT]) replace({ ...state, [KEY]: token }, "");
+  else push({ ...state, [KEY]: token }, "");
+  entries.push(token);
+  seen();
 }
 
-/** Put `token`'s entry on top: over the page, or in place of one shut by
- * hand that hasn't been popped yet. */
-function enter(token: string) {
-  const state = history.state && typeof history.state === "object" ? history.state : {};
-  const top = onTop();
-  if (top !== undefined && !live.has(top)) {
-    entries.pop();
-    replace({ ...state, [KEY]: token }, "");
-  } else push({ ...state, [KEY]: token }, "");
-  entries.push(token);
+/** Shut by hand: its entry stays, spent, if it's still on top. One under a
+ * page gone to, or under another still open, is passed over by a Back. */
+function spend(token: string) {
+  const i = entries.indexOf(token);
+  if (i === -1) return;
+  entries.splice(i, 1);
+  floor = Math.min(floor, entries.length);
+  if (tokenOf(history.state) !== token) return;
+  replace({ ...without(history.state), [SPENT]: boot }, "");
+  seen();
 }
 
 /** While `on`, Back calls `close` instead of leaving the page. */
@@ -175,13 +196,10 @@ export function useBackCloses(on: boolean, close: () => void) {
     if (!on) return;
     const token = `${boot}.${++tokens}`;
     live.set(token, () => closer.current());
-    // A pop on its way would take a new entry instead of its own: wait for it.
-    if (ours) waiting.push(token);
-    else enter(token);
+    enter(token);
     return () => {
       if (!live.delete(token)) return; // Back shut it: its entry is gone already.
-      shutAt = here();
-      flush();
+      spend(token);
     };
   }, [on]);
 }
