@@ -13,7 +13,7 @@ machine, the terminal) for Kotlin, which it runs on.
   the version and Sign out: `Account.kt`); the Overview's chief of staff (in a
   team's project: the staff room, who leads it, a peek at its session), Needs
   you (answered in the row), New ideas, boards with their leads (a lead's name opens that agent; Board thread is its own button), and people;
-  the zoom from a board's row to its Board level and a ticket's Work level,
+  the zoom from a board's row to its Board level (its lead card and tickets by group, `BoardLevel.kt`) and a ticket's Work level,
   each at an `arugula://p/…` address a link opens (`Zoom.kt`), the Work level
   with its sessions live: terminals typeable at the pane's own size, agent
   blocks, hosted sessions and their asks over them (`WorkLevel.kt`, #1637); Docs, a word that #1364 lists

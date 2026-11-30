@@ -495,7 +495,7 @@ private fun Destination(api: Api, d: Dest, home: HomeModel, fleet: HomeFleet, li
     when (d) {
         is Dest.BoardThread -> BoardThreadScreen(api, d.board, home, fleet, live)
         is Dest.Staff -> StaffRoomScreen(api, d.project, home, fleet, live)
-        is Dest.BoardLevel -> BoardLevelScreen(api, d.board, home)
+        is Dest.BoardLevel -> BoardLevelScreen(api, d.board, home, fleet)
         is Dest.Work -> WorkLevelScreen(api, d, home, fleet)
         is Dest.Lanes -> BoardScreen(api, d.board, d.row)
         is Dest.Room -> ChatRoomScreen(api, d.room, live, title = d.title, thread = d.thread)
