@@ -111,7 +111,7 @@ test("a merge request's failed pipeline is rerun from the block", async ({ page 
   expect(writes[0]).toEqual({ route: "/api/v4/projects/34675721/pipelines/2892163626/retry", auth: `Bearer ${TOKEN}` });
   // Running again: nothing waits on you, and the facts show it pending.
   await expect(el.locator("[data-item-next]")).toHaveCount(0);
-  await expect(el.locator('[data-item-fact="checks"] .item-warn')).toBeVisible();
+  await expect(el.locator('[data-item-fact="checks"] .item-run')).toBeVisible();
 });
 
 test("with no glab login it reads anonymously and offers no writes", async ({ page }) => {

@@ -29,11 +29,13 @@ import { registerBlock, type BlockView } from "./view";
 import { Time } from "../../shared/ui/time";
 import { ago } from "../../shared/time";
 import { ItemBlock, type ItemFact, type ItemSource, type ItemState, type ItemTab, type NextStep, type Reviewer as ItemReviewer } from "../../shared/ui/item-block";
-import { Chip, StateChip, type Tone } from "../../shared/ui/state-chip";
+import { Chip, StateChip } from "../../shared/ui/state-chip";
 import { Bar } from "../../shared/ui/bar";
-import { isPrState, PrMark } from "../../shared/kit/pr-mark";
+import { isPrState } from "../../shared/kit/pr-mark";
 import { ExternalIcon, IssueIcon } from "../../shared/ui/icons";
 import { Button } from "../../shared/kit/button";
+import { CheckList } from "../../shared/kit/check-list";
+import { ForgeRef } from "../../shared/kit/forge-ref";
 import { Choice, TextField } from "../../shared/kit/field";
 import { Mark, type State } from "../../shared/kit/state-mark";
 import { Tabs } from "../../shared/kit/tabs";
@@ -158,11 +160,7 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 const BLOCKED = "The forge won't merge it yet, though it has no conflicts: on GitHub, branch protection; on GitLab, approvals, unresolved discussions and the like.";
 
-/** A forge item's state, in its tone: merged is purple, not the accent. */
-const stateTone = (st: string): Tone | null => (st === "open" ? "ok" : st === "merged" ? "merged" : st === "closed" ? "danger" : st === "draft" ? "accent" : st === "revising" ? "warn" : null);
 
-/** A linked PR's state: GitHub's mark and colour (#1566). */
-const linkedState = (st: string) => (isPrState(st) ? <PrMark state={st} size="xs" word={st} /> : <StateChip tone={stateTone(st)}>{st}</StateChip>);
 
 /** How each forge merges, as the daemon names them, with a word each. */
 const MERGE_STYLES: Record<string, [string, string][]> = {
@@ -399,20 +397,12 @@ function IssueActivity({ s, events, linked, drafts, onOpen }: { s: ForgeState; e
   return (
     <div data-forge-timeline>
       {linked.map((x) => (
-        <div key={x.number} class="forge-row" data-linked={x.number}>
-          {linkedState(x.state)} <b>#{x.number}</b> {x.title}
-          {x.url && (
-            <>
-              {" "}
-              <a class="dim" href={x.url} target="_blank" rel="noopener">
-                <ExternalIcon size="xs" />
-              </a>
-            </>
-          )}
+        <div key={x.number} class="forge-row forge-linked" data-linked={x.number}>
+          <ForgeRef of={{ kind: "pr", state: isPrState(x.state) ? x.state : "open" }} id={`#${x.number}`} title={x.title} href={x.url || undefined} />
           {onOpen && (
-            <button class="forge-open-pr" onClick={() => onOpen(x.number)}>
-              Open
-            </button>
+            <Button class="forge-open-pr" onClick={() => onOpen(x.number)}>
+              Open here
+            </Button>
           )}
         </div>
       ))}
@@ -1012,19 +1002,7 @@ function prTabs(s: ForgeState, pr: Pr, open: boolean, waiting: Draft[]): ItemTab
       tone: failing ? "danger" : running ? "warn" : undefined,
       content: (
         <section data-forge-checks>
-          {pr.checks.map((c) => (
-            <div key={c.name} class="forge-row" data-check={c.state}>
-              <span class={`forge-dot ${c.state}`} title={words(c.state)} />
-              {c.url ? (
-                <a href={c.url} target="_blank" rel="noopener">
-                  {c.name}
-                </a>
-              ) : (
-                c.name
-              )}
-              {c.description && <span class="dim"> · {c.description}</span>}
-            </div>
-          ))}
+          <CheckList checks={pr.checks.map((c) => ({ name: c.name, state: c.state, url: c.url, description: c.description, optional: c.allow_failure }))} />
         </section>
       ),
     });

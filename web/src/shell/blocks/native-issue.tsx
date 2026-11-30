@@ -18,9 +18,11 @@
 //   block's state, which everyone who sees the pane gets, holds nothing
 //   more of it.
 //
-// The header, facts and source are ItemBlock's (#410); where it was read
-// from is the source icon's tooltip, and only when Arugula control can't be
-// reached does a line say that this is what it said last.
+// The header (its mark and state, #N, title and source) is ItemBlock's
+// (#410); under it the view, compact (Arugula #1629): its buttons, its
+// labels and assignees (once, and editable there), its post and thread.
+// Where it was read from is the source's tooltip, and only when Arugula
+// control can't be reached does a line say that this is what it said last.
 
 import { useEffect, useState } from "preact/hooks";
 import type { Client } from "../client";
@@ -28,7 +30,7 @@ import type { ForgePin, NativeIssue, PlatformProjects } from "../../shared/proto
 import { chat } from "../../shared/chat-store";
 import { IssueApiContext, IssueView, type IssueApi, type IssuePlace } from "../../shared/issues/view";
 import { IssueError, issues } from "../../shared/issues/store";
-import { ItemBlock, type ItemFact } from "../../shared/ui/item-block";
+import { ItemBlock } from "../../shared/ui/item-block";
 import { Time } from "../../shared/ui/time";
 import { platformFetch } from "../../shared/maintenance";
 import { useSubscribe } from "../../shared/ui/hooks";
@@ -184,11 +186,6 @@ export function NativeIssueBlock({ client, block, s, refresh }: { client: Client
       </div>
     );
   }
-  const nameOf = (a: string) => (reader.as === "me" ? reader.place.members.find((m) => m.account === a)?.name : undefined) ?? a;
-  const facts: ItemFact[] = [
-    { kind: "labels", labels: issue.labels },
-    { kind: "assignees", people: issue.assignees.map(nameOf) },
-  ];
   return (
     <div class="issue-block" {...attrs}>
       <ItemBlock
@@ -200,27 +197,19 @@ export function NativeIssueBlock({ client, block, s, refresh }: { client: Client
         onRefresh={refresh}
         refreshTitle={s.read_ms ? `Read ${new Date(s.read_ms).toLocaleTimeString()}` : undefined}
         href={there ?? undefined}
-        facts={facts}
-        tabs={[
-          {
-            id: "activity",
-            label: "Activity",
-            content:
-              reader.as === "me" ? (
-                <IssueView key={id} id={id} place={reader.place} refresh={s.read_ms ?? undefined} foot={<Foot s={s} />} Missing={({ what }) => <FromBlock s={s} owners={owners} what={what} />} />
-              ) : (
-                <FromBlock s={s} owners={owners} />
-              ),
-          },
-        ]}
       />
+      {reader.as === "me" ? (
+        <IssueView key={id} id={id} place={reader.place} refresh={s.read_ms ?? undefined} foot={<Foot s={s} />} compact Missing={({ what }) => <FromBlock s={s} owners={owners} what={what} />} />
+      ) : (
+        <FromBlock s={s} owners={owners} compact />
+      )}
     </div>
   );
 }
 
 /** What the daemon read for its owner, read only; or why there's nothing
  * (for anyone else: `#N`, and that it can't be read here), in one line. */
-function FromBlock({ s, owners, what }: { s: NativeIssueState; owners: OwnersRead | null | undefined; what?: string }) {
+function FromBlock({ s, owners, what, compact }: { s: NativeIssueState; owners: OwnersRead | null | undefined; what?: string; compact?: boolean }) {
   const session = getSignedIn();
   const issue = owners?.issue;
   if (!issue) {
@@ -244,7 +233,7 @@ function FromBlock({ s, owners, what }: { s: NativeIssueState; owners: OwnersRea
   };
   return (
     <IssueApiContext.Provider value={blockApi(issue)}>
-      <IssueView key={`${s.pin.global_id}-block`} id={s.pin.global_id} place={place} refresh={s.read_ms} foot={<Foot s={s} />} />
+      <IssueView key={`${s.pin.global_id}-block`} id={s.pin.global_id} place={place} refresh={s.read_ms} foot={<Foot s={s} />} compact={compact} />
     </IssueApiContext.Provider>
   );
 }

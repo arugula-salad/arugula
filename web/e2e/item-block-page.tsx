@@ -7,6 +7,14 @@ import "../src/shared/style.css";
 import "../src/shared/fields.css";
 import "../src/shared/buttons.css";
 import { ItemBlock, type ItemFact } from "../src/shared/ui/item-block";
+import { CheckList } from "../src/shared/kit/check-list";
+
+const CHECKS = [
+  ...["binaries/quick", "web/unit", "clippy", "fmt", "e2e (1)", "e2e (2)"].map((name) => ({ name, state: "success", url: "https://example.test/run" })),
+  { name: "e2e (10)", state: "failure", url: "https://example.test/run" },
+  { name: "webkit", state: "running", url: "https://example.test/run" },
+  { name: "windows", state: "failure", url: "https://example.test/run", optional: true },
+];
 
 const LONG =
   "One full CI run for six reviewed PRs, so CI runs once, not six times. Squash-merge keeps main linear, and the rail lands every change behind the same gate. " +
@@ -42,7 +50,7 @@ function Page() {
           ])}
           body={LONG}
           tabs={[
-            { id: "checks", label: "Checks", count: 31, tone: "danger", content: <p>e2e (10) failed</p> },
+            { id: "checks", label: "Checks", count: 31, tone: "danger", content: <CheckList checks={CHECKS} /> },
             { id: "reviews", label: "Reviews", count: 2, content: <p>jake approved</p> },
             { id: "activity", label: "Activity", count: 7, content: <p>Seven events</p> },
           ]}
