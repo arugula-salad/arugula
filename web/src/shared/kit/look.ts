@@ -202,8 +202,9 @@ export const PRESETS: Preset[] = [
   { id: "graphite-acid", name: "Graphite & acid", ...both({ hue: 114, chroma: 1.7, tint: 0, tintStrength: 0 }), warmth: 0.5, depth: 0.6 },
 ];
 
-/** The preset with this id, or Lagoon. Arugula, from before Joy, is Calm. */
-export const preset = (id?: string): Preset => PRESETS.find((p) => p.id === (id === "arugula" ? "calm" : id)) ?? PRESETS[0];
+/** The preset with this id, or Lagoon: Arugula, the default before Joy,
+ * is Lagoon too, as nobody can tell it from a pick (#1679). */
+export const preset = (id?: string): Preset => PRESETS.find((p) => p.id === id) ?? PRESETS[0];
 
 /** The look a Doc wears: Calm, the brand's look before Joy. */
 const CALM = preset("calm");

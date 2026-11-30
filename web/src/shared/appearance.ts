@@ -47,7 +47,7 @@ export interface Appearance extends Omit<Sliders, "light"> {
   /** Dark unless picked; "system" follows the system's. */
   theme: Theme;
   /** A preset's id (kit/look.ts's PRESETS): Lagoon unless picked; a
-   * stored Arugula, from before Joy (#1679), is Calm. */
+   * stored Arugula, the default before Joy (#1679), is Lagoon too. */
   preset: string;
   /** The light slider, or null for the theme's own (each theme starts
    * somewhere else). */

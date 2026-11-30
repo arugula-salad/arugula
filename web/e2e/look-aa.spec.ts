@@ -4,7 +4,7 @@
 // (4.5:1) on the page, a section, a card and a raised card; --needs (amber,
 // asks you) never lands in the olive band; the sliders move the page; and
 // Reset brings back Lagoon's dark. Each preset is a card in its own
-// colors; a stored Arugula, from before Joy, loads as Calm.
+// colors; a stored Arugula, the default before Joy, loads as Lagoon.
 import { expect, test } from "@playwright/test";
 import { closeLook, openLook, reset } from "./helpers";
 
@@ -110,10 +110,19 @@ test("Look shows each preset as a card in its own colors, and picking Violet rep
   await closeLook(page);
 });
 
-test("a preset of Arugula stored from before Joy loads as Calm", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("arugula-appearance", JSON.stringify({ theme: "dark", preset: "arugula", light: null, warmth: 0, depth: 0 })));
+test("Arugula, the default stored from before Joy, loads as Lagoon with the rest of the Look kept; another pick stays", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("seeded")) {
+      sessionStorage.setItem("seeded", "1");
+      localStorage.setItem("arugula-appearance", JSON.stringify({ theme: "light", preset: "arugula", light: null, warmth: 0, depth: 0.75 }));
+    }
+  });
   await reset(page);
-  await expect(page.locator("html")).toHaveAttribute("data-preset", "calm");
-  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim())).toBe("#78ce57");
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("arugula-appearance")!).preset)).toBe("calm");
+  await expect(page.locator("html")).toHaveAttribute("data-preset", "lagoon");
+  await expect(page.locator("html")).toHaveAttribute("data-scheme", "light");
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("arugula-appearance")!))).toEqual({ theme: "light", preset: "lagoon", light: null, warmth: 0, depth: 0.75 });
+  // Moss, picked, stays Moss.
+  await page.evaluate(() => localStorage.setItem("arugula-appearance", JSON.stringify({ theme: "dark", preset: "moss", light: null, warmth: 0.5, depth: 0 })));
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-preset", "moss");
 });

@@ -27,9 +27,9 @@ test("Lagoon is the default, teal on teal-black and a deep teal on pale teal pap
   assert.deepEqual(sliders(true), { light: 1, warmth: 0.5, depth: 0 });
 });
 
-test("Calm is the Arugula look before Joy, unchanged, and a stored Arugula reads as Calm", () => {
+test("Calm is the Arugula look before Joy, unchanged, and a stored Arugula, the old default, reads as Lagoon", () => {
   const calm = preset("calm");
-  assert.equal(preset("arugula"), calm);
+  assert.equal(preset("arugula").id, "lagoon");
   assert.equal(paint(true, sliders(true, calm), calm).accent, "#78ce57");
   assert.equal(paint(true, sliders(true, calm), calm).canvas, "#08121b");
   assert.equal(paint(false, sliders(false, calm), calm).accent, "#3e5a05");
