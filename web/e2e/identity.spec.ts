@@ -59,3 +59,20 @@ test("each place in the rail wears its hue, and the current place sits on a tile
   expect(await boards.evaluate((e) => getComputedStyle(e).color)).toBe(await paint("var(--joy-1)"));
   expect(await fill(boards)).toBe("rgba(0, 0, 0, 0)");
 });
+
+test("the page's root says which place you're in, and its hue, as you move (#1687)", async ({ page }) => {
+  test.setTimeout(90_000);
+  await overview(page);
+  const root = page.locator("html");
+  const hue = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--place").trim());
+  const joy = (n: number) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(`--joy-${n}`).trim(), n);
+  await expect(root).toHaveAttribute("data-place", "overview");
+  expect(await hue()).toBe(await joy(2));
+  await page.locator("[data-rail] [data-open-boards]").click();
+  await expect(root).toHaveAttribute("data-place", "boards");
+  expect(await hue()).toBe(await joy(1));
+  // The title's wash is on, in the place's hue.
+  await page.locator("[data-rail] [data-open-overview]").click();
+  await expect(root).toHaveAttribute("data-place", "overview");
+  await expect(page.locator("[data-ov-title]")).toHaveCSS("background-image", /radial-gradient/);
+});
