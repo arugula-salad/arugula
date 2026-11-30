@@ -109,7 +109,7 @@ function Fact({ fact }: { fact: ItemFact }) {
             </span>
           )}
           {pending > 0 && (
-            <span class="item-warn" title={`${pending} running`}>
+            <span class="item-run" title={`${pending} running`}>
               <DotIcon size="xs" /> {pending}
             </span>
           )}

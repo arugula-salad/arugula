@@ -34,6 +34,7 @@ import { Bar } from "../../shared/ui/bar";
 import { isPrState, PrMark } from "../../shared/kit/pr-mark";
 import { ExternalIcon } from "../../shared/ui/icons";
 import { Button } from "../../shared/kit/button";
+import { CheckList } from "../../shared/kit/check-list";
 import { Choice } from "../../shared/kit/field";
 import { Mark } from "../../shared/kit/state-mark";
 import { Sheet } from "../../shared/kit/sheet";
@@ -1024,19 +1025,7 @@ function prTabs(s: ForgeState, pr: Pr, open: boolean, waiting: Draft[]): ItemTab
       tone: failing ? "danger" : running ? "warn" : undefined,
       content: (
         <section data-forge-checks>
-          {pr.checks.map((c) => (
-            <div key={c.name} class="forge-row" data-check={c.state}>
-              <span class={`forge-dot ${c.state}`} title={words(c.state)} />
-              {c.url ? (
-                <a href={c.url} target="_blank" rel="noopener">
-                  {c.name}
-                </a>
-              ) : (
-                c.name
-              )}
-              {c.description && <span class="dim"> · {c.description}</span>}
-            </div>
-          ))}
+          <CheckList checks={pr.checks.map((c) => ({ name: c.name, state: c.state, url: c.url, description: c.description, optional: c.allow_failure }))} />
         </section>
       ),
     });
