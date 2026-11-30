@@ -107,6 +107,9 @@ sealed interface Dest {
     /** A board's thread: its lane bar and lead over the conversation. */
     data class BoardThread(val board: Board) : Dest
 
+    /** The reader's staff room in a project: their chief of staff (Arugula #1279). */
+    data class Staff(val project: String) : Dest
+
     /** A board's lanes; [row], scrolled to and marked (an ask's, Arugula #1633). */
     data class Lanes(val board: Board, val row: String? = null) : Dest
 
@@ -314,7 +317,7 @@ fun Shell(api: Api, model: AppModel) {
                             val list: @Composable () -> Unit = {
                                 when (tab) {
                                     AppTab.OVERVIEW -> HomeScreen(api, home, fleet, live)
-                                    AppTab.BOARDS -> BoardsScreen(api)
+                                    AppTab.BOARDS -> BoardsScreen(api, fleet)
                                     AppTab.DOCS -> DocsScreen(api, stack.filterIsInstance<Dest.Doc>().lastOrNull()?.ref)
                                     AppTab.MACHINES -> {}
                                     AppTab.CHAT -> ChatRoomsScreen(api, live)
@@ -440,6 +443,7 @@ fun Pick(tab: AppTab) {
 private fun Destination(api: Api, d: Dest, home: HomeModel, fleet: HomeFleet, live: LiveChat) {
     when (d) {
         is Dest.BoardThread -> BoardThreadScreen(api, d.board, home, fleet, live)
+        is Dest.Staff -> StaffRoomScreen(api, d.project, home, fleet, live)
         is Dest.Lanes -> BoardScreen(api, d.board, d.row)
         is Dest.Room -> ChatRoomScreen(api, d.room, live, title = d.title, thread = d.thread)
         is Dest.ObjectThread -> ObjectThreadScreen(api, d.target, d.title, live)

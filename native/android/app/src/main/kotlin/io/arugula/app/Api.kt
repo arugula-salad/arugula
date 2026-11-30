@@ -178,6 +178,12 @@ data class BoardDetail(val title: String, val goal: String?, val lead: Lead?, va
 data class ChatRoom(
     val id: String, val kind: String, val name: String, val last: Long, val unread: Int, val mentions: Int,
     val archived: Boolean, val writable: Boolean, val team: String?, val with: String?, val others: List<String>,
+    /** The project an object's thread or a staff room is in. */
+    val project: String? = null,
+    /** A staff room (Arugula #1275): a DM of the reader and their own agents, one per project, the chief of staff's. */
+    val staff: Boolean = false,
+    /** The session that leads a staff room: the reader's posts there reach it. */
+    val lead: Lead? = null,
 ) {
     /** A channel or a DM: what the chat list shows. An issue's, a pane's or a session's thread belongs with its thing. */
     val isConversation get() = kind == "channel" || kind == "dm"
@@ -186,7 +192,7 @@ data class ChatRoom(
     val title: String
         get() = when (kind) {
             "channel" -> "# $name"
-            "dm" -> name.ifEmpty { others.joinToString(", ").ifEmpty { with ?: "Direct message" } }
+            "dm" -> if (staff) "Chief of staff" else name.ifEmpty { others.joinToString(", ").ifEmpty { with ?: "Direct message" } }
             else -> name
         }
 
@@ -195,6 +201,7 @@ data class ChatRoom(
             o.getString("id"), o.optString("kind"), o.optString("name"), o.optLong("last"), o.optInt("unread"),
             o.optInt("mentions"), o.optBoolean("archived"), o.optBoolean("writable", true), o.str("team"),
             o.obj("with")?.optString("name"), o.list("others") { it.optString("name") },
+            o.str("project"), o.optBoolean("staff"), Board.lead(o.obj("lead")),
         )
 
         /** A thread to read by its id, as a session's or an idea's. */
@@ -234,13 +241,13 @@ data class ChatMessage(
  * else's (M19); [account] is set whenever it isn't yours, as the web's fleet,
  * even when the owner has no name to show.
  */
-data class Machine(val id: String, val name: String, val online: Boolean, val ownerName: String? = null, val account: String? = null) {
+data class Machine(val id: String, val name: String, val online: Boolean, val ownerName: String? = null, val account: String? = null, val teamBox: Boolean = false) {
     val yours get() = account == null && ownerName == null
 
     companion object {
         fun of(o: JSONObject) = Machine(
             o.getString("id"), o.optString("name"), o.optBoolean("online"),
-            o.str("owner_name")?.takeIf { it.isNotEmpty() }, o.str("account")?.takeIf { it.isNotEmpty() },
+            o.str("owner_name")?.takeIf { it.isNotEmpty() }, o.str("account")?.takeIf { it.isNotEmpty() }, o.optBoolean("team_box"),
         )
     }
 }
