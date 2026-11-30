@@ -42,7 +42,8 @@
      prototype kit's match them). 11 is a
      caps label, a chip, an id or a time; 12 is meta and a button; 13 is
      what you read; 15 is a title; 19 is a section's h2 and a stat; 32 is a
-     page's h1; 38 is the Doc's title. Components name a step, never a
+     page's h1; 38 is a Doc block's title (a Doc page's grows,
+     --text-doc-title). Components name a step, never a
      number (scripts/check-type.mjs). */
   --lh-xs: 16px;
   --lh-sm: 16px;
@@ -4974,7 +4975,7 @@ html[data-scheme="light"] .doc {
 
 .doc-title {
   margin: 0;
-  font: 800 var(--text-doc)/1.02 var(--font-display);
+  font: 800 var(--text-doc-title)/1.02 var(--font-display);
   letter-spacing: var(--track-display);
   text-wrap: balance;
 }
@@ -5141,6 +5142,11 @@ html[data-scheme="light"] .doc {
   flex: none;
   margin: 0;
   padding: 10px 16px 8px;
+}
+
+/* A Doc block keeps the Doc's 38: its pane, not the window, is its page. */
+.block-doc .doc-title {
+  font-size: var(--text-doc);
 }
 
 .doc-head-fill .doc-title {

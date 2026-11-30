@@ -32,8 +32,10 @@ sizes, each with its line-height, and nothing between them:
   lines take `--font-id` and `--font-meta` (mono, level 3). The
   display face, `--font-display` (Big Shoulders Display, bundled from npm,
   OFL; Arugula #1625), at 800: the wordmark in capitals; the Overview's,
-  a board's and a Doc's title as written (`--text-display` 30, the Doc's
-  38); a board desk's done/total (24) and the Overview ledger's (15). Not
+  a board's and a Doc's title as written (`--text-display` 30; a Doc page's
+  `--text-doc-title`, 38 on a phone to 46 on a desktop, about 1.7× its h2,
+  as the face is condensed, #1683; a Doc block's 38); a board desk's
+  done/total (24) and the Overview ledger's (15). Not
   an empty state's headline (dim, the sans), and no other title; a caps
   label at 11 is the UI face, not display or mono.
 - **Fields are 16 on a phone**, or iOS zooms.
