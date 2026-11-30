@@ -1329,9 +1329,10 @@ export class Client {
 
   /** Arugula #1647: control's presence says this machine is up: dial it
    * once, now, if it was away, or down and backing off (#1657), and back
-   * off from the shortest delay again. */
+   * off from the shortest delay again. Not one that was never dialed: a
+   * page that only lists machines leaves the shown one's client so (#1658). */
   presenceUp() {
-    if (this.closed || this.link) return;
+    if (this.closed || this.link || (!this.away && !this.retryAt)) return;
     this.stopAwayTimer();
     this.awayTries = 0;
     this.retry = 0;
