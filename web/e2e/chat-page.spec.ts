@@ -8,6 +8,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { prepare, settle, THEMES } from "./a11y";
 import { fixturePage } from "./fixture-page";
 import { pixel7 } from "./phones";
+import { phone390, threadScrolls } from "./thread-scroll";
 
 const P = "prj_aaaa0002";
 const GENERAL = "ch_00000001";
@@ -687,3 +688,33 @@ test.describe("a long thread lands at its bottom at 1440×900 (#1616)", () => {
     await atBottom(pane.locator('[data-thread-panel="2"]'));
   });
 });
+
+// A long thread opened in place scrolls, its reply box on screen (Arugula
+// #1547): #agents' in its own column, a channel's beside the room, and on
+// a phone either one as the whole screen.
+async function longThreads(page: Page) {
+  await page.evaluate(() => {
+    for (const key of ["ob_00000001/2", "ch_00000001/1"]) {
+      const r = window.__fx.replies[key];
+      for (let i = 1; i <= 40; i++) r.push({ ...r[0], seq: 100 + i, text: `Reply ${i}: long enough to wrap once or twice on a phone, so forty of them run well past the screen.` });
+    }
+  });
+}
+
+for (const [where, use, touch] of [
+  ["at 1440×900", { viewport: { width: 1440, height: 900 } }, false],
+  ["on a phone at 390×844", phone390, true],
+] as const)
+  test.describe(`a long thread ${where} (#1547)`, () => {
+    test.use(use);
+    for (const [room, seq] of [[AGENTS, 2], [GENERAL, 1]] as const)
+      test(`${room === AGENTS ? "#agents'" : "a channel's"} thread scrolls to its first message, its reply box on screen`, async ({ page }) => {
+        await open(page, `/p/${P}/chat/${room}`);
+        await longThreads(page);
+        await page.locator(`[data-room-view="${room}"] [data-thread-footer="${seq}"]`).click();
+        const thread = page.locator(`[data-thread-panel="${seq}"]`);
+        await expect(thread).toContainText("Reply 40:");
+        if (room === AGENTS && !touch) await expect(thread).toHaveAttribute("data-thread-in-place", "");
+        await threadScrolls(page, thread, touch);
+      });
+  });
