@@ -131,6 +131,7 @@ Not here: what each milestone built (the archive), how to build and test
 - [aru-133](docs/decisions/aru-133-a-thread-shows-its-agents-and-control-keeps-none-of-their-live-state.md): A thread shows its agents, and control keeps none of their live state
 - [aru-138](docs/decisions/aru-138-video-presence-is-removed.md): Video presence is removed
 - [aru-143](docs/decisions/aru-143-a-ladder-start-on-another-machine-carries-a-start-ticket-from-control.md): A ladder start on another machine carries a start ticket from control
+- [aru-144](docs/decisions/aru-144-a-chief-of-staff-is-tagged-by-its-person-never-by-its-machine.md): A chief of staff is tagged by its person, never by its machine
 
 ## Federation and control
 

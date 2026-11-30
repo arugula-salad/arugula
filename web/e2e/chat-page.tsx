@@ -162,6 +162,8 @@ const messages: Record<string, ChatMessage[]> = {
   ch_00000002: [
     msg(1, "ux pass", "@Design lift the rail spacing is ready for a look.", { agent: agent("ux pass"), ...said([{ kind: "board", board: B1, text: "Design lift" }], { leads: [B1] }) }),
     msg(2, "Design lift", "Looking now.", { agent: agent("Design lift") }),
+    // Older tags by machine (Arugula #1653): drawn as the role they name.
+    msg(3, "Jake", "@dust/cos and @dust/chief-of-staff-prj-aaaa0002, is the pin out? @dust/design-lift too.", { mentions: ["machine:m_dust"] }),
   ],
   ob_00000001: [
     msg(1, "Chief of staff", "**Holding merges** 10:00–12:00 for CI lab maintenance. Keep queueing PRs; I'll lift the hold at 12.", { agent: agent("Chief of staff"), ...said([], { leads: LEADS, all: true }) }),
@@ -271,7 +273,14 @@ window.fetch = async (input, init) => {
       });
     if (m[2]?.endsWith("/agents")) return json({ agents: [] });
     if (m[2] === "pins") return json({ pins: [] });
-    if (m[2] === undefined) return json({ room: r, people: [person("acct_a", "Sam"), person("acct_b", "Jake")], can_manage: true, agents: [] });
+    // #design's agents (Arugula #1653): Sam's chief of staff on dust, Jake's
+    // in a cloud workspace, and a machine of Mira's called `jake`.
+    const hears = (owner: string, owner_name: string, machine: string, machine_name: string, sessions: string[]) => ({ owner, owner_name, machine, machine_name, powers: ["threads.read"], mentionable: true, sessions });
+    const agents =
+      r.id === "ch_00000002"
+        ? [hears("acct_a", "Sam", "m_dust", "dust", ["cos", "Design lift"]), hears("acct_b", "Jake", "hw_jake", "workspace", ["cos"]), hears("acct_c", "Mira", "m_jake", "jake", ["docs"])]
+        : [];
+    if (m[2] === undefined) return json({ room: r, people: [person("acct_a", "Sam"), person("acct_b", "Jake"), ...(agents.length ? [person("acct_c", "Mira")] : [])], can_manage: true, agents });
     return json({});
   }
   // A board's page (Lift 5b), and its place layout (#1496) kept here.

@@ -65,8 +65,15 @@ pub enum ChatTag {
     Channel { text: String },
     /// `@here`: the room's active agents.
     Here { text: String },
-    /// `@cos`: the poster's chief of staff.
-    Cos { text: String },
+    /// `@cos`: the poster's chief of staff; with `account`
+    /// (`@<person>/cos`), that person's (Arugula #1653). Either is a role of
+    /// an account in the project, never a machine's.
+    Cos {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        account: Option<String>,
+    },
     /// `@<board>`: that board's lead, by the board's id.
     Board { board: String, text: String },
 }
@@ -2166,6 +2173,21 @@ mod tests {
         let bare: ChatPost = serde_json::from_value(json!({ "text": "hi" })).unwrap();
         assert!(bare.tags.is_empty());
         assert!(!serde_json::to_value(&bare).unwrap().as_object().unwrap().contains_key("tags"));
+        // Another person's chief of staff carries their account (Arugula
+        // #1653); `@cos` goes and comes as it did.
+        let cos: ChatPost = serde_json::from_value(json!({
+            "text": "@jake/cos @cos",
+            "tags": [{ "kind": "cos", "text": "jake/cos", "account": "acc_j" }, { "kind": "cos", "text": "cos" }],
+        }))
+        .unwrap();
+        assert_eq!(
+            cos.tags,
+            [
+                ChatTag::Cos { text: "jake/cos".into(), account: Some("acc_j".into()) },
+                ChatTag::Cos { text: "cos".into(), account: None }
+            ]
+        );
+        assert_eq!(serde_json::to_value(&cos.tags[1]).unwrap(), json!({ "kind": "cos", "text": "cos" }));
         let r = ChatReached { leads: vec!["brd_1".into()], all: Some(true), ..Default::default() };
         assert_eq!(serde_json::to_value(&r).unwrap(), json!({ "leads": ["brd_1"], "all": true }));
     }
