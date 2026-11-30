@@ -865,10 +865,13 @@ a.k-ref:hover {
   font: inherit;
   white-space: pre-wrap;
 }
+/* At `MID` (ui/phone.ts), stacked under the page: most of the window, and
+   on a phone on its side all of it under the bar, so the transcript keeps
+   room over the composer (Arugula #1618). */
 @media (max-width: 1000px) {
   .k-panel-col {
     width: auto;
-    height: 70vh;
+    height: max(70vh, min(360px, 100vh - 56px));
   }
 }
 .k-tabs,

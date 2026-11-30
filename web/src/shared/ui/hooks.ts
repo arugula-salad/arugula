@@ -1,10 +1,10 @@
 import { useEffect, useState } from "preact/hooks";
-import { PHONE, PHONE_LANDSCAPE } from "./phone";
+import { MID, PHONE, PHONE_LANDSCAPE } from "./phone";
 
 // The phone queries live in `./phone`, which imports nothing, so a page
 // without Preact (the terminal's share page, through `terminal-view`) can
 // read them (Arugula #1620).
-export { PHONE, PHONE_LANDSCAPE, SHORT_TOUCH } from "./phone";
+export { MID, PHONE, PHONE_LANDSCAPE, SHORT_TOUCH } from "./phone";
 
 /** Re-render whenever a store announces a change. */
 export function useSubscribe(subscribe: (fn: () => void) => () => void) {
@@ -22,6 +22,11 @@ export function useSubscribe(subscribe: (fn: () => void) => () => void) {
 /** True on a phone (`PHONE`), tracking window resizes and turns. */
 export function usePhone(): boolean {
   return useMedia(PHONE);
+}
+
+/** True at `MID` or narrower, a phone too. */
+export function useMid(): boolean {
+  return useMedia(MID);
 }
 
 /** True on a phone on its side (`PHONE_LANDSCAPE`). */

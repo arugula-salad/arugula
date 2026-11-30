@@ -29,7 +29,7 @@ import { Row } from "../shared/kit/row";
 import { usePanel } from "../shared/kit/panel";
 import { CHIEF_KEY, panelKey, type PanelTarget } from "../shared/kit/panel-key";
 import { Surface } from "../shared/kit/surface";
-import { usePhone, useSubscribe } from "../shared/ui/hooks";
+import { useMid, usePhone, useSubscribe } from "../shared/ui/hooks";
 import type { Fleet } from "../shell/fleet";
 import { currentProject, onCurrentProject } from "../platform/current-project";
 import { DraftList, useMyDrafts } from "../platform/drafts";
@@ -61,7 +61,8 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
   const { inbox, error } = useInbox();
   const drafts = useMyDrafts();
   const me = session.me?.account;
-  const phone = usePhone();
+  // One column, the panel under the list, on a phone and at mid widths (#1618).
+  const phone = useMid() || usePhone();
   const AgentPanel = usePanel();
   // What the panel shows: the project of the row the keys are on (else the
   // one you're in), its asker's tab, and the tab in front (none: the chief of staff).
@@ -134,13 +135,14 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
       <section class="inbox" aria-label="Inbox" data-platform-inbox data-inbox-count={inbox?.count ?? 0}>
         {error && <p class="control-error">{error}</p>}
         {inbox === null && !error && <p class="dim">Loading…</p>}
-        {inbox !== null && all.length === 0 && (
-          <p class="inbox-quiet" data-inbox-empty>
-            Nothing wants you right now.
-          </p>
-        )}
         {inbox !== null && (
           <Surface kind="section" as="section" class="inbox-list">
+            {/* In the section, not flush against the page's edge (#1550 audit, I2). */}
+            {all.length === 0 && (
+              <p class="inbox-quiet" data-inbox-empty>
+                Nothing wants you right now.
+              </p>
+            )}
             {shown.map((g) => {
               const n = g.id ? (by[g.id] ?? 0) : 0;
               return (

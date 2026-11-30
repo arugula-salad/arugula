@@ -19,7 +19,7 @@ import { loadNotify, subscribeNotify } from "./notify";
 import type { ChatRoom } from "../proto";
 import { MaintenanceNote } from "../ui/maintenance-note";
 import { Modal } from "../ui/modal";
-import { usePhone, useSubscribe } from "../ui/hooks";
+import { useMid, usePhone, useSubscribe } from "../ui/hooks";
 import { askText, openMenu, type MenuItem } from "../ui/menu";
 import type { ChatRoute } from "./route";
 import { SavedView } from "./saved";
@@ -49,7 +49,7 @@ import { placeLayouts } from "../place-layout";
 import { Kbd } from "../kit/kbd";
 import { control } from "../controls";
 import { useBinding } from "../keys";
-import { Bar as HeadBar, BarTitle, BarWhere } from "../ui/bar";
+import { Bar as HeadBar, BarTitle, BarWhere, type BarFold } from "../ui/bar";
 import { attachSwipe } from "../ui/swipe";
 import { sessionLabel } from "../chief-of-staff";
 
@@ -294,7 +294,9 @@ export interface ChatFit {
 /** `scope`: the one project's rooms a page lists (UI audit #169); none
  * for every room. */
 export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute; store: ChatStore; fit?: ChatFit; scope?: ChatScope }) {
-  const phone = usePhone() || !!fit.narrow;
+  // A phone's window, not a narrow block's slot (which closes its pane by ×).
+  const handset = usePhone();
+  const phone = handset || !!fit.narrow;
   // The keys (and the switcher they open) are this view's while focus is in
   // it: a page with two chat blocks has two views.
   const root = useRef<HTMLDivElement>(null);
@@ -589,9 +591,12 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
               <IconButton label="Chat options" title="Mark all as read, sections, unread only" class="chat-search-open bar-btn sq" data-chat-options onClick={workspaceMenu}>
                 <MoreIcon size="sm" />
               </IconButton>
-              <IconButton label="Close chat" title="Close" class="thread-close" onClick={nav.closeChat}>
-                <CloseIcon size="sm" />
-              </IconButton>
+              {/* A phone's rooms are a place of its own, its tabs below (#1550 audit, C5). */}
+              {!handset && (
+                <IconButton label="Close chat" title="Close" class="thread-close" onClick={nav.closeChat}>
+                  <CloseIcon size="sm" />
+                </IconButton>
+              )}
             </>
           }
         />
@@ -730,6 +735,13 @@ function RoomView({
   thread?: number;
 }) {
   const [details, setDetails] = useState(detailsOpen && !phone);
+  // At mid widths (Arugula #1618) a thread, Details or About takes the
+  // room's column, not one beside it: ⓘ swaps the room for Details (or an
+  // agents' room's About) until × or ⓘ again. Not kept, as Details is.
+  const mid = useMid() && !phone && !pinned;
+  // A phone's window, not a narrow block's slot.
+  const handset = usePhone();
+  const [swapped, setSwapped] = useState(false);
   // Opened by j or k: its box to write in leaves the keys where they are.
   const [still] = useState(movedByKey);
   const api = usePlatformApi();
@@ -749,6 +761,7 @@ function RoomView({
     remember("chat.details", detailsOpen ? 1 : 0);
     setDetails(detailsOpen);
   };
+  const info = mid ? { on: swapped, toggle: () => setSwapped(!swapped) } : { on: details, toggle: toggleDetails };
   const reachable = (room.kind === "pane" || room.kind === "session") && !!room.machine && !!api.machine(room.machine);
   // Leaving is the room menu's, and Details' (UI audit #169).
   const leave = leaveItem(store, room, api);
@@ -762,7 +775,10 @@ function RoomView({
   const closeThread = () => nav.openRoom(room.id);
   // What the head folds into ⋯, as menu rows; the menus they open hang
   // from that ⋯.
-  const moreButton = () => document.querySelector<HTMLElement>(`[data-room-view="${room.id}"] [data-hbar-more]`);
+  const moreButton = () => {
+    const q = (sel: string) => document.querySelector<HTMLElement>(`[data-room-view="${room.id}"] ${sel}`);
+    return q("[data-hbar-more]") ?? q("[data-room-move]");
+  };
   const pins = pinsItem(room, nav, toast, moreButton);
   if (thread !== undefined && phone) {
     return (
@@ -771,14 +787,74 @@ function RoomView({
       </div>
     );
   }
+  // What the head may fold into its ⋯. A phone's head has one ⋯, the
+  // room's own, and these are its rows (the #1550 audit, C3), but Star,
+  // which that menu has.
+  const oneMore = handset && !pinned;
+  const fold: BarFold[] = [
+    ...(reachable
+      ? [
+          {
+            key: "go",
+            node: (
+              <button class="chat-go" data-chat-go onClick={go}>
+                {room.kind === "pane" ? "Go to pane" : "Go to session"}
+              </button>
+            ),
+            item: { label: room.kind === "pane" ? "Go to pane" : "Go to session", run: go },
+          },
+        ]
+      : []),
+    ...(!phone && people.length > 0
+      ? [
+          {
+            key: "members",
+            node: (
+              <button class="chat-members" title={people.map((p) => p.name).join(", ")} onClick={() => !info.on && info.toggle()}>
+                {people.slice(0, 3).map((p) => (
+                  <MsgAvatar key={p.account} who={p.account} name={p.name} account={p.account} dot />
+                ))}
+                <span>{people.length}</span>
+              </button>
+            ),
+            item: { label: `Members (${people.length})`, run: () => !info.on && info.toggle() },
+          },
+        ]
+      : []),
+    ...(pins ? [{ key: "pins", node: <PinsButton room={room} toast={toast} />, item: pins }] : []),
+    { key: "star", node: <RoomStarButton store={store} room={room} toast={toast} />, item: starItem(store, room, toast) },
+    {
+      key: "bell",
+      node: (
+        <button
+          class={`chat-info bar-btn sq chat-bell${room.level === "all" ? "" : " on"}${bellFor(room).quiet ? " quiet" : ""}`}
+          title={bellFor(room).title}
+          aria-label={bellFor(room).title}
+          aria-haspopup="menu"
+          data-room-bell
+          data-room-level={room.level}
+          onClick={(e) => openBell(e, room, (l) => store.setLevel(room.id, l), toast)}
+        >
+          {bellFor(room).glyph}
+        </button>
+      ),
+      item: { label: bellFor(room).title, run: () => {
+          const at = moreButton();
+          if (at) openBell({ currentTarget: at, preventDefault() {} }, room, (l) => store.setLevel(room.id, l), toast);
+        },
+      },
+    },
+  ];
   // #agents and a board's channel (Arugula #1522): a thread opens in the
   // room's own column, "‹ #room" and Esc go back, and the room's About is
-  // always beside it.
-  const inPlace = isAgentRoom(room) && !pinned && !phone;
+  // always beside it. At mid widths every room's thread does.
+  const inPlace = (isAgentRoom(room) || mid) && !pinned && !phone;
   return (
     <div class="chat-main">
       {inPlace && thread !== undefined ? (
         <ThreadPanel key={thread} store={store} room={room} parent={thread} phone={false} focus={focus} close={closeThread} inPlace />
+      ) : mid && swapped ? (
+        isAgentRoom(room) ? <AgentAbout store={store} room={room} close={info.toggle} /> : <RoomDetails store={store} room={room} close={info.toggle} inPlace />
       ) : (
       <section class="chat-thread" aria-label={name} data-room-view={room.id}>
         <HeadBar
@@ -802,60 +878,7 @@ function RoomView({
             </BarWhere>
           }
           foldBelow={ROOM_FOLD}
-          fold={[
-            ...(reachable
-              ? [
-                  {
-                    key: "go",
-                    node: (
-                      <button class="chat-go" data-chat-go onClick={go}>
-                        {room.kind === "pane" ? "Go to pane" : "Go to session"}
-                      </button>
-                    ),
-                    item: { label: room.kind === "pane" ? "Go to pane" : "Go to session", run: go },
-                  },
-                ]
-              : []),
-            ...(!phone && people.length > 0
-              ? [
-                  {
-                    key: "members",
-                    node: (
-                      <button class="chat-members" title={people.map((p) => p.name).join(", ")} onClick={() => !details && toggleDetails()}>
-                        {people.slice(0, 3).map((p) => (
-                          <MsgAvatar key={p.account} who={p.account} name={p.name} account={p.account} dot />
-                        ))}
-                        <span>{people.length}</span>
-                      </button>
-                    ),
-                    item: { label: `Members (${people.length})`, run: () => !details && toggleDetails() },
-                  },
-                ]
-              : []),
-            ...(pins ? [{ key: "pins", node: <PinsButton room={room} toast={toast} />, item: pins }] : []),
-            { key: "star", node: <RoomStarButton store={store} room={room} toast={toast} />, item: starItem(store, room, toast) },
-            {
-              key: "bell",
-              node: (
-                <button
-                  class={`chat-info bar-btn sq chat-bell${room.level === "all" ? "" : " on"}${bellFor(room).quiet ? " quiet" : ""}`}
-                  title={bellFor(room).title}
-                  aria-label={bellFor(room).title}
-                  aria-haspopup="menu"
-                  data-room-bell
-                  data-room-level={room.level}
-                  onClick={(e) => openBell(e, room, (l) => store.setLevel(room.id, l), toast)}
-                >
-                  {bellFor(room).glyph}
-                </button>
-              ),
-              item: { label: bellFor(room).title, run: () => {
-                  const at = moreButton();
-                  if (at) openBell({ currentTarget: at, preventDefault() {} }, room, (l) => store.setLevel(room.id, l), toast);
-                },
-              },
-            },
-          ]}
+          fold={oneMore ? [] : fold}
           actions={
             <>
               {/* On a computer the room's About is in Details (UI audit #169):
@@ -882,16 +905,17 @@ function RoomView({
                 </a>
               )}
               <AgentsChip room={room.id} />
-              <RoomOptionsButton store={store} room={room} toast={toast} more={leave ? [leave] : []} />
-              {!phone && !isAgentRoom(room) && (
-                <button class={details ? "chat-info bar-btn sq on" : "chat-info bar-btn sq"} title={details ? "Hide details" : "Details: who's in it"} aria-pressed={details} data-chat-details onClick={toggleDetails}>
-                  ⓘ
-                </button>
-              )}
-              {phone && !pinned && (
+              <RoomOptionsButton store={store} room={room} toast={toast} more={[...(oneMore ? fold.filter((f) => f.key !== "star").map((f) => f.item) : []), ...(leave ? [leave] : [])]} />
+              {/* On a phone ‹ goes back; × was a second way (C3). */}
+              {phone && !pinned && !handset && (
                 <IconButton label="Close chat" title="Close" class="thread-close" onClick={nav.closeChat}>
                   <CloseIcon size="sm" />
                 </IconButton>
+              )}
+              {!phone && (mid || !isAgentRoom(room)) && (
+                <button class={info.on ? "chat-info bar-btn sq on" : "chat-info bar-btn sq"} title={info.on ? "Hide details" : "Details: who's in it"} aria-pressed={info.on} data-chat-details onClick={info.toggle}>
+                  ⓘ
+                </button>
               )}
             </>
           }
@@ -899,7 +923,7 @@ function RoomView({
         <RoomBody room={room} phone={phone} focus={thread === undefined ? focus : undefined} name={name} chip target={isAgentRoom(room) ? composerLine(isAgentsRoom(room) ? "agents" : "board", false) : ""} still={still} />
       </section>
       )}
-      {inPlace ? (
+      {mid ? null : inPlace ? (
         <AgentAbout store={store} room={room} />
       ) : thread !== undefined ? (
         <ThreadPanel key={thread} store={store} room={room} parent={thread} phone={false} focus={focus} close={closeThread} />
@@ -910,14 +934,15 @@ function RoomView({
   );
 }
 
-/** The right-hand panel: who reads the room; a team owner's channel tools. */
-function RoomDetails({ store, room, close }: { store: ChatStore; room: ChatRoom; close: () => void }) {
+/** The right-hand panel: who reads the room; a team owner's channel tools.
+ * `inPlace`: in the room's own column, at mid widths. */
+function RoomDetails({ store, room, close, inPlace }: { store: ChatStore; room: ChatRoom; close: () => void; inPlace?: boolean }) {
   const api = usePlatformApi();
   const toast = api.toast;
   const people = store.people(room.id);
   const owner = room.kind === "channel" && teams(api).find((t) => t.team === room.team)?.role === "owner";
   return (
-    <aside class="chat-details" aria-label="Details" data-chat-details-panel>
+    <aside class={inPlace ? "chat-thread" : "chat-details"} aria-label="Details" data-chat-details-panel>
       <HeadBar
         class="chat-head"
         title={<BarTitle>Details</BarTitle>}

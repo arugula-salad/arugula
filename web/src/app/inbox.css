@@ -36,8 +36,8 @@
 }
 
 /* Beside it, the agent panel (#1528), as the Overview's right column: as
-   wide as the panel, kept in view while the list scrolls. On a phone, one
-   column, the panel under the list. */
+   wide as the panel, kept in view while the list scrolls. On a phone or at
+   mid widths (`MID`, ui/phone.ts), one column, the panel under the list. */
 .inbox-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
