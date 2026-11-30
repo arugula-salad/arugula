@@ -41,6 +41,7 @@ import { permissionTarget } from "../shell/ui/answer-card";
 import { answerItem, forTeammate, markItem, memberName, reloadInbox } from "../platform/inbox";
 import { names } from "../platform/links";
 import { go, pathOf } from "../platform/router";
+import { seenTab } from "../shared/place-layout";
 
 /** Kinds that are alerts, not asks (#1393): the Inbox lists them, uncounted; Needs you doesn't. */
 export const ALERTS = new Set(["checks_failed", "run_failed", "agent_failed"]);
@@ -252,12 +253,20 @@ const markOf = (i: InboxItem): State | JSX.Element | undefined => {
  * back stack, so `esc` comes back), else its page on GitHub. What only
  * names you is seen once opened. */
 export function openItem(i: InboxItem) {
+  looked(i);
   const url = whereOf(i);
   // A teammate's card has no address (Arugula #1469): nothing opens.
   if (!url) return;
   if (!decides(i) && !i.seen_at) void markItem(i.id, { seen: true }).catch(() => {});
   if (url.startsWith("/")) go(url);
   else window.open(url, "_blank", "noopener,noreferrer");
+}
+
+/** A tab an agent put in front of you (`for_you`), opened from its row:
+ * seen, so its item goes everywhere (Arugula #1680). */
+function looked(i: InboxItem) {
+  const { place, tab } = i.subject;
+  if (i.kind === "for_you" && place && tab) void seenTab(place, tab).then((ok) => ok && reloadInbox());
 }
 
 /** Where Open goes, its source (Arugula #1654): a board's ask, its row on
@@ -374,7 +383,7 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
   /** Open it: a tab an agent put it in, on this page (Lift 9), else where it is. */
   const goTo = (i: InboxItem) => {
     const t = now.current.tabOf?.(i);
-    if (t) t.go();
+    if (t) (looked(i), t.go());
     else openItem(i);
   };
   const find = (id: string | null) => now.current.rows.find((i) => i.id === id);

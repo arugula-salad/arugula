@@ -56,7 +56,7 @@ import { AddRowSheet } from "./add-row";
 import { AlertStrip, BoardNeedsYou, BoardSide, DeskTabs, PrFold, workerOf, RowItems, rowItemWords, useBoardInbox } from "./desk";
 import { addPane, boardPlace, ChangedLine, PromptAsk, LANES, layoutItems, PaneBody, paneItem, paneMeta, prOf, rowOf, tabTitle, useNextMorningTidy, usePlaceDesk } from "./arranged";
 import { AddPaneSheet, type Own } from "./add-pane";
-import { busyNow, HOME, usePlaceLayout } from "../place-layout";
+import { busyNow, HOME, seenTab, usePlaceLayout } from "../place-layout";
 import { PlaceDragGhost, TreePanes, type PaneItem } from "../kit/panes/tree";
 import { AgentsPaneKey, roomChoices } from "../chat/room-pane";
 import { control } from "../controls";
@@ -221,6 +221,8 @@ export function BoardPanel({
   useEffect(() => {
     if (tabNow.id !== tab) setTabNow(HOME);
     setLooked((s) => (s.has(tabNow.id) ? s : new Set([...s, tabNow.id])));
+    // A tab that waited on you, looked at: its Needs you item goes (Arugula #1680).
+    if (tabNow.for_you && desk && shown) void seenTab(boardPlace(id), tabNow.id);
   }, [tabNow.id]);
   /** The desk's find bar is shown (Filter, `f`, `/`); a find in use keeps it. */
   const [filterOpen, setFilterOpen] = useState(false);

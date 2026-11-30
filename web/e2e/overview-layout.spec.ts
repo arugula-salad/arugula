@@ -110,6 +110,10 @@ test("a review moves to a tab of its own, never current, with a Needs-you row th
   await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
   await expect(pane(page, "Needs you on boards")).toBeVisible();
   await expect(page.locator("[data-ov-title]")).toHaveCount(0);
+  // Opened, it's seen (Arugula #1680): its Needs you row goes, and its tab stays where it was put.
+  expect(l.posted).toContainEqual({ op: "seen", tab: r.tab });
+  await expect(row).toHaveCount(0);
+  await expect(tabs(page)).toHaveCount(2);
 });
 
 test("a fourth pane closes the oldest the chief of staff opened and you haven't touched", async ({ page }) => {

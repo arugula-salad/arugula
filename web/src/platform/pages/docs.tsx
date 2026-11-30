@@ -26,6 +26,8 @@
 import type { ComponentChildren } from "preact";
 import { Card } from "../../shared/ui/card";
 import { usePlatformApi } from "../../shared/platform-api";
+import { placeLayouts, seenTab } from "../../shared/place-layout";
+import { reloadInbox, useProjectInbox } from "../inbox";
 import { BlockLoading, EmptyLine, EmptyState } from "../../shared/ui/block-states";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { BoardOfDoc, ChatAgent, ProjectDoc, ProjectDocTrash, ProjectDocTrashed, ProjectDocView } from "../../shared/proto";
@@ -343,6 +345,27 @@ function NewDoc({ p, done }: { p: PlatformProject; done: () => void }) {
  * view: comments under it rather than in a margin, On this page in its ⋯, no agent panel (the
  * place has its lead's), no public link bar or section writer. The pane's ⤢ gives it the whole
  * page back. */
+/** A Doc opened on its page is seen (Arugula #1680): a tab an agent put
+ * it in for you, waiting, waits no more, and its Needs you item goes. Each
+ * waiting tab's place is read once a Doc, to find the Doc among its panes. */
+function useSeenDoc(project: string, doc: string, on: boolean) {
+  const inbox = useProjectInbox(project);
+  const waiting = on ? (inbox?.items ?? []).filter((i) => i.kind === "for_you" && i.subject.place && i.subject.tab && !i.done_at) : [];
+  const asked = useRef(new Set<string>());
+  useEffect(() => {
+    for (const i of waiting) {
+      const { place, tab } = i.subject as { place: string; tab: string };
+      const key = `${doc} ${place} ${tab}`;
+      if (asked.current.has(key)) continue;
+      asked.current.add(key);
+      placeLayouts.read(place).then(
+        (l) => l.tabs.some((t) => t.id === tab && t.for_you && t.panes.some((p) => p.kind === "doc" && p.ref === doc)) && void seenTab(place, tab).then((ok) => ok && reloadInbox()),
+        () => {},
+      );
+    }
+  }, [doc, waiting.map((i) => i.id).join()]);
+}
+
 export function DocPage({ project, doc, more, pane }: { project: string; doc: string; more?: MenuItem[]; pane?: boolean }) {
   useSubscribe((fn) => session.subscribe(fn));
   // Chat says when the Doc's thread's object changed.
@@ -405,6 +428,7 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
   const narrow = useMedia("(max-width: 1100px)");
   const AgentPanel = usePanel();
   const { NeedsYou } = usePlatformApi();
+  useSeenDoc(project, doc, !pane);
   if (!p) return <Missing what="That project isn't one of yours (or it's gone)." />;
   const writer = !!view?.writer;
   // An older platform sends no `deleter`, and then its `writer` says.

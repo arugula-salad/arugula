@@ -317,6 +317,23 @@
           "type": "object"
         },
         {
+          "description": "The person looked at a tab that waited on them ([`Tab::for_you`]):\nthey opened its Needs you row, its Doc or the tab itself (Arugula\n#1680). It waits no more, so its Inbox item goes; the tab and its\npanes stay. A tab that doesn't wait changes nothing. The person's\nown: an agent's is refused (403).",
+          "properties": {
+            "op": {
+              "const": "seen",
+              "type": "string"
+            },
+            "tab": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "tab"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Open a pane from the closed list again, where it was.",
           "properties": {
             "op": {
@@ -788,7 +805,7 @@
       "properties": {
         "for_you": {
           "default": false,
-          "description": "It waits on the person ([`Intent::ForYou`]): the Inbox has a row\npointing at it until it closes.",
+          "description": "It waits on the person ([`Intent::ForYou`]): the Inbox has a row\npointing at it until it closes or they look at it\n([`LayoutChange::Seen`]).",
           "type": "boolean"
         },
         "id": {

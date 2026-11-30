@@ -567,3 +567,38 @@ test("a Doc kept on a machine is the pane's own note on a board, not a project D
   await l.lead({ kind: "doc", ref: "0123456789abcdef", title: "My briefing", machine: "mch_dust", state: "Doc on dust" });
   await expect(pane(page, "My briefing").locator('[data-pane-machine-doc="0123456789abcdef"]')).toContainText("is kept on its machine");
 });
+
+/** A Doc an agent put in a tab for you, and its Needs you item (Arugula #1680). */
+const LOOK = { kind: "doc" as const, ref: "pdc_0d0c", title: "Launch plan" };
+const lookItem = (tab: string) => ({ id: `tab:${PLACE}:${tab}`, kind: "for_you", group: "decide", counts: true, title: "Launch plan", lines: [], from: { agent: "claude@dust", machine: "mch_dust" }, subject: { type: "tab", id: tab, url: `/p/${P}/boards/${B}`, project: P, place: PLACE, tab }, since: Date.now() });
+
+test("a Doc put in front of you clears from Needs you when its Open is pressed; its tab stays (Arugula #1680)", async ({ page }) => {
+  const l = await openBoard(page);
+  const r = await l.lead(LOOK, "for_you");
+  await page.evaluate((items) => (window as unknown as { __inboxSay(i: unknown[]): void }).__inboxSay(items), [lookItem(r.tab)]);
+  const row = page.locator(`[data-needs-list] [data-need-item="tab:${PLACE}:${r.tab}"]`);
+  await expect(row).toContainText("Launch plan");
+  await row.locator("button[aria-expanded]").first().click();
+  await row.getByRole("button", { name: /^Open/ }).click();
+  await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
+  expect(l.posted).toContainEqual({ op: "seen", tab: r.tab });
+  await expect(row).toHaveCount(0);
+  await expect(page.locator("[data-needs-list] [data-needs-count]")).toHaveText("");
+  await expect(tabs(page)).toHaveCount(2);
+});
+
+test("a Doc put in front of you clears from Needs you when you open the Doc itself; its tab stays (Arugula #1680)", async ({ page }) => {
+  const l = await openBoard(page);
+  const r = await l.lead(LOOK, "for_you");
+  const item = lookItem(r.tab);
+  // The Inbox has it on every page, as the cloud does.
+  await page.addInitScript((item) => ((window as unknown as { __inbox: unknown[] }).__inbox = [item]), item);
+  await page.goto(`/p/${P}/docs/${LOOK.ref}`);
+  await expect(page.locator(`[data-doc-page="${LOOK.ref}"]`)).toBeVisible();
+  await expect.poll(() => l.posted).toContainEqual({ op: "seen", tab: r.tab });
+  await expect(page.locator("[data-needs-list] [data-needs-count]")).toHaveText("");
+  // Back on the board: the tab is where it was put, and nothing waits.
+  await page.goto(`/p/${P}/boards/${B}`);
+  await expect(tabs(page)).toHaveCount(2);
+  await expect(tabs(page).nth(1).locator("[data-tab-dot]")).toHaveCount(0);
+});

@@ -43,7 +43,7 @@ import { addPane, ChangedLine, layoutItems, PaneBody, paneItem, paneMeta, Prompt
 import { AddPaneSheet } from "../shared/boards/add-pane";
 import { EmptyLine } from "../shared/ui/block-states";
 import { roomChoices } from "../shared/chat/room-pane";
-import { busyNow, HOME, usePlaceLayout } from "../shared/place-layout";
+import { busyNow, HOME, seenTab, usePlaceLayout } from "../shared/place-layout";
 import { fillComposer } from "../shared/chat/room";
 import { control } from "../shared/controls";
 import { useBindings } from "../shared/keys";
@@ -501,6 +501,8 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   useEffect(() => {
     if (tabNow.id !== tab) setTabNow(HOME);
     setLooked((s) => (s.has(tabNow.id) ? s : new Set([...s, tabNow.id])));
+    // A tab that waited on you, looked at: its Needs you item goes (Arugula #1680).
+    if (tabNow.for_you) void seenTab(place, tabNow.id);
   }, [tabNow.id]);
   // Its tabs and panes work as Machines' do (#1589): drag a pane to an edge or a tab, drag a divider, rename and order the tabs.
   const placeDesk = usePlaceDesk(arranged, tabNow, { defaults: [BOARDS], title: (t) => tabTitle(t, "Overview"), setTab });
