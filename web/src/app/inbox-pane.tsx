@@ -29,7 +29,7 @@ export function InboxPane({ fleet, filter, setFilter }: { fleet: Fleet | null; f
   useSubscribe((fn) => fleet?.subscribe(fn) ?? (() => {}));
   const { inbox, error } = useInbox();
   const me = session.me?.account;
-  const needs = useNeeds({ me, fleet, toast, goes: true });
+  const needs = useNeeds({ me, fleet, toast, keyed: false });
   const f = parseFilter(filter);
   const mine = (inbox?.items ?? []).filter((i) => i.group !== "ready" && !forTeammate(i, me) && matchesFilter(f, i));
   const rows = needs.kept(mine).sort((a, b) => rank(a) - rank(b));

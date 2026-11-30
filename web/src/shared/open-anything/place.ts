@@ -133,7 +133,7 @@ export function usePlaceSources(project: string, own: Own = {}, here?: string): 
   sources.push({ kind: "issue", title: TITLES.issue, known: first("issue", of("issue")), search: searchWork("issue") });
   sources.push({ kind: "board", title: TITLES.board, known: first("board", boardList) });
   // One entry: an unfiltered Inbox, filtered from the pane (#1648).
-  sources.push({ kind: "inbox", title: TITLES.inbox, known: first("inbox", [{ key: "inbox", kind: "inbox", label: "Inbox", meta: "everything waiting on you", take: pane("inbox", "", "Inbox") }]) });
+  sources.push({ kind: "inbox", title: TITLES.inbox, known: first("inbox", [{ key: "inbox", kind: "inbox", label: "Inbox", meta: "everything waiting on you", take: pane("inbox", "all", "Inbox") }]) });
   sources.push({ kind: "web", title: TITLES.web, known: [], fresh: (q) => webFound(q, machines) });
   sources.push({ kind: "run", title: TITLES.run, known: first("run", of("run")), search: searchWork("run") });
   return sources;

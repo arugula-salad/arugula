@@ -364,6 +364,27 @@
           "type": "object"
         },
         {
+          "description": "Show `pane` with another `ref` (`target`), in place (Arugula #1648):\nan Inbox pane's filter edited. It keeps its id, tab, position, size\nand touched state, and its title. The person's own or an agent's\nuntouched one, as for [`LayoutChange::Close`]. Refused (400) when\n`target` isn't a good ref for the pane's kind (an [`InboxFilter`]\nfor an Inbox pane; only that kind retargets) or a pane of the same\nkind and `ref` is on its tab already (409). It counts in `rev`, and\nin the home tab it's a change to its panes (`changed`).",
+          "properties": {
+            "op": {
+              "const": "retarget",
+              "type": "string"
+            },
+            "pane": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "pane",
+            "target"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Pin a board on an Overview, or unpin it (Arugula #1607). The\nperson's own: an agent's is refused (403), and so is one on a place\nthat isn't an Overview (400). A board pinned already, or not pinned,\nchanges nothing; a pin past [`PINNED_MAX`] is refused (400). It\ncounts in `rev` but isn't a change to the home tab's panes, so it\nleaves `changed` as it was.",
           "properties": {
             "board": {
@@ -714,7 +735,7 @@
             },
             {
               "const": "inbox",
-              "description": "The Inbox, filtered (`ref` an [`InboxFilter`], empty for all of it;\nArugula #1648).",
+              "description": "The Inbox, filtered (`ref` an [`InboxFilter`], `all` for all of it;\nArugula #1648).",
               "type": "string"
             },
             {

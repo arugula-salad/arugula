@@ -40,7 +40,7 @@ pub struct ShowPlaceArgs {
     pub place: String,
     /// What the pane shows: doc, pr, preview, run, terminal, card, prompt (a blocked agent's permission or question, answered there), room, board, issue or inbox (their Inbox, filtered).
     pub pane: String,
-    /// What it is, by pane: a Doc's id (a team's pdc_…, or one kept on this machine), OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_... (a card), a room's id, brd_..., an Inbox filter, or the waiting pane's %N. An inbox's ref is space-separated words (empty: all of it): review_requested, checks_failed, changes_requested, mentioned, assigned, done, project:prj_..., repo:OWNER/NAME; words of a kind are alternatives, kinds all apply (review_requested repo:acme/web: reviews waiting on them, in that repo). Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.
+    /// What it is, by pane: a Doc's id (a team's pdc_…, or one kept on this machine), OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_... (a card), a room's id, brd_..., an Inbox filter, or the waiting pane's %N. An inbox's ref is space-separated words, or all (alone) for all of it: review_requested, checks_failed, changes_requested, mentioned, assigned, done, project:prj_..., repo:OWNER/NAME; words of a kind are alternatives, kinds all apply (review_requested repo:acme/web: reviews waiting on them, in that repo). Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.
     #[serde(rename = "ref", default)]
     pub target: String,
     /// Its title, one line.
@@ -92,7 +92,7 @@ fn kind_of(s: &str) -> Result<PaneKind, String> {
     }
 }
 
-/// An Inbox pane's ref is a filter (empty: all of the Inbox), said back in its one form.
+/// An Inbox pane's ref is a filter (`all`: the whole Inbox), said back in its one form.
 fn inbox_ref(s: &str) -> Result<String, String> {
     InboxFilter::parse(s).map(|f| f.to_string()).map_err(|e| format!("ref for an inbox pane is a filter: {e}"))
 }
@@ -279,7 +279,8 @@ pub(crate) async fn show_place(c: &Call<'_>, a: ShowPlaceArgs) -> Out {
     let kind = kind_of(&a.pane)?;
     let mut target = a.target.trim().to_owned();
     if kind == PaneKind::Inbox {
-        target = inbox_ref(&target)?;
+        // No ref is all of it.
+        target = inbox_ref(if target.is_empty() { "all" } else { &target })?;
     }
     let machine = a.machine.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty());
     let title = line("title", &a.title)?;
@@ -309,7 +310,7 @@ pub(crate) async fn show_place(c: &Call<'_>, a: ShowPlaceArgs) -> Out {
         let id = open_shell(c, &place).await?;
         target = format!("%{id}");
         opened = Some(id);
-    } else if (target.is_empty() && kind != PaneKind::Inbox) || target.chars().count() > REF_MAX {
+    } else if target.is_empty() || target.chars().count() > REF_MAX {
         return Err(format!("ref names what the pane shows, in at most {REF_MAX} characters"));
     } else if here {
         check_ref(c, kind, &target).await?;
@@ -390,7 +391,9 @@ mod tests {
 
     #[test]
     fn an_inbox_pane_takes_a_filter_and_refuses_a_bad_one() {
-        assert_eq!(inbox_ref(""), Ok(String::new()));
+        assert_eq!(inbox_ref("all"), Ok("all".into()));
+        assert_eq!(inbox_ref(""), Ok("all".into()));
+        assert!(inbox_ref("all mentioned").unwrap_err().contains("stands alone"));
         assert_eq!(inbox_ref("  review_requested  repo:acme/web "), Ok("review_requested repo:acme/web".into()));
         let e = inbox_ref("review_requested urgent").unwrap_err();
         assert!(e.contains("\"urgent\"") && e.contains("changes_requested") && e.contains("project:prj_"), "{e}");

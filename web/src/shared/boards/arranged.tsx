@@ -318,10 +318,5 @@ export async function addPane(arranged: Arranged, tab: LayoutTab, pane: LayoutNe
   return r?.pane ?? null;
 }
 
-/** A pane shown with another `ref`, in its place (an Inbox pane's filter, #1648): the layout has no change that edits a ref, so the new one opens beside the old, which closes. */
-export async function retargetPane(arranged: Arranged, p: LayoutPane, ref: string): Promise<string | null> {
-  const tab = arranged.layout.tabs.find((t) => t.panes.some((x) => x.id === p.id));
-  const r = await arranged.change({ op: "show", pane: { kind: p.kind, ref, title: p.title, machine: p.machine ?? null, state: p.state ?? null }, intent: "beside", tab: tab?.id ?? null, in_place_of: null, beside: p.id, edge: "right" });
-  if (r?.pane && r.pane !== p.id) await arranged.change({ op: "close", pane: p.id });
-  return r?.pane ?? null;
-}
+/** A pane shown with another `ref`, in its place: same id, tab, position and size (an Inbox pane's filter, #1648). */
+export const retargetPane = (arranged: Arranged, p: LayoutPane, ref: string) => arranged.change({ op: "retarget", pane: p.id, target: ref });

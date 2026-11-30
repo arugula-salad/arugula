@@ -382,7 +382,17 @@ const MENTION = item("fi_3:mentioned", "mention", "Sam mentioned you", "https://
 const FAILED = item("fi_4:checks_failed", "checks_failed", "Checks failed on the api", "https://github.com/acme/api/pull/4", 4);
 const rowsOf = (page: Page) => page.locator("[data-inbox-pane] [data-need-item]");
 
-test("An Inbox pane shows the Inbox's rows its filter keeps, and a chip changes the filter and saves it as the pane's ref (#1648)", async ({ page }) => {
+const ASK = { id: "prp_1", kind: "approval", group: "decide", counts: true, title: "Approve a start", lines: [], from: {}, subject: { type: "proposal", id: "prp_1", url: "/", project: P }, since: 5 };
+/** Where a pane is now: its id and its top-left; the same slot when `same`. */
+const same = (a: { id: string | null; x: number; y: number }, b: { id: string | null; x: number; y: number }) => a.id === b.id && Math.abs(a.x - b.x) < 20 && Math.abs(a.y - b.y) < 20;
+const slot = async (page: Page, title: string) => {
+  const p = pane(page, title);
+  const box = (await p.boundingBox())!;
+  // Its id and its slot (the column's left, the top): rows come and go, so its height does, and a scrollbar may nudge its width.
+  return { id: await p.getAttribute("data-layout-pane"), x: box.x, y: box.y };
+};
+
+test("An Inbox pane shows the Inbox's rows its filter keeps, and a chip retargets the pane in place, saving its ref (#1648)", async ({ page }) => {
   const l = await open(page);
   await say(page, [WEB_REVIEW, API_REVIEW, MENTION, FAILED]);
   await l.lead({ kind: "inbox", ref: "review_requested", title: "Waiting for my review" });
@@ -393,50 +403,63 @@ test("An Inbox pane shows the Inbox's rows its filter keeps, and a chip changes 
   await expect(rowsOf(page).filter({ hasText: "Sam mentioned you" })).toHaveCount(0);
   await expect(p.locator('[data-inbox-reason="review_requested"]')).toHaveAttribute("aria-pressed", "true");
   // Review requests to a GitHub team aren't listed (#1650): said while reviews are in the filter, not for others.
-  const note = p.locator("[data-inbox-team-note]");
-  await expect(note).toHaveText("Review requests sent to a team aren't listed yet.");
-  await p.locator('[data-inbox-reason="review_requested"]').click();
-  await expect(pane(page, "Waiting for my review").locator("[data-inbox-team-note]")).toHaveCount(1);
-  await pane(page, "Waiting for my review").locator('[data-inbox-reason="mentioned"]').click();
-  await expect(pane(page, "Waiting for my review").locator("[data-inbox-team-note]")).toHaveCount(0);
-  await pane(page, "Waiting for my review").locator('[data-inbox-reason="review_requested"]').click();
-  await expect(pane(page, "Waiting for my review").locator("[data-inbox-team-note]")).toHaveCount(1);
-  await pane(page, "Waiting for my review").locator('[data-inbox-reason="mentioned"]').click();
+  await expect(p.locator("[data-inbox-team-note]")).toHaveText("Review requests sent to a team aren't listed yet.");
+  const before = await slot(page, "Waiting for my review");
 
-  // A reason ORs with the others: the mention joins, the failed checks don't.
+  // A reason ORs with the others: the mention joins, the failed checks don't. The pane stays where it is.
   await p.locator('[data-inbox-reason="mentioned"]').click();
-  await expect.poll(() => l.posted.filter((c) => c.op === "show").at(-1)).toMatchObject({ op: "show", pane: { kind: "inbox", ref: "review_requested mentioned", title: "Waiting for my review" } });
-  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "close" });
+  await expect.poll(() => l.posted.at(-1)).toEqual({ op: "retarget", pane: before.id, target: "review_requested mentioned" });
   await expect(rowsOf(page)).toHaveCount(3);
   await expect(rowsOf(page).filter({ hasText: "Checks failed" })).toHaveCount(0);
-  await expect(pane(page, "Waiting for my review")).toHaveCount(1);
+  expect(same(await slot(page, "Waiting for my review"), before)).toBe(true);
+  expect(l.layout.tabs[0]!.panes.map((x) => [x.id, x.ref])).toEqual([[before.id, "review_requested mentioned"]]);
+  expect(l.posted.some((c) => c.op === "close" || (c.op === "show" && c.pane.kind === "inbox" && c.pane.ref.includes("mentioned")))).toBe(false);
 
-  // Turned off again, then another kind of word ANDs: a repo.
-  await pane(page, "Waiting for my review").locator('[data-inbox-reason="mentioned"]').click();
-  await expect(rowsOf(page)).toHaveCount(2);
-  expect(l.layout.tabs[0]!.panes.map((x) => x.ref)).toEqual(["review_requested"]);
+  // Reviews off: mentions alone, with no note about teams.
+  await p.locator('[data-inbox-reason="review_requested"]').click();
+  await expect.poll(() => l.posted.at(-1)).toEqual({ op: "retarget", pane: before.id, target: "mentioned" });
+  await expect(rowsOf(page)).toHaveCount(1);
+  await expect(p.locator("[data-inbox-team-note]")).toHaveCount(0);
+  // Every reason off: the whole Inbox is `all`, never an empty ref.
+  await p.locator('[data-inbox-reason="mentioned"]').click();
+  await expect.poll(() => l.posted.at(-1)).toEqual({ op: "retarget", pane: before.id, target: "all" });
+  await expect(rowsOf(page)).toHaveCount(4);
+  await expect(p.locator("[data-inbox-team-note]")).toHaveCount(1);
+  expect(same(await slot(page, "Waiting for my review"), before)).toBe(true);
 });
 
 test("An Inbox pane's repo chip comes off, and a filter nothing matches says so in words (#1648)", async ({ page }) => {
   const l = await open(page);
   await say(page, [WEB_REVIEW, API_REVIEW, MENTION, FAILED]);
-  await l.lead({ kind: "inbox", ref: "review_requested repo:acme/web", title: "Web reviews" });
+  const { pane: id } = await l.lead({ kind: "inbox", ref: "review_requested repo:acme/web", title: "Web reviews" });
   await expect(rowsOf(page)).toHaveCount(1);
   await expect(rowsOf(page).first()).toContainText("Review the sidebar");
   await pane(page, "Web reviews").locator('[data-inbox-repo-chip="acme/web"] [data-chip-remove]').click();
-  await expect.poll(() => l.posted.filter((c) => c.op === "show").at(-1)).toMatchObject({ pane: { kind: "inbox", ref: "review_requested" } });
+  await expect.poll(() => l.posted.at(-1)).toEqual({ op: "retarget", pane: id, target: "review_requested" });
   await expect(rowsOf(page)).toHaveCount(2);
   await say(page, [MENTION]);
   await expect(page.locator("[data-inbox-empty]")).toHaveText("Nothing waiting · review requested");
 });
 
-test("Add a pane offers Inbox: one unfiltered pane (#1648)", async ({ page }) => {
+test("Add a pane offers Inbox: one pane for the whole Inbox, whose ref is all (#1648)", async ({ page }) => {
   const l = await open(page);
   await say(page, [WEB_REVIEW, MENTION]);
   await page.locator("[data-place-add]").click();
   const sheet = page.locator("[data-add-pane-sheet]");
   await expect(sheet.locator('[data-open-anything-kind="inbox"]')).toContainText("Inbox");
   await sheet.locator('[data-open-anything-row="inbox"] .k-row-line').click();
-  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "show", pane: { kind: "inbox", ref: "", title: "Inbox" } });
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "show", pane: { kind: "inbox", ref: "all", title: "Inbox" } });
   await expect(rowsOf(page)).toHaveCount(2);
+});
+
+test("With Needs you and an Inbox pane on the Overview, one j moves only one list (#1648)", async ({ page }) => {
+  const l = await open(page);
+  await say(page, [ASK, WEB_REVIEW, MENTION]);
+  await l.lead({ kind: "inbox", ref: "all", title: "Inbox" });
+  await expect(rowsOf(page)).toHaveCount(3);
+  await expect(page.locator("[data-needs-list] [data-need-item]")).toHaveCount(2);
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("j");
+  await expect(page.locator("[data-needs-list] [data-selected]")).toHaveCount(1);
+  await expect(page.locator("[data-inbox-pane] [data-selected]")).toHaveCount(0);
 });

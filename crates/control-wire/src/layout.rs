@@ -173,7 +173,7 @@ pub enum PaneKind {
     /// A mirrored issue (`ref` `owner/repo#N`; Arugula #1602). A native
     /// issue is a [`PaneKind::Card`].
     Issue,
-    /// The Inbox, filtered (`ref` an [`InboxFilter`], empty for all of it;
+    /// The Inbox, filtered (`ref` an [`InboxFilter`], `all` for all of it;
     /// Arugula #1648).
     Inbox,
     /// A kind this side doesn't know yet.
@@ -196,7 +196,8 @@ pub const REASONS: [(&str, &str); 6] = [
 /// An Inbox pane's `ref`: space-separated words, `review_requested`,
 /// `checks_failed`, `changes_requested`, `mentioned`, `assigned`, `done`,
 /// `project:prj_…` and `repo:OWNER/NAME`. Words of one kind are alternatives
-/// (any of them); different kinds all must hold. No words: the whole Inbox.
+/// (any of them); different kinds all must hold. `all`, alone, is the whole Inbox: the
+/// empty filter, which is said as `all` (a pane's `ref` is never empty).
 /// The web reads the same rules (`web/src/shared/inbox-filter.ts`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InboxFilter {
@@ -212,13 +213,17 @@ impl InboxFilter {
     /// What a word may be, for an error.
     pub fn words() -> String {
         let reasons: Vec<&str> = REASONS.iter().map(|(w, _)| *w).collect();
-        format!("{}, project:prj_… or repo:OWNER/NAME", reasons.join(", "))
+        format!("{}, project:prj_…, repo:OWNER/NAME, or all (alone)", reasons.join(", "))
     }
 
     /// The filter `s` says; an unknown word is refused, naming the valid ones.
     pub fn parse(s: &str) -> Result<InboxFilter, String> {
         let mut f = InboxFilter::default();
-        for w in s.split_whitespace() {
+        let all = s.split_whitespace().any(|w| w == "all");
+        if all && s.split_whitespace().count() > 1 {
+            return Err(format!("\"all\" is the whole Inbox, so it stands alone: use it alone, or {}", Self::words()));
+        }
+        for w in s.split_whitespace().filter(|w| *w != "all") {
             let (list, word) = if let Some(id) = w.strip_prefix("project:") {
                 let ok = id
                     .strip_prefix("prj_")
@@ -271,7 +276,7 @@ impl std::fmt::Display for InboxFilter {
             .chain(self.projects.iter().map(|p| format!("project:{p}")))
             .chain(self.repos.iter().map(|r| format!("repo:{r}")))
             .collect::<Vec<_>>();
-        f.write_str(&words.join(" "))
+        if words.is_empty() { f.write_str("all") } else { f.write_str(&words.join(" ")) }
     }
 }
 
@@ -507,6 +512,15 @@ pub enum LayoutChange {
     /// their sizes even, and what was opened there to the closed list.
     /// Pins stay.
     Reset {},
+    /// Show `pane` with another `ref` (`target`), in place (Arugula #1648):
+    /// an Inbox pane's filter edited. It keeps its id, tab, position, size
+    /// and touched state, and its title. The person's own or an agent's
+    /// untouched one, as for [`LayoutChange::Close`]. Refused (400) when
+    /// `target` isn't a good ref for the pane's kind (an [`InboxFilter`]
+    /// for an Inbox pane; only that kind retargets) or a pane of the same
+    /// kind and `ref` is on its tab already (409). It counts in `rev`, and
+    /// in the home tab it's a change to its panes (`changed`).
+    Retarget { pane: String, target: String },
     /// Pin a board on an Overview, or unpin it (Arugula #1607). The
     /// person's own: an agent's is refused (403), and so is one on a place
     /// that isn't an Overview (400). A board pinned already, or not pinned,
@@ -1029,8 +1043,14 @@ mod tests {
         assert_eq!(f.repos, ["acme/web"]);
         assert_eq!(f.to_string(), "review_requested mentioned project:prj_a1 repo:acme/web");
         assert_eq!(InboxFilter::parse(&f.to_string()), Ok(f));
-        assert_eq!(InboxFilter::parse(""), Ok(InboxFilter::default()));
-        assert_eq!(InboxFilter::default().to_string(), "");
+        // The whole Inbox is `all`, never an empty ref.
+        assert_eq!(InboxFilter::parse("all"), Ok(InboxFilter::default()));
+        assert_eq!(InboxFilter::parse(" all "), Ok(InboxFilter::default()));
+        assert_eq!(InboxFilter::default().to_string(), "all");
+        assert_eq!(InboxFilter::parse(&InboxFilter::default().to_string()), Ok(InboxFilter::default()));
+        let e = InboxFilter::parse("all mentioned").unwrap_err();
+        assert!(e.contains("stands alone"), "{e}");
+        assert!(InboxFilter::parse("mentioned all").is_err());
     }
 
     #[test]
@@ -1075,6 +1095,21 @@ mod tests {
         assert!(!both.matches("review_request", false, Some("prj_a"), None), "no repo fails a repo word");
         let done = InboxFilter::parse("done").unwrap();
         assert!(done.matches("mention", true, None, None) && !done.matches("mention", false, None, None));
+    }
+
+    #[test]
+    fn a_retarget_is_a_pane_and_its_new_ref() {
+        let c = LayoutChange::Retarget { pane: "pan_1".into(), target: "review_requested repo:acme/web".into() };
+        let v = serde_json::to_value(&c).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({ "op": "retarget", "pane": "pan_1", "target": "review_requested repo:acme/web" })
+        );
+        assert_eq!(serde_json::from_value::<LayoutChange>(v).unwrap(), c);
+        // Not a Show: no kind, title or place comes with it.
+        assert!(
+            serde_json::from_value::<LayoutChange>(serde_json::json!({ "op": "retarget", "pane": "pan_1" })).is_err()
+        );
     }
 
     #[test]

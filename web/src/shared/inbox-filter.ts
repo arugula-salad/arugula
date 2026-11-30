@@ -2,7 +2,8 @@
 // `InboxFilter` reads it (crates/control-wire/src/layout.rs; keep the two
 // the same). Space-separated words: a reason (`review_requested`, …),
 // `project:prj_…` and `repo:OWNER/NAME`. Words of one kind are
-// alternatives; different kinds all must hold. No words: the whole Inbox.
+// alternatives; different kinds all must hold. `all` is the whole Inbox: the
+// empty filter, which is said as `all` (a pane's ref is never empty).
 
 import type { InboxItem } from "./proto";
 
@@ -28,7 +29,7 @@ const name = /^[A-Za-z0-9._-]+$/;
 export function parseFilter(ref: string): InboxFilter {
   const f: InboxFilter = { reasons: [], projects: [], repos: [] };
   const add = (list: string[], w: string) => list.includes(w) || list.push(w);
-  for (const w of ref.split(/\s+/).filter(Boolean)) {
+  for (const w of ref.split(/\s+/).filter((w) => w && w !== ALL)) {
     if (w.startsWith("project:")) /^prj_[A-Za-z0-9]+$/.test(w.slice(8)) && add(f.projects, w.slice(8));
     else if (w.startsWith("repo:")) {
       const [o, n, ...more] = w.slice(5).split("/");
@@ -38,8 +39,11 @@ export function parseFilter(ref: string): InboxFilter {
   return f;
 }
 
-/** The ref for `f`: reasons, then projects, then repos. */
-export const filterRef = (f: InboxFilter): string => [...f.reasons, ...f.projects.map((p) => `project:${p}`), ...f.repos.map((r) => `repo:${r}`)].join(" ");
+/** The whole Inbox's ref. */
+export const ALL = "all";
+
+/** The ref for `f`: reasons, then projects, then repos; `all` for none. */
+export const filterRef = (f: InboxFilter): string => [...f.reasons, ...f.projects.map((p) => `project:${p}`), ...f.repos.map((r) => `repo:${r}`)].join(" ") || ALL;
 
 /** The repo an item is about, as far as the Inbox says: a PR's or issue's GitHub address. */
 export function repoOf(i: InboxItem): string | null {
