@@ -6,7 +6,8 @@
 // Project marks (v6 decision 1): a stack of initials marks, the current one
 // ringed, each with what's for you there; hovering one says where you left
 // it. A click lands there; on the current one, it opens the project list.
-// Past five projects, the current mark and the list.
+// Past five projects, the current mark and the list. A phone on its side
+// has the slim one: its places alone.
 
 import type { ComponentChildren } from "preact";
 import { useRef } from "preact/hooks";
@@ -67,10 +68,12 @@ function useGoKeys(places: RailPlace[]) {
   );
 }
 
-export function Rail({ brand, marks = [], onProjects, places, foot, me }: { brand: ComponentChildren; marks?: ProjectMark[]; onProjects?: () => void; places: RailPlace[]; foot: RailPlace[]; me?: ComponentChildren }) {
+/** `slim`: a phone on its side's (Arugula #1608), the places alone, as
+ * narrow as their labels; the top bar keeps the projects, the Inbox and you. */
+export function Rail({ brand, marks = [], onProjects, places, foot, me, slim }: { brand?: ComponentChildren; marks?: ProjectMark[]; onProjects?: () => void; places: RailPlace[]; foot: RailPlace[]; me?: ComponentChildren; slim?: boolean }) {
   useGoKeys([...places, ...foot]);
   return (
-    <nav class="k-rail" aria-label="Places" data-kit="rail" data-rail>
+    <nav class={slim ? "k-rail is-slim" : "k-rail"} aria-label="Places" data-kit="rail" data-rail={slim ? undefined : ""} data-phone-rail={slim ? "" : undefined}>
       {brand}
       {marks.length > 0 && onProjects && <Marks marks={marks} onProjects={onProjects} />}
       {places.map((p) => (

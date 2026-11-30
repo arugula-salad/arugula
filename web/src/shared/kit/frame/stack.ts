@@ -113,7 +113,7 @@ function lastEscape(e: KeyboardEvent) {
   // open: a page's own control (a menu, a facet, a row) keeps its Escape,
   // even one that doesn't say it took it.
   const at = document.activeElement;
-  if (at && at !== document.body && !at.closest("[data-rail], [data-top]")) return;
+  if (at && at !== document.body && !at.closest("[data-rail], [data-phone-rail], [data-top]")) return;
   if (e.defaultPrevented || typingIn(at) || dialogUp() || document.querySelector('.menu, [role=menu], [aria-haspopup][aria-expanded="true"]')) return;
   const path = location.pathname + location.search;
   setTimeout(() => {

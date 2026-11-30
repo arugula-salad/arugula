@@ -41,7 +41,7 @@
   font-weight: 600;
 }
 
-@media (max-width: 700px) {
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   :is(.page-head, .control-center, .control-page) h1 {
     font-size: var(--text-xl);
   }

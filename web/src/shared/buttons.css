@@ -172,7 +172,7 @@ a.secondary.danger:hover {
   }
 
   /* The phone's bar is 44 (shared/ui/bar.css), so it has room for 40. */
-  @media (max-width: 700px) {
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
     .hbar .bar-btn {
       height: 40px;
       min-width: 40px;

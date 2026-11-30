@@ -1718,6 +1718,13 @@ button.k-foot-key:hover {
   cursor: pointer;
 }
 
+/* A phone on its side's rail (Arugula #1608): the places alone, a place (and its border) wide, clear of the notch. */
+.k-rail.is-slim {
+  width: calc(61px + env(safe-area-inset-left));
+  padding: 6px 0 calc(6px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
+  overflow-y: auto;
+}
+
 /* The top bar: the crumb, the place's own views, then Go to…, Look and
    Share at the right (v6). In the desktop app on Linux it's the titlebar. */
 

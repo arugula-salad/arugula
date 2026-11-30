@@ -4,7 +4,8 @@
 // machines inside the frame (a real pane of the suite's daemon, the
 // Machines page (#1346), Swarm under the bar beside the rail, #1348), the shell's keys only on a
 // machine's page, and on a phone the places in a bar along the bottom and
-// the Inbox a bell in the top bar, with nothing wider than the phone; the
+// the Inbox a bell in the top bar, with nothing wider than the phone (on
+// its side, the places in a slim rail down the left, #1608); the
 // Sessions page folded away (#1082), its old address on to Boards, and the
 // Runs list's on to Running over Machines (Lift 6a). On a fixture
 // page (app-frame-page.tsx) served on the daemon's origin; the hub's leg
@@ -498,5 +499,109 @@ test.describe("at 390px", () => {
     await page.locator(".menu-item", { hasText: "Your settings" }).click();
     await expect(page).toHaveURL(/\/settings/);
     expect(await sideways(), "/settings").toBeLessThanOrEqual(0);
+  });
+
+  // Arugula #1608: upright, the places are still the bar along the bottom.
+  test("upright, the places are the bar along the bottom, all of it on the screen", async ({ page }) => {
+    await openApp(page, () => `/p/${P}/boards`);
+    await expect(page.locator("[data-rail], [data-phone-rail]")).toHaveCount(0);
+    const tabs = page.locator("[data-phone-tabs]");
+    expect(await hooks(page, "[data-phone-tabs] > *", "tab")).toEqual(["overview", "boards", "docs", "machines", "chat"]);
+    const box = (await tabs.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(844);
+    expect(box.width).toBeLessThanOrEqual(390);
+    await expect(page.locator("[data-platform-bar] [data-phone-inbox]")).toBeVisible();
+  });
+});
+
+/** Every one of `sel`'s boxes inside the window. */
+async function onScreen(page: Page, sel: string) {
+  const out = await page.locator(sel).evaluateAll((els) =>
+    els.filter((e) => {
+      const r = e.getBoundingClientRect();
+      return r.width === 0 || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight;
+    }).map((e) => e.outerHTML.slice(0, 80)),
+  );
+  expect(out, sel).toEqual([]);
+}
+
+// Arugula #1608: a phone on its side is still a phone. Its places are a slim
+// rail down the left (no bottom bar, no computer's rail cut off at Machines);
+// the top bar is the phone's, with the Inbox's bell.
+test.describe("a phone on its side, at 844×390", () => {
+  test.use({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
+
+  test("the places are a slim rail down the left, each on the screen and each its place", async ({ page }, info) => {
+    await openApp(page, () => `/p/${P}/boards`);
+    await expect(page.locator("[data-rail]")).toHaveCount(0);
+    await expect(page.locator("[data-phone-tabs]")).toHaveCount(0);
+    const rail = page.locator("[data-phone-rail]");
+    await expect(rail).toBeVisible();
+    expect(await hooks(page, "[data-phone-rail] > *", "open")).toEqual(["overview", "boards", "docs", "machines", "chat"]);
+    const box = (await rail.boundingBox())!;
+    expect(box.x).toBe(0);
+    expect(box.width).toBeLessThanOrEqual(80);
+    // Each place, label and all, inside the window: nothing cut off.
+    await onScreen(page, "[data-phone-rail] .k-rail-place");
+    await expect(rail.locator("[data-open-boards]")).toHaveAttribute("aria-current", "page");
+    await expect(rail.locator("[aria-current=page]")).toHaveCount(1);
+    // The top bar is the phone's: the project, the Inbox's bell and you, beside the rail.
+    await expect(page.locator("[data-platform-bar] [data-project-switcher]")).toContainText("Arugula");
+    await expect(page.locator("[data-platform-bar] [data-phone-inbox]")).toBeVisible();
+    await onScreen(page, "[data-platform-bar] :is([data-project-switcher], [data-phone-inbox], [data-signed-in-as])");
+    expect((await page.locator("[data-platform-bar]").boundingBox())!.x).toBeGreaterThanOrEqual(box.x + box.width - 1);
+    // The phone's forms (#1550's data-phone, menu.tsx's sheet): the page, Go to…, and your menu a sheet on the screen.
+    await expect(page.locator(".platform-main")).toHaveAttribute("data-phone", "");
+    await page.locator("[data-platform-bar] [data-project-switcher]").tap();
+    await expect(page.locator("[data-goto=projects]")).toHaveAttribute("data-phone", "");
+    await page.keyboard.press("Escape");
+    await page.locator("[data-platform-bar] [data-signed-in-as]").tap();
+    await expect(page.locator(".menu.sheet")).toBeVisible();
+    await onScreen(page, ".menu.sheet");
+    await page.locator("[data-menu-backdrop]").tap({ position: { x: 400, y: 20 } });
+    await expect(page.locator(".menu")).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("frame-phone-side-boards.png") });
+    const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    for (const [key, url] of [
+      ["overview", new RegExp(`/p/${P}[^/]*$`)],
+      ["docs", new RegExp(`/p/${P}[^/]*/docs$`)],
+      ["chat", /\/chat/],
+      ["machines", new RegExp(`/p/${P}[^/]*/machines$`)],
+      ["boards", new RegExp(`/p/${P}[^/]*/boards$`)],
+    ] as const) {
+      await rail.locator(`[data-open-${key}]`).tap();
+      await expect(page).toHaveURL(url);
+      await expect(rail.locator(`[data-open-${key}]`)).toHaveAttribute("aria-current", "page");
+      await onScreen(page, "[data-phone-rail] .k-rail-place");
+      expect(await sideways(), key).toBeLessThanOrEqual(0);
+    }
+    await page.screenshot({ path: info.outputPath("frame-phone-side-machines.png") });
+    // The Inbox, by its bell.
+    await page.locator("[data-phone-inbox]").tap();
+    await expect(page).toHaveURL(/\/inbox/);
+    await expect(rail.locator("[aria-current=page]")).toHaveCount(0);
+  });
+
+  test("a pane keeps the slim rail beside it, and its key bar the bottom", async ({ page }, info) => {
+    const pane = await openApp(page, (p) => `/p/${P}/machines?pane=${p}`);
+    await expect(page.locator(`[data-pane="${pane}"]`)).toBeVisible();
+    await expect(page.locator("[data-phone-tabs]")).toHaveCount(0);
+    await onScreen(page, "[data-phone-rail] .k-rail-place");
+    await page.screenshot({ path: info.outputPath("frame-phone-side-pane.png") });
+  });
+});
+
+// A narrow window on a computer is a phone by its width, as before; a short
+// wide one is a computer's (Arugula #1608: the side rule is a touch screen's).
+test.describe("a short window on a computer", () => {
+  test.use({ viewport: { width: 844, height: 390 } });
+
+  test("keeps the computer's rail", async ({ page }) => {
+    await openApp(page, () => `/p/${P}/boards`);
+    await expect(page.locator("[data-rail]")).toBeVisible();
+    await expect(page.locator("[data-phone-rail], [data-phone-tabs]")).toHaveCount(0);
+    await page.locator("[data-rail] [data-signed-in-as]").click();
+    await expect(page.locator(".menu")).toBeVisible();
+    await expect(page.locator(".menu.sheet")).toHaveCount(0);
   });
 });
