@@ -102,6 +102,12 @@ export async function fakeLayouts(page: Page, place: string, { pins = true }: { 
         if ((!w || w[0].id === "home") && !tidies) changed(agent);
         break;
       }
+      case "seen": {
+        // Looked at (Arugula #1680): it waits no more; the tab stays.
+        const t = tab(c.tab);
+        if (t) t.for_you = false;
+        break;
+      }
       case "close_tab": {
         const t = tab(c.tab)!;
         l.tabs = l.tabs.filter((x) => x !== t);
@@ -162,6 +168,12 @@ export async function fakeLayouts(page: Page, place: string, { pins = true }: { 
     const c = r.request().postDataJSON() as LayoutChange;
     f.posted.push(c);
     const out = apply(c, false);
+    // As control does: a tab that waits no more is no longer an Inbox item, and the stream says so.
+    if (c.op === "seen")
+      await page.evaluate((tab) => {
+        const w = window as unknown as { __inbox?: { kind: string; subject: { tab?: string } }[]; __inboxSay?(i: unknown[]): void };
+        w.__inboxSay?.((w.__inbox ?? []).filter((i) => !(i.kind === "for_you" && i.subject.tab === tab)));
+      }, c.tab);
     if ("refused" in out && out.refused) return r.fulfill({ status: 404, json: { error: out.refused } });
     return r.fulfill({ json: { layout: f.layout, pane: out.pane ?? null, tab: out.tab ?? null, closed: out.closed ?? [] } });
   });

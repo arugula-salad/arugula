@@ -91,6 +91,11 @@ export function applyHere(was: PlaceLayout, c: LayoutChange, now = Date.now()): 
       if (!w || w[0].id === HOME) home();
       break;
     }
+    case "seen": {
+      const t = l.tabs.find((x) => x.id === c.tab);
+      if (t) t.for_you = false;
+      break;
+    }
     case "close_tab": {
       const t = l.tabs.find((x) => x.id === c.tab && x.id !== HOME);
       if (t) (l.tabs = l.tabs.filter((x) => x !== t)), l.closed.unshift(...t.panes);
@@ -146,6 +151,16 @@ export const placeLayouts = {
   read: (place: string) => call<PlaceLayout>("GET", place),
   change: (place: string, c: LayoutChange) => call<LayoutChanged>("POST", place, c),
 };
+
+/** The person looked at a tab that waited on them (Arugula #1680): its
+ * Doc, its Needs you row's Open, or the tab itself. It waits no more, so
+ * its Needs you item goes everywhere; the tab stays. A platform before
+ * `seen` refuses it, and the tab waits until it closes, as it did. */
+export const seenTab = (place: string, tab: string): Promise<boolean> =>
+  placeLayouts.change(place, { op: "seen", tab }).then(
+    () => true,
+    () => false,
+  );
 
 /** When the person last did something on the page (a key, the wheel, a click, a tab). */
 let lastBusy = 0;

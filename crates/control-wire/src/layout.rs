@@ -263,7 +263,8 @@ pub struct Tab {
     pub opened_by: By,
     pub opened_at: u64,
     /// It waits on the person ([`Intent::ForYou`]): the Inbox has a row
-    /// pointing at it until it closes.
+    /// pointing at it until it closes or they look at it
+    /// ([`LayoutChange::Seen`]).
     #[serde(default)]
     pub for_you: bool,
     /// Its opened panes, in order. The home tab's defaults aren't here.
@@ -397,6 +398,12 @@ pub enum LayoutChange {
     Close { pane: String },
     /// Close a tab and its panes; never the home tab.
     CloseTab { tab: String },
+    /// The person looked at a tab that waited on them ([`Tab::for_you`]):
+    /// they opened its Needs you row, its Doc or the tab itself (Arugula
+    /// #1680). It waits no more, so its Inbox item goes; the tab and its
+    /// panes stay. A tab that doesn't wait changes nothing. The person's
+    /// own: an agent's is refused (403).
+    Seen { tab: String },
     /// Open a pane from the closed list again, where it was.
     Reopen { pane: String },
     /// Put the home tab back to its default: its closed defaults open,
@@ -967,6 +974,8 @@ mod tests {
         let c: LayoutChange =
             serde_json::from_value(serde_json::json!({ "op": "pin", "board": "brd_1", "on": true })).unwrap();
         assert_eq!(c, LayoutChange::Pin { board: "brd_1".into(), on: true });
+        let c: LayoutChange = serde_json::from_value(serde_json::json!({ "op": "seen", "tab": "tab_2" })).unwrap();
+        assert_eq!(c, LayoutChange::Seen { tab: "tab_2".into() });
         let k: PaneKind = serde_json::from_value(serde_json::json!("hologram")).unwrap();
         assert_eq!(k, PaneKind::Other);
     }
