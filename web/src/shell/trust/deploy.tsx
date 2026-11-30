@@ -22,11 +22,10 @@
 // deploy again.
 
 import { useEffect, useState } from "preact/hooks";
-import { deployStateText, deployTitle, shortRef, staleNote } from "../../shared/deploys";
-import { DeployAsked } from "../../shared/ui/deploy-asked";
-import { deployTone } from "../../shared/tones";
+import { deployTitle, shortRef, staleNote } from "../../shared/deploys";
+import { DeployAsked, DeployState } from "../../shared/ui/deploy-asked";
 import { Modal } from "../../shared/ui/modal";
-import { StateChip } from "../../shared/ui/state-chip";
+import { Button } from "../../shared/kit/button";
 import { api, type ControlSession } from "../control";
 import {
   DEFAULT_LIFE_MS,
@@ -117,7 +116,7 @@ export function DeployPrompt({ s, id, app = false }: { s: ControlSession; id: st
         <div class="deploy-approve" data-deploy-approve={d.id}>
           {ok ? (
             <p>
-              <b>{d.project.name}</b>: {ok.op.source.kind} <code title={ok.op.source.ref}>{shortRef(ok.op.source.ref)}</code> from <code>{ok.op.source.where}</code>, planned
+              <b>{d.project.name}</b>: {ok.op.source.kind} <code class="m-id" title={ok.op.source.ref}>{shortRef(ok.op.source.ref)}</code> from <code class="m-id">{ok.op.source.where}</code>, planned
               by {ok.planner}.
             </p>
           ) : null}
@@ -134,10 +133,10 @@ export function DeployPrompt({ s, id, app = false }: { s: ControlSession; id: st
           ) : null}
           {ok?.plan.rollBack ? (
             <p class="control-error" data-deploy-roll-back={ok.plan.rollBack.deploy}>
-              This is a rollback to <code>{ok.plan.rollBack.deploy}</code>
+              This is a rollback to <code class="m-id">{ok.plan.rollBack.deploy}</code>
               {ok.plan.rollBack.image ? (
                 <>
-                  , running the image <code>{ok.plan.rollBack.image}</code> again
+                  , running the image <code class="m-id">{ok.plan.rollBack.image}</code> again
                 </>
               ) : null}
               .
@@ -151,8 +150,8 @@ export function DeployPrompt({ s, id, app = false }: { s: ControlSession; id: st
               </pre>
               {ok.chant ? (
                 <p class="dim" data-deploy-chant={ok.chant.plan}>
-                  chant planned it: op <code>{ok.chant.op}</code> stopped at gate <code>{ok.chant.gate}</code> with plan{" "}
-                  <code class="deploy-digest">{ok.chant.plan}</code>. Approving signs chant's own statement of that plan.
+                  chant planned it: op <code class="m-id">{ok.chant.op}</code> stopped at gate <code class="m-id">{ok.chant.gate}</code> with plan{" "}
+                  <code class="m-id deploy-digest">{ok.chant.plan}</code>. Approving signs chant's own statement of that plan.
                 </p>
               ) : null}
             </>
@@ -162,7 +161,7 @@ export function DeployPrompt({ s, id, app = false }: { s: ControlSession; id: st
             {d.operation.body}
           </pre>
           <p class="dim deploy-hash">
-            Its hash <code data-deploy-op-hash>{d.operation.hash}</code>
+            Its hash <code class="m-id" data-deploy-op-hash>{d.operation.hash}</code>
           </p>
           {bad ? (
             <p class="control-error" data-deploy-mismatch>
@@ -173,7 +172,7 @@ export function DeployPrompt({ s, id, app = false }: { s: ControlSession; id: st
           ) : !d.may_approve ? (
             // Its state as the platform page shows it (UI audit #183).
             <p data-deploy-state={d.state}>
-              <StateChip tone={deployTone(d.state)}>{deployStateText(d.state)}</StateChip>{" "}
+              <DeployState state={d.state} />{" "}
               {d.stale ? (
                 <>
                   {staleNote(d.stale, d.environment.name)} <a href={platformHref(`/deploys/${d.stale.deploy}`)}>{d.stale.deploy.slice(0, 12)}</a>
@@ -188,17 +187,17 @@ export function DeployPrompt({ s, id, app = false }: { s: ControlSession; id: st
             </p>
           ) : null}
           <div class="prompt-buttons">
-            <button class="secondary" data-deploy-back onClick={() => (back ? location.assign(back) : close())}>
+            <Button data-deploy-back onClick={() => (back ? location.assign(back) : close())}>
               {app ? "Back to the app" : back ? "Back" : "Close"}
-            </button>
+            </Button>
             {d.may_approve && !bad && !done && s.passkeys > 0 ? (
               <>
-                <button class="secondary" data-deploy-deny disabled={busy} onClick={() => void decide("deny")}>
+                <Button data-deploy-deny disabled={busy} onClick={() => void decide("deny")}>
                   Deny
-                </button>
-                <button class="primary" data-deploy-approve-button disabled={busy} onClick={() => void decide("once")}>
+                </Button>
+                <Button kind="primary" data-deploy-approve-button disabled={busy} onClick={() => void decide("once")}>
                   Approve with passkey
-                </button>
+                </Button>
               </>
             ) : null}
           </div>
