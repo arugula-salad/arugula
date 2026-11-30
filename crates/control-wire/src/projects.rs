@@ -998,6 +998,17 @@ pub struct InboxSubject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub tab: Option<String>,
+    /// A PR's state, for its GitHub mark (Arugula #1629): `open`, `draft`,
+    /// `queued`, `merged` or `closed`. Only a `pr` subject's, from a
+    /// platform that sends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub pr_state: Option<String>,
+    /// A PR's checks on its head, for its mark: `running`, `passed` or
+    /// `failed`; none when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub checks: Option<String>,
 }
 
 /// How to answer an item in place. `via` is `attention_act`,
