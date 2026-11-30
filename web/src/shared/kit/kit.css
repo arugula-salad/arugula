@@ -445,6 +445,39 @@ a.k-row-line {
   display: inline-flex;
 }
 
+/* ForgeRef (Arugula #1629): a PR, issue or run another surface names, its
+   mark, id and title; the whole of it is the link. */
+.k-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 1px 6px;
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  text-decoration: none;
+}
+a.k-ref:hover {
+  background: var(--hover);
+}
+.k-ref-id {
+  flex: none;
+  color: var(--ink-dim);
+}
+.k-ref-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-ref-issue {
+  display: inline-flex;
+  color: var(--gh-open);
+}
+.k-ref-issue[data-issue="closed"] {
+  color: var(--gh-merged);
+}
+
 /* ---- 6. Crumb: a path you can climb; the first segment is the project. */
 
 .k-crumb {

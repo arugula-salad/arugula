@@ -4801,6 +4801,13 @@ label.edit-in-nvim {
   overflow-wrap: anywhere;
 }
 
+/* A linked PR (Arugula #1629): its ForgeRef, then Open here. */
+.forge-linked {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .review.forge {
   container-type: inline-size;
 }

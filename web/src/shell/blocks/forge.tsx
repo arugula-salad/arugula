@@ -31,10 +31,11 @@ import { ago } from "../../shared/time";
 import { ItemBlock, type ItemFact, type ItemSource, type ItemState, type ItemTab, type NextStep, type Reviewer as ItemReviewer } from "../../shared/ui/item-block";
 import { Chip, StateChip, type Tone } from "../../shared/ui/state-chip";
 import { Bar } from "../../shared/ui/bar";
-import { isPrState, PrMark } from "../../shared/kit/pr-mark";
+import { isPrState } from "../../shared/kit/pr-mark";
 import { ExternalIcon } from "../../shared/ui/icons";
 import { Button } from "../../shared/kit/button";
 import { CheckList } from "../../shared/kit/check-list";
+import { ForgeRef } from "../../shared/kit/forge-ref";
 import { Choice } from "../../shared/kit/field";
 import { Mark } from "../../shared/kit/state-mark";
 import { Sheet } from "../../shared/kit/sheet";
@@ -161,8 +162,6 @@ const BLOCKED = "The forge won't merge it yet, though it has no conflicts: on Gi
 /** A forge item's state, in its tone: merged is purple, not the accent. */
 const stateTone = (st: string): Tone | null => (st === "open" ? "ok" : st === "merged" ? "merged" : st === "closed" ? "danger" : st === "draft" ? "accent" : st === "revising" ? "warn" : null);
 
-/** A linked PR's state: GitHub's mark and colour (#1566). */
-const linkedState = (st: string) => (isPrState(st) ? <PrMark state={st} size="xs" word={st} /> : <StateChip tone={stateTone(st)}>{st}</StateChip>);
 
 /** How each forge merges, as the daemon names them, with a word each. */
 const MERGE_STYLES: Record<string, [string, string][]> = {
@@ -399,20 +398,12 @@ function IssueActivity({ s, events, linked, drafts, onOpen }: { s: ForgeState; e
   return (
     <div data-forge-timeline>
       {linked.map((x) => (
-        <div key={x.number} class="forge-row" data-linked={x.number}>
-          {linkedState(x.state)} <b>#{x.number}</b> {x.title}
-          {x.url && (
-            <>
-              {" "}
-              <a class="dim" href={x.url} target="_blank" rel="noopener">
-                <ExternalIcon size="xs" />
-              </a>
-            </>
-          )}
+        <div key={x.number} class="forge-row forge-linked" data-linked={x.number}>
+          <ForgeRef of={{ kind: "pr", state: isPrState(x.state) ? x.state : "open" }} id={`#${x.number}`} title={x.title} href={x.url || undefined} />
           {onOpen && (
-            <button class="forge-open-pr" onClick={() => onOpen(x.number)}>
-              Open
-            </button>
+            <Button class="forge-open-pr" onClick={() => onOpen(x.number)}>
+              Open here
+            </Button>
           )}
         </div>
       ))}
