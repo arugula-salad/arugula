@@ -5,5 +5,5 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p ../build
-xcrun swiftc -O ../Shared/WebPush.swift ../Arugula/ProposalRead.swift proposal.swift main.swift -o ../build/push-tests
+xcrun swiftc -O ../Shared/WebPush.swift ../Arugula/ProposalRead.swift ../Arugula/AskPreviewRead.swift proposal.swift ask.swift main.swift -o ../build/push-tests
 ../build/push-tests
