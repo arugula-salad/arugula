@@ -17,5 +17,7 @@
 During the launch weeks, within one working day. A person answers; agents
 may draft replies and sort issues, but a person reads and posts them.
 
-There's no Discord or chat server yet. Please keep to the
+For a quick chat, or to show what you've built, join the
+[Discord](https://discord.gg/6MgxNxGxtZ). Questions whose answers others will
+want go in Discussions. Please keep to the
 [code of conduct](CODE_OF_CONDUCT.md).
