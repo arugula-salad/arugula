@@ -2,8 +2,9 @@
 // path you can climb (the team, the project, the place). It's the shell's
 // workspace head (shared/frame.css, #1018), so the two pages sit in one
 // frame. The place you're in's views follow it (./rail's PlaceViews). On a
-// phone, with no rail, the bar has the project's switcher, those views, the
-// Inbox's bell and you, and the places are a bar along the bottom.
+// phone, with no rail, the bar has the project's switcher, those views, Go
+// to…'s ⌕, the Inbox's bell and you, and the places are a bar along the
+// bottom.
 
 import type { ComponentChildren } from "preact";
 import { usePhone, useSubscribe } from "../shared/ui/hooks";
@@ -24,7 +25,7 @@ import { chat } from "../shared/chat-store";
 import { presence, presenceItems } from "../shared/chat/presence";
 import { barProject, where } from "./where";
 import { scopable, scopeOf } from "./scope";
-import { Caret } from "../shared/ui/icons";
+import { Caret, IconButton, SearchIcon } from "../shared/ui/icons";
 import type { Step } from "../shared/kit/crumb";
 import { TopBar } from "../shared/kit/frame/top";
 import { openGoTo } from "../shared/kit/frame/goto";
@@ -233,6 +234,7 @@ export function PlatformBar({ children }: { children?: ComponentChildren }) {
       <PhoneTop name={project ? (p?.name ?? "…") : "All projects"} />
       {children}
       <div class="bar-fill" data-tauri-drag-region />
+      <PhoneGoTo />
       <PhoneInbox />
       <AccountButton />
       {/* In the desktop app on Linux the bar is the titlebar (M157). */}
@@ -247,5 +249,15 @@ function PhoneTop({ name }: { name: string }) {
     <button class="scope-label platform-project" data-project-switcher title="Your projects" aria-label={`Project: ${name}`} aria-haspopup="dialog" onClick={() => openGoTo("projects")}>
       <span class="platform-project-name">{name}</span> <Caret />
     </button>
+  );
+}
+
+/** A phone's way into Go to… (Arugula #1611): ⌕, before the bell. The
+ * computer's bar has the button with its words and ⌘K. */
+export function PhoneGoTo() {
+  return (
+    <IconButton class="platform-bar-icon" label="Go to…" aria-haspopup="dialog" data-phone-goto onClick={() => openGoTo()}>
+      <SearchIcon size="lg" />
+    </IconButton>
   );
 }

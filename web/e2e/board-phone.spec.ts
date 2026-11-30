@@ -4,8 +4,9 @@
 // tab) sits under the lanes and has a height of its own; the desk's chrome
 // before the board is the tab strip and the panes, no more; the card's
 // labels are sentence case, its Relations are the kit's, and its state is a
-// mark and a word. On the app's frame fixture (app-frame-page.tsx), with the
-// cloud's answers made up here.
+// mark and a word; the top bar's ⌕ goes to the board by Go to… (#1611). On
+// the app's frame fixture (app-frame-page.tsx), with the cloud's answers
+// made up here.
 import { expect, test, type Page } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
 import { reset } from "./helpers";
@@ -36,16 +37,47 @@ const VIEW = {
   docs: [],
 };
 
-async function openDesk(page: Page) {
+/** The board's page, or `at` with the board's answers ready. */
+async function openDesk(page: Page, at?: string) {
   await reset(page);
   await page.route(/\/api\/projects\/prj_[0-9a-f]+\/boards$/, (r) => r.fulfill({ json: { project: P, boards: r.request().url().includes(P) ? [VIEW.board] : [] } }));
   await page.route(`**/api/boards/${B}`, (r) => r.fulfill({ json: VIEW }));
   await page.route(`**/api/projects/${P}/sessions/by-card`, (r) => r.fulfill({ json: { project: P, groups: [] } }));
   const body = await fixturePage("./app-frame-page.tsx");
   await page.route((u) => u.pathname.startsWith("/p/"), (r) => r.fulfill({ contentType: "text/html", body }));
-  await page.goto(`/p/${P}/boards/${B}`);
-  await expect(page.locator(`[data-board-desk="${B}"]`)).toBeVisible();
+  await page.goto(at ?? `/p/${P}/boards/${B}`);
+  if (!at) await expect(page.locator(`[data-board-desk="${B}"]`)).toBeVisible();
 }
+
+// Arugula #1611: Go to… had no way in on a phone. A ⌕ before the bell opens
+// it over the whole screen, its field taking the keys, and a row goes there.
+test("the top bar's ⌕ opens Go to… over the whole screen, and a row goes to its board, portrait and landscape", async ({ page }, info) => {
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await openDesk(page, `/p/${P}/docs`);
+    const find = page.locator("[data-platform-bar] [data-phone-goto]");
+    await expect(find).toHaveAccessibleName("Go to…");
+    // Before the bell, and a finger's size (cloud's a11y check wants 24px).
+    const at = (await find.boundingBox())!;
+    expect(at.x + at.width).toBeLessThanOrEqual((await page.locator("[data-platform-bar] [data-phone-inbox]").boundingBox())!.x);
+    expect(Math.min(at.width, at.height)).toBeGreaterThanOrEqual(24);
+    await page.screenshot({ path: info.outputPath(`goto-phone-bar-${size.name}.png`) });
+    await find.tap();
+    const goTo = page.getByRole("dialog", { name: "Go to…" });
+    const field = goTo.getByRole("combobox", { name: "Go to" });
+    await expect(field).toBeFocused();
+    const sheet = (await page.locator(".k-sheet:has(> [data-goto=all])").boundingBox())!;
+    expect(sheet, size.name).toEqual({ x: 0, y: 0, width: size.width, height: size.height });
+    await field.fill("product");
+    const row = goTo.locator(`[data-command="board/${B}"]`);
+    await expect(row).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`goto-phone-${size.name}.png`) });
+    await row.tap();
+    await expect(goTo).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/boards/[^/]*${B}`));
+    await expect(page.locator(`[data-board-desk="${B}"]`)).toBeVisible();
+  }
+});
 
 test("the board's Lead ⇄ channel panel has a height under the lanes, portrait and landscape, and a tap flips it", async ({ page }, info) => {
   for (const size of SIZES) {
