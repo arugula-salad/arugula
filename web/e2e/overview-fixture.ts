@@ -63,7 +63,8 @@ export async function overview(page: Page, byCard: unknown = null, live = false,
   await reset(page);
   const [term] = await panes(page);
   await serve(page, byCard, live ? term : undefined, lead, hold, more);
-  const body = await fixturePage("./app-frame-page.tsx");
+  // In the built app's cascade (Arugula #1616).
+  const body = await fixturePage("./app-frame-page.tsx", { appLast: true });
   await page.route(new RegExp(`/p/${P}`), (r) => r.fulfill({ contentType: "text/html", body }));
   // Nothing in the Inbox until a test says so (`say`).
   await page.addInitScript(() => void ((window as unknown as { __inbox?: unknown[] }).__inbox ??= []));
