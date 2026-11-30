@@ -12,21 +12,24 @@ test("Needs you at zero shows the shapes, aria-hidden, and only its words", asyn
   await expect(none).toBeVisible({ timeout: 15_000 });
   const shapes = none.locator("[data-joy-shapes]");
   await expect(shapes).toHaveAttribute("aria-hidden", "true");
-  await expect(shapes.locator("i")).toHaveCount(3);
   await expect(shapes).toHaveText("");
   await expect(none).toHaveText("Nothing needs you.");
   expect(await shapes.evaluate((s) => [(s as HTMLElement).offsetWidth, (s as HTMLElement).offsetHeight])).toEqual([52, 44]);
-  // Each shape is in a joy color of the Look.
-  const colors = await shapes.locator("i").evaluateAll((is) => is.map((i) => getComputedStyle(i).backgroundColor));
-  const joy = await page.evaluate(() => [1, 3, 5].map((n) => {
-    const probe = document.createElement("i");
-    probe.style.background = `var(--joy-${n})`;
-    document.body.append(probe);
-    const c = getComputedStyle(probe).backgroundColor;
-    probe.remove();
-    return c;
-  }));
-  expect(colors).toEqual(joy);
+  // The circles in joy-1 and joy-5, the square in joy-3, as the Look paints them.
+  const drawn = await shapes.evaluate((s) => ({ circles: getComputedStyle(s).backgroundImage, square: getComputedStyle(s, "::after").backgroundColor }));
+  const [one, three, five] = await page.evaluate(() =>
+    [1, 3, 5].map((n) => {
+      const probe = document.createElement("i");
+      probe.style.background = `var(--joy-${n})`;
+      document.body.append(probe);
+      const c = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return c;
+    }),
+  );
+  expect(drawn.circles).toContain(one);
+  expect(drawn.circles).toContain(five);
+  expect(drawn.square).toBe(three);
 });
 
 test("with Motion off, the shapes are there and nothing settles", async ({ page }) => {

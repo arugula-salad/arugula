@@ -90,11 +90,7 @@ export function BlockError({
  * that's good news. No character and no words; they settle in once. */
 export function Shapes() {
   return (
-    <span class="joy-shapes" aria-hidden="true" data-joy-shapes>
-      <i />
-      <i />
-      <i />
-    </span>
+    <span class="joy-shapes" aria-hidden="true" data-joy-shapes />
   );
 }
 
