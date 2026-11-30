@@ -24,6 +24,8 @@ import { StateChip, Chip, ObjectChip } from "../ui/state-chip";
 import { usePhone, useSubscribe } from "../ui/hooks";
 import { Avatar } from "../kit/avatar";
 import { PrMark, prMarkOf } from "../kit/pr-mark";
+import { CheckList } from "../kit/check-list";
+import { ForgeRef } from "../kit/forge-ref";
 import { Button } from "../kit/button";
 import { StateMark } from "../kit/state-mark";
 import { day } from "../time";
@@ -31,7 +33,7 @@ import { boards, type ForgeChecks } from "./store";
 import { DocLink, DocPicker } from "./docs";
 import { rowSessions, type RowSession } from "./row-sessions";
 import type { SessionsByCard } from "../project-sessions";
-import { LANES, closedWithLine, checkTone, checkWord, liveTone, prsOf, assigneesLine, blockFacts, BLOCK_LABEL, chipOf, settledFacts, holdsRow, isCard, liveWord, queueChip, marksOf, waitingOf, type NotFinished, pointerHref, pointerLabel, relationLine, RELATION_KINDS, liveSessions, type LiveSession, tileState, topAndMore } from "./text";
+import { LANES, closedWithLine, asCheck, liveTone, prsOf, assigneesLine, blockFacts, BLOCK_LABEL, chipOf, settledFacts, holdsRow, isCard, liveWord, queueChip, marksOf, waitingOf, type NotFinished, pointerHref, pointerLabel, relationLine, RELATION_KINDS, liveSessions, type LiveSession, tileState, topAndMore } from "./text";
 
 export type Act = (write: () => Promise<BoardView>) => Promise<boolean>;
 
@@ -119,6 +121,18 @@ export function AttachmentChip({ a, platform, facts = "settled", stalled, waitin
     <span class="board-ptr">{text}</span>
   );
   const more = a.block ? (facts === "all" ? blockFacts(a.block) : settledFacts(a.block)) : [];
+  // A PR or issue it works on (Arugula #1629): its GitHub mark (checks on a PR's), id and the whole of it the link;
+  // a word only where the mark can't say it (the merge queue).
+  const live = a.live;
+  if (p.kind === "forge_item" && live && (live.kind === "pr" || live.kind === "issue") && a.role !== "proof" && !a.block) {
+    const q = live.kind === "pr" ? queueChip(live) : null;
+    return (
+      <span class="board-ref" data-board-attachment={a.id} data-attach-role={a.role} data-board-chip-state={c.state ? c.tone : undefined}>
+        <ForgeRef of={live.kind === "pr" ? { kind: "pr", ...prMarkOf(live) } : { kind: "issue", state: live.state === "open" ? "open" : "closed" }} id={c.label} href={href} />
+        {q && <span class={`board-ref-word tone-${q.tone}`}>{q.word}</span>}
+      </span>
+    );
+  }
   return (
     <>
       <ObjectChip
@@ -433,20 +447,7 @@ export function Drawer({ r, platform, close, project, others, write, act, id, wh
             <div key={c.label}>
               {read.checks.length > 1 && <div class="dim">{c.label}</div>}
               {c.checks.length === 0 && <p class="dim">No checks reported.</p>}
-              <ul class="board-checks">
-                {c.checks.map((k) => (
-                  <li key={k.name} data-board-check={k.name}>
-                    <CheckChip tone={checkTone(k)} word={checkWord(k)} />
-                    {k.url && /^https:\/\//.test(k.url) ? (
-                      <a href={k.url} target="_blank" rel="noopener noreferrer">
-                        {k.name}
-                      </a>
-                    ) : (
-                      k.name
-                    )}
-                  </li>
-                ))}
-              </ul>
+              <CheckList label={c.label} checks={c.checks.map(asCheck)} />
             </div>
           ))}
         </section>
@@ -766,7 +767,3 @@ function Relations({ r, project, others, write, act, id }: { r: BoardRow; projec
   );
 }
 
-/** A check as a chip. */
-function CheckChip({ tone, word }: { tone: Parameters<typeof StateChip>[0]["tone"]; word: string }) {
-  return <StateChip tone={tone}>{word}</StateChip>;
-}

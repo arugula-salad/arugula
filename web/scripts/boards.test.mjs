@@ -3,7 +3,7 @@
 // the board routes' paths. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { closedWithLine, holdsRow, stalledFor, settledFacts, LANE_GLYPH, checkTone, checkWord, groupMove, liveTone, prsOf, assigneesLine, chipOf, counted, debounced, epicLine, firstLine, groupLine, isCard, laneCount, liveWord, marksOf, waitingOf, notFinishedLine, readyCount, relationLine, UNSEEN_BLOCKER, needsDot, needsYou, needsYouLine, parsePointer, pointerHref, pointerLabel, pointerToSend, proofMark, rowGlyph, sections, stepActive, workLabel, rowRef, workChip, onIssueChip, boardGroup, NO_BOARD, sourceLine, sourceLinked, leftOutLine, docWords, docHref, onBoardWords, pointerText, rowMatches, findLine, boardMatches, rowHasLabel, rowHasPerson, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, NO_GROUP, topAndMore, liveSessions, LANES, openPrs, prWord, redLine, deskLine, progressWords, tileState, tileMeta, needsFirst, boardItems, itemFor, itemNeed, itemWord, forTeammateFold, answeredWords, leadReachWords } from "../src/shared/boards/text.ts";
+import { closedWithLine, holdsRow, stalledFor, settledFacts, LANE_GLYPH, asCheck, groupMove, liveTone, prsOf, assigneesLine, chipOf, counted, debounced, epicLine, firstLine, groupLine, isCard, laneCount, liveWord, marksOf, waitingOf, notFinishedLine, readyCount, relationLine, UNSEEN_BLOCKER, needsDot, needsYou, needsYouLine, parsePointer, pointerHref, pointerLabel, pointerToSend, proofMark, rowGlyph, sections, stepActive, workLabel, rowRef, workChip, onIssueChip, boardGroup, NO_BOARD, sourceLine, sourceLinked, leftOutLine, docWords, docHref, onBoardWords, pointerText, rowMatches, findLine, boardMatches, rowHasLabel, rowHasPerson, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, NO_GROUP, topAndMore, liveSessions, LANES, openPrs, prWord, redLine, deskLine, progressWords, tileState, tileMeta, needsFirst, boardItems, itemFor, itemNeed, itemWord, forTeammateFold, answeredWords, leadReachWords } from "../src/shared/boards/text.ts";
 import { parse, pathOf } from "../src/platform/paths.ts";
 
 const P = "prj_8f2ec0ffee00112233445566778899aa";
@@ -357,11 +357,11 @@ test("the PRs behind a row are its own item if it is one, then the attached ones
   assert.deepEqual(prsOf({ ...pr("fi_3", 9), attachments: [] }).map((p) => p.id), ["fi_3"]);
 });
 
-test("a check says its conclusion once it has one, and its tone follows", () => {
-  const c = (status, conclusion = null) => ({ status, conclusion });
-  assert.equal(checkWord(c("completed", "success")), "success");
-  assert.equal(checkWord(c("in_progress")), "in progress");
-  assert.deepEqual([c("completed", "success"), c("completed", "failure"), c("queued"), c("completed", "skipped")].map(checkTone), ["ok", "danger", "accent", "muted"]);
+test("a check is its status until it's done, then its conclusion; a timeout fails; only an https link is kept", () => {
+  const c = (status, conclusion = null, url = null) => ({ name: "e2e", status, conclusion, url });
+  assert.deepEqual([c("completed", "success"), c("completed", "failure"), c("queued"), c("in_progress"), c("completed", "timed_out"), c("completed", "skipped")].map((x) => asCheck(x).state), ["success", "failure", "queued", "running", "failure", "skipped"]);
+  assert.equal(asCheck(c("completed", "success", "https://x.test/run")).url, "https://x.test/run");
+  assert.equal(asCheck(c("completed", "success", "javascript:alert(1)")).url, null);
 });
 
 test("a block's branch, pushed state and uncommitted files show only once it has stopped working", () => {

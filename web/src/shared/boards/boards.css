@@ -992,18 +992,21 @@
   border-top: 1px solid var(--line);
 }
 
-.board-checks {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+/* A PR or issue a row works on (Arugula #1629): its ForgeRef, and the queue's word after it. */
+.board-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  font-size: var(--text-label);
 }
 
-.board-checks li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  padding: 3px 0;
+.board-ref-word {
+  color: var(--ink-dim);
+}
+
+.board-ref-word.tone-danger {
+  color: var(--fail);
 }
 
 .board-drawer-attached {

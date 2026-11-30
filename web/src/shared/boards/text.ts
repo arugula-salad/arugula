@@ -634,16 +634,10 @@ export function needsFirst<R extends Pick<BoardRow, "lane" | "ask" | "live" | "a
 /** How many of Done's rows show before "N more". */
 export const DONE_SHOWN = 2;
 
-/** A check's words: its conclusion once it has one, else its status. */
-export function checkWord(c: { status: string; conclusion: string | null }): string {
-  return (c.status === "completed" && c.conclusion ? c.conclusion : c.status).replace(/_/g, " ");
-}
-
-/** A check's tone: green passed, red failed, the accent still going, muted the rest. */
-export function checkTone(c: { status: string; conclusion: string | null }): Tone {
-  if (c.status !== "completed") return "accent";
-  if (c.conclusion === "success") return "ok";
-  return c.conclusion === "failure" || c.conclusion === "timed_out" || c.conclusion === "cancelled" || c.conclusion === "action_required" ? "danger" : "muted";
+/** A check run as the mirror says it (`/checks`), as CheckList takes it (Arugula #1629): its status until it's done, then its conclusion. */
+export function asCheck(c: { name: string; status: string; conclusion: string | null; url: string | null }): { name: string; state: string; url: string | null } {
+  const state = c.status !== "completed" ? (c.status === "queued" || c.status === "pending" ? "queued" : "running") : c.conclusion === "timed_out" || c.conclusion === "startup_failure" ? "failure" : (c.conclusion ?? "neutral");
+  return { name: c.name, state, url: c.url && /^https:\/\//.test(c.url) ? c.url : null };
 }
 
 /** What a board from a Plane epic says while the epic is still in backlog or unstarted. */
