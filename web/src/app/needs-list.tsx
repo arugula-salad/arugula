@@ -1,0 +1,108 @@
+// Needs you, the one list (Arugula #1654; Lift 4, #1480): the project's
+// Inbox, the same rows and the same count on every page that draws it (the
+// Overview, a board, a Doc, Chat, Machines). Its asks, then To do (counted
+// too), then a teammate's asks folded into one line each ("2 asks for Jake
+// ›"). A page's own rows (`here`: this board's) come first under its label;
+// the rest follow, never hidden. Each is the Inbox's row (./needs), answered
+// in place, with its keys; what an agent put in a tab on this page (Lift 9)
+// says which and opens it. Alerts (checks or a run failed) aren't here:
+// they're the board's and Running's, and the Inbox's.
+
+import { useState } from "preact/hooks";
+import type { InboxItem } from "../shared/proto";
+import type { NeedsYouProps } from "../shared/platform-api";
+import { ChevronIcon } from "../shared/ui/icons";
+import { NeedList } from "../shared/kit/need-row";
+import { Row } from "../shared/kit/row";
+import { Surface } from "../shared/kit/surface";
+import { needAge } from "../shared/needs-you";
+import type { Fleet } from "../shell/fleet";
+import { session as platform } from "../platform/session";
+import { useSubscribe } from "../shared/ui/hooks";
+import { asksFor, byTeammate, forTeammate, memberName, useProjectInbox } from "../platform/inbox";
+import { needsCount, needsOf, useNeeds } from "./needs";
+
+/** The rows past which the list folds ("N more ›"), so the panel keeps its room. */
+const SHOWN = 5;
+
+export function NeedsYou({ project, here, tabOf, peek, fleet, toast }: NeedsYouProps & { fleet: Fleet | null; toast: (text: string) => void }) {
+  useSubscribe((fn) => platform.subscribe(fn));
+  const me = platform.me?.account;
+  const inbox = useProjectInbox(project);
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  const [more, setMore] = useState(false);
+  const needs = useNeeds({ me, fleet, toast, peek, tabOf });
+  const { receipts, row } = needs;
+
+  const live = needsOf(inbox?.items ?? []);
+  const all = needs.kept(live);
+  // This page's own first (stable: each keeps the list's order).
+  const isHere = (i: InboxItem) => !!here?.has(i);
+  const first = (l: InboxItem[]) => [...l.filter(isHere), ...l.filter((i) => !isHere(i))];
+  const mine = all.filter((i) => !forTeammate(i, me));
+  const asks = first(mine.filter((i) => i.kind !== "todo"));
+  const todos = first(mine.filter((i) => i.kind === "todo"));
+  const theirs = byTeammate(all, me);
+  const shownAsks = more ? asks : asks.slice(0, Math.max(SHOWN, asks.filter(isHere).length));
+  const folded = asks.length - shownAsks.length;
+  needs.order([...shownAsks, ...todos, ...theirs.flatMap(([who, list]) => (unfolded.has(who) ? list : []))]);
+
+  const count = needsCount(live, me);
+  const oldest = needAge(mine.find((i) => !receipts.has(i.id))?.since);
+  const hereAsks = shownAsks.filter(isHere);
+  const elsewhere = shownAsks.filter((i) => !isHere(i));
+  return (
+    <div class="k-needs" data-needs-you={project}>
+      <Surface kind="section" as="section" aria-label="Needs you">
+        <header class="k-needs-head">
+          <h2>Needs you</h2>
+          <span class="m-meta" data-needs-count>
+            {count || ""}
+          </span>
+          {oldest && <span class="k-needs-end m-meta">oldest {oldest}</span>}
+        </header>
+        {asks.length === 0 && todos.length === 0 ? (
+          <p class="k-needs-quiet" data-needs-none>
+            Nothing needs you.
+          </p>
+        ) : hereAsks.length > 0 ? (
+          <>
+            <p class="k-needs-sub m-meta" data-needs-here>
+              {here!.label}
+            </p>
+            <NeedList label={here!.label}>{hereAsks.map((i) => row(i))}</NeedList>
+            {elsewhere.length > 0 && <p class="k-needs-sub m-meta">Everywhere else</p>}
+            {elsewhere.length > 0 && <NeedList label="Needs you everywhere else">{elsewhere.map((i) => row(i))}</NeedList>}
+          </>
+        ) : (
+          asks.length > 0 && <NeedList label="Needs you">{shownAsks.map((i) => row(i))}</NeedList>
+        )}
+        {folded > 0 && (
+          <button type="button" class="k-needs-more" data-needs-more onClick={() => setMore(true)}>
+            {folded} more <ChevronIcon dir="right" size="xs" />
+          </button>
+        )}
+        {todos.length > 0 && (
+          <>
+            <header class="k-needs-head" data-needs-todo>
+              <h3>To do</h3>
+            </header>
+            <NeedList label="To do">{todos.map((i) => row(i))}</NeedList>
+          </>
+        )}
+        {theirs.map(([who, list]) => (
+          <div key={who} data-needs-for={who}>
+            <Row
+              label=""
+              title={asksFor(list.length, memberName(who))}
+              open={unfolded.has(who)}
+              onClick={() => setUnfolded((s) => (s.has(who) ? new Set([...s].filter((x) => x !== who)) : new Set([...s, who])))}
+            >
+              <NeedList label={`For ${memberName(who)}`}>{list.map((i) => row(i))}</NeedList>
+            </Row>
+          </div>
+        ))}
+      </Surface>
+    </div>
+  );
+}

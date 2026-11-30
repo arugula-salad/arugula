@@ -51,7 +51,7 @@ import type { Fleet } from "../shell/fleet";
 import { kindOf } from "../shell/fleet-model";
 import { asksOf, boardSays, overviewOf, type OvBoard, type OvSession, type Standing } from "../shell/fleet-overview";
 import { BoardsLedger, CLOSED_FOR_MS, moving, type ClosedBoard } from "./overview-ledger";
-import { OverviewNeeds } from "./overview-needs";
+import { NeedsYou } from "./needs-list";
 import { askerOf, paneOfItem, paneTarget } from "./needs";
 import { AgentPanel, CHIEF, ovPane } from "./panel";
 import { useProjectInbox } from "../platform/inbox";
@@ -737,7 +737,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     const n = layout.tabs.findIndex((t) => t.id === i.subject.tab) + 1;
     return n > 0 ? { n, go: () => setTab(i.subject.tab!) } : null;
   };
-  const needs = <OverviewNeeds items={inbox?.items ?? []} me={platform.me?.account} fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={phone ? undefined : tabOf} />;
+  const needs = <NeedsYou project={project} fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={phone ? undefined : tabOf} />;
   const panel = (above?: typeof needs) => (
     <AgentPanel project={project} above={above} targets={panelTabs.targets} current={panelTabs.current} onPick={panelTabs.pick} onClose={panelTabs.close} fleet={fleet} session={session} />
   );

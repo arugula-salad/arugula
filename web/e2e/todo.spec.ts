@@ -148,16 +148,16 @@ for (const [name, viewport] of [
       await staffTodo(page);
       const r = await open(page);
       // After the live asks, under To do, with ◇.
-      const order = await page.locator("[data-ov-needs] [data-need-item]").evaluateAll((es) => es.map((e) => e.getAttribute("data-need-item")));
+      const order = await page.locator("[data-needs-you] [data-need-item]").evaluateAll((es) => es.map((e) => e.getAttribute("data-need-item")));
       expect(order).toEqual([ASK.id, TODO.id]);
-      await expect(page.locator("[data-ov-todo]")).toContainText("To do");
+      await expect(page.locator("[data-needs-todo]")).toContainText("To do");
       await expect(r.locator(".k-mark").first()).toHaveText("◇");
       await expect(r).toContainText("Why: the printer stopped, and only you can reach it.");
       await expect(r.locator("[data-kit=well] pre")).toHaveText("1. Open the lid\n2. Swap the spool\n3. Press resume");
       await expect(r.getByRole("button", { name: /^Copy/ })).toBeVisible();
       await expect(r).toContainText("no secrets");
       // The row fits the column, expanded.
-      expect(await page.locator("[data-ov-needs]").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+      expect(await page.locator("[data-needs-you]").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
 
       // Checked as it's typed: a key's shape (made up here) says so, and holds the answers back.
       const note = r.getByRole("textbox", { name: /Note/ });

@@ -8,7 +8,7 @@ import type { ComponentChildren, ComponentType } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import type { AgentPanelProps } from "../shared/kit/panel";
 import type { MachineAt } from "../shared/machine-paths";
-import type { OverviewZoom, PlatformApi, RunningProps } from "../shared/platform-api";
+import type { NeedsYouProps, OverviewZoom, PlatformApi, RunningProps } from "../shared/platform-api";
 import { useSubscribe } from "../shared/ui/hooks";
 import { OnControl } from "../platform/pages/machines";
 import type { Fleet } from "../shell/fleet";
@@ -233,5 +233,20 @@ export function appAgentPanel(session: () => AppSession | null): ComponentType<A
     }, [reachable]);
     if (!reachable || !page) return <>{props.above}</>;
     return <page.AgentPanelPlace {...props} session={s} />;
+  };
+}
+
+/** `PlatformApi.NeedsYou` over `session` (Arugula #1654): Needs you, the one
+ * list, in the panel's chunk, its prompts answered on their machines. While
+ * the chunk loads, nothing. */
+export function appNeedsYou(session: () => AppSession | null): ComponentType<NeedsYouProps> {
+  return function NeedsYou(props) {
+    const [page, setPage] = useState<PanelPage | null>(null);
+    useEffect(() => {
+      let live = true;
+      void loadPanel().then((p) => live && setPage(() => p));
+      return () => void (live = false);
+    }, []);
+    return page ? <page.NeedsYouPlace {...props} session={session()} /> : null;
   };
 }

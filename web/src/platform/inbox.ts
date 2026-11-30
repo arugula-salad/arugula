@@ -6,7 +6,7 @@
 // comes up, when the reader comes back to the window, and again when chat's
 // stream says it changed (its `inbox` event, whose counts show at once).
 
-import { useEffect, useState } from "preact/hooks";
+import { useEffect } from "preact/hooks";
 import type { Inbox, InboxItem } from "../shared/proto.gen";
 import { chat } from "../shared/chat-store";
 import { platformFetch, refusalOf } from "../shared/maintenance";
@@ -65,6 +65,7 @@ export async function markItem(id: string, what: { seen?: boolean; done?: boolea
   });
   if (!r.ok) throw new Error(refusalOf(r.status, (await r.json().catch(() => ({}))) as { error?: string }));
   void load();
+  reloadProjects();
 }
 
 /** Answer an approval or a to-do (`POST /api/inbox/{id}` with its
@@ -79,6 +80,7 @@ export async function answerItem(id: string, choice: string, note?: string): Pro
   });
   if (!r.ok) throw new Error(refusalOf(r.status, (await r.json().catch(() => ({}))) as { error?: string }));
   void load();
+  reloadProjects();
 }
 
 let loading: Promise<void> | null = null;
@@ -138,20 +140,37 @@ export function useInboxCounts(): { all: number; by: Map<string, number> } {
   return inboxCounts();
 }
 
-/** One project's Inbox (the Overview's Needs you), read now, when `again`
+/** Each project's Inbox as last read (Needs you, the same on every page,
+ * Arugula #1654): one read a project, whoever draws it. */
+const projects = new Map<string, Inbox>();
+const reading = new Map<string, Promise<void>>();
+function loadProject(project: string): Promise<void> {
+  let r = reading.get(project);
+  if (!r) {
+    r = readInbox(project)
+      .then(
+        (v) => void projects.set(project, v),
+        () => {},
+      )
+      .then(emit)
+      .finally(() => reading.delete(project));
+    reading.set(project, r);
+  }
+  return r;
+}
+/** Every project read here, again: what was answered on one page is gone from all of them. */
+const reloadProjects = () => projects.forEach((_, p) => void loadProject(p));
+/** Read the Inbox again, all of it and each project's: after an answer that went elsewhere (a board's, a machine's). */
+export const reloadInbox = () => (void load(), reloadProjects());
+
+/** One project's Inbox (Needs you, on every page), read now, when `again`
  * changes, and when the stream says the Inbox changed; null until read. A
- * read that fails leaves the last one. */
-export function useProjectInbox(project: string, again: string): Inbox | null {
+ * read that fails leaves the last one. Every page that draws it shares the
+ * one read. */
+export function useProjectInbox(project: string, again = ""): Inbox | null {
+  useSubscribe(listen);
   useSubscribe((fn) => chat.subscribe(fn));
   const said = chat.inbox?.heard ?? 0;
-  const [v, setV] = useState<{ project: string; inbox: Inbox } | null>(null);
-  useEffect(() => {
-    let live = true;
-    readInbox(project).then(
-      (inbox) => live && setV({ project, inbox }),
-      () => {},
-    );
-    return () => void (live = false);
-  }, [project, again, said]);
-  return v?.project === project ? v.inbox : null;
+  useEffect(() => void loadProject(project), [project, again, said]);
+  return projects.get(project) ?? null;
 }

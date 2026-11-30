@@ -52,7 +52,7 @@ import type { State } from "../shared/kit/state-mark";
 import type { TabItem } from "../shared/kit/tabs";
 import { Well } from "../shared/kit/well";
 import { needAge, needsYou, needsYouRank } from "../shared/needs-you";
-import { PlatformApiContext, usePlatformApi, type ChatNav } from "../shared/platform-api";
+import { PlatformApiContext, usePlatformApi, type ChatNav, type NeedsYouProps } from "../shared/platform-api";
 import { surfacesFor } from "../shared/surfaces";
 import { cleanTitle } from "../shared/titles";
 import { lastLines } from "../shared/transcript";
@@ -68,6 +68,7 @@ import { boot } from "./machine-page";
 import { paneOwner, receiptOf, sessionName, yours } from "./needs";
 import { StaffMove, StaffRestart, StaffStart } from "./panel-staff";
 import type { AppSession } from "./session";
+import { NeedsYou } from "./needs-list";
 
 /** The chief of staff's tab, which `onPick` is given for it. */
 export const CHIEF = CHIEF_KEY;
@@ -141,6 +142,21 @@ export function AgentPanelPlace(props: AgentPanelProps & { session: AppSession |
   }, []);
   if (!b) return <>{props.above}</>;
   return <AgentPanel {...props} fleet={b.machines.fleet} />;
+}
+
+/** Needs you (Arugula #1654) on a page outside the Overview, with the
+ * page's fleet booted, so a prompt answers on its machine here too. Until
+ * it is, the list answers what the Inbox does. */
+export function NeedsYouPlace(props: NeedsYouProps & { session: AppSession | null }) {
+  const api = usePlatformApi();
+  const [b, setB] = useState<Awaited<ReturnType<typeof boot>> | null>(null);
+  useEffect(() => {
+    let live = true;
+    void boot(props.session).then((x) => live && setB(x));
+    return () => void (live = false);
+  }, []);
+  useSubscribe((fn) => b?.machines.fleet.subscribe(fn) ?? (() => {}));
+  return <NeedsYou {...props} fleet={b?.machines.fleet ?? null} toast={(t) => api.toast(t)} />;
 }
 
 /** The panel over `fleet`: the chief of staff, then `targets`. */

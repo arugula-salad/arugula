@@ -39,7 +39,7 @@ import { act, kindOf, readableCommand, reasonOf, whatItDoes } from "../shell/fle
 import { pointOf } from "../shell/ui/point-choices";
 import type { PanelTarget } from "../shared/kit/panel-key";
 import { permissionTarget } from "../shell/ui/answer-card";
-import { answerItem, forTeammate, markItem, memberName } from "../platform/inbox";
+import { answerItem, forTeammate, markItem, memberName, reloadInbox } from "../platform/inbox";
 import { names } from "../platform/links";
 import { go, pathOf } from "../platform/router";
 
@@ -65,8 +65,11 @@ const KIND: Record<string, string> = {
   agent_failed: "agent",
 };
 
-/** Needs you's items: the Inbox's decisions, its order. */
-export const needsOf = (items: InboxItem[]): InboxItem[] => items.filter((i) => i.group === "decide" && !i.done_at && !ALERTS.has(i.kind));
+/** Needs you's items: the Inbox's decisions and the reviews asked of you (Arugula #1654), its order. */
+export const needsOf = (items: InboxItem[]): InboxItem[] => items.filter((i) => (i.group === "decide" || i.kind === "review_request") && !i.done_at && !ALERTS.has(i.kind));
+
+/** Needs you's one count, the same on every page (Arugula #1654): what's yours and counted, to-dos too. */
+export const needsCount = (items: InboxItem[], me: string | null | undefined): number => needsOf(items).filter((i) => i.counts && !forTeammate(i, me)).length;
 
 /** Whose a pane is: null for yours, else a name. A teammate's is theirs; a
  * team's box or a hosted session is its starter's, else the team's name
@@ -314,6 +317,8 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf }: { me: string |
     setBusy(i.id);
     try {
       await a.send(o, note);
+      // Gone from every page's list at once, not only this one's.
+      reloadInbox();
       const receipt = await receiptOf(i, i.kind === "board_ask" ? o.id || o.label : o.label);
       setReceipts((m) => new Map(m).set(i.id, { item: i, receipt }));
       setOpen(null);

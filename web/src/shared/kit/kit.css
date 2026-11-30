@@ -246,6 +246,62 @@ a.k-row-line {
   gap: 2px;
   container: k-need / inline-size;
 }
+/* Needs you, the one list (Arugula #1654): over a page's panel, its
+   heading and count, a page's own rows under their label, To do, "N more". */
+.k-needs {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 50%;
+  overflow: auto;
+}
+.k-needs > section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.k-needs-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 4px;
+}
+/* Over the page's `.platform .sw-page h2` section margin. */
+.k-needs > section .k-needs-head :is(h2, h3) {
+  margin: 0;
+  font: 600 var(--text-body) var(--font-title);
+  letter-spacing: normal;
+  color: var(--ink);
+}
+.k-needs-head .m-meta,
+.k-needs-sub {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-meta);
+}
+.k-needs-end {
+  margin-left: auto;
+}
+.k-needs-quiet {
+  margin: 0;
+  color: var(--ink-dim);
+}
+.k-needs-more {
+  align-self: flex-start;
+  padding: 4px 10px;
+  border: 0;
+  background: none;
+  color: var(--ink-dim);
+  font: inherit;
+  cursor: pointer;
+}
+.k-needs-more:hover {
+  color: var(--ink);
+}
+@media (max-width: 1000px) {
+  .k-needs {
+    max-height: none;
+  }
+}
 /* An agent's question in a need row: its questions, their options (one
    picked as a pressed button, several as checkboxes), Other, a preview. */
 .k-ask {
