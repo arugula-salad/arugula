@@ -75,6 +75,9 @@ pub struct DocNewArgs {
     /// Beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in).
     #[serde(default)]
     pub beside: Option<PaneArg>,
+    /// Only your person sees it: kept on this machine, never the team's, even in a team's project.
+    #[serde(default)]
+    pub private: bool,
 }
 
 fn default_layout() -> DocLayoutArg {
@@ -149,7 +152,7 @@ Every fence is checked before anything is written: a bad chart, tile, drawing or
 pub static DOC: &[Kind] = &[
     Kind {
         name: "new",
-        description: "Make a Doc and its outline (each section's heading and intent). Returns the block and section ids to fill in order. Layout: tabs for many prototypes or long parts; prototype for a whole-screen one. When the current project (your block's, else your session's, else your clone's repo's, else the default) is a team's, a new Doc goes in it on Arugula; else it stays here.",
+        description: "Make a Doc and its outline (each section's heading and intent). Returns the block and section ids to fill in order. Layout: tabs for many prototypes or long parts; prototype for a whole-screen one. In a team's project (yours, else the default) a new Doc is the team's on Arugula; else it stays here. private: true keeps it here, for your person only.",
         schema: schema_for_type::<DocNewArgs>,
         flag: None,
     },
@@ -265,6 +268,9 @@ enum Home {
 const TEAM_UNREACHABLE: &str =
     "Arugula cloud can't be reached, and a team machine's Docs live in the team's project: try again when it's back.";
 
+/// Said when `private` is asked on a team machine.
+const TEAM_PRIVATE: &str = "a team machine's Docs are the team's; a private Doc is made on your person's own machine";
+
 /// The home a project choice means: a team's project is the team's, a
 /// personal one is never a Doc's home (the machine is), and no answer is
 /// the machine too, which says why. A team machine (known without the
@@ -278,9 +284,17 @@ fn home_of(chosen: Result<Chosen, String>, team_machine: bool) -> Home {
     }
 }
 
+/// A private Doc: the library whatever the project, never a team machine's.
+fn private_home(team_machine: bool) -> Home {
+    if team_machine { Home::Refused(TEAM_PRIVATE) } else { Home::Library(None) }
+}
+
 /// `doc new`'s home for this call. Only the owner's own agents act as the
 /// owner in a team's project.
-async fn home(call: &Call<'_>) -> Home {
+async fn home(call: &Call<'_>, private: bool) -> Home {
+    if private {
+        return private_home(call.app().control.is_team());
+    }
     if call.owners_own("a team's Doc").await.is_err() {
         return Home::Library(None);
     }
@@ -302,7 +316,7 @@ async fn doc_new(call: &Call<'_>, a: DocNewArgs) -> Out {
         }
     }
     let (beside, host) = call.beside(a.beside.as_ref()).await?;
-    let kept = match home(call).await {
+    let kept = match home(call, a.private).await {
         Home::Team(chosen) => return doc_new_team(call, a.title, sections, layout, beside, host, chosen).await,
         Home::Library(why) => why,
         Home::Refused(why) => return Err(why.into()),
@@ -362,6 +376,7 @@ async fn doc_new(call: &Call<'_>, a: DocNewArgs) -> Out {
     let sections = outline["sections"].clone();
     let ids: Vec<&str> = sections.as_array().into_iter().flatten().filter_map(|s| s["id"].as_str()).collect();
     let home = match &kept {
+        None if a.private => " It is kept on this machine, only your person sees it.".to_owned(),
         Some(why) => format!(" It is kept on this machine; control didn't name a team's project ({why})."),
         None => " It is kept on this machine.".to_owned(),
     };
@@ -772,6 +787,15 @@ mod tests {
         assert!(matches!(home_of(Ok(chosen(true, Rule::Linked("acme/app".into()))), false), Home::Team(_)));
         assert!(matches!(home_of(Ok(chosen(false, Rule::Personal)), false), Home::Library(None)));
         assert!(matches!(home_of(Ok(chosen(false, Rule::Linked("acme/app".into()))), false), Home::Library(None)));
+    }
+
+    /// Arugula #1649: `private` keeps a Doc in the library whatever the
+    /// project, and a team machine, whose Docs are the team's, refuses it.
+    #[test]
+    fn a_private_doc_is_the_librarys_and_a_team_machine_refuses_it() {
+        assert!(matches!(private_home(false), Home::Library(None)));
+        let Home::Refused(why) = private_home(true) else { panic!("a team machine made a private Doc") };
+        assert!(why.contains("a private Doc is made on your person's own machine"), "{why}");
     }
 
     /// A personal machine that can't reach control keeps its Docs on the
