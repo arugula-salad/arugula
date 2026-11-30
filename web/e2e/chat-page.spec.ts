@@ -133,6 +133,13 @@ test.describe("computer", () => {
     await expect(thread.locator('[data-kit="composer"]')).toBeVisible();
     await thread.getByRole("textbox", { name: "Reply in thread" }).press("Escape");
     await expect(thread).toHaveCount(0);
+    // From nowhere in particular too (#1643).
+    await page.goto(`/p/${P}/chat/${GENERAL}?thread=1`);
+    await expect(thread.locator("[data-msg]")).toHaveCount(2);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("Escape");
+    await expect(thread).toHaveCount(0);
+    await expect(page).not.toHaveURL(/thread=/);
   });
 
   test("a thread's reply box takes files as the room's does (#1557): a drop on it or on its replies is outlined, then a chip in the reply, never the room's; a paste too", async ({ page }) => {
@@ -562,6 +569,58 @@ test.describe("A room as a pane (Arugula #1522)", () => {
     await thread.locator("[data-thread-back]").click();
     await expect(view).toBeVisible();
     await expect(view.getByRole("textbox", { name: "Message #agents" })).toBeVisible();
+  });
+
+  test("Esc in a pane's thread goes back to its room, in that pane; the page and the board stay (#1643)", async ({ page }) => {
+    await open(page, `/p/${P}/boards/${PI}`);
+    await expect(page.locator(`[data-board-desk="${PI}"]`)).toBeVisible();
+    await page.locator("[data-place-add]").click();
+    await page.locator("[data-add-pane-sheet] [data-open-anything] input").fill("#general");
+    await page.locator(`[data-add-pane-sheet] [data-open-anything-row="${GENERAL}"] .k-row-line`).click();
+    const pane = page.locator('[data-pane-kind="room"]');
+    const view = pane.locator(`[data-room-view="${GENERAL}"]`);
+    const thread = pane.locator('[data-thread-panel="1"]');
+    const url = page.url();
+    const shown = await posted(page);
+    for (const from of ["nowhere", "the thread"] as const) {
+      await view.locator('[data-thread-footer="1"]').click();
+      await expect(thread).toBeVisible();
+      if (from === "nowhere") await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      else await thread.locator('[data-msg="4"]').click();
+      await page.keyboard.press("Escape");
+      await expect(thread).toHaveCount(0);
+      await expect(view.locator('[data-msg="1"]')).toBeVisible();
+      // Not a step back on the page: the board, its lanes and the pane stay.
+      expect(page.url()).toBe(url);
+      await expect(page.locator('[data-place-pane="lanes"]')).toBeVisible();
+      expect(await posted(page)).toEqual(shown);
+    }
+    // A menu in the pane takes Esc first; the thread stays.
+    await view.locator('[data-thread-footer="1"]').click();
+    await thread.locator('[data-msg="4"]').hover();
+    await thread.locator('[data-msg="4"] [data-msg-more]').click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(thread).toBeVisible();
+  });
+
+  test("Esc is the focused pane's: with the board's lanes focused, a pane's thread stays (#1643)", async ({ page }) => {
+    await open(page, `/p/${P}/boards/${PI}`);
+    await expect(page.locator(`[data-board-desk="${PI}"]`)).toBeVisible();
+    await page.keyboard.press("g");
+    await page.keyboard.press("a");
+    const pane = page.locator('[data-pane-kind="room"]');
+    await pane.locator(`[data-room-view="${AGENTS}"] [data-thread-footer="2"]`).click();
+    const thread = pane.locator('[data-thread-panel="2"]');
+    await expect(thread).toBeVisible();
+    // The board's own pane, focused.
+    const lanes = page.locator('[data-place-pane="lanes"]');
+    await lanes.dispatchEvent("pointerdown");
+    await expect(lanes).toHaveAttribute("data-pane-focused", "");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("Escape");
+    await expect(thread).toBeVisible();
   });
 
   test("in Chat, o opens a board's channel as a pane on its board; #agents has no board to open on", async ({ page }) => {

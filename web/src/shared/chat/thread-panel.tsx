@@ -22,12 +22,27 @@ import { Kbd } from "../kit/kbd";
 import { control } from "../controls";
 import { useBinding } from "../keys";
 import { isAgentRoom } from "./agent-rooms";
+import { escapeTaken } from "../ui/menu";
+import { dialogUp } from "../ui/modal";
 import { composerLine } from "./tags";
 
 /** The head's width under which Follow goes into ⋯ (Close stays). Measured:
  * the title (52px), Follow (75), Close (25), the gaps and padding fit in
  * 200px, and 300 leaves about 100px for the room's name beside them. */
 const THREAD_FOLD = 300;
+
+/** Popovers that take Escape themselves, before the thread. */
+const OWNS_ESCAPE = ".menu, .prompt, [role=menu], [data-react-menu], [data-msg-menu], [data-emoji-picker], .mention-pick, .mention-pop";
+
+/** Whether the keys are this thread's: on its own page, or in the focused
+ * pane, with focus nowhere else (another pane, the agent panel). */
+function keysHere(el: HTMLElement | null): boolean {
+  const pane = el?.closest(".k-pane");
+  if (!el || !pane) return !!el;
+  const at = document.activeElement;
+  if (at && at !== document.body && !pane.contains(at)) return false;
+  return pane.classList.contains("is-focused") || pane.contains(at);
+}
 
 /** `inPanel`: drawn in the agent panel (Lift 4, #1480), whose head says
  * where you are and whose one Back (and Esc) closes it, with Follow in its
@@ -55,9 +70,12 @@ export function ThreadPanel({
 }) {
   useSubscribe((fn) => store.subscribe(fn));
   const api = usePlatformApi();
-  // In place, Esc goes back to the room from anywhere on the page (from the
-  // reply box too, below).
-  useBinding(inPlace ? { ...control("chat.thread-back"), when: () => !document.querySelector(".menu, .prompt, [data-react-menu], [data-msg-menu], [data-emoji-picker], .mention-pick"), run: close } : null, [inPlace, close]);
+  // Esc goes back to the room (from the reply box too, below), once a menu
+  // or a dialog has had it: in Chat from anywhere on the page, in a pane
+  // when it's the focused one (Arugula #1643). The panel's thread is the
+  // panel's Back.
+  const self = useRef<HTMLElement>(null);
+  useBinding(inPanel ? null : { ...control("chat.thread-back"), when: (e) => !escapeTaken(e) && !dialogUp() && !document.querySelector(OWNS_ESCAPE) && keysHere(self.current), run: close }, [inPanel, close]);
   const tokens = useRoomTokens(room.id);
   const t = store.threads.get(room.id, parent);
   const first = t?.parent ?? null;
@@ -138,13 +156,15 @@ export function ThreadPanel({
   const toNewest = () => anchor.toBottom();
   return (
     <aside
+      ref={self}
       class={inPlace ? "chat-thread chat-thread-panel" : "chat-details chat-thread-panel"}
       data-thread-in-place={inPlace ? "" : undefined}
       aria-label="Thread"
       data-thread-panel={parent}
       onKeyDown={(e) => {
-        if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
-        if (document.querySelector("[data-react-menu], [data-msg-menu], [data-emoji-picker], .mention-pick, .menu, .prompt")) return;
+        // A menu in the thread that shut on this Escape took it (Arugula #1643).
+        if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || escapeTaken(e)) return;
+        if (document.querySelector(OWNS_ESCAPE)) return;
         if ((e.target as Element | null)?.closest(".msg-edit")) return;
         // Taken: the reply box's Escape closes the thread, not leaves the box (Arugula #1615).
         e.preventDefault();
