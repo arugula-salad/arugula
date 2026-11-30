@@ -18,7 +18,7 @@ func ideaInstructions(by name: String) -> String {
     """
     A new idea from \(name), on their phone. Their words are below.
 
-    Ask at most two short questions here, in this thread, if you need to. Then write a project Doc that sets the idea out (the arugula doc tool, in this project), with a prototype section when one fits, and post its link here. When \(name) says so, turn the Doc into a board with its rows.
+    Ask at most two short questions here, in this thread, if you need to. Then write a project Doc that sets the idea out, in this project, with a prototype section when one fits, and post its link here. On Arugula's hosted box the tool is `create_session_doc` (then `fill_session_doc` for a section you left to fill later); in an agent block on one of their machines it's the arugula `doc` tool (kind `new` for its outline, then `fill` for each section). When \(name) says so, turn the Doc into a board with its rows.
     """
 }
 
@@ -209,7 +209,7 @@ struct NewSheet: View {
             let prompt = """
             \(issue.body)
 
-            This is Arugula issue #\(issue.number) (\(issue.id)) in project \(p.id). Talk with them in its thread (post_thread with room \(issue.id), and read_thread there for their answers).
+            This is Arugula issue #\(issue.number) (\(issue.id)) in project \(p.id). Talk with them in its thread (post_thread with room \(issue.id), and read_thread there for their answers). You're an agent block on \(m.machine.name), so the Doc is the arugula `doc` tool's: kind `new`, then `fill`.
             """
             _ = try await m.request("POST", "/api/blocks", [
                 "type": "agent",
