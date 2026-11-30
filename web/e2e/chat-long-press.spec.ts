@@ -1,7 +1,8 @@
 // Arugula #1549: a long press on a message opens its menu only while the
 // finger stays still. A drag over the messages scrolls and opens nothing, at
 // the bottom of the list too, where it scrolls nothing; the menu shuts on a
-// tap outside it, Escape and Back, and Back leaves the room where it was. On
+// tap outside it, Escape and Back, and Back leaves the room where it was;
+// lifting the finger leaves it open (Arugula #1631). On
 // the chat-scroll fixture (the shared message list, no daemon behind it), at
 // 390×844 with touch, in Chrome: the drags are real touches over CDP, so the
 // browser scrolls (and cancels the pointer) as it does under a finger.
@@ -53,12 +54,16 @@ async function drag(page: Page, cdp: CDPSession, from: { x: number; y: number },
   await touch(cdp, "touchEnd");
 }
 
+/** A still press opens the sheet; the finger lifts over it, and it stays
+ * (Arugula #1631): the lift's click doesn't choose the row under it. */
 async function press(page: Page, cdp: CDPSession) {
   const at = await onMessage(page);
   await touch(cdp, "touchStart", at);
   await page.waitForTimeout(500);
   await expect(menu(page)).toBeVisible();
   await touch(cdp, "touchEnd");
+  await page.waitForTimeout(300);
+  await expect(menu(page)).toBeVisible();
 }
 
 test("a drag over the messages scrolls and opens no menu", async ({ page }) => {
@@ -89,7 +94,7 @@ test("a finger that drifts within a few pixels is still a press", async ({ page 
   await touch(cdp, "touchEnd");
 });
 
-test("a still press opens the menu; a tap outside, Escape and Back each close it", async ({ page }) => {
+test("a still press opens the menu, which stays when the finger lifts; a tap outside, Escape and Back each close it", async ({ page }) => {
   const cdp = await open(page);
   const url = page.url();
 
@@ -103,15 +108,10 @@ test("a still press opens the menu; a tap outside, Escape and Back each close it
   await page.keyboard.press("Escape");
   await expect(menu(page)).toHaveCount(0);
 
-  // Back shuts the sheet, and the room stays. With the finger still down:
-  // here the lift that ends a press shuts the sheet too, entry and all, and a
-  // Back after it would leave the page (Arugula #1609).
-  await touch(cdp, "touchStart", await onMessage(page));
-  await page.waitForTimeout(500);
-  await expect(menu(page)).toBeVisible();
+  // Back shuts the sheet, and the room stays.
+  await press(page, cdp);
   await page.evaluate(() => history.back());
   await expect(menu(page)).toHaveCount(0);
-  await touch(cdp, "touchEnd");
   await page.waitForTimeout(300);
   expect(page.url()).toBe(url);
   await expect(page.locator(`[data-room="${ROOM}"]`)).toBeVisible();
