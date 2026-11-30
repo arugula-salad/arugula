@@ -131,7 +131,7 @@ export function DocsPage({ project, shared }: { project?: string; all?: boolean;
   const one = project ? session.project(project) : undefined;
   const p = one ?? (shared ? docsHome() : undefined);
   if (project && !one) return <Missing what="That project isn't one of yours (or it's gone)." />;
-  if (!p) return session.state === "ready" && !docsHome() ? <EmptyState where="page" data-docs-none title="No Docs yet." why="Ask any agent for a Doc (a write-up, a plan, a comparison) and it keeps it here." /> : null;
+  if (!p) return session.state === "ready" && !docsHome() ? <EmptyState where="page" shapes data-docs-none title="No Docs yet." why="Ask any agent for a Doc (a write-up, a plan, a comparison) and it keeps it here." /> : null;
   return <DocList key={p.id} p={p} shared={shared} />;
 }
 
@@ -198,7 +198,7 @@ function DocList({ p, shared }: { p: PlatformProject; shared?: boolean }) {
     ],
     [p.id, team],
   );
-  const empty = <EmptyState where="page" data-docs-none title="No Docs yet." why="Ask any agent for a Doc (a write-up, a plan, a comparison) and it keeps it here." />;
+  const empty = <EmptyState where="page" shapes data-docs-none title="No Docs yet." why="Ask any agent for a Doc (a write-up, a plan, a comparison) and it keeps it here." />;
   return (
     <div class="docs-place" data-docs-page data-docs-mode={mode.kind} data-work>
       <header class="docs-head">
@@ -671,7 +671,7 @@ export function ProjectDocs({ p }: { p: PlatformProject }) {
   return (
     <>
       <SectionHead title="Docs" all={all} onAll={(e) => follow(e, all)} data="project-docs-link" />
-      {list.length === 0 && <EmptyState where="page" title="No Docs yet." why="Ask any agent for a Doc (a write-up, a plan, a comparison) and it keeps it here." />}
+      {list.length === 0 && <EmptyState where="page" shapes title="No Docs yet." why="Ask any agent for a Doc (a write-up, a plan, a comparison) and it keeps it here." />}
       <div data-project-docs>
         <DocRows p={p} list={list.slice(0, 5)} />
       </div>
