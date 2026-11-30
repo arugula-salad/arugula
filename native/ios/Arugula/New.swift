@@ -231,17 +231,20 @@ struct NewSheet: View {
 struct IdeaLine: Identifiable {
     let issue: Issue
     let session: SessionWave.Row?
+    /// The Doc its agent posted in its thread (Arugula #1266): tapping the
+    /// row opens it.
+    var doc: DocRef?
     var id: String { issue.id }
 
     var says: String {
-        guard let s = session else { return "on a machine, or not started" }
+        guard let s = session else { return doc == nil ? "on a machine, or not started" : "Doc ready" }
         if s.waiting != nil { return s.question ?? "asks you" }
         switch s.state {
         case "queued", "starting": return "starting…"
         case "working", "running": return "writing…"
         case "failed", "error": return "failed"
         case "stopped": return "stopped"
-        default: return "replied"
+        default: return doc == nil ? "replied" : "Doc ready"
         }
     }
 
