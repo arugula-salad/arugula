@@ -15,8 +15,8 @@
 import { isAgentRoom, isAgentsRoom, isBoardChannel, roomTags, tagProjects } from "./agent-rooms";
 import { boardTitle, useLedBoards, useProjectsBoards } from "./project-boards";
 import { TAG_RULE, tagAt, tagOptions, tagsIn, type RoomTags, type TaggedMessage } from "./tags";
-import { Fragment, type ComponentChildren } from "preact";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { createContext, Fragment, type ComponentChildren } from "preact";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { chat, type PaneQuote } from "../chat-store";
 import type { ChatMessage, ChatRoom, ChatThreadAgent, ChatToGithub } from "../proto";
 import { AgentsChip } from "./agents-chip";
@@ -312,6 +312,8 @@ export function RoomBody({
    * moves through rooms (`j`, `k`), which the next press should reach. */
   still?: boolean;
 }) {
+  // Its own composer's handle: a drop on its list, a reply or a quote goes there, not to another room's on the page (Arugula #1645).
+  const here = useComposeHandle();
   useSubscribe((fn) => chat.subscribe(fn));
   // "Reply in thread" opens the thread where this room is shown (#106).
   const { nav } = usePlatformApi();
@@ -441,7 +443,7 @@ export function RoomBody({
   };
 
   return (
-    <>
+    <ComposeAt.Provider value={here}>
       {!chip && <RoomAgents room={room.id} />}
       <div
         class={`thread-list${dropping ? " dropping" : ""}`}
@@ -452,7 +454,7 @@ export function RoomBody({
         tabIndex={0}
         data-room={room.id}
         onScroll={() => anchor.onScroll()}
-        {...(current.writable ? dropTarget(setDropping, (f) => composeRef.current?.attach(f)) : {})}
+        {...(current.writable ? dropTarget(setDropping, (f) => here.current?.attach(f)) : {})}
       >
         {loaded?.older && (
           <button class="chat-older" onClick={more} data-room-older>
@@ -496,13 +498,13 @@ export function RoomBody({
                   room={current}
                   m={m}
                   prev={prev}
-                  reply={(q) => composeRef.current?.reply(q)}
+                  reply={(q) => here.current?.reply(q)}
                   setError={setError}
                   editing={editing === m.seq}
                   setEditing={(on) => {
                     setEditing(on ? m.seq : null);
                     // Back to the composer once the edit is saved or cancelled.
-                    if (!on) composeRef.current?.focus();
+                    if (!on) here.current?.focus();
                   }}
                   relative={embedded}
                   tokens={tokens}
@@ -526,21 +528,32 @@ export function RoomBody({
           {readOnly(current)}
         </p>
       )}
-    </>
+    </ComposeAt.Provider>
   );
 }
 
-// The composer's handle for "Quote in reply" (one is shown at a time), and
-// the thread panel's own beside it (#106).
-type ComposeHandle = { current: { reply(text: string): void; focus(): void; attach(files: File[]): void; insert(text: string): void; fill(text: string): void } | null };
+// A composer's handle: what a quote, a reply, a mention or a dropped file
+// puts in it. Each room and thread on the page has its own (ComposeAt), so
+// one dropped on a pane's thread goes to that thread's reply box, not the
+// sidebar's (Arugula #1645). The last room's and thread's are kept here
+// too, for what comes from outside a room (fillComposer).
+export type ComposeHandle = { current: { reply(text: string): void; focus(): void; attach(files: File[]): void; insert(text: string): void; fill(text: string): void } | null };
 const composeRef: ComposeHandle = { current: null };
+const threadComposeRef: ComposeHandle = { current: null };
+
+/** The handle of the room or thread a composer, a message or a list is in. */
+export const ComposeAt = createContext<ComposeHandle | null>(null);
+
+/** A handle of a room's or thread's own, to give its tree as ComposeAt. */
+export function useComposeHandle(): ComposeHandle {
+  return useState<ComposeHandle>(() => ({ current: null }))[0];
+}
 
 /** Put `text` in the open room's composer, in place of its draft, to edit and send (the Overview's invitation, Lift 9). False with no room open. */
 export function fillComposer(text: string): boolean {
   composeRef.current?.fill(text);
   return !!composeRef.current;
 }
-export const threadComposeRef: ComposeHandle = { current: null };
 
 /** One message: its author and time, its text, the pane it names, and its
  * tools (quote in reply, copy link, edit and delete for its author). */
@@ -592,6 +605,7 @@ export function RoomMessage({
    * worked out once by the list, not by each message (#438). */
   tokens?: Map<string, string>;
 }) {
+  const here = useContext(ComposeAt);
   // An agent's name is its tab (#632), so a post from another of its
   // sessions starts a head of its own rather than reading as the last one's.
   const head =
@@ -680,7 +694,7 @@ export function RoomMessage({
   // as the session's, apart from people's.
   const said = saidOf(m);
   // Who it went to (Arugula #1560): an icon after the time, or under it in the gutter.
-  const receipt = <MentionStatus room={room} m={m} seen={seen} insert={(t) => (inThread ? threadComposeRef : composeRef).current?.insert(t)} />;
+  const receipt = <MentionStatus room={room} m={m} seen={seen} insert={(t) => (here ?? (inThread ? threadComposeRef : composeRef)).current?.insert(t)} />;
   return (
     <div
       class={`thread-msg${head ? " first" : ""}${mine ? " mine" : ""}${forMe ? " for-me" : ""}${m.agent ? " by-agent" : ""}${said ? " by-session" : ""}`}
@@ -992,7 +1006,8 @@ export function RoomCompose({
   target?: string;
 }) {
   const key = thread ? `chat.draft:thread:${room.id}:${thread.parent}` : `chat.draft:room:${room.id}`;
-  const handle = thread ? threadComposeRef : composeRef;
+  const own = useContext(ComposeAt);
+  const last = thread ? threadComposeRef : composeRef;
   const [also, setAlso] = useState(false);
   // Who it wakes, once chosen: until then the thread's lead (#647).
   const [chosen, setChosen] = useState<string[] | null>(null);
@@ -1034,8 +1049,9 @@ export function RoomCompose({
     el.style.height = `${Math.min(el.scrollHeight, innerHeight * 0.4)}px`;
     if (box) box.style.minHeight = "";
   }, [text]);
-  useEffect(() => {
-    handle.current = {
+  // Before it's drawn: a drop on its list as soon as it shows finds it.
+  useLayoutEffect(() => {
+    const h: ComposeHandle["current"] = {
       reply(q: string) {
         setText((t) => `${q.split("\n").map((l) => `> ${l}`).join("\n")}\n${t}`);
         input.current?.focus();
@@ -1052,10 +1068,11 @@ export function RoomCompose({
         placeCaret(Infinity, true);
       },
     };
+    for (const at of [own, last]) if (at) at.current = h;
     return () => {
-      handle.current = null;
+      for (const at of [own, last]) if (at?.current === h) at.current = null;
     };
-  }, [files.add]);
+  }, [files.add, own]);
 
   const caret = input.current?.selectionStart ?? text.length;
   // Esc shuts the lists until what's before the caret changes; the next Esc
