@@ -8,6 +8,7 @@
 // over a fake control), upright and on its side with touch, and at 1440×900.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
+import { open as openDaemon, openSettingsPage } from "./helpers";
 
 const P = "prj_aaaa0002";
 const PI = "brd_00000000000000000000000000000003";
@@ -193,3 +194,49 @@ for (const w of [760, 900])
       await expect(page).toHaveURL(DOCS);
     });
   });
+
+// A dialog a link's `#…` opens on the machine's page (the desktop app's
+// Daemon menu's `#developer`, `#getting-started=…`): a step to `#…` is a new
+// entry, not a Back, so it opens over whatever is open, a sheet's entry and
+// all. The opener puts the address back to `/`, as it always did, and Back
+// closes the dialog there. On the suite's daemon, at 1440×900.
+test.describe("a dialog a link's #… opens", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+  const developer = (page: Page) => page.getByRole("dialog", { name: "Developer settings" });
+  const addMachine = (page: Page) => page.getByRole("dialog", { name: "Add a machine" });
+  const home = (page: Page) => expect.poll(() => page.evaluate(() => location.pathname + location.hash)).toBe("/");
+
+  // `#developer` is heard on the open page too; `#getting-started=…` only as the page loads.
+  for (const [hash, dialog, load] of [
+    ["#developer", developer, false],
+    ["#getting-started=agents", addMachine, true],
+  ] as const)
+    test(`${hash} opens its dialog; Back closes it and the page stays`, async ({ page }) => {
+      await openDaemon(page);
+      if (load) await page.goto("about:blank");
+      await page.goto(`/${hash}`);
+      await expect(dialog(page)).toBeVisible();
+      await home(page);
+      await page.goBack();
+      await expect(dialog(page)).toHaveCount(0);
+      await home(page);
+    });
+
+  test("#developer opens its dialog over Settings, the Settings page's entry under it", async ({ page }) => {
+    await openDaemon(page);
+    await openSettingsPage(page);
+    await page.goto("/#developer");
+    await expect(developer(page)).toBeVisible();
+    await home(page);
+  });
+
+  test("#developer just after a dialog shut by Escape still opens", async ({ page }) => {
+    await openDaemon(page);
+    await page.goto("/#developer");
+    await expect(developer(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(developer(page)).toBeHidden();
+    await page.goto("/#developer");
+    await expect(developer(page)).toBeVisible();
+  });
+});

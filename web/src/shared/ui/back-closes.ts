@@ -68,16 +68,32 @@ history.replaceState = (data: unknown, unused: string, url?: string | URL | null
   replace(kept, unused, url);
 };
 
+// A link to `#…` on this page (`/#developer`) is a step to a new entry
+// that fires popstate too: not a Back. The Navigation API says which.
+let stepped = false;
+(globalThis as { navigation?: EventTarget }).navigation?.addEventListener("navigate", (e) => {
+  stepped = (e as Event & { navigationType?: string }).navigationType !== "traverse";
+});
+
 // Capture, at the window: before the router's own listener.
 addEventListener(
   "popstate",
   (e) => {
+    if (stepped) {
+      // Ours are under it now, as under any step to a new place.
+      stepped = false;
+      floor = entries.length;
+      return;
+    }
     if (ours) {
       ours--;
       e.stopImmediatePropagation();
       if (keep !== null && keep !== here()) replace(history.state, "", keep);
       keep = null;
-      if (!ours && again) ((again = false), flush());
+      if (!ours) {
+        for (const tok of waiting.splice(0)) if (live.has(tok)) enter(tok);
+        if (again) ((again = false), flush());
+      }
       return;
     }
     const t = tokenOf(history.state);
@@ -113,13 +129,18 @@ addEventListener(
 let flushing = false;
 /** One shut while a pop was on its way: popped once that lands. */
 let again = false;
+/** Ones opened while a pop was on its way: their entries go on once it lands. */
+const waiting: string[] = [];
 /** Pop the entries on top that were shut by hand. */
 function flush() {
   // The address is the one being left until the pop lands: wait for it.
   if (ours) return void (again = true);
   if (flushing) return;
   flushing = true;
-  setTimeout(() => {
+  // Straight after the render that shut it (one opened in the same render
+  // has taken its entry over by then), before a reload or a step from
+  // outside the page can start: a pop still on its way would abort it.
+  queueMicrotask(() => {
     flushing = false;
     if (ours) return void (again = true);
     // Gone somewhere since: what's under it stays, spent.
@@ -133,6 +154,18 @@ function flush() {
   });
 }
 
+/** Put `token`'s entry on top: over the page, or in place of one shut by
+ * hand that hasn't been popped yet. */
+function enter(token: string) {
+  const state = history.state && typeof history.state === "object" ? history.state : {};
+  const top = onTop();
+  if (top !== undefined && !live.has(top)) {
+    entries.pop();
+    replace({ ...state, [KEY]: token }, "");
+  } else push({ ...state, [KEY]: token }, "");
+  entries.push(token);
+}
+
 /** While `on`, Back calls `close` instead of leaving the page. */
 export function useBackCloses(on: boolean, close: () => void) {
   const closer = useRef(close);
@@ -141,15 +174,10 @@ export function useBackCloses(on: boolean, close: () => void) {
   useLayoutEffect(() => {
     if (!on) return;
     const token = `${boot}.${++tokens}`;
-    const state = history.state && typeof history.state === "object" ? history.state : {};
-    const top = onTop();
-    // One shut by hand this task: this one takes its entry over.
-    if (top !== undefined && !live.has(top)) {
-      entries.pop();
-      replace({ ...state, [KEY]: token }, "");
-    } else push({ ...state, [KEY]: token }, "");
-    entries.push(token);
     live.set(token, () => closer.current());
+    // A pop on its way would take a new entry instead of its own: wait for it.
+    if (ours) waiting.push(token);
+    else enter(token);
     return () => {
       if (!live.delete(token)) return; // Back shut it: its entry is gone already.
       shutAt = here();
