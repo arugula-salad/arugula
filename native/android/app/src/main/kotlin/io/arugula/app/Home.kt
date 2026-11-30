@@ -6,8 +6,10 @@
 // merged from every machine's panes, the boards' rows, the hosted
 // sessions and the deploys waiting for you (the Inbox's), worst first, each answered where it is (Answer.kt); then the New
 // ideas; then one row per open board, with its lane bar, its count, its lead
-// and what's going on in words; then the people, its channels and DMs. A
-// board's row opens the board's thread, whose Board button opens its lanes.
+// and what's going on in words; then the people, its channels and DMs. The
+// Overview is the zoom's Project level (Arugula #1634): a board's row zooms to
+// its Board level and a ticket there to its Work level (Zoom.kt), each at an
+// address a link opens.
 // New, in every place's heading, tells a board or starts a New idea (New.kt).
 
 package io.arugula.app
@@ -106,7 +108,9 @@ class HomeModel(private val api: Api) {
 
     /** Each open board's thread, by the board's id: its changes come on it. */
     val threads = mutableStateMapOf<String, ChatRoom>()
-    private var project: String? = null
+    /** The project it reads. */
+    var project: String? = null
+        private set
     private var loadedAt = 0L
     private var pending = false
 
@@ -338,6 +342,9 @@ class HomeState(project: Project?, fleet: HomeFleet, model: HomeModel, inbox: Li
     val boards = mutableListOf<BoardLine>()
     val sessions = mutableMapOf<String, List<BoardSession>>()
 
+    /** The sessions on each open card, by `BOARD/ROW` (Arugula #1634): its Work level. */
+    val cards = mutableMapOf<String, List<BoardSession>>()
+
     init {
         if (project != null) build(project, fleet, model, inbox, me)
     }
@@ -420,6 +427,14 @@ class HomeState(project: Project?, fleet: HomeFleet, model: HomeModel, inbox: Li
                 all.minOrNull() ?: Standing.IDLE
             }
             sessions[b.id] = on.sortedWith(compareBy({ it.standing }, { it.name }))
+            // Every open card's sessions, for its Work level.
+            for (r in rows) {
+                if ((r.lane ?: "").endsWith("done")) continue
+                val mine = mutableListOf<BoardSession>()
+                for ((m, p) in panes) if (works(r, b.id, m.machine.id, p)) mine += BoardSession(Peeked.Pane(m, p), m.conversations[p.id] ?: p.name, r.words, m.standing(p))
+                for (s in model.hosted) if (r.pointer?.kind == "issue" && s.issueId == r.pointer.id) mine += BoardSession(Peeked.Hosted(s), "Arugula cloud", r.words, s.standing)
+                cards["${b.id}/${r.id}"] = mine.sortedWith(compareBy({ it.standing }, { it.name }))
+            }
             var says = listOf(Standing.NEEDS, Standing.ASKS, Standing.FAILED, Standing.CHECKS_FAILING, Standing.WAITS, Standing.QUIET, Standing.WORKING, Standing.CHECKS_RUNNING, Standing.REVIEW)
                 .map { st -> st to flight.count { it == st } }.filter { it.second > 0 }.map { (st, n) -> st to "$n ${st.word}" }
             val idle = flight.count { it == Standing.IDLE }
@@ -537,7 +552,8 @@ fun HomeScreen(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveChat) {
                             NeedRow(n, Modifier.testTag("need-${n.id}").clickable {
                                 when (val t = n.target) {
                                     is Need.Target.Pane -> peek = Peeked.Pane(t.m, t.p)
-                                    is Need.Target.OnBoard -> nav.push(Dest.BoardThread(t.board))
+                                    // A board's row zooms to its card's work (Arugula #1634).
+                                    is Need.Target.OnBoard -> nav.zoom(model.levels(t.row?.let { Zoom.Card(t.board.id, it.id) } ?: Zoom.Board(t.board.id)))
                                     is Need.Target.Session -> peek = Peeked.Hosted(t.s)
                                     is Need.Target.Deploy -> heading?.let { h -> h.inbox.later { openOnPlatform(context, h.model.url, t.item.subject.url) } }
                                     is Need.Target.Card -> if (!t.item.seen) heading?.inbox?.later { mark(t.item, seen = true) }
@@ -581,7 +597,7 @@ fun HomeScreen(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveChat) {
                         item { Text("No open boards", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = Face.ui(14.sp), color = Palette.dim) }
                     }
                     items(state.boards, key = { "board-${it.board.id}" }) { b ->
-                        BoardLineRow(b, Modifier.testTag("home-board-${b.board.title}").clickable { nav.push(Dest.BoardThread(b.board)) })
+                        BoardLineRow(b, Modifier.testTag("home-board-${b.board.title}").clickable { nav.push(Dest.BoardLevel(b.board)) })
                         HorizontalDivider(color = Palette.raised)
                     }
                     item { SectionHead("People") }
