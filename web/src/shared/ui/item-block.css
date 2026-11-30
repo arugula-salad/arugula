@@ -2,29 +2,21 @@
    drawn only when it has something to say. Colour is the one scale: ok
    green, warn yellow, danger red, merged purple, muted grey. */
 
-/* The frame is a Card's (shared/ui/card.css): its edge, radius and surface,
-   a head (.item-head) and a body of sections. The sections keep a hairline
-   between them. */
+/* Flat on its pane (Arugula #1629): no card of its own, the parts in a
+   column with a hairline between them. */
 .item-block {
   --item-pad: var(--space-3);
+  display: flex;
+  flex-direction: column;
   color: var(--ink);
   font-size: var(--text-body);
 }
 
-.item-block > .card-body {
-  gap: 0;
-  padding: 0;
-}
-
-.item-block > .card-body:not(:empty) {
-  border-top: 1px solid var(--line);
-}
-
-.item-block .card-body > * {
+.item-block > * {
   padding: var(--space-2) var(--item-pad);
 }
 
-.item-block .card-body > * + * {
+.item-block > * + * {
   border-top: 1px solid var(--line);
 }
 
@@ -32,14 +24,20 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--item-pad);
-  background: var(--card-raised);
+  padding-block: var(--space-3);
 }
 
-.item-kind {
+/* An issue's mark and word, in GitHub's colours as a PR's (#1566). */
+.item-issue {
   display: inline-flex;
   flex: none;
-  color: var(--ink-dim);
+  align-items: center;
+  gap: 3px;
+  color: var(--gh-open);
+}
+
+.item-issue[data-state="closed"] {
+  color: var(--gh-merged);
 }
 
 .item-number {
@@ -57,27 +55,12 @@
 }
 
 .item-source {
-  position: relative;
   display: inline-flex;
   flex: none;
+  align-items: center;
+  gap: var(--space-1);
   color: var(--ink-dim);
-}
-
-.item-live {
-  position: absolute;
-  top: -3px;
-  right: -4px;
-  width: 7px;
-  height: 7px;
-  box-sizing: border-box;
-  border: 1.5px solid var(--done);
-  border-radius: 50%;
-  background: var(--done);
-}
-
-.item-live[data-item-live="paused"] {
-  background: var(--card-raised);
-  border-color: var(--ink-dim);
+  font-size: var(--text-meta);
 }
 
 .item-icon-btn {
@@ -106,7 +89,7 @@
   background: color-mix(in srgb, var(--c) 14%, transparent);
 }
 
-.item-block .card-body > .item-next {
+.item-block > .item-next {
   border-top-color: var(--c);
 }
 
@@ -191,10 +174,12 @@
   gap: var(--space-1);
 }
 
+/* A label: a neutral tag; colour is kept for state (Arugula #1629). */
 .item-label {
   padding: 0 6px;
-  border: 1px solid var(--ink-faint);
-  border-radius: var(--chip-radius);
+  border-radius: var(--radius-control);
+  background: var(--card-raised);
+  color: var(--ink);
 }
 
 .item-avatars {
@@ -276,51 +261,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  padding-top: 0;
 }
 
-.item-tab-list {
-  display: flex;
-  gap: var(--space-4);
-}
-
-.item-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 2px 0;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: none;
-  color: var(--ink-dim);
-  font: inherit;
-  cursor: pointer;
-}
-
-.item-tab[data-tone="danger"] {
-  color: var(--fail);
-}
-
-.item-tab[data-tone="warn"] {
-  color: var(--needs);
-}
-
-.item-tab[aria-selected="true"] {
-  border-bottom-color: currentColor;
-  color: var(--ink);
-}
-
-.item-tab[aria-selected="true"][data-tone="danger"] {
-  color: var(--fail);
-}
-
-.item-tab[aria-selected="true"][data-tone="warn"] {
-  color: var(--needs);
-}
-
-.item-tab-count {
-  font: var(--text-label) var(--font-meta);
-  opacity: 0.85;
+.item-tabs > .k-tabs {
+  margin-inline: calc(-1 * var(--item-pad));
 }
 
 .item-foot {

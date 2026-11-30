@@ -83,8 +83,8 @@ export const BoardsIcon = () => (
   </Svg>
 );
 
-export const ChatIcon = () => (
-  <Svg>
+export const ChatIcon = ({ size = "lg" }: Sized = {}) => (
+  <Svg size={size}>
     <path d="M4.5 6.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H10l-4 3.5v-3.5h0.5a2 2 0 0 1-2-2z" />
   </Svg>
 );
