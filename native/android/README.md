@@ -13,7 +13,8 @@ machine, the terminal) for Kotlin, which it runs on.
   the version and Sign out: `Account.kt`); the Overview's Needs you (answered
   in the row), New ideas, boards and people; Docs, a word that #1364 lists
   them; a board's thread and lanes; chat rooms on the
-  live stream; Machines as one page of machine › session › pane rows (beside
+  live stream, where an ask's link unfurls into the ask, answered there
+  through its board (`AskCard.kt`, #1633); Machines as one page of machine › session › pane rows (beside
   the session's live tab on a tablet), a session a tab at a time, and a
   pane's terminal. Its fonts are fetched
   into the build at a pinned commit and checked, as the iPhone's are. A debug

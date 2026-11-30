@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +53,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -83,7 +86,9 @@ import org.json.JSONObject
 /**
  * Chat's live stream (`GET /api/chat/live`, the core's ChatLive): what to
  * fetch again as it happens. [rooms] moves when the room list's counts or
- * rooms do, [changed] for a room when its messages do, and [epoch] when a new
+ * rooms do, [changed] for a room when its messages do, [objects] for an
+ * object room's target (a board, `brd_…`) when what it's on does (an ask's
+ * card reads again, Arugula #1633), and [epoch] when a new
  * stream starts (its `hello`: anything could have been missed). A dropped
  * stream is opened again; the room on screen is told to control, so nobody
  * is pushed for what they're reading.
@@ -92,6 +97,7 @@ class LiveChat(private val api: Api) {
     var rooms by mutableIntStateOf(0)
         private set
     val changed = mutableStateMapOf<String, Int>()
+    val objects = mutableStateMapOf<String, Int>()
     var epoch by mutableIntStateOf(0)
         private set
     var connected by mutableStateOf(false)
@@ -166,6 +172,7 @@ class LiveChat(private val api: Api) {
                     if (type == "message") rooms++
                 }
                 "room", "read" -> rooms++
+                "object" -> ev.str("target")?.let { objects[it] = (objects[it] ?: 0) + 1 }
                 "inbox" -> {
                     inboxCount = ev.int("count")
                     inbox++
@@ -276,17 +283,37 @@ fun ChatRoomScreen(
     bar: Boolean = true, trailing: @Composable () -> Unit = {}, heading: (@Composable () -> Unit)? = null,
 ) {
     var messages by remember(room.id, thread) { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    // The asks its messages link to, unfurled (Arugula #1633), by message.
+    var asks by remember(room.id, thread) { mutableStateOf<Map<Long, List<AskPreview>>>(emptyMap()) }
     var draft by remember(room.id, thread) { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
     val coroutines = rememberCoroutineScope()
     val list = rememberLazyListState()
+    val nav = LocalNav.current
+    val uris = LocalUriHandler.current
+
+    /** The asks the messages link to, as control unfurls them. */
+    suspend fun loadAsks() {
+        val seqs = messages.filter { !it.deleted && AskLink.mayBeIn(it.text) }.map { it.seq }
+        val got = mutableMapOf<Long, List<AskPreview>>()
+        for (path in askPreviewPaths(room.id, seqs)) {
+            try {
+                got += askPreviews(api.get(path))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+        if (got != asks) asks = got
+    }
 
     suspend fun load() {
         try {
             val path = "/api/chat/rooms/${room.id}/messages" + (thread?.let { "?thread=$it" } ?: "")
             messages = api.get(path).list("messages", ChatMessage::of).sortedBy { it.seq }
             problem = null
+            loadAsks()
             messages.lastOrNull()?.seq?.let { last ->
                 val read = thread?.let { "/api/chat/rooms/${room.id}/threads/$it/read" } ?: "/api/chat/rooms/${room.id}/read"
                 runCatching { api.post(read, JSONObject().put("seq", last)) }
@@ -305,6 +332,9 @@ fun ChatRoomScreen(
         }
     }
     LaunchedEffect(live.changed[room.id], live.epoch) { load() }
+    // An ask's board changed (answered anywhere): its cards read again.
+    val boards = asks.values.flatten().map { it.board }.toSet()
+    LaunchedEffect(boards.associateWith { live.objects[it] }) { if (boards.isNotEmpty()) loadAsks() }
     DisposableEffect(room.id) {
         live.open(room.id)
         onDispose { live.open(null) }
@@ -315,16 +345,30 @@ fun ChatRoomScreen(
     Column(Modifier.fillMaxSize().background(Palette.bg)) {
         if (bar) DetailBar(title ?: room.title) { trailing(); LiveDot(live) }
         heading?.invoke()
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
-            items(shown.size, key = { shown[it].seq }) { i ->
-                val m = shown[i]
-                val prev = shown.getOrNull(i - 1)
-                Column {
-                    if (prev == null || !sameDay(prev.at, m.at)) DayRule(m.at)
-                    MessageView(m, prev != null && continues(prev, m), if (m.isProposal) ({ ProposalCard(api, room, m) }) else null)
+        // An ask's link opens its board at the row, in the app; any other, as before.
+        val handler = remember(uris, nav) {
+            object : UriHandler {
+                override fun openUri(uri: String) {
+                    if (AskLink.of(uri) == null) return uris.openUri(uri)
+                    coroutines.launch { if (!openAsk(api, nav, uri)) uris.openUri(uri) }
                 }
             }
-            item { Spacer(Modifier.height(8.dp)) }
+        }
+        CompositionLocalProvider(LocalUriHandler provides handler) {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
+                items(shown.size, key = { shown[it].seq }) { i ->
+                    val m = shown[i]
+                    val prev = shown.getOrNull(i - 1)
+                    Column {
+                        if (prev == null || !sameDay(prev.at, m.at)) DayRule(m.at)
+                        MessageView(
+                            m, prev != null && continues(prev, m), if (m.isProposal) ({ ProposalCard(api, room, m) }) else null,
+                            asks[m.seq]?.let { cards -> @Composable { for (c in cards) AskCard(api, c) { loadAsks() } } },
+                        )
+                    }
+                }
+                item { Spacer(Modifier.height(8.dp)) }
+            }
         }
         problem?.let { Text(it, Modifier.padding(horizontal = 16.dp), style = Face.mono(12.sp), color = Palette.danger) }
         if (room.writable) {
@@ -393,9 +437,13 @@ private fun DayRule(at: Long) {
 private const val FOLD_LINES = 12
 private const val FOLD_CHARS = 900
 
-/** One message: the avatar beside the first of a run with the name and time on one line, then the text, tight. An approval [card] (Arugula #1599) is drawn in place of its text. */
+/**
+ * One message: the avatar beside the first of a run with the name and time on
+ * one line, then the text, tight. An approval [card] (Arugula #1599) is drawn
+ * in place of its text; [under] it, the asks it links to (Arugula #1633).
+ */
 @Composable
-private fun MessageView(m: ChatMessage, continues: Boolean, card: (@Composable () -> Unit)? = null) {
+private fun MessageView(m: ChatMessage, continues: Boolean, card: (@Composable () -> Unit)? = null, under: (@Composable () -> Unit)? = null) {
     var expanded by remember { mutableStateOf(false) }
     val long = m.text.length > FOLD_CHARS || m.text.split('\n').size > FOLD_LINES
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (continues) 2.dp else 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -420,6 +468,7 @@ private fun MessageView(m: ChatMessage, continues: Boolean, card: (@Composable (
                 ChatText(if (long && !expanded) fold(m.text) else m.text)
                 if (long) Text(if (expanded) "Show less" else "Show more", Modifier.clickable { expanded = !expanded }, style = Face.mono(12.sp, FontWeight.Bold), color = Palette.accent)
             }
+            under?.invoke()
             if (m.edited) Text("(edited)", style = Face.mono(10.sp), color = Palette.muted)
             for (f in m.files) Text("📎 $f", style = Face.mono(12.sp), color = Palette.subtle)
             if (m.reactions.isNotEmpty()) {
