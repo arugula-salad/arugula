@@ -17,9 +17,10 @@ and wherever someone is speaking for the project.
 
 ## Reporting
 
-Email **hello@arugula.io** with what happened, where (links help) and who
-was involved. A maintainer reads it, and we keep who reported it private.
-If the report is about a maintainer, say so and someone else handles it.
+Email **conduct@arugula.io** with what happened, where (links help) and who
+was involved. It reaches both maintainers, and we keep who reported it
+private. If the report is about one of us, say so: the other handles it, and
+the one it's about takes no part.
 
 ## What happens
 
