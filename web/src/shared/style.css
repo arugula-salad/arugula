@@ -7992,18 +7992,15 @@ button.thread-quote:hover {
   align-items: stretch;
 }
 
-/* A new issue's draft: the text once, the actions in the footer. */
-.forge-new {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  flex: 1 0 auto;
-  max-width: 760px;
+/* A new issue's draft (Arugula #1629): an item block's parts, its mark grey
+   until it's sent, the text once, the actions in the footer. */
+.forge-new .item-issue:not([data-state="open"]) {
+  color: var(--ink-dim);
 }
 
 .forge-new-who {
   margin: 0;
-  font-size: var(--text-meta);
+  color: var(--ink-dim);
 }
 
 .forge-new-who b {
@@ -8011,7 +8008,7 @@ button.thread-quote:hover {
 }
 
 .forge-new-title {
-  margin: 0 0 10px;
+  margin: 4px 0 10px;
   font-size: var(--text-title);
   line-height: 1.3;
   text-wrap: pretty;
@@ -8021,132 +8018,54 @@ button.thread-quote:hover {
   opacity: 0.5;
 }
 
-.forge-status {
-  font-size: var(--text-meta);
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--section);
-}
-
-.forge-status.asked {
-  border-color: color-mix(in srgb, var(--needs) 45%, transparent);
-}
-
-.forge-status.ok {
-  border-color: color-mix(in srgb, var(--done) 45%, transparent);
-}
-
-.forge-status.bad {
-  border-color: color-mix(in srgb, var(--fail) 55%, transparent);
-  color: var(--fail);
-}
-
-.forge-status-note {
-  margin: 4px 0;
+.forge-new-note {
+  display: block;
+  color: var(--ink-dim);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.forge-field {
+.forge-new-edit {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-2);
 }
 
-.forge-field > span {
-  font-size: var(--text-label);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: var(--track-caps);
-  color: var(--ink-dim);
-}
-
-.forge-field input,
-.forge-field textarea,
-.forge-compose textarea {
-  width: 100%;
-}
-
-.forge-field input {
-  font-size: var(--text-title);
-  font-weight: 600;
-}
-
-.forge-field textarea {
-  font: var(--text-meta)/1.5 var(--font-mono);
+.forge-new-body,
+.forge-new-edit .forge-new-text {
   min-height: 320px;
+}
+
+.forge-new-body {
+  width: 100%;
+  font: var(--text-meta)/1.5 var(--font-mono);
   resize: vertical;
 }
 
-.forge-preview {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  padding: 10px 12px;
-  min-height: 320px;
-}
-
-.forge-tabs {
-  display: flex;
-  gap: 2px;
-}
-
-.forge-tabs button {
-  font-size: var(--text-meta);
-  color: var(--ink-dim);
-  border-bottom: 2px solid transparent;
-  padding: 2px 8px 4px;
-}
-
-.forge-tabs button[aria-selected="true"] {
-  color: var(--ink);
-  border-bottom-color: var(--accent);
-}
-
 .forge-new-foot {
-  flex-direction: column;
-  align-items: stretch;
-}
-
-.forge-new-foot .forge-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
   align-items: center;
-}
-
-.forge-spacer {
-  flex: 1;
+  background: var(--canvas);
 }
 
 .forge-as {
-  font-size: var(--text-label);
-}
-
-.forge-compose {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.forge-compose label {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: var(--text-meta);
+  margin-left: auto;
+  color: var(--ink-dim);
 }
 
 /* On a phone the main buttons share the row, big enough to tap. */
 @container (max-width: 460px) {
-  .forge-new-foot .forge-actions button {
+  .forge-new-foot > .k-button {
     flex: 1 1 auto;
-    padding: var(--space-2) 10px;
-    font-size: var(--text-body);
   }
 
-  .forge-new-foot .forge-actions button.forge-drop {
-    flex: 0 0 auto;
+  .forge-new-foot > .forge-drop {
+    flex: none;
   }
 
-  .forge-new-foot .forge-spacer,
-  .forge-new-foot .forge-actions .forge-as {
+  .forge-new-foot > .forge-as {
     display: none;
   }
 }

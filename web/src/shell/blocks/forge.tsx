@@ -32,10 +32,11 @@ import { ItemBlock, type ItemFact, type ItemSource, type ItemState, type ItemTab
 import { Chip, StateChip, type Tone } from "../../shared/ui/state-chip";
 import { Bar } from "../../shared/ui/bar";
 import { isPrState, PrMark } from "../../shared/kit/pr-mark";
-import { ExternalIcon } from "../../shared/ui/icons";
+import { ExternalIcon, IssueIcon } from "../../shared/ui/icons";
 import { Button } from "../../shared/kit/button";
-import { Choice } from "../../shared/kit/field";
-import { Mark } from "../../shared/kit/state-mark";
+import { Choice, TextField } from "../../shared/kit/field";
+import { Mark, type State } from "../../shared/kit/state-mark";
+import { Tabs } from "../../shared/kit/tabs";
 import { Sheet } from "../../shared/kit/sheet";
 import { useBindings, type Binding } from "../../shared/keys";
 import { control } from "../../shared/controls";
@@ -477,147 +478,134 @@ function NewIssueBlock({ client, id, s }: { client: Client; id: PaneId; s: Forge
   };
   const drop = () => void call("drop", {}, "couldn't discard the draft").then((ok) => ok && setMode("view"));
   const as = s.me && s.login ? `as ${s.me} on ${s.login}` : "with your forge login";
-  const tag = !waiting ? (n.status === "waiting" ? "opening" : n.status === "dropped" ? "discarded" : n.status) : revising ? "revising" : "draft";
+  // Its state as an issue's mark and word: a draft is grey, as GitHub's.
+  const word = !waiting ? (n.status === "waiting" ? "Opening" : n.status === "dropped" ? "Discarded" : "Open") : revising ? "Revising" : "Draft";
 
   let foot: ComponentChildren = null;
   if (waiting && mayWrite) {
     if (mode === "edit") {
       foot = (
-        <div class="ws-actions forge-actions">
-          <button class="primary small" data-new-send disabled={busy !== null || !title.trim()} onClick={send}>
+        <>
+          <Button kind="primary" data-new-send disabled={busy !== null || !title.trim()} onClick={send}>
             {busy === "answer" ? "Sending…" : "Send"}
-          </button>
-          <button class="secondary small" onClick={() => setMode("view")}>Cancel</button>
-          <span class="forge-spacer" />
-          <span class="dim forge-as">{as}</span>
-        </div>
+          </Button>
+          <Button onClick={() => setMode("view")}>Cancel</Button>
+        </>
       );
     } else if (mode === "ask") {
       foot = (
-        <div class="forge-compose">
-          <label>
-            <span class="dim">
-              What should <b>{agent}</b> change?
-            </span>
-            <textarea
-              data-new-note
-              rows={3}
-              value={note}
-              placeholder="Say what's wrong or missing. It goes to the agent, not the issue."
-              onInput={(e) => setNote((e.currentTarget as HTMLTextAreaElement).value)}
-              onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === "Enter" && revise()}
-            />
-          </label>
-          <div class="ws-actions forge-actions">
-            <button class="primary small" data-new-revise disabled={busy !== null || !note.trim()} onClick={revise}>
-              {busy === "revise" ? "Sending…" : `Send to ${agent}`}
-            </button>
-            <button class="secondary small" onClick={() => setMode("view")}>Cancel</button>
-          </div>
-        </div>
+        <>
+          <Button kind="primary" data-new-revise disabled={busy !== null || !note.trim()} onClick={revise}>
+            {busy === "revise" ? "Sending…" : `Send to ${agent}`}
+          </Button>
+          <Button onClick={() => setMode("view")}>Cancel</Button>
+        </>
       );
     } else {
       foot = (
-        <div class="ws-actions forge-actions">
-          <button class="primary small" data-new-send disabled={busy !== null || revising} onClick={send}>
+        <>
+          <Button kind="primary" data-new-send disabled={busy !== null || revising} onClick={send}>
             {busy === "answer" ? "Sending…" : n.error ? "Try again" : "Send"}
-          </button>
-          <button class="secondary small" data-new-edit disabled={busy !== null || revising} onClick={edit}>
+          </Button>
+          <Button data-new-edit disabled={busy !== null || revising} onClick={edit}>
             Edit
-          </button>
+          </Button>
           {n.pane !== undefined && (
-            <button class="secondary small" data-new-ask disabled={busy !== null || revising} onClick={() => setMode("ask")}>
+            <Button data-new-ask disabled={busy !== null || revising} onClick={() => setMode("ask")}>
               Ask for changes…
-            </button>
+            </Button>
           )}
-          <span class="forge-spacer" />
-          <button class="secondary danger small forge-drop" data-new-drop disabled={busy !== null} onClick={drop}>
+          <Button kind="danger" class="forge-drop" data-new-drop disabled={busy !== null} onClick={drop}>
             Discard
-          </button>
-        </div>
+          </Button>
+        </>
       );
     }
   }
 
   return (
     <div class="review ws forge" data-forge-block={id} data-forge-new={n.status} data-new-mode={mode} data-new-revising={revising || undefined}>
-      <Bar sub class="review-bar">
-        <span class="review-path">
-          <b>{s.repo}</b> <span class="dim">new issue</span>
-        </span>
-        <StateChip tone={stateTone(tag)}>{tag}</StateChip>
-      </Bar>
-      <div class="review-body ws-body">
-        <div class="forge-new">
+      <div class="review-body">
+        <section class="item-block forge-new" data-item-block="issue">
+          <header class="item-head" data-item-head>
+            <span class="item-issue" data-state={word.toLowerCase()} data-item-pill>
+              <IssueIcon />
+              {word}
+            </span>
+            <span class="item-number m-id">{s.repo}</span>
+            <span class="item-title">New issue</span>
+          </header>
+          {revising && n.asked && (
+            <Line mark="working" data-new-asked note={n.asked.note}>
+              <b>{n.asked.by}</b> asked for changes <Time at={n.asked.at_ms} />. {agent} is revising it; the new draft replaces this one here.
+            </Line>
+          )}
+          {waiting && !revising && n.asked?.revised_ms !== undefined && (
+            <Line mark="done" data-new-revised note={`“${n.asked.note}”`}>
+              {agent} revised it after {n.asked.by}'s note <Time at={n.asked.revised_ms} />
+            </Line>
+          )}
+          {n.status === "dropped" && (
+            <Line mark="idle" data-new-dropped>
+              Discarded by {n.settled_by ?? "someone"}
+            </Line>
+          )}
+          {n.error && <Line mark="failing">Sending failed: {n.error}. The draft is unchanged, so you can try again.</Line>}
+          {s.error && <Line mark="failing">{s.error}</Line>}
           {mode === "edit" ? (
-            <>
-              <label class="forge-field">
-                <span>Title</span>
-                <input data-new-title value={title} onInput={(e) => setTitle((e.currentTarget as HTMLInputElement).value)} />
-              </label>
-              <div class="forge-field">
-                <div class="forge-tabs" role="tablist">
-                  <button role="tab" aria-selected={!preview} onClick={() => setPreview(false)}>
-                    Write
-                  </button>
-                  <button role="tab" aria-selected={preview} onClick={() => setPreview(true)}>
-                    Preview
-                  </button>
+            <div class="forge-new-edit">
+              <TextField label="Title" value={title} onInput={setTitle} data-new-title />
+              <Tabs label="Text" current={preview ? "preview" : "write"} onPick={(t) => setPreview(t === "preview")} tabs={[{ id: "write", title: "Write" }, { id: "preview", title: "Preview" }]} />
+              {preview ? (
+                <div class="forge-new-text" role="tabpanel" aria-label="Preview">
+                  <Markdown text={body} refs={null} />
                 </div>
-                {preview ? (
-                  <div class="forge-preview">
-                    <Markdown text={body} refs={null} />
-                  </div>
-                ) : (
-                  <textarea data-new-body aria-label="Text" value={body} onInput={(e) => setBody((e.currentTarget as HTMLTextAreaElement).value)} />
-                )}
-              </div>
-            </>
+              ) : (
+                <textarea class="forge-new-body" data-new-body aria-label="Text" value={body} onInput={(e) => setBody((e.currentTarget as HTMLTextAreaElement).value)} />
+              )}
+            </div>
           ) : (
-            <>
-              <p class="dim forge-new-who">
+            <div class={n.status === "dropped" ? "forge-new-text dropped" : "forge-new-text"}>
+              <p class="forge-new-who m-meta">
                 {n.agent ? (
                   <>
-                    <b>{agent}</b> drafted this new issue · <Time at={n.at_ms} />
+                    <b>{agent}</b> drafted it <Time at={n.at_ms} />
                   </>
                 ) : (
                   <>opening it as {n.by || "you"}…</>
                 )}
               </p>
-              {revising && n.asked && (
-                <div class="forge-status asked" data-new-asked>
-                  <b>{n.asked.by}</b> asked for changes <span class="dim">· <Time at={n.asked.at_ms} /></span>
-                  <div class="forge-status-note">{n.asked.note}</div>
-                  <div class="dim">{agent} is revising it. The new draft replaces this one here.</div>
-                </div>
-              )}
-              {waiting && !revising && n.asked?.revised_ms !== undefined && (
-                <div class="forge-status ok" data-new-revised>
-                  {agent} revised it after {n.asked.by}'s note <span class="dim">· <Time at={n.asked.revised_ms} /></span>
-                  <div class="dim forge-status-note">“{n.asked.note}”</div>
-                </div>
-              )}
-              {n.status === "dropped" && (
-                <div class="forge-status" data-new-dropped>
-                  Discarded by {n.settled_by ?? "someone"}
-                </div>
-              )}
-              {n.error && <div class="forge-status bad">Sending failed: {n.error}. The draft is unchanged, so you can try again.</div>}
-              {s.error && <div class="forge-status bad">{s.error}</div>}
-              <div class={n.status === "dropped" ? "forge-new-text dropped" : "forge-new-text"}>
-                <h2 class="forge-new-title">{n.title}</h2>
-                {n.body.trim() ? <Body text={n.body} s={s} description /> : <p class="dim">No text.</p>}
-              </div>
-            </>
+              <h2 class="forge-new-title">{n.title}</h2>
+              {n.body.trim() ? <Body text={n.body} s={s} description /> : <p class="dim">No text.</p>}
+            </div>
           )}
-        </div>
-        {foot && (
-          <div class="forge-foot forge-new-foot">
-            {foot}
-            {mode === "view" && <span class="dim forge-as">{as}</span>}
-          </div>
-        )}
+          {mode === "ask" && (
+            <div onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === "Enter" && revise()}>
+              <TextField label={`What should ${agent} change?`} lines={3} value={note} onInput={setNote} autoFocus placeholder="Say what's wrong or missing. It goes to the agent, not the issue." data-new-note />
+            </div>
+          )}
+          {foot && (
+            <footer class="item-foot forge-new-foot" data-item-foot>
+              {foot}
+              <span class="forge-as m-meta">{as}</span>
+            </footer>
+          )}
+        </section>
       </div>
+    </div>
+  );
+}
+
+/** A line about the draft, as the item block's next step draws one: its
+ * state's mark, the words, and the note it quotes under them. */
+function Line({ mark, note, children, ...data }: { mark: State; note?: string; children: ComponentChildren; [data: `data-${string}`]: unknown }) {
+  return (
+    <div class="item-next forge-new-line" data-mark={mark} {...data}>
+      <Mark state={mark} />
+      <span class="item-next-text">
+        {children}
+        {note && <span class="forge-new-note">{note}</span>}
+      </span>
     </div>
   );
 }
