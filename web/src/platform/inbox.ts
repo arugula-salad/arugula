@@ -144,19 +144,26 @@ export function useInboxCounts(): { all: number; by: Map<string, number> } {
  * Arugula #1654): one read a project, whoever draws it. */
 const projects = new Map<string, Inbox>();
 const reading = new Map<string, Promise<void>>();
+/** Projects asked for again while a read of theirs was out: read once more when it lands, so what changed meanwhile isn't lost. */
+const stale = new Set<string>();
 function loadProject(project: string): Promise<void> {
-  let r = reading.get(project);
-  if (!r) {
-    r = readInbox(project)
-      .then(
-        (v) => void projects.set(project, v),
-        () => {},
-      )
-      .then(emit)
-      .finally(() => reading.delete(project));
-    reading.set(project, r);
+  const r = reading.get(project);
+  if (r) {
+    stale.add(project);
+    return r;
   }
-  return r;
+  const next = readInbox(project)
+    .then(
+      (v) => void projects.set(project, v),
+      () => {},
+    )
+    .then(emit)
+    .finally(() => {
+      reading.delete(project);
+      if (stale.delete(project)) void loadProject(project);
+    });
+  reading.set(project, next);
+  return next;
 }
 /** Every project read here, again: what was answered on one page is gone from all of them. */
 const reloadProjects = () => projects.forEach((_, p) => void loadProject(p));
