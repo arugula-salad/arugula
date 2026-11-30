@@ -1,6 +1,8 @@
 // StateMark (kit §4.1, 5): what a thing is doing, as a mark and always its
-// word, so the state never rests on colour alone.
+// word, so the state never rests on colour alone. Turning failing, its
+// mark nudges (./news.ts).
 
+import { useNudge } from "./news";
 import "./kit.css";
 
 export type State = "working" | "asks" | "waits" | "stuck" | "failing" | "done" | "idle";
@@ -19,8 +21,9 @@ export const MARKS: Record<State, { mark: string; word: string }> = {
 /** The mark alone, for a row that says its state in words elsewhere (a
  * NeedRow's "asks you"). */
 export function Mark({ state }: { state: State }) {
+  const ref = useNudge<HTMLSpanElement>(state);
   return (
-    <span class="k-state" data-state={state} aria-hidden="true">
+    <span ref={ref} class="k-state" data-state={state} aria-hidden="true">
       <i class="k-mark">{MARKS[state].mark}</i>
     </span>
   );
@@ -28,8 +31,9 @@ export function Mark({ state }: { state: State }) {
 
 /** The mark and its word; `word` says it differently ("asks you"). */
 export function StateMark({ state, word }: { state: State; word?: string }) {
+  const ref = useNudge<HTMLSpanElement>(state);
   return (
-    <span class="k-state" data-state={state} data-kit="state">
+    <span ref={ref} class="k-state" data-state={state} data-kit="state">
       <i class="k-mark" aria-hidden="true">
         {MARKS[state].mark}
       </i>

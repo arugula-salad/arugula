@@ -7,7 +7,8 @@
 // when it last moved; its chevron, or Enter or Space on the row, opens its goal,
 // phases and live items in place. Beside an opened pane (`compact`) a row
 // drops its lead and phases. A board's done count going up wins its row,
-// and its bar grows; reaching all of it wins its title and bar (kit/win.ts).
+// and its bar grows and the count rolls in (kit/news.ts); reaching all of it
+// wins its title and bar (kit/win.ts). A working board's bar has a sheen.
 // On a phone the Overview keeps its cards (./overview.tsx).
 
 import type { ComponentChildren } from "preact";
@@ -15,6 +16,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { BoardRow } from "../shared/proto";
 import { isCard, pointerLabel } from "../shared/boards/text";
 import { Mark, type State } from "../shared/kit/state-mark";
+import { play } from "../shared/kit/news";
 import { win } from "../shared/kit/win";
 import { ChevronIcon, IconButton, StarIcon } from "../shared/ui/icons";
 import { ago } from "../shared/time";
@@ -81,14 +83,14 @@ function NowLine({ b }: { b: OvBoard }) {
   return <span>{b.next ? `${b.next} in Next · nothing moving` : "nothing moving"}</span>;
 }
 
-/** The board's phases as ticks, one a phase, filled by what's done; one bar for a board with none. */
-function Phases({ b }: { b: Pick<OvBoard, "phases" | "done" | "total" | "title"> }) {
+/** The board's phases as ticks, one a phase, filled by what's done; one bar for a board with none. Working, its fills carry a sheen. */
+function Phases({ b, working }: { b: Pick<OvBoard, "phases" | "done" | "total" | "title">; working?: boolean }) {
   const ph = b.phases.length ? b.phases : [{ title: "", done: b.done, total: b.total }];
   return (
     <span class="ov-phases" role="progressbar" aria-valuemin={0} aria-valuemax={b.total} aria-valuenow={b.done} aria-label={`${b.title}: ${b.done} of ${b.total} done`} title={b.phases.map((p) => `${p.title} · ${p.done}/${p.total}`).join("\n") || undefined}>
       {ph.map((p, i) => (
         <span key={i} class="ov-bar">
-          <i style={{ width: `${p.total ? Math.round((100 * p.done) / p.total) : 0}%` }} />
+          <i class={working ? "k-sheen" : undefined} style={{ width: `${p.total ? Math.round((100 * p.done) / p.total) : 0}%` }} />
         </span>
       ))}
     </span>
@@ -155,6 +157,7 @@ function useBoardWins(boards: OvBoard[]) {
       const before = was.current.get(b.id);
       if (before === undefined || b.done <= before) continue;
       const row = document.querySelector(`.ov-ledger [data-ov-board="${CSS.escape(b.id)}"]`);
+      play(row?.querySelector("[data-ov-board-count]"), "roll");
       if (b.total > 0 && b.done >= b.total) win([row?.querySelector("[data-ov-board-title]"), row?.querySelector(".ov-phases")], "finished");
       else win(row, "board");
     }
@@ -221,7 +224,7 @@ export function BoardsLedger({ project, boards, closed, pinned, pin, markOf, bus
               {leadWords(b)}
             </span>
           )}
-          {!compact && <Phases b={b} />}
+          {!compact && <Phases b={b} working={b.standing === "working"} />}
           <span class="ov-count m-meta" data-ov-board-count>
             {b.total ? `${b.done}/${b.total}` : "–"}
           </span>

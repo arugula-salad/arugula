@@ -481,9 +481,84 @@ a.k-row-line {
     opacity: 0.45;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  [data-state="working"] > .k-mark {
-    animation: none;
+/* Working rests while you type (./win.ts's data-typing); Motion off stops
+   it (style.css). */
+[data-typing] [data-state="working"] > .k-mark,
+[data-typing] .k-sheen::after {
+  animation-play-state: paused;
+}
+
+/* News (./news.ts, #1690), each once, by an attribute put on for a moment:
+   a row or a post arrives from 24px (an ask's tick pulses three times), a
+   count bumps, a done count rolls in, and a failure's mark nudges, 2px,
+   twice. */
+[data-arrive] {
+  animation: k-arrive 0.3s ease-out;
+}
+[data-arrive] [data-state="asks"] > .k-mark {
+  animation: k-pulse 0.15s ease-in-out 3;
+}
+[data-bump] {
+  animation: k-bump 0.3s ease-out;
+}
+[data-roll] {
+  display: inline-block;
+  animation: k-roll 0.35s ease-out;
+}
+[data-nudge] > .k-mark {
+  animation: k-nudge 0.2s ease-in-out 2;
+}
+@keyframes k-arrive {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+@keyframes k-pulse {
+  50% {
+    opacity: 0.6;
+    transform: scale(1.35);
+  }
+}
+@keyframes k-bump {
+  40% {
+    transform: scale(1.35);
+  }
+}
+@keyframes k-roll {
+  from {
+    opacity: 0;
+    transform: translateY(60%);
+  }
+}
+@keyframes k-nudge {
+  25% {
+    transform: translateX(-2px);
+  }
+  75% {
+    transform: translateX(2px);
+  }
+}
+
+/* A sheen along a working board's bar (.k-sheen), its one ambient loop. */
+.k-sheen {
+  position: relative;
+  overflow: hidden;
+}
+.k-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ink) 35%, transparent), transparent);
+  transform: translateX(-100%);
+  animation: k-sheen 2.4s ease-in-out infinite;
+}
+[data-scheme="light"] .k-sheen::after {
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--card) 55%, transparent), transparent);
+}
+@keyframes k-sheen {
+  to {
+    transform: translateX(100%);
   }
 }
 

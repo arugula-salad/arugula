@@ -8,7 +8,8 @@
 // the last 2 seconds) a win waits and plays when you pause; nothing says so.
 // Motion off (Look's switch) or the system's reduced motion puts
 // data-motion="off" on the root: every animation and transition stops
-// (style.css), and a win does nothing.
+// (style.css), and a win does nothing. While you type, the root has
+// data-typing, and the working motion (kit.css) pauses.
 
 import { typingIn } from "../keys.ts";
 
@@ -39,12 +40,18 @@ const last = new Map<WinKind, number>();
 const held = new Map<WinKind, Element[]>();
 let lastKey = -Infinity;
 let timer: ReturnType<typeof setTimeout> | undefined;
+let typing: ReturnType<typeof setTimeout> | undefined;
 
 if (typeof window !== "undefined")
   window.addEventListener(
     "keydown",
     (e) => {
-      if (e.target instanceof Element && typingIn(e.target)) lastKey = Date.now();
+      if (!(e.target instanceof Element && typingIn(e.target))) return;
+      lastKey = Date.now();
+      const root = document.documentElement;
+      root.dataset.typing = "";
+      clearTimeout(typing);
+      typing = setTimeout(() => delete root.dataset.typing, HOLD_MS);
     },
     true,
   );
