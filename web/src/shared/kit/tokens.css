@@ -92,6 +92,10 @@
   --text-hero: 24px;
   --text-display: 30px;
   --text-doc: 38px;
+  /* A Doc page's title, in the display face: condensed, so it's sized by
+     how big it looks, about 1.7× a section's h2 on a desktop and the Doc's
+     38 on a phone (#1683). */
+  --text-doc-title: clamp(38px, 20px + 2.5vw, 46px);
 
   /* Shape and space: a surface's corner and a control's, the gap between
      things, a row's height, the rail's and the agent panel's widths. */

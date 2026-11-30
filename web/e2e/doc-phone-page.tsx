@@ -17,9 +17,12 @@ import { PlatformPage } from "../src/platform/page";
 import { appAgentPanel } from "../src/app/machines";
 import { localBackend, setSeenBackend } from "../src/shared/seen";
 import { watchKeyboard } from "../src/shared/ui/keyboard";
+import { apply } from "../src/shared/appearance";
 
 setSeenBackend(localBackend());
 watchKeyboard();
+// The look the spec stored (doc-title-size.spec.ts's light), as the app puts it on.
+apply();
 
 const root = document.getElementById("root")!;
 root.classList.add("frame");
