@@ -190,6 +190,18 @@ export async function openLink(id: string, link: string, session: AppSession | n
   return v.pane;
 }
 
+/** Open machine `id`'s Doc `doc` there, and go to its pane (a Doc on a place's pane, Arugula #1649): null once it has, else why not. */
+export async function openDoc(id: string, doc: string, session: AppSession | null): Promise<string | null> {
+  try {
+    const v = await ask<Partial<DocOpened>>(id, session, "doc.open", opPath("doc.open"), { id: doc } satisfies DocOpenRequest);
+    if (typeof v.pane !== "number") return "it opened none";
+    go(pathOf({ page: "find", what: "machines", at: { at: "machine", machine: id, pane: v.pane } }, names));
+    return null;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
 /** Whether machine `id` took a link down itself (clearing its Doc's block). */
 export async function unshareLink(id: string, link: string, session: AppSession | null): Promise<boolean> {
   const h = hostById(id, session);

@@ -536,7 +536,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   const near = nearId ? { id: nearId, title: nearId === BOARDS ? defaultTitle(nearId) : (tabNow.panes.find((x) => x.id === nearId)?.title ?? "it") } : null;
   /** What the Overview draws itself: a Doc, a run. A PR is PaneBody's (Arugula #1629). */
   const own = (x: LayoutPane) => {
-    if (x.kind === "doc") return <DocPage project={project} doc={x.ref} pane={max !== x.id} />;
+    if (x.kind === "doc" && !x.machine) return <DocPage project={project} doc={x.ref} pane={max !== x.id} />;
     if (x.kind === "run" && x.ref.startsWith("run_") && !x.offline) return <RunPage project={project} run={x.ref} pane />;
     return null;
   };
