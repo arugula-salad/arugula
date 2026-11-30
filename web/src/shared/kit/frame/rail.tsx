@@ -16,6 +16,7 @@ import { useBindings } from "../../keys";
 import { MoreIcon } from "../../ui/icons";
 import { initials } from "../avatar";
 import { idStyle } from "../identity";
+import { placeStyle } from "../place";
 import "../kit.css";
 
 export interface RailPlace {
@@ -147,6 +148,7 @@ function RailButton({ place }: { place: RailPlace }) {
     class: "k-rail-place",
     "aria-label": count?.n ? `${label}, ${count.n}${count.mention ? ", for you" : ""}` : label,
     "aria-current": here ? ("page" as const) : undefined,
+    style: placeStyle(key),
     title: tip,
     [`data-open-${key}`]: "",
   };

@@ -73,6 +73,7 @@ import { StepsChart } from "./steps-view";
 import { STEPS, groupFold, groupLaneFold, isFolded, laneFold, loadFolds, saveFolds, type Folds } from "./folds";
 import { PICK_DELAY_MS, groupMove, PICK_LIMIT, GOAL_MAX, debounced, epicLine, groupLine, isCard, laneCount, marksOf, waitingOf, needsYou, pointerHref, pointerLabel, pointerText, pointerToSend, sections, sourceLine, sourceLinked, leftOutLine, stepActive, stepsOf, workLabel, rowRef, findLine, openPrs, needsFirst, DONE_SHOWN, tileState, tileMeta, liveSessions, firstLine, progressWords, deskLine, askNeed, type OpenPr, type BoardFilter, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, leadReachWords } from "./text";
 import { IdChip } from "../kit/avatar";
+import { idStyle } from "../kit/identity";
 
 /** The narrowest a pane gets before the next one stacks under it: at 1440, the board and two panes beside it, the third stacked. */
 const PANE_MIN = 280;
@@ -1467,6 +1468,8 @@ function BoardItemRow({
       data-tile={st.mark}
       data-needs-you={st.needs ? "" : undefined}
       data-board-on-chain={chain ? "" : undefined}
+      data-phase={r.group ?? undefined}
+      style={r.group ? idStyle(r.group) : undefined}
       current={opened === r.id}
       draggable={groups.length > 0 && !phone && !editing}
       onDragStart={(e: DragEvent) => {
