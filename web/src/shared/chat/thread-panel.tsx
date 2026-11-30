@@ -75,7 +75,22 @@ export function ThreadPanel({
   // when it's the focused one (Arugula #1643). The panel's thread is the
   // panel's Back.
   const self = useRef<HTMLElement>(null);
-  useBinding(inPanel ? null : { ...control("chat.thread-back"), when: (e) => !escapeTaken(e) && !dialogUp() && !document.querySelector(OWNS_ESCAPE) && keysHere(self.current), run: close }, [inPanel, close]);
+  // Back to the room with the keys on its list, in the same pane or column,
+  // not on the page's body, so a shortcut works next (Arugula #1643).
+  const back = () => {
+    const home = self.current?.closest<HTMLElement>("[data-place-pane], .chat-body") ?? null;
+    close();
+    requestAnimationFrame(() => {
+      const list = home?.querySelector<HTMLElement>("[data-room-view] .thread-list");
+      if (!list) return;
+      if (!list.hasAttribute("tabindex")) {
+        list.tabIndex = -1;
+        list.addEventListener("blur", () => list.removeAttribute("tabindex"), { once: true });
+      }
+      list.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
+    });
+  };
+  useBinding(inPanel ? null : { ...control("chat.thread-back"), when: (e) => !escapeTaken(e) && !dialogUp() && !document.querySelector(OWNS_ESCAPE) && keysHere(self.current), run: back }, [inPanel, close]);
   const tokens = useRoomTokens(room.id);
   const t = store.threads.get(room.id, parent);
   const first = t?.parent ?? null;
@@ -168,7 +183,7 @@ export function ThreadPanel({
         if ((e.target as Element | null)?.closest(".msg-edit")) return;
         // Taken: the reply box's Escape closes the thread, not leaves the box (Arugula #1615).
         e.preventDefault();
-        close();
+        back();
       }}
     >
       {!inPanel && <Bar

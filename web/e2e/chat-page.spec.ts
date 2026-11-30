@@ -603,6 +603,26 @@ test.describe("A room as a pane (Arugula #1522)", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(thread).toBeVisible();
+    // In the reply box: an open @ list takes the first Esc; the next closes
+    // the thread, its draft kept for when it opens again.
+    const reply = thread.getByRole("textbox", { name: "Reply in thread" });
+    await reply.click();
+    await reply.pressSequentially("Half a reply @");
+    await expect(thread.locator(".mention-pick")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(thread.locator(".mention-pick")).toHaveCount(0);
+    await expect(thread).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(thread).toHaveCount(0);
+    // The keys are the pane's room's list, not the page's body: `g a` works next.
+    await expect
+      .poll(() => page.evaluate((id) => !!document.activeElement?.closest(`[data-pane-kind="room"] [data-room-view="${id}"] .thread-list`), GENERAL))
+      .toBe(true);
+    await page.keyboard.press("g");
+    await page.keyboard.press("a");
+    await expect(page.locator(`[data-room-pane="${AGENTS}"]`)).toBeVisible();
+    await view.locator('[data-thread-footer="1"]').click();
+    await expect(reply).toHaveValue("Half a reply @");
   });
 
   test("Esc is the focused pane's: with the board's lanes focused, a pane's thread stays (#1643)", async ({ page }) => {
