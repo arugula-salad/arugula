@@ -17,6 +17,7 @@
 import { Card } from "../../shared/ui/card";
 import { useEffect, useState } from "preact/hooks";
 import { platformFetch } from "../../shared/maintenance";
+import { whileVisible } from "../../shared/while-visible";
 import { HOSTED_LABEL, HOSTED_MEANS } from "../../shared/hosted";
 import { CopyText } from "../../shared/ui/copy";
 import { Markdown } from "../../shared/ui/markdown";
@@ -353,7 +354,7 @@ export function HostedWorkspacePage({ project: id, workspace }: { project: strin
   const [open, setOpen] = useState<{ id: string; text: string } | null>(null);
   useEffect(() => {
     let live = true;
-    let t: ReturnType<typeof setInterval> | undefined;
+    let stop: (() => void) | undefined;
     const load = () => {
       get<HostedWorkspace>(`${project(id)}/workspaces/${encodeURIComponent(workspace)}`).then(
         (v) => {
@@ -362,7 +363,7 @@ export function HostedWorkspacePage({ project: id, workspace }: { project: strin
           setErr("");
           // Settled, with nothing asked of it: it won't change on its own
           // (UI audit #165).
-          if (!v.asked && SETTLED.has(v.state)) clearInterval(t);
+          if (!v.asked && SETTLED.has(v.state)) stop?.();
         },
         (e: Error) => live && setErr(e.message),
       );
@@ -372,11 +373,12 @@ export function HostedWorkspacePage({ project: id, workspace }: { project: strin
       );
     };
     load();
-    // While it's being made or woken, look again.
-    t = setInterval(load, 5000);
+    // While it's being made or woken, look again; not while the page is
+    // hidden, where a look could wake a paused box (Arugula #1656).
+    stop = whileVisible(load, 5000);
     return () => {
       live = false;
-      clearInterval(t);
+      stop?.();
     };
   }, [id, workspace]);
   const p = session.project(id);

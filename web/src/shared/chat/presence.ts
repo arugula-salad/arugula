@@ -3,7 +3,9 @@
 // BEAT and whether it was used lately; control keeps only when it last
 // heard, and answers with everyone's state, so one request is both the
 // beat and the poll. Nothing here knows chat's rooms: the store starts it
-// when chat is on and stops it when it isn't.
+// when chat is on and stops it when it isn't. A hidden page says it's idle
+// once and then beats no more until it's shown (Arugula #1656): its SSE
+// stream keeps the person present meanwhile.
 
 import type { ChatBeat, ChatPresence, PresenceMode, PresenceState } from "../proto";
 import { platformFetch } from "../maintenance";
@@ -92,8 +94,10 @@ class PresenceStore {
     if (was) this.soon();
   };
 
+  /** Shown: beat now, and on. Hidden: one idle beat, then none. */
   private visible = () => {
     if (document.visibilityState === "visible") this.soon();
+    else void this.beat();
   };
 
   /** A closing page is offline for its teammates now, not when the beat
@@ -104,6 +108,7 @@ class PresenceStore {
   };
 
   private soon() {
+    if (document.visibilityState === "hidden") return;
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => void this.beat(), 200);
   }
@@ -112,7 +117,7 @@ class PresenceStore {
     clearTimeout(this.timer);
     try {
       const body: ChatBeat = {
-        idle: Date.now() - this.last > IDLE,
+        idle: Date.now() - this.last > IDLE || document.visibilityState === "hidden",
         gone: false,
         mode: mode ?? null,
         machines: [...this.asked].slice(0, 64),
@@ -133,7 +138,7 @@ class PresenceStore {
     } catch {
       // Control didn't answer: as it was, and beat again.
     }
-    if (this.running) this.timer = window.setTimeout(() => void this.beat(), BEAT);
+    if (this.running && document.visibilityState !== "hidden") this.timer = window.setTimeout(() => void this.beat(), BEAT);
   }
 }
 
