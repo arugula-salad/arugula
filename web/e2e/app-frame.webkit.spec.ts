@@ -91,6 +91,11 @@ test.describe("on an iPhone", () => {
       await expect(page.locator("[data-platform-bar]")).toBeVisible();
       expect(await sideways(), path || "/").toBeLessThanOrEqual(0);
     }
+    // The Runs list's address is Running, a sheet along the bottom (Arugula #1620); its × closes it.
+    const running = page.getByRole("dialog", { name: "Running" });
+    await expect(running.locator("[data-kit=sheet]")).toBeVisible();
+    await running.locator("[data-running-close]").click();
+    await expect(running).toHaveCount(0);
     await bell.click();
     await expect(page).toHaveURL(/\/inbox/);
     await expect(bell).toHaveAttribute("aria-current", "page");

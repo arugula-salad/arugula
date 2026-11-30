@@ -6,7 +6,8 @@
 // to Machines. Each row opens what it is, and the drawer shuts behind it.
 // Opened from the top bar's "N running" and the Overview's Running footer
 // (`openRunning`); it has no key by default (#1534: `g r` and `p` are
-// unbound).
+// unbound). On a phone it's a sheet along the bottom, with a ×, opened from
+// its address (`?running`, the Overview's Running line), Arugula #1620.
 
 import { useEffect, useState } from "preact/hooks";
 import type { CiAlerts, RunView } from "../shared/proto";
@@ -17,7 +18,8 @@ import { StateMark } from "../shared/kit/state-mark";
 import { platformFetch } from "../shared/maintenance";
 import { agentRunning } from "../shared/needs-you";
 import { onOpenRunning, type RunningProps } from "../shared/platform-api";
-import { useSubscribe } from "../shared/ui/hooks";
+import { usePhone, useSubscribe } from "../shared/ui/hooks";
+import { CloseIcon, IconButton } from "../shared/ui/icons";
 import { ago } from "../shared/time";
 import type { Fleet, FleetPane } from "../shell/fleet";
 import { kindOf } from "../shell/fleet-model";
@@ -33,7 +35,7 @@ import type { AppSession } from "./session";
 const live = (p: FleetPane) => !p.stale && p.info.reason?.kind !== "exited" && (kindOf(p) !== "agent" || agentRunning(p.info));
 
 /** The drawer's opener and the drawer (`RunningProps`). */
-export function RunningPlace({ project, opened, closed, session }: RunningProps & { session: AppSession | null }) {
+export function RunningPlace({ project, opened, closed, bare, session }: RunningProps & { session: AppSession | null }) {
   const [fleet, setFleet] = useState<Fleet | null>(null);
   const [open, setOpen] = useState(!!opened);
   useEffect(() => void (opened && setOpen(true)), [opened]);
@@ -48,15 +50,18 @@ export function RunningPlace({ project, opened, closed, session }: RunningProps 
   const working = panes.filter((p) => kindOf(p) === "agent").length;
   return (
     <>
-      <button type="button" class="k-top-act" data-open-running={panes.length} title="Every live process across your machines" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        <StateMark state={working ? "working" : "idle"} word={`${panes.length} running`} />
-      </button>
+      {!bare && (
+        <button type="button" class="k-top-act" data-open-running={panes.length} title="Every live process across your machines" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+          <StateMark state={working ? "working" : "idle"} word={`${panes.length} running`} />
+        </button>
+      )}
       {open && fleet && <Drawer fleet={fleet} panes={panes} project={project} session={session} close={() => (setOpen(false), closed?.())} />}
     </>
   );
 }
 
 function Drawer({ fleet, panes, project, session, close }: { fleet: Fleet; panes: FleetPane[]; project: string | null; session: AppSession | null; close: () => void }) {
+  const phone = usePhone();
   const [alerts, setAlerts] = useState<CiAlerts["open"]>([]);
   const [going, setGoing] = useState<RunView[]>([]);
   useEffect(() => {
@@ -108,6 +113,12 @@ function Drawer({ fleet, panes, project, session, close }: { fleet: Fleet; panes
           </a>
         )}
       </div>
+      {/* After the list, so focus goes to its first row; drawn at the title's end. */}
+      {phone && (
+        <IconButton label="Close" class="running-close" data-running-close onClick={close}>
+          <CloseIcon />
+        </IconButton>
+      )}
     </Sheet>
   );
 }

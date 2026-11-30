@@ -167,9 +167,20 @@
   gap: var(--space-2);
 }
 
-@media (max-width: 700px) {
+/* A phone, either way up (usePhone's PHONE): the title as the other places
+   set theirs, its buttons from the left under it, and a machine's words at
+   its name's size (Arugula #1620). */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .machines-page .page-head h1 {
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .machines-page .page-actions {
+    margin-left: 0;
+  }
   .machines-machine {
     padding: var(--space-2);
+    font-size: var(--text-body);
   }
 }
 

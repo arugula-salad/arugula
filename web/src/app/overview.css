@@ -360,7 +360,14 @@
   top: var(--ov-bar-bottom, 0px);
 }
 
-/* The Running drawer (./running.tsx, #1626): Machines' cards, stacked. */
+/* The Running drawer (./running.tsx, #1626): Machines' cards, stacked; a phone's × at its title's end (Arugula #1620). */
+.running-close {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: var(--row);
+  min-height: var(--row);
+}
 .running {
   display: flex;
   flex-direction: column;

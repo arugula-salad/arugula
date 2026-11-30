@@ -233,6 +233,8 @@ export function PlatformBar({ children }: { children?: ComponentChildren }) {
     <header class="ws-head platform-bar" data-tauri-drag-region data-platform-bar>
       <PhoneTop name={project ? (p?.name ?? "…") : "All projects"} />
       {children}
+      {/* No "N running" here (its way in is #1612's), but `?running` opens the drawer (Arugula #1620). */}
+      {running && api.Running && <api.Running project={project ?? null} opened closed={closed} bare />}
       <div class="bar-fill" data-tauri-drag-region />
       <PhoneGoTo />
       <PhoneInbox />

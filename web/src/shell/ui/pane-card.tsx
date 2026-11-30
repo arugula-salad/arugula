@@ -143,12 +143,12 @@ export function PaneCardChip({ client, pane, room }: { client: Client; pane: Pan
       <ChevronIcon dir="right" />
     </span>
   );
+  // With no card it's an action, not a step under the project: no project, and its menu item's words (Arugula #1620).
   if (!card) {
     return (
       <span class="pane-work-wrap">
         <ObjectChip proof class="pane-work" title={`${project.name}: put this session on a card`} data-pane-card="" onClick={() => void pickCard(client, pane)}>
-          {where}
-          <span class="pane-work-title">{PUT_ON}</span>
+          <span class="pane-work-title">{PUT_ON}…</span>
         </ObjectChip>
       </span>
     );

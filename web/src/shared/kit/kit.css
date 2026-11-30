@@ -1212,6 +1212,16 @@ a.k-ref:hover {
   margin: 0;
   border-radius: 0;
 }
+/* On a phone, either way up, it's a sheet along the bottom, clear of the
+   top bar, its list scrolling inside (Arugula #1620). */
+.k-sheet.is-side[data-phone] {
+  top: auto;
+  width: 100%;
+  box-sizing: border-box;
+  max-height: calc(100dvh - 56px);
+  padding-bottom: calc(var(--gap) + env(safe-area-inset-bottom));
+  border-radius: var(--radius) var(--radius) 0 0;
+}
 .k-sheet-title {
   margin: 0 0 10px;
   font-size: var(--text-body);

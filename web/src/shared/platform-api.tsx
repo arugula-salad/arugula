@@ -85,11 +85,14 @@ export interface ChatNav {
 /** The Running drawer's opener (Lift 6a, #1483): `project` for its CI runs
  * and alerts and its machines; `opened`, open from the address
  * (`/p/:project/machines?running`, where the Runs list's lands), and
- * `closed` told when it closes, to take that off the address. */
+ * `closed` told when it closes, to take that off the address. `bare`:
+ * the drawer alone, with no opener (a phone's bar, which has no room for
+ * one until #1612: the address opens it, Arugula #1620). */
 export interface RunningProps {
   project: string | null;
   opened?: boolean;
   closed?: () => void;
+  bare?: boolean;
 }
 
 /** Open the Running drawer from elsewhere on the page (the Overview's

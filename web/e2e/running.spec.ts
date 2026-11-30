@@ -3,11 +3,12 @@
 // top, then the page's machines (here the suite's daemon) as Machines'
 // cards, stacked, then its CI runs, then a way to Machines. A row opens
 // what it is and the drawer shuts. No key of its own until #1534's list.
-// On the app's frame fixture.
+// On a phone, which has no "N running" yet (#1612), `?running` opens it as
+// a sheet along the bottom (Arugula #1620). On the app's frame fixture.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
-import { panes, reset } from "./helpers";
+import { inProject, panes, reset } from "./helpers";
 
 const P = "prj_aaaa0002";
 const B = "brd_0123456789abcdef0123456789abcdef";
@@ -21,10 +22,11 @@ const VIEW = {
   docs: [],
 };
 
-/** A pane on the suite's daemon, then the board in the app. */
-async function openBoard(page: Page): Promise<number> {
+/** A pane on the suite's daemon (its session in the project, `inP`), then the board in the app. */
+async function openBoard(page: Page, inP = false): Promise<number> {
   await reset(page);
   const [pane] = await panes(page);
+  if (inP) await inProject(page, P, "Arugula");
   const body = await fixturePage("./app-frame-page.tsx");
   await page.route(new RegExp(`/p/${P}`), (r) => r.fulfill({ contentType: "text/html", body }));
   await page.route(new RegExp(`/api/boards/${B}$`), (r) => r.fulfill({ json: VIEW }));
@@ -84,3 +86,43 @@ test("a session's row opens its pane and the drawer shuts; All machines goes to 
   const ids = await page.evaluate(() => (window as unknown as { __arugulaKeys(): string[] }).__arugulaKeys());
   expect(ids.filter((k) => /running/.test(k))).toEqual([]);
 });
+
+// Arugula #1620: a phone's bar has no "N running", but its address (the
+// Overview's Running line, the Runs list's old one) opens the drawer as a
+// sheet along the bottom, upright and on its side, clear of the top bar;
+// its × closes it and takes `?running` off the address.
+for (const [width, height] of [
+  [390, 844],
+  [844, 390],
+] as const) {
+  test.describe(`on a phone at ${width}×${height}`, () => {
+    test.use({ viewport: { width, height }, isMobile: true, hasTouch: true });
+
+    test("?running opens Running as a sheet along the bottom, and its × closes it", async ({ page }, info) => {
+      await openBoard(page, true);
+      await page.goto(`/p/${P}/machines?running`);
+      const drawer = page.getByRole("dialog", { name: "Running" });
+      const sheet = drawer.locator("[data-kit=sheet]");
+      await expect(sheet).toBeVisible();
+      await expect(drawer.locator("[data-machines-group] [data-machines-session]").first()).toBeVisible();
+      await expect(drawer.locator('[data-running-row="run_ci1"]')).toBeVisible();
+      // No opener in the bar: its way in is #1612's.
+      await expect(page.locator("[data-open-running]")).toHaveCount(0);
+      // Along the bottom, the screen's width, below the top bar.
+      const box = (await sheet.boundingBox())!;
+      expect(Math.round(box.x)).toBe(0);
+      expect(Math.round(box.width)).toBe(width);
+      expect(Math.round(box.y + box.height)).toBe(height);
+      const bar = (await page.locator("[data-platform-bar]").boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
+      await page.screenshot({ path: info.outputPath(`running-phone-${width}.png`) });
+      // A finger's ×, at least the 24px target.
+      const close = drawer.locator("[data-running-close]");
+      const x = (await close.boundingBox())!;
+      expect(Math.min(x.width, x.height)).toBeGreaterThanOrEqual(24);
+      await close.tap();
+      await expect(drawer).toHaveCount(0);
+      await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/machines$`));
+    });
+  });
+}
