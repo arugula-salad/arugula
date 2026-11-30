@@ -37,7 +37,7 @@ async function goToRow(page: Page, dialog: Locator, query: string, key: string, 
 
 /** Docs, then the board: Back from the board goes to Docs. */
 async function open(page: Page) {
-  const body = await fixturePage("./chat-page.tsx");
+  const body = await fixturePage("./chat-page.tsx", { appLast: true });
   await page.route(/\/p\/prj_aaaa0002/, (r) => r.fulfill({ contentType: "text/html", body }));
   await page.goto(`/p/${P}/docs`);
   await expect(page.locator("main h1")).toHaveText("Docs");
@@ -143,7 +143,7 @@ const ROOM = new RegExp(`/p/${P}[^/]*/chat/${GENERAL}[^/?]*$`);
 
 /** Docs, then #general: Back from the room goes to Docs. */
 async function openRoom(page: Page) {
-  const body = await fixturePage("./chat-page.tsx");
+  const body = await fixturePage("./chat-page.tsx", { appLast: true });
   await page.route(/\/p\/prj_aaaa0002/, (r) => r.fulfill({ contentType: "text/html", body }));
   await page.goto(`/p/${P}/docs`);
   await expect(page.locator("main h1")).toHaveText("Docs");
@@ -346,7 +346,7 @@ test.describe("one shut by hand sends no Back (#1640)", () => {
       await open(page);
       if (how === "menu") await accountMenu(page);
       else await goTo(page);
-      const body = await fixturePage("./chat-page.tsx");
+      const body = await fixturePage("./chat-page.tsx", { appLast: true });
       await page.route(/\/p\/prj_aaaa0002[^/]*\/docs$/, async (r) => {
         await new Promise((go) => setTimeout(go, 800));
         await r.fulfill({ contentType: "text/html", body });

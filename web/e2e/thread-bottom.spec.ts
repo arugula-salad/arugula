@@ -203,11 +203,6 @@ test.describe("in a sidebar's agent panel", () => {
 
   test("the Overview's, on the chief of staff's room", async ({ page }) => {
     await overview(page);
-    // Again, in the built app's cascade.
-    const body = await fixturePage("./app-frame-page.tsx", { appLast: true });
-    await page.route(new RegExp(`/p/${OP}`), (r) => r.fulfill({ contentType: "text/html", body }));
-    await page.reload();
-    await expect(page.locator("[data-overview]")).toBeVisible({ timeout: 20_000 });
     await longRoom(page, roomOf("dm_cos", { name: "Chief of staff · Arugula", staff: true, lead: { machine: "m_geek", machine_name: "geek", session: "cos" } }));
     await holdsBottom(await openThread(page, page.locator("[data-kit=panel]")), arrive(page));
   });

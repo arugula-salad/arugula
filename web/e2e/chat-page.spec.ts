@@ -15,7 +15,7 @@ const GENERAL = "ch_00000001";
 const AGENTS = "ob_00000001";
 
 async function open(page: Page, path: string) {
-  const body = await fixturePage("./chat-page.tsx");
+  const body = await fixturePage("./chat-page.tsx", { appLast: true });
   await page.route(/\/p\/prj_aaaa0002/, (r) => r.fulfill({ contentType: "text/html", body }));
   await page.goto(path);
 }
