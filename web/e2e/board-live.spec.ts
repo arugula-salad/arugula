@@ -26,7 +26,7 @@ const row = (id: string, note: string, attachments: unknown[]) => ({ id, rev: 1,
 /** The board: a card whose agent block is `pane` of the suite's daemon, with a PR beside it, and a card with no session; led by `lead`, if given. */
 function board(pane: number, lead?: (pane: number) => unknown, grant?: unknown) {
   const agent = { id: "att_agent", role: "work", pointer: { kind: "block", machine: "m_suite", pane: String(pane) }, block: { state: "working", title: "Fixer", branch: "arugula/fix", head: "abc1234", diffstat: { files: 2, added: 5, removed: 1 } } };
-  const pr = { id: "att_pr", role: "work", pointer: { kind: "link", url: "https://example.com/pr/7" } };
+  const pr = { id: "att_pr", role: "work", pointer: { kind: "forge_item", id: "fi_7" }, live: { state: "checks_failed", kind: "pr", repo: "arugula-salad/arugula", number: 7, title: "Fix the parser", url: "https://github.com/arugula-salad/arugula/pull/7" } };
   return {
     board: { id: B, project: P, title: "Launch", created_by: "acct_a", created_at: 1, updated_at: 1, goal: "", done_note: "", closed_by: "", progress: { done: 0, total: 0, proven: 0, review: 0, doing: 0 }, ...(lead ? { lead: lead(pane) } : {}) },
     zones: [{ id: "z_doing", rev: 1, title: "Doing", kind: "doing", rows: [row("r_live", "The live one", [agent, pr]), row("r_none", "Not started", [])] }],
@@ -54,6 +54,9 @@ async function openBoard(page: Page, lead?: (pane: number) => unknown, grant?: u
 
 /** The board in the app, with a row's drawer open. */
 async function openDrawer(page: Page, which: string): Promise<number> {
+  await page.route("**/api/forge/items/fi_7/checks", (r) =>
+    r.fulfill({ json: { item: "fi_7", head_sha: "abc", checks: [{ kind: "check_run", name: "web/unit", status: "completed", conclusion: "success", url: null, updated_at: 1 }, { kind: "check_run", name: "e2e (10)", status: "completed", conclusion: "failure", url: "https://github.com/x/runs/1", updated_at: 1 }] } }),
+  );
   const pane = await openBoard(page);
   await page.locator(`[data-board-row="${which}"] [data-board-title]`).click();
   await expect(page.locator(`[data-board-drawer="${which}"]`)).toBeVisible();
@@ -94,6 +97,16 @@ test.describe("on a computer", () => {
     // The agent block left Attached; the PR stayed.
     await expect(drawer.locator("[data-board-drawer-attachments] [data-board-attachment]")).toHaveCount(1);
     await expect(drawer.locator('[data-board-drawer-attachments] [data-board-attachment="att_pr"]')).toBeVisible();
+    // A PR it works on is a ForgeRef (Arugula #1629): its mark with failed checks, its id in mono, one link; no state word.
+    const ref = drawer.locator('[data-board-attachment="att_pr"] a.k-ref');
+    await expect(ref.locator('[data-pr="open"][data-checks="failed"]')).toBeVisible();
+    await expect(ref.locator(".k-ref-id")).toHaveText("arugula#7");
+    await expect(drawer.locator('[data-board-attachment="att_pr"]')).not.toContainText("checks failed");
+    // Its checks are a CheckList: failed first, the passed folded.
+    const checks = drawer.locator("[data-board-drawer-checks] [data-kit=checks]");
+    await expect(checks.locator('[data-check="failure"]')).toContainText("e2e (10)");
+    await expect(checks.locator("[data-checks-passed]")).toContainText("1 passed");
+    await drawer.screenshot({ path: info.outputPath("drawer-pr-ref.png") });
 
     // Hand off to me: you drive, the card says so, and the slot is outlined.
     await live.locator("[data-live-hand-off]").click();
