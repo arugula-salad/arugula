@@ -53,7 +53,7 @@ import { day } from "../time";
 import { BoardError, STALE_REV, boards } from "./store";
 import { DocLink, DocPicker } from "./docs";
 import { AddRowSheet } from "./add-row";
-import { AlertStrip, BoardNeedsYou, BoardSide, DeskTabs, PrFold, workerOf, RowItems, rowItemWords, useBoardInbox } from "./desk";
+import { AlertStrip, BoardNeedsYou, BoardSide, DeskTabs, PrFold, workerOf, RowItems, rowItemWords, useBoardInbox, useDeskWins } from "./desk";
 import { addPane, boardPlace, ChangedLine, PromptAsk, LANES, layoutItems, PaneBody, paneItem, paneMeta, prOf, rowOf, tabTitle, useNextMorningTidy, usePlaceDesk } from "./arranged";
 import { AddPaneSheet, type Own } from "./add-pane";
 import { busyNow, HOME, seenTab, usePlaceLayout } from "../place-layout";
@@ -138,6 +138,7 @@ export function BoardPanel({
 }) {
   const { toast } = usePlatformApi();
   const [view, setView] = useState<BoardView | null>(null);
+  useDeskWins(view, id);
   const [missing, setMissing] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);

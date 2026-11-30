@@ -9,10 +9,12 @@
 // then the agent panel (#1520, #1522's shape): ✦ the chief of staff, and
 // the board's one tab, which flips between its lead (Lead 🔒, the private
 // conversation) and its channel (# the board, its thread). A page without
-// the agent panel (no machines) keeps the board's thread alone.
+// the agent panel (no machines) keeps the board's thread alone. A tile
+// moving into Done wins, and so do the title and bar when the board reaches
+// all of it (kit/win.ts).
 
 import { createContext, type ComponentChildren } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { BoardRow, BoardView, ChatRoom, CiAlerts, InboxItem } from "../proto";
 import { chat } from "../chat-store";
 import { platformFetch } from "../maintenance";
@@ -26,9 +28,31 @@ import { PrMark, prMarkOf } from "../kit/pr-mark";
 import { Row } from "../kit/row";
 import { StateMark } from "../kit/state-mark";
 import { Tabs, type TabItem } from "../kit/tabs";
+import { win } from "../kit/win";
 import { boards } from "./store";
 import { boardPlace } from "./arranged";
 import { boardItems, itemFor, itemWord, liveSessions, prWord, redLine, waitingOf, type OpenPr } from "./text";
+
+/** Wins on a board as its view changes: a row newly in Done, and the
+ * board reaching all of it. Nothing on its first read or another board. */
+export function useDeskWins(view: BoardView | null, id: string) {
+  const was = useRef<{ id: string; lanes: Map<string, string>; done: number } | null>(null);
+  useEffect(() => {
+    if (!view) return;
+    const rows = view.zones.flatMap((z) => z.rows);
+    const { done, total } = view.board.progress;
+    const before = was.current?.id === id ? was.current : null;
+    was.current = { id, lanes: new Map(rows.map((r) => [r.id, r.lane])), done };
+    if (!before) return;
+    const board = document.querySelector(`:is([data-board-desk="${CSS.escape(id)}"], [data-board="${CSS.escape(id)}"])`);
+    if (total > 0 && done >= total && before.done < total) {
+      win([board?.querySelector("[data-board-heading]"), board?.querySelector("[data-board-progress]")], "finished");
+      return;
+    }
+    const moved = rows.find((r) => r.lane === "done" && before.lanes.has(r.id) && before.lanes.get(r.id) !== "done");
+    if (moved) win(board?.querySelector(`[data-board-row="${CSS.escape(moved.id)}"]`), "done");
+  }, [view, id]);
+}
 
 export function DeskTabs({ tabs, current, pick, close, children }: { tabs: TabItem[]; current: string; pick: (id: string) => void; close: (id: string) => void; children?: ComponentChildren }) {
   return (

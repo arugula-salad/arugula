@@ -1,12 +1,13 @@
 // How the page looks, on this device: a theme (dark, light, or the
-// system's pick), a preset (Lagoon unless picked) and Look's three
-// sliders (kit/look.ts).
+// system's pick), a preset (Lagoon unless picked), Look's three sliders
+// (kit/look.ts) and whether it moves (kit/win.ts).
 // Kept in this browser (and, on arugula.io, in a cookie every arugula.io
 // host reads: appearance-cookie.ts), applied before the first draw so a
 // reload doesn't flash the default.
 
 import type { ITheme } from "@xterm/xterm";
 import { cookieDomain, cookieLine, pickStored, readCookie } from "./appearance-cookie";
+import { setMotion } from "./kit/win";
 import { ansi, house, paint, preset, PRESETS, sliders, uiOf, type Sliders, type Ui } from "./kit/look";
 
 export { contrast, onFill, selectedFill } from "./kit/look";
@@ -52,10 +53,13 @@ export interface Appearance extends Omit<Sliders, "light"> {
   /** The light slider, or null for the theme's own (each theme starts
    * somewhere else). */
   light: number | null;
+  /** Look's Motion switch (#1679): on unless turned off; the system's
+   * reduced motion stops it too. */
+  motion: boolean;
 }
 
 const KEY = "arugula-appearance";
-const DEFAULT: Appearance = { theme: "dark", preset: PRESETS[0].id, ...sliders(true), light: null };
+const DEFAULT: Appearance = { theme: "dark", preset: PRESETS[0].id, ...sliders(true), light: null, motion: true };
 const lightQuery = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: light)") : null;
 
 const LIGHT_PALETTES = ["latte", "platinum", "solarized-light"];
@@ -70,7 +74,8 @@ export function parseAppearance(raw: string): Appearance | null {
     if (!v || typeof v !== "object") return null;
     const old = v.palette === "system" ? "system" : LIGHT_PALETTES.includes(v.palette ?? "") ? "light" : "dark";
     const theme = THEMES.some((t) => t.id === v.theme) ? v.theme! : old;
-    if (typeof v.preset !== "string") return { ...DEFAULT, theme };
+    const motion = v.motion !== false;
+    if (typeof v.preset !== "string") return { ...DEFAULT, theme, motion };
     const p = preset(v.preset);
     return {
       theme,
@@ -78,6 +83,7 @@ export function parseAppearance(raw: string): Appearance | null {
       light: v.light === null ? null : slider(v.light, null),
       warmth: slider(v.warmth, p.warmth),
       depth: slider(v.depth, p.depth),
+      motion,
     };
   } catch {
     return null;
@@ -222,6 +228,7 @@ export function apply() {
   root.style.colorScheme = p.light ? "light" : "dark";
   root.dataset.scheme = p.light ? "light" : "dark";
   root.dataset.preset = preset(current.preset).id;
+  setMotion(current.motion);
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", tokens.canvas);
   listeners.forEach((fn) => fn());
 }

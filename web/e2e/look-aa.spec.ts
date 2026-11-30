@@ -120,7 +120,7 @@ test("Arugula, the default stored from before Joy, loads as Lagoon with the rest
   await reset(page);
   await expect(page.locator("html")).toHaveAttribute("data-preset", "lagoon");
   await expect(page.locator("html")).toHaveAttribute("data-scheme", "light");
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("arugula-appearance")!))).toEqual({ theme: "light", preset: "lagoon", light: null, warmth: 0, depth: 0.75 });
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("arugula-appearance")!))).toEqual({ theme: "light", preset: "lagoon", light: null, warmth: 0, depth: 0.75, motion: true });
   // Moss, picked, stays Moss.
   await page.evaluate(() => localStorage.setItem("arugula-appearance", JSON.stringify({ theme: "dark", preset: "moss", light: null, warmth: 0.5, depth: 0 })));
   await page.reload();

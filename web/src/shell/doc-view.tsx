@@ -18,6 +18,14 @@ import { protoOfViewer } from "../shared/ui/prototype-messages";
 import { setProtoOrigin } from "../shared/ui/prototype-frame";
 import { Broken, keyFromHash, layoutOf, openSnapshot, toBase64, type Opened } from "./doc-link";
 
+// No Look here: the system's reduced motion alone stops the motion, as
+// shared/kit/win.ts's setMotion puts it on the app's root (not imported:
+// nothing of the app's comes here).
+const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+const still = () => (document.documentElement.dataset.motion = reduce.matches ? "off" : "on");
+still();
+reduce.addEventListener("change", still);
+
 type View =
   | { kind: "loading" }
   | { kind: "gone" }

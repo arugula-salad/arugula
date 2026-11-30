@@ -1044,6 +1044,44 @@ a.k-ref:hover {
     animation: none;
   }
 }
+
+/* A win (./win.ts, #1679), two marks over what won for 1.2s: a ring of
+   joy-2 blooms 14px out with a faint glow and fades, and a band of the joy
+   colors runs once along its edge. */
+.k-bloom,
+.k-shimmer {
+  position: fixed;
+  z-index: 60;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.k-bloom {
+  outline: 2px solid var(--joy-2);
+  animation: k-bloom 0.9s ease-out forwards;
+}
+@keyframes k-bloom {
+  from {
+    outline-offset: 0;
+    box-shadow: 0 0 14px color-mix(in srgb, var(--joy-2) 45%, transparent);
+  }
+  to {
+    outline-offset: 14px;
+    box-shadow: 0 0 28px transparent;
+    opacity: 0;
+  }
+}
+.k-shimmer {
+  border: 2px solid transparent;
+  background: linear-gradient(90deg, transparent 30%, var(--joy-1), var(--joy-2), var(--joy-3), transparent 70%) border-box 100% 0 / 300% 100%;
+  mask: linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: k-shimmer 0.9s ease-in-out forwards;
+}
+@keyframes k-shimmer {
+  to {
+    background-position: 0 0;
+  }
+}
 .k-pane-head {
   display: flex;
   align-items: center;
