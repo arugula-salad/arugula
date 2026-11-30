@@ -52,7 +52,7 @@ import org.json.JSONObject
 fun ideaInstructions(by: String) = """
     A new idea from $by, on their phone. Their words are below.
 
-    Ask at most two short questions here, in this thread, if you need to. Then write a project Doc that sets the idea out (the arugula doc tool, in this project), with a prototype section when one fits, and post its link here. When $by says so, turn the Doc into a board with its rows.
+    Ask at most two short questions here, in this thread, if you need to. Then write a project Doc that sets the idea out (the arugula doc tool, in this project), with a prototype section when one fits, and post its link here. When $by asks for a board: in an agent block, make it with `board_write` (kind `create_board`, the Doc's rows as its items, then `link_doc`); on the hosted box you have no board tool, so say so and tell them: "Ask your chief of staff to make the board from this Doc."
 """.trimIndent()
 
 /** An idea's title: its first line, cut short. */
