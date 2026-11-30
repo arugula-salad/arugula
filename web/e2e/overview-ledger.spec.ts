@@ -91,3 +91,28 @@ test("a row opens in place to its goal and phases, by its chevron or Enter or Sp
   const r = await new AxeBuilder({ page }).include("[data-ov-ledger]").analyze();
   expect(r.violations).toEqual([]);
 });
+
+// Plain type (#1646): a row's figures in the body face, its board's title at
+// regular weight, and the section headings the list's only bold, dark and light.
+for (const theme of ["dark", "light"] as const) {
+  test(`in ${theme}, a row's number and title are the body face at regular weight, and only its heading is bold`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    await fakeLayouts(page, PLACE);
+    await overview(page);
+    const type = (sel: string) =>
+      page.locator(sel).first().evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { family: s.fontFamily, weight: Number(s.fontWeight), figures: s.fontVariantNumeric };
+      });
+    const count = await type(`[data-ov-board="${B}"] [data-ov-board-count]`);
+    const title = await type(`[data-ov-board="${B}"] [data-ov-board-title]`);
+    const heading = await type(`[data-ov-section] h3`);
+    for (const t of [count, title]) {
+      expect(t.family).not.toContain("Big Shoulders");
+      expect(t.family).toContain("Helvetica");
+      expect(t.weight).toBe(400);
+    }
+    expect(count.figures).toBe("tabular-nums");
+    expect(heading.weight).toBeGreaterThanOrEqual(600);
+  });
+}
