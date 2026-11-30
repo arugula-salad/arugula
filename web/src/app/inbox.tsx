@@ -99,9 +99,9 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
   needs.order(shown.flatMap((g) => [...g.mine, ...g.theirs.flatMap(([who, list]) => (unfolded.has(`${g.id} ${who}`) ? list : []))]));
 
   // What isn't an ask is dismissed here; an ask is answered.
-  const extra = (i: InboxItem, answers: boolean) => (
+  const extra = (i: InboxItem) => (
     <>
-      {opens(i, answers) && (
+      {opens(i) && (
         <Button keys="↵" onClick={() => openItem(i)}>
           Open
         </Button>

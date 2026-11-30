@@ -261,14 +261,23 @@ export function openItem(i: InboxItem) {
   else window.open(url, "_blank", "noopener,noreferrer");
 }
 
-/** Where Open goes: a board's ask, its row on its board, where its Needs you shows it open (#1580); anything else, its address. */
-function whereOf(i: InboxItem): string {
-  const { board, project, id } = i.subject;
-  return i.kind === "board_ask" && board && project ? `${pathOf({ page: "board", project, board }, names)}#row=${encodeURIComponent(id)}` : i.subject.url;
+/** Where Open goes, its source (Arugula #1654): a board's ask, its row on
+ * its board, where its Needs you shows it open (#1580); a pane's prompt or a
+ * to-do, its agent on its machine; an approval, the staff room at its card;
+ * anything else (a PR, an issue, a deploy, a Doc), its address. A teammate's
+ * card has no address (Arugula #1469), and goes nowhere. */
+export function whereOf(i: InboxItem): string {
+  const { board, project, id, machine, pane, room, seq, url } = i.subject;
+  if (!url) return "";
+  if (i.kind === "board_ask" && board && project) return `${pathOf({ page: "board", project, board }, names)}#row=${encodeURIComponent(id)}`;
+  const n = Number(String(pane ?? "").replace(/^%/, ""));
+  if ((i.subject.type === "pane" || i.kind === "todo") && machine && pane && Number.isInteger(n)) return pathOf({ page: "find", what: "machines", at: { at: "machine", machine, pane: n } }, names);
+  if ((i.kind === "approval" || i.kind === "todo") && project && room && seq !== undefined) return pathOf({ page: "chat", project, room, msg: seq }, names);
+  return url;
 }
 
-/** Whether a row offers Open: where it can't be answered here, a pane's (to see it), and a board's ask (its row). */
-export const opens = (i: InboxItem, answers: boolean) => (!answers || i.subject.type === "pane" || i.kind === "board_ask") && !!i.subject.url;
+/** Whether a row offers Open: every row with a source (Arugula #1654), answered here or not. */
+export const opens = (i: InboxItem) => !!whereOf(i);
 
 /** A tab on this page that an item waits in (a `for_you` tab, Lift 9): its number, and the way there. */
 export interface Tabbed {
@@ -449,7 +458,7 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf }: { me: string |
         extra={
           extra
             ? extra(i, !!a)
-            : tab || opens(i, !!a)
+            : tab || opens(i)
               ? (
                 <Button keys="↵" onClick={() => goTo(i)}>
                   Open
