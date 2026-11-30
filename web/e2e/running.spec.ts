@@ -134,8 +134,6 @@ for (const [width, height] of [
       await page.goto(`/p/${P}/machines?running`);
       const drawer = page.getByRole("dialog", { name: "Running" });
       await expect(drawer.locator("[data-kit=sheet]")).toBeVisible();
-      // Drawn: its entry goes on a frame after it opens (#1638).
-      await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
       await page.goBack();
       await expect(drawer).toHaveCount(0);
       await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/machines$`));
