@@ -176,6 +176,8 @@ test("Needs you takes the agents' items on its issues: yours answered there, a t
   await expect(needs.locator("[data-needs-count]")).toHaveText("2");
   const todo = needs.locator('[data-need-item="prp_t1"]');
   await expect(todo).toContainText("Rotate the CI deploy key");
+  // Its issue, as its tile says it.
+  await expect(todo).toContainText("#1622");
   await expect(needs.locator("[data-needs-todo]")).toContainText("To do");
   // A teammate's: one neutral fold, naming them, and no row of theirs until it opens.
   const jo = needs.locator('[data-needs-for="acct_b"]');

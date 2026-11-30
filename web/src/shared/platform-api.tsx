@@ -34,7 +34,8 @@ export interface PlatformTeam {
  * `open`, the row a link names. */
 export interface NeedsYouProps {
   project: string;
-  here?: { label: string; has(i: InboxItem): boolean };
+  /** `ref`: a row's quiet reference where the page knows it better than the item (a board's `#issue`). */
+  here?: { label: string; has(i: InboxItem): boolean; ref?(i: InboxItem): string | undefined };
   tabOf?: (i: InboxItem) => { n: number; go: () => void } | null;
   peek?: (i: InboxItem) => void;
   /** The item a link names (a board's ask), drawn open and in view once it's listed. */

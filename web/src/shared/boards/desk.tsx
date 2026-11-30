@@ -162,15 +162,20 @@ export function rowItemWords(inbox: BoardInbox | null): Map<string, { word: stri
 export function BoardNeedsYou({ view, id, at, tabs, setTab }: { view: BoardView; id: string; at?: string; tabs: { id: string }[]; setTab: (tab: string) => void }) {
   const { NeedsYou } = usePlatformApi();
   if (!NeedsYou) return null;
-  const issues = new Set(view.zones.flatMap((z) => z.rows.flatMap((r) => (r.pointer.kind === "issue" ? [r.pointer.id] : []))));
+  // Each row's issue, and its number: an item on it says `#N`, as its tile does.
+  const numbers = new Map(view.zones.flatMap((z) => z.rows.flatMap((r) => (r.pointer.kind === "issue" ? [[r.pointer.id, r.live?.number] as const] : []))));
   const place = boardPlace(id);
-  const has = (i: InboxItem) => i.subject.board === id || i.subject.place === place || (!!i.subject.issue && issues.has(i.subject.issue));
+  const has = (i: InboxItem) => i.subject.board === id || i.subject.place === place || (!!i.subject.issue && numbers.has(i.subject.issue));
+  const ref = (i: InboxItem) => {
+    const n = i.subject.issue ? numbers.get(i.subject.issue) : undefined;
+    return n ? `#${n}` : undefined;
+  };
   const tabOf = (i: InboxItem) => {
     if (i.subject.place !== place || !i.subject.tab) return null;
     const n = tabs.findIndex((t) => t.id === i.subject.tab) + 1;
     return n > 0 ? { n, go: () => setTab(i.subject.tab!) } : null;
   };
-  return <NeedsYou project={view.board.project} here={{ label: "On this board", has }} tabOf={tabOf} open={at} />;
+  return <NeedsYou project={view.board.project} here={{ label: "On this board", has, ref }} tabOf={tabOf} open={at} />;
 }
 
 /** A row's worker as the agent panel's tab: its live agent block on a machine (the one that needs you, else the one that moved last). Null without one. */

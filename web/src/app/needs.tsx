@@ -289,7 +289,7 @@ export interface Tabbed {
  * told of the row the keys move to; `goes`, the footer shows `↵`'s chip
  * (where going there is the point: the Inbox). Give `order` the rows as
  * they're drawn, every render. */
-export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true }: { me: string | null | undefined; fleet: Fleet | null; toast: (text: string) => void; peek?: (i: InboxItem) => void; goes?: boolean; tabOf?: (i: InboxItem) => Tabbed | null; keyed?: boolean }) {
+export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, refOf }: { me: string | null | undefined; fleet: Fleet | null; toast: (text: string) => void; peek?: (i: InboxItem) => void; goes?: boolean; tabOf?: (i: InboxItem) => Tabbed | null; keyed?: boolean; refOf?: (i: InboxItem) => string | undefined }) {
   // Answered rows stay where they were, as receipts, while the page is up.
   const [receipts, setReceipts] = useState<ReadonlyMap<string, { item: InboxItem; receipt: Receipt }>>(new Map());
   const [open, setOpen] = useState<string | null>(null);
@@ -431,7 +431,10 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true }: 
     // A board's ask as its board draws it: its why, and the option it recommends; a teammate's answered here only where its board says you may.
     const r = asked.get(i.id);
     const a = done || (i.kind === "board_ask" && forTeammate(i, me) && !r?.ask?.can_answer) ? null : answering(fleet, i);
-    const base = needOf(i, me, fleet, a);
+    const said = needOf(i, me, fleet, a);
+    // The page's own reference for it, where it knows one (a board's `#issue`).
+    const ref = refOf?.(i);
+    const base: Need = ref ? { ...said, subject: { kind: said.subject?.kind ?? i.subject.type, id: ref, url: said.subject?.url } } : said;
     const ask = r?.ask && askNeed(r.ask, r.live?.number, Date.now());
     const drawn = ask ? { ...base, subject: ask.subject ?? base.subject, lines: ask.lines, why: ask.why, answer: a ? ask.answer : undefined } : base;
     // What waits in a tab here says which one (Lift 9).

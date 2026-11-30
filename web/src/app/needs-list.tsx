@@ -31,7 +31,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, fleet, toast, keyed
   const inbox = useProjectInbox(project);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const [more, setMore] = useState(false);
-  const needs = useNeeds({ me, fleet, toast, peek, tabOf, keyed });
+  const needs = useNeeds({ me, fleet, toast, peek, tabOf, keyed, refOf: here?.ref });
   const listed = !!open && !!inbox?.items.some((i) => i.id === open);
   // The row a link names, open and in view once the list has it.
   useEffect(() => {
