@@ -67,9 +67,12 @@ const ACK_EVERY = 64 * 1024;
 /** #369: a link up this long was a good one: the next reconnect starts
  * from the shortest delay again. */
 const STABLE_MS = 10_000;
-/** Arugula #1647: a machine control says is away is tried again only this
- * often (give or take a quarter), in case its presence "up" was missed. */
-const AWAY_MS = 60_000;
+/** Arugula #1647, #1652: a machine control says is away is tried again,
+ * in case its presence "up" was missed, after this long, then twice as
+ * long each time (give or take a quarter)... */
+const AWAY_MS = 5_000;
+/** ...up to about this long, so one asleep for hours costs next to nothing. */
+const AWAY_MAX_MS = 10 * 60_000;
 
 /** Arugula #1647: why control's relay had no channel to a machine, when
  * it's a state and not a failure: `asleep` (a hosted machine's paused
@@ -1259,20 +1262,24 @@ export class Client {
         this.showError(link.full);
       } else if (hold && /limiting/.test(hold.message)) this.showError(hold.message);
       if (away) {
-        // Arugula #1647: no backoff: the next dial is when control's
+        // Arugula #1647: no fast backoff: the next dial is when control's
         // presence says it's up (`presenceUp`), or someone opens it (`wake`),
-        // or, in case that word was missed, about a minute from now.
+        // or, in case that word was missed, a slow try that backs off to
+        // about ten minutes (#1652).
         this.retry = 0;
         this.emit();
+        const ms = Math.min(AWAY_MS * 2 ** this.awayTries, AWAY_MAX_MS);
+        this.awayTries++;
         this.awayTimer = setTimeout(
           () => {
             this.awayTimer = undefined;
             this.schedule(() => this.connect(), 0);
           },
-          AWAY_MS * (0.75 + Math.random() / 2),
+          ms * (0.75 + Math.random() / 2),
         );
         return;
       }
+      this.awayTries = 0;
       this.retry++;
       this.emit();
       this.schedule(() => this.connect(), delay);
@@ -1285,6 +1292,9 @@ export class Client {
   away: Away | null = null;
   /** Arugula #1647: the slow try while it's away. */
   private awayTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Arugula #1652: slow tries since it went away, or was last said up or
+   * opened: the next waits longer. */
+  private awayTries = 0;
 
   private stopAwayTimer() {
     clearTimeout(this.awayTimer);
@@ -1296,6 +1306,7 @@ export class Client {
   presenceUp() {
     if (!this.away || this.closed || this.link) return;
     this.stopAwayTimer();
+    this.awayTries = 0;
     this.schedule(() => this.connect(), 0);
   }
 
@@ -1339,8 +1350,12 @@ export class Client {
     // M182: someone's here (or pressed Wake): a hosted machine's box is
     // woken by the next try, even one already under way's successor.
     if (fresh) this.wakeNext = true;
-    // Arugula #1647: opened, or Wake pressed: dialed now, away or not.
-    if (fresh) this.stopAwayTimer();
+    // Arugula #1647: opened, or Wake pressed: dialed now, away or not, and
+    // the slow tries start short again (#1652).
+    if (fresh) {
+      this.stopAwayTimer();
+      this.awayTries = 0;
+    }
     if (!this.link && !this.closed) {
       if (fresh) this.retry = 0;
       this.connect();
@@ -1444,6 +1459,7 @@ export class Client {
           }, 4000);
         } else this.box = null;
         this.away = null;
+        this.awayTries = 0;
         this.clientId = msg.client;
         this.connected = true;
         this.focused = undefined;
