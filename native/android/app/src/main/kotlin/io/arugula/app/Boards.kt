@@ -95,9 +95,13 @@ fun <T> Loaded(key: Any?, every: Long? = null, trigger: Int = 0, load: suspend (
     }
 }
 
-/** The current project's boards as cards; a board opens to its lanes. */
+/**
+ * The current project's boards as cards; a board opens to its lanes. Under
+ * each, its lead (Arugula #1279), which opens the board's thread, where a
+ * post reaches the lead.
+ */
 @Composable
-fun BoardsScreen(api: Api) {
+fun BoardsScreen(api: Api, fleet: HomeFleet) {
     val scope = LocalScope.current
     val nav = LocalNav.current
     Column(Modifier.fillMaxSize()) {
@@ -112,7 +116,7 @@ fun BoardsScreen(api: Api) {
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                     verticalItemSpacing = 14.dp, horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    items(boards, key = { it.id }) { b -> BoardCard(b, Modifier.clickable { nav.push(Dest.Lanes(b)) }.testTag("board-${b.title}")) }
+                    items(boards, key = { it.id }) { b -> BoardCard(b, fleet, Modifier.clickable { nav.push(Dest.Lanes(b)) }.testTag("board-${b.title}")) }
                 }
             }
         }
@@ -121,7 +125,9 @@ fun BoardsScreen(api: Api) {
 
 /** A board on a project's list: its title, its lanes as one bar, and the counts. */
 @Composable
-private fun BoardCard(b: Board, modifier: Modifier) {
+private fun BoardCard(b: Board, fleet: HomeFleet, modifier: Modifier) {
+    val nav = LocalNav.current
+    val project = LocalScope.current.current
     ToneCard(Tone.ACCENT, modifier) {
         Text(b.title.uppercase(), style = Face.display(24.sp), color = Palette.fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
         b.goal?.takeIf { it.isNotEmpty() }?.let { Text(it, style = Face.ui(13.sp), color = Palette.subtle, maxLines = 2, overflow = TextOverflow.Ellipsis) }
@@ -133,6 +139,11 @@ private fun BoardCard(b: Board, modifier: Modifier) {
                 if (p.review > 0) Count(p.review, "review", Tone.ACCENT)
                 if (p.doing > 0) Count(p.doing, "doing", Tone.WARN)
             }
+        }
+        if (b.lead != null) {
+            LeadChip(LeadLine(b.lead, fleet, project), Modifier.clickable { nav.push(Dest.BoardThread(b)) }.padding(vertical = 4.dp).testTag("board-lead-${b.title}"))
+        } else {
+            LeadChip(null)
         }
     }
 }

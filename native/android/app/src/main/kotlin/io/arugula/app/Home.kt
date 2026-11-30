@@ -1,6 +1,8 @@
 // The Overview (#1255; Home until Arugula #1362): the project's
 // conversations, sorted by what needs you, as the iPhone's Home.swift and the
-// desktop's Overview read them. Needs you first,
+// desktop's Overview read them. In a team's project the chief of staff comes
+// first (Arugula #1279, #1367): the reader's staff room and who leads it,
+// with a peek at its session. Then Needs you,
 // merged from every machine's panes, the boards' rows, the hosted
 // sessions and the deploys waiting for you (the Inbox's), worst first, each answered where it is (Answer.kt); then the New
 // ideas; then one row per open board, with its lane bar, its count, its lead
@@ -28,8 +30,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.SupervisorAccount
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -163,6 +168,16 @@ class HomeModel(private val api: Api) {
         load(project)
     }
 
+    /** The reader's staff room in a project, as the rooms list has it: its lead and unread count. None until it's first opened. */
+    fun staffListed(project: String) = rooms.firstOrNull { it.staff && it.project == project }
+
+    /** The reader's staff room in a team's project (Arugula #1275), made the first time it's opened. */
+    suspend fun staff(project: String): ChatRoom {
+        val room = ChatRoom.of(api.post("/api/chat/projects/$project/staff"))
+        if (rooms.none { it.id == room.id }) rooms = rooms + room
+        return room
+    }
+
     /** The board's thread, made the first time someone opens it. */
     suspend fun thread(board: Board): ChatRoom = threads[board.id] ?: api.threadOf(board.id).also { threads[board.id] = it }
 
@@ -258,9 +273,60 @@ data class BoardSession(val peeked: Peeked, val name: String, val card: String, 
 /** How a pane stands for the reader: one on someone else's machine that needs them waits on them, not on you (Arugula #1392). */
 fun MachineSession.standing(p: PaneRow): Standing = if (p.standing == Standing.NEEDS && machine.ownerName != null) Standing.WAITS else p.standing
 
+/**
+ * A lead, a board's (#414) or a staff room's (Arugula #1275), as its chip
+ * reads it, as the web's (web/src/shell/swarm/overview.ts `boardLead`) and
+ * the iPhone's: how its session stands from its panes on its machine (none
+ * when no machine here tells), its name, a teammate's with theirs, and its
+ * machine. Its session's agent pane, else its worst pane, is what a peek opens.
+ * [project] is the board's: a session of another, of the same name, isn't its
+ * lead's (Arugula #1353).
+ */
+class LeadLine(val lead: Lead, fleet: HomeFleet, project: Project?) {
+    /** Its session's name as people read it: a chief of staff's by its project's (Arugula #1457). */
+    val label = sessionLabel(lead.session, project)
+
+    /** A teammate's name, when the lead runs on their machine. */
+    val who: String?
+    val machine: String
+    val standing: Standing?
+    val peeked: Peeked?
+
+    val name get() = who?.let { "$it's $label" } ?: label
+
+    init {
+        val listed = fleet.directory.firstOrNull { it.id == lead.machine }
+        // A team's own box has no one to name.
+        who = listed?.takeIf { !it.teamBox }?.ownerName
+        machine = lead.machineName?.takeIf { it.isNotEmpty() } ?: listed?.name.orEmpty()
+        val m = fleet.find(lead.machine)
+        if (m == null) {
+            standing = null
+            peeked = null
+        } else {
+            // The daemon names a lead by its Claude Code conversation's title (an
+            // agent block's own title), else as the web does, by its session's. A
+            // chief of staff's block is titled by its project's name, its session
+            // by the project's id (Arugula #1457).
+            val shown = project?.shown
+            val yours = m.machine.yours
+            val tabs = m.sessions.filter { it.name == lead.session }.flatMap { it.tabs }.toSet()
+            val all = (m.agents + m.panes.filter { p -> m.agents.none { it.id == p.id } })
+                .filter { shown.shows(it.sessionProject, it.onIssueProject, yours) }
+            val panes = all.filter { p ->
+                m.conversations[p.id] == lead.session ||
+                    (p.type == "agent" && p.title?.trim() in listOf(lead.session, label)) ||
+                    p.tab in tabs
+            }
+            standing = panes.map { m.standing(it) }.minOrNull()
+            peeked = panes.minWithOrNull(compareBy({ if (it.isAgent) 0 else 1 }, { it.standing }))?.let { Peeked.Pane(m, it) }
+        }
+    }
+}
+
 /** One open board as home's row reads it. */
 data class BoardLine(
-    val board: Board, val done: Int, val review: Int, val doing: Int, val total: Int, val standing: Standing,
+    val board: Board, val lead: LeadLine?, val done: Int, val review: Int, val doing: Int, val total: Int, val standing: Standing,
     /** What's going on, the worst first: `1 needs you · 2 working`. */
     val says: List<Pair<Standing, String>>,
     val still: Boolean,
@@ -363,7 +429,7 @@ class HomeState(project: Project?, fleet: HomeFleet, model: HomeModel, inbox: Li
                 says = says + (Standing.IDLE to if (says.isEmpty()) "$idle in flight" else "$idle more in flight")
             }
             val p = b.progress
-            boards += BoardLine(b, p?.done ?: 0, p?.review ?: 0, p?.doing ?: 0, p?.total ?: 0, flight.minOrNull() ?: Standing.IDLE, says, flight.isEmpty())
+            boards += BoardLine(b, b.lead?.let { LeadLine(it, fleet, project) }, p?.done ?: 0, p?.review ?: 0, p?.doing ?: 0, p?.total ?: 0, flight.minOrNull() ?: Standing.IDLE, says, flight.isEmpty())
         }
         boards.sortWith(compareBy({ if (it.still) 1 else 0 }, { it.standing }, { it.board.title.lowercase() }))
     }
@@ -428,7 +494,8 @@ fun HomeScreen(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveChat) {
     val context = LocalContext.current
     val state = HomeState(project, fleet, model, heading?.inbox?.items.orEmpty(), scope.me?.account)
     val needs = state.needs.filter { folded["${it.id}|${it.ask}"] != true }
-    val people = model.rooms.filter { it.isConversation && !it.archived && scope.showsRoom(it) }
+    // The staff room has its own row, first.
+    val people = model.rooms.filter { it.isConversation && !it.staff && !it.archived && scope.showsRoom(it) }
         .sortedWith(compareByDescending<ChatRoom> { if (it.unread > 0) 1 else 0 }.thenByDescending { it.last })
     val ideas = model.ideas.sortedByDescending { it.number }.map { i -> IdeaLine(i, model.hosted.firstOrNull { it.issueId == i.id }) }
 
@@ -449,6 +516,16 @@ fun HomeScreen(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveChat) {
                 Modifier.fillMaxSize(),
             ) {
                 LazyColumn(Modifier.fillMaxSize().testTag("home-list")) {
+                    // The chief of staff, first (Arugula #1279): the reader's staff
+                    // room in the project, a team's only, as chat is a team's.
+                    if (project != null && project.team != null) {
+                        item { SectionHead("Chief of staff") }
+                        item(key = "staff") {
+                            val room = model.staffListed(project.id)
+                            StaffRow(room, room?.lead?.let { LeadLine(it, fleet, project) }, Modifier.testTag("home-staff").clickable { nav.push(Dest.Staff(project.id)) })
+                            HorizontalDivider(color = Palette.raised)
+                        }
+                    }
                     item { SectionHead(if (needs.isEmpty()) NEEDS_YOU else "$NEEDS_YOU · ${needs.size}") }
                     if (needs.isEmpty()) {
                         item {
@@ -556,8 +633,98 @@ private fun BoardLineRow(line: BoardLine, modifier: Modifier) {
             },
             style = Face.ui(13.sp), maxLines = 2,
         )
-        Text(leadWords(line.board.lead, LocalScope.current.current), style = Face.mono(11.sp), color = Palette.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        LeadChip(line.lead)
     }
+}
+
+/**
+ * Who leads a board or a staff room, on one line: a dot for how its session
+ * stands (hollow where nothing here tells), its name, a teammate's with
+ * theirs, and its machine; or nobody.
+ */
+@Composable
+fun LeadChip(lead: LeadLine?, modifier: Modifier = Modifier, none: String = "No lead") {
+    if (lead == null) {
+        Text(none, modifier, style = Face.mono(11.sp), color = Palette.dim, maxLines = 1)
+        return
+    }
+    val tone = lead.standing?.tone?.color ?: Palette.dim
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = tone)) { append(if (lead.standing == null) "○ " else "● ") }
+            withStyle(SpanStyle(color = Palette.dim)) { append("Led by ") }
+            withStyle(SpanStyle(color = Palette.fg, fontWeight = FontWeight.Bold)) { append(lead.name) }
+            withStyle(SpanStyle(color = Palette.dim)) { append(if (lead.machine.isEmpty()) "" else " on ${lead.machine}") }
+            lead.standing?.takeIf { it != Standing.IDLE }?.let { st -> withStyle(SpanStyle(color = tone)) { append(" · ${st.word(lead.who)}") } }
+        },
+        modifier, style = Face.mono(11.sp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** A lead over its conversation: its chip, and Peek at its session when a machine here has it. */
+@Composable
+fun LeadHeading(lead: LeadLine?, tag: String, none: String = "No lead", peek: (Peeked) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LeadChip(lead, Modifier.weight(1f).testTag(tag), none)
+        lead?.peeked?.let { p ->
+            Text("PEEK", Modifier.clickable { peek(p) }.padding(vertical = 4.dp, horizontal = 2.dp).testTag("lead-peek"), style = Face.mono(11.sp, FontWeight.Bold), color = Palette.accent)
+        }
+    }
+}
+
+/** The staff room on the Overview: ask the chief of staff, who leads it, and how many messages wait there. */
+@Composable
+private fun StaffRow(room: ChatRoom?, lead: LeadLine?, modifier: Modifier) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Outlined.SupervisorAccount, null, Modifier.size(18.dp), tint = Palette.accent)
+            Text("Ask your chief of staff", Modifier.weight(1f), style = Face.ui(15.sp, FontWeight.SemiBold), color = Palette.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (room != null && room.unread > 0) {
+                Text(
+                    "${room.unread}", Modifier.clip(CircleShape).background(Palette.accent).padding(horizontal = 6.dp, vertical = 1.dp),
+                    style = Face.mono(11.sp, FontWeight.Bold), color = Palette.void,
+                )
+            }
+        }
+        LeadChip(lead, none = "Nobody leads it yet")
+    }
+}
+
+// ---- the staff room
+
+/**
+ * The reader's staff room in a project (Arugula #1275, #1279): them and
+ * their own agents, where they talk to the chief of staff, the session that
+ * leads it. Its lead over it, with a peek at its session.
+ */
+@Composable
+fun StaffRoomScreen(api: Api, project: String, model: HomeModel, fleet: HomeFleet, live: LiveChat) {
+    var peek by remember { mutableStateOf<Peeked?>(null) }
+    val snack = remember { SnackbarHostState() }
+    val coroutines = rememberCoroutineScope()
+    val toast: (String) -> Unit = { t -> coroutines.launch { snack.showSnackbar(t) } }
+    val shown = LocalScope.current.projects.firstOrNull { it.id == project }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            DetailBar("Chief of staff")
+            Loaded(key = project, load = { model.staff(project) }) { room, _ ->
+                ChatRoomScreen(api, room, live, title = "Chief of staff", bar = false, heading = {
+                    // The rooms list is the newer word on who leads it.
+                    val lead = (model.staffListed(project) ?: room).lead
+                    Column(Modifier.fillMaxWidth().background(Palette.void).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LeadHeading(lead?.let { LeadLine(it, fleet, shown) }, "staff-lead", "Nobody leads it yet") { peek = it }
+                        Text(
+                            if (lead == null) "Only you and your own agents are here. What you post waits until one of your sessions takes the lead."
+                            else "Only you and your own agents are here. What you post reaches the session that leads it.",
+                            style = Face.ui(12.sp), color = Palette.dim,
+                        )
+                    }
+                })
+            }
+        }
+        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
+    }
+    peek?.let { p -> SessionPeek(api, p, onDismiss = { peek = null }, toast = toast) }
 }
 
 /** Who leads it: a session on a machine, or nobody. A chief of staff's
@@ -591,7 +758,7 @@ fun BoardThreadScreen(api: Api, board: Board, model: HomeModel, fleet: HomeFleet
         Column(Modifier.fillMaxSize()) {
             DetailBar(board.title, trailing = boardButton)
             Loaded(key = board.id, load = { model.thread(board) }) { room, _ ->
-                ChatRoomScreen(api, room, live, title = board.title, bar = false, heading = { BoardThreadHeading(api, board, model, sessions, toast) { peek = it } })
+                ChatRoomScreen(api, room, live, title = board.title, bar = false, heading = { BoardThreadHeading(api, board, model, fleet, sessions, toast) { peek = it } })
             }
         }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
@@ -600,7 +767,7 @@ fun BoardThreadScreen(api: Api, board: Board, model: HomeModel, fleet: HomeFleet
 }
 
 @Composable
-private fun BoardThreadHeading(api: Api, board: Board, model: HomeModel, sessions: List<BoardSession>, toast: (String) -> Unit, peek: (Peeked) -> Unit) {
+private fun BoardThreadHeading(api: Api, board: Board, model: HomeModel, fleet: HomeFleet, sessions: List<BoardSession>, toast: (String) -> Unit, peek: (Peeked) -> Unit) {
     val line = model.boards.firstOrNull { it.id == board.id } ?: board
     val p = line.progress
     val total = p?.total ?: 0
@@ -610,7 +777,7 @@ private fun BoardThreadHeading(api: Api, board: Board, model: HomeModel, session
     Column(Modifier.fillMaxWidth().background(Palette.void).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         LaneBar(done, review, doing, total.coerceAtLeast(1))
         Text("$done done · $review review · $doing doing · ${(total - done - review - doing).coerceAtLeast(0)} next", style = Face.mono(11.sp), color = Palette.dim)
-        Text(leadWords(line.lead, LocalScope.current.current), Modifier.testTag("board-lead"), style = Face.mono(11.sp), color = Palette.subtle)
+        LeadHeading(line.lead?.let { LeadLine(it, fleet, LocalScope.current.current) }, "board-lead", peek = peek)
         BoardGrantLine(api, line, model, toast)
         if (sessions.isNotEmpty()) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

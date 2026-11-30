@@ -10,8 +10,9 @@ machine, the terminal) for Kotlin, which it runs on.
   there, Overview · Boards · Docs · Machines · Chat (a navigation rail on a
   tablet, #1362), each headed by the project's menu, New, the bell (the
   Inbox) and your picture (your name, Settings in a web view, Send feedback,
-  the version and Sign out: `Account.kt`); the Overview's Needs you (answered
-  in the row), New ideas, boards and people; Docs, a word that #1364 lists
+  the version and Sign out: `Account.kt`); the Overview's chief of staff (in a
+  team's project: the staff room, who leads it, a peek at its session), Needs
+  you (answered in the row), New ideas, boards with their leads, and people; Docs, a word that #1364 lists
   them; a board's thread and lanes; chat rooms on the
   live stream, where an ask's link unfurls into the ask, answered there
   through its board (`AskCard.kt`, #1633); Machines as one page of machine › session › pane rows (beside
