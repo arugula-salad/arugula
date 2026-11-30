@@ -5,6 +5,7 @@
 
 package io.arugula.app
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
@@ -144,17 +147,35 @@ fun laneTone(id: String) = when (id) {
 
 private const val DONE_SHOWN = 8
 
-/** A board: its goal, the four lanes' counts, and the lanes with their rows as cards in each lane's tone. */
+/**
+ * A board: its goal, the four lanes' counts, and the lanes with their rows as
+ * cards in each lane's tone. [row], scrolled to and marked: an ask's row,
+ * opened from its link (Arugula #1633).
+ */
 @Composable
-fun BoardScreen(api: Api, board: Board) {
+fun BoardScreen(api: Api, board: Board, row: String? = null) {
     val nav = LocalNav.current
     var allDone by remember { mutableStateOf(false) }
+    val list = rememberLazyListState()
+    var scrolled by remember { mutableStateOf(false) }
     var fullGoal by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         DetailBar(board.title)
         Loaded(key = board.id, load = { BoardDetail.of(api.get("/api/boards/${board.id}")) }) { b, _ ->
             val open: (BoardDetail.Row) -> Unit = { r -> if (r.pointer?.kind == "issue") r.pointer.id?.let { nav.push(Dest.IssueRef(it)) } }
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp)) {
+            val lit = { r: BoardDetail.Row -> if (r.id == row) Modifier.border(2.dp, Palette.accent, RoundedCornerShape(10.dp)).testTag("row-lit") else Modifier }
+            LaunchedEffect(b, row, allDone) {
+                if (row == null || scrolled) return@LaunchedEffect
+                // A done row past the latest few shows them all first, then it's scrolled to.
+                val done = b.lanes.firstOrNull { it.id == "lane_done" }?.rows.orEmpty()
+                if (!allDone && done.sortedByDescending { it.updatedAt ?: 0 }.drop(DONE_SHOWN).any { it.id == row }) {
+                    allDone = true
+                    return@LaunchedEffect
+                }
+                scrolled = true
+                rowIndex(b, row, allDone)?.let { list.animateScrollToItem(it) }
+            }
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp)) {
                 item {
                     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         b.goal?.takeIf { it.isNotEmpty() }?.let {
@@ -189,7 +210,7 @@ fun BoardScreen(api: Api, board: Board) {
                         // Done is the record, not the work: its latest rows, one line each.
                         val latest = lane.rows.sortedByDescending { it.updatedAt ?: 0 }
                         val shown = if (allDone) latest else latest.take(DONE_SHOWN)
-                        items(shown, key = { "done-${it.id}" }) { r -> DoneRow(r, Modifier.clickable { open(r) }) }
+                        items(shown, key = { "done-${it.id}" }) { r -> DoneRow(r, Modifier.then(lit(r)).clickable { open(r) }) }
                         if (lane.rows.size > DONE_SHOWN) {
                             item {
                                 TextButton({ allDone = !allDone }, Modifier.padding(horizontal = 8.dp)) {
@@ -199,13 +220,26 @@ fun BoardScreen(api: Api, board: Board) {
                         }
                     } else {
                         items(lane.rows, key = { "${lane.id}-${it.id}" }) { r ->
-                            BoardRowCard(r, b.groupTitle(r.group), tone, live = lane.id == "lane_doing", Modifier.padding(horizontal = 16.dp, vertical = 5.dp).clickable { open(r) })
+                            BoardRowCard(r, b.groupTitle(r.group), tone, live = lane.id == "lane_doing", Modifier.padding(horizontal = 16.dp, vertical = 5.dp).then(lit(r)).clickable { open(r) })
                         }
                     }
                 }
             }
         }
     }
+}
+
+/** Where [row] sits in BoardScreen's list: its goal, then each lane's heading and its rows (or "Nothing here"), as drawn. */
+private fun rowIndex(b: BoardDetail, row: String, allDone: Boolean): Int? {
+    var i = 1
+    for (lane in b.lanes) {
+        i++
+        val rows = if (lane.id == "lane_done") lane.rows.sortedByDescending { it.updatedAt ?: 0 }.let { if (allDone) it else it.take(DONE_SHOWN) } else lane.rows
+        val at = rows.indexOfFirst { it.id == row }
+        if (at >= 0) return i + at
+        i += rows.size.coerceAtLeast(1) + if (lane.id == "lane_done" && lane.rows.size > DONE_SHOWN) 1 else 0
+    }
+    return null
 }
 
 /** A done row on one line: a check, its number and its title. */

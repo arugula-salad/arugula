@@ -107,8 +107,8 @@ sealed interface Dest {
     /** A board's thread: its lane bar and lead over the conversation. */
     data class BoardThread(val board: Board) : Dest
 
-    /** A board's lanes. */
-    data class Lanes(val board: Board) : Dest
+    /** A board's lanes; [row], scrolled to and marked (an ask's, Arugula #1633). */
+    data class Lanes(val board: Board, val row: String? = null) : Dest
 
     /** A room, or one message's thread in it. */
     data class Room(val room: ChatRoom, val thread: Long? = null, val title: String? = null) : Dest
@@ -440,7 +440,7 @@ fun Pick(tab: AppTab) {
 private fun Destination(api: Api, d: Dest, home: HomeModel, fleet: HomeFleet, live: LiveChat) {
     when (d) {
         is Dest.BoardThread -> BoardThreadScreen(api, d.board, home, fleet, live)
-        is Dest.Lanes -> BoardScreen(api, d.board)
+        is Dest.Lanes -> BoardScreen(api, d.board, d.row)
         is Dest.Room -> ChatRoomScreen(api, d.room, live, title = d.title, thread = d.thread)
         is Dest.ObjectThread -> ObjectThreadScreen(api, d.target, d.title, live)
         is Dest.IssueRef -> IssueScreen(api, d.id, d.project)
