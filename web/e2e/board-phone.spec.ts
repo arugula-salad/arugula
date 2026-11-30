@@ -57,9 +57,10 @@ test("the top bar's ⌕ opens Go to… over the whole screen, and a row goes to 
     await openDesk(page, `/p/${P}/docs`);
     const find = page.locator("[data-platform-bar] [data-phone-goto]");
     await expect(find).toHaveAccessibleName("Go to…");
-    // Before the bell, and a finger's size (cloud's a11y check wants 24px).
-    const at = (await find.boundingBox())!;
-    expect(at.x + at.width).toBeLessThanOrEqual((await page.locator("[data-platform-bar] [data-phone-inbox]").boundingBox())!.x);
+    // Before the bell, and a finger's size (cloud's a11y check wants 24px). Both
+    // read in one frame: the bar is still settling as the page loads.
+    const [at, bell] = await page.evaluate(() => ["[data-phone-goto]", "[data-phone-inbox]"].map((s) => document.querySelector(`[data-platform-bar] ${s}`)!.getBoundingClientRect().toJSON() as DOMRect));
+    expect(at.x + at.width).toBeLessThanOrEqual(bell.x);
     expect(Math.min(at.width, at.height)).toBeGreaterThanOrEqual(24);
     await page.screenshot({ path: info.outputPath(`goto-phone-bar-${size.name}.png`) });
     await find.tap();
@@ -68,14 +69,53 @@ test("the top bar's ⌕ opens Go to… over the whole screen, and a row goes to 
     await expect(field).toBeFocused();
     const sheet = (await page.locator(".k-sheet:has(> [data-goto=all])").boundingBox())!;
     expect(sheet, size.name).toEqual({ x: 0, y: 0, width: size.width, height: size.height });
+    // Typed before the boards are read, the board still comes (goto.tsx redraws its rows on what its sources hear).
     await field.fill("product");
     const row = goTo.locator(`[data-command="board/${B}"]`);
     await expect(row).toBeVisible();
+    // The list has room on its side too: most of the screen, under the field.
+    expect((await goTo.locator("#goto-results").boundingBox())!.height, size.name).toBeGreaterThan(size.height / 2);
     await page.screenshot({ path: info.outputPath(`goto-phone-${size.name}.png`) });
     await row.tap();
     await expect(goTo).toHaveCount(0);
     await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/boards/[^/]*${B}`));
     await expect(page.locator(`[data-board-desk="${B}"]`)).toBeVisible();
+  }
+});
+
+// Arugula #1610 (navigation option A): a board's views are a row of their
+// own under the top bar, which scrolls sideways; each is a finger's size,
+// and a tap on Steps shows it while Channel goes to the board's channel.
+test("a board's Lanes | Steps | Channel sit in a row under the top bar, each reachable, portrait and landscape", async ({ page }, info) => {
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await openDesk(page);
+    const bar = (await page.locator("[data-platform-bar]").boundingBox())!;
+    const row = page.locator("[data-phone-views]");
+    const box = (await row.boundingBox())!;
+    expect(Math.round(box.y), size.name).toBe(Math.round(bar.y + bar.height));
+    expect(await row.evaluate((e) => getComputedStyle(e).overflowX)).toBe("auto");
+    // The top bar keeps the project, ⌕, the bell and you, and no views.
+    await expect(page.locator("[data-platform-bar] [data-project-switcher]")).toBeVisible();
+    await expect(page.locator("[data-platform-bar] [data-phone-inbox]")).toBeVisible();
+    await expect(page.locator("[data-platform-bar] [role=tablist]")).toHaveCount(0);
+    const tabs = row.getByRole("tablist", { name: "View" });
+    const channel = row.locator("[data-board-channel-view]");
+    for (const v of [tabs.getByRole("tab", { name: "Lanes" }), tabs.getByRole("tab", { name: "Steps" }), channel]) {
+      await expect(v).toBeInViewport();
+      const b = (await v.boundingBox())!;
+      expect(Math.min(b.width, b.height), size.name).toBeGreaterThanOrEqual(24);
+    }
+    await expect(tabs.getByRole("tab", { name: "Lanes" })).toHaveAttribute("aria-selected", "true");
+    await page.screenshot({ path: info.outputPath(`board-views-${size.name}.png`) });
+    await tabs.getByRole("tab", { name: "Steps" }).tap();
+    await expect(tabs.getByRole("tab", { name: "Steps" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator("[data-board-steps]")).toBeVisible();
+    // Only the row's: the board doesn't draw them a second time.
+    await expect(page.getByRole("tablist", { name: "View" })).toHaveCount(1);
+    await tabs.getByRole("tab", { name: "Lanes" }).tap();
+    await channel.tap();
+    await expect(page.locator(".board-desk-side [data-kit=panel]")).toBeInViewport();
   }
 });
 

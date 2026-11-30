@@ -164,7 +164,8 @@ function GoTo({ scope, mode, initial }: { scope: Scope; mode: string | null; ini
   // Something ran: it put the focus where it goes, so shutting doesn't.
   const ran = useRef(false);
   const list = useRef<HTMLUListElement>(null);
-  const [, tick] = useState(0);
+  // A source that hears more (a project's boards, read as this opens) draws its rows again, typed or not.
+  const [heard, tick] = useState(0);
   useEffect(() => {
     const offs = [...sources].map((s) => s.subscribe?.(() => tick((n) => n + 1)));
     return () => offs.forEach((off) => off?.());
@@ -176,7 +177,7 @@ function GoTo({ scope, mode, initial }: { scope: Scope; mode: string | null; ini
     const all = [...sources].flatMap((s) => s.items(scope));
     const ranked = rank(all, query, recent);
     return query.trim() && scope === "all" ? [...ranked, ...[...sources].flatMap((s) => s.typed?.(query.trim()) ?? [])] : ranked;
-  }, [query, found, scope]);
+  }, [query, found, scope, heard]);
   useEffect(() => setSel((s) => Math.min(s, Math.max(0, rows.length - 1))), [rows.length]);
   useEffect(() => list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }), [sel, rows]);
 

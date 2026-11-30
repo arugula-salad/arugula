@@ -2,12 +2,13 @@
 // path you can climb (the team, the project, the place). It's the shell's
 // workspace head (shared/frame.css, #1018), so the two pages sit in one
 // frame. The place you're in's views follow it (./rail's PlaceViews). On a
-// phone, with no rail, the bar has the project's switcher, those views, Go
-// to…'s ⌕, the Inbox's bell and you, and the places are a bar along the
-// bottom.
+// phone, with no rail, the bar has the project's switcher, Go to…'s ⌕, the
+// Inbox's bell and you; those views are a row under it (Arugula #1610), and
+// the places are a bar along the bottom.
 
 import type { ComponentChildren } from "preact";
 import { usePhone, useSubscribe } from "../shared/ui/hooks";
+import { ViewsRow } from "../shared/kit/frame/views-row";
 import { useRef } from "preact/hooks";
 import { openMenu, useMenuFrom, type MenuItem } from "../shared/ui/menu";
 import { WindowButtons } from "../shared/ui/window-buttons";
@@ -229,19 +230,22 @@ export function PlatformBar({ children }: { children?: ComponentChildren }) {
   const running = r.page === "machines" && r.at.at === "machines" && !!r.at.running;
   const closed = () => r.page === "machines" && running && go(pathOf({ ...r, at: { at: "machines" } }, names), true);
   if (rail) return <TopBar steps={pathSteps(r, project)} views={children} tools={api.Running && <api.Running project={project ?? null} opened={running} closed={closed} />} data-platform-bar />;
+  // A place's views have their own row under it (Arugula #1610).
   return (
-    <header class="ws-head platform-bar" data-tauri-drag-region data-platform-bar>
-      <PhoneTop name={project ? (p?.name ?? "…") : "All projects"} />
-      {children}
-      {/* No "N running" here (its way in is #1612's), but `?running` opens the drawer (Arugula #1620). */}
-      {running && api.Running && <api.Running project={project ?? null} opened closed={closed} bare />}
-      <div class="bar-fill" data-tauri-drag-region />
-      <PhoneGoTo />
-      <PhoneInbox />
-      <AccountButton />
-      {/* In the desktop app on Linux the bar is the titlebar (M157). */}
-      <WindowButtons />
-    </header>
+    <>
+      <header class="ws-head platform-bar" data-tauri-drag-region data-platform-bar>
+        <PhoneTop name={project ? (p?.name ?? "…") : "All projects"} />
+        {/* No "N running" here (its way in is #1612's), but `?running` opens the drawer (Arugula #1620). */}
+        {running && api.Running && <api.Running project={project ?? null} opened closed={closed} bare />}
+        <div class="bar-fill" data-tauri-drag-region />
+        <PhoneGoTo />
+        <PhoneInbox />
+        <AccountButton />
+        {/* In the desktop app on Linux the bar is the titlebar (M157). */}
+        <WindowButtons />
+      </header>
+      <ViewsRow>{children}</ViewsRow>
+    </>
   );
 }
 
