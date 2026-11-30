@@ -260,7 +260,7 @@ function IssueBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeSta
           </span>
         </Bar>
       )}
-      <div class="review-body ws-body">
+      <div class="review-body">
         {s.error && (
           <BlockError data-forge-error title="Can't read this issue" detail={s.error} retry={mayWrite ? refresh : undefined} inline={!!issue}>
             {mayOwn && s.logins.length > 0 && (
@@ -767,7 +767,7 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
       )}
       {s.said && <p class="ws-said" data-forge-said>{s.said}</p>}
       {pr && it && state && (
-        <div class="review-body ws-body">
+        <div class="review-body">
           <ItemBlock
             kind="pr"
             number={s.number}

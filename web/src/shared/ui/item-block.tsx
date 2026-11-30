@@ -1,6 +1,7 @@
 // An item block (#407, the epic is #406): one look for a PR and an issue.
 // Six parts, top to bottom, and a part with nothing to say isn't drawn:
-// the header (kind, #N, title, one state pill, the source and ↻ ↗), the
+// the header (its GitHub mark and state word, #N, title, the source and
+// ↻ ↗; flat on the pane, Arugula #1629), the
 // next-step strip (at most one thing, coloured by what it asks), the facts
 // (icon and count pairs, the words in their tooltips), the body (folded,
 // with More), tabs, and the footer's buttons. Data in, callbacks out: it
@@ -9,26 +10,20 @@
 
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import { CheckIcon, CloseIcon, DotIcon, ExternalIcon, IconButton, IssueIcon, MergeIcon, ReloadIcon, SourceGlyph } from "./icons";
-import { StateChip, type Tone } from "./state-chip";
-import { Card } from "./card";
+import { ChatIcon, CheckIcon, CloseIcon, DotIcon, ExternalIcon, IconButton, IssueIcon, MergeIcon, ReloadIcon, SourceGlyph } from "./icons";
 import { Avatar } from "../kit/avatar";
 import { PrMark } from "../kit/pr-mark";
+import { Tabs } from "../kit/tabs";
 import "./item-block.css";
 
 export type ItemKind = "pr" | "issue";
-/** The state pill, in GitHub's colours as its mark (#1566): Open green,
- * Draft grey, Queued amber (in the merge queue, Arugula #878), Merged
- * purple, Closed red. */
+/** The state: GitHub's mark and its word, in GitHub's colours (#1566,
+ * Arugula #1629): Open green, Draft grey, Queued amber (in the merge
+ * queue, Arugula #878), Merged purple, Closed red (an issue's purple, as
+ * GitHub's closed issue). */
 export type ItemState = "open" | "draft" | "queued" | "merged" | "closed";
 
-const STATE: Record<ItemState, { tone: Tone; word: string }> = {
-  open: { tone: "ok", word: "Open" },
-  draft: { tone: "muted", word: "Draft" },
-  queued: { tone: "warn", word: "Queued" },
-  merged: { tone: "merged", word: "Merged" },
-  closed: { tone: "danger", word: "Closed" },
-};
+const WORD: Record<ItemState, string> = { open: "Open", draft: "Draft", queued: "Queued", merged: "Merged", closed: "Closed" };
 
 /** Where the item lives: a forge's icon, or the Arugula mark for a project
  * issue. `live` is the dot on it: filled while following, hollow when
@@ -63,18 +58,19 @@ export type ItemTab = {
   id: string;
   label: string;
   count?: number;
-  /** A failing tab is red, a pending one yellow. */
+  /** A failing tab wears the failing mark, a waiting one the asks mark. */
   tone?: "danger" | "warn";
   content: ComponentChildren;
 };
 
 const SOURCE_NAME: Record<ItemSource["kind"], string> = { github: "GitHub", gitlab: "GitLab", forgejo: "Forgejo", arugula: "Arugula" };
 
-function SourceIcon({ source }: { source: ItemSource }) {
+/** Where it lives, and whether it's followed, in words beside its glyph. */
+function Source({ source }: { source: ItemSource }) {
   return (
-    <span class="item-source" data-item-source={source.kind} data-live={source.live ?? undefined} title={source.title ?? SOURCE_NAME[source.kind]}>
-      <SourceGlyph kind={source.kind} />
-      {source.live && <span class="item-live" data-item-live={source.live} />}
+    <span class="item-source m-meta" data-item-source={source.kind} data-live={source.live ?? undefined} title={source.title ?? SOURCE_NAME[source.kind]}>
+      <SourceGlyph kind={source.kind} size="sm" />
+      {source.live ? (source.live === "following" ? "live" : "paused") : SOURCE_NAME[source.kind]}
     </span>
   );
 }
@@ -94,7 +90,7 @@ function Fact({ fact }: { fact: ItemFact }) {
   switch (fact.kind) {
     case "branch":
       return (
-        <span class="item-fact item-branch" data-item-fact="branch" title={`${fact.from} into ${fact.to}`}>
+        <span class="item-fact item-branch m-id" data-item-fact="branch" title={`${fact.from} into ${fact.to}`}>
           {fact.from} → {fact.to}
         </span>
       );
@@ -153,7 +149,7 @@ function Fact({ fact }: { fact: ItemFact }) {
       return (
         <span class="item-fact" data-item-fact="labels">
           {fact.labels.map((l) => (
-            <span key={l} class="item-label">
+            <span key={l} class="item-label m-meta">
               {l}
             </span>
           ))}
@@ -171,7 +167,7 @@ function Fact({ fact }: { fact: ItemFact }) {
     case "comments":
       return (
         <span class="item-fact" data-item-fact="comments" title={`${fact.count} comment${fact.count === 1 ? "" : "s"}`}>
-          💬 {fact.count}
+          <ChatIcon size="xs" /> {fact.count}
         </span>
       );
     case "text":
@@ -252,41 +248,32 @@ export function ItemBlock({
   const tab = tabs?.find((t) => t.id === picked) ?? tabs?.[0];
   const rows = (facts ?? []).map((f, i) => <Fact key={i} fact={f} />).filter(Boolean);
   const hasBody = body !== undefined && body !== null && body !== false && body !== "" && !(Array.isArray(body) && body.length === 0);
-  const { tone, word } = STATE[state];
+  const word = WORD[state];
   return (
-    <Card
-      as="section"
-      class="item-block"
-      head={
-          <header class="item-head" data-item-head>
-            {kind === "pr" ? (
-              <PrMark state={state} size="md" />
-            ) : (
-              <span class="item-kind" title="Issue">
-                <IssueIcon />
-              </span>
-            )}
-            <span class="item-number">#{number}</span>
-            <span class="item-title">{title}</span>
-            <StateChip tone={tone} data-item-pill>
-              {word}
-            </StateChip>
-            {source && <SourceIcon source={source} />}
-            {onRefresh && (
-              <IconButton label="Refresh" title={refreshTitle ?? "Refresh"} class="item-icon-btn" data-item-refresh onClick={onRefresh}>
-                <ReloadIcon size="sm" />
-              </IconButton>
-            )}
-            {href && (
-              <a class="item-icon-btn" data-item-open href={href} target="_blank" rel="noreferrer" title="Open in the browser" aria-label="Open in the browser">
-                <ExternalIcon size="xs" />
-              </a>
-            )}
-          </header>
-      }
-      data-item-block={kind}
-      data-item-state={state}
-    >
+    <section class="item-block" data-item-block={kind} data-item-state={state}>
+      <header class="item-head" data-item-head>
+        {kind === "pr" ? (
+          <PrMark state={state} size="md" word={word} data-item-pill />
+        ) : (
+          <span class="item-issue" data-state={state} title={`Issue ${word.toLowerCase()}`} data-item-pill>
+            <IssueIcon />
+            {word}
+          </span>
+        )}
+        <span class="item-number m-id">#{number}</span>
+        <span class="item-title">{title}</span>
+        {source && <Source source={source} />}
+        {onRefresh && (
+          <IconButton label="Refresh" title={refreshTitle ?? "Refresh"} class="item-icon-btn" data-item-refresh onClick={onRefresh}>
+            <ReloadIcon size="sm" />
+          </IconButton>
+        )}
+        {href && (
+          <a class="item-icon-btn" data-item-open href={href} target="_blank" rel="noreferrer" title="Open in the browser" aria-label="Open in the browser">
+            <ExternalIcon size="xs" />
+          </a>
+        )}
+      </header>
       {next && (
         <div class={`item-next item-next-${next.tone}`} data-item-next={next.tone}>
           <span class="item-next-icon" aria-hidden="true">
@@ -304,23 +291,19 @@ export function ItemBlock({
       {hasBody && <Body>{body}</Body>}
       {tabs && tabs.length > 0 && tab && (
         <div class="item-tabs" data-item-tabs>
-          <div class="item-tab-list" role="tablist">
-            {tabs.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                class="item-tab"
-                data-item-tab={t.id}
-                data-tone={t.tone}
-                aria-selected={t === tab}
-                onClick={() => setPicked(t.id)}
-              >
-                {t.label}
-                {t.count !== undefined && <span class="item-tab-count">{t.count}</span>}
-              </button>
-            ))}
-          </div>
+          <Tabs
+            label={kind === "pr" ? "Pull request" : "Issue"}
+            current={tab.id}
+            onPick={setPicked}
+            tabs={tabs.map((t) => ({
+              id: t.id,
+              title: t.label,
+              count: t.count,
+              // What fails or waits says so with its mark, not its colour.
+              mark: t.tone === "danger" ? "failing" : t.tone === "warn" ? "asks" : undefined,
+              attrs: { "data-item-tab": t.id, "data-tone": t.tone },
+            }))}
+          />
           <div class="item-tab-panel" role="tabpanel" data-item-panel={tab.id}>
             {tab.content}
           </div>
@@ -331,6 +314,6 @@ export function ItemBlock({
           {footer}
         </footer>
       )}
-    </Card>
+    </section>
   );
 }
