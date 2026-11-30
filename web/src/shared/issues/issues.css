@@ -375,6 +375,61 @@ details.issues-note > summary {
   }
 }
 
+/* In an item block (Arugula #1629), under its head: the buttons and the
+   meta share a line, and labels and assignees are one row over the post. */
+.issue-page.compact .page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.issue-page.compact .page-head:not(:has(> *)) {
+  display: none;
+}
+
+.issue-page.compact .page-sub {
+  order: -1;
+  margin: 0;
+}
+
+.issue-page.compact .page-title {
+  margin-left: auto;
+}
+
+.issue-page.compact .issue-cols {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.issue-page.compact .issue-side {
+  display: block;
+  grid-column: 1;
+}
+
+.issue-page.compact .issue-main {
+  grid-row: 2;
+}
+
+.issue-page.compact .issue-props {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+}
+
+.issue-page.compact .issue-prop-who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.issue-page.compact .issue-prop {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
 /* What a read says when the platform can't be reached, and where the
    issue was read from (an issue block's foot). */
 .issue-stale {
