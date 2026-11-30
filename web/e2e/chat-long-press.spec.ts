@@ -103,10 +103,15 @@ test("a still press opens the menu; a tap outside, Escape and Back each close it
   await page.keyboard.press("Escape");
   await expect(menu(page)).toHaveCount(0);
 
-  // Back shuts the sheet, and the room stays.
-  await press(page, cdp);
+  // Back shuts the sheet, and the room stays. With the finger still down:
+  // here the lift that ends a press shuts the sheet too, entry and all, and a
+  // Back after it would leave the page (Arugula #1609).
+  await touch(cdp, "touchStart", await onMessage(page));
+  await page.waitForTimeout(500);
+  await expect(menu(page)).toBeVisible();
   await page.evaluate(() => history.back());
   await expect(menu(page)).toHaveCount(0);
+  await touch(cdp, "touchEnd");
   await page.waitForTimeout(300);
   expect(page.url()).toBe(url);
   await expect(page.locator(`[data-room="${ROOM}"]`)).toBeVisible();

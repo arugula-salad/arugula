@@ -20,6 +20,7 @@ import type { ChatRoom } from "../proto";
 import { MaintenanceNote } from "../ui/maintenance-note";
 import { Modal } from "../ui/modal";
 import { useMid, usePhone, useSubscribe } from "../ui/hooks";
+import { useBackCloses } from "../ui/back-closes";
 import { askText, openMenu, type MenuItem } from "../ui/menu";
 import type { ChatRoute } from "./route";
 import { SavedView } from "./saved";
@@ -742,6 +743,8 @@ function RoomView({
   // A phone's window, not a narrow block's slot.
   const handset = usePhone();
   const [swapped, setSwapped] = useState(false);
+  // Back puts the room back, as × does (Arugula #1609); a thread here is the route's, which Back pops already.
+  useBackCloses(mid && swapped, () => setSwapped(false));
   // Opened by j or k: its box to write in leaves the keys where they are.
   const [still] = useState(movedByKey);
   const api = usePlatformApi();

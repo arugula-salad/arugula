@@ -11,7 +11,8 @@ import type { LayoutNewPane } from "../proto";
 import { control } from "../controls";
 import { PlatformApiContext, usePlatformApi, type PlatformApi } from "../platform-api";
 import { useBinding } from "../keys";
-import { useSubscribe } from "../ui/hooks";
+import { usePhone, useSubscribe } from "../ui/hooks";
+import { useBackCloses } from "../ui/back-closes";
 import { ChatApp } from "./app";
 import type { ChatRoute } from "./route";
 import { isAgentsRoom } from "./agent-rooms";
@@ -26,6 +27,8 @@ export function RoomPane({ room }: { room: string }) {
   const base = usePlatformApi();
   // Where the pane is: the room, or one of its threads. Another room is Chat's page.
   const [at, setAt] = useState<ChatRoute>({ room });
+  // On a phone, Back shuts a thread open here before it leaves the page (Arugula #1609).
+  useBackCloses(usePhone() && at.room === room && at.thread !== undefined, () => setAt({ room }));
   const api = useMemo<PlatformApi>(
     () => ({ ...base, nav: { ...base.nav, openRoom: (r, msg, thread) => (r === room ? setAt({ room, msg, thread }) : base.nav.openRoom(r, msg, thread)) } }),
     [base, room],
