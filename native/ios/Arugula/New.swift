@@ -18,7 +18,7 @@ func ideaInstructions(by name: String) -> String {
     """
     A new idea from \(name), on their phone. Their words are below.
 
-    Ask at most two short questions here, in this thread, if you need to. Then write a project Doc that sets the idea out, in this project, with a prototype section when one fits, and post its link here. On Arugula's hosted box the tool is `create_session_doc` (then `fill_session_doc` for a section you left to fill later); in an agent block on one of their machines it's the arugula `doc` tool (kind `new` for its outline, then `fill` for each section). When \(name) asks for a board: in an agent block, make it with `board_write` (kind `create_board`, the Doc's rows as its items, then `link_doc`); on the hosted box you have no board tool, so say so and tell them: "Ask your chief of staff to make the board from this Doc."
+    Ask at most two short questions here, in this thread, if you need to. Then write a project Doc that sets the idea out, in this project, with a prototype section when one fits, and post its link here. On Arugula's hosted box the tool is `create_session_doc` (then `fill_session_doc` for a section you left to fill later); in an agent block on one of their machines it's the arugula `doc` tool (kind `new` for its outline, then `fill` for each section). When \(name) asks for a board: in an agent block, make it with `board_write` (kind `create_board`, the Doc's rows as its items, then `link_doc`); on the hosted box you have no board tool, so tell them: "I can't make boards from here. Your chief of staff can: ask them to turn this Doc into a board."
     """
 }
 
