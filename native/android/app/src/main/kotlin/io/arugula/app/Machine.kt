@@ -195,8 +195,9 @@ class MachineSession(private val api: Api, val machine: Machine) {
             link = opened
             connected = true
             pump()
-            // A new channel: the tab being watched, again.
+            // A new channel: the tab being watched, again, and the panes drawn on their own.
             watched?.let { watch(it) }
+            attachAlone(alone.keys.toList())
         } catch (e: Exception) {
             problem = describe(e)
         } finally {
@@ -285,7 +286,8 @@ class MachineSession(private val api: Api, val machine: Machine) {
      */
     fun watch(tab: TabLayout) {
         val l = link
-        val gone = ((watched?.terminals ?: emptyList()) + tab.terminals).distinct()
+        // A pane drawn on its own elsewhere stays, unless this tab has it.
+        val gone = ((watched?.terminals ?: emptyList()) + tab.terminals).distinct().filter { it !in alone || it in tab.terminals }
         watched = tab
         if (l == null) return
         if (gone.isNotEmpty()) l.detach(gone.toIntArray())
@@ -297,8 +299,56 @@ class MachineSession(private val api: Api, val machine: Machine) {
     fun unwatch(tab: TabLayout) {
         if (watched?.id != tab.id) return
         watched = null
-        link?.detach(tab.terminals.toIntArray())
+        // A pane drawn on its own elsewhere stays.
+        link?.detach(tab.terminals.filter { it !in alone }.toIntArray())
     }
+
+    /**
+     * Panes drawn on their own, from any tab, by how many views hold each (the
+     * Overview's Work level, Arugula #1637, the iPhone's #1307): attached again
+     * after a reconnect.
+     */
+    private val alone = mutableMapOf<Int, Int>()
+
+    /** Draw [pane] on its own, at its own size, whatever tab it's in, until [stopAlone]: a fresh snapshot for the view that now draws it. */
+    fun drawAlone(pane: Int) {
+        alone[pane] = (alone[pane] ?: 0) + 1
+        val l = link ?: return
+        l.detach(intArrayOf(pane))
+        attachAlone(listOf(pane))
+        pump()
+    }
+
+    fun stopAlone(pane: Int) {
+        val n = alone[pane] ?: return
+        if (n > 1) {
+            alone[pane] = n - 1
+            return
+        }
+        alone.remove(pane)
+        // The tab being watched still wants it.
+        if (watched?.terminals?.contains(pane) == true) return
+        link?.detach(intArrayOf(pane))
+    }
+
+    /**
+     * Each pane as its tab's watch asks for it: a view of its tab that claims
+     * nothing, so nobody's panes resize, and the pane attached. A pane whose
+     * tab isn't known yet is attached at the size it is.
+     */
+    private fun attachAlone(panes: List<Int>) {
+        val l = link ?: return
+        for (pane in panes) {
+            val t = tabs.firstOrNull { t -> t.cells.any { it.pane == pane } }
+            if (t == null) l.attachPanes(intArrayOf(pane)) else l.watch(t.id, intArrayOf(pane), t.cols, t.rows)
+        }
+        // The tab being watched is the view again.
+        watched?.let { t -> if (t.terminals.any { it !in panes }) l.watch(t.id, IntArray(0), t.cols, t.rows) }
+    }
+
+    /** Where a pane sits in its tab, at the machine's size: its columns and rows. */
+    fun grid(of: Int): Pair<Int, Int>? =
+        tabs.firstNotNullOfOrNull { t -> t.cells.firstOrNull { it.pane == of }?.let { it.cols to it.rows } }
 
     /** Its section's host for the core: the machine, with its panes once the link has them. */
     fun host() = machine.host(summary)

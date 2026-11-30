@@ -24,26 +24,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,7 +46,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -332,78 +322,5 @@ private fun TicketLine(row: BoardDetail.Row, tone: Tone, modifier: Modifier) {
         Text(row.words, Modifier.weight(1f), style = Face.ui(15.sp, FontWeight.Medium), color = Palette.fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
         row.says().minOrNull()?.let { Text(it.word, style = Face.mono(11.sp, FontWeight.Bold), color = it.tone.color) }
         Text("›", style = Face.mono(13.sp), color = Palette.muted)
-    }
-}
-
-// ---- the Work level
-
-/** A card's work, or one session's on no card: the sessions doing it, each opening its terminal (a pane's) or its peek. */
-@Composable
-fun WorkLevelScreen(api: Api, d: Dest.Work, model: HomeModel, fleet: HomeFleet) {
-    val nav = LocalNav.current
-    val project = LocalScope.current.current ?: return
-    var peek by remember { mutableStateOf<Peeked?>(null) }
-    val snack = remember { SnackbarHostState() }
-    val coroutines = rememberCoroutineScope()
-    val toast: (String) -> Unit = { t -> coroutines.launch { snack.showSnackbar(t) } }
-    val board = d.board?.let { b -> model.boards.firstOrNull { it.id == b.id } ?: b }
-    val card = board?.let { b -> d.row?.let { r -> model.views[b.id]?.lanes?.flatMap { it.rows }?.firstOrNull { it.id == r } } }
-    val lone = d.session?.let { peekedOf(it, fleet, model) }
-    val sessions = when {
-        board != null && d.row != null -> HomeState(project, fleet, model).cards["${board.id}/${d.row}"].orEmpty()
-        lone != null -> listOf(BoardSession(lone, lone.name, "", lone.standing))
-        else -> emptyList()
-    }
-    // A lead whose machine isn't here: its name and machine, from its key.
-    val away = d.session?.takeIf { it.startsWith("lead:") }?.removePrefix("lead:")?.split(":", limit = 2)
-    val title = card?.words ?: lone?.name ?: away?.getOrNull(1) ?: if (d.session == null) "A card" else "A session"
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().testTag("work-level")) {
-            DetailBar(title)
-            ZoomPath(project.id, if (board != null) Zoom.Card(board.id, d.row.orEmpty()) else Zoom.Work(d.session.orEmpty()), board = board, work = title)
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (sessions.isEmpty()) {
-                    item {
-                        Text(
-                            if (d.session == null) (if (model.loaded) "No agent works on this card yet." else "Looking…")
-                            else if (away != null) {
-                                val machine = fleet.directory.firstOrNull { it.id == away[0] }?.name ?: "its machine"
-                                "${away.getOrNull(1) ?: "It"} runs on $machine, which this phone doesn't reach now."
-                            } else "This session isn't on a machine this phone reaches.",
-                            Modifier.testTag("work-none"), style = Face.ui(14.sp), color = Palette.dim,
-                        )
-                    }
-                }
-                items(sessions, key = { it.peeked.id }) { s ->
-                    WorkSessionRow(s, peek = { peek = it }) { m, p -> nav.push(Dest.Terminal(m.machine.id, p.id, p.tab)) }
-                }
-                item { Spacer(Modifier.height(24.dp)) }
-            }
-        }
-        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
-    }
-    peek?.let { p -> SessionPeek(api, p, onDismiss = { peek = null }, toast = toast) }
-}
-
-/** One session at the Work level: how it stands, and its terminal or peek. */
-@Composable
-private fun WorkSessionRow(session: BoardSession, peek: (Peeked) -> Unit, terminal: (MachineSession, PaneRow) -> Unit) {
-    ToneCard(session.standing.tone, Modifier.testTag("work-session-${session.peeked.id}")) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Dot(session.standing.tone, 8)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(session.name, style = Face.ui(15.sp, FontWeight.SemiBold), color = Palette.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    session.peeked.place + if (session.standing == Standing.IDLE) "" else " · ${session.standing.word}",
-                    style = Face.mono(11.sp), color = Palette.dim, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-            val p = session.peeked
-            if (p is Peeked.Pane && !p.p.isAgent) {
-                AnswerButton("Open terminal", Modifier.testTag("work-terminal-${p.p.id}"), primary = true) { terminal(p.m, p.p) }
-            } else {
-                AnswerButton("Peek", Modifier.testTag("work-peek-${p.id}")) { peek(p) }
-            }
-        }
     }
 }

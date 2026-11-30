@@ -366,7 +366,7 @@ fun SessionPeek(api: Api, peeked: Peeked, onDismiss: () -> Unit, toast: (String)
 }
 
 /** The last [n] lines with something on them. */
-private fun last(text: String, n: Int): String {
+internal fun last(text: String, n: Int): String {
     val all = text.split('\n').map { it.trimEnd() }.dropLastWhile { it.isEmpty() }
     return all.takeLast(n).joinToString("\n")
 }

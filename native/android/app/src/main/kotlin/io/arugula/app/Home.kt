@@ -8,7 +8,7 @@
 // ideas; then one row per open board, with its lane bar, its count, its lead
 // and what's going on in words; then the people, its channels and DMs. The
 // Overview is the zoom's Project level (Arugula #1634): a board's row zooms to
-// its Board level and a ticket there to its Work level (Zoom.kt), each at an
+// its Board level and a ticket there to its Work level (Zoom.kt, WorkLevel.kt), each at an
 // address a link opens.
 // New, in every place's heading, tells a board or starts a New idea (New.kt).
 
@@ -269,6 +269,17 @@ fun paneNeed(m: MachineSession, p: PaneRow) = Need(
     Need.Target.Pane(m, p),
 )
 
+/** What a hosted session waits on, as Needs you lists it and answers it in the row (and the Work level, over its pane). */
+fun hostedNeed(s: SessionRow, model: HomeModel): Need? {
+    val waiting = s.waiting ?: return null
+    val asks = "question" in waiting || "permission" in waiting
+    return Need(
+        "hosted:${s.session}", model.opened[s.session]?.request ?: waiting, if (asks) 1 else 2, s.updatedAt,
+        s.issueNumber?.let { "#$it ${s.issueTitle}" } ?: "A session", Standing.NEEDS, "Arugula cloud",
+        s.question ?: waiting, false, Need.Target.Session(s),
+    )
+}
+
 /** A session working on one of a board's cards, as its thread lists it. */
 /** [asks]: whom it waits on, when that's someone else ([Standing.WAITS]). */
 data class BoardSession(val peeked: Peeked, val name: String, val card: String, val standing: Standing, val asks: String? = null) {
@@ -383,15 +394,7 @@ class HomeState(project: Project?, fleet: HomeFleet, model: HomeModel, inbox: Li
             }
         }
 
-        for (s in model.hosted) {
-            val waiting = s.waiting ?: continue
-            val asks = "question" in waiting || "permission" in waiting
-            needs += Need(
-                "hosted:${s.session}", model.opened[s.session]?.request ?: waiting, if (asks) 1 else 2, s.updatedAt,
-                s.issueNumber?.let { "#$it ${s.issueTitle}" } ?: "A session", Standing.NEEDS, "Arugula cloud",
-                s.question ?: waiting, false, Need.Target.Session(s),
-            )
-        }
+        for (s in model.hosted) hostedNeed(s, model)?.let { needs += it }
         // The project's deploys waiting for your approval, as the Inbox lists them (as the iPhone's Needs you).
         for (i in inbox) {
             if (i.kind != "deploy_approval" || i.subject.project != project.id || !i.counted(me)) continue
@@ -623,7 +626,7 @@ fun HomeScreen(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveChat) {
 
 /** A row of Needs you: a dot, who, how it stands, where, and what it asks. */
 @Composable
-private fun NeedRow(n: Need, modifier: Modifier) {
+internal fun NeedRow(n: Need, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             Dot(n.standing.tone)

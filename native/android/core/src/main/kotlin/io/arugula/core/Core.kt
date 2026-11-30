@@ -163,6 +163,9 @@ class Link(control: Control, machine: String, notify: Notify) : AutoCloseable {
     /** Receive a whole tab's [panes] at the size it already is. */
     fun watch(tab: Int, panes: IntArray, cols: Int, rows: Int) = Native.linkWatch(h, tab, panes, cols, rows)
 
+    /** Receive [panes] at the size each already is, from any tab, resizing nobody's (`aru_link_attach_panes`). */
+    fun attachPanes(panes: IntArray) = Native.linkAttachPanes(h, panes)
+
     fun detach(panes: IntArray) = Native.linkDetach(h, panes)
 
     /** Type into [pane]. */
