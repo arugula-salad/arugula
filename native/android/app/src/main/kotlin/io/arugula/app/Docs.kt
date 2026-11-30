@@ -254,6 +254,7 @@ fun DocScreen(api: Api, ref: DocRef) {
     // A new web view when the last one's page process went (memory).
     var generation by remember(ref) { mutableIntStateOf(0) }
     val session = remember(api) { WebSession.of(api.stored) }
+    val address = LocalAddress.current
 
     /** A link in the Doc. */
     fun follow(i: JSONObject) {
@@ -263,13 +264,13 @@ fun DocScreen(api: Api, ref: DocRef) {
         when (i.optString("kind")) {
             "doc" -> if (project != null && id != null) nav.replace(Dest.Doc(DocRef(project, id), over = project != scope.current?.id))
             "board" -> if (project != null && id != null) coroutines.launch {
-                // The Overview opens a board's thread, as from its list.
+                // The Overview zooms to its Board level, as from its list (Arugula #1634).
                 runCatching { BoardDetail.of(api.get("/api/boards/$id")) }
-                    .onSuccess { b -> nav.open(AppTab.OVERVIEW, Dest.BoardThread(Board(id, b.title, b.goal, null, null, b.lead))) }
+                    .onSuccess { b -> nav.zoom(listOf(Dest.BoardLevel(Board(id, b.title, b.goal, null, null, b.lead)))) }
                     .onFailure { url?.let { browse(context, it) } }
             }
             "issue" -> if (id != null) nav.push(Dest.IssueRef(id, project))
-            else -> url?.let { browse(context, it) }
+            else -> url?.let { if (!address(it)) browse(context, it) }
         }
     }
 
@@ -302,7 +303,7 @@ fun DocScreen(api: Api, ref: DocRef) {
                             loading = true
                             generation++
                         },
-                        outside = { browse(context, it) },
+                        outside = { if (!address(it)) browse(context, it) },
                     )
                 }
                 if (loading && problem == null) Loading()

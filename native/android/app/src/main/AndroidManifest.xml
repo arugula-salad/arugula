@@ -42,6 +42,8 @@
                 <data android:host="docs" />
                 <data android:host="machines" />
                 <data android:host="chat" />
+                <!-- The Overview's addresses (Arugula #1634): arugula://p/… -->
+                <data android:host="p" />
             </intent-filter>
         </activity>
     </application>

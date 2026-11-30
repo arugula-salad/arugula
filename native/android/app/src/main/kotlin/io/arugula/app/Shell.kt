@@ -73,6 +73,10 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -110,6 +114,12 @@ sealed interface Dest {
     /** The reader's staff room in a project: their chief of staff (Arugula #1279). */
     data class Staff(val project: String) : Dest
 
+    /** A board's Board level, zoomed to from the Overview (Arugula #1634). */
+    data class BoardLevel(val board: Board) : Dest
+
+    /** A card's Work level ([board] and [row]), or a session's on no card, by its key ([session]). */
+    data class Work(val board: Board? = null, val row: String? = null, val session: String? = null) : Dest
+
     /** A board's lanes; [row], scrolled to and marked (an ask's, Arugula #1633). */
     data class Lanes(val board: Board, val row: String? = null) : Dest
 
@@ -146,6 +156,12 @@ class Nav(val tab: () -> AppTab, private val stacks: Map<AppTab, SnapshotStateLi
 
     /** Show [d] in place of whatever the tab had open: a tablet's detail, beside its list. */
     fun replace(d: Dest) = stacks.getValue(tab()).apply { clear(); add(d) }
+
+    /** Zoom the Overview to [levels] (Zoom.kt): none is its Project level, the Overview itself. */
+    fun zoom(levels: List<Dest>) {
+        stacks.getValue(AppTab.OVERVIEW).apply { clear(); addAll(levels) }
+        select(AppTab.OVERVIEW)
+    }
 
     /** Open [d] on [t]'s stack, over its list, and go there. */
     fun open(t: AppTab, d: Dest) {
@@ -256,12 +272,36 @@ fun Shell(api: Api, model: AppModel) {
             heading.inbox.load()
         }
     }
+    // An address (Arugula #1634): the Overview zooms to it once its project
+    // is picked and read; an address in a project the reader isn't in is dropped.
+    var route by remember { mutableStateOf<ZoomRoute?>(null) }
+    LaunchedEffect(route, scope.projects) {
+        val r = route ?: return@LaunchedEffect
+        if (scope.projects.isEmpty()) return@LaunchedEffect
+        val p = scope.projects.firstOrNull { it.id == r.project }
+        if (p == null) {
+            route = null
+            return@LaunchedEffect
+        }
+        if (scope.current?.id != p.id) scope.pick(p)
+        tab = AppTab.OVERVIEW
+        // Its boards, for their titles; a level opens anyway on a slow read.
+        withTimeoutOrNull(10_000) { snapshotFlow { home.loaded && home.project == p.id }.first { it } }
+        route = null
+        nav.zoom(home.levels(r.zoom))
+    }
+    val address: (String) -> Boolean = { link ->
+        val r = ZoomRoute.parse(link, model.url)
+        if (r != null) route = r
+        r != null
+    }
     // A link into the app (Arugula #1365), once the projects are in: a
-    // place, the Inbox, or an entry in it, seen as it opens.
+    // place, the Inbox, or an entry in it, seen as it opens; or an address.
     LaunchedEffect(model.link, scope.current?.id) {
         val link = model.link ?: return@LaunchedEffect
         if (scope.current == null) return@LaunchedEffect
         model.link = null
+        if (address(link)) return@LaunchedEffect
         val uri = Uri.parse(link)
         val host = uri.host.orEmpty()
         AppTab.entries.firstOrNull { it.name.equals(host, ignoreCase = true) }?.let {
@@ -295,7 +335,18 @@ fun Shell(api: Api, model: AppModel) {
     // The place again: back to its list.
     val go: (AppTab) -> Unit = { t -> if (tab == t) stacks.getValue(t).clear() else tab = t }
 
-    androidx.compose.runtime.CompositionLocalProvider(LocalNav provides nav, LocalScope provides scope, LocalHeading provides heading) {
+    // A link in a message: an address zooms the Overview, anything else opens as before.
+    val uris = LocalUriHandler.current
+    val handler = remember(uris) {
+        object : UriHandler {
+            override fun openUri(uri: String) {
+                if (!address(uri)) uris.openUri(uri)
+            }
+        }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalNav provides nav, LocalScope provides scope, LocalHeading provides heading, LocalAddress provides address, LocalUriHandler provides handler,
+    ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // A tablet: the same places in a rail down the left, as the iPad's
             // sidebar; a wide one, a place's list beside what it opened.
@@ -444,6 +495,8 @@ private fun Destination(api: Api, d: Dest, home: HomeModel, fleet: HomeFleet, li
     when (d) {
         is Dest.BoardThread -> BoardThreadScreen(api, d.board, home, fleet, live)
         is Dest.Staff -> StaffRoomScreen(api, d.project, home, fleet, live)
+        is Dest.BoardLevel -> BoardLevelScreen(api, d.board, home)
+        is Dest.Work -> WorkLevelScreen(api, d, home, fleet)
         is Dest.Lanes -> BoardScreen(api, d.board, d.row)
         is Dest.Room -> ChatRoomScreen(api, d.room, live, title = d.title, thread = d.thread)
         is Dest.ObjectThread -> ObjectThreadScreen(api, d.target, d.title, live)

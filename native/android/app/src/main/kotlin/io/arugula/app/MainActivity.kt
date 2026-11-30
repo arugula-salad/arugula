@@ -2,8 +2,9 @@
 // singleTask, so the browser's Allow (`arugula://signin?ticket=…&grant=…`)
 // comes back here, and the model the process keeps swaps it for a session.
 // A link into the app (`arugula://inbox`, `arugula://inbox/<item>`,
-// `arugula://overview` and the other places, Arugula #1365) waits on the
-// model for the shell to follow.
+// `arugula://overview` and the other places, Arugula #1365; an Overview
+// address, `arugula://p/…`, Arugula #1634) waits on the model for the shell
+// to follow.
 
 package io.arugula.app
 
