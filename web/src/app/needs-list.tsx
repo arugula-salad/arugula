@@ -52,7 +52,7 @@ export function NeedsYou({ project, here, tabOf, peek, fleet, toast }: NeedsYouP
   const hereAsks = shownAsks.filter(isHere);
   const elsewhere = shownAsks.filter((i) => !isHere(i));
   return (
-    <div class="k-needs" data-needs-you={project}>
+    <div class="k-needs-list" data-needs-you={project}>
       <Surface kind="section" as="section" aria-label="Needs you">
         <header class="k-needs-head">
           <h2>Needs you</h2>

@@ -248,13 +248,13 @@ a.k-row-line {
 }
 /* Needs you, the one list (Arugula #1654): over a page's panel, its
    heading and count, a page's own rows under their label, To do, "N more". */
-.k-needs {
+.k-needs-list {
   flex: 0 1 auto;
   min-height: 0;
   max-height: 50%;
   overflow: auto;
 }
-.k-needs > section {
+.k-needs-list > section {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -266,7 +266,7 @@ a.k-row-line {
   margin-top: 4px;
 }
 /* Over the page's `.platform .sw-page h2` section margin. */
-.k-needs > section .k-needs-head :is(h2, h3) {
+.k-needs-list > section .k-needs-head :is(h2, h3) {
   margin: 0;
   font: 600 var(--text-body) var(--font-title);
   letter-spacing: normal;
@@ -298,7 +298,7 @@ a.k-row-line {
   color: var(--ink);
 }
 @media (max-width: 1000px) {
-  .k-needs {
+  .k-needs-list {
     max-height: none;
   }
 }
