@@ -220,6 +220,7 @@
   padding: 6px 4px;
   color: var(--ink-dim);
   font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .ov-ledger[data-compact] .ov-row-line {
@@ -232,10 +233,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* A board's done/total, the display face sized to the row (#1625). */
+/* Plain figures and regular titles (#1646): the section headings are the
+   list's only bold, so they read as its dividers. */
+.ov-row-line > .ov-board-title {
+  font: inherit;
+}
 .ov-row-line > .ov-count {
   color: var(--ink);
-  font: 800 var(--text-title)/1 var(--font-display);
   text-align: end;
 }
 .ov-phases {
