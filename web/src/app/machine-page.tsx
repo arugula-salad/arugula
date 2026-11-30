@@ -45,6 +45,9 @@ import { inShown, projectOf, showProject } from "../shell/project-view";
 export interface Booted {
   machines: Machines;
   cell: Cell;
+  /** Arugula #1658: a machine's page is shown until the call it returns:
+   * the shown machine's client dials (and wakes a hosted machine) now. */
+  show(): () => void;
 }
 
 let booted: Promise<Booted> | null = null;
@@ -63,10 +66,23 @@ export function boot(session: AppSession | null): Promise<Booted> {
       await answered(session);
     }
     const machines = new Machines(session);
+    // Arugula #1658: the shown machine's client dials only while a
+    // machine's page shows it. A page that only lists machines (the
+    // Overview, Machines' list, the panel) has the fleet's summary link to
+    // each: no second link beside it, and no hosted machine woken.
+    let showing = 0;
     // With a session, only a machine's own client connects: until the
     // list comes, the client is a stand-in on this page's origin.
+    const ours = () => !session || !!machines.client.e2e;
     const connect = () => {
-      if (!session || machines.client.e2e) machines.client.connect();
+      if (showing && ours()) machines.client.connect();
+    };
+    const show = () => {
+      showing++;
+      // Shown: dialed now, woken if it's a hosted machine asleep, even if
+      // it was away (as a pick, Arugula #1647).
+      if (ours()) machines.client.wake();
+      return () => void showing--;
     };
     machines.startFleet();
     machines.onSwap(connect);
@@ -91,6 +107,9 @@ export function boot(session: AppSession | null): Promise<Booted> {
           return machines.fleet;
         },
         text: (pane: number) => machines.client.panes.get(pane)?.view.text() ?? "",
+        /** A machine's page shown, for a spec that drives the shown
+         * machine's client from a page that only lists machines. */
+        show,
       },
     });
     // The visible height excludes a phone's on-screen keyboard, so the
@@ -99,7 +118,7 @@ export function boot(session: AppSession | null): Promise<Booted> {
     const fit = () => document.documentElement.style.setProperty("--app-height", `${vv?.height ?? innerHeight}px`);
     vv?.addEventListener("resize", fit);
     fit();
-    up = { machines, cell: await measureCell() };
+    up = { machines, cell: await measureCell(), show };
     return up;
   })());
 }
@@ -266,7 +285,7 @@ export function MachinesPlace({ project, at, session }: { project: string; at: M
   return <Place project={project} at={at} b={b} session={session} />;
 }
 
-function Place({ project, at, b: { machines, cell }, session }: { project: string; at: MachineAt; b: Booted; session: AppSession | null }) {
+function Place({ project, at, b: { machines, cell, show }, session }: { project: string; at: MachineAt; b: Booted; session: AppSession | null }) {
   useSubscribe((fn) => directory.subscribe(fn));
   useSubscribe((fn) => platform.subscribe(fn));
   // Everything here shows this project's sessions only (Arugula #1164), and a session made here starts in it (Arugula #1163).
@@ -305,6 +324,11 @@ function Place({ project, at, b: { machines, cell }, session }: { project: strin
         return true;
       });
   }, [project, machine, name, pane, known, list]);
+  // Arugula #1658: a machine's page dials its machine, after the one the
+  // address names is picked above, so the client it replaces isn't dialed
+  // (and woken) first.
+  const shows = at.at !== "swarm" && !list;
+  useEffect(() => (shows ? show() : undefined), [shows]);
 
   if (at.at === "swarm") return <SwarmPlace project={project} at={at} />;
   if (list)
