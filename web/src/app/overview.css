@@ -283,29 +283,6 @@
     overflow: hidden;
   }
 }
-.ov-needs {
-  flex: 0 1 auto;
-  min-height: 0;
-  max-height: 50%;
-  overflow: auto;
-}
-.ov-needs > section {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.ov-more {
-  align-self: flex-start;
-  padding: 4px 10px;
-  border: 0;
-  background: none;
-  color: var(--ink-dim);
-  font: inherit;
-  cursor: pointer;
-}
-.ov-more:hover {
-  color: var(--ink);
-}
 .ov-main:focus {
   outline: 0;
 }
@@ -353,9 +330,6 @@
 @media (max-width: 1000px) {
   .ov {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .ov-needs {
-    max-height: none;
   }
 }
 

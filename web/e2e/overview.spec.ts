@@ -43,7 +43,7 @@ test.describe("on a computer", () => {
     const [m, side] = await Promise.all([main.boundingBox(), page.locator("[data-ov-side]").boundingBox()]);
     expect(side!.x).toBeGreaterThan(m!.x + m!.width);
     expect(Math.round(side!.width)).toBe(420);
-    await expect(page.locator("[data-ov-side] [data-panel-col] > [data-ov-needs] + [data-kit=panel]")).toHaveCount(1);
+    await expect(page.locator("[data-ov-side] [data-panel-col] > [data-needs-you] + [data-kit=panel]")).toHaveCount(1);
     // Nothing of the old Overview: no zoom pill, no divider, no briefing, no Not on a card.
     await expect(page.locator("[data-ov-levels], [data-ov-split], [data-ov-briefing], [data-ov-loose]")).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("overview.png") });
@@ -444,7 +444,7 @@ test.describe("on a phone", () => {
     const ov = page.locator("[data-overview]");
     await expect(ov).toHaveClass(/phone/);
     const first = await ov.locator("> *").first().evaluate((e) => [...e.attributes].map((a) => a.name));
-    expect(first).toContain("data-ov-needs");
+    expect(first).toContain("data-needs-you");
     await expect(page.locator(`[data-ov-board="${B}"]`)).toBeVisible();
     const fits = await ov.evaluate((e) => e.scrollWidth <= e.clientWidth);
     expect(fits).toBe(true);

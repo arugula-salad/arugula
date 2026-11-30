@@ -10,7 +10,7 @@ import { useContext } from "preact/hooks";
 import type { PaneQuote } from "./chat-store";
 import type { MachineAt } from "./machine-paths";
 import type { AgentPanelProps } from "./kit/panel";
-import type { Inbox } from "./proto";
+import type { Inbox, InboxItem } from "./proto";
 
 /** Where a project's Overview is zoomed in to (Arugula #1287): a board
  * (its Board level), a card on it, or a session on no card by its key on
@@ -25,6 +25,17 @@ export interface PlatformTeam {
   roster: { name: string; members: { account: string; name: string }[] };
   /** What the team calls each member, by account. */
   names?: Record<string, string>;
+}
+
+/** Needs you, the one list (Arugula #1654): the project's Inbox, the same
+ * rows and count on every page. `here` pulls the page's own rows to the top
+ * under its label, never hiding the rest; `tabOf` says which tab on this
+ * page an item waits in; `peek` is told of the row the keys move to. */
+export interface NeedsYouProps {
+  project: string;
+  here?: { label: string; has(i: InboxItem): boolean };
+  tabOf?: (i: InboxItem) => { n: number; go: () => void } | null;
+  peek?: (i: InboxItem) => void;
 }
 
 /** One of the reader's machines, by control's id for it. */
@@ -227,6 +238,9 @@ export interface PlatformApi {
    * `usePanel`). Where the page reaches machines itself (the app); a page
    * without it has no panel. */
   AgentPanel?: ComponentType<AgentPanelProps>;
+  /** Needs you (Arugula #1654), its prompts answered on their machines,
+   * where the page reaches machines itself (the app). */
+  NeedsYou?: ComponentType<NeedsYouProps>;
   /** Running (Lift 6a, §3.9): the top bar's "N running" and its drawer, over the page's machines. Where the page reaches machines itself (the app). */
   Running?: ComponentType<RunningProps>;
   /** Settings › Machines' sections (Arugula #1107): Access and sharing,

@@ -15,7 +15,7 @@ import { board, cli, launch, overview, P, paneItem, say } from "./overview-fixtu
 test.use({ permissions: ["local-network-access"] });
 
 const fixtures = fileURLToPath(new URL("../../crates/daemon/tests/fixtures/", import.meta.url));
-const needs = (page: Page) => page.locator("[data-ov-needs]");
+const needs = (page: Page) => page.locator("[data-needs-you]");
 const row = (page: Page, id: string) => page.locator(`[data-need-item="${id}"]`);
 const posted = (page: Page) => page.evaluate(() => (window as unknown as { __inboxPosted?: unknown[] }).__inboxPosted ?? []);
 
@@ -130,7 +130,7 @@ test.describe("on a computer", () => {
       await expect(r).toBeVisible();
       await expect(r).toHaveAttribute("data-need", "permission");
       await expect(r.locator("button[aria-expanded]").first()).toHaveAttribute("aria-expanded", "false");
-      await expect(needs(page).locator("[data-ov-needs-count]")).toHaveText("1");
+      await expect(needs(page).locator("[data-needs-count]")).toHaveText("1");
       // It says whom it asks, in the needs colour, and where it is: no amber fill.
       await expect(r).toContainText("asks you");
       // Expanded: the command in a well, Allow and Deny with their keys.
@@ -156,12 +156,12 @@ test.describe("on a computer", () => {
     await say(page, [APPROVAL, item("prp_jo1", "approval", "Close the stale sessions?", { for: "acct_b" }), item("prp_jo2", "approval", "Start a lead on Later?", { for: "acct_b" }), ALERT]);
     const r = row(page, APPROVAL.id);
     await expect(r).toHaveAttribute("data-need", "approval");
-    await expect(needs(page).locator("[data-ov-needs-count]")).toHaveText("1");
+    await expect(needs(page).locator("[data-needs-count]")).toHaveText("1");
     await expect(r.locator("button[aria-expanded]").first()).toContainText("chief of staff");
     // The alert is the board's and Running's, not here.
     await expect(row(page, ALERT.id)).toHaveCount(0);
     // Jo's two, folded into one line until it's opened; theirs say "asks Jo" and have no answers.
-    const fold = page.locator('[data-ov-asks-for="acct_b"]');
+    const fold = page.locator('[data-needs-for="acct_b"]');
     await expect(fold.locator("button[aria-expanded]").first().first()).toHaveText(/2 asks for Jo/);
     await expect(row(page, "prp_jo1")).toHaveCount(0);
     await fold.locator("button[aria-expanded]").first().first().click();
@@ -175,6 +175,18 @@ test.describe("on a computer", () => {
     await r.getByRole("button", { name: /^Start/ }).click();
     await expect.poll(() => posted(page)).toEqual([{ id: APPROVAL.id, choice: "Start" }]);
     await expect(r).toContainText(/Start by you/);
+  });
+
+  test("one count for asks, to-dos and the reviews asked of you; a review is a row with Open to its PR (Arugula #1654)", async ({ page }) => {
+    await overview(page);
+    const REVIEW = item("fi_7:review_requested", "review_request", "acme/app#7 Fix the installer", { group: "named", subject: { type: "pr", id: "fi_7", url: "https://github.com/acme/app/pull/7", project: P, pr_state: "open" } });
+    await say(page, [APPROVAL, TODO, REVIEW]);
+    await expect(needs(page).locator("[data-needs-count]")).toHaveText("3");
+    await expect(page.locator("[data-needs-todo]")).toContainText("To do");
+    const r = row(page, REVIEW.id);
+    await expect(r).toHaveAttribute("data-need", "review");
+    await r.locator("button[aria-expanded]").first().click();
+    await expect(r.getByRole("button", { name: /^Open/ })).toBeVisible();
   });
 
   test("a pane waiting at a gate offers Approve and Expire in its row, answered on its machine with the gate's key (#1546)", async ({ page }) => {
@@ -245,7 +257,7 @@ test.describe("on a computer", () => {
   test("To do follows the asks: its why, its how in a well to copy, a note with no secrets, and Done (D) sends the note", async ({ page }) => {
     await overview(page);
     await say(page, [APPROVAL, TODO]);
-    await expect(page.locator("[data-ov-todo]")).toContainText("To do");
+    await expect(page.locator("[data-needs-todo]")).toContainText("To do");
     const r = row(page, TODO.id);
     await expect(r).toHaveAttribute("data-need", "todo");
     await expect(r.locator("button[aria-expanded]").first()).toContainText("waits on you");
