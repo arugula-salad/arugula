@@ -28,14 +28,27 @@ import { boards } from "../boards/store";
 import { chat } from "../chat-store";
 import { NeedList, NeedRow, type NeedOption } from "../kit/need-row";
 import type { BoardAnsweredAsk, BoardAsk } from "../proto";
-import { CloseIcon } from "../ui/icons";
-import { isPrState, PrMark } from "../kit/pr-mark";
+import { CloseIcon, IssueIcon } from "../ui/icons";
+import { isPrState, PrMark, type PrState } from "../kit/pr-mark";
+import { StateMark, type State } from "../kit/state-mark";
 import { clock } from "./ask-card";
 
 export type Tone = "open" | "done" | "bad" | "wait" | "off";
 
 export type Preview =
-  | { kind: "object"; url: string; what: string; title: string; state: string; tone: Tone; who: string | null; at: number }
+  | {
+      kind: "object";
+      url: string;
+      what: string;
+      title: string;
+      state: string;
+      tone: Tone;
+      who: string | null;
+      at: number;
+      /** Its id as people say it (`arugula#3071`, `#12`), and a PR's checks, from a cloud that sends them (Arugula #1629). */
+      id?: string | null;
+      checks?: "running" | "passed" | "failed" | null;
+    }
   | {
       kind: "board";
       url: string;
@@ -192,21 +205,29 @@ export function MessagePreviews({ room, seq, text, mine }: { room: string; seq: 
   );
 }
 
+/** A card's tone as a state's mark (Arugula #1629): never colour alone. */
+const TONE_MARK: Record<string, State> = { open: "working", done: "done", bad: "failing", wait: "waits", off: "idle" };
+
 function ObjectCard({ c }: { c: Extract<Preview, { kind: "object" }> }) {
+  const pr = c.what === "pull request" && isPrState(c.state);
+  // A PR wears GitHub's mark and colour (#1566), an issue its own; the rest their state's mark and word.
+  const mark = pr ? (
+    <PrMark state={c.state as PrState} checks={c.checks ?? undefined} size="xs" word={c.state} data-link-card-state />
+  ) : c.what === "issue" ? (
+    <span class="link-card-issue" data-closed={c.tone === "off" || c.tone === "done" ? "" : undefined} data-link-card-state>
+      <IssueIcon size="xs" />
+      {c.state}
+    </span>
+  ) : (
+    <span class="link-card-mark" data-link-card-state>
+      <StateMark state={TONE_MARK[c.tone] ?? "idle"} word={`${c.what} ${c.state}`} />
+    </span>
+  );
   return (
-    <a class="link-card object" href={c.url} data-link-card-object data-what={c.what}>
+    <a class="link-card object" href={c.url} data-link-card-object data-what={c.what} data-tone={c.tone}>
       <span class="link-card-top">
-        {c.what === "pull request" && isPrState(c.state) ? (
-          // A PR wears GitHub's mark and colour (#1566), which say what it is.
-          <PrMark state={c.state} size="xs" word={c.state} data-link-card-state />
-        ) : (
-          <>
-            <span class="link-card-what">{c.what}</span>
-            <span class={`link-card-state tone-${c.tone}`} data-link-card-state>
-              {c.state}
-            </span>
-          </>
-        )}
+        {mark}
+        {c.id && <span class="m-id link-card-id">{c.id}</span>}
       </span>
       <span class="link-card-title">{c.title}</span>
       <span class="link-card-meta">
@@ -225,8 +246,8 @@ function BoardCard({ c }: { c: Extract<Preview, { kind: "board" }> }) {
       <span class="link-card-top">
         <span class="link-card-what">Board</span>
         {c.closed && (
-          <span class="link-card-state tone-off" data-link-card-state>
-            Closed
+          <span class="link-card-mark" data-link-card-state>
+            <StateMark state="done" word="closed" />
           </span>
         )}
       </span>
