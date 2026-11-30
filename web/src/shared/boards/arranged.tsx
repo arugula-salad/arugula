@@ -66,6 +66,28 @@ export const prOf = (ref: string, prs: OpenPr[]) => prs.find((p) => p.id === ref
 /** The row a card pane's `ref` (`iss_…`) is. */
 export const rowOf = (ref: string, view: BoardView): BoardRow | undefined => view.zones.flatMap((z) => z.rows).find((r) => "id" in r.pointer && r.pointer.id === ref);
 
+/** A Doc kept on a machine (`machine` set), where the page reaches that machine: its title and Open, which opens the Doc there (`PlatformApi.machineDocs.open`). Elsewhere it says where the Doc is. Its machine away is `PaneBody`'s saved state. */
+function MachineDocPane({ p }: { p: LayoutPane }) {
+  const docs = usePlatformApi().machineDocs;
+  const [, tick] = useState(0);
+  const [why, setWhy] = useState<string | null>(null);
+  useEffect(() => docs?.watch(() => tick((n) => n + 1)), []);
+  const here = !!docs?.here(p.machine!);
+  return (
+    <div class="board-pane-note" data-pane-machine-doc={p.ref}>
+      {p.state && <p class="m-meta">{p.state}</p>}
+      {here ? (
+        <button type="button" class="k-button is-plain" data-pane-open onClick={() => void docs!.open(p.machine!, p.ref).then(setWhy)}>
+          Open {p.title}
+        </button>
+      ) : (
+        <p class="m-meta">{p.title} is kept on {p.machine}: open it there.</p>
+      )}
+      {why && <p class="m-meta" data-pane-machine-doc-why>{why}</p>}
+    </div>
+  );
+}
+
 /** What an opened pane shows, by its kind; the board's own (a Doc, a PR's or a card's drawer) come from `own`. */
 export function PaneBody({ p, project, platform, own }: { p: LayoutPane; project: string; platform: (path: string) => string | undefined; own: (p: LayoutPane) => ComponentChildren | null }) {
   const api = usePlatformApi();
@@ -81,6 +103,8 @@ export function PaneBody({ p, project, platform, own }: { p: LayoutPane; project
         {p.state || "Nothing to show"} · {p.machine ? `${p.machine} is offline` : "no machine"}
       </p>
     );
+  // A Doc kept on its machine (Arugula #1649): opened there, as a board's machine_doc pointer is.
+  if (p.kind === "doc" && p.machine) return <MachineDocPane p={p} />;
   // A prompt's pane is its terminal, its question over it (`PromptAsk`, the pane's `above`).
   if ((p.kind === "terminal" || p.kind === "prompt") && api.LiveWork) return <api.LiveWork machine={p.machine!} pane={pane} />;
   if (p.kind === "prompt" && api.LiveAsk) return <api.LiveAsk machine={p.machine!} pane={pane} />;
