@@ -46,6 +46,14 @@ async function openBoard(page: Page, before?: (l: FakeLayouts) => void): Promise
   await reset(page);
   await page.route(/\/api\/projects\/prj_[0-9a-f]+\/boards$/, (r) => r.fulfill({ json: { project: P, boards: r.request().url().includes(P) ? [VIEW.board] : [] } }));
   await page.route(`**/api/boards/${B}`, (r) => r.fulfill({ json: VIEW }));
+  // The PR's mirror (Arugula #1629): a PR pane reads it.
+  await page.route("**/api/forge/items/fi_2868", (r) =>
+    r.fulfill({ json: { id: "fi_2868", repo: "arugula-salad/arugula", number: 2868, kind: "pr", state: "open", title: "Sidebar caret sits beside the crumb", labels: ["ux"], assignees: [], reviewers: ["jake"], draft: false, merge_state: "blocked", head_ref: "fix/caret", base_ref: "main", url: "https://github.com/arugula-salad/arugula/pull/2868" } }),
+  );
+  await page.route("**/api/forge/items/fi_2868/checks", (r) =>
+    r.fulfill({ json: { item: "fi_2868", head_sha: "c41e0a2", checks: [{ kind: "check_run", name: "e2e (3)", status: "in_progress", conclusion: null, url: null, updated_at: 1 }, { kind: "check_run", name: "web/unit", status: "completed", conclusion: "success", url: null, updated_at: 1 }] } }),
+  );
+  await page.route("**/api/forge/items/fi_2868/content", (r) => r.fulfill({ json: { item: "fi_2868", from: "mirror", body: { kind: "body", id: 1, author: "alec", body: "The caret sits beside the crumb now.", path: null, line: null, reply_to: null, created_at: 1, updated_at: 1 }, comments: [] } }));
   await page.route(`**/api/projects/${P}/ci-alerts`, (r) => r.fulfill({ json: { project: P, on: false, url: "", people: [], assign: false, key_made_by: null, key_made_at: null, last_event_at: null, open: [] } }));
   await page.route(`**/api/projects/${P}/sessions/by-card`, (r) => r.fulfill({ json: { project: P, groups: [] } }));
   await page.route(`**/api/projects/${P}/docs/*`, (r) => {
@@ -95,7 +103,10 @@ test("the board is its tab's default pane; a PR from the fold opens beside it, y
   const p = pane(page, "#2868");
   await expect(p).toHaveAttribute("data-pane-by", "you");
   await expect(p).toHaveAttribute("data-pane-focused", "");
-  await expect(p.locator('[data-board-drawer="row_1443"]')).toBeVisible();
+  // The PR itself (Arugula #1629): its item block from the mirror, checks running.
+  await expect(p.locator('[data-pr-pane="fi_2868"] [data-item-head] .item-title')).toHaveText("Sidebar caret sits beside the crumb");
+  await expect(p.locator("[data-item-pill]")).toHaveText("Open");
+  await expect(p.locator('[data-check="running"]')).toContainText("e2e (3)");
   // The board compacts beside it.
   await expect(page.locator('[data-board-default="lanes"]')).toHaveAttribute("data-pane-compact", "");
   await expect(page.locator(`[data-board-desk="${B}"]`)).toHaveAttribute("data-board-beside", "");
@@ -531,8 +542,7 @@ test("for_you: a terminal's tab shows the terminal's body, as the same pane besi
   const l = await openBoard(page);
   const term = { kind: "terminal" as const, ref: "%3", title: "Terminal on dust", machine: "dust" };
   const beside = await l.lead(term);
-  const body = await pane(page, "Terminal on dust").locator(".k-pane-body").innerHTML();
-  expect(body).not.toBe("");
+  await expect(pane(page, "Terminal on dust").locator(".k-pane-body")).not.toBeEmpty();
   await page.locator(`[data-layout-pane="${beside.pane}"] [data-pane-close]`).click({ force: true });
   await l.lead(term, "for_you");
   await tabs(page).nth(1).click();
@@ -544,9 +554,9 @@ test("for_you: a terminal's tab shows the terminal's body, as the same pane besi
   expect((await p.locator(".k-pane-body").boundingBox())!.height).toBeGreaterThan(tree.height * 0.8);
 });
 
-test("for_you: a PR's tab shows the PR block", async ({ page }) => {
+test("for_you: a PR's tab shows the PR", async ({ page }) => {
   const l = await openBoard(page);
   await l.lead({ kind: "pr", ref: "arugula-salad/arugula#2868", title: "#2868 Sidebar caret sits beside the crumb", machine: null, state: null }, "for_you");
   await tabs(page).nth(1).click();
-  await expect(pane(page, "#2868").locator('[data-board-drawer="row_1443"]')).toBeVisible();
+  await expect(pane(page, "#2868").locator('[data-pr-pane="fi_2868"]')).toBeVisible();
 });

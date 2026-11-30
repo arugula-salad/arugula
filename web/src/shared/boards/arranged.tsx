@@ -22,6 +22,7 @@ import type { PaneItem } from "../kit/panes/tree";
 import type { OpenPr } from "./text";
 import { BoardPanel } from "./view";
 import { IssuePane, issueRef } from "./issue-pane";
+import { PrPane } from "./pr-pane";
 
 /** The board's place: its layout record's key. */
 export const boardPlace = (id: string) => `board:${id}`;
@@ -94,6 +95,8 @@ export function PaneBody({ p, project, platform, own }: { p: LayoutPane; project
   const issue = p.kind === "issue" ? issueRef(p.ref) : null;
   const gh = issue && `https://github.com/${issue.repo}/issues/${issue.number}`;
   if (gh) return <IssuePane project={project} item={p.ref} title={p.title} href={gh} />;
+  // A PR is the item block, read from the mirror (Arugula #1629): the same on the Overview, a board and a machine.
+  if (p.kind === "pr" && (issueRef(p.ref) || p.ref.startsWith("fi_"))) return <PrPane project={project} item={p.ref} title={p.title} />;
   const href = p.kind === "run" ? platform(`/p/${project}/runs/${p.ref}`) : p.kind === "card" ? platform(`/p/${project}/issues/${p.ref}`) : p.kind === "doc" ? platform(`/p/${project}/docs/${p.ref}`) : p.kind === "board" ? platform(`/p/${project}/boards/${p.ref}`) : /^https?:\/\//.test(p.ref) ? p.ref : undefined;
   return (
     <div class="board-pane-note">

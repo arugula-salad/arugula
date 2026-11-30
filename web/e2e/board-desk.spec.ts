@@ -224,7 +224,8 @@ test("before the platform keeps layouts (404), a PR from the fold still opens be
   await openDesk(page);
   await page.locator('[data-board-pr="fi_2868"] .k-row-line').click();
   const pr = page.locator('[data-layout-pane][data-pane-kind="pr"]');
-  await expect(pr.locator('[data-board-drawer="row_1443"]')).toBeVisible();
+  // The PR pane (Arugula #1629); with no mirror to read here, what it names.
+  await expect(pr.locator(".k-pane-body")).toContainText("#2868");
   await expect(page.locator("[data-board-changed]")).toContainText("changed by you");
   await pr.hover();
   await pr.locator("[data-pane-close]").click();

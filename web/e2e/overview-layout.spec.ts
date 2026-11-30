@@ -277,6 +277,38 @@ test("Open anything offers the project's boards and its GitHub issues, as board 
   await expect(pane(page, "Launch").locator("[data-board-pane-open]")).toBeVisible();
 });
 
+test("a PR pane on the Overview is the PR's item block, read from the mirror; Comment sends it as you (Arugula #1629)", async ({ page }, info) => {
+  await page.route(`**/api/projects/${P}/work?*`, (r) =>
+    r.fulfill({ json: { project: P, items: [{ pointer: { kind: "forge_item", id: "fi_31" }, source: "github", kind: "pr", repo: "arugula-salad/arugula", number: 31, title: "Rows show checks", state: "open", assignees: [], updated_at: 3 }], next: null } }),
+  );
+  await page.route("**/api/forge/items/fi_31", (r) =>
+    r.fulfill({ json: { id: "fi_31", repo: "arugula-salad/arugula", number: 31, kind: "pr", state: "open", title: "Rows show checks", labels: [], assignees: [], reviewers: [], draft: false, merge_state: "clean", head_ref: "fix/rows", base_ref: "main", url: "https://github.com/arugula-salad/arugula/pull/31" } }),
+  );
+  await page.route("**/api/forge/items/fi_31/checks", (r) =>
+    r.fulfill({ json: { item: "fi_31", head_sha: "abc", checks: [{ kind: "check_run", name: "e2e (10)", status: "completed", conclusion: "failure", url: null, updated_at: 1 }, { kind: "check_run", name: "web/unit", status: "completed", conclusion: "success", url: null, updated_at: 1 }] } }),
+  );
+  await page.route("**/api/forge/items/fi_31/content", (r) => r.fulfill({ json: { item: "fi_31", from: "mirror", body: { kind: "body", id: 1, author: "alec", body: "Each row says its checks.", path: null, line: null, reply_to: null, created_at: 1, updated_at: 1 }, comments: [] } }));
+  const posted: unknown[] = [];
+  await page.route("**/api/forge/drafts", (r) => (posted.push(r.request().postDataJSON()), r.fulfill({ json: { draft: { id: "dft_9" }, created: true } })));
+  await page.route("**/api/forge/drafts/dft_9/send", (r) => r.fulfill({ json: { draft: { id: "dft_9" }, authorize: null, via: "machine", machine: "dust" } }));
+  const l = await open(page);
+  await l.lead({ kind: "pr", ref: "arugula-salad/arugula#31", title: "#31 Rows show checks" });
+  const p = pane(page, "#31 Rows show checks");
+  await expect(p.locator('[data-pr-pane="fi_31"] [data-item-pill]')).toHaveText("Open");
+  await expect(p.locator("[data-item-head] .item-number")).toHaveText("#31");
+  await expect(p.locator('[data-item-next="danger"]')).toContainText("e2e (10) failed");
+  await expect(p.locator('[data-check="failure"]')).toContainText("e2e (10)");
+  await expect(p.locator("[data-item-body]")).toContainText("Each row says its checks.");
+  await page.screenshot({ path: info.outputPath("overview-pr-pane.png") });
+  await p.locator("[data-pr-pane-comment]").click();
+  await page.locator(".prompt textarea, .prompt input").first().fill("Rebased.");
+  await page.keyboard.press("Enter");
+  await expect(p.locator("[data-pr-pane-said]")).toHaveText("Sent from dust");
+  expect(posted).toEqual([{ repo: "arugula-salad/arugula", number: 31, kind: "comment", body: "Rebased." }]);
+  const r = await new AxeBuilder({ page }).include("[data-pr-pane]").withRules(["aria-required-children", "aria-allowed-attr", "button-name", "link-name", "list", "listitem", "nested-interactive"]).analyze();
+  expect(r.violations).toEqual([]);
+});
+
 test("a board pane draws the board: its lanes and rows, Lanes | Steps, ⤢ to its page and no lead; an issue pane reads the issue (#1613)", async ({ page }, info) => {
   await page.route(`**/api/projects/${P}/work?*`, (r) =>
     r.fulfill({ json: { project: P, items: [{ pointer: { kind: "forge_item", id: "fi_9" }, source: "github", kind: "issue", repo: "arugula-salad/arugula", number: 9, title: "Sidebar caret", state: "open", assignees: [], updated_at: 3 }], next: null } }),

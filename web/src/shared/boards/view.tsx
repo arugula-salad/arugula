@@ -64,6 +64,7 @@ import { NeedRow } from "../kit/need-row";
 import { Mark } from "../kit/state-mark";
 import { Surface } from "../kit/surface";
 import { CardSessions, Drawer, useRowSessions, type Act } from "./card";
+import { PrPane } from "./pr-pane";
 import { useLiveRowSessions } from "./live-sessions";
 import "./bar.css";
 import "./boards.css";
@@ -620,7 +621,7 @@ export function BoardPanel({
     void arranged.change({ op: "maximise", pane });
   };
   const reset = () => (setMax(null), setFocused(null), void arranged.change({ op: "reset" }));
-  /** The board's own panes: a Doc, a PR's or a card's drawer. */
+  /** The board's own panes: a Doc, a PR, a card's drawer. */
   const own = (p: LayoutPane) => {
     if (p.kind === "doc") {
       const d = linked.find((x) => "id" in x.pointer && x.pointer.id === p.ref);
@@ -630,7 +631,9 @@ export function BoardPanel({
       return docTab ? docTab(p.ref, menu, max !== p.id) : null;
     }
     if (p.kind === "run" && runTab && p.ref.startsWith("run_") && !p.offline) return runTab(p.ref);
-    const r = p.kind === "pr" ? prOf(p.ref, prs)?.row : p.kind === "card" ? rowOf(p.ref, view) : undefined;
+    // A PR is its item block (Arugula #1629), the board's open one by its `fi_…`.
+    if (p.kind === "pr") return <PrPane project={view.board.project} item={p.ref} title={p.title} id={prOf(p.ref, prs)?.id} />;
+    const r = p.kind === "card" ? rowOf(p.ref, view) : undefined;
     return r ? <Drawer place="column" r={r} platform={platform} close={() => closePane(p.id)} project={view.board.project} others={allRows} write={write} act={act} id={id} /> : null;
   };
   const item = (p: LayoutPane): PaneItem =>

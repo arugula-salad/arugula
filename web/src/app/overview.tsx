@@ -534,19 +534,11 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   const openSheet = (at: string | null) => (setSplitAt(at), setPaneSheet(true));
   const nearId = splitAt ?? (focused && (focused === BOARDS || tabNow.panes.some((x) => x.id === focused)) ? focused : tabNow.id === HOME ? BOARDS : (tabNow.panes.at(-1)?.id ?? null));
   const near = nearId ? { id: nearId, title: nearId === BOARDS ? defaultTitle(nearId) : (tabNow.panes.find((x) => x.id === nearId)?.title ?? "it") } : null;
-  /** What the Overview draws itself: a Doc, a run, a PR's way to GitHub. */
+  /** What the Overview draws itself: a Doc, a run. A PR is PaneBody's (Arugula #1629). */
   const own = (x: LayoutPane) => {
     if (x.kind === "doc") return <DocPage project={project} doc={x.ref} pane={max !== x.id} />;
     if (x.kind === "run" && x.ref.startsWith("run_") && !x.offline) return <RunPage project={project} run={x.ref} pane />;
-    const pr = x.kind === "pr" ? /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(x.ref) : null;
-    return pr ? (
-      <div class="board-pane-note">
-        {x.state && <p class="m-meta">{x.state}</p>}
-        <a class="k-button is-plain" href={`https://github.com/${pr[1]}/pull/${pr[2]}`} target="_blank" rel="noreferrer" data-pane-open>
-          Open {x.title}
-        </a>
-      </div>
-    ) : null;
+    return null;
   };
   const item = (x: LayoutPane): PaneItem =>
     paneItem(x, {
