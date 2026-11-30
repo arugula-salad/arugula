@@ -457,6 +457,7 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
           peek?.(i);
         }}
         onAnswer={a ? (o, note) => void answer(i, a, o, note) : undefined}
+        keyed={keyed}
         data-inbox-item={i.id}
         data-inbox-kind={i.kind}
         extra={
@@ -464,7 +465,7 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
             ? extra(i, !!a)
             : tab || opens(i)
               ? (
-                <Button keys="↵" onClick={() => goTo(i)}>
+                <Button keys={keyed ? "↵" : undefined} onClick={() => goTo(i)}>
                   Open
                 </Button>
               )

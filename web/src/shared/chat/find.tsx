@@ -134,8 +134,9 @@ export function RoomSearchView({ store, q, phone, scope, all }: { store: ChatSto
 /** How many rooms Activity reads for mentions of you. */
 const ACTIVITY_ROOMS = 30;
 
-/** What needs you on every machine, and messages that mention you, in the
- * scope's rooms (Arugula #883; DMs are the sidebar's). */
+/** What needs you in the scope's project (Arugula #1654), and messages
+ * that mention you, in the scope's rooms (Arugula #883; DMs are the
+ * sidebar's). */
 export function RoomActivityView({ store, phone, scope }: { store: ChatStore; phone: boolean; scope?: ChatScope }) {
   const api = usePlatformApi();
   useSubscribe((fn) => api.subscribe(fn));
@@ -155,18 +156,17 @@ export function RoomActivityView({ store, phone, scope }: { store: ChatStore; ph
   const hits: { room: string; m: ChatMessage }[] = [];
   for (const r of rooms) for (const m of store.messages(r.id)?.list ?? []) if (m.mentions.includes(store.me) && m.deleted === null) hits.push({ room: r.id, m });
   hits.sort((a, b) => b.m.at - a.m.at);
-  // What needs you on the machines, where this page sees them (the shell's).
-  const needs = api.needsYou?.count() ?? 0;
-  const NeedsYou = api.needsYou?.View;
+  // Needs you, the one list (Arugula #1654), for the scope's project, where the page has it.
+  const NeedsYou = scope?.project ? api.NeedsYou : undefined;
   return (
     <section class="chat-thread chat-view" aria-label="Activity" data-chat-activity-view>
-      <ViewHead title="Activity" sub="What needs you on every machine, and mentions of you" phone={phone} />
+      <ViewHead title="Activity" sub="What needs you, and mentions of you" phone={phone} />
       <div class="thread-list">
-        {NeedsYou && <NeedsYou />}
-        {hits.length === 0 && needs === 0 && (
+        {NeedsYou && <NeedsYou project={scope!.project!} />}
+        {hits.length === 0 && !NeedsYou && (
           <EmptyState title="Nothing for you yet." why="When an agent asks you something or finishes, or someone @mentions you, it's here." />
         )}
-        {hits.length > 0 && needs > 0 && <h3 class="activity-head">Messages</h3>}
+        {hits.length > 0 && NeedsYou && <h3 class="activity-head">Messages</h3>}
         <RoomHits store={store} hits={hits.slice(0, 100)} />
       </div>
     </section>

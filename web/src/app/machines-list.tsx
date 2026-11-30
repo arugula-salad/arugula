@@ -14,6 +14,8 @@ import "./machines-list.css";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { parseMachines, type MachineAt } from "../shared/machine-paths";
 import { needsYou, NEEDS_YOU } from "../shared/needs-you";
+import { usePlatformApi } from "../shared/platform-api";
+import { NeedsYou } from "./needs-list";
 import { EmptyState } from "../shared/ui/block-states";
 import { usePhone, useSubscribe } from "../shared/ui/hooks";
 import { Caret, ChevronIcon, IconButton, PinIcon } from "../shared/ui/icons";
@@ -173,6 +175,7 @@ export function MachinesList({
   useSubscribe(onShownProject);
   useSubscribe((fn) => sessionPins.subscribe(fn));
   const phone = usePhone();
+  const { toast } = usePlatformApi();
   const to: To = (at) => pathOf({ page: "machines", project, at }, names);
   const here = (adding = false) => to({ at: "machines", ...(adding ? { add: true } : {}) });
   const p = platform.project(project);
@@ -222,6 +225,8 @@ export function MachinesList({
         }
       />
       {add && p && <AddMachine p={p} onClose={() => go(here(), true)} />}
+      {/* Needs you, the one list (Arugula #1654): what your machines' agents ask first. */}
+      <NeedsYou project={project} fleet={fleet} toast={toast} here={{ label: "On your machines", has: (i) => i.subject.type === "pane" || i.subject.type === "session" }} />
       {directory.list === null ? (
         <p class="dim">Loading…</p>
       ) : !fleet.list.length ? (
