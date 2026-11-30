@@ -1125,15 +1125,6 @@ a.k-ref:hover {
 .k-pane.is-dim .k-pane-body {
   opacity: 0.6;
 }
-.k-pane.is-arriving {
-  animation: k-pane-in 0.24s ease-out;
-}
-@keyframes k-pane-in {
-  from {
-    opacity: 0;
-    transform: translateX(12px);
-  }
-}
 /* A win (./win.ts, #1679), two marks over what won for 1.2s: a ring of
    joy-2 blooms 14px out with a faint glow and fades, and a band of the joy
    colors runs once along its edge. */
