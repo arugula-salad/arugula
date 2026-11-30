@@ -172,8 +172,8 @@ export interface PlatformApi {
    * (the app's): `watch` reads them, calling `fn` as they change, until its
    * answer is called; `here` says whether the page reaches `machine` now;
    * `move` gives one Doc to a team's project, and says why not when it
-   * can't. A page without it sends the person to the machine. */
-  machineDocs?: { watch(fn: () => void): () => void; here(machine: string): boolean; move(machine: string, doc: string, project: string): Promise<string | null> };
+   * can't; `open` opens one on its machine, null once it has. A page without it sends the person to the machine. */
+  machineDocs?: { watch(fn: () => void): () => void; here(machine: string): boolean; move(machine: string, doc: string, project: string): Promise<string | null>; open(machine: string, doc: string): Promise<string | null> };
   /** The Docs the reader shared by link (Arugula #1315), as the machine
    * that shared each (control's id) knows them: its title, its URL (which
    * holds the key) and its pane. Where the page reaches the reader's own

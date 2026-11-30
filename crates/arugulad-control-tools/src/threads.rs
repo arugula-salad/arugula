@@ -95,8 +95,8 @@ pub struct PostThreadArgs {
     /// The message, in markdown; @login mentions a person there. Not
     /// needed to react. In #agents and a board's channel, tag whom it's
     /// for: @<board name> is that board's lead, @here the room's active
-    /// agents, @channel every agent there, @cos your chief of staff. In
-    /// #agents a lead's post reaches only the leads it tags (untagged, no
+    /// agents, @channel every agent there, @cos your chief of staff,
+    /// @<login>/cos that person's. In #agents a lead's post reaches only the leads it tags (untagged, no
     /// lead), and a person's or the chief of staff's reaches every lead;
     /// in a board's channel a post reaches its lead, @here adds its active
     /// workers and @channel every worker. The answer says whom it reached.

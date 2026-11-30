@@ -355,3 +355,17 @@ test("a board pane draws the board: its lanes and rows, Lanes | Steps, ⤢ to it
     .analyze();
   expect(r.violations).toEqual([]);
 });
+
+test("a private Doc kept on a machine shows where it is, not as a project Doc (Arugula #1649)", async ({ page }) => {
+  const asked: string[] = [];
+  page.on("request", (r) => /\/docs\/0123456789abcdef/.test(r.url()) && asked.push(r.url()));
+  const l = await open(page);
+  await l.lead({ kind: "doc", ref: "0123456789abcdef", title: "My daily briefing", machine: "mch_dust", state: "Doc on dust" });
+  const p = pane(page, "My daily briefing");
+  await expect(p).toBeVisible();
+  const body = p.locator('[data-pane-machine-doc="0123456789abcdef"]');
+  await expect(body).toContainText("Doc on dust");
+  await expect(body).toContainText("is kept on its machine: open it there.");
+  // Never asked of the project: a library id isn't one of its Docs.
+  expect(asked).toEqual([]);
+});

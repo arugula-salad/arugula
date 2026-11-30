@@ -14,13 +14,13 @@
 
 import { isAgentRoom, isAgentsRoom, isBoardChannel, roomTags, tagProjects } from "./agent-rooms";
 import { boardTitle, useLedBoards, useProjectsBoards } from "./project-boards";
-import { TAG_RULE, tagAt, tagOptions, tagsIn, type RoomTags, type TaggedMessage } from "./tags";
+import { roleAt, TAG_RULE, tagAt, tagOptions, tagsIn, type RoomTags, type TaggedMessage } from "./tags";
 import { createContext, Fragment, type ComponentChildren } from "preact";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { chat, type PaneQuote } from "../chat-store";
 import type { ChatMessage, ChatRoom, ChatThreadAgent, ChatToGithub } from "../proto";
 import { AgentsChip } from "./agents-chip";
-import { authorLabel, ciName, githubLogin, isSystemLine, machineHandle, machineMentions, sessionSlug, webhookName } from "./agents";
+import { authorLabel, ciName, cosMentions, githubLogin, isSystemLine, machineHandle, machineMentions, sessionSlug, webhookName } from "./agents";
 import { targets, ToRow, wakes } from "./thread-agents";
 import { ChatMarkdown } from "./chat-markdown";
 import { mentionToken } from "../ui/markup";
@@ -558,20 +558,36 @@ export function fillComposer(text: string): boolean {
 /** One message: its author and time, its text, the pane it names, and its
  * tools (quote in reply, copy link, edit and delete for its author). */
 /** A message's tags drawn as pills (Arugula #1522): its own, by id, else
- * today's names. Every room has its projects' boards' (Arugula #1582). */
+ * today's names. Every room has its projects' boards' (Arugula #1582). A
+ * chief of staff or a lead named by its session (`@dust/cos`, `@jake/cos`)
+ * is drawn as the role (Arugula #1653), never the machine's path. */
 function useTagged(room: ChatRoom, m: ChatMessage): { tag: (from: string) => { len: number; node: ComponentChildren } | null } {
   const boards = useProjectsBoards(tagProjects(room));
+  const led = useLedBoards();
+  const api = usePlatformApi();
+  const agents = chat.agents(room.id);
+  const people = chat.people(room.id);
   return useMemo(() => {
     const t = m as TaggedMessage;
     const title = (b: string) => boardTitle(room.project, b);
     const known = t.tags ?? tagOptions(roomTags(room), boards.map((b) => ({ id: b.id, title: b.title, lead: !!b.lead })), "").map((o) => o.tag);
+    const person = (account: string) => people.find((p) => p.account === account)?.name || undefined;
+    const tokens = mentionables(api, room.id);
+    const find = {
+      machine: (word: string) => agents.find((a) => machineHandle(a.machine_name) === word),
+      person: (word: string) => tokens.find((p) => p.token === word)?.name,
+      lead: (machine: string, session: string) => {
+        const name = chatAgentName({ machine, session }, led);
+        return name.endsWith(" lead") ? name.slice(0, -" lead".length) : undefined;
+      },
+    };
     return {
       tag: (from: string) => {
-        const at = tagAt(from, known, title);
+        const at = tagAt(from, known, title, person) ?? roleAt(from, find);
         return at ? { len: at.len, node: <span class="mention" data-tag={at.kind}>@{at.name}</span> } : null;
       },
     };
-  }, [m, boards.map((b) => `${b.id}:${b.title}`).join(" ")]);
+  }, [m, boards.map((b) => `${b.id}:${b.title}`).join(" "), led.length, agents.length, people.length]);
 }
 
 export function RoomMessage({
@@ -937,6 +953,9 @@ type Mentionable = {
   /** A machine's (#428), or with `session`, one of its sessions, under it. */
   machine?: string;
   session?: boolean;
+  /** Another person's chief of staff (Arugula #1653): their account. Its
+   * `machine` is where it runs now, for its dot only. */
+  cos?: string;
 };
 
 const NO_TOKENS = new Map<string, string>();
@@ -1087,8 +1106,14 @@ export function RoomCompose({
     for (const m of hearing) presence.machine(m);
   }, [hearing.join(" ")]);
   const led = useLedBoards();
+  const people = mentionables(api, room.id);
+  // Another person's chief of staff (Arugula #1653), by account: where its
+  // word clashes with a machine's, it's the one offered.
+  const chiefs = cosMentions(people, agents);
+  const personWords = new Set(people.map((p) => p.token));
   const machineOptions: Mentionable[] = typing
     ? machineMentions(agents, typing[1])
+        .filter((m) => !personWords.has(m.token.split("/")[0]!))
         .slice(0, MACHINE_ROWS)
         .map((m) => {
           const a = agents.find((x) => x.machine === m.machine)!;
@@ -1105,12 +1130,20 @@ export function RoomCompose({
   const boards = useProjectsBoards(tagProjects(room));
   const tagBoards = boards.filter((b) => !b.closed_at).map((b) => ({ id: b.id, title: b.title, lead: !!b.lead }));
   const tags = !tagRoom || !thread ? tagOptions(tagKind, tagBoards, typing ? typing[1] : "") : [];
+  const typed = typing ? typing[1].toLowerCase() : "";
   const options: Mentionable[] = typing
     ? [
         ...tags.map((o) => ({ token: o.tag.text, name: `@${o.tag.text}`, who: "", note: o.note, tag: o.tag.kind })),
-        ...mentionables(api, room.id)
-          .filter((p) => p.token.startsWith(typing[1].toLowerCase()) || p.name.toLowerCase().startsWith(typing[1].toLowerCase()))
-          .slice(0, 6),
+        // Each person, then their chief of staff (Arugula #1653).
+        ...people
+          .filter((p) => p.token.startsWith(typed) || p.name.toLowerCase().startsWith(typed) || `${p.token}/cos`.startsWith(typed))
+          .slice(0, 6)
+          .flatMap((p): Mentionable[] => {
+            const c = chiefs.find((x) => x.account === p.who);
+            const row = c && { token: c.token, name: c.name, who: "", note: `@${c.token}`, machine: c.machine, cos: c.account };
+            if (typed.includes("/")) return row && c.token.startsWith(typed) ? [row] : [];
+            return row ? [p, row] : [p];
+          }),
         // The machines whose agents hear this room, and their recent sessions (#428).
         ...machineOptions,
         // `@channel` and `@here` after the people (#114).
@@ -1199,7 +1232,7 @@ export function RoomCompose({
     try {
       const posted = thread
         ? await chat.reply(room.id, thread.parent, text, also, files.ids, threadAgents?.length ? targets(wakes(threadAgents, chosen, text, chat.agents(room.id))) : undefined)
-        : await chat.post(room.id, text, quote, files.ids, paused && anyway, tagsIn(text, tagOptions(tagKind, tagBoards, "")));
+        : await chat.post(room.id, text, quote, files.ids, paused && anyway, tagsIn(text, [...tagOptions(tagKind, tagBoards, ""), ...chiefs.map((c) => ({ tag: c.tag, note: "" }))]));
       // `@wake` names a chip here, though it's no machine or person to control.
       const reached = new Set((threadAgents ?? []).map((a) => sessionSlug(a.name)));
       // A tag's first word is no one control knows: the tag says who.
@@ -1270,17 +1303,20 @@ export function RoomCompose({
             <li
               key={p.who || p.token}
               role="option"
-              data-mention-machine={p.machine && !p.session ? p.token : undefined}
+              data-mention-machine={p.machine && !p.session && !p.cos ? p.token : undefined}
               data-mention-session={p.session ? p.token : undefined}
+              data-mention-cos={p.cos}
               data-tag-option={p.tag}
               aria-selected={i === pick % options.length}
-              class={`${i === pick % options.length ? "picked" : ""}${p.machine ? ` mention-machine-row${p.session ? " in-session" : ""}` : ""}${p.machine && !presence.machine(p.machine) ? " offline" : ""}`.trim()}
+              class={`${i === pick % options.length ? "picked" : ""}${p.machine && !p.cos ? ` mention-machine-row${p.session ? " in-session" : ""}` : ""}${p.machine && !presence.machine(p.machine) ? " offline" : ""}`.trim()}
               onMouseDown={(e) => {
                 e.preventDefault();
                 choose(p.token);
               }}
             >
-              {p.machine ? (
+              {p.cos ? (
+                <MsgAvatar who={p.cos} name={p.name} account={p.cos} />
+              ) : p.machine ? (
                 p.session ? (
                   <span class="mention-session-gap" aria-hidden="true" />
                 ) : (

@@ -5,6 +5,7 @@
 
 import type { ChatMessage, ChatRoomAgent } from "../proto";
 import { agentOf, ciWriter } from "../agent-label.ts";
+import { cosName, cosTag, type ChatTag } from "./tags.ts";
 
 /** A line the platform wrote in a room (#122: a grant let agents in), not
  * a person: no author, and `via` says so. Drawn as a note, not a message. */
@@ -151,9 +152,10 @@ function shownSession(name: string): string {
 }
 
 /** The machines a mention reaches in a room (control says: `mentionable`),
- * each followed by its recent sessions, for `@`. `typed` is what follows the
- * `@`: `geek` filters machines by name, `geek/ux` the sessions of the machine
- * that is `geek`. A machine is offered by its current name only. */
+ * for `@`. `typed` is what follows the `@`: nothing offers none (Arugula
+ * #1653: no machine prefixes among the defaults), `geek` the machines it
+ * starts the name of, `geek/` and `geek/ux` that machine and its recent
+ * sessions. A machine is offered by its current name only. */
 export function machineMentions(agents: ChatRoomAgent[], typed: string): MachineMention[] {
   const q = typed.toLowerCase();
   const slash = q.indexOf("/");
@@ -169,9 +171,38 @@ export function machineMentions(agents: ChatRoomAgent[], typed: string): Machine
       const tail = q.slice(slash + 1);
       const shown = mine.filter((s) => s.slug.startsWith(tail));
       if (shown.length) out.push({ token, machine: a.machine, name: a.machine_name }, ...shown.map((s) => ({ token: `${token}/${s.slug}`, machine: a.machine, name: s.name, session: true })));
-    } else if (token.startsWith(q) || a.machine_name.toLowerCase().startsWith(q)) {
-      out.push({ token, machine: a.machine, name: a.machine_name }, ...mine.map((s) => ({ token: `${token}/${s.slug}`, machine: a.machine, name: s.name, session: true })));
+    } else if (q && (token.startsWith(q) || a.machine_name.toLowerCase().startsWith(q))) {
+      out.push({ token, machine: a.machine, name: a.machine_name });
     }
+  }
+  return out;
+}
+
+/** Another person's chief of staff, as `@` offers it beside them (Arugula
+ * #1653). */
+export interface CosMention {
+  /** Its person's account: the tag goes by it. */
+  account: string;
+  /** What goes after the `@`: `<their word>/cos`. */
+  token: string;
+  /** The tag a post that names it sends. */
+  tag: ChatTag;
+  /** "Jake's chief of staff". */
+  name: string;
+  /** The machine it runs on now: only for its dot (asleep or not). */
+  machine: string;
+}
+
+/** The room's people who have a chief of staff in its project, each with
+ * the machine it runs on now (control lists `cos` first among a machine's
+ * sessions while it leads its owner's staff room, asleep or not), for `@`
+ * to offer right after them. By account, never by machine. */
+export function cosMentions(people: { token: string; name: string; who: string }[], agents: ChatRoomAgent[]): CosMention[] {
+  const out: CosMention[] = [];
+  for (const p of people) {
+    const a = agents.find((x) => x.owner === p.who && x.mentionable && x.sessions[0] === "cos");
+    const tag = cosTag(p.token, p.who);
+    if (a) out.push({ account: p.who, token: tag.text, tag, name: cosName(p.name), machine: a.machine });
   }
   return out;
 }

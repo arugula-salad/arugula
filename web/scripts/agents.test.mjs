@@ -3,7 +3,7 @@
 // switches read of the grants. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentLines, agentOwners, authorLabel, chipLabel, ciName, githubLogin, isSystemLine, machineHandle, machineMentions, sessionSlug, webhookName } from "../src/shared/chat/agents.ts";
+import { agentLines, agentOwners, authorLabel, chipLabel, ciName, githubLogin, isSystemLine, cosMentions, machineHandle, machineMentions, sessionSlug, webhookName } from "../src/shared/chat/agents.ts";
 import {
   blindLine,
   blindMachines,
@@ -396,7 +396,7 @@ test("a session's name is spelled as the daemon matches it", () => {
   assert.equal(sessionSlug("***"), "");
 });
 
-test("@ offers the machines a mention reaches, each with its sessions under it", () => {
+test("@ offers the machines a mention reaches once their name is typed, and their sessions after `/` (Arugula #1653)", () => {
   const agents = [
     agent({ sessions: ["UX Improvements", "UX  improvements", "Billing"] }),
     agent({ machine: "m2", machine_name: "geek-box", sessions: ["Docs"] }),
@@ -404,8 +404,10 @@ test("@ offers the machines a mention reaches, each with its sessions under it",
     agent({ machine: "m4", machine_name: "Aaron's Mac" }),
   ];
   const tokens = (typed) => machineMentions(agents, typed).map((m) => m.token);
-  assert.deepEqual(tokens(""), ["mini", "mini/ux-improvements", "mini/billing", "geek-box", "geek-box/docs", "aaron-s-mac"], "a name with a space or an apostrophe is a word too (#500)");
-  assert.deepEqual(tokens("g"), ["geek-box", "geek-box/docs"]);
+  assert.deepEqual(tokens(""), [], "no machine prefixes among the defaults");
+  assert.deepEqual(tokens("a"), ["aaron-s-mac"], "a name with a space or an apostrophe is a word too (#500)");
+  assert.deepEqual(tokens("g"), ["geek-box"]);
+  assert.deepEqual(tokens("mini/"), ["mini", "mini/ux-improvements", "mini/billing"]);
   assert.deepEqual(tokens("mini/u"), ["mini", "mini/ux-improvements"]);
   assert.deepEqual(tokens("mini/zzz"), []);
   assert.deepEqual(tokens("pad"), [], "without the grant it isn't offered");
@@ -417,6 +419,21 @@ test("a machine's cos is offered as its owner's Chief of staff (Arugula #1515)",
   assert.deepEqual(shown, [["dust", "dust"], ["dust/cos", "Chief of staff"], ["dust/product-improvements", "Product Improvements"]]);
 });
 
+test("@ offers another person's chief of staff by their account, wherever it runs (Arugula #1653)", () => {
+  const people = [
+    { token: "jake", name: "Jake Moss", who: "acc_j" },
+    { token: "sam", name: "Sam", who: "acc_s" },
+  ];
+  const leads = [agent({ owner: "acc_j", machine: "hw_1", machine_name: "workspace", sessions: ["cos", "Docs"] }), agent({ owner: "acc_s", machine: "m9", machine_name: "pad", sessions: ["Billing"] })];
+  assert.deepEqual(cosMentions(people, leads), [
+    { account: "acc_j", token: "jake/cos", tag: { kind: "cos", text: "jake/cos", account: "acc_j" }, name: "Jake's chief of staff", machine: "hw_1" },
+  ]);
+  // It moved: the same row, by the same account, on the new machine.
+  const moved = [agent({ owner: "acc_j", machine: "m_dust", machine_name: "dust", sessions: ["cos"] })];
+  assert.deepEqual(cosMentions(people, moved).map((c) => [c.token, c.tag, c.machine]), [["jake/cos", { kind: "cos", text: "jake/cos", account: "acc_j" }, "m_dust"]]);
+  assert.deepEqual(cosMentions(people, [agent({ owner: "acc_j", mentionable: false, sessions: ["cos"] })]), [], "a machine that can't read the room can't be told");
+});
+
 test("a machine's word is control's (#500): the hostname as before, a renamed one by its new name", () => {
   assert.equal(machineHandle("Aarons-Mac-mini.local"), "aarons-mac-mini.local");
   assert.equal(machineHandle("My Mini"), "my-mini");
@@ -424,7 +441,7 @@ test("a machine's word is control's (#500): the hostname as before, a renamed on
   assert.equal(machineHandle("***"), "");
   // Only the current name is offered, never an old one.
   const renamed = [agent({ machine_name: "mini" })];
-  assert.deepEqual(machineMentions(renamed, "").map((m) => m.token), ["mini"]);
+  assert.deepEqual(machineMentions(renamed, "mi").map((m) => m.token), ["mini"]);
   assert.deepEqual(machineMentions(renamed, "aarons").map((m) => m.token), []);
 });
 
