@@ -4795,18 +4795,6 @@ label.edit-in-nvim {
 }
 
 /* M36: forge (pull request) blocks, on the workspace block's layout. */
-.forge-meta {
-  font-size: var(--text-meta);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  align-items: center;
-}
-
-.forge-link {
-  font-size: var(--text-meta);
-}
-
 .forge-row {
   padding: 3px 0;
   min-width: 0;
@@ -4815,44 +4803,6 @@ label.edit-in-nvim {
 
 .review.forge {
   container-type: inline-size;
-}
-
-.forge-head {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-/* The description takes the block; the side column opens up at 720px. */
-.forge-cols {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
-  flex: 1 0 auto;
-  align-content: start;
-}
-
-.forge-main,
-.forge-side {
-  min-width: 0;
-}
-
-.forge-side {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-@container (min-width: 720px) {
-  .forge-cols.forge-two {
-    grid-template-columns: minmax(0, 1fr) 260px;
-    gap: 24px;
-  }
-
-  .forge-two > .forge-side {
-    border-left: 1px solid var(--line);
-    padding-left: 18px;
-  }
 }
 
 .forge-body {
@@ -4903,15 +4853,19 @@ label.edit-in-nvim {
   background: var(--canvas);
 }
 
-.forge-foot .forge-polls {
-  margin-left: auto;
+/* Merge's sheet (#427, Arugula #1629): who holds it, the ways, Confirm. */
+.forge-merge {
+  display: grid;
+  gap: var(--space-3);
 }
 
-@container (max-width: 460px) {
-  .forge-foot .forge-polls {
-    margin-left: 0;
-    width: 100%;
-  }
+.forge-merge-held,
+.forge-merge-note {
+  margin: 0;
+}
+
+.forge-merge-note {
+  color: var(--ink-dim);
 }
 
 /* Doc blocks (#963): one scrolling column, title and sections.

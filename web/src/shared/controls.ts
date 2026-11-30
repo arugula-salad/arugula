@@ -104,6 +104,13 @@ export const CONTROLS = {
   "chat.agents-prev": { label: "The agents' room before", where: "chat", verb: "prev", keys: both("key:k") },
   "chat.staff": { label: "Your chief of staff", where: "chat", verb: "staff", chip: "chief of staff", keys: both("key:s") },
 
+  // A pull request or issue block in the machine's workspace (Arugula #1629),
+  // while focus is in it: answer a review asked of you, comment, merge.
+  "forge.approve": { label: "Approve the pull request", where: "workspace", verb: "answer", keys: both("key:a") },
+  "forge.changes": { label: "Request changes", where: "workspace", verb: "decline", keys: both("key:x") },
+  "forge.comment": { label: "Comment", where: "workspace", verb: "comment", keys: both("key:c") },
+  "forge.merge": { label: "Merge…", where: "workspace", verb: "merge", keys: both("Shift+key:m"), hint: range("M") },
+
   // The agent panel
   "panel-focus": { label: "Focus the agent panel", where: "panel", verb: "panel", core: true, chip: "panel", keys: both("key:l") },
   "panel-work": { label: "Focus the work beside the panel", where: "panel", keys: none },

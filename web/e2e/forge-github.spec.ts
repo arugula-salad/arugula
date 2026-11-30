@@ -171,9 +171,9 @@ test("a chart or svg fence in a PR's description is code, not a chart or a pictu
   }
 });
 
-// UI audit #196, kept through #408: Merge ▾ offers only the methods the
+// UI audit #196, kept through #408: Merge… offers only the methods the
 // repository allows, and a squash-only repository offers Squash alone.
-test("a squash-only repository's Merge ▾ offers only Squash", async ({ page }) => {
+test("a squash-only repository's Merge… offers only Squash", async ({ page }) => {
   await reset(page);
   const block = await page.evaluate(
     ([api, repo, number]) =>
@@ -184,7 +184,7 @@ test("a squash-only repository's Merge ▾ offers only Squash", async ({ page })
     [origin, REPO, N] as const,
   );
   const el = page.locator(`[data-forge-block="${block}"]`);
-  await el.locator("[data-item-foot]").getByRole("button", { name: "Merge", exact: true }).click();
-  const choices = page.locator(".prompt-choices button");
+  await el.locator("[data-item-foot]").getByRole("button", { name: "Merge…", exact: true }).click();
+  const choices = page.locator("[data-merge-sheet] [role=radio]");
   await expect(choices).toHaveText(["Squash"]);
 });

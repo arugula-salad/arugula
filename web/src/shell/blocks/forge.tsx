@@ -22,7 +22,7 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Client } from "../client";
 import type { CheckState, Draft, Event as ForgeEvent, ForgeState, PaneId, Pr } from "../../shared/proto";
 import { Markdown } from "../../shared/ui/markdown";
-import { askText, type PromptChoice } from "../../shared/ui/menu";
+import { askText } from "../../shared/ui/menu";
 import { isNativeIssue, NativeIssueBlock, nativeIssueText, nativeIssueTitle, type NativeIssueState } from "./native-issue";
 import { BlockError, BlockLoading } from "./block-states";
 import { registerBlock, type BlockView } from "./view";
@@ -32,7 +32,13 @@ import { ItemBlock, type ItemFact, type ItemSource, type ItemState, type ItemTab
 import { Chip, StateChip, type Tone } from "../../shared/ui/state-chip";
 import { Bar } from "../../shared/ui/bar";
 import { isPrState, PrMark } from "../../shared/kit/pr-mark";
-import { Caret, ExternalIcon } from "../../shared/ui/icons";
+import { ExternalIcon } from "../../shared/ui/icons";
+import { Button } from "../../shared/kit/button";
+import { Choice } from "../../shared/kit/field";
+import { Mark } from "../../shared/kit/state-mark";
+import { Sheet } from "../../shared/kit/sheet";
+import { useBindings, type Binding } from "../../shared/keys";
+import { control } from "../../shared/controls";
 import { WatchesOn } from "../../shared/watches-on";
 
 /** "Open pull request…": a link, OWNER/REPO#N, or N in `dir`'s repository,
@@ -180,8 +186,6 @@ function mergeStyles(provider: string, allowed: string[] | undefined): [string, 
 const MERGE_WORDS: Record<string, string> = { "rebase-merge": "rebase and merge", "fast-forward-only": "fast-forward" };
 const mergeWord = (style: string) => MERGE_WORDS[style] ?? style;
 
-/** How long the confirm button waits for its click before it reverts. */
-const CONFIRM_MS = 5000;
 
 /** M37: an issue, the agent on it, and a new issue's draft. */
 function IssueBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState }) {
@@ -212,6 +216,8 @@ function IssueBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeSta
   const openPrBlock = (n: number) =>
     void client.openBlock({ type: "forge", config: { repo: s.repo, number: n, kind: "pr", dir: s.dir ?? undefined, api: s.api ?? undefined, login: s.login ?? undefined }, split: id, from_pane: id, local: true }, "couldn't open the pull request");
 
+  const issueOpen = s.issue?.item.state === "open";
+  useBindings(mayWrite && issueOpen && !(s.number === 0 && s.new) ? [{ ...control("forge.comment"), when: inBlock(id), run: () => void comment() }] : [], [id, mayWrite, issueOpen]);
   if (s.number === 0 && s.new) return <NewIssueBlock client={client} id={id} s={s} />;
   if (s.loading && !s.updated_ms) {
     return (
@@ -238,9 +244,9 @@ function IssueBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeSta
         tone: "warn",
         text: `${l!.agent} asks: ${question.headline}`,
         actions: mayWrite && (
-          <button class="primary small" data-agent-answer onClick={() => client.focusPane(l!.block)}>
+          <Button kind="primary" data-agent-answer onClick={() => client.focusPane(l!.block)}>
             Answer
-          </button>
+          </Button>
         ),
       }
     : waiting.length > 0
@@ -266,9 +272,9 @@ function IssueBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeSta
             {mayOwn && s.logins.length > 0 && (
               <div class="ws-actions" data-forge-logins>
                 {s.logins.map((x) => (
-                  <button class="secondary small" key={x.name} onClick={() => void call("login", { name: x.name }, "couldn't use that login")}>
+                  <Button key={x.name} onClick={() => void call("login", { name: x.name }, "couldn't use that login")}>
                     Use login {x.name} ({x.url})
-                  </button>
+                  </Button>
                 ))}
               </div>
             )}
@@ -341,16 +347,20 @@ function IssueBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeSta
             ]}
             footer={
               <>
-                {mayWrite && open && <button class="secondary small" onClick={() => void comment()}>Comment</button>}
                 {!l && open && mayOwn && (
                   <>
-                    <button class="primary small" data-agent-on disabled={busy !== null} title={`A worktree and branch i${s.number}-… from the default branch, Claude Code there with the issue, both in a tab.`} onClick={() => void agentOn(false)}>
+                    <Button kind="primary" data-agent-on disabled={busy !== null} title={`A worktree and branch i${s.number}-… from the default branch, Claude Code there with the issue, both in a tab.`} onClick={() => void agentOn(false)}>
                       {busy === "agent" ? "Starting…" : "Agent on this"}
-                    </button>
-                    <button class="secondary small" disabled={busy !== null} onClick={() => void agentOn(true)}>
+                    </Button>
+                    <Button disabled={busy !== null} onClick={() => void agentOn(true)}>
                       With instructions…
-                    </button>
+                    </Button>
                   </>
+                )}
+                {mayWrite && open && (
+                  <Button keys="c" onClick={() => void comment()}>
+                    Comment
+                  </Button>
                 )}
               </>
             }
@@ -677,44 +687,31 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
     }
     await call("review", { event, body: body || undefined }, "couldn't review");
   };
-  // UI audit #178: the forge's ways to merge, to pick from, rather than a
-  // word to type; #196: only the ones the repository allows, when the
-  // forge says (a squash-only repo offers Squash alone). #427: picking one
-  // doesn't merge: the button turns into "Confirm squash" for a few
-  // seconds, and only a click on that does.
-  const [confirming, setConfirming] = useState<string | null>(null);
-  // A layout effect: attached as the button appears, with no tick to press Escape in.
-  useLayoutEffect(() => {
-    if (!confirming) return;
-    const timer = setTimeout(() => setConfirming(null), CONFIRM_MS);
-    // Taken: not a step back too (shared/kit/frame/stack.ts).
-    const key = (e: KeyboardEvent) => e.key === "Escape" && (e.preventDefault(), setConfirming(null));
-    const away = (e: Event) => {
-      if (!(e.target as Element | null)?.closest?.("[data-merge-confirm]")) setConfirming(null);
-    };
-    window.addEventListener("keydown", key, true);
-    document.addEventListener("pointerdown", away, true);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("keydown", key, true);
-      document.removeEventListener("pointerdown", away, true);
-    };
-  }, [confirming]);
-  const merge = async () => {
-    const asked = s?.merge_styles;
-    const styles = mergeStyles(s?.provider ?? "", asked);
-    const choices: PromptChoice[] = styles.map(([value, label]) => ({ value, label }));
-    const title = `Merge #${s?.number ?? ""}${asked ? "" : " (checking the repository's methods…)"}`;
-    const style = await askText(title, "", "pick how, or type a method", Promise.resolve(choices));
-    if (style?.trim()) setConfirming(style.trim());
-  };
-  const confirmMerge = async () => {
-    const style = confirming;
-    setConfirming(null);
-    if (style) await call("merge", { style }, "couldn't merge");
+  // UI audit #178, #196, #427, Arugula #1629: Merge opens a sheet of the
+  // ways the repository allows; picking one doesn't merge, its Confirm
+  // (or ↵) does. Escape or a click outside puts it away.
+  const [merging, setMerging] = useState(false);
+  const merge = () => setMerging(true);
+  const confirmMerge = async (style: string) => {
+    setMerging(false);
+    await call("merge", { style }, "couldn't merge");
   };
   const refresh = () => void call("refresh", {}, "couldn't read the pull request");
   const viewer = role === "viewer";
+  // Its keys, while focus is in it (Arugula #1629): a, x answer a review
+  // asked of you; c comments; M merges.
+  const prOpen = s?.pr?.item.state === "open";
+  const queued = !!s?.pr?.item.queued;
+  const reviewAsked = !!s?.wants.some((w) => w.kind === "review");
+  const may = mayWrite && prOpen && busy === null;
+  const keys: Binding[] = may
+    ? [
+        { ...control("forge.comment"), when: inBlock(id), run: () => void comment() },
+        ...(reviewAsked ? [{ ...control("forge.approve"), when: inBlock(id), run: () => void review("approve") }, { ...control("forge.changes"), when: inBlock(id), run: () => void review("request_changes") }] : []),
+        ...(queued ? [] : [{ ...control("forge.merge"), when: inBlock(id), run: merge }]),
+      ]
+    : [];
+  useBindings(keys, [id, may, reviewAsked, queued]);
 
   if (!s || (s.loading && !s.updated_ms)) {
     return (
@@ -734,7 +731,9 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
   const waiting = open ? s.drafts.filter((d) => d.status === "waiting") : [];
   const asked = s.wants.some((w) => w.kind === "review");
   const canComment = mayWrite && open;
-  const next = pr && it && open ? nextStep(s, pr, mayWrite, busy, { review, call, merge, confirming, confirmMerge, waiting, focus: (pane) => client.focusPane(pane) }) : null;
+  const next = pr && it && open ? nextStep(s, pr, mayWrite, busy, { review, call, merge, waiting, focus: (pane) => client.focusPane(pane) }) : null;
+  // Merge is offered once: the strip's, when it's ready, else the footer's.
+  const stripMerges = next?.tone === "ok";
   const source: ItemSource = {
     kind: s.provider,
     live: s.error ? null : s.watching ? "following" : "paused",
@@ -752,9 +751,9 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
           {mayOwn && s.logins.length > 0 && (
             <div class="ws-actions" data-forge-logins>
               {s.logins.map((l) => (
-                <button class="secondary small" key={l.name} onClick={() => void call("login", { name: l.name }, "couldn't use that login")}>
+                <Button key={l.name} onClick={() => void call("login", { name: l.name }, "couldn't use that login")}>
                   Use login {l.name} ({l.url})
-                </button>
+                </Button>
               ))}
             </div>
           )}
@@ -784,23 +783,31 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
             footer={
               (canComment || mayOwn) && (
                 <>
-                  {canComment && <button class="secondary small" onClick={() => void comment()}>Comment</button>}
-                  {canComment && !asked && <button class="secondary small" onClick={() => void review("comment")}>Review</button>}
-                  {canComment && (confirming ? <ConfirmMerge style={confirming} go={confirmMerge} hold={s.hold?.reason} /> : <button class="secondary small" data-merge-anyway={s.hold ? "" : undefined} onClick={() => void merge()}>{s.hold ? "Merge anyway…" : <>Merge <Caret /></>}</button>)}
-                  {mayOwn && (
-                    <button class="secondary small" data-forge-diff disabled={busy !== null} onClick={() => void call("diff", {}, "couldn't show the changes")}>
-                      Diff
-                    </button>
+                  {canComment && (
+                    <Button keys="c" onClick={() => void comment()}>
+                      Comment
+                    </Button>
+                  )}
+                  {canComment && !asked && <Button onClick={() => void review("comment")}>Review</Button>}
+                  {canComment && !stripMerges && !it.queued && (
+                    <Button keys="M" data-merge-anyway={s.hold ? "" : undefined} onClick={merge}>
+                      {s.hold ? "Merge anyway…" : "Merge…"}
+                    </Button>
                   )}
                   {mayOwn && (
-                    <button class="secondary small" data-forge-checkout disabled={busy !== null} onClick={() => void call("checkout", {}, "couldn't check it out")}>
+                    <Button data-forge-diff disabled={busy !== null} onClick={() => void call("diff", {}, "couldn't show the changes")}>
+                      Diff
+                    </Button>
+                  )}
+                  {mayOwn && (
+                    <Button data-forge-checkout disabled={busy !== null} onClick={() => void call("checkout", {}, "couldn't check it out")}>
                       Checkout
-                    </button>
+                    </Button>
                   )}
                   {mayOwn && s.provider !== "github" && !s.read_only && (
-                    <button class="secondary small" data-forge-live disabled={busy !== null} title="A webhook on the repository, straight to this daemon" onClick={() => void call("live", { on: !s.hook }, "couldn't change live updates")}>
+                    <Button data-forge-live disabled={busy !== null} title="A webhook on the repository, straight to this daemon" onClick={() => void call("live", { on: !s.hook }, "couldn't change live updates")}>
                       {s.hook ? "Stop live updates" : "Live updates"}
-                    </button>
+                    </Button>
                   )}
                 </>
               )
@@ -810,23 +817,49 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
           {s.pin?.kind === "pr" && <WatchesOn path={`/api/forge/items/${encodeURIComponent(s.pin.global_id)}/watches`} />}
         </div>
       )}
+      {merging && <MergeSheet s={s} go={confirmMerge} close={() => setMerging(false)} />}
     </div>
   );
 }
 
-/** The merge button once a method is picked (#427): the one click that merges. */
-function ConfirmMerge({ style, go, hold }: { style: string; go: () => Promise<void>; hold?: string }) {
+/** Whether focus is in this block, for its keys. */
+const inBlock = (id: PaneId) => () => !!document.activeElement?.closest(`[data-forge-block="${id}"]`);
+
+/** Merge's sheet (#427, Arugula #1629): the ways the repository allows,
+ * the first picked; only Confirm (or ↵) merges. A held PR says who holds
+ * it and why, above. */
+function MergeSheet({ s, go, close }: { s: ForgeState; go: (style: string) => Promise<void>; close: () => void }) {
+  const styles = mergeStyles(s.provider, s.merge_styles);
+  const [picked, setPicked] = useState<string | null>(null);
+  const style = picked && styles.some(([v]) => v === picked) ? picked : styles[0]![0];
   return (
-    <>
-      {hold && (
-        <span class="dim" data-merge-held>
-          Held: {hold}
-        </span>
-      )}
-      <button class="primary danger small" data-merge-confirm onClick={() => void go()}>
-        Confirm {mergeWord(style)}
-      </button>
-    </>
+    <Sheet title={`Merge #${s.number}`} onClose={close}>
+      <div
+        class="forge-merge"
+        data-merge-sheet
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || (e.target as HTMLElement).closest("[data-merge-cancel]")) return;
+          e.preventDefault();
+          void go(style);
+        }}
+      >
+        {s.hold && (
+          <p class="forge-merge-held" data-merge-held>
+            <Mark state="waits" /> Held by {s.hold.by}: {s.hold.reason}
+          </p>
+        )}
+        <Choice label="How to merge" options={styles.map(([id, label]) => ({ id, label }))} value={style} onChange={setPicked} />
+        {!s.merge_styles && <p class="m-meta forge-merge-note">Checking the repository's methods…</p>}
+        <div class="k-row-actions">
+          <Button kind="primary" keys="↵" data-merge-confirm onClick={() => void go(style)}>
+            Confirm {mergeWord(style)}
+          </Button>
+          <Button data-merge-cancel onClick={close}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+    </Sheet>
   );
 }
 
@@ -859,7 +892,7 @@ function nextStep(
   pr: Pr,
   mayWrite: boolean,
   busy: string | null,
-  on: { review: (e: "approve" | "request_changes") => Promise<void>; call: (m: string, a: unknown, f: string) => Promise<unknown>; merge: () => Promise<void>; confirming: string | null; confirmMerge: () => Promise<void>; waiting: Draft[]; focus: (pane: PaneId) => void },
+  on: { review: (e: "approve" | "request_changes") => Promise<void>; call: (m: string, a: unknown, f: string) => Promise<unknown>; merge: () => void; waiting: Draft[]; focus: (pane: PaneId) => void },
 ): NextStep | null {
   const it = pr.item;
   if (it.mergeable === false) return { tone: "danger", text: `Conflicts with ${it.base.branch}` };
@@ -872,12 +905,12 @@ function nextStep(
       actions: (
         <>
           {s.rerun?.api && mayWrite && (
-            <button class="primary small" data-rerun disabled={busy !== null} title={s.rerun.note} onClick={() => void on.call("rerun_checks", {}, "couldn't rerun the checks")}>
+            <Button kind="primary" data-rerun disabled={busy !== null} title={s.rerun.note} onClick={() => void on.call("rerun_checks", {}, "couldn't rerun the checks")}>
               {busy === "rerun_checks" ? "Rerunning…" : "Rerun"}
-            </button>
+            </Button>
           )}
           {s.rerun?.url && (
-            <a class="secondary small" href={s.rerun.url} target="_blank" rel="noopener" title={s.rerun.note} data-rerun-link>
+            <a class="k-button is-plain" href={s.rerun.url} target="_blank" rel="noopener" title={s.rerun.note} data-rerun-link>
               Open run <ExternalIcon size="xs" />
             </a>
           )}
@@ -891,12 +924,12 @@ function nextStep(
       text: "Your review is asked for",
       actions: mayWrite && (
         <>
-          <button class="primary small" data-approve-review disabled={busy !== null} onClick={() => void on.review("approve")}>
+          <Button kind="primary" keys="a" data-approve-review disabled={busy !== null} onClick={() => void on.review("approve")}>
             {busy === "review" ? "Approving…" : "Approve"}
-          </button>
-          <button class="secondary small" disabled={busy !== null} onClick={() => void on.review("request_changes")}>
+          </Button>
+          <Button keys="x" disabled={busy !== null} onClick={() => void on.review("request_changes")}>
             Request changes
-          </button>
+          </Button>
         </>
       ),
     };
@@ -917,9 +950,9 @@ function nextStep(
       mark: "waits",
       text: `Held by ${hold.by}: ${hold.reason}`,
       actions: (
-        <button class="secondary small" data-hold-pane onClick={() => on.focus(hold.pane)}>
+        <Button data-hold-pane onClick={() => on.focus(hold.pane)}>
           Go to {hold.by}
-        </button>
+        </Button>
       ),
     };
   }
@@ -931,13 +964,9 @@ function nextStep(
       tone: "ok",
       text: "Ready to merge",
       actions: (
-        on.confirming ? (
-          <ConfirmMerge style={on.confirming} go={on.confirmMerge} />
-        ) : (
-          <button class="primary small" data-merge disabled={busy !== null} onClick={() => void on.merge()}>
-            Merge <Caret />
-          </button>
-        )
+        <Button kind="primary" keys="M" data-merge disabled={busy !== null} onClick={on.merge}>
+          Merge…
+        </Button>
       ),
     };
   }
