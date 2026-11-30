@@ -297,7 +297,7 @@ function boardRow(b: ProjectBoard): ListRowParts {
     name: b.title,
     title: (
       <span data-board-title>
-        <IdChip id={b.id} /> {b.title}
+        <IdChip id={b.id} />{b.title}
       </span>
     ),
     tags: b.source && !b.source.started && b.closed_at == null && (
@@ -413,7 +413,7 @@ function BoardItem({ p, b, waiting }: { p: PlatformProject; b: ProjectBoard; wai
   return (
     <Card as="li" data-board-card={b.id}>
       <a href={to} class="card-title" data-board-link={b.id} onClick={(ev) => follow(ev, to)}>
-        <IdChip id={b.id} /> {b.title}
+        <IdChip id={b.id} />{b.title}
       </a>
       {waiting && (
         <p class="card-meta" data-board-not-started>

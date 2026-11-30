@@ -946,7 +946,7 @@ function DeskHead({ view, phone, write, more: items, actions, prs, goal: draft, 
       <div class="board-desk-title">
         <div class="board-desk-name">
           <h1 data-board-heading>
-            <IdChip id={b.id} big /> {b.title}
+            <IdChip id={b.id} big />{b.title}
           </h1>
           <p class="m-meta board-desk-meta" data-board-meta>
             {line.map((w, i) => (

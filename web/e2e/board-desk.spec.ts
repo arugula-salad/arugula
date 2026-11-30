@@ -11,6 +11,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
 import { reset } from "./helpers";
+import { identityOf } from "../src/shared/kit/identity";
 
 const P = "prj_aaaa0002";
 const B = "brd_0d01";
@@ -71,6 +72,11 @@ test("the board on the left two thirds, its Needs you and lead on the right thir
   await expect(page.locator(`[data-board="${B}"] .board-ask`)).toHaveCount(0);
   // The title block: the meta line and the progress line; the lead is the panel's alone (#1571).
   await expect(page.locator("[data-board-heading]")).toHaveText("Product improvements");
+  // Its identity chip before the title (#1685): 14px, in the joy color its id picks, as the ledger and the list wear it (identity.spec.ts).
+  const chip = page.locator("[data-board-heading] [data-id-chip]");
+  expect((await chip.boundingBox())!.width).toBe(14);
+  const [own, joy] = await chip.evaluate((e, n) => [getComputedStyle(e).getPropertyValue("--id"), getComputedStyle(document.documentElement).getPropertyValue(`--joy-${n}`)].map((v) => v.trim()), identityOf(B));
+  expect(own).toBe(joy);
   await expect(page.locator("[data-board-meta]")).toContainText("4/8");
   await expect(page.locator("[data-board-meta]")).toContainText("1 asks you");
   await expect(page.locator("[data-board-meta]")).toContainText("#2868 queued");

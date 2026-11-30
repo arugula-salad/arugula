@@ -645,6 +645,8 @@ a.k-ref:hover {
   width: 9px;
   height: 9px;
   border-radius: 3px;
+  margin-inline-end: 6px;
+  vertical-align: middle;
   background: var(--id);
 }
 .k-id.is-big {

@@ -1,7 +1,8 @@
 // Look's sweep (design lift §4.3–4.4, Arugula #1477, #1482, #1679): Look's
 // seven presets and three sliders, walked to the sliders' ends
 // in both themes, as the page paints them. Every word reads at WCAG AA
-// (4.5:1) on the page, a section, a card and a raised card; --needs (amber,
+// (4.5:1) on the page, a section, a card and a raised card, and an
+// avatar's initials on its identity tint; --needs (amber,
 // asks you) never lands in the olive band; the sliders move the page; and
 // Reset brings back Lagoon's dark. Each preset is a card in its own
 // colors; a stored Arugula, the default before Joy, loads as Lagoon.
@@ -38,6 +39,7 @@ test("whatever the preset, theme and sliders, every word reads at 4.5:1 and need
           const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
           return (h * 60 + 360) % 360;
         };
+        const mix = (a: string, b: string, t: number) => `#${[1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, "0")).join("")}`;
         const slide = (key: string, v: number) => {
           const input = document.querySelector<HTMLInputElement>(`[data-look-slider="${key}"]`)!;
           input.value = String(v);
@@ -62,6 +64,12 @@ test("whatever the preset, theme and sliders, every word reads at 4.5:1 and need
                   const r = ratio(v(word), v(on));
                   if (r < min) [min, at] = [r, `--${word} on --${on} at ${light}/${warmth}/${depth}`];
                 }
+              // An avatar's initials on its identity tint (#1685): 42% of each joy color over the card, or the well in dark.
+              const ground = v(document.documentElement.dataset.scheme === "dark" ? "well" : "card");
+              for (const n of [1, 2, 3, 4, 5]) {
+                const r = ratio(v("ink"), mix(ground, v(`joy-${n}`), 0.42));
+                if (r < min) [min, at] = [r, `--ink on an avatar's joy-${n} tint at ${light}/${warmth}/${depth}`];
+              }
               const h = hue(v("needs"));
               if (h >= 45 && h <= 75) olive.push(`${light}/${warmth}/${depth}: ${v("needs")}`);
             }

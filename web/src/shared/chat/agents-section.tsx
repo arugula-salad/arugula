@@ -94,7 +94,7 @@ export function AgentsSection({ store, rooms, picked, projectName }: { store: Ch
         lead={<span class="chat-sigil">#</span>}
         title={
           <>
-            <IdChip id={c.board.id} /> {c.board.title}
+            <IdChip id={c.board.id} />{c.board.title}
           </>
         }
         meta={[
