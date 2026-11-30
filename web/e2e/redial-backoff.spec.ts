@@ -7,7 +7,9 @@
 // shown again or control's presence saying it's up dials it now and starts
 // from 250 ms again, and a hidden tab's late timers don't. On the fixture
 // page (redial-backoff-page.tsx); this spec plays control's shared relay
-// socket.
+// socket. A link to the page's own daemon isn't through control: it's
+// dialed at most 5 s apart, so a daemon back from a restart (an update)
+// is reached at once.
 import { expect, test } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
 
@@ -88,4 +90,35 @@ test("a machine whose dial times out is dialed less and less often, and at once 
   await run(330);
   await page.evaluate(() => (window as unknown as { __fx: { up(id: string): void } }).__fx.up("m_slow"));
   await dialedAfresh();
+});
+
+test("the page's own daemon, down for minutes, is dialed at most 5 s apart and reached as soon as it's back", async ({ page }) => {
+  let dials = 0;
+  let up = false;
+  // The page's own daemon's socket: closed at once while it's down; open
+  // once it's back.
+  await page.routeWebSocket(/\/ws(\?|$)/, (ws) => {
+    dials++;
+    if (!up) ws.close();
+  });
+  await page.addInitScript(() => {
+    Math.random = () => 0.5;
+  });
+  await page.clock.install();
+  const body = await fixturePage("./redial-backoff-page.tsx");
+  await page.route(/\/own-daemon(\?|$)/, (r) => r.fulfill({ contentType: "text/html", body }));
+  await page.goto("/own-daemon?own");
+  await expect.poll(() => dials).toBe(1);
+
+  // Down for two minutes, as for an update: tried again and again, never
+  // more than 5 s apart.
+  for (let i = 0; i < 120; i++) await page.clock.runFor(1000);
+  await page.waitForTimeout(300);
+  expect(dials).toBeGreaterThanOrEqual(24);
+
+  // Back: reached within about 5 s.
+  up = true;
+  const n = dials;
+  for (let i = 0; i < 6; i++) await page.clock.runFor(1000);
+  await expect.poll(() => dials).toBeGreaterThan(n);
 });

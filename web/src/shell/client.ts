@@ -84,8 +84,15 @@ const FAST_TRIES = 5;
  * (a token and a relay open) every few minutes, not every 5 s. */
 const RETRY_MAX_MS = 5 * 60_000;
 
-/** Arugula #1657: how long to wait before try `n + 1` after a failure. */
-function retryDelay(n: number): number {
+/** ...but this page's own daemon is dialed at most this far apart: it's
+ * on this machine, so a dial costs nothing, and its restart (an update)
+ * is the commonest reconnect there is. */
+const OWN_MAX_MS = 5_000;
+
+/** Arugula #1657: how long to wait before try `n + 1` after a failure;
+ * `own`, to this page's own daemon. */
+function retryDelay(n: number, own: boolean): number {
+  if (own) return Math.min(RETRY_MS * 2 ** n, OWN_MAX_MS);
   const ms = Math.min(RETRY_MS * 2 ** n, RETRY_MAX_MS);
   return n < FAST_TRIES ? ms : ms * (0.75 + Math.random() / 2);
 }
@@ -1281,7 +1288,7 @@ export class Client {
       // Control's relay is full (#344): say so, and wait half a minute or
       // so (spread out, as everyone's page is waiting) rather than seconds.
       const hold = link instanceof E2ELink ? link.hold : undefined;
-      const delay = link.full ? 30_000 + Math.random() * 30_000 : hold ? hold.ms + Math.random() * 1000 : retryDelay(this.retry);
+      const delay = link.full ? 30_000 + Math.random() * 30_000 : hold ? hold.ms + Math.random() * 1000 : retryDelay(this.retry, !this.e2e && !this.base);
       if (link.full) {
         console.warn(`relay: ${link.full}`);
         this.showError(link.full);
