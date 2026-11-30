@@ -152,7 +152,7 @@ Every fence is checked before anything is written: a bad chart, tile, drawing or
 pub static DOC: &[Kind] = &[
     Kind {
         name: "new",
-        description: "Make a Doc and its outline (each section's heading and intent). Returns the block and section ids to fill in order. Layout: tabs for many prototypes or long parts; prototype for a whole-screen one. In a team's project (yours, else the default) a new Doc is the team's on Arugula; else it stays here. private: true keeps it here, for your person only.",
+        description: "Make a Doc and its outline (each section's heading and intent). Returns the block and section ids. Layout: tabs, or prototype (whole screen). When the current project (your block's, else your session's, else your clone's repo's, else the default) is a team's, a new Doc goes in it on Arugula; else it stays here. private: true keeps it here, for your person only.",
         schema: schema_for_type::<DocNewArgs>,
         flag: None,
     },
