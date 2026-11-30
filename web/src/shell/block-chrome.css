@@ -89,8 +89,8 @@
 }
 
 /* A project's own issue (M203, #410): an item block around the platform
-   page's issue view, which scrolls as one page. The header and facts say
-   its title, state, labels and assignees, so the view doesn't again. */
+   page's issue view (compact: no second title or state), which scrolls as
+   one page. */
 .issue-block {
   min-height: 0;
   height: 100%;
@@ -103,9 +103,10 @@
   padding: 8px;
 }
 
-.issue-block .item-tab-panel .issue-head h1,
-.issue-block .item-tab-panel .issue-meta {
-  display: none;
+/* The view under the item block's head, as one more of its parts. */
+.issue-block > .item-block + .issue-page {
+  padding: var(--space-3);
+  border-top: 1px solid var(--line);
 }
 
 /* The editor's bar (UI audit #177): its folder and file where a browser's
