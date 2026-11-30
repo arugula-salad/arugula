@@ -17,6 +17,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { menu, paneEl, panes, reset } from "./helpers";
 import { listen } from "./ports";
@@ -187,11 +188,20 @@ test("an issue opens from the menu, given to you; an agent's new issue is a draf
   await expect(draft).toHaveAttribute("data-forge-new", "waiting");
   await expect(draft.locator(".forge-new-title")).toHaveText("Frobs leak");
   await expect(draft.locator(".forge-new-text li strong")).toHaveText("per frob");
+  // On the kit (Arugula #1629): an issue's mark and Draft in the head, kit buttons, and axe finds nothing.
+  await expect(draft.locator("[data-item-pill]")).toHaveText("Draft");
+  await expect(draft.locator('[data-kit="button"][data-new-send]')).toBeVisible();
+  const axe = async () => (await new AxeBuilder({ page }).include(`[data-forge-block="${r.block}"]`).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+  expect(await axe()).toEqual([]);
   await expect.poll(async () => (await info(page, r.block))?.ask?.id).toBe("new");
   await expect(page.locator('.pane-ask [data-ask="new"]')).toHaveCount(0);
   expect(writes).toEqual([]);
   // Edited in place and sent.
   await draft.locator("[data-new-edit]").click();
+  await draft.getByRole("tab", { name: "Preview" }).click();
+  await expect(draft.locator(".forge-new-edit li strong")).toHaveText("per frob");
+  await draft.getByRole("tab", { name: "Write" }).click();
+  expect(await axe()).toEqual([]);
   await draft.locator("[data-new-title]").fill("Frobs leak memory");
   await draft.locator("[data-new-send]").click();
   await expect.poll(() => writes.length).toBe(1);
