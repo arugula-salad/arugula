@@ -25,6 +25,7 @@
 
 import type { ComponentChildren } from "preact";
 import { Card } from "../../shared/ui/card";
+import { usePlatformApi } from "../../shared/platform-api";
 import { BlockLoading, EmptyLine, EmptyState } from "../../shared/ui/block-states";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { BoardOfDoc, ChatAgent, ProjectDoc, ProjectDocTrash, ProjectDocTrashed, ProjectDocView } from "../../shared/proto";
@@ -403,6 +404,7 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
   // Where the contents' rail folds away (docs.css), they're in the ⋯ (Arugula #1548).
   const narrow = useMedia("(max-width: 1100px)");
   const AgentPanel = usePanel();
+  const { NeedsYou } = usePlatformApi();
   if (!p) return <Missing what="That project isn't one of yours (or it's gone)." />;
   const writer = !!view?.writer;
   // An older platform sends no `deleter`, and then its `writer` says.
@@ -439,6 +441,8 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
     <div class={pane ? "doc-place doc-place-pane" : "doc-place"} data-doc-page={doc} data-doc-pane={pane ? "" : undefined} data-writer={view ? String(writer) : undefined}>
       <div class="doc-place-work" data-work tabIndex={-1}>
         <section class="project-doc" ref={reader}>
+          {/* Needs you, the one list (Arugula #1654), over the Doc and folded to its line, so the Doc isn't pushed down: its rail is too narrow to answer in, and its panel starts folded. */}
+          {NeedsYou && !pane && <NeedsYou project={project} folded here={{ label: "On this Doc", has: (i) => i.subject.type === "doc" && i.subject.id === doc }} />}
           {missing && !view && (
             <p class="dim" data-doc-missing>
               That Doc can't be read: {missing}.

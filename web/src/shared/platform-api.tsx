@@ -40,6 +40,8 @@ export interface NeedsYouProps {
   peek?: (i: InboxItem) => void;
   /** The item a link names (a board's ask), drawn open and in view once it's listed. */
   open?: string;
+  /** One line ("Needs you 3" and what's first) until it's clicked open: a page for reading (a Doc's). */
+  folded?: boolean;
 }
 
 /** One of the reader's machines, by control's id for it. */
@@ -156,9 +158,6 @@ export interface PlatformApi {
   /** Pick lines from one of the reader's panes to quote, where the page
    * reads panes; `can` says whether a machine is there to quote from. */
   quote?: { can(): boolean; Picker: ComponentType<{ close: () => void; take: (q: PaneQuote) => void }> };
-  /** Activity's "Needs you": what wants the reader on every machine, where
-   * the page sees machines. `count` says whether it shows anything. */
-  needsYou?: { count(): number; View: ComponentType };
   /** Where control's page opens `hash` (`pane=<machine>.<pane>`,
    * `machine=<id>`), for a page that isn't control's own; the shell omits
    * it and opens panes itself (`goToPane`). */

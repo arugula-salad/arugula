@@ -133,6 +133,7 @@ export function NeedRow({
   mark,
   children,
   inert,
+  keyed = true,
   ...data
 }: {
   need: Need;
@@ -152,6 +153,8 @@ export function NeedRow({
   item?: string;
   /** The keys' row: a ring, as a picked surface has. */
   selected?: boolean;
+  /** Its answers' keys are bound here, so their keycaps show (Arugula #1654: a list on a page whose keys are its own shows none). */
+  keyed?: boolean;
   open?: boolean;
   onToggle?: () => void;
   /** The option picked, and a to-do's note. */
@@ -244,7 +247,7 @@ export function NeedRow({
                 <Button
                   key={o.id}
                   kind={i === 0 && !need.answer?.even ? "primary" : "plain"}
-                  keys={todo ? (i === 0 ? "D" : undefined) : KEYS[i]}
+                  keys={!keyed ? undefined : todo ? (i === 0 ? "D" : undefined) : KEYS[i]}
                   data-answer={i}
                   disabled={!!secret}
                   onClick={() => onAnswer?.(o, todo ? note : undefined)}
