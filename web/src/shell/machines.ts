@@ -55,6 +55,17 @@ export class Machines {
       }
       return new Client(directory.base(h.name), undefined, true);
     });
+    // Arugula #1647: the machine shown, away, is dialed when control's
+    // presence says it's back.
+    if (source) {
+      let up = new Set<string>();
+      source.subscribe(() => {
+        const was = up;
+        up = new Set(source.daemons.filter((d) => d.online).map((d) => d.id));
+        const id = this.client.e2e?.daemon.id;
+        if (id && up.has(id) && !was.has(id)) this.client.presenceUp();
+      });
+    }
     this.fleet.onOpen = (host, pane, share, reveal, missed) => {
       directory.select(host);
       // The host's client is made when the directory switches, then connects:
