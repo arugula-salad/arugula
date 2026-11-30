@@ -631,7 +631,7 @@ export function MenuLayer() {
           </>
         )}
         {item.shortcut && (
-          <kbd class="menu-key" aria-hidden="true">
+          <kbd class="menu-key" aria-hidden="true" data-key-chip>
             {item.shortcut}
           </kbd>
         )}

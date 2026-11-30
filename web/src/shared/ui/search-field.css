@@ -79,9 +79,3 @@
 .search-field:has(> input:not(:placeholder-shown)) > kbd {
   display: none;
 }
-
-@media (pointer: coarse) {
-  .search-field > kbd {
-    display: none;
-  }
-}

@@ -96,7 +96,7 @@ export function PaneToolbar({ client, tab }: { client: Client; tab: TabView }) {
         >
           <PlusIcon size="sm" />
           Pane
-          {keyHint("pane.add") && <kbd>{keyHint("pane.add")}</kbd>}
+          {keyHint("pane.add") && <kbd data-key-chip>{keyHint("pane.add")}</kbd>}
         </button>
       )}
       {open && !watching && <AddPaneDrawer client={client} tab={tab} />}
