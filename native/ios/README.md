@@ -95,7 +95,9 @@ this does, and its thread is the conversation, listed under New ideas. When
 Arugula cloud can't run it for the account (no hosted workspace, no standing
 grant), the app says why and offers your online machines. There it starts a
 Claude Code agent block on the same issue (`POST /api/blocks` over the link),
-told to talk in the issue's thread.
+told to talk in the issue's thread. Either way, once the idea's thread links a
+Doc of the project, its row reads **Doc ready** (#1266), and tapping it opens the Doc over the
+conversation (beside it on an iPad), so closing the Doc lands there.
 
 **What a passkey approves** (`Arugula/Approvals.swift`, #604): a deploy
 waiting on you is first under Needs you (`GET /api/deploys/waiting`), and a

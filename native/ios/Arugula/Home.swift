@@ -173,6 +173,11 @@ final class HomeModel: ObservableObject {
     @Published private(set) var loaded = false
     /// The project's open New ideas: its issues titled "Idea: …".
     @Published private(set) var ideas: [Issue] = []
+    /// The Doc each New idea's agent posted in its thread, by the idea's
+    /// issue (Arugula #1266): once found, it isn't looked for again.
+    @Published private(set) var ideaDocs: [String: DocRef] = [:]
+    /// The thread of each New idea that runs on a machine, by its issue.
+    private var ideaRooms: [String: String] = [:]
     /// What the reader is called, for an idea's agent.
     @Published private(set) var me: String?
     /// When it last asked, to space out what the stream sets off.
@@ -187,6 +192,8 @@ final class HomeModel: ObservableObject {
             boards = []
             views = [:]
             hosted = []
+            ideaDocs = [:]
+            ideaRooms = [:]
             loaded = false
         }
         async let b = control.get("/api/projects/\(project)/boards", as: BoardList.self)
@@ -225,6 +232,7 @@ final class HomeModel: ObservableObject {
             if let v = try? await control.get("/api/sessions/\(w.session)", as: SessionView.self) { asks[w.session] = v }
         }
         let ideas = ((try? await i.issues) ?? []).filter { $0.title.hasPrefix("Idea: ") }
+        let docs = await ideaDocs(control, project: project, ideas: ideas, hosted: hosted)
         var name = me
         if name == nil { name = try? await who.me.name }
         guard self.project == project, !Task.isCancelled else { return }
@@ -232,9 +240,38 @@ final class HomeModel: ObservableObject {
         self.hosted = hosted
         opened = asks
         self.ideas = ideas
+        ideaDocs = docs
         me = name
         loaded = true
         await openThreads(control)
+    }
+
+    /// The Doc each New idea's agent has posted so far: looked for in the
+    /// thread of an idea whose agent has settled, or that runs on a machine,
+    /// as `IdeaLine.says` would otherwise read "replied" there.
+    private func ideaDocs(_ control: Control, project: String, ideas: [Issue], hosted: [SessionWave.Row]) async -> [String: DocRef] {
+        var docs = ideaDocs
+        for idea in ideas where docs[idea.id] == nil {
+            let session = hosted.first { $0.issue?.id == idea.id }
+            if let s = session, s.waiting != nil || ["queued", "starting", "working", "running"].contains(s.state) { continue }
+            let path: String
+            if let s = session {
+                path = "/api/chat/rooms/\(s.room)/messages?thread=\(s.parent)"
+            } else {
+                if ideaRooms[idea.id] == nil,
+                    let d = try? await control.call("POST", "/api/chat/targets", body: ["machine": "", "kind": "object", "target": idea.id]),
+                    let room = try? JSONDecoder().decode(ChatRoom.self, from: d)
+                {
+                    ideaRooms[idea.id] = room.id
+                }
+                guard let room = ideaRooms[idea.id] else { continue }
+                path = "/api/chat/rooms/\(room)/messages"
+            }
+            guard let page = try? await control.get(path, as: ChatMessages.self) else { continue }
+            let texts = page.messages.sorted { $0.seq < $1.seq }.filter { $0.deleted == nil }.map(\.text)
+            docs[idea.id] = DocRef.posted(in: texts, project: project)
+        }
+        return docs
     }
 
     /// Load again, but no sooner than five seconds after the last: what the
@@ -1043,7 +1080,7 @@ struct PhoneHome: View {
     /// The New ideas, newest first, each with its session if it has one.
     private var ideaLines: [IdeaLine] {
         model.ideas.sorted { $0.number > $1.number }.map { i in
-            IdeaLine(issue: i, session: model.hosted.first { $0.issue?.id == i.id })
+            IdeaLine(issue: i, session: model.hosted.first { $0.issue?.id == i.id }, doc: model.ideaDocs[i.id])
         }
     }
 
@@ -1110,6 +1147,9 @@ struct PhoneHome: View {
                 Section {
                     ForEach(ideaLines) { line in
                         Button {
+                            // Its Doc, once posted, over its conversation (beside
+                            // it on an iPad): closing the Doc lands there.
+                            if let d = line.doc { present(d) }
                             if let s = line.session {
                                 opened = .idea(room: s.room, parent: s.parent, title: line.issue.title)
                             } else {

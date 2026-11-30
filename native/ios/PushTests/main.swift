@@ -49,6 +49,8 @@ try checkProposals()
 failed += failedProposal
 try checkAsks()
 failed += failedAsk
+checkIdeaDocs()
+failed += failedIdeaDoc
 
 if failed > 0 {
     print("\(failed) failed")
