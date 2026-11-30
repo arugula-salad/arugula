@@ -77,6 +77,7 @@ addEventListener(
       e.stopImmediatePropagation();
       if (keep !== null && keep !== here()) replace(history.state, "", keep);
       keep = null;
+      if (!ours && again) ((again = false), flush());
       return;
     }
     const t = tokenOf(history.state);
@@ -110,12 +111,17 @@ addEventListener(
 );
 
 let flushing = false;
+/** One shut while a pop was on its way: popped once that lands. */
+let again = false;
 /** Pop the entries on top that were shut by hand. */
 function flush() {
+  // The address is the one being left until the pop lands: wait for it.
+  if (ours) return void (again = true);
   if (flushing) return;
   flushing = true;
   setTimeout(() => {
     flushing = false;
+    if (ours) return void (again = true);
     // Gone somewhere since: what's under it stays, spent.
     if (onTop() === undefined) return;
     let n = 0;
