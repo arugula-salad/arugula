@@ -16,8 +16,10 @@ import { platformApi } from "../src/platform/api";
 import { PlatformPage } from "../src/platform/page";
 import { appAgentPanel } from "../src/app/machines";
 import { localBackend, setSeenBackend } from "../src/shared/seen";
+import { watchKeyboard } from "../src/shared/ui/keyboard";
 
 setSeenBackend(localBackend());
+watchKeyboard();
 
 const root = document.getElementById("root")!;
 root.classList.add("frame");

@@ -69,6 +69,13 @@ html[data-scheme="light"] {
   --platform-shadow: #0003;
 }
 
+/* A key chip (a key to press, or a hint that's only its key) on a
+   touch-only device, until a hardware key is pressed (Arugula #1681,
+   shared/ui/keyboard.ts): the one rule, for every chip. */
+html[data-keys="hidden"] [data-key-chip] {
+  display: none;
+}
+
 @media (pointer: coarse), (max-width: 600px) {
   :root {
     --t-body: var(--text-title);

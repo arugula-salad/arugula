@@ -26,7 +26,7 @@ export function Footer({ place, running, extra }: { place: string; running?: num
       <span class="k-foot-place">{place}</span>
       <span class="k-foot-keys" aria-label="Shortcuts">
         {chips.map((b) => (
-          <span key={b.id} class="k-foot-key" data-chip={b.id}>
+          <span key={b.id} class="k-foot-key" data-chip={b.id} data-key-chip>
             <Kbd keys={hintOf(b)!} /> {b.chip}
           </span>
         ))}
@@ -38,7 +38,7 @@ export function Footer({ place, running, extra }: { place: string; running?: num
         </span>
       )}
       {all && (
-        <button type="button" class="k-foot-key" data-open-keys onClick={openKeys}>
+        <button type="button" class="k-foot-key" data-open-keys data-key-chip onClick={openKeys}>
           <Kbd keys={all} /> shortcuts
         </button>
       )}

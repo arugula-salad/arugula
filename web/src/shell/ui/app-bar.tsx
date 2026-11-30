@@ -143,7 +143,7 @@ export function CommandsButton() {
       <span>Go to…</span>
       {/* A space between them, so the name reads "Go to… Ctrl+K". */}
       {" "}
-      <kbd>{keyHint("goto")}</kbd>
+      <kbd data-key-chip>{keyHint("goto")}</kbd>
     </button>
   );
 }

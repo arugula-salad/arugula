@@ -87,7 +87,7 @@ export function SearchField({
           else e.currentTarget.blur();
         }}
       />
-      {answers && <kbd aria-hidden="true">/</kbd>}
+      {answers && <kbd aria-hidden="true" data-key-chip>/</kbd>}
     </label>
   );
 }
