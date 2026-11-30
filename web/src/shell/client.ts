@@ -67,6 +67,23 @@ const ACK_EVERY = 64 * 1024;
 /** #369: a link up this long was a good one: the next reconnect starts
  * from the shortest delay again. */
 const STABLE_MS = 10_000;
+/** Arugula #1647: a machine control says is away is tried again only this
+ * often (give or take a quarter), in case its presence "up" was missed. */
+const AWAY_MS = 60_000;
+
+/** Arugula #1647: why control's relay had no channel to a machine, when
+ * it's a state and not a failure: `asleep` (a hosted machine's paused
+ * box) or `off` (its daemon isn't on the relay). Control's close says so
+ * in words (crates/control/src/relay.rs), and a hosted box in its wake
+ * frame. */
+export type Away = "asleep" | "off";
+
+export function awayFrom(e: { message?: string; refused?: unknown; wake?: WakeSaid }): Away | null {
+  if (!e.refused) return null;
+  if (e.wake?.state === "asleep" || /that machine is asleep/.test(e.message ?? "")) return "asleep";
+  if (/isn't connected to the relay/.test(e.message ?? "")) return "off";
+  return null;
+}
 /** #713: send a lag probe this often, busy link or not... */
 const PROBE_MS = 10_000;
 /** ...and drop a link whose probe is unanswered this long. */
@@ -202,6 +219,8 @@ class E2ELink implements Link {
   /** Machine tokens held back (`gatedTokens`): how long to wait, and the
    * line to show meanwhile. */
   hold: { ms: number; message: string } | undefined;
+  /** Arugula #1647: control said the machine is away. */
+  away: Away | null = null;
   private closed = false;
   /** Connects in the background; the Client sees it as a socket that opens
    * (or closes, and is retried). `wake` (M182): a hosted machine that's
@@ -224,8 +243,9 @@ class E2ELink implements Link {
         sock.onClose = () => this.onClose(sock.why);
         sock.start();
       },
-      (e: Error & { full?: boolean; byDaemon?: boolean; retryMs?: number }) => {
+      (e: Error & { full?: boolean; byDaemon?: boolean; retryMs?: number; refused?: unknown; wake?: WakeSaid }) => {
         if (e.full) this.full = e.message;
+        this.away = awayFrom(e);
         if (e.retryMs) this.hold = { ms: e.retryMs, message: e.message };
         this.refused = !!e.byDaemon;
         this.onClose(`couldn't connect: ${e.message}`);
@@ -1159,8 +1179,9 @@ export class Client {
   // ---- talking to the daemon
 
   connect() {
-    // Already connecting or connected (a retry and a wake can both ask).
-    if (this.closed || this.asleep || this.link) return;
+    // Already connecting or connected (a retry and a wake can both ask),
+    // or away and not yet due (Arugula #1647).
+    if (this.closed || this.asleep || this.link || this.awayTimer !== undefined) return;
     let link: Link;
     if (this.e2e) {
       const wake = this.wakeNext && !this.summary;
@@ -1211,11 +1232,17 @@ export class Client {
       // #369: back off from the shortest delay again only after a link
       // that lasted; one that dies right after hello keeps backing off.
       if (up !== null && up > STABLE_MS) this.retry = 0;
-      console.info(
-        `arugula: link to ${this.base || location.host} closed ` +
-          `${up === null ? `before hello, ${Date.now() - started}ms in` : `after ${up}ms up`}: ${why}` +
-          ` (try ${this.retry + 1})`,
-      );
+      // Arugula #1647: asleep, or not on the relay, is the machine's state,
+      // not a failure: said once when it changes, then quiet.
+      const away = link instanceof E2ELink ? link.away : null;
+      if (!away || away !== this.away) {
+        console.info(
+          `arugula: link to ${this.base || location.host} closed ` +
+            `${up === null ? `before hello, ${Date.now() - started}ms in` : `after ${up}ms up`}: ${why}` +
+            (away ? ": waiting for it to be back" : ` (try ${this.retry + 1})`),
+        );
+      }
+      this.away = away;
       this.link = undefined;
       this.connected = false;
       this.clientId = null;
@@ -1231,10 +1258,45 @@ export class Client {
         console.warn(`relay: ${link.full}`);
         this.showError(link.full);
       } else if (hold && /limiting/.test(hold.message)) this.showError(hold.message);
+      if (away) {
+        // Arugula #1647: no backoff: the next dial is when control's
+        // presence says it's up (`presenceUp`), or someone opens it (`wake`),
+        // or, in case that word was missed, about a minute from now.
+        this.retry = 0;
+        this.emit();
+        this.awayTimer = setTimeout(
+          () => {
+            this.awayTimer = undefined;
+            this.schedule(() => this.connect(), 0);
+          },
+          AWAY_MS * (0.75 + Math.random() / 2),
+        );
+        return;
+      }
       this.retry++;
       this.emit();
       this.schedule(() => this.connect(), delay);
     };
+  }
+
+  /** Arugula #1647: control said this machine is asleep, or its daemon
+   * isn't on the relay, so it isn't dialed until it's back. Null once it
+   * answers, or after any other close. */
+  away: Away | null = null;
+  /** Arugula #1647: the slow try while it's away. */
+  private awayTimer: ReturnType<typeof setTimeout> | undefined;
+
+  private stopAwayTimer() {
+    clearTimeout(this.awayTimer);
+    this.awayTimer = undefined;
+  }
+
+  /** Arugula #1647: control's presence says this machine is up: dial it
+   * once, now, if it was away. */
+  presenceUp() {
+    if (!this.away || this.closed || this.link) return;
+    this.stopAwayTimer();
+    this.schedule(() => this.connect(), 0);
   }
 
   /** Done with this daemon (another host is shown): disconnect for good,
@@ -1242,6 +1304,7 @@ export class Client {
   close() {
     this.closed = true;
     clearInterval(this.slowTimer);
+    this.stopAwayTimer();
     const link = this.link;
     this.link = undefined;
     this.connected = false;
@@ -1276,6 +1339,8 @@ export class Client {
     // M182: someone's here (or pressed Wake): a hosted machine's box is
     // woken by the next try, even one already under way's successor.
     if (fresh) this.wakeNext = true;
+    // Arugula #1647: opened, or Wake pressed: dialed now, away or not.
+    if (fresh) this.stopAwayTimer();
     if (!this.link && !this.closed) {
       if (fresh) this.retry = 0;
       this.connect();
@@ -1378,6 +1443,7 @@ export class Client {
             this.emit();
           }, 4000);
         } else this.box = null;
+        this.away = null;
         this.clientId = msg.client;
         this.connected = true;
         this.focused = undefined;

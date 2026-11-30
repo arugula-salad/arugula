@@ -192,8 +192,12 @@ export class Fleet {
       const e = this.hosts.get(ref.name);
       if (e) {
         const moved = e.ref.id !== ref.id || e.ref.transport !== ref.transport;
+        const back = e.ref.status !== "online" && ref.status === "online";
         e.ref = ref;
         if (moved) this.stop(e);
+        // Arugula #1647: control's presence says it's up: one that was
+        // away is dialed now.
+        else if (back) e.client?.presenceUp();
       } else {
         this.hosts.set(ref.name, {
           ref,
@@ -314,7 +318,7 @@ export class Fleet {
       if (this.stats.wakeAt && this.stats.allBackMs === null && this.everyoneBack()) {
         this.stats.allBackMs = Date.now() - this.stats.wakeAt;
       }
-    } else if (c.box?.state === "asleep") {
+    } else if (c.box?.state === "asleep" || c.away === "asleep") {
       // M182: a hosted machine whose box is paused: shown from its last
       // summary, and woken only when it's opened.
       e.state = "asleep";
@@ -364,6 +368,9 @@ export class Fleet {
         c.heartbeat();
         continue;
       }
+      // Arugula #1647: asleep or off the relay: dialed when control's
+      // presence says it's back, not on every wake.
+      if (c.away) continue;
       this.fresh.add(c);
       window.setTimeout(() => this.enqueue(c), Math.random() * SPREAD_MS);
     }
