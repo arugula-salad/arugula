@@ -6473,18 +6473,24 @@ html[data-scheme="light"] .doc {
 }
 
 /* The picture sits over the letters and fades in once it has loaded
-   (#112, #110). */
+   (#112, #110). The letters are ink on the person's identity tint, as the
+   kit's Avatar (Joy, #1679): a person's disc, an agent's rounded square. */
 .msg-avatar {
   position: relative;
   display: inline-grid;
   place-items: center;
   width: var(--msg-gutter, 36px);
   height: var(--msg-gutter, 36px);
-  border-radius: 8px;
+  border-radius: 50%;
   overflow: hidden;
   flex: none;
   font: 700 var(--text-body) var(--font-sans);
-  color: var(--on-accent);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--id) 42%, var(--card));
+}
+
+:where(html[data-scheme="dark"]) .msg-avatar {
+  background: color-mix(in srgb, var(--id) 42%, var(--well));
 }
 
 .msg-avatar img {
@@ -7104,7 +7110,6 @@ button.thread-quote:hover {
 }
 
 .chat-sigil.chat-dm-pic .msg-avatar {
-  border-radius: 4px;
   font-size: 9px; /* off-scale: avatar initials */
 }
 
@@ -7225,7 +7230,6 @@ button.thread-quote:hover {
 }
 
 .mention-pick .msg-avatar {
-  border-radius: 4px;
   font-size: 9px; /* off-scale: avatar initials */
 }
 
@@ -7685,7 +7689,6 @@ button.thread-quote:hover {
 }
 
 .chat-members .msg-avatar {
-  border-radius: 5px;
   font-size: 9px; /* off-scale: avatar initials */
   box-shadow: 0 0 0 2px var(--canvas);
 }
@@ -9310,7 +9313,7 @@ button.chat-agent-name:hover {
 }
 
 .thread-msg.by-agent .msg-avatar {
-  border-radius: 50%;
+  border-radius: 30%;
 }
 
 /* A line the platform wrote in a room (#122): an agent grant reached it.
@@ -9776,10 +9779,10 @@ button.chat-agent-name:hover {
   border-color: var(--ink-dim);
 }
 
-/* An agent: its owner's picture, round, with the agent icon in a teal-ringed
-   circle on its corner (#632). */
+/* An agent: its owner's picture on a rounded square (#1679), with the
+   agent icon in a teal-ringed circle on its corner (#632). */
 .avatar-wrap.by-agent .msg-avatar {
-  border-radius: 50%;
+  border-radius: 30%;
 }
 
 /* A mark on an avatar's corner: round, drawn over the avatar. The chat's

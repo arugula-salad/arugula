@@ -613,7 +613,10 @@ a.k-ref:hover {
   font: 500 var(--text-label) / 1 var(--font-mono);
 }
 
-/* ---- 8. Avatar: a person's initials disc, an agent's mark. */
+/* ---- 8. Avatar: a person's initials disc, an agent's mark, each tinted
+   42% with its identity color (--id, identity.ts; Joy, #1679), over the card
+   or, in dark, the well, so ink reads on the brightest joy color. A thing's
+   identity chip (.k-id): never a state. */
 
 .k-avatar {
   display: inline-grid;
@@ -622,17 +625,32 @@ a.k-ref:hover {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  background: var(--card-raised);
   color: var(--ink);
   /* off-scale: initials sized to the disc */
   font: 600 10px / 1 var(--font-sans);
 }
+.k-avatar {
+  background: color-mix(in srgb, var(--id) 42%, var(--card));
+}
+:where(html[data-scheme="dark"]) .k-avatar {
+  background: color-mix(in srgb, var(--id) 42%, var(--well));
+}
 .k-avatar.is-agent {
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--well);
-  color: var(--accent);
+  border-radius: 30%;
   font-family: var(--font-mono);
+}
+.k-id {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--id);
+}
+.k-id.is-big {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
 }
 
 /* ---- 9. Panel: the agent panel on the right; 11. Tabs. A column: what a
@@ -1730,13 +1748,20 @@ button.k-foot-key:hover {
   font: 600 var(--text-meta) / 1 var(--font-sans);
   cursor: pointer;
 }
-.k-mark-project:hover,
-.k-mark-project[aria-current] {
+.k-mark-project:hover {
   color: var(--ink);
 }
+/* A project's mark: tinted 30% with its identity color (#1679), the current
+   one ringed in it. */
+.k-mark-project[data-project-mark] {
+  background: color-mix(in srgb, var(--id) 30%, var(--card-raised));
+  color: var(--ink);
+}
+:where(html[data-scheme="dark"]) .k-mark-project[data-project-mark] {
+  background: color-mix(in srgb, var(--id) 30%, var(--well));
+}
 .k-mark-project[aria-current] {
-  background: var(--card);
-  box-shadow: 0 0 0 1px var(--section), 0 0 0 2.5px var(--ink);
+  box-shadow: 0 0 0 1px var(--section), 0 0 0 2.5px var(--id, var(--ink));
 }
 .k-mark-tip {
   position: absolute;

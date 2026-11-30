@@ -15,6 +15,7 @@ import { control, type ControlId } from "../../controls";
 import { useBindings } from "../../keys";
 import { MoreIcon } from "../../ui/icons";
 import { initials } from "../avatar";
+import { idStyle } from "../identity";
 import "../kit.css";
 
 export interface RailPlace {
@@ -103,6 +104,7 @@ function Marks({ marks, onProjects }: { marks: ProjectMark[]; onProjects: () => 
           aria-label={`${m.name}${m.count ? `, ${m.count} for you` : ""}${m.here ? ": your projects" : ""}`}
           data-project-switcher={m.here ? "" : undefined}
           data-project-mark={m.id}
+          style={idStyle(m.id)}
           onClick={m.here ? onProjects : m.go}
         >
           <span aria-hidden="true">{initials(m.name) || "?"}</span>

@@ -19,6 +19,7 @@ import { ago } from "../shared/time";
 import { STATE_WORD, type OvBoard, type OvCard } from "../shell/fleet-overview";
 import { follow, pathOf } from "../platform/router";
 import { names } from "../platform/links";
+import { IdChip } from "../shared/kit/avatar";
 
 /** A board closed in the last week, as its row shows it; `asks` is null until its view is read. */
 export interface ClosedBoard {
@@ -194,6 +195,7 @@ export function BoardsLedger({ project, boards, closed, pinned, pin, markOf, bus
           {pinButton(b.id, b.title)}
           <a class="ov-board-title" href={to} onClick={(e) => follow(e, to)} data-ov-board-title>
             <Mark state={mine ? "asks" : markOf(b)} />
+            <IdChip id={b.id} />
             <span>{b.title}</span>
           </a>
           {!compact && (
@@ -228,6 +230,7 @@ export function BoardsLedger({ project, boards, closed, pinned, pin, markOf, bus
           {pinButton(c.id, c.title)}
           <a class="ov-board-title" href={to} onClick={(e) => follow(e, to)} data-ov-board-title>
             <Mark state="done" />
+            <IdChip id={c.id} />
             <span>{c.title}</span>
           </a>
           {!compact && <span />}

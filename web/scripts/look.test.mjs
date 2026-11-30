@@ -8,6 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ansi, contrast, house, mix, oklch, paint, paperUi, PRESETS, preset, sliders, tooClose, uiOf } from "../src/shared/kit/look.ts";
+import { identityOf, idStyle } from "../src/shared/kit/identity.ts";
 
 const themes = [["dark", true], ["light", false]];
 
@@ -78,6 +79,33 @@ test("every preset has five joy colors, a mark reads on each at 3:1, and Lagoon,
   // Moss's are stepped around the wheel from its accent, none on failing's red.
   const moss = paint(true, sliders(true, preset("moss")), preset("moss"));
   for (const n of [1, 2, 3, 4, 5]) assert.deepEqual(tooClose(oklch(moss[`joy-${n}`])[2]).filter((s) => s === "fail"), [], `moss joy-${n}`);
+});
+
+test("an id's identity color is stable and spreads over all five joy colors (#1679)", () => {
+  // FNV-1a, so the same id is the same color on every run, page and device.
+  assert.equal(identityOf("brd_d7347ed60e3b735391e8ce076e807e06"), identityOf("brd_d7347ed60e3b735391e8ce076e807e06"));
+  assert.deepEqual(["", "a", "brd_e2e0launch", "prj_aaaa0002"].map(identityOf), [2, 1, 4, 3]);
+  assert.deepEqual(idStyle("a"), { "--id": "var(--joy-1)" });
+  const counts = [0, 0, 0, 0, 0];
+  for (let i = 0; i < 1000; i++) counts[identityOf(`brd_${i.toString(16).padStart(8, "0")}`) - 1]++;
+  for (const c of counts) assert.ok(c > 150 && c < 250, `spread ${counts}`);
+});
+
+test("an avatar's initials and a project mark's read at 4.5:1 on any identity tint, whatever the preset, theme and sliders", () => {
+  const steps = [0, 0.25, 0.5, 0.75, 1];
+  for (const p of PRESETS)
+    for (const [name, dark] of themes)
+      for (const light of steps)
+        for (const warmth of steps)
+          for (const depth of steps) {
+            const t = paint(dark, { light, warmth, depth }, p);
+            // kit.css: an avatar is 42% of --id over the card (the well in dark); a project mark 30% over a raised card (the well).
+            for (const n of [1, 2, 3, 4, 5])
+              for (const [k, ground] of [[0.42, dark ? "well" : "card"], [0.3, dark ? "well" : "card-raised"]]) {
+                const r = contrast(t.ink, mix(t[ground], t[`joy-${n}`], k));
+                assert.ok(r >= 4.5, `${p.id} ${name} ${light}/${warmth}/${depth}: ink on ${k * 100}% joy-${n} over --${ground} is ${r.toFixed(2)}`);
+              }
+          }
 });
 
 test("the sliders move the surfaces and leave the signals", () => {

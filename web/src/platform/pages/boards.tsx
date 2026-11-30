@@ -35,6 +35,7 @@ import type { IssueFilter } from "../../shared/issues/text";
 import { Missing } from "./project";
 import { where } from "../where";
 import { NotOnBoard, dropWhere, useTriage } from "./triage";
+import { IdChip } from "../../shared/kit/avatar";
 
 /** The reads in flight, by project: the bar, the project's home and a page
  * all ask for the same list at once, and share the one request. */
@@ -294,7 +295,11 @@ function boardRow(b: ProjectBoard): ListRowParts {
   return {
     dense: true,
     name: b.title,
-    title: <span data-board-title>{b.title}</span>,
+    title: (
+      <span data-board-title>
+        <IdChip id={b.id} /> {b.title}
+      </span>
+    ),
     tags: b.source && !b.source.started && b.closed_at == null && (
       <span class="dim board-item-waiting" data-board-not-started>
         {NOT_STARTED}
@@ -408,7 +413,7 @@ function BoardItem({ p, b, waiting }: { p: PlatformProject; b: ProjectBoard; wai
   return (
     <Card as="li" data-board-card={b.id}>
       <a href={to} class="card-title" data-board-link={b.id} onClick={(ev) => follow(ev, to)}>
-        {b.title}
+        <IdChip id={b.id} /> {b.title}
       </a>
       {waiting && (
         <p class="card-meta" data-board-not-started>
