@@ -392,6 +392,16 @@ test("An Inbox pane shows the Inbox's rows its filter keeps, and a chip changes 
   await expect(rowsOf(page).filter({ hasText: "Review the sidebar" })).toHaveCount(1);
   await expect(rowsOf(page).filter({ hasText: "Sam mentioned you" })).toHaveCount(0);
   await expect(p.locator('[data-inbox-reason="review_requested"]')).toHaveAttribute("aria-pressed", "true");
+  // Review requests to a GitHub team aren't listed (#1650): said while reviews are in the filter, not for others.
+  const note = p.locator("[data-inbox-team-note]");
+  await expect(note).toHaveText("Review requests sent to a team aren't listed yet.");
+  await p.locator('[data-inbox-reason="review_requested"]').click();
+  await expect(pane(page, "Waiting for my review").locator("[data-inbox-team-note]")).toHaveCount(1);
+  await pane(page, "Waiting for my review").locator('[data-inbox-reason="mentioned"]').click();
+  await expect(pane(page, "Waiting for my review").locator("[data-inbox-team-note]")).toHaveCount(0);
+  await pane(page, "Waiting for my review").locator('[data-inbox-reason="review_requested"]').click();
+  await expect(pane(page, "Waiting for my review").locator("[data-inbox-team-note]")).toHaveCount(1);
+  await pane(page, "Waiting for my review").locator('[data-inbox-reason="mentioned"]').click();
 
   // A reason ORs with the others: the mention joins, the failed checks don't.
   await p.locator('[data-inbox-reason="mentioned"]').click();

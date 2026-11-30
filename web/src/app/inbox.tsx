@@ -58,6 +58,13 @@ export const rowExtra = (needs: ReturnType<typeof useNeeds>) => (i: InboxItem) =
   </>
 );
 
+/** The Inbox's one quiet note: a review asked of a GitHub team isn't listed (#1650). Shared with the Inbox pane. */
+export const TeamNote = () => (
+  <p class="m-meta inbox-team-note" data-inbox-team-note>
+    Review requests sent to a team aren't listed yet.
+  </p>
+);
+
 /** Where an item goes in its project: decisions, to-dos, what names you, chat, alerts. */
 export function rank(i: InboxItem): number {
   if (ALERTS.has(i.kind)) return 4;
@@ -182,6 +189,7 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
             })}
           </Surface>
         )}
+        {inbox !== null && <TeamNote />}
         {/* Only when there are some: a read that fails says nothing here. */}
         {mineDrafts.length > 0 && (
           <Surface kind="section" as="section" class="inbox-list" data-inbox-group="draft">

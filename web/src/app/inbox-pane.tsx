@@ -17,7 +17,7 @@ import { forTeammate, useInbox } from "../platform/inbox";
 import { owners } from "../platform/owners";
 import { session } from "../platform/session";
 import { toast } from "../platform/toast";
-import { rank, rowExtra } from "./inbox";
+import { rank, rowExtra, TeamNote } from "./inbox";
 import { useNeeds } from "./needs";
 import "./inbox.css";
 
@@ -70,6 +70,7 @@ export function InboxPane({ fleet, filter, setFilter }: { fleet: Fleet | null; f
             <NeedList label="Inbox">{rows.map((i: InboxItem) => needs.row(i, extra))}</NeedList>
           </Surface>
         ))}
+      {inbox !== null && (!f.reasons.length || f.reasons.includes("review_requested")) && <TeamNote />}
     </section>
   );
 }

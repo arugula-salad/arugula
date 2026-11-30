@@ -162,3 +162,8 @@ test("your forge drafts are need rows (Arugula #1629): what and where, who wrote
   await failed.locator("[data-draft-discard]").click();
   await expect(page.getByText("Discard this draft?")).toBeVisible();
 });
+
+test("the Inbox says review requests sent to a team aren't listed yet (#1648)", async ({ page }) => {
+  await openInbox(page);
+  await expect(page.locator("[data-platform-inbox] [data-inbox-team-note]")).toHaveText("Review requests sent to a team aren't listed yet.");
+});
