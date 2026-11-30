@@ -21,7 +21,7 @@ const ITEMS: InboxItem[] = [
   item("prp_1", "approval", "decide", "Start a worker on #12?", { project: ARUGULA, url: `/p/${ARUGULA}/boards` }, { answer: { via: "card", options: ["Start", "Not now"] }, lines: ["Why: it's ready"] }),
   item("prp_2", "agent_ask", "decide", "Ship it on Friday?", { project: ARUGULA }, { for: "acct_b", counts: false }),
   item("iss_7:mentioned", "mention", "named", "#7 Copy for the launch", { project: SITE, url: `/p/${SITE}/boards` }, { from: { name: "Jo" } }),
-  item("run_3:checks_failed", "checks_failed", "named", "pr-gate failed on your PR #71", { project: SITE }, { counts: false }),
+  item("run_3:checks_failed", "checks_failed", "named", "pr-gate failed on your PR #71", { project: SITE, type: "pr", pr_state: "open", checks: "failed" }, { counts: false }),
   item("room:dm_1", "dm", "chat", "Jo", { type: "room", url: "/chat" }, { snippet: "lunch?" }),
 ];
 
@@ -54,6 +54,8 @@ test("every project's items, grouped by project: the one you're in first, a team
   await expect(group(page, SITE).locator("[data-need-item]")).toHaveCount(2);
   await expect(group(page, SITE).locator("[data-need-item]").first()).toHaveAttribute("data-need-item", "iss_7:mentioned");
   await expect(group(page, SITE).locator("[data-inbox-project-count]")).toHaveAttribute("data-inbox-project-count", "1");
+  // A PR's row wears its GitHub mark with its checks (Arugula #1629).
+  await expect(row(page, "run_3:checks_failed").locator('[data-inbox-pr="open"][data-checks="failed"]')).toBeVisible();
   await expect(group(page, "prj_aaaa0001")).toContainText("nothing for you");
   await expect(group(page, "none").locator(`[data-need-item="room:dm_1"]`)).toBeVisible();
 });

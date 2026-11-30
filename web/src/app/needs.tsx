@@ -19,7 +19,7 @@
 // `n` the next thing that needs you, `↵` opens it where it lives (through
 // the back stack: `esc` comes back).
 
-import type { ComponentChildren } from "preact";
+import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { BoardRow, ChatAsk, InboxItem } from "../shared/proto";
 import { askNeed } from "../shared/boards/text";
@@ -27,6 +27,7 @@ import { boards } from "../shared/boards/store";
 import { Button } from "../shared/kit/button";
 import { NeedRow, type Need, type NeedOption, type Receipt } from "../shared/kit/need-row";
 import type { State } from "../shared/kit/state-mark";
+import { isPrState, PrMark } from "../shared/kit/pr-mark";
 import { control } from "../shared/controls";
 import { useBindings, type Binding } from "../shared/keys";
 import { platformFetch } from "../shared/maintenance";
@@ -235,8 +236,15 @@ function needOf(i: InboxItem, me: string | null | undefined, fleet: Fleet | null
   };
 }
 
-/** The mark of a row that isn't an ask or a wait: an alert fails; what names you is quiet. */
-const markOf = (i: InboxItem): State | undefined => (ALERTS.has(i.kind) ? "failing" : decides(i) ? undefined : "idle");
+/** The mark of a row that isn't an ask or a wait: a PR's GitHub mark with its checks, when the platform says them (Arugula #1629); else an alert fails, and what names you is quiet. */
+const markOf = (i: InboxItem): State | JSX.Element | undefined => {
+  const pr = i.subject.type === "pr" && i.subject.pr_state && isPrState(i.subject.pr_state) ? i.subject.pr_state : null;
+  if (pr && !decides(i)) {
+    const checks = i.subject.checks === "running" || i.subject.checks === "passed" || i.subject.checks === "failed" ? i.subject.checks : undefined;
+    return <PrMark state={pr} checks={checks} size="sm" data-inbox-pr={pr} />;
+  }
+  return ALERTS.has(i.kind) ? "failing" : decides(i) ? undefined : "idle";
+};
 
 /** Opens what an item is about, where it lives: a path here (through the
  * back stack, so `esc` comes back), else its page on GitHub. What only

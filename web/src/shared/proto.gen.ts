@@ -4063,7 +4063,18 @@ issue?: string,
  * `overview:prj_…`; Arugula #1496), and its tab there: Open goes to
  * that tab. A `for_you` item's, and a pane's ask an agent showed there.
  */
-place?: string, tab?: string, };
+place?: string, tab?: string, 
+/**
+ * A PR's state, for its GitHub mark (Arugula #1629): `open`, `draft`,
+ * `queued`, `merged` or `closed`. Only a `pr` subject's, from a
+ * platform that sends it.
+ */
+pr_state?: string, 
+/**
+ * A PR's checks on its head, for its mark: `running`, `passed` or
+ * `failed`; none when it has none.
+ */
+checks?: string, };
 
 export type Intent = { "op": "new_session", name: string | null, from_pane: number | null, project?: ProjectRef, } | { "op": "rename_session", session: number, name: string, } | { "op": "set_session_project", session: number, project: ProjectRef | null, } | { "op": "set_session_work", session: number, work: WorkRef | null, project_name?: string, } | { "op": "close_session", session: number, } | { "op": "new_tab", session: number, from_pane: number | null, cwd?: string, } | { "op": "rename_tab", tab: number, name: string | null, } | { "op": "close_tab", tab: number, } | { "op": "move_tab", tab: number, session: number, index: number, } | { "op": "split", pane: number, edge: Edge, local?: boolean, cwd?: string, } | { "op": "close_pane", pane: number, } | { "op": "move_pane", pane: number, target: number, edge: Edge, } | { "op": "break_pane", pane: number, session: number, index: number | null, } | { "op": "dock_tab", tab: number, target: number, edge: Edge, } | { "op": "resize_split", split: number, weights: Array<number>, } | { "op": "arrange", tab: number, preset: Preset, main?: number, } | { "op": "focus", tab: number, pane: number | null, } | { "op": "pop_out", pane: number, out: boolean, } | { "op": "set_option", scope: OptionScope, name: string, value: string | null, };
 

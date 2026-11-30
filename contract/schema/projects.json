@@ -1270,6 +1270,13 @@
             "null"
           ]
         },
+        "checks": {
+          "description": "A PR's checks on its head, for its mark: `running`, `passed` or\n`failed`; none when it has none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "type": "string"
         },
@@ -1296,6 +1303,13 @@
         },
         "place": {
           "description": "The place an agent put it in front of the reader (`board:brd_…`,\n`overview:prj_…`; Arugula #1496), and its tab there: Open goes to\nthat tab. A `for_you` item's, and a pane's ask an agent showed there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pr_state": {
+          "description": "A PR's state, for its GitHub mark (Arugula #1629): `open`, `draft`,\n`queued`, `merged` or `closed`. Only a `pr` subject's, from a\nplatform that sends it.",
           "type": [
             "string",
             "null"

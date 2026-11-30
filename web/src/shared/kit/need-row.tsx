@@ -29,7 +29,7 @@
 // the form's fields, as the daemon reads them: `question_<n>` (a label, or
 // a list of them) and `question_<n>_custom`, or the schema's own keys.
 
-import type { ComponentChildren } from "preact";
+import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ChatMarkdown } from "../chat/chat-markdown";
 import { projectDocs } from "../docs/store";
@@ -143,8 +143,8 @@ export function NeedRow({
   actions?: AskActions;
   /** What the line says after the title, instead of who it's for (a place's own words: where, how many); the age still ends it. */
   meta?: ComponentChildren[];
-  /** The mark, where the row's kind isn't an ask or a wait (a failure, a finish). */
-  mark?: State;
+  /** The mark, where the row's kind isn't an ask or a wait (a failure, a finish), or a mark of its own (a PR's `PrMark`, Arugula #1629). */
+  mark?: State | JSX.Element;
   /** Under the lines, before the answers: what a place shows of it (a diff, a gate's why). */
   children?: ComponentChildren;
   [data: `data-${string}`]: unknown;
