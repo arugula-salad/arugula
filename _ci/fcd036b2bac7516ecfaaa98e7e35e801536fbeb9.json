@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "commit": "fcd036b2bac7516ecfaaa98e7e35e801536fbeb9",
+  "branch": "main",
+  "state": "pending",
+  "at": "2026-11-30T07:16:03Z",
+  "phases": {
+    "lint": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "suite-changed",
+          "id": 141691723544,
+          "conclusion": "success",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46372305289/job/141691723544"
+        }
+      ]
+    },
+    "build": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": []
+    },
+    "test": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": []
+    },
+    "e2e": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": []
+    },
+    "claims": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": []
+    },
+    "macos": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": []
+    },
+    "windows": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "workspace",
+          "id": 141691947798,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46372305289/job/141691947798"
+        },
+        {
+          "name": "workspace-clippy",
+          "id": 141691947755,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46372305289/job/141691947755"
+        }
+      ]
+    },
+    "windows-desktop": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "desktop",
+          "id": 141691968062,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46372305409/job/141691968062"
+        }
+      ]
+    }
+  }
+}
