@@ -119,26 +119,6 @@
   height: 100%;
 }
 
-.board-needs {
-  max-height: 45%;
-  overflow: auto;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--section);
-  box-shadow: var(--shadow-card);
-}
-
-.board-needs-head {
-  margin: 0 0 8px;
-  font: 600 var(--text-body) / 1.4 var(--font-meta);
-  color: var(--ink);
-}
-
-.board-needs-none {
-  margin: 0;
-}
-
 .board-lead-head {
   display: flex;
   flex: 1;
@@ -270,10 +250,6 @@
 
   .board-desk-main > .k-tree {
     min-height: 70vh;
-  }
-
-  .board-needs {
-    max-height: none;
   }
 
   /* Under the lanes the column has no height to share (Arugula #1619): the

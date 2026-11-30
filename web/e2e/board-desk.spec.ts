@@ -18,7 +18,7 @@ const B = "brd_0d01";
 test.use({ permissions: ["local-network-access"], viewport: { width: 1440, height: 900 } });
 
 const HOUR = 3_600_000;
-const ask = (id: string, mine: boolean, question: string, options: string[]) => ({ id, who: mine ? "acct_a" : "acct_j", who_name: mine ? "you" : "Jake", question, options, asked_by: "claude@geek", raised: false, mine, can_answer: mine, created_at: Date.now() - 7 * 60_000 });
+const ask = (id: string, mine: boolean, question: string, options: string[]) => ({ id, who: mine ? "acct_a" : "acct_b", who_name: mine ? "you" : "Jo", question, options, asked_by: "claude@geek", raised: false, mine, can_answer: mine, created_at: Date.now() - 7 * 60_000 });
 const row = (id: string, lane: string, number: number, title: string, more: Record<string, unknown> = {}) => ({ id, rev: 1, pointer: { kind: "issue", id: `iss_${number}` }, note: "", status: "none", lane, attachments: [], live: { state: "open", kind: "native", number, title }, created_at: 1, updated_at: 1, ...more });
 const pr = { id: "att_pr", role: "work", pointer: { kind: "forge_item", id: "fi_2868" }, live: { state: "checks_running", kind: "pr", repo: null, number: 2868, title: "Sidebar caret sits beside the crumb", queued: true, queued_since: Date.now() - 2 * 60_000 } };
 
@@ -36,9 +36,16 @@ const VIEW = {
   docs: [{ id: "bdc_1", pointer: { kind: "doc", id: "pdc_design" }, title: "Design pass", sections: 3, written: 3, added_by: "acct_a", created_at: 1 }],
 };
 
+/** The board's asks as the project's Inbox lists them (Arugula #1654): Needs you reads them there, as on every page. */
+const ASKS = VIEW.zones.flatMap((z) => z.rows.flatMap((r) => {
+  const a = (r as { ask?: ReturnType<typeof ask> }).ask;
+  return a ? [{ id: a.id, kind: "board_ask", group: "decide", counts: a.mine, for: a.who, title: a.question, from: { account: "acct_l" }, subject: { type: "board_row", id: r.id, url: `/p/${P}/boards/${B}#row=${r.id}`, project: P, board: B }, answer: { via: "board_answer", options: a.options }, since: a.created_at }] : [];
+}));
+
 /** The cloud's answers, then the board's page. `answers` hears each answer to an ask. */
 async function openDesk(page: Page, answers: unknown[] = [], path = `/p/${P}/boards/${B}`) {
   await reset(page);
+  await page.addInitScript((asks) => void ((window as unknown as { __inbox?: unknown[] }).__inbox ??= asks), ASKS);
   // Only this project has boards.
   await page.route(/\/api\/projects\/prj_[0-9a-f]+\/boards$/, (r) => r.fulfill({ json: { project: P, boards: r.request().url().includes(P) ? [VIEW.board] : [] } }));
   await page.route(`**/api/boards/${B}`, (r) => r.fulfill({ json: VIEW }));
@@ -100,7 +107,7 @@ test("the right third is the agent panel (#1520): ✦ alone until it's in front,
   // The board's tab, in front: its channel, its thread.
   await expect(tabs.nth(1)).toHaveText("# Product improvements");
   await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
-  await expect(side.locator("[data-board-needs]")).toBeVisible();
+  await expect(side.locator("[data-needs-list]")).toBeVisible();
   // ⇄ flips it to its lead, privately, with what else it leads; clicking the tab again flips it back.
   const toggle = side.locator("[data-panel-toggle]");
   await expect(toggle).toHaveText("⇄ lead");
@@ -133,22 +140,24 @@ test("the red alert strip says how long main has been red, with a mark and an ed
   await expect(strip.locator("[data-board-alert-issue]")).toHaveText("Open #77");
 });
 
-test("Needs you: your ask is a row with its options, a teammate's folded under one row", async ({ page }) => {
+test("Needs you: your ask is a row with its options, on this board first; a teammate's folded under one row", async ({ page }) => {
   const answers: unknown[] = [];
   await openDesk(page, answers);
-  const needs = page.locator("[data-board-needs]");
-  await expect(needs).toHaveAttribute("data-board-needs", "1");
-  const mine = needs.locator('[data-board-ask="ask_1"]');
+  const needs = page.locator("[data-needs-list]");
+  await expect(needs.locator("[data-needs-count]")).toHaveText("1");
+  await expect(needs.locator("[data-needs-here]")).toHaveText("On this board");
+  const mine = needs.locator('[data-need-item="ask_1"]');
   await expect(mine).toContainText("Truncate the middle, or hide the project?");
   await expect(mine).toContainText("asks you");
-  await mine.getByRole("button", { name: "Truncate middle" }).click();
+  await mine.locator("button[aria-expanded]").first().click();
+  await mine.getByRole("button", { name: /Truncate middle/ }).click();
   await expect.poll(() => answers).toEqual([{ option: "Truncate middle", text: null }]);
-  // Jake's is folded: one row says so, and opens to his.
-  const others = needs.locator("[data-board-needs-others]");
-  await expect(others).toContainText("· 1 for Jake ›");
-  await expect(needs.locator('[data-board-ask="ask_2"]')).toHaveCount(0);
+  // Jo's is folded: one row says so, and opens to hers.
+  const others = needs.locator('[data-needs-for="acct_b"]');
+  await expect(others).toContainText("1 ask for Jo");
+  await expect(needs.locator('[data-need-item="ask_2"]')).toHaveCount(0);
   await others.locator(".k-row-line").first().click();
-  await expect(needs.locator('[data-board-ask="ask_2"]')).toContainText("asks Jake");
+  await expect(needs.locator('[data-need-item="ask_2"]')).toContainText("asks Jo");
 });
 
 // The agents' items on the board's issues, from the project's Inbox (Arugula #1469): a to-do for you, an agent's ask for Jo.
@@ -160,37 +169,37 @@ const ITEMS = [
 ];
 
 test("Needs you takes the agents' items on its issues: yours answered there, a teammate's neutral, folded and named; tiles say who is asked", async ({ page }, info) => {
-  await page.addInitScript((items) => ((window as unknown as { __inbox: unknown }).__inbox = items), ITEMS);
+  await page.addInitScript((items) => ((window as unknown as { __inbox: unknown }).__inbox = items), [...ASKS, ...ITEMS]);
   await openDesk(page);
-  const needs = page.locator("[data-board-needs]");
-  // Yours: your ask and your to-do.
-  await expect(needs).toHaveAttribute("data-board-needs", "2");
-  const todo = needs.locator('[data-board-item="prp_t1"]');
-  await expect(todo).toContainText("waits on you");
+  const needs = page.locator("[data-needs-list]");
+  // Yours: your ask and your to-do, counted.
+  await expect(needs.locator("[data-needs-count]")).toHaveText("2");
+  const todo = needs.locator('[data-need-item="prp_t1"]');
+  await expect(todo).toContainText("Rotate the CI deploy key");
+  // Its issue, as its tile says it.
   await expect(todo).toContainText("#1622");
-  // A teammate's: one neutral fold each, naming them, and no row of theirs until it opens.
-  const jo = needs.locator('[data-board-needs-for="Jo"]');
-  await expect(jo).toContainText("· 2 for Jo ›");
-  await expect(needs.locator('[data-board-needs-for="Jake"]')).toContainText("· 1 for Jake ›");
-  await expect(jo.locator(".k-mark")).toHaveCount(0);
-  await expect(jo).not.toHaveClass(/is-need/);
-  await expect(needs.locator('[data-board-item="ses_j:1"]')).toHaveCount(0);
+  await expect(needs.locator("[data-needs-todo]")).toContainText("To do");
+  // A teammate's: one neutral fold, naming them, and no row of theirs until it opens.
+  const jo = needs.locator('[data-needs-for="acct_b"]');
+  await expect(jo).toContainText("3 asks for Jo");
+  await expect(jo.locator(".k-row-line").first().locator(".k-mark")).toHaveCount(0);
+  await expect(needs.locator('[data-need-item="ses_j:1"]')).toHaveCount(0);
   await jo.locator(".k-row-line").first().click();
-  const theirs = needs.locator('[data-board-item="ses_j:1"] [data-need]');
+  const theirs = needs.locator('[data-need-item="ses_j:1"]');
   await expect(theirs).toContainText("asks Jo");
   await expect(theirs).toHaveAttribute("data-need-for", "Jo");
   await expect(theirs).toHaveClass(/is-plain/);
   await expect(theirs.getByRole("button", { name: "Send" })).toHaveCount(0);
   // Jo's to-do: neutral, naming Jo, nothing of what's asked, and nothing to press.
-  const card = needs.locator('[data-board-item="prp_j2"]');
+  const card = needs.locator('[data-need-item="prp_j2"]');
   await card.locator(".k-row-line").first().click();
-  await expect(card.locator("[data-need]")).toContainText("waits on Jo");
-  await expect(card.locator("[data-need]")).toHaveClass(/is-plain/);
+  await expect(card).toContainText("Jo");
+  await expect(card).toHaveClass(/is-plain/);
   await expect(card.locator(".k-row-body p, .k-row-body pre")).toHaveCount(0);
-  await expect(card.locator("button, a").filter({ hasNotText: /A to-do/ })).toHaveCount(0);
+  await expect(card.locator("[data-answer]")).toHaveCount(0);
   // Its mark isn't amber: yours is.
   const colour = (l: ReturnType<Page["locator"]>) => l.locator(".k-mark").first().evaluate((e) => getComputedStyle(e).color);
-  expect(await colour(theirs)).not.toBe(await colour(needs.locator('[data-board-ask="ask_1"] [data-need]')));
+  expect(await colour(theirs)).not.toBe(await colour(needs.locator('[data-need-item="ask_1"]')));
   // The tiles name who is asked.
   await expect(page.locator('[data-board-row="row_1622"] [data-board-tile-word]')).toHaveText("waits on you");
   await expect(page.locator('[data-board-row="row_1443"] [data-board-tile-word]')).toHaveText("asks Jo");
@@ -294,7 +303,7 @@ test("lanes read Next · Doing · Review · Done; a tile says its state and who 
   await expect(mine).toHaveAttribute("data-needs-you", "");
   await expect(mine).toHaveCSS("border-left-width", "2px");
   // A teammate's, who it waits on; the PR's, where its PR is.
-  await expect(page.locator('[data-board-row="row_1416"] [data-board-tile-word]')).toHaveText("asks Jake");
+  await expect(page.locator('[data-board-row="row_1416"] [data-board-tile-word]')).toHaveText("asks Jo");
   await expect(page.locator('[data-board-row="row_1443"] [data-board-tile-meta]')).toContainText("PR #2868 · queued");
   await expect(page.locator('[data-board-row="row_1622"] [data-board-tile-meta]')).toHaveText("no agent yet");
   // No tile is tinted by its lane, and none says "no proof".
@@ -454,7 +463,7 @@ test("an ask's link in the board's channel unfurls into the ask (#1581): answere
   // Answered, the board's view keeps it as the row's history, as control does.
   const answered = { ...VIEW, zones: VIEW.zones.map((z) => ({ ...z, rows: z.rows.map((r) => (r.id === "row_1448" ? { ...r, ask: undefined, asked: [{ id: "ask_1", question: "Truncate the middle, or hide the project?", answer: "Truncate middle", asked_by: "claude@geek", answered_by: "sam", answered_at: Date.now() }] } : r)) })) };
   await page.route(`**/api/boards/${B}`, (r) => r.fulfill({ json: answers.length ? answered : VIEW }));
-  await expect(page.locator('[data-board-needs] [data-board-ask="ask_1"]')).toBeVisible();
+  await expect(page.locator('[data-needs-list] [data-need-item="ask_1"]')).toBeVisible();
   // The board's thread: the lead posted the ask's link, and control unfurls it as the row's ask.
   await page.waitForFunction(() => (window as unknown as { __chat?: { on: boolean | null } }).__chat?.on === false);
   await page.evaluate(
@@ -519,13 +528,13 @@ test("an ask's link in the board's channel unfurls into the ask (#1581): answere
   await expect(receipt.locator(".k-row-meta").first()).toBeVisible();
   expect((await receipt.boundingBox())!.width).toBeGreaterThan(200);
   await side.locator("[data-panel-toggle]").click();
-  await expect(page.locator('[data-board-needs] [data-board-ask="ask_1"]')).toHaveCount(0);
+  await expect(page.locator('[data-needs-list] [data-need-item="ask_1"]')).toHaveCount(0);
   await expect(page.locator("[data-board-meta]")).not.toContainText("asks you");
 });
 
 test("an ask's link opens its board at the ask: open in Needs you, as its row's #row= does (#1581, #1580)", async ({ page }) => {
   await openDesk(page, [], `/p/${P}/boards/${B}/asks/ask_1`);
-  const ask = page.locator('[data-board-needs] [data-board-ask="ask_1"]');
+  const ask = page.locator('[data-needs-list] [data-need-item="ask_1"]');
   await expect(ask.getByRole("button", { name: /Truncate middle/ })).toBeVisible();
   await expect(page.locator("[data-board-drawer]")).toHaveCount(0);
 });

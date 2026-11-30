@@ -21,14 +21,14 @@ import { shownSession } from "../chief-of-staff";
 import { RoomBody } from "../chat/room";
 import { useSubscribe } from "../ui/hooks";
 import { Avatar } from "../kit/avatar";
-import { NeedList, NeedRow, type Need, type NeedOption } from "../kit/need-row";
 import { CHIEF_KEY, Panel, panelKey, usePanel, type PanelTarget } from "../kit/panel";
 import { PrMark, prMarkOf } from "../kit/pr-mark";
 import { Row } from "../kit/row";
 import { StateMark } from "../kit/state-mark";
 import { Tabs, type TabItem } from "../kit/tabs";
 import { boards } from "./store";
-import { askNeed, boardItems, forTeammateFold, itemFor, itemNeed, itemWord, liveSessions, prWord, redLine, waitingOf, type OpenPr } from "./text";
+import { boardPlace } from "./arranged";
+import { boardItems, itemFor, itemWord, liveSessions, prWord, redLine, waitingOf, type OpenPr } from "./text";
 
 export function DeskTabs({ tabs, current, pick, close, children }: { tabs: TabItem[]; current: string; pick: (id: string) => void; close: (id: string) => void; children?: ComponentChildren }) {
   return (
@@ -154,113 +154,28 @@ export function rowItemWords(inbox: BoardInbox | null): Map<string, { word: stri
   return out;
 }
 
-/** One row of the board's Needs you: a board ask or an agent's item, and who it waits on. */
-interface Asked {
-  key: string;
-  who: string;
-  since: number;
-  need: Need;
-  answer?: (o: NeedOption, note?: string) => void;
-  /** Where it's answered, when not here: its card, its session. */
-  open?: string;
-  /** Or the tab it's in, on this board. */
-  go?: () => void;
-  data: Record<string, string>;
-}
-
-/** The board's Needs you, at the top of the right third: what waits on you as NeedRows (its asks, and the agents' asks and to-dos on its issues, oldest first), the first open (or `at`, the ask a link names); a teammate's folded under one neutral row each (`· 1 for Jake ›`). */
-export function BoardNeeds({ view, at, answer, inbox, platform, tabs = [] }: { view: BoardView; at?: string; answer: (r: BoardRow, a: { option: string } | { text: string }) => Promise<boolean>; inbox: BoardInbox | null; platform: (path: string) => string | undefined; tabs?: { item: InboxItem; n: number; go: () => void }[] }) {
-  const [open, setOpen] = useState<string | null>(null);
-  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
-  const now = Date.now();
-  const all: Asked[] = [];
-  for (const r of view.zones.flatMap((z) => z.rows)) {
-    const a = r.ask;
-    if (a && !a.raised)
-      all.push({
-        key: a.id,
-        who: a.mine ? "you" : a.who_name || "someone",
-        since: a.created_at,
-        need: askNeed(a, r.live?.number, now),
-        answer: (o) => void answer(r, o.id ? { option: o.id } : { text: o.label }),
-        data: { "data-board-ask": a.id, "data-board-ask-row": r.id },
-      });
-    for (const i of inbox?.byRow.get(r.id) ?? []) {
-      const who = itemFor(i, inbox!.me, inbox!.name);
-      const need = itemNeed(i, who, r.live?.number, now);
-      all.push({
-        key: i.id,
-        who,
-        since: i.since,
-        need,
-        answer: need.answer ? (o, note) => void inbox!.answer(i, o.id, note) : undefined,
-        // A teammate's card has no address: only its person opens it (Arugula #1469).
-        open: need.answer || !i.subject.url ? undefined : i.subject.url.startsWith("/") ? platform(i.subject.url) : i.subject.url,
-        data: { "data-board-item": i.id, "data-board-ask-row": r.id },
-      });
-    }
-  }
-  // What an agent put in a tab for you (Lift 5b): its row points at the tab, and only you go there.
-  for (const t of tabs) {
-    const who = inbox ? itemFor(t.item, inbox.me, inbox.name) : "you";
-    all.push({
-      key: t.item.id,
-      who,
-      since: t.item.since,
-      need: { ...itemNeed(t.item, who, undefined, now), kind: t.n > 0 ? `tab ${t.n}` : "tab" },
-      go: t.n > 0 ? t.go : undefined,
-      data: { "data-board-item": t.item.id, "data-board-for-you": t.item.subject.tab ?? "" },
-    });
-  }
-  all.sort((a, b) => a.since - b.since);
-  const mine = all.filter((x) => x.who === "you");
-  const theirs = new Map<string, Asked[]>();
-  for (const x of all) if (x.who !== "you") theirs.set(x.who, [...(theirs.get(x.who) ?? []), x]);
-  const shown = open ?? at ?? mine[0]?.key ?? null;
-  const row = (x: Asked) => (
-    <div key={x.key} {...x.data}>
-      <NeedRow
-        need={x.need}
-        item={x.key}
-        open={shown === x.key}
-        onToggle={() => setOpen(shown === x.key ? "" : x.key)}
-        onAnswer={x.answer}
-        extra={
-          x.go ? (
-            <button type="button" class="k-button is-plain" data-board-item-tab onClick={x.go}>
-              Open tab
-            </button>
-          ) : x.open ? (
-            <a class="k-button is-plain" href={x.open} data-board-item-open>
-              Open
-            </a>
-          ) : undefined
-        }
-      />
-    </div>
-  );
-  const toggle = (who: string) => setUnfolded((s) => (s.has(who) ? new Set([...s].filter((w) => w !== who)) : new Set([...s, who])));
-  return (
-    <section class="board-needs" aria-label="Needs you" data-board-needs={mine.length}>
-      <h2 class="board-needs-head">
-        Needs you <span class="m-meta">{mine.length}</span>
-      </h2>
-      {all.length === 0 ? (
-        <p class="m-meta board-needs-none" data-board-needs-none>
-          Nothing here needs you.
-        </p>
-      ) : (
-        <NeedList label="Needs you on this board">
-          {mine.map(row)}
-          {[...theirs].map(([who, list]) => (
-            <Row key={who} title={forTeammateFold(list.length, who)} open={unfolded.has(who)} onClick={() => toggle(who)} data-board-needs-others={list.length} data-board-needs-for={who}>
-              {list.map(row)}
-            </Row>
-          ))}
-        </NeedList>
-      )}
-    </section>
-  );
+/** The board's Needs you (Arugula #1654): the project's one list, as on
+ * every page, with this board's own first ("On this board": its asks, the
+ * agents' items on its issues, what an agent put in a tab here) and the
+ * rest after, never hidden. `at` is the ask a link names, drawn open. A
+ * page without the list (no machines of its own) draws none. */
+export function BoardNeedsYou({ view, id, at, tabs, setTab }: { view: BoardView; id: string; at?: string; tabs: { id: string }[]; setTab: (tab: string) => void }) {
+  const { NeedsYou } = usePlatformApi();
+  if (!NeedsYou) return null;
+  // Each row's issue, and its number: an item on it says `#N`, as its tile does.
+  const numbers = new Map(view.zones.flatMap((z) => z.rows.flatMap((r) => (r.pointer.kind === "issue" ? [[r.pointer.id, r.live?.number] as const] : []))));
+  const place = boardPlace(id);
+  const has = (i: InboxItem) => i.subject.board === id || i.subject.place === place || (!!i.subject.issue && numbers.has(i.subject.issue));
+  const ref = (i: InboxItem) => {
+    const n = i.subject.issue ? numbers.get(i.subject.issue) : undefined;
+    return n ? `#${n}` : undefined;
+  };
+  const tabOf = (i: InboxItem) => {
+    if (i.subject.place !== place || !i.subject.tab) return null;
+    const n = tabs.findIndex((t) => t.id === i.subject.tab) + 1;
+    return n > 0 ? { n, go: () => setTab(i.subject.tab!) } : null;
+  };
+  return <NeedsYou project={view.board.project} here={{ label: "On this board", has, ref }} tabOf={tabOf} open={at} />;
 }
 
 /** A row's worker as the agent panel's tab: its live agent block on a machine (the one that needs you, else the one that moved last). Null without one. */

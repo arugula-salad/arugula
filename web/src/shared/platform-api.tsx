@@ -30,12 +30,16 @@ export interface PlatformTeam {
 /** Needs you, the one list (Arugula #1654): the project's Inbox, the same
  * rows and count on every page. `here` pulls the page's own rows to the top
  * under its label, never hiding the rest; `tabOf` says which tab on this
- * page an item waits in; `peek` is told of the row the keys move to. */
+ * page an item waits in; `peek` is told of the row the keys move to;
+ * `open`, the row a link names. */
 export interface NeedsYouProps {
   project: string;
-  here?: { label: string; has(i: InboxItem): boolean };
+  /** `ref`: a row's quiet reference where the page knows it better than the item (a board's `#issue`). */
+  here?: { label: string; has(i: InboxItem): boolean; ref?(i: InboxItem): string | undefined };
   tabOf?: (i: InboxItem) => { n: number; go: () => void } | null;
   peek?: (i: InboxItem) => void;
+  /** The item a link names (a board's ask), drawn open and in view once it's listed. */
+  open?: string;
 }
 
 /** One of the reader's machines, by control's id for it. */

@@ -844,9 +844,6 @@ export function itemWord(i: Pick<InboxItem, "kind">, who: string): string {
   return `${i.kind === "todo" ? "waits on" : "asks"} ${who}`;
 }
 
-/** The fold of a teammate's rows in a board's Needs you: "· 1 for Jake ›". */
-export const forTeammateFold = (n: number, name: string): string => `· ${n} for ${name} ›`;
-
 /** An answer's words in a card's Activity, after who: a board ask's or an approval's `answered Squash`; a to-do's `did Rotate the key` (`couldn't do …` for Can't), with the note its record keeps. */
 export function answeredWords(a: Pick<BoardAnsweredAsk, "kind" | "question" | "answer" | "note">): { verb: string; what: string; note?: string } {
   if (a.kind === "todo") return { verb: a.answer === "Can't" ? "couldn't do" : "did", what: a.question, note: a.note || undefined };

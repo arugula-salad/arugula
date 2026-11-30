@@ -24,7 +24,7 @@ import { AppearanceLayer } from "../src/shared/ui/appearance";
 import { platformApi } from "../src/platform/api";
 import { PlatformPage } from "../src/platform/page";
 import { go } from "../src/platform/router";
-import { appAgentPanel, appInbox, appMachines, appOverview, appOwnPane, appRunning } from "../src/app/machines";
+import { appAgentPanel, appNeedsYou, appInbox, appMachines, appOverview, appOwnPane, appRunning } from "../src/app/machines";
 import { appLive } from "../src/app/live";
 import { appMachineSettings } from "../src/app/settings";
 import { chat } from "../src/shared/chat-store";
@@ -78,6 +78,14 @@ window.fetch = async (input, init) => {
     }
     w.__inbox = (w.__inbox ?? []).filter((i) => i.id !== id);
     return json({ item: id, marked: 1 });
+  }
+  // A board's ask answered (Arugula #1654): it leaves the Inbox, and the stream says so, as control does.
+  const boardAnswer = /^\/api\/boards\/[^/]+\/asks\/([^/]+)\/answer$/.exec(url.pathname);
+  if (boardAnswer && init?.method === "POST") {
+    const r = await realFetch(input, init);
+    const w = window as unknown as { __inbox?: InboxItem[] };
+    if (r.ok && w.__inbox) (window as unknown as { __inboxSay(items: InboxItem[]): void }).__inboxSay(w.__inbox.filter((i) => i.id !== boardAnswer[1]));
+    return r;
   }
   const record = /^\/api\/chat\/rooms\/([^/]+)\/asks\/(\d+)$/.exec(url.pathname);
   if (record) {
@@ -141,7 +149,7 @@ root.classList.add("frame");
 render(
   // A board card's session (board-live.spec.ts, overview.spec.ts): the machine `m_suite` is the suite's daemon, this page's origin.
   <PlatformApiContext.Provider
-    value={{ ...platformApi, Machines: appMachines(() => null), Overview: appOverview(() => null), Inbox: appInbox(() => null), AgentPanel: appAgentPanel(() => null), Running: appRunning(() => null), ownPane: appOwnPane(() => null), ...appLive(() => null, (m) => (m === "m_suite" ? "" : undefined)), MachineSettings: appMachineSettings(() => null, (m) => (m === SUITE ? "" : undefined)), goToPane: (_machine, pane) => go(`/p/prj_aaaa0002/machines?pane=${pane}`) }}
+    value={{ ...platformApi, Machines: appMachines(() => null), Overview: appOverview(() => null), Inbox: appInbox(() => null), AgentPanel: appAgentPanel(() => null), NeedsYou: appNeedsYou(() => null), Running: appRunning(() => null), ownPane: appOwnPane(() => null), ...appLive(() => null, (m) => (m === "m_suite" ? "" : undefined)), MachineSettings: appMachineSettings(() => null, (m) => (m === SUITE ? "" : undefined)), goToPane: (_machine, pane) => go(`/p/prj_aaaa0002/machines?pane=${pane}`) }}
   >
     <PlatformPage />
     <MenuLayer />
