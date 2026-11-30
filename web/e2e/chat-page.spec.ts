@@ -594,6 +594,41 @@ test.describe("phone", () => {
   });
 });
 
+// Arugula #1610: a phone's other places have their views in a row under the
+// top bar; Chat's (Activity, Saved, Threads, then its rooms) are its list,
+// so each is reachable there, a finger's size, upright and on its side.
+// Whether Chat gets a row too is Aaron's call (#1610's ask).
+for (const [width, height] of [
+  [390, 844],
+  [844, 390],
+] as const)
+  test.describe(`phone at ${width}×${height}`, () => {
+    test.use({ viewport: { width, height }, isMobile: true, hasTouch: true });
+
+    test("every Chat view is in its list and opens from it", async ({ page }) => {
+      await open(page, `/p/${P}/chat`);
+      const list = page.getByRole("navigation", { name: "Rooms" });
+      const views = [
+        ["[data-chat-activity]", "[data-chat-activity-view]"],
+        ["[data-chat-saved]", "[data-chat-saved-view]"],
+        ["[data-chat-threads]", "[data-chat-threads-view]"],
+      ] as const;
+      await expect(list.locator(`[data-chat-room="${GENERAL}"]`)).toBeVisible();
+      const rooms = await list.locator("[data-chat-room]").evaluateAll((rs) => rs.map((r) => r.getAttribute("data-chat-room")!));
+      expect(rooms.length).toBeGreaterThan(3);
+      for (const [row, view] of [...views, ...rooms.map((id) => [`[data-chat-room="${id}"]`, `[data-room-view="${id}"]`] as const)]) {
+        const r = list.locator(row).first();
+        await r.scrollIntoViewIfNeeded();
+        await expect(r, row).toBeInViewport();
+        expect((await r.boundingBox())!.height, row).toBeGreaterThanOrEqual(24);
+        await r.tap();
+        await expect(page.locator(view), row).toBeVisible();
+        await page.goBack();
+        await expect(list).toBeVisible();
+      }
+    });
+  });
+
 // A long thread opened in place lands at its bottom and stays there while
 // it settles (Arugula #1616): #agents' strip of agents and its taller reply
 // box come in after the list was scrolled down, and the last reply's

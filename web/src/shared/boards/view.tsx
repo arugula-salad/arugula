@@ -40,6 +40,7 @@ import { ChevronIcon, EditIcon, ExpandIcon, IconButton, MoreIcon, PlusIcon } fro
 import { ConfirmRemove } from "../ui/confirm";
 import { StateChip, Chip } from "../ui/state-chip";
 import { usePhone, useSubscribe } from "../ui/hooks";
+import { InViewsRow, useCurrentInView } from "../kit/frame/views-row";
 import { DocActions, openTab } from "../docs/doc-actions";
 import { DocTimes } from "../docs/doc-times";
 import { BlockError, BlockLoading, EmptyLine, EmptyState } from "../ui/block-states";
@@ -305,6 +306,10 @@ export function BoardPanel({
     document.querySelector(namedAsk ? `[data-board-needs] [data-board-ask-row="${rowKey}"]` : `[data-board-row="${rowKey}"]`)?.scrollIntoView({ block: "center" });
     if (!namedAsk && view?.zones.some((z) => z.rows.some((r) => r.id === rowKey))) setDrawer(rowKey);
   }, [rowKey, !!view]);
+
+  // A phone's Lanes | Steps, in the row under the top bar: the one shown in view (Arugula #1610).
+  const viewsBar = useRef<HTMLDivElement>(null);
+  useCurrentInView(viewsBar, ".is-current", showSteps);
 
   if (missing && !view) return <BlockError inline data-board-missing title="Can't read this board." detail={missing} retry={again} />;
   if (!view) return <BlockLoading inline what="the board" />;
@@ -699,7 +704,15 @@ export function BoardPanel({
             act={act}
             id={id}
           />
-          {phone && <Tabs label="View" tabs={[...views]} current={viewNow} onPick={pickView} />}
+          {phone && (
+            <InViewsRow fallback={<Tabs label="View" tabs={[...views]} current={viewNow} onPick={pickView} />}>
+              <Tabs label="View" tabs={[...views]} current={viewNow} onPick={pickView} barRef={viewsBar} />
+              {/* The board's channel (and its lead) are under the lanes: a tap goes there. */}
+              <button type="button" class="k-tab" data-board-channel-view onClick={() => document.querySelector(`[data-board-desk="${id}"] .board-desk-side`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+                Channel
+              </button>
+            </InViewsRow>
+          )}
           {picking && <DocPicker project={view.board.project} taken={new Set((view.docs ?? []).flatMap((d) => (d.pointer.kind === "doc" ? [d.pointer.id] : [])))} pick={(p) => act(() => boards.addDoc(id, p))} close={() => setPicking(false)} />}
           {(filterOpen || narrows) && findBar}
           {editing === "new" && rowForm}
