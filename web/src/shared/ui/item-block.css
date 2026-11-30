@@ -78,56 +78,36 @@
   color: var(--ink);
 }
 
-/* The next step: one strip, tinted by what it asks. */
+/* The next step (Arugula #1629): a need row's line, its state's mark, the
+   words and a 2px edge in the mark's colour; never a fill (brand v2). */
 .item-next {
+  --c: transparent;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin: var(--space-2) var(--space-2) 0;
-  border: 1px solid var(--c);
-  border-radius: var(--radius-control);
-  background: color-mix(in srgb, var(--c) 14%, transparent);
+  min-height: var(--row);
+  box-shadow: inset 2px 0 0 var(--c);
 }
 
-.item-block > .item-next {
-  border-top-color: var(--c);
-}
-
-.item-next-warn {
+.item-next:is([data-mark="asks"], [data-mark="waits"]) {
   --c: var(--needs);
 }
 
-.item-next-danger {
+.item-next[data-mark="failing"] {
   --c: var(--fail);
 }
 
-.item-next-ok {
+.item-next[data-mark="done"] {
   --c: var(--done);
 }
 
-/* Held (#495): a note, not a call to act, so it's dim. */
-.item-next-info {
-  --c: var(--ink-faint);
-  color: var(--ink-dim);
-}
-
-.item-next-icon {
-  flex: none;
-  color: var(--c);
-  font-weight: 700;
+.item-next[data-mark="working"] {
+  --c: var(--accent);
 }
 
 .item-next-text {
   flex: 1;
   min-width: 0;
-}
-
-/* The strip's primary button takes the strip's tone, with the page's
-   background as its text (dark on a light fill, as the mockups draw it);
-   secondaries stay outlined. */
-.item-next .primary:not(:disabled) {
-  --btn-fill: var(--c);
-  color: var(--canvas);
 }
 
 .item-next-actions {

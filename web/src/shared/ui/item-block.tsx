@@ -13,6 +13,7 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ChatIcon, CheckIcon, CloseIcon, DotIcon, ExternalIcon, IconButton, IssueIcon, MergeIcon, ReloadIcon, SourceGlyph } from "./icons";
 import { Avatar } from "../kit/avatar";
 import { PrMark } from "../kit/pr-mark";
+import { Mark, type State } from "../kit/state-mark";
 import { Tabs } from "../kit/tabs";
 import "./item-block.css";
 
@@ -51,8 +52,11 @@ export type ItemFact =
   | { kind: "text"; text: string; title?: string };
 
 /** The one thing the reader should do next. `warn` waits on you, `danger`
- * is broken, `ok` is ready, `info` is a note (the merge is held). */
-export type NextStep = { tone: "warn" | "danger" | "ok" | "info"; text: string; actions?: ComponentChildren };
+ * is broken, `ok` is ready, `info` is a note (the merge is held). Drawn as
+ * a need row's line (Arugula #1629): its state's mark, the words and a 2px
+ * edge, never a fill. `mark` says a note's state: the merge held for an
+ * agent waits, the merge queue is working. */
+export type NextStep = { tone: "warn" | "danger" | "ok" | "info"; text: string; actions?: ComponentChildren; mark?: State };
 
 export type ItemTab = {
   id: string;
@@ -179,7 +183,7 @@ function Fact({ fact }: { fact: ItemFact }) {
   }
 }
 
-const STRIP_ICON = { warn: "●", danger: <CloseIcon size="xs" />, ok: <CheckIcon size="xs" />, info: "○" } as const;
+const STRIP_MARK: Record<NextStep["tone"], State> = { warn: "asks", danger: "failing", ok: "done", info: "idle" };
 
 /** The body, folded to a few lines. More shows only when something is
  * folded away. */
@@ -275,10 +279,8 @@ export function ItemBlock({
         )}
       </header>
       {next && (
-        <div class={`item-next item-next-${next.tone}`} data-item-next={next.tone}>
-          <span class="item-next-icon" aria-hidden="true">
-            {STRIP_ICON[next.tone]}
-          </span>
+        <div class="item-next" data-item-next={next.tone} data-mark={next.mark ?? STRIP_MARK[next.tone]}>
+          <Mark state={next.mark ?? STRIP_MARK[next.tone]} />
           <span class="item-next-text">{next.text}</span>
           {next.actions && <span class="item-next-actions">{next.actions}</span>}
         </div>
