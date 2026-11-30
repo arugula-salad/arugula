@@ -1976,7 +1976,7 @@
         "readOnlyHint": false,
         "title": "Build a document for the user"
       },
-      "description": "Build a Doc, a report, plan or write-up longer than a screen, in a block beside your pane that the user watches fill in. Make the outline with new, then fill each section in order, saying one sentence about it in the pane. Never write its files by hand.\n- new {title, beside?, layout?, sections?}: Make a Doc and its outline (each section's heading and intent). Returns the block and section ids to fill in order. Layout: tabs for many prototypes or long parts; prototype for a whole-screen one. When the current project (your block's, else your session's, else your clone's repo's, else the default) is a team's, a new Doc goes in it on Arugula; else it stays here.\n- list: The kept Docs, newest first: id, title, made, updated, author, open (its block), shared.\n- open {doc, beside?}: Open a Doc from list in a block you can fill, beside your pane. Lists its sections.\n- fill {block, markdown, section}: Write one section in Markdown (no HTML). ![alt](assets/<name>) shows a picture put there by asset first. At most 64 KB a section, 40 sections, 1 MiB a Doc; filling again replaces. Callouts, ```stats, ```chart, ```svg and ```prototype (an interactive page with arugula.copy and arugula.store) draw as more than code: call doc fences for their format before writing one.\n- rename {doc, title}: Retitle a Doc.\n- fences: The format of callouts and the ```stats, ```chart, ```svg and ```prototype fences: read it first.\n- asset {block, name, data?, path?}: Put a picture in a Doc: PNG, JPEG, GIF or WebP, up to 2 MB. path is absolute; an agent on a machine of its own sends base64 data. The name ends in the file's real extension; SVG is refused (use a ```svg fence). Put it before the fill that names it.\n- share {block}: Ask the user to share a finished Doc by link. They decide on a card; this returns {status: \"waiting\"} at once. Call share again for the outcome: shared (with the url), declined, lapsed or failed (with why). Ask once.\n- move {doc, project?}: Give a Doc to a project (a team's, or the user's own): it leaves this list.",
+      "description": "Build a Doc, a report, plan or write-up longer than a screen, in a block beside your pane that the user watches fill in. Make the outline with new, then fill each section in order, saying one sentence about it in the pane. Never write its files by hand.\n- new {title, beside?, layout?, private?, sections?}: Make a Doc and its outline (each section's heading and intent). Returns the block and section ids. Layout: tabs, or prototype (whole screen). When the current project (your block's, else your session's, else your clone's repo's, else the default) is a team's, a new Doc goes in it on Arugula; else it stays here. private: true keeps it here, for your person only.\n- list: The kept Docs, newest first: id, title, made, updated, author, open (its block), shared.\n- open {doc, beside?}: Open a Doc from list in a block you can fill, beside your pane. Lists its sections.\n- fill {block, markdown, section}: Write one section in Markdown (no HTML). ![alt](assets/<name>) shows a picture put there by asset first. At most 64 KB a section, 40 sections, 1 MiB a Doc; filling again replaces. Callouts, ```stats, ```chart, ```svg and ```prototype (an interactive page with arugula.copy and arugula.store) draw as more than code: call doc fences for their format before writing one.\n- rename {doc, title}: Retitle a Doc.\n- fences: The format of callouts and the ```stats, ```chart, ```svg and ```prototype fences: read it first.\n- asset {block, name, data?, path?}: Put a picture in a Doc: PNG, JPEG, GIF or WebP, up to 2 MB. path is absolute; an agent on a machine of its own sends base64 data. The name ends in the file's real extension; SVG is refused (use a ```svg fence). Put it before the fill that names it.\n- share {block}: Ask the user to share a finished Doc by link. They decide on a card; this returns {status: \"waiting\"} at once. Call share again for the outcome: shared (with the url), declined, lapsed or failed (with why). Ask once.\n- move {doc, project?}: Give a Doc to a project (a team's, or the user's own): it leaves this list.",
       "inputSchema": {
         "$defs": {
           "DocLayoutArg": {
@@ -2083,6 +2083,11 @@
               "string",
               "null"
             ]
+          },
+          "private": {
+            "default": false,
+            "description": "new: Only your person sees it: kept on this machine, never the team's, even in a team's project.",
+            "type": "boolean"
           },
           "project": {
             "default": null,
@@ -3437,7 +3442,7 @@
           },
           "text": {
             "default": "",
-            "description": "The message, in markdown; @login mentions a person there. Not\nneeded to react. In #agents and a board's channel, tag whom it's\nfor: @<board name> is that board's lead, @here the room's active\nagents, @channel every agent there, @cos your chief of staff. In\n#agents a lead's post reaches only the leads it tags (untagged, no\nlead), and a person's or the chief of staff's reaches every lead;\nin a board's channel a post reaches its lead, @here adds its active\nworkers and @channel every worker. The answer says whom it reached.",
+            "description": "The message, in markdown; @login mentions a person there. Not\nneeded to react. In #agents and a board's channel, tag whom it's\nfor: @<board name> is that board's lead, @here the room's active\nagents, @channel every agent there, @cos your chief of staff,\n@<login>/cos that person's. In #agents a lead's post reaches only the leads it tags (untagged, no\nlead), and a person's or the chief of staff's reaches every lead;\nin a board's channel a post reaches its lead, @here adds its active\nworkers and @channel every worker. The answer says whom it reached.",
             "type": "string"
           }
         },
@@ -5502,7 +5507,7 @@
           },
           "ref": {
             "default": "",
-            "description": "place: What it is, by pane: a Doc's id, OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_... (a card), a room's id, brd_..., or the waiting pane's %N. Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.",
+            "description": "place: What it is, by pane: a Doc's id (a team's pdc_…, or one kept on this machine), OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_... (a card), a room's id, brd_..., or the waiting pane's %N. Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.",
             "type": "string"
           },
           "repo": {
@@ -5742,7 +5747,7 @@
           },
           "ref": {
             "default": "",
-            "description": "place: What it is, by pane: a Doc's id, OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_... (a card), a room's id, brd_..., or the waiting pane's %N. Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.",
+            "description": "place: What it is, by pane: a Doc's id (a team's pdc_…, or one kept on this machine), OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_... (a card), a room's id, brd_..., or the waiting pane's %N. Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.",
             "type": "string"
           },
           "repo": {

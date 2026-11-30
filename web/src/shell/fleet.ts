@@ -196,7 +196,7 @@ export class Fleet {
         e.ref = ref;
         if (moved) this.stop(e);
         // Arugula #1647: control's presence says it's up: one that was
-        // away is dialed now.
+        // away, or down and backing off (#1657), is dialed now.
         else if (back) e.client?.presenceUp();
       } else {
         this.hosts.set(ref.name, {
@@ -338,8 +338,11 @@ export class Fleet {
   private tick() {
     const now = Date.now();
     // A long gap between ticks: the machine slept (or the page was hidden
-    // and its timers slowed).
-    if (now - this.lastBeat > 5000) this.wake();
+    // and its timers slowed). Arugula #1657: only on a page someone can
+    // see: a hidden tab's throttled timers make that gap every minute or
+    // so, and each wake started every down machine's backoff over. Its
+    // becoming visible wakes it.
+    if (now - this.lastBeat > 5000 && document.visibilityState === "visible") this.wake();
     this.lastBeat = now;
     let changed = false;
     for (const e of this.hosts.values()) {
