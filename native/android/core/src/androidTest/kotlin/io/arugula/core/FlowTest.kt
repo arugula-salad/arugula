@@ -139,6 +139,19 @@ class FlowTest {
                     // The answer on a line of its own, below the command.
                     screen.values.any { it.trim() == "$marker-42" }
                 }
+
+                // Drawn on its own, as the Overview's Work level draws it
+                // (Arugula #1637): at the size it is, its snapshot first.
+                link.detach(intArrayOf(pane))
+                Term(100, 30).use { alone ->
+                    link.attachPanes(intArrayOf(pane))
+                    val seen = sortedMapOf<Int, String>()
+                    waitFor(ready, "$marker-42 drawn on its own") {
+                        if (link.feed(intArrayOf(pane), arrayOf(alone)) and Link.CLOSED != 0) error("closed: ${link.closed}")
+                        alone.render().changed.forEach { seen[it.y] = it.text }
+                        seen.values.any { it.trim() == "$marker-42" }
+                    }
+                }
             }
         }
     }

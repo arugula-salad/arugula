@@ -479,6 +479,20 @@ pub extern "system" fn Java_io_arugula_core_Native_linkWatch<'l>(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_io_arugula_core_Native_linkAttachPanes<'l>(
+    env: EnvUnowned<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    panes: JIntArray<'l>,
+) {
+    run(env, |env| {
+        let panes = ints(env, &panes)?;
+        unsafe { ffi::aru_link_attach_panes(h as *const AruLink, panes.as_ptr(), panes.len()) };
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_io_arugula_core_Native_linkDetach<'l>(
     env: EnvUnowned<'l>,
     _: JClass<'l>,

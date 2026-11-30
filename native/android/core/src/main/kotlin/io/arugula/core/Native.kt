@@ -33,6 +33,7 @@ internal object Native {
     @JvmStatic external fun linkClosed(h: Long): String?
     @JvmStatic external fun linkSaid(h: Long): String?
     @JvmStatic external fun linkWatch(h: Long, tab: Int, panes: IntArray, cols: Int, rows: Int)
+    @JvmStatic external fun linkAttachPanes(h: Long, panes: IntArray)
     @JvmStatic external fun linkDetach(h: Long, panes: IntArray)
     @JvmStatic external fun linkAttach(h: Long, tab: Int, pane: Int, cols: Int, rows: Int)
     @JvmStatic external fun linkView(h: Long, tab: Int, pane: Int, cols: Int, rows: Int)
