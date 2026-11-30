@@ -149,6 +149,7 @@ export function IssueView({
   Missing = Gone,
   class: cls = "",
   card,
+  compact,
 }: {
   place: IssuePlace;
   id: string;
@@ -166,6 +167,10 @@ export function IssueView({
   class?: string;
   /** The issue as a board's card (Lift 5a, the platform's page): its row's properties (board, lead, worker…) as `dt`/`dd` pairs, its open ask above Activity, and lines for its answers in Activity. */
   card?: { props?: ComponentChildren; ask?: ComponentChildren; between?: Between[] };
+  /** Inside an item block (Arugula #1629), whose head already says its
+   * title, number and state: the view leaves those out, and its labels
+   * and assignees are one line over the post, not a column beside it. */
+  compact?: boolean;
 }) {
   const api = useContext(IssueApiContext);
   const { toast } = usePlatformApi();
@@ -253,6 +258,8 @@ export function IssueView({
     ...(card?.between ?? []),
   ].sort((a, b) => a.at - b.at);
 
+  const closedAt = issue.state === "closed" ? issue.closed_at : null;
+
   // Two labelled actions at most (#686): closing, and the agent. Editing
   // the title and sending it to GitHub are in ⋯.
   const more: MenuItem[] = [
@@ -261,10 +268,10 @@ export function IssueView({
   ];
 
   return (
-    <section class={`${cls} issue-page`} data-issue={issue.id} data-issue-number={issue.number} data-stale={stale ? "" : undefined}>
+    <section class={`${cls} issue-page${compact ? " compact" : ""}`} data-issue={issue.id} data-issue-number={issue.number} data-stale={stale ? "" : undefined}>
       <PageHeader
         title={
-          editing === "title" ? null : (
+          editing === "title" || compact ? null : (
             <>
               <span data-issue-title>{issue.title}</span> <span class="dim">#{issue.number}</span>
             </>
@@ -295,37 +302,39 @@ export function IssueView({
           </span>
         }
         sub={
-          <div class="issue-meta">
-            <StateTag i={issue} />
-            {issue.state === "closed" && issue.closed_at ? (
-              <span>
-                closed <Time at={issue.closed_at} long />
-              </span>
-            ) : null}
-            {issue.agent && isCi(issue.agent) ? (
-              <Chip kind="tag" title="Opened by CI from its signed events, not by a person or an agent" data-issue-ci>
-                CI
-              </Chip>
-            ) : (
-              issue.agent && (
-                <Chip tone="teal" title={`Opened by an agent ${agentWhere(issue.agent, "a machine")}, through its owner's grant`} data-issue-agent>
-                  Agent
+          (!compact || !!closedAt || !!issue.agent || !!issue.github) && (
+            <div class="issue-meta">
+              {!compact && <StateTag i={issue} />}
+              {closedAt ? (
+                <span>
+                  closed <Time at={closedAt} long />
+                </span>
+              ) : null}
+              {issue.agent && isCi(issue.agent) ? (
+                <Chip kind="tag" title="Opened by CI from its signed events, not by a person or an agent" data-issue-ci>
+                  CI
                 </Chip>
-              )
-            )}
-            {issue.github && (
-              <a
-                class="issue-github"
-                href={`https://github.com/${issue.github.repo}/issues/${issue.github.number}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="It was opened on GitHub: new comments here go there, and theirs come here"
-                data-issue-github
-              >
-                Lives on GitHub as {issue.github.repo}#{issue.github.number} <ExternalIcon size="xs" />
-              </a>
-            )}
-          </div>
+              ) : (
+                issue.agent && (
+                  <Chip tone="teal" title={`Opened by an agent ${agentWhere(issue.agent, "a machine")}, through its owner's grant`} data-issue-agent>
+                    Agent
+                  </Chip>
+                )
+              )}
+              {issue.github && (
+                <a
+                  class="issue-github"
+                  href={`https://github.com/${issue.github.repo}/issues/${issue.github.number}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="It was opened on GitHub: new comments here go there, and theirs come here"
+                  data-issue-github
+                >
+                  Lives on GitHub as {issue.github.repo}#{issue.github.number} <ExternalIcon size="xs" />
+                </a>
+              )}
+            </div>
+          )
         }
       >
         {editing === "title" && (
@@ -345,12 +354,14 @@ export function IssueView({
       <div class="issue-cols">
         <aside class="issue-side" aria-label="Properties">
           <dl class="issue-props" data-issue-props>
-            <div class="issue-prop">
-              <dt>Status</dt>
-              <dd>
-                <StateTag i={issue} />
-              </dd>
-            </div>
+            {!compact && (
+              <div class="issue-prop">
+                <dt>Status</dt>
+                <dd>
+                  <StateTag i={issue} />
+                </dd>
+              </div>
+            )}
             {card?.props}
             <Labels api={api} issue={issue} change={change} writer={writer} />
             <Assignees members={place.members} issue={issue} change={change} writer={writer} nameOf={nameOf} />
