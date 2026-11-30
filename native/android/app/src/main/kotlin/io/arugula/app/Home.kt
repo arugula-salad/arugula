@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.SupervisorAccount
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -597,7 +598,13 @@ fun HomeScreen(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveChat) {
                         item { Text("No open boards", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = Face.ui(14.sp), color = Palette.dim) }
                     }
                     items(state.boards, key = { "board-${it.board.id}" }) { b ->
-                        BoardLineRow(b, Modifier.testTag("home-board-${b.board.title}").clickable { nav.push(Dest.BoardLevel(b.board)) })
+                        // The row zooms to the board; its lead's name opens that agent,
+                        // and the board's thread is a button of its own (Arugula #1635).
+                        BoardLineRow(
+                            b, zoom = { nav.push(Dest.BoardLevel(b.board)) },
+                            talk = b.lead?.let { l -> { nav.zoom(listOf(Dest.Work(session = l.opening))) } },
+                            thread = { nav.push(Dest.BoardThread(b.board)) },
+                        )
                         HorizontalDivider(color = Palette.raised)
                     }
                     item { SectionHead("People") }
@@ -631,27 +638,54 @@ private fun NeedRow(n: Need, modifier: Modifier) {
 @Composable
 fun Dot(tone: Tone, size: Int = 7) = Box(Modifier.size(size.dp).clip(CircleShape).background(tone.color))
 
-/** A board on home: its title and count, its lane bar, what's going on and who leads it. */
+/**
+ * A board on the Overview: its title and count, its lane bar and what's going
+ * on, which zoom to the board; under them who leads it, which opens that
+ * agent, and the board's thread (Arugula #1635).
+ */
 @Composable
-private fun BoardLineRow(line: BoardLine, modifier: Modifier) {
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(line.board.title, Modifier.weight(1f), style = Face.ui(15.sp, FontWeight.SemiBold), color = Palette.fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(if (line.total > 0) "${line.done}/${line.total}" else "–", Modifier.testTag("board-count"), style = Face.mono(12.sp, FontWeight.Bold), color = Palette.dim)
+private fun BoardLineRow(line: BoardLine, zoom: () -> Unit, talk: (() -> Unit)?, thread: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+        Column(Modifier.fillMaxWidth().clickable(onClick = zoom).testTag("home-board-${line.board.title}").padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(line.board.title, Modifier.weight(1f), style = Face.ui(15.sp, FontWeight.SemiBold), color = Palette.fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (line.total > 0) "${line.done}/${line.total}" else "–", Modifier.testTag("board-count"), style = Face.mono(12.sp, FontWeight.Bold), color = Palette.dim)
+            }
+            LaneBar(line.done, line.review, line.doing, line.total.coerceAtLeast(1))
+            Text(
+                buildAnnotatedString {
+                    line.says.forEachIndexed { i, (st, words) ->
+                        if (i > 0) withStyle(SpanStyle(color = Palette.dim)) { append(" · ") }
+                        withStyle(SpanStyle(color = if (st == Standing.IDLE) Palette.dim else st.tone.color)) { append(words) }
+                    }
+                },
+                style = Face.ui(13.sp), maxLines = 2,
+            )
         }
-        LaneBar(line.done, line.review, line.doing, line.total.coerceAtLeast(1))
-        Text(
-            buildAnnotatedString {
-                line.says.forEachIndexed { i, (st, words) ->
-                    if (i > 0) withStyle(SpanStyle(color = Palette.dim)) { append(" · ") }
-                    withStyle(SpanStyle(color = if (st == Standing.IDLE) Palette.dim else st.tone.color)) { append(words) }
-                }
-            },
-            style = Face.ui(13.sp), maxLines = 2,
-        )
-        LeadChip(line.lead)
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val chip = if (talk != null) Modifier.clickable(onClick = talk).testTag("home-lead-${line.board.title}") else Modifier
+            LeadChip(line.lead, Modifier.weight(1f, fill = false).then(chip).padding(vertical = 4.dp))
+            Spacer(Modifier.weight(1f))
+            ThreadButton(thread, Modifier.testTag("home-thread-${line.board.title}"))
+        }
     }
 }
+
+/** A board's thread, as a button of its own: where a post reaches its lead and anyone mentioned, not the lead alone (Arugula #1635). */
+@Composable
+fun ThreadButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.clickable(onClick = onClick, onClickLabel = "Its lead and anyone mentioned read it").padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(Icons.AutoMirrored.Outlined.Chat, null, Modifier.size(13.dp), tint = Palette.accent)
+        Text("BOARD THREAD", style = Face.mono(11.sp, FontWeight.Bold), color = Palette.accent)
+    }
+}
+
+/** Under a conversation's heading: who you're talking to, and where what you post goes (Arugula #1635). */
+@Composable
+fun WhoLine(text: String) = Text(text, Modifier.testTag("who-line"), style = Face.ui(12.sp), color = Palette.dim)
 
 /**
  * Who leads a board or a staff room, on one line: a dot for how its session
@@ -677,11 +711,17 @@ fun LeadChip(lead: LeadLine?, modifier: Modifier = Modifier, none: String = "No 
     )
 }
 
-/** A lead over its conversation: its chip, and Peek at its session when a machine here has it. */
+/**
+ * A lead over its conversation: its chip, whose name opens that agent over
+ * the conversation, so Back comes back to it (Arugula #1635), and Peek at its
+ * session when a machine here has it.
+ */
 @Composable
 fun LeadHeading(lead: LeadLine?, tag: String, none: String = "No lead", peek: (Peeked) -> Unit) {
+    val nav = LocalNav.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        LeadChip(lead, Modifier.weight(1f).testTag(tag), none)
+        val talk = if (lead != null) Modifier.clickable(onClickLabel = "Opens the lead") { nav.push(Dest.Work(session = lead.opening)) } else Modifier
+        LeadChip(lead, Modifier.weight(1f).then(talk).testTag(tag), none)
         lead?.peeked?.let { p ->
             Text("PEEK", Modifier.clickable { peek(p) }.padding(vertical = 4.dp, horizontal = 2.dp).testTag("lead-peek"), style = Face.mono(11.sp, FontWeight.Bold), color = Palette.accent)
         }
@@ -794,6 +834,7 @@ private fun BoardThreadHeading(api: Api, board: Board, model: HomeModel, fleet: 
         LaneBar(done, review, doing, total.coerceAtLeast(1))
         Text("$done done · $review review · $doing doing · ${(total - done - review - doing).coerceAtLeast(0)} next", style = Face.mono(11.sp), color = Palette.dim)
         LeadHeading(line.lead?.let { LeadLine(it, fleet, LocalScope.current.current) }, "board-lead", peek = peek)
+        WhoLine("Talking in ${line.title}'s thread: a post goes to the board's thread, where its lead and anyone mentioned read it.")
         BoardGrantLine(api, line, model, toast)
         if (sessions.isNotEmpty()) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

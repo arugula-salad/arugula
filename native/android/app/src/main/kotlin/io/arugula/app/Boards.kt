@@ -97,8 +97,8 @@ fun <T> Loaded(key: Any?, every: Long? = null, trigger: Int = 0, load: suspend (
 
 /**
  * The current project's boards as cards; a board opens to its lanes. Under
- * each, its lead (Arugula #1279), which opens the board's thread, where a
- * post reaches the lead.
+ * each, its lead (Arugula #1279), whose name opens that agent (Arugula #1635),
+ * and Board thread, where a post reaches the lead and anyone mentioned.
  */
 @Composable
 fun BoardsScreen(api: Api, fleet: HomeFleet) {
@@ -140,10 +140,15 @@ private fun BoardCard(b: Board, fleet: HomeFleet, modifier: Modifier) {
                 if (p.doing > 0) Count(p.doing, "doing", Tone.WARN)
             }
         }
-        if (b.lead != null) {
-            LeadChip(LeadLine(b.lead, fleet, project), Modifier.clickable { nav.push(Dest.BoardThread(b)) }.padding(vertical = 4.dp).testTag("board-lead-${b.title}"))
-        } else {
-            LeadChip(null)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (b.lead != null) {
+                val lead = LeadLine(b.lead, fleet, project)
+                LeadChip(lead, Modifier.weight(1f, fill = false).clickable { nav.push(Dest.Work(session = lead.opening)) }.padding(vertical = 4.dp).testTag("board-lead-${b.title}"))
+            } else {
+                LeadChip(null)
+            }
+            Spacer(Modifier.weight(1f))
+            ThreadButton({ nav.push(Dest.BoardThread(b)) }, Modifier.testTag("board-thread-${b.title}"))
         }
     }
 }

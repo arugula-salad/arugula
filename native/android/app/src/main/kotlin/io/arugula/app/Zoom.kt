@@ -171,10 +171,31 @@ fun peekedOf(key: String, fleet: HomeFleet, model: HomeModel): Peeked? {
         .minWithOrNull(compareBy({ if (it.isAgent) 0 else 1 }, { it.standing }))?.let { Peeked.Pane(m, it) }
 }
 
-/** What a session is called: its conversation, its pane, or its card. */
+/**
+ * What a session was called where it was opened from (a lead's chip names its
+ * session), by its key: until its machine names its conversation, the Work
+ * level calls it that.
+ */
+object ZoomNames {
+    val names = mutableMapOf<String, String>()
+}
+
+/** Its session's key: its pane's when a machine here tells of it, else `lead:MACHINE:SESSION`, which the Work level says it can't reach. */
+val LeadLine.key: String get() = peeked?.id ?: "lead:${lead.machine}:${lead.session}"
+
+/** Its key, with its name kept for the Work level to call it by. */
+val LeadLine.opening: String
+    get() = key.also { ZoomNames.names[it] = label }
+
+/**
+ * What a session is called: its conversation's title, an agent block's own,
+ * else its session's name (a lead's, as its chip names it), else what the
+ * pane shows; a hosted one by its card.
+ */
 val Peeked.name: String
     get() = when (this) {
-        is Peeked.Pane -> m.conversations[p.id] ?: p.name
+        is Peeked.Pane -> m.conversations[p.id] ?: ZoomNames.names[id]
+            ?: (if (p.isAgent) null else m.sessions.firstOrNull { p.tab in it.tabs }?.name) ?: p.name
         is Peeked.Hosted -> s.issueNumber?.let { "#$it ${s.issueTitle}" } ?: "Arugula cloud"
     }
 
@@ -333,7 +354,9 @@ fun WorkLevelScreen(api: Api, d: Dest.Work, model: HomeModel, fleet: HomeFleet) 
         lone != null -> listOf(BoardSession(lone, lone.name, "", lone.standing))
         else -> emptyList()
     }
-    val title = card?.words ?: lone?.name ?: if (d.session == null) "A card" else "A session"
+    // A lead whose machine isn't here: its name and machine, from its key.
+    val away = d.session?.takeIf { it.startsWith("lead:") }?.removePrefix("lead:")?.split(":", limit = 2)
+    val title = card?.words ?: lone?.name ?: away?.getOrNull(1) ?: if (d.session == null) "A card" else "A session"
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().testTag("work-level")) {
             DetailBar(title)
@@ -343,7 +366,10 @@ fun WorkLevelScreen(api: Api, d: Dest.Work, model: HomeModel, fleet: HomeFleet) 
                     item {
                         Text(
                             if (d.session == null) (if (model.loaded) "No agent works on this card yet." else "Looking…")
-                            else "This session isn't on a machine this phone reaches.",
+                            else if (away != null) {
+                                val machine = fleet.directory.firstOrNull { it.id == away[0] }?.name ?: "its machine"
+                                "${away.getOrNull(1) ?: "It"} runs on $machine, which this phone doesn't reach now."
+                            } else "This session isn't on a machine this phone reaches.",
                             Modifier.testTag("work-none"), style = Face.ui(14.sp), color = Palette.dim,
                         )
                     }

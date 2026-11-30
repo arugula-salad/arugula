@@ -264,6 +264,21 @@ fun SessionPeek(api: Api, peeked: Peeked, onDismiss: () -> Unit, toast: (String)
     ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Palette.bg) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, style = Face.ui(17.sp, FontWeight.SemiBold), color = Palette.fg, maxLines = 2)
+            WhoLine(
+                // Who this is and where a reply goes (Arugula #1635).
+                when (peeked) {
+                    is Peeked.Pane -> {
+                        val on = "$title on ${peeked.m.machine.name}"
+                        when {
+                            peeked.m.role(peeked.p) == "viewer" -> "Watching $on: you can read it, not type to it."
+                            peeked.p.isAgent || peeked.m.conversations[peeked.p.id] != null -> "Talking to $on: a reply goes straight to this agent."
+                            else -> "Typing into $on: a reply goes to this terminal."
+                        }
+                    }
+                    is Peeked.Hosted -> if (may) "Talking to $title in Arugula cloud: a reply goes to its session's thread, which it reads."
+                    else "Watching $title in Arugula cloud: you can read it, not reply."
+                },
+            )
             Text(
                 lines.ifEmpty { "…" },
                 Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 360.dp).background(Palette.void, RoundedCornerShape(10.dp))

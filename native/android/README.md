@@ -12,7 +12,7 @@ machine, the terminal) for Kotlin, which it runs on.
   Inbox) and your picture (your name, Settings in a web view, Send feedback,
   the version and Sign out: `Account.kt`); the Overview's chief of staff (in a
   team's project: the staff room, who leads it, a peek at its session), Needs
-  you (answered in the row), New ideas, boards with their leads, and people;
+  you (answered in the row), New ideas, boards with their leads (a lead's name opens that agent; Board thread is its own button), and people;
   the zoom from a board's row to its Board level and a ticket's Work level,
   each at an `arugula://p/…` address a link opens (`Zoom.kt`); Docs, a word that #1364 lists
   them; a board's thread and lanes; chat rooms on the
