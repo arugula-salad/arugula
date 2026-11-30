@@ -644,6 +644,48 @@ test.describe("A room as a pane (Arugula #1522)", () => {
     await expect(thread).toBeVisible();
   });
 
+  test("a file dropped on a pane's thread, or its room, goes to that one's composer, and the sidebar's to its own (#1645)", async ({ page }) => {
+    let n = 0;
+    await page.route(/\/api\/chat\/rooms\/[^/]+\/files/, (r) => r.fulfill({ json: { id: `fl_${++n}`, name: new URL(r.request().url()).searchParams.get("name"), mime: "image/png", kind: "file", size: 8, url: "/x" } }));
+    await open(page, `/p/${P}/boards/${PI}`);
+    await expect(page.locator(`[data-board-desk="${PI}"]`)).toBeVisible();
+    const side = page.locator(".board-desk-side");
+    const sideBox = side.locator("form, [data-kit=composer]").filter({ has: page.getByRole("textbox", { name: "Message the board's thread" }) }).last();
+    await expect(sideBox).toBeVisible();
+    await page.locator("[data-place-add]").click();
+    await page.locator("[data-add-pane-sheet] [data-open-anything] input").fill("#general");
+    await page.locator(`[data-add-pane-sheet] [data-open-anything-row="${GENERAL}"] .k-row-line`).click();
+    const pane = page.locator('[data-pane-kind="room"]');
+    const view = pane.locator(`[data-room-view="${GENERAL}"]`);
+    /** A file dragged over `target` and dropped on it, as a desktop's drag does. */
+    const drop = (target: Locator, name: string) =>
+      target.evaluate((el, name) => {
+        const dt = new DataTransfer();
+        dt.items.add(new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], name, { type: "image/png" }));
+        for (const type of ["dragenter", "dragover", "drop"]) el.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+      }, name);
+    const chips = (where: Locator) => where.locator("[data-attach-chip]");
+    // The pane's thread: on its replies, into its reply box.
+    await view.locator('[data-thread-footer="1"]').click();
+    const thread = pane.locator('[data-thread-panel="1"]');
+    const replyBox = thread.locator('[data-kit="composer"]');
+    await expect(replyBox).toBeVisible();
+    await drop(thread.locator(".thread-replies"), "thread.png");
+    await expect(chips(replyBox)).toHaveText(/thread\.png/);
+    await expect(chips(sideBox)).toHaveCount(0);
+    // The pane's room, no thread open: into the room's composer.
+    await thread.locator("[data-thread-back]").click();
+    const roomBox = view.locator("form, [data-kit=composer]").filter({ has: page.getByRole("textbox", { name: "Message #general" }) }).last();
+    await expect(roomBox).toBeVisible();
+    await drop(view.locator(`[data-room="${GENERAL}"]`), "room.png");
+    await expect(chips(roomBox)).toHaveText(/room\.png/);
+    await expect(chips(sideBox)).toHaveCount(0);
+    // The sidebar's room: into the sidebar's composer, the pane's left be.
+    await drop(side.locator("[data-room]").first(), "side.png");
+    await expect(chips(sideBox)).toHaveText(/side\.png/);
+    await expect(chips(roomBox)).toHaveCount(1);
+  });
+
   test("in Chat, o opens a board's channel as a pane on its board; #agents has no board to open on", async ({ page }) => {
     await open(page, `/p/${P}/chat/${AGENTS}`);
     await expect(page.locator(`[data-room-view="${AGENTS}"]`)).toBeVisible();

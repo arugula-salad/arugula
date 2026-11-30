@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { chat, type ChatStore } from "../chat-store";
 import type { ChatRoom } from "../proto";
 import { useSubscribe } from "../ui/hooks";
-import { RoomCompose, RoomMessage, roomLabel, threadComposeRef, useRoomTokens } from "./room";
+import { ComposeAt, RoomCompose, RoomMessage, roomLabel, useComposeHandle, useRoomTokens } from "./room";
 import { usePlatformApi } from "../platform-api";
 import { newFrom, repliesOf } from "./threads";
 import { Bar, BarTitle, BarWhere } from "../ui/bar";
@@ -91,6 +91,8 @@ export function ThreadPanel({
     });
   };
   useBinding(inPanel ? null : { ...control("chat.thread-back"), when: (e) => !escapeTaken(e) && !dialogUp() && !document.querySelector(OWNS_ESCAPE) && keysHere(self.current), run: back }, [inPanel, close]);
+  // Its reply box's handle: a drop on its list, a reply or a quote goes there (Arugula #1645).
+  const here = useComposeHandle();
   const tokens = useRoomTokens(room.id);
   const t = store.threads.get(room.id, parent);
   const first = t?.parent ?? null;
@@ -170,6 +172,7 @@ export function ThreadPanel({
   const follow = () => followThread(store, room.id, parent).catch((e: Error) => setError(e.message));
   const toNewest = () => anchor.toBottom();
   return (
+    <ComposeAt.Provider value={here}>
     <aside
       ref={self}
       class={inPlace ? "chat-thread chat-thread-panel" : "chat-details chat-thread-panel"}
@@ -234,7 +237,7 @@ export function ThreadPanel({
         }
       />}
       <ThreadAgents agents={agents} newest={newest} phone={phone} />
-      <div class={`thread-list thread-replies${dropping ? " dropping" : ""}`} ref={list} onScroll={() => anchor.onScroll()} {...(room.writable ? dropTarget(setDropping, (f) => threadComposeRef.current?.attach(f)) : {})}>
+      <div class={`thread-list thread-replies${dropping ? " dropping" : ""}`} ref={list} onScroll={() => anchor.onScroll()} {...(room.writable ? dropTarget(setDropping, (f) => here.current?.attach(f)) : {})}>
         {t === undefined && !error && <BlockLoading inline what="the thread" />}
         {error && <p class="thread-error">{error}</p>}
         {t?.older && (
@@ -246,7 +249,7 @@ export function ThreadPanel({
           </button>
         )}
         {first && (
-          <RoomMessage room={room} m={first} reply={(q) => threadComposeRef.current?.reply(q)} setError={setError} editing={editing === first.seq} setEditing={(on) => setEditing(on ? first.seq : null)} inThread seen={seenAt(agents, first)} tokens={tokens} />
+          <RoomMessage room={room} m={first} reply={(q) => here.current?.reply(q)} setError={setError} editing={editing === first.seq} setEditing={(on) => setEditing(on ? first.seq : null)} inThread seen={seenAt(agents, first)} tokens={tokens} />
         )}
         {first && (
           <div class="msg-day thread-count" role="separator" data-thread-count>
@@ -268,12 +271,12 @@ export function ThreadPanel({
                 m={m}
                 prev={joined}
                 tokens={tokens}
-                reply={(q) => threadComposeRef.current?.reply(q)}
+                reply={(q) => here.current?.reply(q)}
                 setError={setError}
                 editing={editing === m.seq}
                 setEditing={(on) => {
                   setEditing(on ? m.seq : null);
-                  if (!on) threadComposeRef.current?.focus();
+                  if (!on) here.current?.focus();
                 }}
                 inThread
                 seen={seenAt(agents, m)}
@@ -293,6 +296,7 @@ export function ThreadPanel({
         <RoomCompose room={room} phone={phone} setQuote={() => {}} setError={setError} name="Reply" thread={{ parent }} threadAgents={agents} editLast={lastOwn ? () => setEditing(lastOwn.seq) : undefined} target={inPanel ? `thread · ${label}` : isAgentRoom(room) && (inPlace || phone) ? composerLine("agents", true) : ""} />
       ) : null}
     </aside>
+    </ComposeAt.Provider>
   );
 }
 
