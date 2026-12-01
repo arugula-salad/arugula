@@ -16,6 +16,7 @@ import { ChevronIcon } from "../shared/ui/icons";
 import { NeedList } from "../shared/kit/need-row";
 import { Row } from "../shared/kit/row";
 import { Surface } from "../shared/kit/surface";
+import { useArrivals } from "../shared/kit/news";
 import { Shapes } from "../shared/ui/block-states";
 import { win } from "../shared/kit/win";
 import { needAge } from "../shared/needs-you";
@@ -58,8 +59,10 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
   needs.order([...shownAsks, ...todos, ...theirs.flatMap(([who, list]) => (unfolded.has(who) ? list : []))]);
 
   const count = needsCount(live, me);
-  // The count going from some to none, in this project, is a win.
+  // The count going from some to none, in this project, is a win; an ask
+  // that comes in once it's read slides in (kit/news.ts).
   const box = useRef<HTMLDivElement>(null);
+  useArrivals(box, "[data-need-item]", "data-need-item", { scope: project, ready: !!inbox });
   const was = useRef({ project, count });
   useEffect(() => {
     if (was.current.project === project && was.current.count > 0 && count === 0) win(box.current?.querySelector("section"), "needs");

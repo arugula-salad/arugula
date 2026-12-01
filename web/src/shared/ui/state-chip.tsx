@@ -7,7 +7,8 @@
 // tip about a pane a `HintChip`. The looks are ./state-chip.css.
 
 import type { State } from "../kit/state-mark";
-import type { ComponentChildren } from "preact";
+import type { ComponentChildren, Ref } from "preact";
+import { useBump } from "../kit/news";
 import "./state-chip.css";
 import { CloseIcon, IconButton } from "./icons";
 
@@ -63,6 +64,9 @@ export function StateChip({ tone, state, children, ...rest }: { tone: Tone | nul
 
 /** A count: neutral, `for="you"` when it's unread or yours (accent), and
  * `for="mention"` when it names you (warn). With `onClick` it's a button. */
+/** The number a count says ("@3" is 3), for its bump. */
+const numberIn = (c: ComponentChildren) => Number(String(c).replace(/\D/g, "")) || 0;
+
 export function Count({
   for: who,
   class: cls,
@@ -80,12 +84,14 @@ export function Count({
   children: ComponentChildren;
 } & Data) {
   const c = `count${who ? ` count-${who}` : ""}${cls ? ` ${cls}` : ""}`;
+  // Going up, it bumps (kit/news.ts).
+  const ref = useBump<HTMLElement>(numberIn(children));
   return onClick ? (
-    <button type="button" class={c} title={title} onClick={onClick} onPointerDown={onPointerDown} {...attrs}>
+    <button ref={ref as Ref<HTMLButtonElement>} type="button" class={c} title={title} onClick={onClick} onPointerDown={onPointerDown} {...attrs}>
       {children}
     </button>
   ) : (
-    <span class={c} title={title} onPointerDown={onPointerDown} {...attrs}>
+    <span ref={ref as Ref<HTMLSpanElement>} class={c} title={title} onPointerDown={onPointerDown} {...attrs}>
       {children}
     </span>
   );

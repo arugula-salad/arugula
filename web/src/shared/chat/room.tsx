@@ -59,6 +59,7 @@ import { presence } from "./presence";
 import { BlockLoading, EmptyState } from "../ui/block-states";
 import { Time } from "../ui/time";
 import { Chip } from "../ui/state-chip";
+import { useArrivals } from "../kit/news";
 
 // ---- machines, by control's id for them
 
@@ -325,6 +326,8 @@ export function RoomBody({
   const [quote, setQuote] = useState<PaneQuote | undefined>(initialQuote);
   const [dropping, setDropping] = useState(false);
   const list = useRef<HTMLDivElement>(null);
+  // A post that comes in while the room is open slides in (kit/news.ts).
+  useArrivals(list, "[data-msg]", "data-msg", { scope: room.id, ready: !!chat.messages(room.id), newer: true });
   // The message being edited (↑ in an empty composer picks my last).
   const [editing, setEditing] = useState<number | null>(null);
   // Whether the view is at the newest message, and the last one it was at

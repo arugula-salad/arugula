@@ -176,7 +176,7 @@ function Frame({ p, focused, compact, onFocus, onDrop, onSplit }: TreeProps & { 
   // pane's controls show once it's the focused one.
   const phone = usePhone();
   const small = !!p.default && compact;
-  const cls = ["k-pane", "k-tree-pane", p.default && "is-default", isFocused && "is-focused", small && "is-compact", p.dim && "is-dim", p.arriving && !p.dot && "is-arriving", d?.pane === p.id && "is-dragged"].filter(Boolean).join(" ");
+  const cls = ["k-pane", "k-tree-pane", p.default && "is-default", isFocused && "is-focused", small && "is-compact", p.dim && "is-dim", d?.pane === p.id && "is-dragged"].filter(Boolean).join(" ");
   const drag = (e: PointerEvent) => startPlaceDrag(e, p.id, p.title, { drop: (t) => t && onDrop(p.id, t), click: () => onFocus(p.id) });
   const controls = (
     <span class="k-pane-controls">
@@ -204,7 +204,7 @@ function Frame({ p, focused, compact, onFocus, onDrop, onSplit }: TreeProps & { 
     </span>
   );
   return (
-    <section class={cls} aria-label={p.title} data-pane-id={p.id} data-place-pane={p.id} data-pane-focused={isFocused ? "" : undefined} data-pane-compact={small ? "" : undefined} onPointerDown={() => onFocus(p.id)} {...p.data}>
+    <section class={cls} aria-label={p.title} data-pane-id={p.id} data-place-pane={p.id} data-pane-focused={isFocused ? "" : undefined} data-pane-compact={small ? "" : undefined} data-arrive={p.arriving && !p.dot ? "" : undefined} onPointerDown={() => onFocus(p.id)} {...p.data}>
       {p.default && phone ? null : p.default ? (
         <div class="k-pane-head k-tree-grip-head">
           <span class="k-tree-grip" title={`Drag ${p.title} to move it`} data-pane-grip onPointerDown={drag}>

@@ -16,6 +16,7 @@ import { useBindings } from "../../keys";
 import { MoreIcon } from "../../ui/icons";
 import { initials } from "../avatar";
 import { idStyle } from "../identity";
+import { useBump } from "../news";
 import { placeStyle } from "../place";
 import "../kit.css";
 
@@ -146,11 +147,13 @@ function Marks({ marks, onProjects }: { marks: ProjectMark[]; onProjects: () => 
 
 function RailButton({ place }: { place: RailPlace }) {
   const { key, label, tip, here, count, onClick, href, target, icon } = place;
+  // Going up, the count bumps (../news.ts).
+  const bump = useBump<HTMLElement>(count?.n ?? 0);
   const inner = (
     <>
       <span class="k-rail-icon">{icon}</span>
       {count && count.n > 0 && (
-        <b class={count.mention ? "k-rail-count is-mention" : "k-rail-count"} aria-hidden="true" data-count>
+        <b ref={bump} class={count.mention ? "k-rail-count is-mention" : "k-rail-count"} aria-hidden="true" data-count>
           {count.mention ? `@${count.n}` : count.n}
         </b>
       )}

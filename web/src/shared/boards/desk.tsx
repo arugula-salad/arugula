@@ -28,6 +28,7 @@ import { PrMark, prMarkOf } from "../kit/pr-mark";
 import { Row } from "../kit/row";
 import { StateMark } from "../kit/state-mark";
 import { Tabs, type TabItem } from "../kit/tabs";
+import { play } from "../kit/news";
 import { win } from "../kit/win";
 import { boards } from "./store";
 import { boardPlace } from "./arranged";
@@ -45,6 +46,8 @@ export function useDeskWins(view: BoardView | null, id: string) {
     was.current = { id, lanes: new Map(rows.map((r) => [r.id, r.lane])), done };
     if (!before) return;
     const board = document.querySelector(`:is([data-board-desk="${CSS.escape(id)}"], [data-board="${CSS.escape(id)}"])`);
+    // A done count going up rolls in (kit/news.ts).
+    if (done > before.done) play(board?.querySelector("[data-board-count]"), "roll");
     if (total > 0 && done >= total && before.done < total) {
       win([board?.querySelector("[data-board-heading]"), board?.querySelector("[data-board-progress]")], "finished");
       return;

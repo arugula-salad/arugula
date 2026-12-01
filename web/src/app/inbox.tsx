@@ -20,7 +20,7 @@
 // answered in one it's gone from both (the row reads the server's list; the
 // panel, the machine's pane or the room's card).
 
-import { useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import type { InboxItem } from "../shared/proto";
 import { Avatar } from "../shared/kit/avatar";
 import { Button } from "../shared/kit/button";
@@ -28,6 +28,7 @@ import { NeedList } from "../shared/kit/need-row";
 import { Row } from "../shared/kit/row";
 import { usePanel } from "../shared/kit/panel";
 import { CHIEF_KEY, panelKey, type PanelTarget } from "../shared/kit/panel-key";
+import { useArrivals } from "../shared/kit/news";
 import { Surface } from "../shared/kit/surface";
 import { Shapes } from "../shared/ui/block-states";
 import { useMid, usePhone, useSubscribe } from "../shared/ui/hooks";
@@ -60,6 +61,9 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
   useSubscribe(onCurrentProject);
   useSubscribe((fn) => fleet?.subscribe(fn) ?? (() => {}));
   const { inbox, error } = useInbox();
+  // An item that comes in once it's read slides in (kit/news.ts).
+  const list = useRef<HTMLElement>(null);
+  useArrivals(list, "[data-need-item]", "data-need-item", { ready: !!inbox });
   const drafts = useMyDrafts();
   const me = session.me?.account;
   // One column, the panel under the list, on a phone and at mid widths (#1618).
@@ -133,7 +137,7 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
   );
   return (
     <div class={phone ? "inbox-page phone" : "inbox-page"}>
-      <section class="inbox" aria-label="Inbox" data-platform-inbox data-inbox-count={inbox?.count ?? 0}>
+      <section ref={list} class="inbox" aria-label="Inbox" data-platform-inbox data-inbox-count={inbox?.count ?? 0}>
         {error && <p class="control-error">{error}</p>}
         {inbox === null && !error && <p class="dim">Loading…</p>}
         {inbox !== null && (
