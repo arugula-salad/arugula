@@ -1040,3 +1040,61 @@ fn a_card_for_a_named_acp_agent_removed_since_fails_and_a_command_never_goes_on_
     assert_eq!(w.cards(), 1, "only the first card reached control");
     let _ = std::fs::remove_dir_all(&w.tmp);
 }
+
+/// Arugula #1742: where the asker works is found by its pane, here, never
+/// by a name that drifts (a machine renamed, a tab retitled).
+#[test]
+fn a_task_approved_after_a_rename_starts_for_the_asker_still_running() {
+    let w = world("renamed", true);
+    let mut op = json!({ "ask": "prp_0", "action": "task", "prompt": "Look it over" });
+    op["op"] = json!("agents.approved");
+    op["project"] = json!("prj_1");
+    // The name the card was made under is no longer the block's.
+    op["session"] = json!("Chief of staff on renamed-machine");
+    op["pane"] = json!(w.chief);
+    w.f.send(json!({ "t": "op", "id": "t-renamed", "op": op }));
+    w.d.wait_for("its answer", || w.f.answer("t-renamed").is_some());
+    let a = w.f.answer("t-renamed").unwrap();
+    assert_eq!(a["answer"], "approved", "{a}");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
+
+#[test]
+fn a_task_from_a_block_in_a_directory_that_is_no_repo_starts_there() {
+    let w = world("no-repo", true);
+    let plain = w.tmp.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let config =
+        json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": plain, "title": "Scratch", "prompt": "hi" });
+    let asker = w.d.open_with(json!({ "type": "agent", "config": config }));
+    w.d.wait(asker, "idle");
+    let mut op = json!({ "ask": "prp_0", "action": "task", "prompt": "Look it over" });
+    op["op"] = json!("agents.approved");
+    op["project"] = json!("prj_1");
+    op["session"] = json!("Scratch");
+    op["pane"] = json!(asker);
+    w.f.send(json!({ "t": "op", "id": "t-plain", "op": op }));
+    w.d.wait_for("its answer", || w.f.answer("t-plain").is_some());
+    let a = w.f.answer("t-plain").unwrap();
+    assert_eq!(a["answer"], "approved", "{a}");
+    let block = a["block"].as_u64().unwrap();
+    let cwd = w.d.get(&format!("/api/blocks/{block}"))["state"]["cwd"].as_str().unwrap().to_owned();
+    assert_eq!(Path::new(&cwd).canonicalize().unwrap(), plain.canonicalize().unwrap(), "{cwd}");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
+
+#[test]
+fn a_task_from_a_session_that_is_gone_says_it_isnt_running() {
+    let w = world("gone", true);
+    let mut op = json!({ "ask": "prp_0", "action": "task", "prompt": "Look it over" });
+    op["op"] = json!("agents.approved");
+    op["project"] = json!("prj_1");
+    op["session"] = json!("Closed long ago");
+    op["pane"] = json!(9999);
+    w.f.send(json!({ "t": "op", "id": "t-gone", "op": op }));
+    w.d.wait_for("its answer", || w.f.answer("t-gone").is_some());
+    let a = w.f.answer("t-gone").unwrap();
+    assert_eq!(a["answer"], "failed", "{a}");
+    assert!(a["error"].as_str().unwrap().contains("Closed long ago isn't running on "), "{a}");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}

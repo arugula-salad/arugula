@@ -127,13 +127,7 @@ async fn start(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId
     // Where the asking agent works: its repo, when it's in one. Gone (it
     // was moved to another session, Arugula #1340, or closed), there's no
     // telling where: the card fails, and the agent that leads now asks again.
-    let Some(dir) = asker_dir(app, a).await else {
-        return Err(format!(
-            "{} isn't running on {} now (moved or closed), so there's no telling where: ask your chief of staff again",
-            a.session,
-            app.hosts.name()
-        ));
-    };
+    let dir = asker_dir(app, a).await?;
     let runner = crate::worktree::local(app).await?;
     let branch = branch_of(issue.number, &issue.title);
     let worktree = match crate::worktree::make(&runner, &dir, &branch, "", "", true).await {
@@ -334,13 +328,7 @@ async fn task(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId>
     // write, and the asker's own checkout is never a task's to edit. A
     // directory that isn't a repo is the task's own. Gone, there's no
     // telling where, as for a start.
-    let Some(dir) = asker_dir(app, a).await else {
-        return Err(format!(
-            "{} isn't running on {} now (moved or closed), so there's no telling where: ask your chief of staff again",
-            a.session,
-            app.hosts.name()
-        ));
-    };
+    let dir = asker_dir(app, a).await?;
     let session = task_session_of(&a.ask);
     let runner = crate::worktree::local(app).await?;
     let branch = format!("task/{}", a.ask);
@@ -488,20 +476,37 @@ fn no_clone(machine: &str, repos: &[String]) -> String {
 }
 
 /// The asking agent's directory: its block's, if it's still the agent of
-/// that name; else a live block's of that name; none when it's gone.
-async fn asker_dir(app: &App, a: &AskApproved) -> Option<String> {
+/// that name; else a live block's of that name; else its pane, when that is
+/// still an agent block here (a name drifts: a retitled tab, a machine
+/// renamed; a pane's id doesn't, Arugula #1742); none when it's gone. A
+/// directory that isn't a repo is still its directory.
+async fn asker_dir(app: &App, a: &AskApproved) -> Result<String, String> {
+    let gone = || {
+        format!(
+            "{} isn't running on {} now (moved or closed), so there's no telling where: ask your chief of staff again",
+            a.session,
+            app.hosts.name()
+        )
+    };
     let panes = app.mux.api(Api::Panes).await.unwrap_or_default();
     let mut agents = vec![];
+    let mut asker_here = false;
     for p in panes.into_iter().filter(|p| p.info.kind == BlockType::Agent && p.info.host.is_none()) {
+        asker_here |= p.info.id == a.pane;
         if crate::agent_mentions::session_name(app, p.info.id).await.as_deref() == Some(a.session.as_str()) {
             agents.push(p.info.id);
         }
     }
-    let id = agents.iter().find(|&&id| id == a.pane).or(agents.first()).copied()?;
-    let b = app.mux.api(|r| Api::Block(id, r)).await.flatten()?;
+    let id = agents.iter().find(|&&id| id == a.pane).or(agents.first()).copied().or(asker_here.then_some(a.pane));
+    let Some(id) = id else { return Err(gone()) };
+    let Some(b) = app.mux.api(|r| Api::Block(id, r)).await.flatten() else { return Err(gone()) };
     // An agent block's pane says no cwd: its agent's is in its state.
     let (state, config) = (b.state(), b.config());
-    state["cwd"].as_str().or(config["cwd"].as_str()).map(str::to_owned)
+    state["cwd"]
+        .as_str()
+        .or(config["cwd"].as_str())
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{} is running, but its block %{id} reports no directory to start in", a.session))
 }
 
 async fn is_repo(dir: &str) -> bool {
