@@ -88,22 +88,49 @@ export type ForgeInline = {
    * (`@Design lift`, which may hold spaces), drawn as `node`, and how much
    * of `from` it is; null for none. */
   tag?: (from: string) => { len: number; node: ComponentChildren } | null;
+  /** Chat's (Arugula #1749): a bare link, or a bare `pdc_…` / `brd_…` id in
+   * the text, drawn as the chip of what it names, or null to leave it. */
+  chip?: (ref: string) => ComponentChildren;
 };
+
+/** A Doc's or a board's id, said on its own in a message (Arugula #1749):
+ * not inside a word, a path or another id. */
+const BARE_ID = /(?<![\w/#-])(?:pdc|brd)_[0-9a-f]{8,64}(?![\w-])/g;
+
+/** `s` with the ids `chip` draws as chips, the text between as `rest`
+ * makes it. */
+function chipped(s: string, chip: NonNullable<ForgeInline["chip"]>, rest: (t: string) => ComponentChildren[], key: () => number): ComponentChildren[] {
+  const out: ComponentChildren[] = [];
+  let at = 0;
+  for (const m of s.matchAll(BARE_ID)) {
+    const node = chip(m[0]);
+    if (node == null) continue;
+    if (m.index! > at) out.push(...rest(s.slice(at, m.index)));
+    out.push(<Fragment key={`c${key()}`}>{node}</Fragment>);
+    at = m.index! + m[0].length;
+  }
+  if (at === 0) return rest(s);
+  if (at < s.length) out.push(...rest(s.slice(at)));
+  return out;
+}
 
 /** Only these hrefs come out of a body: whoever opened the PR wrote it. */
 const safeHref = (u: string) => /^https?:\/\/[^\s/]/i.test(u);
 
 export function inline(text: string, isMe?: IsMe, landed?: (token: string) => boolean, forge?: ForgeInline, mark?: RegExp): ComponentChildren[] {
   const out: ComponentChildren[] = [];
-  const plain = forge?.text ?? ((s: string) => s);
+  const emoji = forge?.text ?? ((s: string) => s);
   let at = 0;
   let k = 0;
+  const words = (t: string) => marked(emoji(t), mark, () => k++);
+  const chip = forge?.chip;
+  const say = chip ? (t: string) => chipped(t, chip, words, () => k++) : words;
   for (const m of text.matchAll(forge ? (forge.image ? DOC_INLINE : FORGE_INLINE) : INLINE)) {
     const i = m.index!;
     // Inside a tag that went on past its first word.
     if (i < at) continue;
     const tag = m[5] !== undefined && forge?.tag ? forge.tag(text.slice(i)) : null;
-    if (i > at) out.push(...marked(plain(text.slice(at, i)), mark, () => k++));
+    if (i > at) out.push(...say(text.slice(at, i)));
     if (tag) {
       out.push(<Fragment key={k++}>{tag.node}</Fragment>);
       at = i + tag.len;
@@ -113,12 +140,18 @@ export function inline(text: string, isMe?: IsMe, landed?: (token: string) => bo
     if (m[1]) out.push(<code key={k++}>{s.slice(1, -1)}</code>);
     else if (m[2]) out.push(forge ? <strong key={k++}>{inline(s.slice(2, -2), isMe, landed, forge)}</strong> : <b key={k++}>{inline(s.slice(2, -2), isMe, landed, undefined, mark)}</b>);
     else if (m[3]) out.push(forge ? <em key={k++}>{inline(s.slice(1, -1), isMe, landed, forge)}</em> : <i key={k++}>{inline(s.slice(1, -1), isMe, landed, undefined, mark)}</i>);
-    else if (m[4])
+    else if (m[4]) {
+      const c = chip?.(s);
       out.push(
-        <a key={k++} href={s} target="_blank" rel="noopener noreferrer">
-          {s}
-        </a>,
+        c != null ? (
+          <Fragment key={k++}>{c}</Fragment>
+        ) : (
+          <a key={k++} href={s} target="_blank" rel="noopener noreferrer">
+            {s}
+          </a>
+        ),
       );
+    }
     else if (m[6]) {
       if (safeHref(m[8]))
         out.push(
@@ -166,7 +199,7 @@ export function inline(text: string, isMe?: IsMe, landed?: (token: string) => bo
     }
     at = i + s.length;
   }
-  if (at < text.length) out.push(...marked(plain(text.slice(at)), mark, () => k++));
+  if (at < text.length) out.push(...say(text.slice(at)));
   return out;
 }
 

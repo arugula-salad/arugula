@@ -77,8 +77,8 @@ export const SwarmIcon = () => (
   </Svg>
 );
 
-export const BoardsIcon = () => (
-  <Svg>
+export const BoardsIcon = ({ size = "lg" }: Sized = {}) => (
+  <Svg size={size}>
     <rect class="d" x="3.5" y="4.5" width="17" height="15" rx="2" />
     <path d="M8 8v3M12 8v6M16 8v4" />
   </Svg>
@@ -106,8 +106,8 @@ export const DeploysIcon = () => (
   </Svg>
 );
 
-export const DocsIcon = () => (
-  <Svg>
+export const DocsIcon = ({ size = "lg" }: Sized = {}) => (
+  <Svg size={size}>
     <path class="d" d="M7 4h7l4 4v12H7z" />
     <path d="M14 4v4h4M10 12h5M10 15.5h5" />
   </Svg>

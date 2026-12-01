@@ -1,6 +1,6 @@
 // Link previews under a message (#108): a link to one of our own objects
-// (an issue, a PR the team mirrors, a run, a deploy, a workspace, a board)
-// is a small live card, a board's the board at a glance; any other link is its Open Graph card, read by control
+// (an issue, a PR the team mirrors, a run, a deploy, a workspace) is a
+// small live card; any other link is its Open Graph card, read by control
 // so this browser never contacts the site. Control draws them for the
 // reader (a link to something they can't see has no card), and takes the
 // message numbers, not the links: one request answers for every message
@@ -18,14 +18,22 @@
 // the answer and who gave it. It's a card as wide as the others: the row's
 // list measures its own width (a container), so in a column that fits its
 // cards to their content it would have none, and show only its mark (#1593).
+//
+// A Doc's or a board's link, and its bare id (`pdc_…`, `brd_…`), is drawn
+// in the message's text as a chip of its kind's icon and its title now
+// (Arugula #1749): control answers them with the cards (`chips`), by what
+// the message wrote, for the reader alone. Someone who can't see it gets
+// none, and the plain link or id stays, with nothing of it said. A link is
+// drawn once: a board is its chip, and has no card (#627's) any more.
 
-import { useEffect, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { platformFetch, refusalOf } from "../maintenance";
 import { Time } from "../ui/time";
-import "../boards/bar.css";
-import { askNeed, epicLine } from "../boards/text";
+import { askNeed } from "../boards/text";
 import { boards } from "../boards/store";
 import { chat } from "../chat-store";
+import { ForgeRef } from "../kit/forge-ref";
 import { NeedList, NeedRow, type NeedOption } from "../kit/need-row";
 import type { BoardAnsweredAsk, BoardAsk } from "../proto";
 import { CloseIcon, IssueIcon } from "../ui/icons";
@@ -49,23 +57,16 @@ export type Preview =
       id?: string | null;
       checks?: "running" | "passed" | "failed" | null;
     }
-  | {
-      kind: "board";
-      url: string;
-      title: string;
-      goal: string | null;
-      done: number;
-      review: number;
-      doing: number;
-      total: number;
-      needs_you: number;
-      lead: string | null;
-      closed: boolean;
-      note: string | null;
-      at: number;
-    }
   | { kind: "ask"; url: string; board: string; board_title: string; issue: number | null; ask: BoardAsk; answered: BoardAnsweredAsk | null }
   | { kind: "web"; url: string; site: string; title: string; description: string; image: string | null };
+
+/** A Doc or a board a message names (Arugula #1749): `ref` is what it wrote,
+ * a link without its fragment or a bare id; `url` its page. */
+export type LinkChip = { ref: string; kind: "doc" | "board"; id: string; title: string; url: string };
+
+/** What control says of one message's links: its cards and its chips. */
+export type Linked = { cards: Preview[]; chips: LinkChip[] };
+const NONE: Linked = { cards: [], chips: [] };
 
 // Polled, not pushed: a card's object changes in tables that know nothing of
 // chat, and finding the rooms whose messages link to it would be a search of
@@ -88,20 +89,22 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 // ---- batching: one request per room per moment
 
-const waiting = new Map<string, Map<number, Array<(p: Preview[]) => void>>>();
+const waiting = new Map<string, Map<number, Array<(p: Linked) => void>>>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-/** The cards under one message, asked together with every other message
- * asked for in the next 40 ms in the same room. [] on any failure: a link
- * that can't be unfurled is the plain link. */
-export function request(room: string, seq: number): Promise<Preview[]> {
+/** The cards and chips of one message, asked together with every other
+ * message asked for in the next 40 ms in the same room. None on any
+ * failure: a link that can't be unfurled is the plain link. */
+export function request(room: string, seq: number): Promise<Linked> {
   return new Promise((done) => {
-    const r = waiting.get(room) ?? new Map<number, Array<(p: Preview[]) => void>>();
+    const r = waiting.get(room) ?? new Map<number, Array<(p: Linked) => void>>();
     r.set(seq, [...(r.get(seq) ?? []), done]);
     waiting.set(room, r);
     timer ??= setTimeout(flush, 40);
   });
 }
+
+type Answer = { previews: Record<string, Preview[]>; chips?: Record<string, LinkChip[]> };
 
 function flush() {
   timer = undefined;
@@ -111,24 +114,25 @@ function flush() {
     const all = [...seqs.keys()];
     for (let i = 0; i < all.length; i += 50) {
       const part = all.slice(i, i + 50);
-      call<{ previews: Record<string, Preview[]> }>("GET", `/api/chat/rooms/${enc(room)}/previews?seqs=${part.join(",")}`)
-        .then((r) => r.previews)
-        .catch(() => ({}) as Record<string, Preview[]>)
+      // A control from before chips (Arugula #1749) sends none.
+      call<Answer>("GET", `/api/chat/rooms/${enc(room)}/previews?seqs=${part.join(",")}`)
+        .catch((): Answer => ({ previews: {} }))
         .then((got) => {
-          for (const seq of part) for (const done of seqs.get(seq) ?? []) done(got[String(seq)] ?? []);
+          for (const seq of part) for (const done of seqs.get(seq) ?? []) done({ cards: got.previews[String(seq)] ?? [], chips: got.chips?.[String(seq)] ?? [] });
         });
     }
   }
 }
 
-/** Whether a message's text might have a link worth asking about. */
+/** Whether a message's text might have a link worth asking about, or a
+ * Doc's or a board's id. */
 export function mayLink(text: string): boolean {
-  return /https?:\/\//i.test(text);
+  return /https?:\/\/|\b(?:pdc|brd)_[0-9a-f]{8}/i.test(text);
 }
 
 /** A link without its fragment, normalised the way control's link reading
  * does (WHATWG URLs both), or null when it isn't one. */
-function bare(link: string): string | null {
+export function bare(link: string): string | null {
   try {
     const u = new URL(link);
     u.hash = "";
@@ -157,19 +161,19 @@ export function asWritten(text: string, url: string): string {
 
 // ---- the cards
 
-/** The cards under one message. `mine`: its author, who may remove them. */
-export function MessagePreviews({ room, seq, text, mine }: { room: string; seq: number; text: string; mine: boolean }) {
-  const [cards, setCards] = useState<Preview[]>([]);
-  const [removed, setRemoved] = useState(false);
+/** One message's cards and chips, read for its links and asked again
+ * while there's something to keep current; `again` asks now. */
+export function useLinked(room: string, seq: number, text: string): Linked & { again: () => void } {
+  const [got, setGot] = useState<Linked>(NONE);
   const wants = mayLink(text);
-  const ask = () => void request(room, seq).then(setCards);
+  const again = () => void request(room, seq).then(setGot);
   useEffect(() => {
     if (!wants) {
-      setCards([]);
+      setGot(NONE);
       return;
     }
     let live = true;
-    const ask = () => void request(room, seq).then((p) => live && setCards(p));
+    const ask = () => void request(room, seq).then((p) => live && setGot(p));
     ask();
     // Only while there's an object to keep current, and only when seen.
     const t = setInterval(() => {
@@ -180,13 +184,44 @@ export function MessagePreviews({ room, seq, text, mine }: { room: string; seq: 
       clearInterval(t);
     };
   }, [room, seq, text, wants]);
-  if (!wants || removed || cards.length === 0) return null;
+  return { ...got, again };
+}
+
+/** The chips a message's text draws (Arugula #1749), for `ChatMarkdown`'s
+ * `chip`: by the link as written (its fragment kept, a shared Doc's key)
+ * or the bare id. Undefined with none, so the text renders as it was. */
+export function useChips(chips: LinkChip[]): ((ref: string) => ComponentChildren) | undefined {
+  return useMemo(() => {
+    if (chips.length === 0) return undefined;
+    const by = new Map(chips.map((c) => [c.ref, c]));
+    return (ref: string) => {
+      const link = /^https?:/i.test(ref);
+      const c = by.get(link ? (bare(ref) ?? ref) : ref);
+      if (!c) return null;
+      return <ForgeRef of={{ kind: c.kind }} title={c.title} href={link ? ref : c.url} here data-link-chip={c.kind} data-id={c.id} />;
+    };
+  }, [chips]);
+}
+
+/** The cards to draw under a message: the kinds this page draws. A board
+ * is its chip in the text now (Arugula #1749), so a board's card from a
+ * control before that is left out. */
+const KINDS = new Set<string>(["object", "ask", "web"]);
+const shown = (cards: Preview[]) => cards.filter((c) => KINDS.has(c.kind));
+
+/** The cards under one message, as `useLinked` read them. `mine`: its
+ * author, who may remove them. */
+export function MessagePreviews({ room, seq, text, mine, linked }: { room: string; seq: number; text: string; mine: boolean; linked: Linked & { again: () => void } }) {
+  const [removed, setRemoved] = useState(false);
+  const { again: ask } = linked;
+  const cards = shown(linked.cards);
+  if (!mayLink(text) || removed || cards.length === 0) return null;
   return (
     <div class="link-cards" data-link-cards>
       {cards.map((card) => {
         // #879: the link as written, a Doc's key with it.
         const c = { ...card, url: asWritten(text, card.url) };
-        return c.kind === "object" ? <ObjectCard key={card.url} c={c} /> : c.kind === "board" ? <BoardCard key={card.url} c={c} /> : c.kind === "ask" ? <AskCard key={card.url} c={c} again={ask} /> : <WebCard key={card.url} c={c} />;
+        return c.kind === "object" ? <ObjectCard key={card.url} c={c} /> : c.kind === "ask" ? <AskCard key={card.url} c={c} again={ask} /> : <WebCard key={card.url} c={c} />;
       })}
       {mine && (
         <button
@@ -234,38 +269,6 @@ function ObjectCard({ c }: { c: Extract<Preview, { kind: "object" }> }) {
         {c.who ? `${c.who} · ` : ""}
         <Time at={Math.min(c.at, Date.now())} />
       </span>
-    </a>
-  );
-}
-
-function BoardCard({ c }: { c: Extract<Preview, { kind: "board" }> }) {
-  // The board's own words and segments; `proven` is the board page's, not the card's.
-  const e = epicLine({ ...c, proven: 0 });
-  return (
-    <a class="link-card object board-link" href={c.url} data-link-card-object data-what="board" data-link-card-board>
-      <span class="link-card-top">
-        <span class="link-card-what">Board</span>
-        {c.closed && (
-          <span class="link-card-mark" data-link-card-state>
-            <StateMark state="done" word="closed" />
-          </span>
-        )}
-      </span>
-      <span class="link-card-title">{c.title}</span>
-      {c.goal && <span class="link-card-desc" data-link-card-goal>{c.goal}</span>}
-      {c.total > 0 && (
-        <span class="board-bar" role="progressbar" aria-valuemin={0} aria-valuemax={c.total} aria-valuenow={c.done} aria-label={`${c.done} of ${c.total} done`}>
-          {e.segments.map((s) => (
-            <i key={s.lane} data-lane={s.lane} style={{ width: `${s.pct}%` }} />
-          ))}
-        </span>
-      )}
-      <span class="link-card-meta" data-link-card-progress>
-        {c.total > 0 ? `${c.done} of ${c.total} done` : "No work yet"}
-        {c.needs_you > 0 && <b class="link-card-needs" data-link-card-needs-you>{` · ${c.needs_you} need you`}</b>}
-      </span>
-      {c.lead && <span class="link-card-meta" data-link-card-lead>Led by {c.lead}</span>}
-      {c.closed && c.note && <span class="link-card-desc" data-link-card-note>{c.note}</span>}
     </a>
   );
 }
