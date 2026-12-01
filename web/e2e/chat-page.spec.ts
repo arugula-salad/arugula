@@ -379,6 +379,22 @@ test.describe("Tags (Arugula #1522)", () => {
     await expect(card(4)).toHaveText(["lab working…"]);
   });
 
+  test("a staff room's or an issue thread's plain post shows no receipt for the lead the room tells; a mention or a read does (Arugula #1751)", async ({ page }) => {
+    await open(page, `/p/${P}/chat/dm_00000003`);
+    const staff = page.locator('[data-room-view="dm_00000003"]');
+    await expect(staff.locator('[data-msg="1"]')).toBeVisible();
+    await expect(staff.locator('[data-msg="1"] .receipt-icon')).toHaveCount(0);
+    await expect(staff.locator('[data-msg="2"] .receipt-icon')).toHaveAttribute("data-receipt", "1");
+    await expect(staff.locator('[data-msg="3"] .receipt-icon')).toHaveAttribute("data-tone", "quiet");
+    await page.goto(`/p/${P}/chat/ob_00000009`);
+    const issue = page.locator('[data-room-view="ob_00000009"]');
+    await expect(issue.locator('[data-msg="1"]')).toBeVisible();
+    // A plain post reached the thread's lead, and the lead's own its starter: no icon.
+    await expect(issue.locator('[data-msg="1"] .receipt-icon')).toHaveCount(0);
+    await expect(issue.locator('[data-msg="2"] .receipt-icon')).toHaveCount(0);
+    await expect(issue.locator('[data-msg="3"] .receipt-icon')).toHaveAttribute("data-receipt", "1");
+  });
+
   test("a thread agent's read mark is a row in its reply's receipt, not a pill of its own (#1560)", async ({ page }) => {
     await open(page, `/p/${P}/chat/${AGENTS}`);
     await page.locator('[data-thread-footer="2"]').click();

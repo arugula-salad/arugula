@@ -4,21 +4,23 @@
 // like a reaction's: each agent, by machine or by session of one
 // (`@machine/session`, #875), and its state in plain words. Control says
 // each when the machine's daemon answers, and again when its agent replies.
-// A thread's agents that have read this far (#646) read it. A board
-// channel's lead gets every post there by leading it: no icon says so
-// (Arugula #1739), or every post, people's too, would carry one.
+// A thread's agents that have read this far (#646) read it. Whom the room
+// itself tells of every post (a board channel's lead, a staff room's chief
+// of staff, an issue thread's lead and its starter) gets it by the room: no
+// icon says so until it reads it (Arugula #1739, #1751), or every post,
+// people's too, would carry one.
 
 import { useRef, useState } from "preact/hooks";
-import type { ChatMentionStatus, ChatMessage, ChatRoom, ChatThreadAgent } from "../proto";
+import type { ChatMentionStatus, ChatMessage, ChatRoom, ChatRoomLead, ChatThreadAgent } from "../proto";
 import { chatAgentName, type LedBoard } from "../agent-name";
 import { usePlatformApi } from "../platform-api";
 import { CheckIcon, DotIcon, MachineIcon } from "../ui/icons";
 import { Popover, pressedShut } from "../ui/menu";
 import { Chip } from "../ui/state-chip";
-import { isAgentRoom } from "./agent-rooms";
+import { isAgentRoom, isBoardChannel } from "./agent-rooms";
 import { machineHandle, sessionSlug } from "./agents";
 import { typesMachine } from "./mention-typed";
-import { useLedBoards } from "./project-boards";
+import { useLedBoards, useProjectBoards } from "./project-boards";
 
 /** A row: an agent's status. */
 type Row = ChatMentionStatus;
@@ -103,11 +105,14 @@ export function mentionWho(s: Row, boards: readonly LedBoard[] = []): string {
 export function MentionStatus({ room, m, seen = [], insert }: { room: ChatRoom; m: ChatMessage; seen?: ChatThreadAgent[]; insert?: (text: string) => void }) {
   const { nav } = usePlatformApi();
   const led = useLedBoards();
+  const board = isBoardChannel(room) ? room.target : null;
+  const boardLead = useProjectBoards(board ? (room.project ?? undefined) : undefined)?.find((b) => b.id === board)?.lead;
   const [open, setOpen] = useState<"hover" | "tap" | null>(null);
   const from = useRef<HTMLButtonElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const agents = isAgentRoom(room);
-  const lines: Row[] = (m.mention_status ?? []).filter((s) => agents || !routed(s.state) || !s.machine_name || typesMachine(m.text ?? "", s.machine_name));
+  const lead = room.lead ?? boardLead;
+  const lines: Row[] = (m.mention_status ?? []).filter((s) => (agents || !routed(s.state) || !s.machine_name || typesMachine(m.text ?? "", s.machine_name)) && (mentionTone(s.state) === "quiet" || !implied(lead, m, s)));
   for (const a of seen) {
     const i = lines.findIndex((s) => s.machine === a.id && sessionSlug(s.for_session || s.session || a.name) === sessionSlug(a.name));
     const was = lines[i];
@@ -169,4 +174,15 @@ export function MentionStatus({ room, m, seen = [], insert }: { room: ChatRoom; 
       )}
     </span>
   );
+}
+
+/** Whether `s` is a delivery the room implies (Arugula #1751): to its lead
+ * (a board channel's, a staff room's chief of staff, an issue thread's), or,
+ * for the lead's own post, to another session on its machine (the issue
+ * thread's starter, #1678), and not to one the post names. */
+function implied(lead: ChatRoomLead | undefined, m: ChatMessage, s: Row): boolean {
+  if (!lead || lead.machine !== s.machine) return false;
+  if (m.mentions.includes(`machine:${s.machine}`) || m.tags?.some((t) => t.kind === "cos" || t.kind === "board")) return false;
+  const leads = sessionSlug(s.for_session || s.session || lead.session) === sessionSlug(lead.session);
+  return leads || (m.agent?.machine === lead.machine && sessionSlug(m.agent.session ?? "") === sessionSlug(lead.session));
 }
