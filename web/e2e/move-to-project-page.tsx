@@ -20,6 +20,7 @@ import { FeedbackLayer } from "../src/shared/ui/feedback";
 import { platformApi } from "../src/platform/api";
 import { PlatformPage } from "../src/platform/page";
 import { localBackend, setSeenBackend } from "../src/shared/seen";
+import { chat } from "../src/shared/chat-store";
 
 const moved: [string, string, string][] = [];
 (window as unknown as { __movedDocs: typeof moved }).__movedDocs = moved;
@@ -29,6 +30,8 @@ const links: string[] = [];
 (window as unknown as { __links: typeof links }).__links = links;
 
 setSeenBackend(localBackend());
+// What control pushes (a board changed), as a spec tells it (docs-place.spec.ts).
+(window as unknown as { __chat: typeof chat }).__chat = chat;
 
 const root = document.getElementById("root")!;
 root.classList.add("frame");

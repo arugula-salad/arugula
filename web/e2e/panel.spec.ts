@@ -205,6 +205,28 @@ test("a peeked session opens on its terminal, live in a well (#1617); v flips to
   await expect(panel(page).locator(`[data-kit=well] [data-panel-terminal="${term}"] .xterm`)).toBeVisible({ timeout: 20_000 });
 });
 
+test("an agent block's terminal draws a turn that starts after the page loaded, as it happens (#1736)", async ({ page }) => {
+  await suiteIsListed(page);
+  const { agent } = await overview(page);
+  const host = await suiteHost(page);
+  const key = await keyOf(page, agent);
+  expect(key).toMatch(/^agent:m_suite:/);
+  await say(page, [{ ...paneItem(host, agent), title: "Which colour?" }]);
+  await row(page, `${host}.${agent}:1`).locator("button[aria-expanded]").first().click();
+  await expect(panel(page).locator(`[data-tab="${key}"]`)).toHaveAttribute("aria-selected", "true");
+  await expect(panel(page).locator('[data-panel-view="terminal"]')).toHaveAttribute("aria-pressed", "true");
+  // Its conversation so far, from the page's first look at it.
+  const well = panel(page).locator(`[data-kit=well] [data-panel-terminal="${agent}"]`);
+  await expect(well).toContainText("hello", { timeout: 20_000 });
+  // A turn the page didn't load: its machine is told, not the panel.
+  await page.evaluate(
+    (id) => fetch(`/api/blocks/${id}/call/send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "look: sent after the page loaded", files: [] }) }),
+    agent,
+  );
+  await expect(well).toContainText("look: sent after the page loaded", { timeout: 20_000 });
+  await expect(well).toContainText("Saw 0 image(s) []", { timeout: 20_000 });
+});
+
 test("Claude Code in a terminal: its whole conversation, its tool calls folded; it follows at the bottom and stays where you scrolled; none found says so (#1591)", async ({ page }) => {
   await overview(page);
   const host = await suiteHost(page);

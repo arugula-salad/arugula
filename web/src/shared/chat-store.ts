@@ -179,7 +179,8 @@ export class ChatStore {
   private objects = new Map<string, Set<() => void>>();
 
   /** Call `fn` when what `target`'s thread is on changes, or the stream
-   * comes back after missing what might have. */
+   * comes back after missing what might have. A `target` ending in `*` is
+   * any object whose id starts with the rest (`brd_*`: any board). */
   onObject(target: string, fn: () => void): () => void {
     const fns = this.objects.get(target) ?? new Set<() => void>();
     this.objects.set(target, fns.add(fn));
@@ -190,7 +191,8 @@ export class ChatStore {
   }
 
   private objectChanged(target?: string) {
-    for (const [t, fns] of this.objects) if (target === undefined || t === target) fns.forEach((fn) => fn());
+    const hit = (t: string) => target === undefined || t === target || (t.endsWith("*") && target.startsWith(t.slice(0, -1)));
+    for (const [t, fns] of this.objects) if (hit(t)) fns.forEach((fn) => fn());
   }
 
   private emit() {

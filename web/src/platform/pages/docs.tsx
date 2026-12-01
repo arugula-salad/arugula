@@ -391,12 +391,17 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
     setView(v);
     setMissing(null);
   };
+  const linkedSeen = useRef(0);
+  const linkedAgain = () => {
+    const n = ++linkedSeen.current;
+    boards.ofDoc(project, doc).then(
+      (b) => n === linkedSeen.current && setOnBoards(b.boards),
+      () => n === linkedSeen.current && setOnBoards([]),
+    );
+  };
   const again = () => {
     const n = ++seen.current;
-    boards.ofDoc(project, doc).then(
-      (b) => n === seen.current && setOnBoards(b.boards),
-      () => n === seen.current && setOnBoards([]),
-    );
+    linkedAgain();
     projectDocs.get(project, doc).then(
       (v) => {
         if (n !== seen.current) return;
@@ -413,10 +418,19 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
     // The thread is what the platform pushes a change on: open it so there is one.
     projectDocs.thread(doc).catch(() => {});
     const off = chat.onObject(doc, again);
+    // A board that links it (or stops) changes the board, not the Doc: its
+    // Linked reads again (Arugula #1736), once a burst of board changes settles.
+    let soon: ReturnType<typeof setTimeout> | undefined;
+    const offBoards = chat.onObject("brd_*", () => {
+      clearTimeout(soon);
+      soon = setTimeout(linkedAgain, 400);
+    });
     const back = () => document.visibilityState === "visible" && again();
     document.addEventListener("visibilitychange", back);
     return () => {
       off();
+      offBoards();
+      clearTimeout(soon);
       document.removeEventListener("visibilitychange", back);
     };
   }, [project, doc]);
