@@ -3,7 +3,7 @@
   "commit": "d52447f0289d501881da67905b9d448e7f8641c3",
   "branch": "main",
   "state": "pending",
-  "at": "2026-12-01T16:01:35Z",
+  "at": "2026-12-01T16:03:06Z",
   "phases": {
     "lint": {
       "verdict": "pending",
@@ -11,20 +11,20 @@
       "runs": [
         {
           "name": "lint",
-          "id": 142764839257,
-          "conclusion": "success",
-          "url": "https://github.com/arugula-salad/arugula/actions/runs/46681782287/job/142764839257"
+          "id": 142781143273,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46686164754/job/142781143273"
         },
         {
           "name": "changes",
-          "id": 142764838840,
+          "id": 142781143792,
           "conclusion": "success",
-          "url": "https://github.com/arugula-salad/arugula/actions/runs/46681782287/job/142764838840"
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46686164754/job/142781143792"
         },
         {
           "name": "suite-changed",
           "id": 142780597598,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/46686164749/job/142780597598"
         }
       ]
@@ -75,6 +75,12 @@
       "verdict": "pass",
       "build": "newest",
       "runs": [
+        {
+          "name": "e2e",
+          "id": 142781377538,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46686164754/job/142781377538"
+        },
         {
           "name": "e2e (1)",
           "id": 142767814192,
@@ -203,9 +209,9 @@
       "runs": [
         {
           "name": "desktop",
-          "id": 142765020221,
+          "id": 142780774821,
           "conclusion": "skipped",
-          "url": "https://github.com/arugula-salad/arugula/actions/runs/46681782158/job/142765020221"
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46686165527/job/142780774821"
         }
       ]
     }
