@@ -378,7 +378,47 @@ test.describe("on a computer", () => {
     await expect(panel.locator('[data-tab="chief"]')).toHaveAttribute("aria-selected", "true");
   });
 
-  test("a running chief of staff has Restart: after one confirm it starts a new one on the same machine through Start's path, closes nothing itself, and the room ends led by the new block (Arugula #1500)", async ({ page }) => {
+  test("a post from the chief of staff's composer shows no receipt for the chief of staff, as control sends it (machine mentioned, session renamed); one that names an agent does (Arugula #1751)", async ({ page }) => {
+    await staffRoomOn(page, { machine: "m_laptop", machine_name: "laptop", session: "Chief of staff" });
+    // Control, for each post: the lead's `machine:<id>` in its mentions though the text has none,
+    // and a status with no session named, its session the daemon's routed one (renamed since).
+    await page.evaluate(() => {
+      const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+      const said: unknown[] = [];
+      const before = window.fetch;
+      window.fetch = async (input, init) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+        if (url.pathname !== "/api/chat/rooms/dm_cos/messages") return before(input, init);
+        if (init?.method !== "POST") {
+          const { room } = (await (await before(input, init)).json()) as { room: { last: number } };
+          return json({ room: { ...room, last: said.length }, messages: said, more: false });
+        }
+        const { text } = JSON.parse(String(init.body)) as { text: string };
+        const seq = said.length + 1;
+        const named = text.includes("@laptop/lab");
+        said.push({
+          seq, at: Date.now(), author: "acct_a", name: "Sam", text, quote: null, pane: null, mentions: ["machine:m_laptop"], edited: null, deleted: null, imported: null, agent: null, reactions: [], files: [], pinned: false, also: false,
+          mention_status: [named ? { machine: "m_laptop", machine_name: "laptop", for_session: "lab", session: "lab", state: "delivered" } : { machine: "m_laptop", machine_name: "laptop", session: "chief-of-staff-2", state: seq === 1 ? "working" : "read" }],
+        });
+        return json({ seq, mentions: ["machine:m_laptop"], unreached: [] });
+      };
+    });
+    const panel = page.locator("[data-kit=panel]");
+    const room = panel.locator('[data-ov-staff="dm_cos"]');
+    await expect(panel.locator(".k-composer-to")).toHaveText("staff room · laptop");
+    const composer = panel.locator("textarea");
+    for (const text of ["What merged today?", "Thanks.", "@laptop/lab rerun the lab too."]) {
+      await composer.fill(text);
+      await composer.press("Enter");
+      await expect(composer).toHaveValue("");
+    }
+    await expect(room.locator('[data-msg="3"]')).toBeVisible();
+    await expect(room.locator('[data-msg="1"] .receipt-icon')).toHaveCount(0);
+    await expect(room.locator('[data-msg="2"] .receipt-icon')).toHaveCount(0);
+    await expect(room.locator('[data-msg="3"] .receipt-icon')).toHaveAttribute("data-receipt", "1");
+  });
+
+  test("a running chief of staff has Restart:after one confirm it starts a new one on the same machine through Start's path, closes nothing itself, and the room ends led by the new block (Arugula #1500)", async ({ page }) => {
     const { head } = await staffRoomOn(page, { machine: "m_laptop", machine_name: "laptop", session: "old chief" });
     const panel = page.locator("[data-kit=panel]");
     await expect(head).toHaveAttribute("data-panel-state", "idle");
