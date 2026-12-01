@@ -129,7 +129,9 @@ impl From<String> for NotKept {
 /// issue), or why it wasn't tried or was refused. `session`: the starter's
 /// name, which holds the row from now (Arugula #765). The block itself leads
 /// the issue's thread (Arugula #1439): a post there is told to it. One with no
-/// name yet leads it once it has one ([`lead_when_named`]).
+/// name yet leads it once it has one ([`lead_when_named`]). `starter`: the
+/// session here that started it (Arugula #1678), told the block's own posts
+/// in that thread.
 pub async fn keep(
     app: &Arc<App>,
     home: Option<String>,
@@ -137,26 +139,28 @@ pub async fn keep(
     pane: PaneId,
     take: bool,
     session: Option<String>,
+    starter: Option<String>,
 ) -> Result<Vec<WorkBoard>, NotKept> {
-    keep_as(app, home, issue, pane, take, session, None).await
+    keep_as(app, home, issue, pane, take, (session, starter), None).await
 }
 
 /// [`keep`], for a block a ladder start opened (aru-143): `ticket` is its
 /// start ticket's `jti`, which control counts against the board's grant.
+/// `(session, starter)` as [`keep`] takes them.
 pub async fn keep_as(
     app: &Arc<App>,
     home: Option<String>,
     issue: &str,
     pane: PaneId,
     take: bool,
-    session: Option<String>,
+    (session, starter): (Option<String>, Option<String>),
     ticket: Option<String>,
 ) -> Result<Vec<WorkBoard>, NotKept> {
     let lead = crate::agent_mentions::session_name(app, pane).await;
     let named = lead.is_some();
-    let boards = attach(app, home.clone(), issue, pane, take, session, lead, ticket).await?;
+    let boards = attach(app, home.clone(), issue, pane, take, session, (lead, starter.clone()), ticket).await?;
     if !named {
-        lead_when_named(app.clone(), home, issue.to_owned(), pane);
+        lead_when_named(app.clone(), home, issue.to_owned(), pane, starter);
     }
     if !boards.is_empty()
         && let Some(b) = app.mux.api(|r| Api::Block(pane, r)).await.flatten()
@@ -173,9 +177,10 @@ const NAME_WAIT: Duration = Duration::from_secs(600);
 /// A block started on an issue with no name yet leads the issue's thread
 /// once it has one (Arugula #1439): an agent its starter didn't title goes by
 /// the title its session gives itself, after its first turn. It is attached
-/// again with its name, which changes nothing else for a block on its rows.
+/// again with its name, which changes nothing else for a block on its rows,
+/// and its `starter`, kept with the lead (Arugula #1678).
 /// Given up when the pane is gone or after [`NAME_WAIT`].
-fn lead_when_named(app: Arc<App>, home: Option<String>, issue: String, pane: PaneId) {
+fn lead_when_named(app: Arc<App>, home: Option<String>, issue: String, pane: PaneId, starter: Option<String>) {
     crate::task::spawn(async move {
         let deadline = tokio::time::Instant::now() + NAME_WAIT;
         while tokio::time::Instant::now() < deadline {
@@ -184,7 +189,7 @@ fn lead_when_named(app: Arc<App>, home: Option<String>, issue: String, pane: Pan
                 return;
             }
             if let Some(name) = crate::agent_mentions::session_name(&app, pane).await {
-                match attach(&app, home, &issue, pane, false, None, Some(name), None).await {
+                match attach(&app, home, &issue, pane, false, None, (Some(name), starter), None).await {
                     Ok(_) => debug!(pane, issue, "a block leads its issue's thread, by the name it has now"),
                     Err(why) => debug!(pane, issue, "a block doesn't lead its issue's thread: {why}"),
                 }
@@ -200,7 +205,7 @@ fn lead_when_named(app: Arc<App>, home: Option<String>, issue: String, pane: Pan
 /// boards, none when it isn't on one. It leads no thread: it wasn't started
 /// on the issue.
 pub async fn keep_inferred(app: &App, home: Option<String>, issue: &str, pane: PaneId) -> Vec<WorkBoard> {
-    let boards = match attach(app, home, issue, pane, false, None, None, None).await {
+    let boards = match attach(app, home, issue, pane, false, None, (None, None), None).await {
         Ok(b) => b,
         Err(why) => {
             debug!(pane, issue, "a branch's issue isn't attached: {why}");
@@ -301,7 +306,7 @@ pub async fn issue_project(app: &App, issue: &str, current: Option<&str>) -> Res
 /// (`arugula agent --issue`): nobody waits for its answer.
 pub fn keep_later(app: Arc<App>, issue: String, take: bool, pane: PaneId) {
     crate::task::spawn(async move {
-        match keep(&app, None, &issue, pane, take, None).await {
+        match keep(&app, None, &issue, pane, take, None, None).await {
             Ok(boards) => debug!(pane, issue, boards = boards.len(), "a block is on its issue's rows"),
             Err(why) => debug!(pane, issue, "a block started on an issue isn't on a row: {why}"),
         }
@@ -331,7 +336,7 @@ async fn attach(
     pane: PaneId,
     take: bool,
     session: Option<String>,
-    lead: Option<String>,
+    (lead, starter): (Option<String>, Option<String>),
     ticket: Option<String>,
 ) -> Result<Vec<WorkBoard>, NotKept> {
     let Some(enrolled) = app.control.enrolled() else {
@@ -349,6 +354,8 @@ async fn attach(
         pane: pane.to_string(),
         take,
         session,
+        // Kept with the lead: with none, there's nothing to keep it by.
+        starter: lead.as_ref().and(starter),
         lead,
         ticket,
     })
