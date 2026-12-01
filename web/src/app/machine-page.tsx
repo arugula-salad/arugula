@@ -32,7 +32,7 @@ import type { Client } from "../shell/client";
 import { OPS, opPath } from "../shell/ops";
 import type { DocLinkUrl, DocMoveRequest, DocOpened, DocOpenRequest, DocRow } from "../shared/proto.gen";
 import { startShell } from "./new-shell";
-import { notePane } from "../platform/places-kept";
+import { isKeptStep, notePane } from "../platform/places-kept";
 import { popOutIn } from "../shell/ui/panes/pop-out";
 import { MachinesList } from "./machines-list";
 import { sessionName, yours } from "./needs";
@@ -392,7 +392,9 @@ function PaneProject({ project, client, at }: { project: string; client: Client;
   const s = sid === null ? undefined : client.state?.sessions.find((x) => x.id === sid);
   const yours = !!client.state && !client.state.roles;
   const its = s && !inShown(s.project, yours) ? projectOf(s.project, yours, platform.personal()?.id) : null;
-  const to = its && its !== project && platform.project(its) ? pathOf({ page: "machines", project: its, at }, names) : null;
+  // Coming back to a project's kept place, a pane that has since moved to another project isn't followed: the project opens at its own page (Arugula #1606).
+  const restored = useRef(isKeptStep()).current;
+  const to = its && its !== project && platform.project(its) ? (restored ? pathOf({ page: "project", project }, names) : pathOf({ page: "machines", project: its, at }, names)) : null;
   useEffect(() => {
     if (to) go(to, true);
   }, [to]);

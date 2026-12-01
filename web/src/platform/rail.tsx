@@ -26,7 +26,7 @@ import { currentProject, entryPath, onCurrentProject } from "./current-project";
 import { useInboxCounts } from "./inbox";
 import { leftAt } from "./goto-source";
 import { owners } from "./owners";
-import { placeOf } from "./places-kept";
+import { KEPT_STATE, placeOf } from "./places-kept";
 import { names, roomPath } from "./links";
 import { follow, go, pathOf, useRoute, type Route } from "./router";
 import { controlOrigin, session } from "./session";
@@ -127,7 +127,7 @@ function useMarks(shown: string | undefined): ProjectMark[] {
   return owners(session.projects).flatMap((o) =>
     o.projects.map((p) => {
       const kept = placeOf(p.id);
-      return { id: p.id, name: p.name, here: p.id === shown, count: counts.by.get(p.id) ?? 0, left: leftAt(kept), go: () => go(kept ?? pathOf({ page: "project", project: p.id }, names)) };
+      return { id: p.id, name: p.name, here: p.id === shown, count: counts.by.get(p.id) ?? 0, left: leftAt(kept), go: () => (kept ? go(kept, false, KEPT_STATE) : go(pathOf({ page: "project", project: p.id }, names))) };
     }),
   );
 }

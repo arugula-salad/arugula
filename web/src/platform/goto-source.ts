@@ -17,7 +17,7 @@ import { settingsPlaces } from "./settings/scopes";
 import { ownedProjects, openNewProject } from "./new-project";
 import { owners } from "./owners";
 import { parse } from "./paths";
-import { placeOf } from "./places-kept";
+import { KEPT_STATE, placeOf } from "./places-kept";
 import { current, go, pathOf, type Route } from "./router";
 import { session } from "./session";
 import { signOut } from "./signin";
@@ -67,7 +67,7 @@ function items(scope: "all" | "projects"): GoItem[] {
       title: leftAt(kept),
       state: n ? "asks" : undefined,
       note: n ? `${n} for you` : undefined,
-      run: () => go(kept ?? at("project", p.id)),
+      run: () => (kept ? go(kept, false, KEPT_STATE) : go(at("project", p.id))),
     };
   };
   const all = owners(session.projects);
