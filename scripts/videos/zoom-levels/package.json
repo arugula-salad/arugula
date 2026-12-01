@@ -1,0 +1,1 @@
+{"name":"arugula-zoom-levels","private":true,"type":"module","engines":{"node":">=22"},"scripts":{"preview":"node server.mjs"},"dependencies":{"@playwright/test":"1.63.0","d3-interpolate":"3.0.2","d3-ease":"3.0.2","@fontsource-variable/big-shoulders-display":"5.3.0","@fontsource/arimo":"5.3.0","@fontsource/jetbrains-mono":"5.3.0"}}
