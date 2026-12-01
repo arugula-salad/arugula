@@ -7,8 +7,8 @@
 // A thread's agents that have read this far (#646) read it. Whom the room
 // itself tells of every post (a board channel's lead, a staff room's chief
 // of staff, an issue thread's lead and its starter) gets it by the room: no
-// icon says so until it reads it (Arugula #1739, #1751), or every post,
-// people's too, would carry one.
+// icon says so, nor that it read or answered it (Arugula #1739, #1751), or
+// every post, people's too, would carry one. A post that names it shows it.
 
 import { useRef, useState } from "preact/hooks";
 import type { ChatMentionStatus, ChatMessage, ChatRoom, ChatRoomLead, ChatThreadAgent } from "../proto";
@@ -112,8 +112,9 @@ export function MentionStatus({ room, m, seen = [], insert }: { room: ChatRoom; 
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const agents = isAgentRoom(room);
   const lead = room.lead ?? boardLead;
-  const lines: Row[] = (m.mention_status ?? []).filter((s) => (agents || !routed(s.state) || !s.machine_name || typesMachine(m.text ?? "", s.machine_name)) && (mentionTone(s.state) === "quiet" || !implied(lead, m, s)));
+  const lines: Row[] = (m.mention_status ?? []).filter((s) => (agents || !routed(s.state) || !s.machine_name || typesMachine(m.text ?? "", s.machine_name)) && !implied(lead, m, s));
   for (const a of seen) {
+    if (implied(lead, m, { machine: a.id, machine_name: a.machine_name, session: a.name, state: "read" })) continue;
     const i = lines.findIndex((s) => s.machine === a.id && sessionSlug(s.for_session || s.session || a.name) === sessionSlug(a.name));
     const was = lines[i];
     if (!was) lines.push({ machine: a.id, machine_name: a.machine_name, session: a.name, state: "read" });

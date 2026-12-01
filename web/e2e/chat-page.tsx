@@ -183,7 +183,7 @@ const messages: Record<string, ChatMessage[]> = {
   ],
   // The staff room and an issue's thread tell their lead of every post, and
   // the issue's starter of its lead's own (#1678): control keeps a status of
-  // each, shown only once read, or for a mention (Arugula #1751).
+  // each, shown only for a mention, never for a read (Arugula #1751).
   dm_00000003: [
     msg(1, "Sam", "What's left before the cut?", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: COS.session, state: "working" }] }),
     msg(2, "Sam", "@dust/lab rerun the lab too.", { mentions: ["machine:m_dust"], mention_status: [{ machine: "m_dust", machine_name: "dust", for_session: "lab", session: "lab", state: "delivered" }] }),
@@ -197,7 +197,8 @@ const messages: Record<string, ChatMessage[]> = {
   // Design lift's channel: a post reaches its lead (#1536), shown as the lead (#1560).
   ob_00000002: [
     // Control's summary misses a lead its text-mention path told (#1536); the status has it.
-    msg(1, "Sam", "Rebase on main before the cut, please.", {
+    msg(1, "Sam", "@dust/design-lift rebase on main before the cut, please.", {
+      mentions: ["machine:m_dust"],
       ...said([], { leads: [] }),
       mention_status: [{ machine: "m_dust", machine_name: "dust", session: "Design lift", state: "read" }],
     }),
@@ -205,6 +206,8 @@ const messages: Record<string, ChatMessage[]> = {
     // A plain post: control keeps no status of the lead it reached by leading the channel, and shows none (Arugula #1739).
     msg(3, "Jake", "Is the cut today or tomorrow?"),
     { ...msg(4, "Sam", "@geek rerun the lab, please."), mention_status: [{ machine: "m_geek", machine_name: "geek", state: "working", session: "lab" }] },
+    // The lead read a plain post: still no icon (Arugula #1751).
+    { ...msg(5, "Jake", "Thanks."), mention_status: [{ machine: "m_dust", machine_name: "dust", session: "Design lift", state: "read" }] },
   ],
 };
 
