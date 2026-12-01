@@ -19,12 +19,14 @@
   background: var(--section);
 }
 
-/* Joy (#1687): the place's glow behind the rail, the top bar and the gaps, and a page's title on a wash of its hue (a board's own), at half the Doc's strength so every word keeps 4.5:1 (look.test.mjs). */
+/* Joy (#1687): the place's glow behind the rail, the top bar and the gaps, and a page's title on a wash of its hue (a board's own), padded inside it (#1716), at half the Doc's strength so every word keeps 4.5:1 (look.test.mjs). */
 html[data-place] .platform {
   background: radial-gradient(70% 60% at 0 0, color-mix(in srgb, var(--place) 7%, transparent), transparent), radial-gradient(60% 50% at 100% 0, color-mix(in srgb, var(--joy-3) 5%, transparent), transparent), var(--section);
 }
 html[data-place] .platform :is(.k-rail, .k-top) { background: none; }
 html[data-place] :is(.ov-title, .board-desk-name, .chat-head, .doc-head) {
+  padding: 14px 16px;
+  border-radius: var(--radius);
   background: radial-gradient(90% 140% at 0 0, color-mix(in srgb, var(--id, var(--place)) 8%, transparent), transparent 70%);
 }
 

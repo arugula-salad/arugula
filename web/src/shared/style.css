@@ -4947,6 +4947,7 @@ html[data-scheme="light"] .doc {
   margin: 0 0 36px;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--doc-line);
+  border-radius: var(--radius) var(--radius) 0 0;
 }
 
 .doc-head-row {
@@ -5130,9 +5131,10 @@ html[data-scheme="light"] .doc {
   font-size: var(--text-doc);
 }
 
+/* A Doc in a pane or filling it heads it as the Overview's title does (#1716). */
 .doc-head-fill .doc-title {
-  font-size: var(--text-xl);
-  line-height: 1.2;
+  font-size: var(--text-display);
+  line-height: 1.05;
 }
 
 /* One line, cut with an ellipsis; a click shows it all. */

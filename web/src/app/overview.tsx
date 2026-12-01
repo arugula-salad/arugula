@@ -643,7 +643,6 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
         <span class="m-meta">
           {moved.length} moving{quiet.length ? ` · ${quiet.length} ${phone ? "quiet" : "not moving"}` : ""}
         </span>
-        {!compact && <span class="ov-head-end m-meta">{phone ? "↵ opens its desk" : "↵ opens a row"}</span>}
       </header>
       {views !== null && o.boards.length === 0 && closedWeek.length === 0 ? (
         <p class="ov-quiet" data-ov-empty>

@@ -75,4 +75,6 @@ test("the page's root says which place you're in, and its hue, as you move (#168
   await page.locator("[data-rail] [data-open-overview]").click();
   await expect(root).toHaveAttribute("data-place", "overview");
   await expect(page.locator("[data-ov-title]")).toHaveCSS("background-image", /radial-gradient/);
+  // Its words sit inside the wash, not flush against its edges (#1716).
+  await expect(page.locator("[data-ov-title]")).toHaveCSS("padding", "14px 16px");
 });
