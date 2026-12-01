@@ -163,7 +163,7 @@ a.k-row-line {
 .k-row.is-need .k-row-kind {
   color: var(--needs);
 }
-/* A need's kind sits by its question, which wraps to two lines, then cuts (Arugula #1738). */
+/* A need's kind sits by its question: two lines, then cut (#1738); on a phone, all of it (Arugula #1750). */
 .k-row[data-need] .k-row-kind {
   text-align: right;
 }
@@ -173,6 +173,11 @@ a.k-row-line {
   white-space: normal;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .k-row[data-need] .k-row-title {
+    display: block;
+  }
 }
 /* A teammate's need row is neutral (Arugula #1469): its mark isn't amber. */
 .k-row.is-plain[data-need] [data-state] > .k-mark {
@@ -1220,12 +1225,7 @@ a.k-ref:hover {
    columns, as Machines' sit. Every divider drags; a title row drags its pane
    to an edge of another (the half it would take shows) or onto a tab; the
    controls are always shown. */
-.k-tree {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-}
+.k-tree,
 .k-tree-split {
   display: flex;
   flex: 1;

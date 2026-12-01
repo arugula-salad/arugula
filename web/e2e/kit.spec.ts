@@ -133,11 +133,52 @@ test("an ask's long question gets the line's width and wraps before it's cut (Ar
       };
     });
     // No more than the kit's gap between the kind's word and the question (a third
-    // of the screen puts the kind under it); the question two lines, most of the line.
+    // of the screen puts the kind under it); the question two lines (on a phone, at
+    // least two: it isn't cut there, Arugula #1750), most of the line.
     expect(m.gap, `at ${width}`).toBeLessThanOrEqual(10);
-    expect(m.lines, `at ${width}`).toBe(2);
+    if (width > 700) expect(m.lines, `at ${width}`).toBe(2);
+    else expect(m.lines, `at ${width}`).toBeGreaterThanOrEqual(2);
     expect(m.share, `at ${width}`).toBeGreaterThan(0.5);
   }
+});
+
+test("on a phone an ask's question shows in full; on a desktop it's cut after two lines (Arugula #1750)", async ({ page }) => {
+  await open(page);
+  const ask = section(page, "need-row").locator('[data-need="ask"]').first();
+  const title = ask.locator(".k-row-title");
+  const fit = () =>
+    title.evaluate((e) => {
+      // The last word's box: inside the title's, not cut off below it.
+      const words = document.createRange();
+      words.selectNodeContents(e.lastChild!);
+      words.setStart(e.lastChild!, e.textContent!.lastIndexOf(" ") + 1);
+      const last = words.getClientRects()[words.getClientRects().length - 1];
+      const box = e.getBoundingClientRect();
+      return {
+        cut: e.scrollHeight > e.clientHeight,
+        lastShows: last.bottom <= box.bottom + 0.5 && last.right <= box.right + 0.5,
+        lines: Math.round(e.clientHeight / parseFloat(getComputedStyle(e).lineHeight)),
+      };
+    });
+  // phone.png's question (web/screenshots/demo_acp.py), at the phone the spec names.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await title.evaluate((e) => (e.textContent = "Three more tests sleep on the real clock. How should I handle them?"));
+  const phone = await fit();
+  expect(phone.cut).toBe(false);
+  expect(phone.lastShows).toBe(true);
+  await expect(title).toContainText("How should I handle them?");
+  // A desktop keeps #1738's clamp: a question longer than two lines is cut there.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await title.evaluate((e) => (e.textContent = "Three more tests sleep on the real clock. ".repeat(8) + "How should I handle them?"));
+  const desk = await fit();
+  expect(desk.lines).toBe(2);
+  expect(desk.cut).toBe(true);
+  // The same long question, on a phone, shows in full.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const long = await fit();
+  expect(long.cut).toBe(false);
+  expect(long.lastShows).toBe(true);
+  expect(long.lines).toBeGreaterThan(2);
 });
 
 test("tabs, choice, composer and sheet work by keyboard", async ({ page }) => {
