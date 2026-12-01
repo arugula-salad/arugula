@@ -556,7 +556,7 @@ pub const CATALOG: &[EventType] = &[
     EventType {
         name: "board.lead.lost",
         meaning: "A board's lead can't be reached: its pane is gone, or its machine has been offline a while.",
-        matches: &[BOARD, m("machine", "the lead's machine")],
+        matches: &[BOARD, PROJECT, m("machine", "the lead's machine")],
         home: Home::Cloud,
         power: Some("boards.read"),
     },
@@ -812,7 +812,8 @@ mod tests {
     fn a_boards_lost_lead_is_a_cloud_event_a_board_can_be_watched_on() {
         let t = lookup("board.lead.lost").expect("in the catalog");
         let fields: Vec<&str> = t.matches.iter().map(|f| f.name).collect();
-        assert_eq!(fields, ["board", "machine"]);
+        // A project in the match scopes the grant check (Arugula #1723).
+        assert_eq!(fields, ["board", "project", "machine"]);
         assert_eq!((t.home, t.power), (Home::Cloud, Some("boards.read")));
         assert!(data_check(&json!({ "board": "brd_1", "machine": "dust" })).is_ok());
     }

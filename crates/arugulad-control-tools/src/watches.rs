@@ -1175,6 +1175,9 @@ mod tests {
         assert!(!wants(json!({ "event": "issue.closed", "match": { "issue": "iss_9" } })), "an id is anywhere");
         assert!(!wants(json!({ "event": "run.ended", "match": { "run": "run_1" } })), "an id is anywhere");
         assert!(!wants(json!({ "event": "chat.reply", "match": { "room": "r1" } })), "chat.reply has no project");
+        assert!(wants(json!({ "event": "board.lead.lost" })), "every board in the project");
+        assert!(wants(json!({ "event": "board.lead.lost", "match": { "board": "brd_1" } })));
+        assert!(!wants(json!({ "event": "board.lead.lost", "match": { "project": "prj_2" } })));
         assert!(!wants(json!({ "run": "run_1" })));
     }
 
