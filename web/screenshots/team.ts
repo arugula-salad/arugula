@@ -75,7 +75,8 @@ const HOUR = 3_600_000;
 const progress = (t: Ticket[]) => ({
   done: t.filter((x) => x[2] === "done").length,
   total: t.length,
-  proven: 0,
+  // Every Done ticket's PR merged with its checks green (see view).
+  proven: t.filter((x) => x[2] === "done").length,
   review: t.filter((x) => x[2] === "review").length,
   doing: t.filter((x) => x[2] === "doing").length,
 });
@@ -119,6 +120,8 @@ export function view(id: string, now: number, lead?: { machine: string; name: st
       : [],
     // A Done ticket's issue is closed, as the hub mirrors it.
     live: { state: lane === "done" ? ("closed" as const) : ("open" as const), kind: "native", number: n, title, labels, assignees: assignees.map(nameOf) },
+    // A Done ticket is proven by CI: the PR that closed it merged green.
+    ...(lane === "done" ? { proof: { by: "ci" as const, pointer: { kind: "forge_item" as const, id: `gamenight/app#${100 + n}` } } } : {}),
     created_at: now - (40 - i) * HOUR,
     updated_at: now - i * HOUR,
   });
