@@ -101,7 +101,7 @@ Start alone. When your team joins, through
 - **Talk beside the work.** Team channels, DMs, and a thread on each
   board that its lead agent reads.
 
-[![The Launch v1 board: tickets in Next, Doing, Review and Done, with the agents working on them](https://arugula.io/img/board.png)](https://docs.arugula.io/boards/)
+[![The Launch board: tickets in Next, Doing, Review and Done, with the agents working on them](https://arugula.io/img/board.png)](https://docs.arugula.io/boards/)
 
 See [boards](https://docs.arugula.io/boards/),
 [teams](https://docs.arugula.io/teams/) and
