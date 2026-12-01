@@ -88,6 +88,8 @@ struct Fake {
     leads: Arc<Mutex<Vec<Value>>>,
     /// Posts in a room as the owner's agent: the room, and the body.
     posts: Arc<Mutex<Vec<(String, Value)>>>,
+    /// The board's project, as its start tickets name it.
+    project: Arc<Mutex<String>>,
 }
 
 impl Fake {
@@ -144,7 +146,7 @@ async fn start_ticket(
     let iat = now();
     let claims = json!({
         "iss": *f.url.lock().unwrap(), "sub": "a1", "aud": a["to"], "use": START_USE, "from": signer(&h),
-        "board": board, "project": "prj_1", "grant": "grt_1", "rung": a["rung"], "issue": a["issue"],
+        "board": board, "project": *f.project.lock().unwrap(), "grant": "grt_1", "rung": a["rung"], "issue": a["issue"],
         "recipe": a["recipe"], "iat": iat, "exp": iat + 60, "jti": hex::encode(arugula_e2e::random::<16>()),
     });
     f.issued.lock().unwrap().push(claims.clone());
@@ -244,6 +246,10 @@ fn clone_of_widgets(root: &Path, dir: &Path) {
 }
 
 /// What the fake agent in block `id` was prompted with, every turn's.
+fn pane(d: &Daemon, id: u64) -> Option<Value> {
+    d.get("/api/panes").as_array().unwrap().iter().find(|p| p["id"] == id).cloned()
+}
+
 fn prompts(d: &Daemon, id: u64) -> String {
     let Some(sid) = d.state(id)["session_id"].as_str().map(str::to_owned) else { return String::new() };
     std::fs::read_to_string(d.sessions.join(format!("prompt-{sid}.json"))).unwrap_or_default()
@@ -253,6 +259,8 @@ fn prompts(d: &Daemon, id: u64) -> String {
 fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_grant_and_a_revoked_grant_starts_nothing()
 {
     let f = Fake::default();
+    // Arugula #1606: the board is in a project that isn't its owner's default.
+    *f.project.lock().unwrap() = "prj_2".into();
     let (_rt, url) = serve(f.clone());
     let tmp = std::env::temp_dir().join(format!("arugula-run-board-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
@@ -376,6 +384,10 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
     assert_eq!((&b["state"]["permission_mode"], &b["state"]["user_settings"]), (&json!("auto"), &json!(true)), "{b}");
     let allow = ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "WebFetch"].map(|t| json!({ "tool": t }));
     assert_eq!(b["state"]["allow"], json!(allow), "{b}");
+    // Arugula #1606: in the board's project (its ticket's), not the owner's
+    // default.
+    let p = pane(&d, lead_block).expect("the lead's block");
+    assert_eq!(p["session_project"]["id"], "prj_2", "the board's project: {p}");
     d.wait(lead_block, "idle");
     assert!(prompts(&d, lead_block).contains("You lead the board brd_1"), "{}", prompts(&d, lead_block));
 
@@ -407,6 +419,25 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
     d.wait_for("the lead hears the approval", || prompts(&d, lead_block).contains(told));
     assert_eq!(f.issued.lock().unwrap().len(), 1, "no second lead started");
 
+    // Arugula #1606: the lead restarted by an agent's own start_agent, from a
+    // session in the default project, is in the board's project too.
+    let again = mcp.call("start_agent", json!({ "board": BOARD, "prompt": "Lead it again, please" })).unwrap();
+    let again = again["pane"].as_u64().or_else(|| again["block"].as_u64()).expect("its block");
+    let p = pane(&d, again).expect("the restarted lead");
+    assert_eq!(p["session_project"]["id"], "prj_2", "the board's project: {p}");
+
+    // Arugula #1744: an issue agent started under the grant, naming no mode,
+    // runs in auto with the lead's tools and the person's settings, in the
+    // board's project.
+    let started = mcp.call("start_agent", json!({ "board": BOARD, "issue": "#5", "prompt": "Fix it" })).unwrap();
+    let agent = started["pane"].as_u64().or_else(|| started["block"].as_u64()).expect("its block");
+    let p = pane(&d, agent).expect("the issue agent");
+    assert_eq!(p["session_project"]["id"], "prj_2", "the board's project: {p}");
+    let b = d.get(&format!("/api/blocks/{agent}"));
+    assert_eq!((&b["state"]["permission_mode"], &b["state"]["user_settings"]), (&json!("auto"), &json!(true)), "{b}");
+    let allow = ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "WebFetch"].map(|t| json!({ "tool": t }));
+    assert_eq!(b["state"]["allow"], json!(allow), "{b}");
+
     // Revoked: the lead's next start is refused, in control's words.
     f.granted.store(false, Ordering::SeqCst);
     let why = mcp.call("start_agent", json!({ "board": BOARD, "prompt": "Lead it again" })).unwrap_err();
@@ -416,7 +447,7 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
     d.wait_for("its answer", || f.answer("approve-2").is_some());
     let a = f.answer("approve-2").unwrap();
     assert_eq!(a["answer"], "failed", "{a}");
-    assert_eq!(f.issued.lock().unwrap().len(), 1, "nothing more signed");
+    assert_eq!(f.issued.lock().unwrap().len(), 3, "nothing more signed");
 
     drop(mcp);
     drop(d);
