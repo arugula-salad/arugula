@@ -434,7 +434,7 @@ test("+ pane splits the tab's body: the pane is the board's sibling at full heig
   await expect(page.locator(`${row}`)).toHaveCount(2);
 });
 
-test("a Doc beside the board at 1440 is its reading view: no margin, contents or agent panel, a pane-sized title, On this page in its ⋯; ⤢ gives the page back (Arugula #1592)", async ({ page }, info) => {
+test("a Doc beside the board at 1440 is its reading view: no margin, contents or agent panel, the Overview title's size, On this page in its ⋯; ⤢ gives the page back (Arugula #1592, #1716)", async ({ page }, info) => {
   const l = await openBoard(page);
   await page.route(`**/api/projects/${P}/docs/pdc_design`, (r) => {
     const d = { id: "pdc_design", project: P, title: "Design pass", author: "acct_a", agent: { machine: "mch_dust", machine_name: "dust", session: "design" }, sections: 2, written: 2, rev: 1, created_at: 1, updated_at: 1 };
@@ -453,9 +453,10 @@ test("a Doc beside the board at 1440 is its reading view: no margin, contents or
   await expect(d.locator("[data-doc-toc]")).toHaveCount(0);
   await expect(d.locator("[data-panel-col]")).toHaveCount(0);
   await expect(d.locator("[data-doc-public], [data-doc-writer]")).toHaveCount(0);
-  // The title is a pane's heading, not the page's display size.
+  // The title heads the pane as the Overview's title heads it (--text-display, #1716), not at the page's Doc size.
   const size = (loc: typeof d) => loc.locator(".doc-title").evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
-  expect(await size(d)).toBeLessThanOrEqual(24);
+  const display = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--text-display")));
+  expect(await size(d)).toBe(display);
   // The body reaches across the pane, up to its measure.
   const work = await d.locator(".doc-place-work").boundingBox();
   const body = await d.locator(".project-doc").boundingBox();
@@ -472,7 +473,7 @@ test("a Doc beside the board at 1440 is its reading view: no margin, contents or
   await expect(place).not.toHaveAttribute("data-doc-pane", "");
   await expect(d.locator("[data-doc-toc]")).toBeVisible();
   await expect(d.locator("[data-panel-col]")).toHaveCount(1);
-  expect(await size(d)).toBeGreaterThan(24);
+  expect(await size(d)).toBeGreaterThan(display);
 });
 
 test("+ Pane is Open anything, the board's own first in each kind, and says where the pane goes: below the board, or a tab of its own (#1589, #1602)", async ({ page }, info) => {
