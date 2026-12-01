@@ -3,7 +3,7 @@
 // never `machine/…`. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentFace, chatAgentName } from "../src/shared/agent-name.ts";
+import { agentFace, chatAgentName, twinOwners } from "../src/shared/agent-name.ts";
 
 const boards = [
   { id: "brd_lift", title: "Design lift", lead: { machine: "m_dust", session: "Design lift" } },
@@ -27,6 +27,15 @@ test("the chief of staff reads as Chief of staff, any other agent by its session
   assert.equal(chatAgentName({ machine: "m_dust", machine_name: "dust", session: "ux pass" }), "ux pass");
   assert.equal(chatAgentName({ machine: "m_dust", machine_name: "dust" }), "an agent on dust");
   assert.doesNotMatch(chatAgentName({ machine: "m_dust", machine_name: "dust", session: "ux" }), /\//);
+});
+
+// Arugula #1739: with no session, its owner's, as a board's card names it.
+test("an agent with no session reads as its owner's, with the machine only beside another of theirs", () => {
+  assert.equal(chatAgentName({ machine: "m_mbp", machine_name: "priya-mbp", owner: "Priya" }), "Priya's agent");
+  assert.equal(chatAgentName({ machine: "m_mbp", machine_name: "priya-mbp", owner: "Priya", twin: true }), "Priya's agent on priya-mbp");
+  assert.equal(chatAgentName({ machine: "m_mbp", machine_name: "priya-mbp", session: "launch", owner: "Priya" }), "launch");
+  const said = (author, machine) => ({ author, agent: machine ? { machine } : null });
+  assert.deepEqual([...twinOwners([said("priya", "m_mbp"), said("priya", "m_mbp"), said("jen"), said("marcus", "m_a"), said("marcus", "m_b")])], ["marcus"]);
 });
 
 // Arugula #1715: its face in chat by the same rule.
