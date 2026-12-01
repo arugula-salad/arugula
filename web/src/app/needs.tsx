@@ -138,6 +138,23 @@ function paneAnswer(fleet: Fleet, p: FleetPane, ask: Ask): Answering | null {
   return { options: q.options.map((o) => ({ id: o.label, label: o.label })), send: (o) => run("answer", { content: { question_0: o.id } }) };
 }
 
+/** An agent block's approval, which its reason carries (no hook draws it
+ * as a terminal's ask): Allow or Deny, on its machine. */
+function approvalAnswer(fleet: Fleet, p: FleetPane): Answering | null {
+  const a = reasonOf(p)?.ask;
+  if (a?.what !== "approve" || !a.id) return null;
+  return {
+    options: [
+      { id: "allow", label: "Allow" },
+      { id: "deny", label: "Deny" },
+    ],
+    send: async (o) => {
+      const err = await act(fleet, [p], o.id as "allow" | "deny", { id: a.id });
+      if (err) throw new Error(err);
+    },
+  };
+}
+
 /** A pane waiting at a gate, answered on its machine, as the phone's sheet
  * does (#1546): Approve, and Expire where its machine offers it; a decision
  * point (#621), its choices. */
@@ -198,7 +215,7 @@ function answering(fleet: Fleet | null, i: InboxItem): Answering | null {
   const p = paneOfItem(fleet, i);
   const ask = p?.info.ask as Ask | null | undefined;
   if (!p || !fleet) return null;
-  return ask ? paneAnswer(fleet, p, ask) : gateAnswer(fleet, p);
+  return ask ? paneAnswer(fleet, p, ask) : (gateAnswer(fleet, p) ?? approvalAnswer(fleet, p));
 }
 
 /** Where a row says it is: its card (`#1443`), the chief of staff, a room, or not on a card. */
