@@ -15,10 +15,8 @@
   src: url("@fontsource-variable/big-shoulders-display/files/big-shoulders-display-latin-wght-normal.woff2") format("woff2");
 }
 
-/* Its digits from Barlow Condensed 800, whose 1 has a flag: Big Shoulders'
-   reads as an l (#1741). The same weight range, or it wins the match and
-   letters fall back; sized so the digits stand as tall as its caps, on its
-   line metrics. */
+/* Its digits from Barlow Condensed 800, whose 1 has a flag (#1741): its weight
+   range, or letters fall back; as tall as its caps, on its line metrics. */
 @font-face {
   font-family: "Big Shoulders Display";
   font-display: swap;
