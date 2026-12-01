@@ -5,6 +5,7 @@
 // desktop's width it's as it was: its tabs over the panes, Needs you and the
 // panel beside them, and no views of the phone's. On the Overview's fixture
 // (./overview-fixture.ts), its layout made up (./place-layout-fake.ts).
+import { writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { overview, P, say } from "./overview-fixture";
 import { fakeLayouts } from "./place-layout-fake";
@@ -99,6 +100,9 @@ test.describe("a desktop at 1440×900", () => {
     await expect(page.locator("[data-ov-side] [data-kit=panel]")).toBeVisible();
     await expect(page.locator('[data-ov-default="boards"]')).toBeVisible();
     expect(Math.round((await page.locator("[data-ov-side]").boundingBox())!.width)).toBe(420);
-    await page.screenshot({ path: info.outputPath("overview-desktop.png") });
+    // What the shoot captures: compared before and after this change, the page's DOM and a still of it.
+    await expect(page.locator("[data-arrive]")).toHaveCount(0);
+    writeFileSync(info.outputPath("overview-desktop.html"), await page.locator("[data-overview]").evaluate((e) => e.outerHTML));
+    await page.screenshot({ path: info.outputPath("overview-desktop.png"), animations: "disabled" });
   });
 });

@@ -700,18 +700,8 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       close: () => closePane(BOARDS),
       data: { "data-ov-default": BOARDS },
     };
-  // What waits on you in a tab here: its row says which, and opens it.
-  const tabOf = (i: InboxItem) => {
-    if (i.subject.place !== place || !i.subject.tab) return null;
-    const n = layout.tabs.findIndex((t) => t.id === i.subject.tab) + 1;
-    return n > 0 ? { n, go: () => setTab(i.subject.tab!) } : null;
-  };
-  const needs = <NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={tabOf} />;
-  const panel = (above?: typeof needs) => (
-    <AgentPanel project={project} above={above} targets={panelTabs.targets} current={panelTabs.current} onPick={panelTabs.pick} onClose={panelTabs.close} fleet={fleet} session={session} />
-  );
-  const sheet = paneSheet && <AddPaneSheet project={project} own={{ chat: roomChoices(project).map((c) => ({ key: typeof c.pane === "function" ? c.id : c.pane.ref, kind: "chat" as const, label: c.label, unread: c.unread, take: c.pane })) }} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && setFocused(pane))} />;
-  const panes = (
+  // A phone's placed tab: its panes, as tab 1 draws them on a computer.
+  const phonePanes = (
     <>
       {placeDesk.root && (
         <TreePanes
@@ -738,23 +728,23 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       )}
     </>
   );
-  const closeTab = (t: string) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME));
+  const phoneSheet = paneSheet && <AddPaneSheet project={project} own={{ chat: roomChoices(project).map((c) => ({ key: typeof c.pane === "function" ? c.id : c.pane.ref, kind: "chat" as const, label: c.label, unread: c.unread, take: c.pane })) }} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && setFocused(pane))} />;
   // A phone's views (Arugula #1714): the Overview, Needs you, the chief of
   // staff, then the tabs placed here, in the row under the top bar.
   const phoneTabs: TabItem[] = [tabs[0]!, { id: NEEDS_VIEW, title: "Needs you", count: needsCount(inbox?.items ?? [], platform.me?.account) || undefined }, { id: CHIEF_VIEW, title: "Chief of staff" }, ...tabs.slice(1)];
   const pickPhone = (id: string) => (id === NEEDS_VIEW || id === CHIEF_VIEW ? (busyNow(), setPhoneView(id)) : setTab(id));
-  const phoneViews = (bar?: typeof viewsBar) => <Tabs label="The Overview's views" tabs={phoneTabs} current={phoneView ?? tabNow.id} onPick={pickPhone} onClose={closeTab} barRef={bar} bar={{ "data-ov-views": "" }} />;
+  const phoneViews = (bar?: typeof viewsBar) => <Tabs label="The Overview's views" tabs={phoneTabs} current={phoneView ?? tabNow.id} onPick={pickPhone} onClose={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))} barRef={bar} bar={{ "data-ov-views": "" }} />;
   const main = phone ? (
     <Surface kind="section" as="section" class="ov-main" aria-label="Overview" tabIndex={-1} data-ov-main data-work>
       {tabNow.id === HOME && title}
-      {tabNow.id === HOME && !opened.length ? boardsPane : panes}
+      {tabNow.id === HOME && !opened.length ? boardsPane : phonePanes}
       {runningLine}
-      {sheet}
+      {phoneSheet}
     </Surface>
   ) : (
     <Surface kind="section" as="section" class="ov-main" aria-label="Overview" tabIndex={-1} data-ov-main data-work>
       <div class="ov-tabs" data-ov-tabs>
-        <Tabs label="The Overview's tabs" tabs={tabs} current={tabNow.id} onPick={setTab} onClose={closeTab} bar={{ "data-place-tabs": "" }} />
+        <Tabs label="The Overview's tabs" tabs={tabs} current={tabNow.id} onPick={setTab} onClose={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))} bar={{ "data-place-tabs": "" }} />
         <IconButton label="Add a pane" class="bar-btn sq" aria-haspopup="dialog" data-place-add onClick={() => openSheet(null)}>
           <PlusIcon size="sm" />
         </IconButton>
@@ -765,11 +755,43 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
         )}
       </div>
       {tabNow.id === HOME && title}
-      {panes}
+      {placeDesk.root && (
+        <TreePanes
+          label={tabNow.id === HOME ? "Overview" : tabTitle(tabNow, "Overview")}
+          root={placeDesk.root}
+          items={items}
+          focused={focused}
+          max={max}
+          min={PANE_MIN}
+          onFocus={(pane) => (pane !== focused && setFocused(pane), arranged.seen(pane))}
+          onWeights={placeDesk.onWeights}
+          onDrop={placeDesk.onDrop}
+          onSplit={openSheet}
+        />
+      )}
+      {!placeDesk.root && (
+        <EmptyLine data-ov-tab-empty>
+          Nothing here.{" "}
+          <button type="button" class="link" data-place-add-empty onClick={() => openSheet(null)}>
+            Add a pane
+          </button>
+          , or Reset puts Boards back.
+        </EmptyLine>
+      )}
       {runningLine}
       <PlaceDragGhost />
-      {sheet}
+      {paneSheet && <AddPaneSheet project={project} own={{ chat: roomChoices(project).map((c) => ({ key: typeof c.pane === "function" ? c.id : c.pane.ref, kind: "chat" as const, label: c.label, unread: c.unread, take: c.pane })) }} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && setFocused(pane))} />}
     </Surface>
+  );
+  // What waits on you in a tab here: its row says which, and opens it.
+  const tabOf = (i: InboxItem) => {
+    if (i.subject.place !== place || !i.subject.tab) return null;
+    const n = layout.tabs.findIndex((t) => t.id === i.subject.tab) + 1;
+    return n > 0 ? { n, go: () => setTab(i.subject.tab!) } : null;
+  };
+  const needs = <NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={tabOf} />;
+  const panel = (above?: typeof needs) => (
+    <AgentPanel project={project} above={above} targets={panelTabs.targets} current={panelTabs.current} onPick={panelTabs.pick} onClose={panelTabs.close} fleet={fleet} session={session} />
   );
   return (
     <div class={["ov", phone && "phone", beside && "is-beside"].filter(Boolean).join(" ")} data-overview={project} data-ov-beside={beside || undefined} style={{ "--ov-bar-bottom": `${phone ? 0 : barBottom}px` }}>
