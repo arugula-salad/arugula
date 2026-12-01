@@ -246,6 +246,28 @@ test.describe("on a computer", () => {
     await expect(head).toContainText("no one leads it");
   });
 
+  test("with no staff room in a personal project, the chief of staff's tab says what to do instead of Start; a team's project keeps Start (Arugula #1727)", async ({ page }) => {
+    await overview(page);
+    const panel = page.locator("[data-kit=panel]");
+    const mine = { id: P, name: "Arugula", owner: { kind: "personal", account: "a1" } };
+    await page.evaluate((mine) => (window as unknown as { __projects(p: unknown[]): void }).__projects([mine]), mine);
+    await chatOn(page);
+    const start = panel.locator("[data-ov-staff-start]");
+    await expect(start.locator("[data-ov-staff-personal]")).toHaveText(
+      "A chief of staff needs a team project, and this one is personal. Make a team in Teams… on your machines page (one person is fine), move this project into it with Move to project… in its settings, then start the chief of staff again.",
+    );
+    await expect(start.locator("[data-ov-staff-go]")).toHaveCount(0);
+    // Moved into a team: Start is back.
+    const team = { ...mine, owner: { kind: "team", id: "t", name: "Crew" } };
+    await page.evaluate((team) => {
+      const w = window as unknown as { __projects(p: unknown[]): void; __chat: { emit(): void } };
+      w.__projects([team]);
+      w.__chat.emit();
+    }, team);
+    await expect(start.locator("[data-ov-staff-personal]")).toHaveCount(0);
+    await expect(start.locator("[data-ov-staff-go]")).toBeVisible();
+  });
+
   test("with no staff room, the chief of staff's tab is Start: what it does and this computer to run it on; Start calls start_agent there, and the tab becomes its room with its head (Arugula #1341)", async ({ page }) => {
     await overview(page);
     const panel = page.locator("[data-kit=panel]");

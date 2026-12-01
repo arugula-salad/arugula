@@ -4272,6 +4272,9 @@ async fn fake_staff(f: FakeStaff) -> String {
         let first = if f.renamed.load(std::sync::atomic::Ordering::Relaxed) { "Renamed crew" } else { "Launch crew" };
         match q.get("project").map(String::as_str) {
             Some("prj_2") => Json(json!({ "project": "prj_2", "name": "Other crew", "home": "native" })),
+            Some("prj_me") => Json(
+                json!({ "project": "prj_me", "name": "Mine", "home": "native", "owner": { "kind": "personal", "account": "a1" } }),
+            ),
             Some("prj_3abcdef9") => Json(json!({ "project": "prj_3abcdef9", "name": "Launch crew", "home": "native" })),
             _ => Json(json!({ "project": "prj_1", "name": first, "home": "native" })),
         }
@@ -4381,11 +4384,26 @@ async fn start_agent_starts_a_chief_of_staff_that_leads_the_staff_room() {
     // Refused before a pane opens: it works the whole project, here.
     let panes = || d.get("/api/panes").as_array().unwrap().len();
     let before = panes();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
     assert!(refused(&s, "start_agent", chief(json!({ "issue": "#12" }))).await.contains("whole project"));
     assert!(refused(&s, "start_agent", chief(json!({ "vm": true }))).await.contains("machine that starts it"));
     let other = json!({ "agent": "claude", "recipe": "fixer", "prompt": "hello" });
     assert!(refused(&s, "start_agent", other).await.contains("agent-delegation on"));
     assert_eq!(panes(), before, "no pane opened");
+
+    // Arugula #1727: control makes no staff room in a personal project, so
+    // nothing starts there, with control's own sentence; a team's still does.
+    let personal = json!({ "project": "prj_me" });
+    let said = loop {
+        let r = call_raw(&s, "start_agent", chief_args(personal.clone())).await;
+        let said = format!("{:?}", r.content);
+        if said.contains("is personal") || std::time::Instant::now() > deadline {
+            break said;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    };
+    assert!(said.contains("A chief of staff needs a team project, and this one is personal. Make a team in Teams… on your machines page (one person is fine), move this project into it with Move to project… in its settings, then start the chief of staff again."), "{said}");
+    assert_eq!(panes(), before, "no pane opened for a personal project");
 
     let r = start_chief(&s, json!({})).await;
     let block = r["block"].as_u64().unwrap();
