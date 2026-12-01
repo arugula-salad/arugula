@@ -185,7 +185,7 @@ const messages: Record<string, ChatMessage[]> = {
       mention_status: [{ machine: "m_dust", machine_name: "dust", session: "Design lift", state: "read" }],
     }),
     msg(2, "Design lift", "Rebased; budget is under by 2 kB.", { agent: agent("Design lift") }),
-    // A plain post: control keeps no status of the lead it reached by leading the channel.
+    // A plain post: control keeps no status of the lead it reached by leading the channel, and shows none (Arugula #1739).
     msg(3, "Jake", "Is the cut today or tomorrow?"),
     { ...msg(4, "Sam", "@geek rerun the lab, please."), mention_status: [{ machine: "m_geek", machine_name: "geek", state: "working", session: "lab" }] },
   ],

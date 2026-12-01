@@ -359,7 +359,7 @@ test.describe("Tags (Arugula #1522)", () => {
     await expect(page.getByText(/Nobody here called/)).toHaveCount(0);
   });
 
-  test("a board channel's every post shows its lead as reached, as a thread's and Chat's do (#1560)", async ({ page }) => {
+  test("a board channel's post shows its lead only when the lead read it, not for leading the channel (#1560, Arugula #1739)", async ({ page }) => {
     await open(page, `/p/${P}/chat/ob_00000002`);
     const card = (seq: number) => page.locator(`[data-msg="${seq}"] [data-receipt-card] .mention-line`);
     const icon = page.locator('[data-msg="1"] .receipt-icon');
@@ -369,16 +369,14 @@ test.describe("Tags (Arugula #1522)", () => {
     await page.keyboard.press("Escape");
     // The lead's own post went to nobody else: no icon.
     await expect(page.locator('[data-msg="2"] .receipt-icon')).toHaveCount(0);
-    // A plain post has no status: the lead got it by leading the channel.
-    await page.locator('[data-msg="3"] .receipt-icon').click();
-    await expect(card(3)).toHaveText(["Design lift lead reached"]);
-    await page.keyboard.press("Escape");
-    // Working is a dim pulse, not the accent: the worst of the lead's and geek's.
+    // A plain post has no status: the lead got it by leading the channel, and no icon says so (Arugula #1739).
+    await expect(page.locator('[data-msg="3"] .receipt-icon')).toHaveCount(0);
+    // Working is a dim pulse, not the accent: geek's, alone.
     const working = page.locator('[data-msg="4"] .receipt-icon');
     await expect(working).toHaveAttribute("data-tone", "pending");
-    await expect(working).toHaveAttribute("data-receipt", "2");
+    await expect(working).toHaveAttribute("data-receipt", "1");
     await working.click();
-    await expect(card(4)).toHaveText(["Design lift lead reached", "lab working…"]);
+    await expect(card(4)).toHaveText(["lab working…"]);
   });
 
   test("a thread agent's read mark is a row in its reply's receipt, not a pill of its own (#1560)", async ({ page }) => {

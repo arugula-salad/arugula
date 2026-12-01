@@ -37,7 +37,7 @@ import { boards, byCard, cardOf, HERE, issues, LABELS, LEAD_ROOM, MACHINES, ME, 
 await startPageKey();
 
 const now = Date.now();
-/** Launch v1's lead, a session on the shots' daemon, as the spec names it. */
+/** Launch's lead, a session on the shots' daemon, as the spec names it. */
 const lead = JSON.parse(sessionStorage.getItem("shots.lead") ?? "null") ?? undefined;
 /** The chief of staff's proposal (#1278), for its pictures: "open", or "approved" once Approve is pressed. */
 const proposal = () => sessionStorage.getItem("shots.proposal");

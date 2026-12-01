@@ -491,7 +491,7 @@ test.describe("desktop", () => {
       }
     });
     await expect(paneEl(page, id).getByRole("button", { name: "Approve" })).toBeVisible();
-    // It works on #14, on Launch v1: the Overview's pictures show it there.
+    // It works on #14, on Launch: the Overview's pictures show it there.
     await onCard(page, id);
     await atPane(page, id);
     const block = paneEl(page, id);
@@ -636,12 +636,12 @@ test.describe("blocks", () => {
   });
 });
 
-/** Put the agent block `id` on its card, #14 on Launch v1, as an agent
+/** Put the agent block `id` on its card, #14 on Launch, as an agent
  * started from the card is. */
 async function onCard(page: Page, id: PaneId) {
   await page.evaluate(
     async ({ id, P, MINE }) => {
-      const body = { issue: `#${MINE.number}`, boards: [{ project: P, board: MINE.board, title: "Launch v1", row: MINE.row }] };
+      const body = { issue: `#${MINE.number}`, boards: [{ project: P, board: MINE.board, title: "Launch", row: MINE.row }] };
       await fetch(`/api/blocks/${id}/call/set_work`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     },
     { id, P, MINE },
@@ -663,7 +663,7 @@ async function inApp(page: Page, path: string, fleet = true, only?: string[]) {
       { only, PERSONAL },
     );
   const host = await page.evaluate(async () => ((await (await fetch("/api/hosts")).json()) as { this: string }).this);
-  // Launch v1 is led by Priya's agent, once there is one.
+  // Launch is led by Priya's agent, once there is one.
   const agent = await page.evaluate(() => window.__arugula.client.state!.panes.find((p) => p.type === "agent")?.id);
   const lead = agent === undefined ? null : { machine: HERE, name: host, session: "launch", pane: agent };
   await page.evaluate((l) => sessionStorage.setItem("shots.lead", JSON.stringify(l)), lead);
