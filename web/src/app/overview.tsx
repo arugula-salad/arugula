@@ -12,7 +12,11 @@
 // open. The right column, on every tab, is Needs you, To do and a
 // teammate's asks (./overview-needs.tsx) above the agent panel, whose first
 // tab is the chief of staff; moving through Needs you peeks each asker there.
-// On a phone, one column and no panes.
+// On a phone, one pane at a time, the whole screen, as a machine's panes
+// are (#815; Arugula #1714): the chief of staff (the panel), Needs you,
+// Boards (the title line, Boards and Running), then each tab placed here.
+// A swipe sideways moves between them, and the row under the top bar says
+// which, with the machine's dots; its name opens a menu of them all.
 //
 // Its old zoom addresses (`/p/:project/board/:board`, `…/card/:row`,
 // `…/work/:session`, Arugula #1287) still land: a board on its board, a
@@ -38,6 +42,8 @@ import { usePhone, useSubscribe } from "../shared/ui/hooks";
 import { ChevronIcon, IconButton, MoreIcon, PlusIcon } from "../shared/ui/icons";
 import { openMenu, type MenuItem } from "../shared/ui/menu";
 import { Tabs, type TabItem } from "../shared/kit/tabs";
+import { InViewsRow } from "../shared/kit/frame/views-row";
+import { attachSwipe } from "../shared/ui/swipe";
 import { PlaceDragGhost, TreePanes, type PaneItem } from "../shared/kit/panes/tree";
 import { addPane, ChangedLine, layoutItems, PaneBody, paneItem, retargetPane, paneMeta, PromptAsk, tabTitle, useNextMorningTidy, usePlaceDesk } from "../shared/boards/arranged";
 import { AddPaneSheet } from "../shared/boards/add-pane";
@@ -52,7 +58,7 @@ import { kindOf } from "../shell/fleet-model";
 import { asksOf, boardSays, overviewOf, type OvBoard, type OvSession, type Standing } from "../shell/fleet-overview";
 import { BoardsLedger, CLOSED_FOR_MS, moving, type ClosedBoard } from "./overview-ledger";
 import { NeedsYou } from "./needs-list";
-import { askerOf, paneOfItem, paneTarget } from "./needs";
+import { askerOf, needsCount, paneOfItem, paneTarget } from "./needs";
 import { AgentPanel, CHIEF, ovPane } from "./panel";
 import { useProjectInbox } from "../platform/inbox";
 import { names } from "../platform/links";
@@ -334,6 +340,9 @@ const defaultTitle = (name: string) => (name === BOARDS ? "Boards" : name);
 const ASKS = ["Show me what merged today", "Put the failing runs beside Boards", "Open the Docs that wait on me", "Keep a standup Doc here each morning"];
 /** Who the Overview's agent is, as a pane's title row and the header say it. */
 const CHIEF_WORD = "chief of staff";
+/** A phone's views besides the Overview's tabs (Arugula #1714). */
+const NEEDS_VIEW = "ov:needs";
+const CHIEF_VIEW = "ov:chief";
 /** The narrowest a pane gets before panes stack. */
 const PANE_MIN = 280;
 
@@ -489,10 +498,43 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   // what the chief of staff and you open goes beside it or in a tab of its
   // own, from the person's layout of `overview:prj_…` (#1496).
   // Its tab never becomes current and its pane never takes the keys.
-  const arranged = usePlaceLayout(phone ? null : `overview:${project}`, (why) => api.toast(`Couldn't change the layout: ${why}`));
+  // A phone reads it too: its tabs are views there (Arugula #1714).
+  const arranged = usePlaceLayout(`overview:${project}`, (why) => api.toast(`Couldn't change the layout: ${why}`));
   const layout = arranged.layout;
   const [tab, setTabNow] = useState(HOME);
-  const setTab = (t: string) => (busyNow(), setTabNow(t));
+  /** A phone's pane besides the tabs: the chief of staff (the first) or Needs you, else null for the tab. */
+  const [phoneView, setPhoneView] = useState<typeof NEEDS_VIEW | typeof CHIEF_VIEW | null>(phone ? CHIEF_VIEW : null);
+  const setTab = (t: string) => (busyNow(), setPhoneView(null), setTabNow(t));
+  // A phone's panes, as a machine's (#815): a swipe moves to the next or previous one, read as it lands.
+  const pager = useRef<HTMLDivElement>(null);
+  const paged = useRef<{ near: (dir: 1 | -1) => string | undefined; show: (id: string) => void }>({ near: () => undefined, show: () => {} });
+  useEffect(() => {
+    const el = pager.current;
+    if (!phone || !el) return;
+    return attachSwipe(el, {
+      moved: () => el.firstElementChild as HTMLElement | null,
+      has: (dir) => paged.current.near(dir) !== undefined,
+      commit: (dir) => {
+        const to = paged.current.near(dir);
+        if (to !== undefined) paged.current.show(to);
+      },
+    });
+  }, [phone]);
+  // Each pane is the whole screen under the bars: from the pager's top to the places' bar (or the window's foot).
+  const [pagerHeight, setPagerHeight] = useState(0);
+  useLayoutEffect(() => {
+    if (!phone) return;
+    const fit = () => {
+      const el = pager.current;
+      if (!el) return;
+      const foot = document.querySelector("[data-phone-tabs]")?.getBoundingClientRect().top ?? window.innerHeight;
+      setPagerHeight(Math.max(220, Math.floor(foot - el.getBoundingClientRect().top - 12)));
+    };
+    fit();
+    const raf = requestAnimationFrame(fit);
+    window.addEventListener("resize", fit);
+    return () => (cancelAnimationFrame(raf), window.removeEventListener("resize", fit));
+  }, [phone]);
   const [focused, setFocused] = useState<string | null>(null);
   const [max, setMax] = useState<string | null>(null);
   /** Tabs you've looked at since they opened: their dot goes. */
@@ -506,7 +548,8 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   }, [tabNow.id]);
   // Its tabs and panes work as Machines' do (#1589): drag a pane to an edge or a tab, drag a divider, rename and order the tabs.
   const placeDesk = usePlaceDesk(arranged, tabNow, { defaults: [BOARDS], title: (t) => tabTitle(t, "Overview"), setTab });
-  const tabs: TabItem[] = layout.tabs.map((t, i) => ({ id: t.id, title: tabTitle(t, "Overview"), count: i + 1, closes: t.id !== HOME, dot: t.id !== tab && ((t.for_you && !looked.has(t.id)) || t.panes.some((x) => arranged.quiet.has(x.id))), ...placeDesk.tabExtra(t) }));
+  // A tab's count is its number key; a phone has none (as a board's, Arugula #1619).
+  const tabs: TabItem[] = layout.tabs.map((t, i) => ({ id: t.id, title: tabTitle(t, "Overview"), count: phone ? undefined : i + 1, closes: t.id !== HOME, dot: t.id !== tab && ((t.for_you && !looked.has(t.id)) || t.panes.some((x) => arranged.quiet.has(x.id))), ...placeDesk.tabExtra(t) }));
   useBindings(
     phone
       ? []
@@ -686,11 +729,74 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       close: () => closePane(BOARDS),
       data: { "data-ov-default": BOARDS },
     };
+  // A phone's placed tab: its panes, as tab 1 draws them on a computer.
+  const phonePanes = (
+    <>
+      {placeDesk.root && (
+        <TreePanes
+          label={tabNow.id === HOME ? "Overview" : tabTitle(tabNow, "Overview")}
+          root={placeDesk.root}
+          items={items}
+          focused={focused}
+          max={max}
+          min={PANE_MIN}
+          onFocus={(pane) => (pane !== focused && setFocused(pane), arranged.seen(pane))}
+          onWeights={placeDesk.onWeights}
+          onDrop={placeDesk.onDrop}
+          onSplit={openSheet}
+        />
+      )}
+      {!placeDesk.root && (
+        <EmptyLine data-ov-tab-empty>
+          Nothing here.{" "}
+          <button type="button" class="link" data-place-add-empty onClick={() => openSheet(null)}>
+            Add a pane
+          </button>
+          , or Reset puts Boards back.
+        </EmptyLine>
+      )}
+    </>
+  );
+  const phoneSheet = paneSheet && <AddPaneSheet project={project} own={{ chat: roomChoices(project).map((c) => ({ key: typeof c.pane === "function" ? c.id : c.pane.ref, kind: "chat" as const, label: c.label, unread: c.unread, take: c.pane })) }} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && setFocused(pane))} />;
+  // A phone's panes (Arugula #1714), in order: the chief of staff, Needs
+  // you, Boards, then the tabs placed here.
+  const needCount = needsCount(inbox?.items ?? [], platform.me?.account);
+  const phoneOrder = [{ id: CHIEF_VIEW, title: "Chief of staff" }, { id: NEEDS_VIEW, title: "Needs you", detail: needCount ? String(needCount) : undefined }, { id: HOME, title: "Boards" }, ...layout.tabs.slice(1).map((t) => ({ id: t.id, title: tabTitle(t, "Overview") }))];
+  const shownId = phoneView ?? tabNow.id;
+  const at = Math.max(0, phoneOrder.findIndex((x) => x.id === shownId));
+  const showPhone = (id: string) => (id === NEEDS_VIEW || id === CHIEF_VIEW ? (busyNow(), setPhoneView(id)) : setTab(id));
+  paged.current = { near: (dir) => phoneOrder[at + dir]?.id, show: showPhone };
+  const paneMenu = (e: MouseEvent) =>
+    menuAt(e, [
+      ...phoneOrder.map((x, i) => ({ label: x.title, detail: x.detail, current: i === at, run: () => showPhone(x.id), attrs: { "data-ov-pane-pick": x.id } })),
+      ...(tabNow.id !== HOME && !phoneView ? [{ label: `Close ${tabTitle(tabNow, "Overview")}`, run: () => (void arranged.change({ op: "close_tab", tab: tabNow.id }), setTab(HOME)), attrs: { "data-ov-pane-close": tabNow.id } }] : []),
+    ]);
+  // The row under the top bar, as a machine's phone header: the pane's name (a menu of them all) and where a swipe lands.
+  const pagerHead = (
+    <div class="ov-pager-head" data-ov-pager-head>
+      <button type="button" class="bar-btn ov-pager-name" aria-haspopup="menu" data-ov-pager-name onClick={paneMenu}>
+        <span>{phoneOrder[at]!.title}</span>
+        {shownId !== NEEDS_VIEW && needCount > 0 && <span class="m-meta" data-ov-pager-needs>· Needs you {needCount}</span>}
+        <ChevronIcon dir="down" size="xs" />
+      </button>
+      <span class="pane-pos" data-ov-pager-pos>
+        <span class="pane-dots" aria-hidden="true">
+          {phoneOrder.map((x, i) => (
+            <i key={x.id} class={i === at ? "on" : undefined} />
+          ))}
+        </span>
+        <span class="pane-count">
+          {at + 1}/{phoneOrder.length}
+        </span>
+      </span>
+    </div>
+  );
   const main = phone ? (
     <Surface kind="section" as="section" class="ov-main" aria-label="Overview" tabIndex={-1} data-ov-main data-work>
-      {title}
-      {boardsPane}
+      {tabNow.id === HOME && title}
+      {tabNow.id === HOME && !opened.length ? boardsPane : phonePanes}
       {runningLine}
+      {phoneSheet}
     </Surface>
   ) : (
     <Surface kind="section" as="section" class="ov-main" aria-label="Overview" tabIndex={-1} data-ov-main data-work>
@@ -740,14 +846,19 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     const n = layout.tabs.findIndex((t) => t.id === i.subject.tab) + 1;
     return n > 0 ? { n, go: () => setTab(i.subject.tab!) } : null;
   };
-  const needs = <NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={phone ? undefined : tabOf} />;
+  const needs = <NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={tabOf} />;
   const panel = (above?: typeof needs) => (
     <AgentPanel project={project} above={above} targets={panelTabs.targets} current={panelTabs.current} onPick={panelTabs.pick} onClose={panelTabs.close} fleet={fleet} session={session} />
   );
   return (
     <div class={["ov", phone && "phone", beside && "is-beside"].filter(Boolean).join(" ")} data-overview={project} data-ov-beside={beside || undefined} style={{ "--ov-bar-bottom": `${phone ? 0 : barBottom}px` }}>
       {phone ? (
-        [needs, main, panel()]
+        <>
+          <InViewsRow fallback={pagerHead}>{pagerHead}</InViewsRow>
+          <div class="ov-pager" ref={pager} style={pagerHeight ? { height: `${pagerHeight}px` } : undefined} data-ov-pager={shownId}>
+            {phoneView === NEEDS_VIEW ? needs : phoneView === CHIEF_VIEW ? panel() : main}
+          </div>
+        </>
       ) : (
         <>
           {main}

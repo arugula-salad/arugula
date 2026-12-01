@@ -336,6 +336,27 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* A phone's panes (Arugula #1714), as a machine's (#815): one at a time,
+   the whole screen under the bars, its name and dots in the row above. */
+.ov-pager-head {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+}
+.ov-pager {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden auto;
+}
+.ov-pager > *,
+.ov-pager [data-kit="tree-panes"] {
+  flex: 1 0 auto;
+}
+.ov-pager > .k-panel-col,
+.ov-pager [data-kit="tree-panes"] {
+  height: 0;
+  min-height: min(360px, 100vh - 56px);
+}
 
 /* The card's drawer leaves the bar uncovered: its path climbs back. */
 .ov .side-sheet-backdrop {
