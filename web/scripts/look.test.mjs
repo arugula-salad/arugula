@@ -123,6 +123,29 @@ test("a lane's name reads at 4.5:1 on its pill, 22% of its role color over a sec
           }
 });
 
+test("with the place's glow at its strongest, every word still reads at 4.5:1 on the rail, in a section and on a title's wash (#1687)", () => {
+  const steps = [0, 0.25, 0.5, 0.75, 1];
+  for (const p of PRESETS)
+    for (const [name, dark] of themes)
+      for (const light of steps)
+        for (const warmth of steps)
+          for (const depth of steps) {
+            const t = paint(dark, { light, warmth, depth }, p);
+            for (const n of [1, 2, 3, 4, 5]) {
+              // platform.css: the frame is the section under 7% of the place's hue and 5% of joy-3, where both are strongest.
+              const glow = mix(mix(t.section, t[`joy-${n}`], 0.07), t["joy-3"], 0.05);
+              // kit.css: a section is 86% over it; a title's wash is 8% of the hue over that.
+              const section = mix(glow, t.section, 0.86);
+              const grounds = { rail: glow, section, wash: mix(section, t[`joy-${n}`], 0.08) };
+              for (const [where, on] of Object.entries(grounds))
+                for (const word of ["ink", "ink-dim", "accent", "needs", "fail", "review", "done"]) {
+                  const r = contrast(t[word], on);
+                  assert.ok(r >= 4.5, `${p.id} ${name} ${light}/${warmth}/${depth} joy-${n}: --${word} on the ${where} is ${r.toFixed(2)}`);
+                }
+            }
+          }
+});
+
 test("the sliders move the surfaces and leave the signals", () => {
   for (const [name, dark] of themes) {
     const at = (s) => paint(dark, { ...sliders(dark), ...s });

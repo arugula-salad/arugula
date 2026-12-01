@@ -30,6 +30,7 @@ import { usePanel } from "../shared/kit/panel";
 import { CHIEF_KEY, panelKey, type PanelTarget } from "../shared/kit/panel-key";
 import { useArrivals } from "../shared/kit/news";
 import { Surface } from "../shared/kit/surface";
+import { Shapes } from "../shared/ui/block-states";
 import { useMid, usePhone, useSubscribe } from "../shared/ui/hooks";
 import type { Fleet } from "../shell/fleet";
 import { currentProject, onCurrentProject } from "../platform/current-project";
@@ -144,6 +145,7 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
             {/* In the section, not flush against the page's edge (#1550 audit, I2). */}
             {all.length === 0 && (
               <p class="inbox-quiet" data-inbox-empty>
+                <Shapes />
                 Nothing wants you right now.
               </p>
             )}

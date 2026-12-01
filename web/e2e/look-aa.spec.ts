@@ -2,7 +2,8 @@
 // seven presets and three sliders, walked to the sliders' ends
 // in both themes, as the page paints them. Every word reads at WCAG AA
 // (4.5:1) on the page, a section, a card and a raised card, as do an
-// avatar's initials on its identity tint and a lane's name on its pill;
+// avatar's initials on its identity tint, a lane's name on its pill and
+// every word on the place's glow at its strongest;
 // --needs (amber, asks you) never lands in the olive band; the sliders
 // move the page; and
 // Reset brings back Lagoon's dark. Each preset is a card in its own
@@ -75,6 +76,16 @@ test("whatever the preset, theme and sliders, every word reads at 4.5:1 and need
               for (const role of ["ink-dim", "accent", "review", "done"]) {
                 const r = ratio(v("ink"), mix(v("section"), v(role), 0.22));
                 if (r < min) [min, at] = [r, `--ink on the ${role} lane pill at ${light}/${warmth}/${depth}`];
+              }
+              // With the place's glow at its strongest (#1687): the rail on 7% of each hue and 5% of joy-3 over a section, a section 86% over that, a title's wash 8% over that.
+              for (const n of [1, 2, 3, 4, 5]) {
+                const glow = mix(mix(v("section"), v(`joy-${n}`), 0.07), v("joy-3"), 0.05);
+                const sec = mix(glow, v("section"), 0.86);
+                for (const on of [glow, sec, mix(sec, v(`joy-${n}`), 0.08)])
+                  for (const word of ["ink", "ink-dim", "accent", "needs", "fail", "done", "review"]) {
+                    const r = ratio(v(word), on);
+                    if (r < min) [min, at] = [r, `--${word} on joy-${n}'s glow at ${light}/${warmth}/${depth}`];
+                  }
               }
               const h = hue(v("needs"));
               if (h >= 45 && h <= 75) olive.push(`${light}/${warmth}/${depth}: ${v("needs")}`);

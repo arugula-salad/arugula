@@ -31,7 +31,8 @@
 .k-surface.is-section {
   padding: var(--gap);
   border-radius: calc(var(--radius) + 4px);
-  background: var(--sheen), var(--section);
+  /* 86% over the place's glow (#1687). */
+  background: var(--sheen), color-mix(in srgb, var(--section) 86%, transparent);
   box-shadow: var(--highlight), var(--shadow-card);
 }
 .k-surface.is-card {

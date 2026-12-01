@@ -41,7 +41,7 @@ import { Tabs, type TabItem } from "../shared/kit/tabs";
 import { PlaceDragGhost, TreePanes, type PaneItem } from "../shared/kit/panes/tree";
 import { addPane, ChangedLine, layoutItems, PaneBody, paneItem, paneMeta, PromptAsk, tabTitle, useNextMorningTidy, usePlaceDesk } from "../shared/boards/arranged";
 import { AddPaneSheet } from "../shared/boards/add-pane";
-import { EmptyLine } from "../shared/ui/block-states";
+import { EmptyLine, Shapes } from "../shared/ui/block-states";
 import { roomChoices } from "../shared/chat/room-pane";
 import { busyNow, HOME, seenTab, usePlaceLayout } from "../shared/place-layout";
 import { fillComposer } from "../shared/chat/room";
@@ -604,6 +604,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       </header>
       {views !== null && o.boards.length === 0 && closedWeek.length === 0 ? (
         <p class="ov-quiet" data-ov-empty>
+          <Shapes />
           No open boards.{" "}
           <a href={pathOf({ page: "boards", project }, names)} onClick={(e) => follow(e, pathOf({ page: "boards", project }, names))}>
             Boards

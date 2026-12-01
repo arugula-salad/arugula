@@ -10,7 +10,7 @@
 // has the slim one: its places alone.
 
 import type { ComponentChildren } from "preact";
-import { useRef } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import { control, type ControlId } from "../../controls";
 import { useBindings } from "../../keys";
 import { MoreIcon } from "../../ui/icons";
@@ -71,10 +71,25 @@ function useGoKeys(places: RailPlace[]) {
   );
 }
 
+/** The place you're in on the page's root, as `data-place` and its hue
+ * `--place` (place.ts): kit.css's glow and title wash (Joy, #1687). */
+function usePlace(places: RailPlace[]) {
+  const here = places.find((p) => p.here)?.key;
+  useEffect(() => {
+    const root = document.documentElement;
+    const hue = here ? placeStyle(here)?.["--place"] : undefined;
+    if (here) root.dataset.place = here;
+    else delete root.dataset.place;
+    if (hue) root.style.setProperty("--place", hue);
+    else root.style.removeProperty("--place");
+  }, [here]);
+}
+
 /** `slim`: a phone on its side's (Arugula #1608), the places alone, as
  * narrow as their labels; the top bar keeps the projects, the Inbox and you. */
 export function Rail({ brand, marks = [], onProjects, places, foot, me, slim }: { brand?: ComponentChildren; marks?: ProjectMark[]; onProjects?: () => void; places: RailPlace[]; foot: RailPlace[]; me?: ComponentChildren; slim?: boolean }) {
   useGoKeys([...places, ...foot]);
+  usePlace([...places, ...foot]);
   return (
     <nav class={slim ? "k-rail is-slim" : "k-rail"} aria-label="Places" data-kit="rail" data-rail={slim ? undefined : ""} data-phone-rail={slim ? "" : undefined}>
       {brand}

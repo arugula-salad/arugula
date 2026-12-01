@@ -17,6 +17,7 @@ import { NeedList } from "../shared/kit/need-row";
 import { Row } from "../shared/kit/row";
 import { Surface } from "../shared/kit/surface";
 import { useArrivals } from "../shared/kit/news";
+import { Shapes } from "../shared/ui/block-states";
 import { win } from "../shared/kit/win";
 import { needAge } from "../shared/needs-you";
 import type { Fleet } from "../shell/fleet";
@@ -104,6 +105,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
         </header>
         {asks.length === 0 && todos.length === 0 ? (
           <p class="k-needs-quiet" data-needs-none>
+            <Shapes />
             Nothing needs you.
           </p>
         ) : hereAsks.length > 0 ? (
