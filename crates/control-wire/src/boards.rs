@@ -2131,6 +2131,13 @@ pub struct AttachBlock {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub lead: Option<String>,
+    /// The session on this machine that started the block (Arugula #1678):
+    /// `start_agent`'s caller, or the session whose start card was approved.
+    /// Kept with `lead`: the block's own posts in the issue's thread are told
+    /// to it too. Absent: none is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub starter: Option<String>,
     /// The start ticket's `jti`, for a block a ladder start opened
     /// (aru-143): control counts it against the board's grant until it
     /// closes.
