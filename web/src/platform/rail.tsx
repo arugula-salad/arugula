@@ -156,9 +156,8 @@ export function PlatformRail() {
  * (shell/ui/places' MachinePlaces). Boards, Docs and Chat have none. */
 export function PlaceViews() {
   const { places } = usePlaces();
-  // A phone's bar has no room for a lone view: it repeats the bottom tab (Arugula #1620).
-  const phone = usePhone();
-  const place = places.find((s) => s.here && s.views.length > (phone ? 1 : 0));
+  // A lone view is the place itself, which the breadcrumb (a phone's bottom tab) names already (Arugula #1620, #1718).
+  const place = places.find((s) => s.here && s.views.length > 1);
   if (!place) return null;
   return (
     <nav class="places" aria-label={`${place.label}'s views`} data-place-views={place.key}>

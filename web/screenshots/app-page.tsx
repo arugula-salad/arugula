@@ -32,7 +32,7 @@ import { apply as applyAppearance } from "../src/shared/appearance";
 import { setSignedIn } from "../src/shell/signed-in";
 import { setPlatformHere } from "../src/shell/platform-links";
 import { followPlatformLinks } from "../src/app/platform-here";
-import { boards, cardOf, HERE, issues, LABELS, MACHINES, ME, messages, P, PEOPLE, PERSONAL, PROPOSAL, proposalAsk, room, ROOMS, STAFF, staffMessages, staffRoom, TEAM, view } from "./team";
+import { boards, byCard, cardOf, HERE, issues, LABELS, LEAD_ROOM, MACHINES, ME, messages, P, PEOPLE, PERSONAL, PROPOSAL, proposalAsk, room, ROOMS, STAFF, staffMessages, staffRoom, TEAM, view } from "./team";
 
 await startPageKey();
 
@@ -88,13 +88,15 @@ window.fetch = async (input, init) => {
   if (path === `/api/projects/${P}/boards`) return json({ project: P, boards: boards(now, lead) });
   if (path === `/api/projects/${P}/boards/views`) return json(boards(now, lead).map((b) => view(b.id, now, lead)));
   if ((m = /^\/api\/boards\/(brd_[0-9a-f]+)$/.exec(path))) return json(view(m[1], now, lead));
-  if (path === `/api/projects/${P}/sessions/by-card`) return json({ project: P, groups: [] });
+  // Who works on each card, on a board's page: the Overview counts the
+  // fleet's panes itself, and its pictures stay as they were.
+  if (path === `/api/projects/${P}/sessions/by-card`) return json({ project: P, groups: location.pathname.includes("/boards/") ? byCard(now) : [] });
   if (path === `/api/projects/${P}/trackers`) return json({ connections: [] });
   if (path === `/api/projects/${P}/work`) return json({ project: P, items: [], next: null, total: 0, labels: [] });
 
   // Issues.
   if (path === `/api/projects/${P}/issues`) return json({ project: P, issues: issues(now, url.searchParams.get("state") ?? "open"), more: false });
-  if (path === `/api/projects/${P}/issue-home`) return json({ project: P, name: "Game night", home: "native", chosen: true, repos: [], native_issues: true, both: false, labels: LABELS, team: TEAM });
+  if (path === `/api/projects/${P}/issue-home`) return json({ project: P, name: "Game night", home: "native", chosen: true, repos: [], native_issues: issues(now, "all").length, both: false, labels: LABELS, team: TEAM });
   if ((m = /^\/api\/issues\/iss_(\d+)$/.exec(path))) {
     const i = issues(now, "all").find((x) => x.number === Number(m![1]));
     return i ? json(i) : json({ error: "not found" }, 404);
@@ -110,6 +112,11 @@ window.fetch = async (input, init) => {
       return json(proposalAsk(proposal() === "open"));
     }
   }
+
+  // A board's thread (its lead's): `chat.openObject`, then its room.
+  if (path === "/api/chat/targets" && method === "POST") return json(room(LEAD_ROOM));
+  if (path === `/api/chat/rooms/${LEAD_ROOM.id}/messages`) return json({ room: room(LEAD_ROOM), messages: messages(LEAD_ROOM, now), more: false });
+  if (path === `/api/chat/rooms/${LEAD_ROOM.id}/read`) return json({});
 
   // Chat.
   if (path === "/api/chat") return json({ rooms: [...ROOMS.map((r) => room(r)), ...(proposal() ? [staffRoom(proposal() === "open")] : [])], threads_unread: 0, threads_mentions: 0 });

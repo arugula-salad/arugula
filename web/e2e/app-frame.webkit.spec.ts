@@ -40,12 +40,12 @@ test.describe("on a computer", () => {
     await openApp(page, () => `/p/${P}/boards`);
     expect(await hooks(page, "[data-rail] > *", "open")).toEqual(["overview", "boards", "docs", "machines", "chat", "inbox", "settings"]);
     const lit = page.locator("[data-rail] [aria-current=page]");
-    // By the rail's buttons: the app's own moves, no page load. Overview
-    // and Machines show their place's views.
+    // By the rail's buttons: the app's own moves, no page load. A place
+    // with one view shows none (Arugula #1718).
     for (const [key, url, views] of [
       ["overview", `/p/${P}[^/]*$`, []],
       ["docs", "/docs$", []],
-      ["machines", "/machines$", ["machines"]],
+      ["machines", "/machines$", []],
       ["boards", "/boards$", []],
       ["chat", "/chat", []],
       ["inbox", "/inbox$", []],

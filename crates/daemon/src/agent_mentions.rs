@@ -1490,6 +1490,19 @@ fn listed_names(sessions: &[(PaneId, String)], tabs: &[(PaneId, String)]) -> Vec
     names
 }
 
+/// How soon a pane printed, for ordering: the newest active first, those
+/// with no activity noted last. The one order [`sessions_for`] lists by and
+/// [`route`] picks by (Arugula #1728).
+fn recency(ms_ago: Option<u64>) -> (bool, Option<u64>) {
+    (ms_ago.is_none(), ms_ago)
+}
+
+/// Sort `panes` newest active first, as [`sessions_for`] lists them; panes
+/// alike keep their order.
+fn newest_first(panes: &mut [PaneId], activity: &[(PaneId, Activity)]) {
+    panes.sort_by_key(|p| recency(activity.iter().find(|(a, _)| a == p).and_then(|(_, a)| a.ms_ago)));
+}
+
 /// The name `@machine/name` reaches `pane` by, as [`deliver`]'s step 1 reads
 /// it (#577): its session's name when it is the only session called that,
 /// else its tab's when that names it alone and no session is called so. None
@@ -1546,13 +1559,7 @@ pub(crate) async fn sessions_for(app: &impl Daemon, ask: &MachineAgentsAsk) -> O
             })
         })
         .collect();
-    out.sort_by(|a, b| {
-        (a.active_ms_ago.is_none(), a.active_ms_ago, &a.name).cmp(&(
-            b.active_ms_ago.is_none(),
-            b.active_ms_ago,
-            &b.name,
-        ))
-    });
+    out.sort_by(|a, b| (recency(a.active_ms_ago), &a.name).cmp(&(recency(b.active_ms_ago), &b.name)));
     if !strip {
         out.truncate(SESSIONS_LISTED);
     }
@@ -1695,22 +1702,27 @@ async fn route(app: &impl Daemon, m: &AgentMention) -> OpAnswer {
         // The author is no taker (#575): naming one's own session reaches
         // the inbox like naming a session that isn't there.
         hits.retain(|p| !author.contains(p));
-        if let [pane] = hits.as_slice()
-            && silent.contains(pane)
-        {
+        // Several panes by one name (Arugula #1728): the newest active takes
+        // it, and when it can't, the next. The name was offered, so it
+        // reaches a session while one can take it.
+        let activity = app.activity().await;
+        newest_first(&mut hits, &activity);
+        if let Some(pane) = hits.first().filter(|p| silent.contains(p)).filter(|_| hits.len() == 1) {
             state.keep(m);
             app.notice(inbox_notice(m)).await;
             return silenced_answer(sessions.iter().find(|(p, _)| p == pane).map(|(_, n)| slug(n)));
         }
-        if let [pane] = hits.as_slice()
-            && let Ok(now) = app.follow_up(*pane, framed(m, &notes), by.clone(), tag_of(m, &notes)).await
-        {
-            let name = sessions.iter().find(|(p, _)| p == pane).map(|(_, n)| n.clone());
-            return routed(RoutedStep::Named, name, None, handed(app, *pane, now).await);
+        for pane in hits.iter().filter(|p| !silent.contains(p)) {
+            if let Ok(now) = app.follow_up(*pane, framed(m, &notes), by.clone(), tag_of(m, &notes)).await {
+                let name = sessions.iter().find(|(p, _)| p == pane).map(|(_, n)| n.clone());
+                return routed(RoutedStep::Named, name, None, handed(app, *pane, now).await);
+            }
         }
         state.keep(m);
         app.notice(inbox_notice(m)).await;
-        let open: Vec<_> = sessions.iter().filter(|(p, _)| !silent.contains(p)).cloned().collect();
+        // The asker's own session isn't offered: naming it reaches no one (#575).
+        let open: Vec<_> =
+            sessions.iter().filter(|(p, _)| !silent.contains(p) && !author.contains(p)).cloned().collect();
         let mut names = if arugula_proto::sharing::sessions_shown(app.state_dir()) == AgentListing::None {
             vec![]
         } else {
@@ -2866,11 +2878,67 @@ mod tests {
         d.state.note_thread("ch_x", 3, 4);
         let m = AgentMention { parent: Some(3), session: Some("ux".into()), ..mention() };
         assert_eq!(deliver(&d, &m).await, nowhere("ux", &["billing", "ux-improvements"]), "prefix is not a match");
-        // Two by one name: neither, nor the stranger.
-        let m = AgentMention { session: Some("ux-improvements".into()), ..m };
-        assert_eq!(deliver(&d, &m).await, nowhere("ux-improvements", &["billing", "ux-improvements"]));
         assert!(d.sent.lock().unwrap().is_empty());
-        assert_eq!(d.state.unread().len(), 2);
+        assert_eq!(d.state.unread().len(), 1);
+    }
+
+    const CHIEF: &str = "Chief of staff · prj_3e5d802cb4b08d43074df6c32f5344c1";
+    const CHIEF_SLUG: &str = "chief-of-staff-prj-3e5d802cb4b08d43074df6c32f5344c1";
+
+    fn chief(name: &str) -> Fake {
+        Fake::new(name, &[4, 9, 11]).named(&[(4, "Billing"), (9, CHIEF), (11, CHIEF)]).active(&[
+            (4, 1_000, None),
+            (9, 60_000, None),
+            (11, 5_000, None),
+        ])
+    }
+
+    /// Two panes by one name (Arugula #1728): the name was listed, so it
+    /// reaches one, the most recently active, and never both, nor the inbox.
+    #[tokio::test]
+    async fn a_name_two_panes_share_reaches_the_newest_active() {
+        let d = chief("chief-newest");
+        let m = AgentMention { session: Some(CHIEF_SLUG.into()), ..mention() };
+        let OpAnswer::Done { routed: Some(r), .. } = deliver(&d, &m).await else { panic!("no route") };
+        assert_eq!(r.step, RoutedStep::Named);
+        assert_eq!((d.got(4).len(), d.got(9).len(), d.got(11).len()), (0, 0, 1));
+        assert_eq!(d.state.unread().len(), 0);
+    }
+
+    /// The newest can't take it (its pane is gone): the next does.
+    #[tokio::test]
+    async fn a_pane_that_cant_take_it_leaves_it_to_the_next_with_the_name() {
+        let mut d = chief("chief-next");
+        d.live = vec![4, 9];
+        let m = AgentMention { session: Some(CHIEF_SLUG.into()), ..mention() };
+        let OpAnswer::Done { routed: Some(r), .. } = deliver(&d, &m).await else { panic!("no route") };
+        assert_eq!(r.step, RoutedStep::Named);
+        assert_eq!((d.got(4).len(), d.got(9).len(), d.got(11).len()), (0, 1, 0));
+        // None can: the inbox, as before.
+        d.live = vec![4];
+        let m = AgentMention { seq: 8, ..m };
+        assert_eq!(deliver(&d, &m).await, nowhere(CHIEF_SLUG, &["billing", CHIEF_SLUG]));
+    }
+
+    /// Naming one's own session isn't offered: it isn't in the names the
+    /// answer lists.
+    #[tokio::test]
+    async fn the_askers_own_name_isnt_offered_when_it_reaches_no_one() {
+        let d = chief("chief-own");
+        let m = AgentMention { session: Some("nobody".into()), from_session: Some(CHIEF.into()), ..mention() };
+        assert_eq!(deliver(&d, &m).await, nowhere("nobody", &["billing"]));
+        let m = AgentMention { session: Some(CHIEF_SLUG.into()), seq: 8, ..m };
+        assert_eq!(deliver(&d, &m).await, nowhere(CHIEF_SLUG, &["billing"]));
+        assert!(d.sent.lock().unwrap().is_empty());
+    }
+
+    /// An ordinary single name still delivers.
+    #[tokio::test]
+    async fn a_name_one_pane_has_still_delivers() {
+        let d = chief("chief-single");
+        let m = AgentMention { session: Some("billing".into()), ..mention() };
+        assert_eq!(deliver(&d, &m).await, routed(RoutedStep::Named, Some("Billing".into()), None, true));
+        assert_eq!(d.got(4).len(), 1);
     }
 
     fn listed(a: OpAnswer) -> (bool, Vec<MachineAgent>) {
@@ -3141,20 +3209,21 @@ mod tests {
         assert_eq!((d.got(4).len(), d.got(9).len(), d.got(11).len()), (0, 1, 0));
     }
 
-    /// Two sessions in a tab, or one in each of two tabs of that name, route
-    /// to neither, nor to the room's last poster (#576).
+    /// Two sessions in a tab, or one in each of two tabs of that name, reach
+    /// the newest active of them, not the room's last poster (Arugula #1728).
     #[tokio::test]
-    async fn a_tab_with_two_sessions_is_ambiguous() {
+    async fn a_tab_with_two_sessions_reaches_the_newest_active() {
         let d = Fake::new("tab-two", &[4, 9, 11, 12])
             .named(&[(4, "Billing"), (9, "A"), (11, "B"), (12, "C")])
-            .tabbed(&[(9, "Views"), (11, "Views"), (12, "Lone"), (4, "Lone")]);
+            .tabbed(&[(9, "Views"), (11, "Views"), (12, "Lone"), (4, "Lone")])
+            .active(&[(9, 9_000, None), (11, 2_000, None), (12, 3_000, None), (4, 7_000, None)]);
         d.state.note_post("ch_x", 4);
         deliver(&d, &AgentMention { session: Some("views".into()), ..mention() }).await;
-        assert!(d.sent.lock().unwrap().is_empty());
+        assert_eq!((d.got(9).len(), d.got(11).len(), d.got(4).len()), (0, 1, 0));
         // Two sessions in the "Lone" tab.
-        deliver(&d, &AgentMention { session: Some("lone".into()), ..mention() }).await;
-        assert!(d.sent.lock().unwrap().is_empty());
-        assert_eq!(d.state.unread().len(), 2);
+        deliver(&d, &AgentMention { session: Some("lone".into()), seq: 8, ..mention() }).await;
+        assert_eq!((d.got(12).len(), d.got(4).len()), (1, 0));
+        assert_eq!(d.state.unread().len(), 0);
     }
 
     /// A session's own name beats another pane's tab of that name.

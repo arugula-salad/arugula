@@ -453,6 +453,26 @@ test.describe("Board tags everywhere, agents by what they are (Arugula #1582)", 
     }
   });
 
+  // Arugula #1715: an agent's role is its face, its person's picture the corner.
+  test("a lead's face is ✻ on its board's color, the chief of staff's ✦, each with its person's picture in the corner; other agents keep the robot", async ({ page }) => {
+    await open(page, `/p/${P}/chat/ob_00000002`);
+    const lead = page.locator('[data-room-view="ob_00000002"] .avatar-wrap.by-agent').first();
+    await expect(lead).toHaveAttribute("data-agent-face", "✻");
+    await expect(lead.locator(".msg-avatar")).toHaveAttribute("style", /--id: var\(--joy-\d\)/);
+    await expect(lead.locator("[data-agent-mark]")).toHaveAttribute("data-agent-person", /./);
+    // The About's lead row wears the same board color.
+    const color = await lead.locator(".msg-avatar").getAttribute("style");
+    await expect(page.locator('.chat-about-who .k-avatar[aria-label="Design lift"]')).toHaveAttribute("style", color!);
+    await page.goto("about:blank");
+    await open(page, `/p/${P}/chat/${AGENTS}`);
+    const faces = page.locator(`[data-room-view="${AGENTS}"] .avatar-wrap.by-agent`);
+    await expect(faces.first()).toHaveAttribute("data-agent-face", "✦");
+    await expect(faces.first().locator("[data-agent-mark]")).toHaveAttribute("data-agent-person", /./);
+    await expect(page.locator('.chat-about-who .k-avatar[aria-label="Chief of staff"]')).toHaveText("✦");
+    await expect(faces.nth(1)).not.toHaveAttribute("data-agent-face", /./);
+    await expect(faces.nth(1).locator("[data-agent-mark]")).not.toHaveAttribute("data-agent-person", /./);
+  });
+
   // Arugula #1569: a person starts a thread in #agents and a board's channel
   // from a message's hover tools, as in any channel.
   async function startThread(page: Page, id: string, seq: number) {

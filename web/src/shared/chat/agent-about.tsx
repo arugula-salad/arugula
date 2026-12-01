@@ -15,10 +15,10 @@ import { agentName } from "../agent-name";
 import { isAgentsRoom } from "./agent-rooms";
 import { useProjectBoards } from "./project-boards";
 
-function Who({ name, role, agent }: { name: string; role: string; agent?: boolean }) {
+function Who({ name, role, agent, id, mark }: { name: string; role: string; agent?: boolean; id?: string; mark?: string }) {
   return (
     <li class="chat-about-who">
-      <Avatar name={name} agent={agent} />
+      <Avatar name={name} agent={agent} id={id} mark={mark} />
       <span class="chat-about-name" title={name}>
         {name}
       </span>
@@ -72,9 +72,9 @@ export function AgentAbout({ store, room, close }: { store: ChatStore; room: Cha
           {people.map((p) => (
             <Who key={p.account} name={p.name} role="person" />
           ))}
-          {agents && <Who name={agentName({ role: "chief" })} role="yours" agent />}
+          {agents && <Who name={agentName({ role: "chief" })} role="yours" agent mark="✦" />}
           {leads.map((b) => (
-            <Who key={b.id} name={b.title} role={b.lead ? "lead" : "no lead yet"} agent />
+            <Who key={b.id} name={b.title} role={b.lead ? "lead" : "no lead yet"} agent id={b.id} />
           ))}
         </ul>
         <h3>Who a post reaches</h3>

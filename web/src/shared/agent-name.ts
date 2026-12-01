@@ -44,6 +44,7 @@ export function agentName(a: Agent, o: { handle?: boolean; names?: Surfaces["nam
 
 /** A board whose lead an agent in chat may be (a project's board as read). */
 export interface LedBoard {
+  id?: string;
   title: string;
   closed_at?: number;
   lead?: { machine: string; session: string } | null;
@@ -56,11 +57,26 @@ export interface LedBoard {
  * thread's To chips all ask here. `boards`: those whose lead it may be. */
 export function chatAgentName(a: { machine: string; machine_name?: string | null; session?: string | null }, boards: readonly LedBoard[] = []): string {
   const session = a.session?.trim() ?? "";
-  const led = session ? boards.find((b) => !b.closed_at && b.lead?.machine === a.machine && slug(b.lead.session) === slug(session)) : undefined;
+  const led = ledBoard(a, boards);
   if (led?.title.trim()) return `${led.title.trim()} lead`;
   // `cos` is the handle that follows its owner's chief of staff (Arugula #1515).
   if (session === "cos") return ROLE.chief;
   return agentName({ session, machine: a.machine_name }, { names: "agent" });
+}
+
+/** The open board `a` leads, of `boards`. */
+function ledBoard(a: { machine: string; session?: string | null }, boards: readonly LedBoard[]): LedBoard | undefined {
+  const session = a.session?.trim() ?? "";
+  return session ? boards.find((b) => !b.closed_at && b.lead?.machine === a.machine && slug(b.lead.session) === slug(session)) : undefined;
+}
+
+/** An agent's face in chat by what it is (Arugula #1715): a board's lead
+ * wears ✻ on its board's color (`id`), the chief of staff ✦ (no `id`: its
+ * owner's color). Any other agent has none, and shows its owner's picture. */
+export function agentFace(a: { machine: string; machine_name?: string | null; session?: string | null }, boards: readonly LedBoard[] = []): { glyph: string; id?: string } | null {
+  const led = ledBoard(a, boards);
+  if (led) return { glyph: "✻", id: led.id };
+  return chatAgentName(a, boards) === ROLE.chief ? { glyph: "✦" } : null;
 }
 
 /** A session's name as `@` routes it (chat/agents.ts `sessionSlug`). */

@@ -100,12 +100,19 @@ async function intoProject(page: Page) {
   moved = true;
 }
 
-async function machines(page: Page) {
+async function machines(page: Page, phone = false) {
   await intoProject(page);
   const body = await fixturePage("../screenshots/app-page.tsx");
   await page.route(/\/p\/prj_/, (r) => r.fulfill({ contentType: "text/html", body }));
-  await page.goto(`${base}/p/${P}/machines?machine=priya-mbp`);
-  await expect(page.locator("[data-pane-toolbar], [data-pane]").first()).toBeVisible({ timeout: 30_000 });
+  if (phone) {
+    // On a phone, the way a person gets there: the Overview, then Machines in the bottom bar.
+    await page.goto(`${base}/p/${P}`);
+    await page.locator("[data-phone-tabs] [data-tab-machines]").click();
+    await expect(page.locator("[data-machines-list]")).toBeVisible({ timeout: 30_000 });
+  } else {
+    await page.goto(`${base}/p/${P}/machines?machine=priya-mbp`);
+    await expect(page.locator("[data-pane-toolbar], [data-pane]").first()).toBeVisible({ timeout: 30_000 });
+  }
   // Let the panes fill and their state come through.
   await page.waitForTimeout(8000);
   const hint = page.getByRole("button", { name: "Got it", exact: true });
@@ -124,7 +131,7 @@ test.describe("phone", () => {
   const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices["Pixel 7"];
   test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });
   test("Machines on a phone", async ({ page }) => {
-    await machines(page);
+    await machines(page, true);
     await page.screenshot({ path: join(out, "machines-phone.png") });
   });
 });
