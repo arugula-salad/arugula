@@ -82,6 +82,12 @@ test("the board on the left two thirds, its Needs you and lead on the right thir
   await expect(page.locator("[data-board-meta]")).toContainText("#2868 queued");
   await expect(page.locator("[data-board-head]")).not.toContainText("dust");
   await expect(page.locator("[data-board-progress-words]")).toHaveText("50% · 4 of 8 done · 1 proven · 2 in review");
+  // The tabs' + sits beside the last tab, as the Overview's does, not on a line of its own (#1734).
+  const bar = (await page.locator("[data-board-tabs]").boundingBox())!;
+  expect(bar.height).toBeLessThanOrEqual(40);
+  const [tab, add] = [(await page.locator("[data-board-tabs] [role=tab]").last().boundingBox())!, (await page.locator("[data-board-tabs] [data-place-add]").boundingBox())!];
+  expect(add.x).toBeGreaterThanOrEqual(tab.x + tab.width);
+  expect(Math.abs(add.y + add.height / 2 - (tab.y + tab.height / 2))).toBeLessThanOrEqual(1);
   await page.screenshot({ path: info.outputPath("board-desk-1440.png") });
 });
 
@@ -426,7 +432,7 @@ test("Lanes | Steps (#1614): Steps is the chart: bars by step, arrows for blocks
   await expect(page.locator("[data-board-steps]")).toHaveCount(0);
   // Linked rows are lines, in their step's column; #1448 links to nothing, so it's in the strip.
   const line = (n: number) => chart.locator(`.steps-line[data-board-steps-row="row_${n}"]`);
-  await expect(chart.locator(".steps-line")).toHaveCount(3);
+  await expect(chart.locator(".steps-line[data-step]")).toHaveCount(3);
   await expect(line(1443)).toHaveAttribute("data-step", "1");
   await expect(line(1622)).toHaveAttribute("data-step", "2");
   await expect(chart.locator('[data-board-steps-loose] [data-board-steps-row="row_1448"]')).toBeVisible();
@@ -462,7 +468,7 @@ test("Lanes | Steps (#1614): Steps is the chart: bars by step, arrows for blocks
   await page.evaluate(() => localStorage.setItem("arugula-appearance", JSON.stringify({ theme: "light", preset: "arugula", light: null, warmth: 0, depth: 0 })));
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-scheme", "light");
-  await expect(page.locator("[data-board-steps-chart] .steps-line")).toHaveCount(3);
+  await expect(page.locator("[data-board-steps-chart] .steps-line[data-step]")).toHaveCount(3);
   await expect(page.locator("[data-board-steps-chart] path[data-steps-link]")).toHaveCount(2);
   await page.screenshot({ path: info.outputPath("board-steps-light.png") });
   expect(await axe()).toEqual([]);
@@ -514,6 +520,14 @@ test("Steps (#1717): a done line has a green check and a struck title (not while
   const [a, b] = [(await loose.nth(0).boundingBox())!, (await loose.nth(1).boundingBox())!];
   expect(b.x).toBe(a.x);
   expect(b.y).toBeGreaterThanOrEqual(a.y + a.height);
+  // One grid for every line (#1734): ✓ (#1444), ◑ (#1443), ○ (#1622) and the loose ◑ (#1416) and ◐ (#1448) share the glyph's middle, #N's x and the title's x.
+  const cols = async (n: number) => {
+    const at = chart.locator(`[data-board-steps-row="row_${n}"]`);
+    const [dot, id, title] = await Promise.all([".steps-dot > *", ".m-id", ".k-row-title"].map(async (s) => (await at.locator(s).boundingBox())!));
+    return [dot.x + dot.width / 2, id.x, title.x];
+  };
+  const grid = await cols(1444);
+  for (const n of [1443, 1622, 1416, 1448]) (await cols(n)).forEach((x, i) => expect(Math.abs(x - grid[i]), `row_${n} column ${i}`).toBeLessThanOrEqual(0.5));
   // Each toggle's middle is its bar's middle.
   const bar = (await chart.locator(".steps-tools").boundingBox())!;
   for (const name of ["Done", "All arrows"]) {

@@ -13,11 +13,11 @@
 // narrower than NARROW starts them hidden. On a phone the board keeps
 // #1579's list (the Mobile board's).
 
+import type { ComponentChildren } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { BoardRow, BoardView } from "../proto";
 import { Toggle } from "../kit/field";
 import { SectionHead } from "../ui/section-head";
-import { Row } from "../kit/row";
 import { Mark } from "../kit/state-mark";
 import { pointerLabel, rowGlyph } from "./text";
 import { STEPS_DONE, STEPS_LINKS, type Folds } from "./folds";
@@ -107,8 +107,18 @@ export function StepsChart({ view, rows, folds, setFold, open, opened }: { view:
     return () => watch.disconnect();
   }, []);
 
+  // Every line's label is one grid (#1734): a fixed glyph column, then #N, then the title. A loose
+  // line has no bar, so its label takes the line.
+  const lab = (r: BoardRow, done: boolean, rest?: ComponentChildren) => (
+    <span class="steps-lab">
+      <span class="steps-dot">{done ? <Mark state="done" /> : <span aria-hidden="true">{rowGlyph(r)}</span>}</span>
+      <span class="m-id">{pointerLabel(r.pointer, r.live)}</span>{" "}
+      <span class="k-row-title">{r.live?.title ?? r.note}</span>
+      {rest}
+    </span>
+  );
+
   const line = (l: StepLine) => {
-    const label = pointerLabel(l.row.pointer, l.row.live);
     return (
       <li key={l.row.id}>
         <button
@@ -127,15 +137,17 @@ export function StepsChart({ view, rows, folds, setFold, open, opened }: { view:
           onBlur={() => setHover(null)}
           onClick={() => open(l.row.id)}
         >
-          <span class="steps-lab">
-            {l.done ? <Mark state="done" /> : <span aria-hidden="true">{rowGlyph(l.row)}</span>}
-            <span class="m-id">{label}</span>{" "}
-            <span class="k-row-title">{l.row.live?.title ?? l.row.note}</span>{" "}
-            <span class={narrow ? "steps-sr" : "k-row-meta"} data-board-steps-waits>
-              {l.waits.join(" · ")}
-            </span>{" "}
-            <span class="steps-sr">{[l.chain && "on the longest chain", l.done ? "done" : `step ${l.col}`].filter(Boolean).join(", ")}</span>
-          </span>
+          {lab(
+            l.row,
+            l.done,
+            <>
+              {" "}
+              <span class={narrow ? "steps-sr" : "k-row-meta"} data-board-steps-waits>
+                {l.waits.join(" · ")}
+              </span>{" "}
+              <span class="steps-sr">{[l.chain && "on the longest chain", l.done ? "done" : `step ${l.col}`].filter(Boolean).join(", ")}</span>
+            </>,
+          )}
           <span class="steps-trk" aria-hidden="true">
             <span class="steps-bar" data-steps-bar={l.row.id} data-bar={barOf(l)} style={{ "--c": String(l.col) }} />
           </span>
@@ -180,7 +192,9 @@ export function StepsChart({ view, rows, folds, setFold, open, opened }: { view:
               <ul class="board-rows steps-lines">
                 {p.loose.map((r) => (
                   <li key={r.id}>
-                    <Row mark={<span aria-hidden="true">{rowGlyph(r)}</span>} label={pointerLabel(r.pointer, r.live)} title={r.live?.title ?? r.note} kind={opened === r.id ? "selected" : "plain"} onClick={() => open(r.id)} data-board-steps-row={r.id} data-lane={r.lane} />
+                    <button type="button" class="k-row-line steps-line" style={{ "--lw": "100%" }} data-board-steps-row={r.id} data-lane={r.lane} aria-current={opened === r.id ? "true" : undefined} onClick={() => open(r.id)}>
+                      {lab(r, false)}
+                    </button>
                   </li>
                 ))}
               </ul>
