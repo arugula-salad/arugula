@@ -460,11 +460,15 @@ test.describe("Board tags everywhere, agents by what they are (Arugula #1582)", 
     await expect(lead).toHaveAttribute("data-agent-face", "✻");
     await expect(lead.locator("> .msg-avatar")).toHaveAttribute("style", /--id: var\(--joy-\d\)/);
     await expect(lead.locator("[data-agent-mark] > .msg-avatar")).toHaveCount(1);
+    // The About's lead row wears the same board color.
+    const color = await lead.locator("> .msg-avatar").getAttribute("style");
+    await expect(page.locator('.chat-about-who .k-avatar[aria-label="Design lift"]')).toHaveAttribute("style", color!);
     await page.goto("about:blank");
     await open(page, `/p/${P}/chat/${AGENTS}`);
     const faces = page.locator(`[data-room-view="${AGENTS}"] .avatar-wrap.by-agent`);
     await expect(faces.first()).toHaveAttribute("data-agent-face", "✦");
     await expect(faces.first().locator("[data-agent-mark] > .msg-avatar")).toHaveCount(1);
+    await expect(page.locator('.chat-about-who .k-avatar[aria-label="Chief of staff"]')).toHaveText("✦");
     await expect(faces.nth(1)).not.toHaveAttribute("data-agent-face", /./);
     await expect(faces.nth(1).locator("[data-agent-mark] > .msg-avatar")).toHaveCount(0);
   });
