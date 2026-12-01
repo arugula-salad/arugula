@@ -205,8 +205,8 @@
 }
 
 .doc-place-pane .doc-title {
-  font-size: var(--text-xl);
-  line-height: 1.2;
+  font-size: var(--text-display);
+  line-height: 1.05;
 }
 
 /* Its sections' headings stay under the title. */

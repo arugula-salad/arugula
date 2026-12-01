@@ -81,9 +81,6 @@
   color: var(--ink-dim);
   font-size: var(--text-meta);
 }
-.ov-head-end {
-  margin-left: auto;
-}
 .ov-quiet {
   margin: 0;
   color: var(--ink-dim);
