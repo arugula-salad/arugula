@@ -252,6 +252,13 @@
             "null"
           ]
         },
+        "starter": {
+          "description": "The session on this machine that started the block (Arugula #1678):\n`start_agent`'s caller, or the session whose start card was approved.\nKept with `lead`: the block's own posts in the issue's thread are told\nto it too. Absent: none is kept.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "take": {
           "description": "Take a row that another machine's block holds, folding that block\nunder `earlier`; without it the attach is refused, 409 `claimed`.",
           "type": "boolean"

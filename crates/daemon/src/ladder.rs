@@ -317,7 +317,9 @@ pub async fn start_here(
                 i,
                 block,
                 take,
-                Some(title.clone()),
+                // Started from a board's grant, by its lead, who hears the
+                // thread as the lead (Arugula #1678): no starter of its own.
+                (Some(title.clone()), None),
                 Some(claims.jti.clone()),
             )
             .await

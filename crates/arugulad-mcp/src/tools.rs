@@ -4011,7 +4011,10 @@ impl ToolCall<'_, '_> {
         session: Option<String>,
     ) -> Result<results::StartedOn, String> {
         use arugulad_base::board_attach::NotKept;
-        Ok(match arugulad_base::board_attach::keep(self.app, home, issue, block, take, session).await {
+        // The caller started it (Arugula #1678): told its agent's posts in
+        // the issue's thread, as it holds the row.
+        let starter = session.clone();
+        Ok(match arugulad_base::board_attach::keep(self.app, home, issue, block, take, session, starter).await {
             Ok(boards) if boards.is_empty() => results::StartedOn {
                 issue: issue.to_owned(),
                 boards: vec![],

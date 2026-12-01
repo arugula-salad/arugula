@@ -183,7 +183,10 @@ async fn start(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId
     if !placed {
         put_in_project(app, &session, &a.project).await;
     }
-    let on = match crate::board_attach::keep(app, home, &item, block, false, Some(session)).await {
+    // The asking session started it (Arugula #1678): its agent's posts in
+    // the issue's thread are told to it.
+    let starter = Some(a.session.clone()).filter(|s| !s.is_empty());
+    let on = match crate::board_attach::keep(app, home, &item, block, false, Some(session), starter).await {
         Ok(boards) if boards.is_empty() => "on no board's row".to_owned(),
         Ok(boards) => {
             let titles: Vec<&str> = boards.iter().map(|b| b.title.as_str()).collect();
