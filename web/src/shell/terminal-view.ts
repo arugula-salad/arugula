@@ -25,6 +25,7 @@ export const SCROLLBACK = 10000;
 /** About what xterm parses between chances for the page to draw. */
 const WRITE_PIECE = 64 * 1024;
 const enc = new TextEncoder();
+const NOTHING = new Uint8Array(0);
 
 /** Touch-first devices draw with the DOM renderer: xterm's WebGL renderer
  * drew nothing at all in Chrome's phone emulation (fractional pixel ratio),
@@ -779,11 +780,14 @@ export class TerminalView {
     this.term.refresh(0, this.term.rows - 1);
   }
 
+  /** The size it was last given, until it takes it (see `resize`). */
+  private size: { cols: number; rows: number } | null = null;
+
   get cols() {
-    return this.term.cols;
+    return this.size?.cols ?? this.term.cols;
   }
   get rows() {
-    return this.term.rows;
+    return this.size?.rows ?? this.term.rows;
   }
 
   /** Pixel size of one cell, once rendered. */
@@ -804,20 +808,43 @@ export class TerminalView {
     return this.term.modes.mouseTrackingMode !== "none";
   }
 
+  /** Writes xterm.js hasn't parsed yet. */
+  private unparsed = 0;
+
+  /** Resize now, or, with writes not yet parsed, once they are. xterm.js
+   * resizes at once but parses writes later, so a snapshot made at the
+   * old size, or output the program wrote before the new one, was drawn
+   * at the new size: on a phone taking a pane's size just after
+   * attaching, its cursor moves and repaints landed mid-scrollback
+   * (Arugula #1721). */
   resize(cols: number, rows: number) {
-    if (cols > 0 && rows > 0 && (cols !== this.term.cols || rows !== this.term.rows)) this.term.resize(cols, rows);
+    if (cols <= 0 || rows <= 0 || (cols === this.cols && rows === this.rows)) return;
+    if (!this.unparsed) {
+      this.term.resize(cols, rows);
+      return;
+    }
+    const size = { cols, rows };
+    this.size = size;
+    this.write(NOTHING, () => {
+      if (cols !== this.term.cols || rows !== this.term.rows) this.term.resize(cols, rows);
+      if (this.size === size) this.size = null;
+    });
   }
 
   write(data: Uint8Array, done?: () => void) {
-    this.term.write(data, done);
+    this.unparsed++;
+    this.term.write(data, () => {
+      this.unparsed--;
+      done?.();
+    });
   }
 
   /** A long write in pieces. xterm yields to the page between writes, never
    * inside one, and it takes split escapes and UTF-8 as they come. */
   writeInPieces(data: Uint8Array, done?: () => void) {
     let at = 0;
-    for (; data.length - at > WRITE_PIECE; at += WRITE_PIECE) this.term.write(data.subarray(at, at + WRITE_PIECE));
-    this.term.write(data.subarray(at), done);
+    for (; data.length - at > WRITE_PIECE; at += WRITE_PIECE) this.write(data.subarray(at, at + WRITE_PIECE));
+    this.write(data.subarray(at), done);
   }
 
   /** Before a snapshot of the screen alone, after falling behind: keep the
