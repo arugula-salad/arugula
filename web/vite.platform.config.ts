@@ -14,15 +14,27 @@ import { defineConfig, type Plugin } from "vite";
 // relay's sockets (`/api/relay/…`) go there too, for the app's panes.
 const control = process.env.DEV_CONTROL_ORIGIN ?? `http://127.0.0.1:${process.env.DEV_CONTROL_PORT ?? 7690}`;
 
+// Installable (Arugula #1694): Android's Chrome installs only a standalone
+// app with 192 and 512 PNG icons. Lagoon dark's canvas (kit/tokens.css) for
+// the splash and the bar, as appearance.ts sets theme-color once it runs.
 const MANIFEST = {
+  id: "/",
   name: "Arugula",
   short_name: "Arugula",
   start_url: "/",
-  display: "browser",
-  background_color: "#1e1e2e",
-  theme_color: "#1e1e2e",
-  icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml" }],
+  scope: "/",
+  display: "standalone",
+  background_color: "#051519",
+  theme_color: "#051519",
+  icons: [
+    { src: "/icon.svg", sizes: "any", type: "image/svg+xml" },
+    { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
+    { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
+    { src: "/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+  ],
 };
+
+const ICONS = ["favicon.ico", "icon.svg", "icon-192.png", "icon-512.png", "icon-maskable-512.png"];
 
 /** The build's module ids, for the bundle check; app.html as index.html;
  * and the icons, without the shell's other public files (its manifest, the
@@ -38,10 +50,11 @@ function platformBuild(): Plugin {
     writeBundle(o) {
       const out = o.dir ?? resolve(here, "dist-platform");
       renameSync(resolve(out, "app.html"), resolve(out, "index.html"));
-      for (const f of ["favicon.ico", "icon.svg"]) copyFileSync(resolve(here, "public", f), resolve(out, f));
+      for (const f of ICONS) copyFileSync(resolve(here, "public", f), resolve(out, f));
       // Its own manifest (M156): the name and icons, so it looks right when
-      // the hub's app opens it. Not an app to install: push stays the hub's
-      // app's ("Push stays on the hub's app"), so it has no worker either.
+      // the hub's app opens it. An app to install (#1694), but push stays the
+      // hub's app's ("Push stays on the hub's app"), so it has no worker:
+      // Chrome installs without one, and the hub's taps open it here.
       writeFileSync(resolve(out, "app.webmanifest"), JSON.stringify(MANIFEST, null, 1));
     },
   };
