@@ -287,6 +287,20 @@ fn live_pending_wrap() {
 }
 
 #[test]
+fn soft_wraps_rewrap_after_a_snapshot() {
+    // Arugula #1721: a line wrapped at a phone's width, snapshotted, then
+    // widened, joins up again in the terminal the snapshot drew.
+    let line = format!("$ cargo test\r\n{}\r\n$ ", "row ".repeat(30));
+    let mut a = engine_fed(24, 10, line.as_bytes());
+    let mut b = GhosttyEngine::new(24, 10);
+    b.feed(&a.snapshot());
+    a.resize(80, 10);
+    b.resize(80, 10);
+    assert_eq!(a.plain_text(), b.plain_text());
+    assert!(b.plain_text().contains(&"row ".repeat(20)), "{}", b.plain_text());
+}
+
+#[test]
 fn blank_screen_over_history() {
     // `clear` in Ghostty scrolls the screen into the history.
     let mut text = String::new();

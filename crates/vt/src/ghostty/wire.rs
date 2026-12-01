@@ -259,8 +259,12 @@ impl GhosttyEngine {
     /// and content; what it writes after the content, then the tab stops).
     /// The second part doesn't depend on the content, so it comes from a
     /// one-cell selection.
+    /// A soft-wrapped row goes on without a newline, so the terminal it's
+    /// drawn in wraps it too and can re-wrap it at another width; with a
+    /// newline, a phone narrowed or widened after attaching kept the old
+    /// width's lines, and the shell's redraw landed mid-output (Arugula #1721).
     fn split(&self, history: Option<usize>, modes: bool) -> (Vec<u8>, Vec<u8>) {
-        let base = self.format_with(history, |o| o.with_palette(true).with_modes(modes));
+        let base = self.format_with(history, |o| o.with_palette(true).with_modes(modes).with_unwrap(true));
         let after = extras(&self.term, |o| {
             o.with_scrolling_region(true)
                 .with_tabstops(true)
