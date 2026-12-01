@@ -300,6 +300,53 @@ test.describe("on a computer", () => {
     await expect(r).toContainText(/Expire by you/);
   });
 
+  test("an agent block's permission, which its reason carries, is allowed in its row on its machine with the ask's id (Arugula #1737)", async ({ page }) => {
+    await overview(page);
+    await page.evaluate(
+      ({ P }) => {
+        const fleet = (window as unknown as { __app: { fleet: { inject(p: unknown[]): void; request: unknown } } }).__app.fleet;
+        (window as unknown as { __acts: unknown[] }).__acts = [];
+        fleet.request = async (_host: string, _method: string, path: string, body: unknown) => {
+          if (path === "/api/attention/act") (window as unknown as { __acts: unknown[] }).__acts.push(body);
+          return new Response("{}", { headers: { "content-type": "application/json" } });
+        };
+        // No hook draws it as a terminal's ask (no `info.ask`): the block's approval is in its reason.
+        fleet.inject([
+          {
+            key: "m_agent:6",
+            host: "m_agent",
+            id: 6,
+            session: { id: 1, name: "orders-total" },
+            stale: false,
+            person: { id: "me", name: "me", kind: "me" },
+            driver: null,
+            watchers: [],
+            unread: 0,
+            mention: false,
+            info: {
+              id: 6,
+              title: "Orders total column",
+              type: "agent",
+              attention: "needs_input",
+              session_project: { id: P, name: "Arugula" },
+              activity: { bps: 0, last_ms: Date.now() },
+              reason: { kind: "ask", since_ms: 1000, headline: "npm run db:migrate", ask: { id: "perm-7", what: "approve", agent: "claude" }, actions: ["allow", "deny"] },
+            },
+          },
+        ]);
+      },
+      { P },
+    );
+    const it = { ...paneItem("m_agent", 6), kind: "permission", title: "Your agent waits for a permission" };
+    await say(page, [it]);
+    const r = row(page, it.id);
+    await r.locator("button[aria-expanded]").first().click();
+    await expect(r.getByRole("button", { name: /^Deny/ })).toBeVisible();
+    await r.getByRole("button", { name: /^Allow/ }).click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __acts: unknown[] }).__acts)).toEqual([{ action: "allow", pane: 6, id: "perm-7" }]);
+    await expect(r).toContainText(/Allow by you/);
+  });
+
   test("a deploy waiting for your approval is a Needs-you row, and Open goes to its page, where the passkey approves it (Lift 7)", async ({ page }) => {
     await overview(page);
     const dep = `dep_${"0a".repeat(16)}`;
