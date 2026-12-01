@@ -97,6 +97,9 @@ test("collapsing the side hands its width to the work, with or without panes bes
     expect(await side(page)).toBeLessThan(60);
     // The work grows by the side's width, less the strip's.
     expect(Math.abs(await main() - wide - (s - (await side(page))))).toBeLessThan(2);
+    // The rail is at the page's right edge, not just after the work with space beyond it.
+    const [ov, rail] = [(await page.locator(".ov").boundingBox())!, (await page.locator("[data-panel-open]").boundingBox())!];
+    expect(Math.abs(ov.x + ov.width - (rail.x + rail.width))).toBeLessThan(2);
     await page.screenshot({ path: info.outputPath(`overview-collapsed${beside ? "-beside" : ""}.png`) });
     await page.locator("[data-panel-open]").click();
     await expect(page.locator("[data-kit=panel]")).toBeVisible();

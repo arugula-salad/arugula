@@ -109,6 +109,9 @@ test("collapsing the side hands its width to the board; opening it takes the wid
   expect(strip).toBeLessThan(60);
   // The board grows by the side's width, less the strip's.
   expect(Math.abs(await width(".board-desk-main") - wide - (s - strip))).toBeLessThan(2);
+  // The rail is at the desk's right edge, not just after the board with space beyond it.
+  const [desk, rail] = [(await page.locator(".board-desk").boundingBox())!, (await page.locator("[data-panel-open]").boundingBox())!];
+  expect(Math.abs(desk.x + desk.width - (rail.x + rail.width))).toBeLessThan(2);
   await page.screenshot({ path: info.outputPath("board-desk-collapsed.png") });
   await page.locator("[data-panel-open]").click();
   await expect(page.locator("[data-kit=panel]")).toBeVisible();
