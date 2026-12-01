@@ -218,11 +218,20 @@ export function useChips(chips: LinkChip[]): ((ref: string) => ComponentChildren
   }, [chips]);
 }
 
+/** The cards to draw under a message: one per link, so a board whose link
+ * is a chip in the text has no card too (Arugula #1749). Its asks' cards,
+ * and issues' and PRs', stay. */
+export function shown({ cards, chips }: Linked): Preview[] {
+  const chipped = new Set(chips.map((c) => c.ref));
+  return cards.filter((c) => c.kind !== "board" || !chipped.has(c.url));
+}
+
 /** The cards under one message, as `useLinked` read them. `mine`: its
  * author, who may remove them. */
 export function MessagePreviews({ room, seq, text, mine, linked }: { room: string; seq: number; text: string; mine: boolean; linked: Linked & { again: () => void } }) {
   const [removed, setRemoved] = useState(false);
-  const { cards, again: ask } = linked;
+  const { again: ask } = linked;
+  const cards = shown(linked);
   if (!mayLink(text) || removed || cards.length === 0) return null;
   return (
     <div class="link-cards" data-link-cards>

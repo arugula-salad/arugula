@@ -22,6 +22,7 @@ const MESSAGES = [
   `queued on https://app.arugula.io/boards/${BOARD}`,
   `see ${DOC} and ${BOARD}, not \`${BOARD}\``,
   `and https://app.arugula.io/p/prj_9/docs/${HIDDEN} or ${HIDDEN}`,
+  `again https://app.arugula.io/boards/${BOARD}`,
 ];
 
 function Message({ seq, text }: { seq: number; text: string }) {

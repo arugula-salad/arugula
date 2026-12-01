@@ -1,7 +1,8 @@
 // Chat's Doc and board chips (Arugula #1749), on their fixture page: a Doc's
 // link, a board's link and a bare id draw as their kind's icon and title,
-// linking to the page (a Doc's key kept); one control gives no chip for, as
-// for a reader who can't see it, stays the plain link and id.
+// linking to the page (a Doc's key kept), and a board's chip takes the place
+// of its card; one control gives no chip for, as for a reader who can't see
+// it, stays the plain link and id.
 import { expect, test } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
 
@@ -14,10 +15,12 @@ const DOC_PAGE = `https://app.arugula.io/p/prj_3e5d802cb4b08d43/docs/${DOC}`;
 const BOARD_PAGE = `https://app.arugula.io/p/prj_3e5d802cb4b08d43/boards/${BOARD}`;
 const doc = (ref: string) => ({ ref, kind: "doc", id: DOC, title: "Design pass: v7", url: DOC_PAGE });
 const board = (ref: string) => ({ ref, kind: "board", id: BOARD, title: "Design lift (web)", url: BOARD_PAGE });
+const boardCard = { kind: "board", url: BOARD_LINK, title: "Design lift (web)", goal: null, done: 1, review: 0, doing: 1, total: 2, needs_you: 0, lead: null, closed: false, note: null, at: Date.now() };
 const answer = {
   web: true,
   previews: {
-    "2": [{ kind: "board", url: BOARD_LINK, title: "Design lift (web)", goal: null, done: 1, review: 0, doing: 1, total: 2, needs_you: 0, lead: null, closed: false, note: null, at: Date.now() }],
+    "2": [boardCard],
+    "5": [boardCard],
   },
   // Message 4's Doc is one the reader can't see: control says nothing of it.
   chips: { "1": [doc(DOC_LINK)], "2": [board(BOARD_LINK)], "3": [doc(DOC), board(BOARD)] },
@@ -40,12 +43,15 @@ for (const theme of ["dark", "light"]) {
     await expect(msg(1)).not.toContainText(DOC);
     await expect(msg(1)).toContainText("the plan is in Design pass: v7.");
 
-    // A board's link: its title in the text, and its card under it as before.
+    // A board's link: its title in the text, and no card of it too.
     const boardChip = msg(2).locator('[data-link-chip="board"]');
     await expect(boardChip).toHaveText("Design lift (web)");
     await expect(boardChip).toHaveAttribute("href", BOARD_LINK);
     await expect(boardChip.getByRole("img", { name: "board" })).toBeVisible();
-    await expect(msg(2).locator("[data-link-card-board]")).toBeVisible();
+    await expect(msg(2).locator("[data-link-card-board]")).toHaveCount(0);
+    // One control gives no chip for still has its card (an older control's answer).
+    await expect(msg(5).locator("[data-link-card-board]")).toBeVisible();
+    await expect(msg(5).locator("[data-link-chip]")).toHaveCount(0);
 
     // Bare ids: chips to their pages; one in code stays code.
     await expect(msg(3).locator('[data-link-chip="doc"]')).toHaveAttribute("href", DOC_PAGE);
