@@ -25,7 +25,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { ProjectMember, SessionSettings } from "../../shared/proto";
 import { platformFetch } from "../../shared/maintenance";
 import { useSubscribe } from "../../shared/ui/hooks";
-import { Section } from "../../shared/ui/settings-section";
+import { LoadFailed, Section } from "../../shared/ui/settings-section";
 import { LabsFlagList, PUSHED, type LabsFlags } from "../../shared/ui/labs-flags";
 import { Chip } from "../../shared/ui/state-chip";
 import { ConfirmRemove } from "../../shared/ui/confirm";
@@ -415,19 +415,24 @@ function Labs({ owner, name }: { owner: string; name: string }) {
   const team = owner !== "personal";
   const [kept, setKept] = useState<LabsFlags | null>(null);
   const [err, setErr] = useState("");
+  const [again, setAgain] = useState(0);
   useEffect(() => {
     let live = true;
     call<LabsFlags>("GET", "/api/flags").then(
-      (v) => live && setKept(v),
+      (v) => {
+        if (!live) return;
+        setKept(v);
+        setErr("");
+      },
       (e: Error) => live && setErr(e.message),
     );
     return () => void (live = false);
-  }, []);
+  }, [again]);
   const lede = team ? `Labs features turned on for ${name}'s machines.` : "Labs features turned on for every machine of yours.";
-  if (err)
+  if (!kept && err)
     return (
       <Section id="labs" title="Labs" summary="Couldn't load" lede={lede} hooks={{ "data-owner-labs": owner }}>
-        <p class="control-error">{err}</p>
+        <LoadFailed err={err} retry={() => setAgain((n) => n + 1)} />
       </Section>
     );
   const mine = kept?.dev ? (team ? kept.teams[owner] : { flags: kept.account, owner: true }) : undefined;
@@ -465,6 +470,7 @@ function Labs({ owner, name }: { owner: string; name: string }) {
         set={(flag, on) => void set(flag, on)}
         open
       />
+      {err && <p class="control-error">{err}</p>}
     </Section>
   );
 }
@@ -534,6 +540,7 @@ function ProjectDefaults({ owner, name, projects, role }: { owner: string; name:
   const [failed, setFailed] = useState<{ write: Write; error: string }[]>([]);
   const [models, setModels] = useState<string[]>([]);
   const [spaces, setSpaces] = useState<Record<string, HostedWorkspace[]>>({});
+  const [again, setAgain] = useState(0);
   const ids = projects.map((p) => p.id);
   const key = ids.join();
   const load = async () => {
@@ -545,13 +552,16 @@ function ProjectDefaults({ owner, name, projects, role }: { owner: string; name:
   };
   useEffect(() => {
     let live = true;
-    load().catch((e: Error & { status?: number }) => live && setErr(e.status === 404 ? `You're not in ${name}.` : e.message));
+    load().then(
+      () => live && setErr(""),
+      (e: Error & { status?: number }) => live && setErr(e.status === 404 ? `You're not in ${name}.` : e.message),
+    );
     // The models agents may use, as a project's agent model lists them.
     if (ids[0]) call<SessionSettings>("GET", `/api/projects/${enc(ids[0])}/sessions/settings`).then((v) => live && setModels(v.models), () => {});
     // Each project's Cloud workspaces, for its agent workspace.
     void Promise.all(ids.map((id) => runs.workspaces(id))).then((ws) => live && setSpaces(Object.fromEntries(ids.map((id, i) => [id, ws[i]]))));
     return () => void (live = false);
-  }, [owner, key]);
+  }, [owner, key, again]);
   const n = changes(staged);
   useHoldLeaving(n > 0);
   const writer = role !== undefined && role !== "viewer";
@@ -590,7 +600,7 @@ function ProjectDefaults({ owner, name, projects, role }: { owner: string; name:
       more={<p>A highlighted cell is a project's own value. Choose Default in it to follow the default again. Changes wait for Save.</p>}
       hooks={{ "data-project-defaults": owner }}
     >
-      {err && <p class="control-error">{err}</p>}
+      {err && (layers ? <p class="control-error">{err}</p> : <LoadFailed err={err} retry={() => setAgain((n) => n + 1)} />)}
       {layers && (
         <>
           <DefaultProject owner={owner} own={layers.owner} projects={projects} role={role} reload={load} />

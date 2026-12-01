@@ -149,3 +149,16 @@ export function Section({
     </section>
   );
 }
+
+/** A section's read that failed (Arugula #1707): why, as its answer said,
+ * and Try again, which reads it again in place. */
+export function LoadFailed({ err, retry }: { err: string; retry: () => void }) {
+  return (
+    <p class="control-error" data-load-failed>
+      {err}{" "}
+      <button type="button" class="secondary small" data-load-retry onClick={retry}>
+        Try again
+      </button>
+    </p>
+  );
+}
