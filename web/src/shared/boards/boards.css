@@ -50,15 +50,14 @@
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
-/* On a phone the tabs' + sits at their end, not on a line of its own
-   (Arugula #1619). */
-.platform-main[data-phone] .board-desk-tabs {
+/* The tabs' + sits at their end, not on a line of its own, as the
+   Overview's does (Arugula #1619, #1734). */
+.board-desk-tabs {
   display: flex;
   align-items: center;
   border-bottom: 1px solid var(--line);
 }
-
-.platform-main[data-phone] .board-desk-tabs > .k-tabs {
+.board-desk-tabs > .k-tabs {
   flex: 0 1 auto;
   min-width: 0;
   border-bottom: 0;
@@ -1291,15 +1290,19 @@ a.board-tile-title:focus-visible {
 .steps-line[data-steps-done]:not(:hover, :focus-visible) .k-row-title {
   text-decoration: line-through;
 }
-.steps-chart[data-steps-held] .steps-line:not([data-steps-near]) {
+.steps-chart[data-steps-held] .steps-line[data-step]:not([data-steps-near]) {
   opacity: 0.35;
 }
 .steps-lab {
-  display: flex;
+  display: grid;
+  grid-template-columns: 14px minmax(6ch, max-content) minmax(0, 1fr);
   gap: 6px;
   align-items: center;
   min-width: 0;
   padding-left: 6px;
+}
+.steps-dot {
+  text-align: center;
 }
 .steps-sr {
   position: absolute;
