@@ -47,12 +47,15 @@ function Dot({ account, machine }: { account?: string; machine?: string }) {
 /** A message's picture: the account's (`account`; none for a deleted one),
  * or their initials on their color. `agent` is the machine of an agent's
  * message: the owner's picture, a machine badge, and the machine's dot.
+ * `face` is an agent's by its role (../agent-name.ts `agentFace`, Arugula
+ * #1715): its mark on its color, with the owner's picture in the corner.
  * `dot` shows presence (a person's; an agent's machine's). */
 export function MsgAvatar({
   who,
   name,
   account,
   agent,
+  face: mark,
   dot,
 }: {
   who: string;
@@ -60,13 +63,14 @@ export function MsgAvatar({
   /** Whose picture. None: letters only. */
   account?: string;
   agent?: string;
+  face?: { glyph: string; id?: string } | null;
   dot?: boolean;
 }) {
   // The picture sits over the letters and shows once it has loaded, so the
   // letters are what shows while it loads and when control has none.
   const [shown, setShown] = useState(false);
   const [failed, setFailed] = useState(() => !!account && none.has(account));
-  const face = (
+  const pic = (
     <span class="msg-avatar" style={idStyle(who)} aria-hidden="true">
       {initialsOf(name)}
       {account && !failed && (
@@ -87,13 +91,20 @@ export function MsgAvatar({
       )}
     </span>
   );
-  if (!dot && !agent) return face;
+  const role = agent ? mark : null;
+  if (!dot && !agent) return pic;
   return (
-    <span class={agent ? "avatar-wrap by-agent" : "avatar-wrap"}>
-      {face}
+    <span class={agent ? "avatar-wrap by-agent" : "avatar-wrap"} data-agent-face={role?.glyph}>
+      {role ? (
+        <span class="msg-avatar" style={idStyle(role.id ?? account ?? who)} aria-hidden="true">
+          {role.glyph}
+        </span>
+      ) : (
+        pic
+      )}
       {agent && (
         <span class="avatar-mark" data-agent-mark title="An agent" aria-hidden="true">
-          <MachineIcon size="xs" />
+          {role ? pic : <MachineIcon size="xs" />}
         </span>
       )}
       {dot && <Dot account={agent ? undefined : account} machine={agent} />}

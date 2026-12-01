@@ -26,7 +26,7 @@ import { ChatMarkdown } from "./chat-markdown";
 import { mentionToken } from "../ui/markup";
 import { MsgAvatar } from "./avatar";
 import { AuthorName } from "./agent-name";
-import { chatAgentName } from "../agent-name";
+import { agentFace, chatAgentName } from "../agent-name";
 import { TypingLine } from "./typing";
 import { asksArugula, warmsIn } from "./warm";
 import { BROADCAST_CONFIRM_OVER, broadcastOptions, usesBroadcast } from "./alerts";
@@ -128,8 +128,13 @@ export function roomSigil(r: ChatRoom): string {
 
 // ---- agents (M197)
 
-/** A message's picture: its author's, or its agent's machine's (M197). */
+/** The chief of staff's face in `@`'s rows (../agent-name.ts `agentFace`). */
+const COS_FACE = { glyph: "✦" };
+
+/** A message's picture: its author's, or its agent's machine's (M197); a
+ * lead's or the chief of staff's by its role (Arugula #1715). */
 export function AuthorAvatar({ m }: { m: ChatMessage }) {
+  const led = useLedBoards();
   const gh = githubLogin(m);
   if (gh) return <MsgAvatar who={`github:${gh}`} name={gh} dot />;
   const ci = ciName(m);
@@ -137,7 +142,7 @@ export function AuthorAvatar({ m }: { m: ChatMessage }) {
   const hook = webhookName(m);
   if (hook) return <MsgAvatar who={m.via ?? "webhook:"} name={hook} dot />;
   return m.agent ? (
-    <MsgAvatar who={`agent:${m.agent.machine}`} name={m.agent.machine_name || "agent"} account={m.author || undefined} agent={m.agent.machine} dot />
+    <MsgAvatar who={`agent:${m.agent.machine}`} name={m.agent.machine_name || "agent"} account={m.author || undefined} agent={m.agent.machine} face={agentFace(m.agent, led)} dot />
   ) : (
     <MsgAvatar who={m.author || "gone"} name={m.author ? m.name || "someone" : "a deleted account"} account={m.author || undefined} dot />
   );
@@ -1318,7 +1323,7 @@ export function RoomCompose({
               }}
             >
               {p.cos ? (
-                <MsgAvatar who={p.cos} name={p.name} account={p.cos} />
+                <MsgAvatar who={p.cos} name={p.name} account={p.cos} agent={p.machine} face={COS_FACE} />
               ) : p.machine ? (
                 p.session ? (
                   <span class="mention-session-gap" aria-hidden="true" />
