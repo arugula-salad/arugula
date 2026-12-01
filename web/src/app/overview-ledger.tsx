@@ -99,35 +99,61 @@ function Phases({ b, working }: { b: Pick<OvBoard, "phases" | "done" | "total" |
 
 function CardLine({ c }: { c: OvCard }) {
   return (
-    <div>
+    <div data-ov-board-line>
       <span data-standing={c.row.lane === "review" ? "review" : "working"}>{c.row.lane === "review" ? "review" : "doing"}</span> {rowWords(c.row)}
     </div>
   );
 }
 
-/** A row opened in place: its goal, its phases (the current one strong) and what's live on it. */
-function More({ b }: { b: OvBoard }) {
+/** At most this many asks, and this many cards in flight, in an opened row; the rest are "+N more", on to the board. */
+const MORE_ASKS = 2;
+const MORE_CARDS = 4;
+
+/** A goal without the ids written into it (`(Doc pdc_…)`, `(brd_…)`): the board itself keeps them. */
+const goalWords = (goal: string) =>
+  goal
+    .replace(/\s*\((?:Doc\s+)?[a-z]{3}_[0-9a-f]{6,}…?\)/g, "")
+    .replace(/\bDoc\s+pdc_[0-9a-f]+/g, "the Doc")
+    .trim();
+
+/** A row opened in place (#1720): its goal in two lines, a line a phase with its bar (the current one in ink, finished ones faint), then its asks and what's in flight, a line each. */
+function More({ b, to }: { b: OvBoard; to: string }) {
   const cur = b.phases.findIndex((p) => p.done < p.total);
   const cards = [...b.doing, ...b.review];
+  const asks = b.asks.slice(0, MORE_ASKS);
+  const shown = cards.slice(0, MORE_CARDS);
+  const more = b.asks.length - asks.length + cards.length - shown.length;
   return (
-    <div class="ov-row-more" data-ov-board-more>
-      <div>{b.goal || "No goal written."}</div>
+    <div class="ov-row-more m-meta" data-ov-board-more>
+      <div class="ov-goal" data-ov-goal title={b.goal || undefined}>
+        {goalWords(b.goal) || "No goal written."}
+      </div>
       {b.phases.length > 0 && (
-        <div class="m-meta" data-ov-phases>
-          {b.phases.map((p, i) => [i > 0 && " · ", i === cur ? <b key={i}>{`${p.title} ${p.done}/${p.total}`}</b> : `${p.title} ${p.done}/${p.total}`])}
-        </div>
-      )}
-      {(b.asks.length > 0 || cards.length > 0) && (
-        <div class="m-meta">
-          {b.asks.slice(0, 3).map((a) => (
-            <div key={a.row.id} data-standing={a.mine ? "asks" : undefined}>
-              {pointerLabel(a.row.pointer, a.row.live)} asks {a.mine ? "you" : a.who || "someone"}: {a.question}
+        <div class="ov-phase-list" data-ov-phases>
+          {b.phases.map((p, i) => (
+            <div key={i} class="ov-phase" data-ov-phase data-current={i === cur || undefined} data-done={p.done >= p.total || undefined}>
+              <span>{p.title}</span>
+              <span class="ov-bar">
+                <i style={{ width: `${p.total ? Math.round((100 * p.done) / p.total) : 0}%` }} />
+              </span>
+              <span>{`${p.done}/${p.total}`}</span>
             </div>
           ))}
-          {cards.slice(0, Math.max(0, 3 - b.asks.length)).map((c) => (
-            <CardLine key={c.row.id} c={c} />
-          ))}
-          {b.asks.length + cards.length > 3 && <div>+{b.asks.length + cards.length - 3} more</div>}
+        </div>
+      )}
+      {asks.map((a) => (
+        <div key={a.row.id} data-ov-board-line data-standing={a.mine ? "asks" : undefined}>
+          {pointerLabel(a.row.pointer, a.row.live)} asks {a.mine ? "you" : a.who || "someone"}: {a.question}
+        </div>
+      ))}
+      {shown.map((c) => (
+        <CardLine key={c.row.id} c={c} />
+      ))}
+      {more > 0 && (
+        <div data-ov-board-line>
+          <a href={to} onClick={(e) => follow(e, to)} data-ov-board-rest>
+            +{more} more
+          </a>
         </div>
       )}
     </div>
@@ -238,7 +264,7 @@ export function BoardsLedger({ project, boards, closed, pinned, pin, markOf, bus
             <ChevronIcon dir={expanded ? "down" : "right"} size="xs" />
           </IconButton>
         </div>
-        {expanded && <More b={b} />}
+        {expanded && <More b={b} to={to} />}
       </div>
     );
   };
