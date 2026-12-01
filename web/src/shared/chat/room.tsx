@@ -131,15 +131,15 @@ export function roomSigil(r: ChatRoom): string {
 /** A message's picture: its author's, or its agent's machine's (M197). */
 export function AuthorAvatar({ m }: { m: ChatMessage }) {
   const gh = githubLogin(m);
-  if (gh) return <MsgAvatar who={`github:${gh}`} name={gh} dot />;
+  if (gh) return <MsgAvatar who={`github:${gh}`} name={gh} />;
   const ci = ciName(m);
-  if (ci) return <MsgAvatar who={m.via ?? "ci:"} name={ci} dot />;
+  if (ci) return <MsgAvatar who={m.via ?? "ci:"} name={ci} />;
   const hook = webhookName(m);
-  if (hook) return <MsgAvatar who={m.via ?? "webhook:"} name={hook} dot />;
+  if (hook) return <MsgAvatar who={m.via ?? "webhook:"} name={hook} />;
   return m.agent ? (
-    <MsgAvatar who={`agent:${m.agent.machine}`} name={m.agent.machine_name || "agent"} account={m.author || undefined} agent={m.agent.machine} dot />
+    <MsgAvatar who={`agent:${m.agent.machine}`} name={m.agent.machine_name || "agent"} account={m.author || undefined} agent={m.agent.machine} />
   ) : (
-    <MsgAvatar who={m.author || "gone"} name={m.author ? m.name || "someone" : "a deleted account"} account={m.author || undefined} dot />
+    <MsgAvatar who={m.author || "gone"} name={m.author ? m.name || "someone" : "a deleted account"} account={m.author || undefined} />
   );
 }
 

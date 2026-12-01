@@ -453,6 +453,17 @@ test.describe("Board tags everywhere, agents by what they are (Arugula #1582)", 
     }
   });
 
+  // Arugula #1731: presence shows elsewhere, so chat's avatars carry no dot.
+  test("no avatar in chat has a presence dot: messages, agents' posts, DMs in the room list", async ({ page }) => {
+    for (const room of [AGENTS, GENERAL]) {
+      await page.goto("about:blank");
+      await open(page, `/p/${P}/chat/${room}`);
+      await expect(page.locator(`[data-room-view="${room}"] .msg-avatar`).first()).toBeVisible();
+      await expect(page.locator("[data-chat-room] .msg-avatar").first()).toBeVisible();
+      await expect(page.locator(".avatar-wrap .presence-dot")).toHaveCount(0);
+    }
+  });
+
   // Arugula #1569: a person starts a thread in #agents and a board's channel
   // from a message's hover tools, as in any channel.
   async function startThread(page: Page, id: string, seq: number) {

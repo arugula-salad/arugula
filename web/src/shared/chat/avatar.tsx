@@ -1,7 +1,8 @@
 // A person's picture in chat: their GitHub avatar as control serves it
 // (never github's own host), or their initials on their identity tint
 // (kit/identity.ts) while it loads and when they have none. An agent shows its owner's, with the agent
-// icon in a teal-ringed circle on its corner. A dot says who's around (#110).
+// icon in a teal-ringed circle on its corner. Chat's avatars carry no
+// presence dot (Arugula #1731): only the project's faces do (#110).
 
 import { useState } from "preact/hooks";
 import { useSubscribe } from "../ui/hooks";
@@ -36,18 +37,18 @@ function initialsOf(name: string): string {
     .join("");
 }
 
-/** The dot on an avatar: a person's state, or an agent's machine's. */
-function Dot({ account, machine }: { account?: string; machine?: string }) {
+/** The dot on a person's avatar: their state. */
+function Dot({ account }: { account?: string }) {
   useSubscribe((fn) => presence.subscribe(fn));
-  const state = machine ? (presence.machine(machine) ? "online" : "offline") : account ? presence.of(account) : null;
+  const state = account ? presence.of(account) : null;
   if (!state) return null;
   return <span class={`presence-dot presence-${state}`} data-presence={state} title={state} role="img" aria-label={state} />;
 }
 
 /** A message's picture: the account's (`account`; none for a deleted one),
  * or their initials on their color. `agent` is the machine of an agent's
- * message: the owner's picture, a machine badge, and the machine's dot.
- * `dot` shows presence (a person's; an agent's machine's). */
+ * message: the owner's picture and a machine badge. `dot` shows a
+ * person's presence (the project's faces only). */
 export function MsgAvatar({
   who,
   name,
@@ -96,7 +97,7 @@ export function MsgAvatar({
           <MachineIcon size="xs" />
         </span>
       )}
-      {dot && <Dot account={agent ? undefined : account} machine={agent} />}
+      {dot && !agent && <Dot account={account} />}
     </span>
   );
 }

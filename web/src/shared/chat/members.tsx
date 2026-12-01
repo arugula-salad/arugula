@@ -240,7 +240,7 @@ function NewDm({ d, close }: { d: Extract<Dialog, { kind: "dm" }>; close: () => 
             <li key={p.account} data-dm-person={p.account}>
               <label class="members-choice">
                 <input type="checkbox" checked={picked.includes(p.account)} disabled={full && !picked.includes(p.account)} onChange={() => toggle(p.account)} />
-                <MsgAvatar who={p.account} name={p.name} account={p.account} dot />
+                <MsgAvatar who={p.account} name={p.name} account={p.account} />
                 <span>{p.name}</span>
               </label>
             </li>
@@ -314,7 +314,7 @@ export function MemberTools({ store, room, people }: { store: ChatStore; room: C
         {people.map((p) => (
           <li key={p.account} data-room-person={p.account}>
             {/* Their picture and presence, as the header's strip has them (UI audit #169). */}
-            <MsgAvatar who={p.account} name={p.name} account={p.account} dot />
+            <MsgAvatar who={p.account} name={p.name} account={p.account} />
             <span>{p.name}</span>
             {manage && p.account !== store.me && (
               <button class="secondary danger small members-remove" aria-label={`Remove ${p.name}`} data-member-remove={p.account} onClick={() => setRemoving(p)}>
@@ -334,7 +334,7 @@ export function MemberTools({ store, room, people }: { store: ChatStore; room: C
               {others.length === 0 && <li class="chat-none">Everyone in the team is in.</li>}
               {others.map((p) => (
                 <li key={p.account}>
-                  <MsgAvatar who={p.account} name={p.name} account={p.account} dot />
+                  <MsgAvatar who={p.account} name={p.name} account={p.account} />
                   <span>{p.name}</span>
                   <button class="secondary small" data-member-invite={p.account} onClick={() => void store.addMembers(room.id, [p.account]).catch(fail)}>
                     Add

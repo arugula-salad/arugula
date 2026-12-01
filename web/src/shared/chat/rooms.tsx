@@ -387,7 +387,7 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
         lead={
           r.kind === "dm" && r.with && r.others.length < 2 ? (
             <span class="chat-sigil chat-dm-pic">
-              <MsgAvatar who={r.with.account} name={r.with.name} account={r.with.account} dot />
+              <MsgAvatar who={r.with.account} name={r.with.name} account={r.with.account} />
             </span>
           ) : (
             <span class="chat-sigil">{roomSigil(r)}</span>
@@ -815,7 +815,7 @@ function RoomView({
             node: (
               <button class="chat-members" title={people.map((p) => p.name).join(", ")} onClick={() => !info.on && info.toggle()}>
                 {people.slice(0, 3).map((p) => (
-                  <MsgAvatar key={p.account} who={p.account} name={p.name} account={p.account} dot />
+                  <MsgAvatar key={p.account} who={p.account} name={p.name} account={p.account} />
                 ))}
                 <span>{people.length}</span>
               </button>
