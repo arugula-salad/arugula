@@ -284,15 +284,14 @@ pub async fn start_here(
     }
     // Arugula #1744: nobody watches a ladder agent's terminal, so each starts
     // as a board's lead does, whoever starts it: in mode `auto` (unless the
-    // caller names one) with the lead's tools and the person's own settings.
-    // In the default mode every command is a card for the person.
+    // caller names one) with the lead's tools (unless the caller names its
+    // own) and the person's own settings. In the default mode every command
+    // is a card for the person.
     config["permission_mode"] = json!(blank(&s.permission_mode).unwrap_or_else(|| "auto".into()));
-    let mut allow = s.allow.clone();
-    for t in crate::approvals::LEAD_ALLOW {
-        if !allow.iter().any(|x| x == t) {
-            allow.push((*t).to_owned());
-        }
-    }
+    let allow: Vec<String> = match s.allow.is_empty() {
+        true => crate::approvals::LEAD_ALLOW.iter().map(|&t| t.to_owned()).collect(),
+        false => s.allow.clone(),
+    };
     config["allow"] = allow.iter().map(|t| json!({ "tool": t })).collect();
     config["user_settings"] = json!(true);
     let req = arugula_proto::api::OpenRequest {
