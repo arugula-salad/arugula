@@ -39,9 +39,15 @@
   min-height: 0;
 }
 
-/* Panes open beside the board (Lift 5b): its right column narrows to a quarter. */
-.board-desk.is-beside {
+/* Panes open beside the board (Lift 5b) or Overview tab 1 (§3.12): the right column narrows to
+   a quarter. Collapsed, it's the strip, and the work takes the rest (#1722). */
+.board-desk.is-beside,
+.ov.is-beside {
   grid-template-columns: minmax(0, 3fr) minmax(280px, 1fr);
+}
+.board-desk:has(> .board-desk-side > .k-panel-col.is-shut),
+.ov.is-beside:has(> .ov-side > .k-panel-col.is-shut) {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 /* On a phone the tabs' + sits at their end, not on a line of its own
@@ -110,7 +116,8 @@
 }
 
 /* The agent panel (#1520) fills the right third, Needs you over it; its own width is the desk's. */
-.board-desk-side > .k-panel-col:not(.is-shut) {
+.board-desk-side > .k-panel-col:not(.is-shut),
+.ov.is-beside > .ov-side > .k-panel-col:not(.is-shut) {
   flex: 1;
   width: auto;
 }

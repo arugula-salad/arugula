@@ -98,6 +98,26 @@ test("the board fills its tab body to the right panel, as a Doc tab does, at 144
   }
 });
 
+test("collapsing the side hands its width to the board; opening it takes the width back (#1722)", async ({ page }, info) => {
+  await openDesk(page);
+  const width = async (sel: string) => (await page.locator(sel).boundingBox())!.width;
+  const [wide, s] = [await width(".board-desk-main"), await width(".board-desk-side")];
+  await page.screenshot({ path: info.outputPath("board-desk-open.png") });
+  await page.locator("[data-panel-collapse]").click();
+  await expect(page.locator("[data-panel-shut]")).toBeVisible();
+  const strip = await width(".board-desk-side");
+  expect(strip).toBeLessThan(60);
+  // The board grows by the side's width, less the strip's.
+  expect(Math.abs(await width(".board-desk-main") - wide - (s - strip))).toBeLessThan(2);
+  // The rail is at the desk's right edge, not just after the board with space beyond it.
+  const [desk, rail] = [(await page.locator(".board-desk").boundingBox())!, (await page.locator("[data-panel-open]").boundingBox())!];
+  expect(Math.abs(desk.x + desk.width - (rail.x + rail.width))).toBeLessThan(2);
+  await page.screenshot({ path: info.outputPath("board-desk-collapsed.png") });
+  await page.locator("[data-panel-open]").click();
+  await expect(page.locator("[data-kit=panel]")).toBeVisible();
+  expect(Math.abs(await width(".board-desk-main") - wide)).toBeLessThan(2);
+});
+
 test("the right third is the agent panel (#1520): ✦ alone until it's in front, and the board's one tab opening on # channel and flipping ⇄ Lead 🔒 (#1617); Also leads names its other boards", async ({ page }, info) => {
   await openDesk(page);
   // The same lead (claude@dust on mch_dust) leads another board of the project.

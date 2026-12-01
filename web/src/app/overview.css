@@ -18,13 +18,6 @@
 .ov.phone {
   grid-template-columns: minmax(0, 1fr);
 }
-/* Panes open beside tab 1 (§3.12): the right column narrows to a quarter. */
-.ov.is-beside {
-  grid-template-columns: minmax(0, 3fr) minmax(280px, 1fr);
-}
-.ov.is-beside > .ov-side > .k-panel-col:not(.is-shut) {
-  width: auto;
-}
 .ov-main {
   display: flex;
   flex-direction: column;
