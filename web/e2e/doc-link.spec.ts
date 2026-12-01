@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { Broken, additionalData, fromBase64Url, keyFromHash, layoutOf, openParts, openSnapshot } from "../src/shell/doc-link";
 import { sealParts, snapshotBytes, toBase64Url } from "../src/shared/docs/doc-seal";
+import { paint, preset, sliders } from "../src/shared/kit/look";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const vector = JSON.parse(readFileSync(join(here, "../../crates/daemon/tests/fixtures/docs/link-vector.json"), "utf8")) as {
@@ -190,4 +191,20 @@ test("the share page's chunks are the Doc renderer and nothing of the app", asyn
   expect(html).toContain('<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,');
   expect(html).toContain('<meta name="referrer" content="no-referrer"');
   expect(html.match(/<script/g)).toHaveLength(1);
+});
+
+// #1679: the page round a shared Doc is Calm, as the Doc is, not the app's
+// default Look (Lagoon since Joy), in dark and light.
+test("the share page's house pair is Calm's, not the default Look's", () => {
+  const dist = join(here, "../dist");
+  test.skip(!existsSync(join(dist, "doc.html")), "needs the web build (just web)");
+  const html = readFileSync(join(dist, "doc.html"), "utf8");
+  const css = readFileSync(join(dist, html.match(/rel="stylesheet"[^>]*href="\/([^"]+\.css)"/)![1]!), "utf8");
+  const calm = preset("calm");
+  for (const dark of [true, false]) {
+    const own = paint(dark, sliders(dark, calm), calm);
+    expect(own.canvas, "Calm isn't the default Look").not.toBe(paint(dark, sliders(dark)).canvas);
+    // (The app's tokens.css, inside it, has the default's dark: Calm's is the house pair's.)
+    expect(css, dark ? "dark" : "light").toMatch(new RegExp(`--canvas: ?${own.canvas}`));
+  }
 });

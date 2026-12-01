@@ -1,6 +1,6 @@
 /* The page behind a share link (#1066, doc-view.tsx). style.css is the
    app's, with its fallback look in :root; this is the house pair (#729,
-   #1511): Arugula at its own sliders, dark for a reader whose system is
+   #1511): Calm at its own sliders (#1679), dark for a reader whose system is
    dark and light for one whose is light, for the page and for the Doc (its
    `--doc-*`). The Doc wears the same in the app whatever the reader's
    look. The column the Doc fills, in the brand's system fonts. */

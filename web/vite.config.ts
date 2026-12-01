@@ -22,7 +22,7 @@ function modules(): Plugin {
   };
 }
 
-/** The shared Doc's house pair (doc-view.css): Arugula at its own
+/** The shared Doc's house pair (doc-view.css): Calm at its own
  * sliders, dark and light (kit/look.ts's paint), with a Doc's tokens
  * (house), written in where doc-view.css says, so the two can't drift (UI
  * audit #180, #729, #1511). The page can't import appearance.ts: it would
@@ -39,10 +39,13 @@ function docPalette(): Plugin {
       // this doesn't see, so its own stylesheet has the markers too.
       if (!/\/shell\/doc-(view|embed)\.css$/.test(id.split("?")[0])) return;
       look ??= runnerImport<Look>(resolve(import.meta.dirname, "src/shared/kit/look.ts"), { configFile: false, logLevel: "silent" }).then((r) => r.module);
-      const { house, paint, sliders } = await look;
+      const { house, paint, preset, sliders } = await look;
+      // Calm, as house() is, not the default Look: a shared Doc's page
+      // stays as it was before Joy (#1679).
+      const calm = preset("calm");
       for (const [mark, dark] of Object.entries(MARKS)) {
         if (!code.includes(mark)) this.error(`${id}: no \`${mark}\` to put the house pair in`);
-        const vars = [...Object.entries(paint(dark, sliders(dark))).map(([k, v]) => `--${k}: ${v};`), ...Object.entries(house(dark)).map(([k, v]) => `--doc-${k}: ${v};`)].join("\n    ");
+        const vars = [...Object.entries(paint(dark, sliders(dark, calm), calm)).map(([k, v]) => `--${k}: ${v};`), ...Object.entries(house(dark)).map(([k, v]) => `--doc-${k}: ${v};`)].join("\n    ");
         code = code.replace(mark, vars);
       }
       return { code, map: null };
