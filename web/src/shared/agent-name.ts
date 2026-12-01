@@ -7,6 +7,7 @@
 // lead by its board, never `machine/tab`: that's only the handle `@` routes
 // by. Run with `node --experimental-strip-types`.
 
+import { agentOf } from "./agent-label.ts";
 import { shownSession } from "./chief-of-staff.ts";
 import { surfacesFor, type Surfaces } from "./surfaces.ts";
 
@@ -20,6 +21,10 @@ export interface Agent {
   machine?: string | null;
   /** Its session (its tab) on that machine, as people read it. */
   session?: string | null;
+  /** Its owner's name: with no title or session, "Priya's agent", as a card names it (Arugula #1739). */
+  owner?: string | null;
+  /** Another of its owner's agents shows beside it: its machine tells them apart. */
+  twin?: boolean;
 }
 
 const ROLE: Record<NonNullable<Agent["role"]>, string> = { chief: "Chief of staff", lead: "Lead", worker: "Worker", agent: "Agent" };
@@ -39,7 +44,11 @@ export function agentName(a: Agent, o: { handle?: boolean; names?: Surfaces["nam
     const machine = a.machine?.trim() || "a machine that left";
     return session ? `${machine}/${session}` : machine;
   }
-  return a.title?.trim() || session || (a.machine?.trim() ? `an agent on ${a.machine.trim()}` : "An agent");
+  const machine = a.machine?.trim();
+  const named = a.title?.trim() || session;
+  if (named) return named;
+  if (a.owner) return machine && a.twin ? `${agentOf(a.owner)} on ${machine}` : agentOf(a.owner);
+  return machine ? `an agent on ${machine}` : "An agent";
 }
 
 /** A board whose lead an agent in chat may be (a project's board as read). */
@@ -55,13 +64,21 @@ export interface LedBoard {
  * other by its session's name. Never `machine/…`: the machine goes in the
  * name's hover card. Chat's author lines, `@`'s rows, receipts and a
  * thread's To chips all ask here. `boards`: those whose lead it may be. */
-export function chatAgentName(a: { machine: string; machine_name?: string | null; session?: string | null }, boards: readonly LedBoard[] = []): string {
+export function chatAgentName(a: { machine: string; machine_name?: string | null; session?: string | null; owner?: string | null; twin?: boolean }, boards: readonly LedBoard[] = []): string {
   const session = a.session?.trim() ?? "";
   const led = ledBoard(a, boards);
   if (led?.title.trim()) return `${led.title.trim()} lead`;
   // `cos` is the handle that follows its owner's chief of staff (Arugula #1515).
   if (session === "cos") return ROLE.chief;
-  return agentName({ session, machine: a.machine_name }, { names: "agent" });
+  return agentName({ session, machine: a.machine_name, owner: a.owner, twin: a.twin }, { names: "agent" });
+}
+
+/** The people more than one of whose machines' agents wrote in `msgs`:
+ * chat names theirs with the machine, to tell them apart (Arugula #1739). */
+export function twinOwners(msgs: readonly { author: string; agent: { machine: string } | null }[]): Set<string> {
+  const machines = new Map<string, Set<string>>();
+  for (const m of msgs) if (m.agent && m.author) machines.set(m.author, (machines.get(m.author) ?? new Set()).add(m.agent.machine));
+  return new Set([...machines].filter(([, on]) => on.size > 1).map(([who]) => who));
 }
 
 /** The open board `a` leads, of `boards`. */

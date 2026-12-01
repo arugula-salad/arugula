@@ -491,7 +491,7 @@ test.describe("desktop", () => {
       }
     });
     await expect(paneEl(page, id).getByRole("button", { name: "Approve" })).toBeVisible();
-    // It works on #14, on Launch v1: the Overview's pictures show it there.
+    // It works on #14, on Launch: the Overview's pictures show it there.
     await onCard(page, id);
     await atPane(page, id);
     const block = paneEl(page, id);
@@ -636,12 +636,12 @@ test.describe("blocks", () => {
   });
 });
 
-/** Put the agent block `id` on its card, #14 on Launch v1, as an agent
+/** Put the agent block `id` on its card, #14 on Launch, as an agent
  * started from the card is. */
 async function onCard(page: Page, id: PaneId) {
   await page.evaluate(
     async ({ id, P, MINE }) => {
-      const body = { issue: `#${MINE.number}`, boards: [{ project: P, board: MINE.board, title: "Launch v1", row: MINE.row }] };
+      const body = { issue: `#${MINE.number}`, boards: [{ project: P, board: MINE.board, title: "Launch", row: MINE.row }] };
       await fetch(`/api/blocks/${id}/call/set_work`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     },
     { id, P, MINE },
@@ -663,7 +663,7 @@ async function inApp(page: Page, path: string, fleet = true, only?: string[]) {
       { only, PERSONAL },
     );
   const host = await page.evaluate(async () => ((await (await fetch("/api/hosts")).json()) as { this: string }).this);
-  // Launch v1 is led by Priya's agent, once there is one.
+  // Launch is led by Priya's agent, once there is one.
   const agent = await page.evaluate(() => window.__arugula.client.state!.panes.find((p) => p.type === "agent")?.id);
   const lead = agent === undefined ? null : { machine: HERE, name: host, session: "launch", pane: agent };
   await page.evaluate((l) => sessionStorage.setItem("shots.lead", JSON.stringify(l)), lead);
@@ -696,6 +696,17 @@ async function proposalOverview(page: Page) {
   await expect(page.locator("[data-overview]")).toBeVisible({ timeout: 20_000 });
   await expect(page.locator(`[data-ov-staff="${STAFF}"] [data-msg="2"]`)).toBeVisible({ timeout: 20_000 });
   await settled(page, 2500);
+}
+
+/** The phone Overview's pages (app/overview.tsx): Chief of staff, Needs you, then Boards (the place's home tab). */
+const CHIEF = "ov:chief";
+const NEEDS = "ov:needs";
+const HOME = "home";
+
+/** On a phone, the Overview's page `id`, picked from the menu on the pane's name. */
+async function phonePane(page: Page, id: string) {
+  await page.locator("[data-ov-pager-name]").click();
+  await page.locator(`[data-ov-pane-pick="${id}"]`).click();
 }
 
 /** The sessions the Overview's pictures show: Priya's agent's and her terminals'. */
@@ -803,15 +814,32 @@ test.describe("phone", () => {
   test("the Overview on a phone", async ({ page }) => {
     await inApp(page, `/p/${P}`, true, OVERVIEW);
     await expect(page.locator("[data-overview]")).toBeVisible({ timeout: 20_000 });
+    await phonePane(page, HOME);
+    await expect(page.locator(`[data-ov-board="${LAUNCH}"]`)).toBeVisible();
     await settled(page, 2500);
     await page.screenshot({ path: join(out, "phone-overview.png") });
   });
 
   test("the chief of staff's proposal on a phone: Needs you on top, the staff room below", async ({ page }) => {
     await proposalOverview(page);
+    // Its pages, as a person picks them from the pane's name: Needs you, then the staff room.
+    await phonePane(page, NEEDS);
+    await expect(page.locator('[data-needs-list] [data-need="approval"]')).toBeVisible();
+    await settled(page, 800);
     await page.screenshot({ path: join(out, "phone-overview-proposal.png") });
-    await page.locator(`[data-ov-staff="${STAFF}"] [data-msg="2"]`).scrollIntoViewIfNeeded();
+    await phonePane(page, CHIEF);
+    await expect(page.locator(`[data-ov-staff="${STAFF}"] [data-msg="2"]`)).toBeVisible();
     await settled(page, 800);
     await page.screenshot({ path: join(out, "phone-overview-proposal-staff.png") });
+  });
+
+  test("the machines on a phone", async ({ page }) => {
+    // The Overview, then Machines in the bottom bar.
+    await inApp(page, `/p/${P}`);
+    await page.locator("[data-phone-tabs] [data-tab-machines]").click();
+    await expect(page.locator("[data-machines-list]")).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('[data-machines-group="a11a00000000aa01"]')).toBeVisible();
+    await settled(page, 1500);
+    await page.screenshot({ path: join(out, "machines-phone.png") });
   });
 });

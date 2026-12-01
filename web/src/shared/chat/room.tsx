@@ -25,8 +25,8 @@ import { targets, ToRow, wakes } from "./thread-agents";
 import { ChatMarkdown } from "./chat-markdown";
 import { mentionToken } from "../ui/markup";
 import { MsgAvatar } from "./avatar";
-import { AuthorName } from "./agent-name";
-import { agentFace, chatAgentName } from "../agent-name";
+import { AuthorName, TwinOwners } from "./agent-name";
+import { agentFace, chatAgentName, twinOwners } from "../agent-name";
 import { TypingLine } from "./typing";
 import { asksArugula, warmsIn } from "./warm";
 import { BROADCAST_CONFIRM_OVER, broadcastOptions, usesBroadcast } from "./alerts";
@@ -444,6 +444,8 @@ export function RoomBody({
   const unseen = msgs ? msgs.filter((m) => m.seq > seenTo && m.deleted === null && !chat.mine(m)).length : 0;
   // My last message that I may rewrite: not an agent's, not an archive's.
   const lastOwn = msgs?.findLast((m) => m.deleted === null && !m.imported && !!m.author && m.author === chat.me);
+  // Whose agents need their machine to tell them apart (Arugula #1739).
+  const twins = useMemo(() => twinOwners(msgs ?? []), [msgs]);
 
   const more = () => {
     anchor.capture();
@@ -452,90 +454,92 @@ export function RoomBody({
 
   return (
     <ComposeAt.Provider value={here}>
-      {!chip && <RoomAgents room={room.id} />}
-      <div
-        class={`thread-list${dropping ? " dropping" : ""}`}
-        ref={list}
-        // A scrolling list the keyboard can reach and scroll (axe's
-        // scrollable-region-focusable): a room with no links in sight has
-        // nothing else to Tab to.
-        tabIndex={0}
-        data-room={room.id}
-        onScroll={() => anchor.onScroll()}
-        {...(current.writable ? dropTarget(setDropping, (f) => here.current?.attach(f)) : {})}
-      >
-        {loaded?.older && (
-          <button class="chat-older" onClick={more} data-room-older>
-            Earlier messages
-          </button>
-        )}
-        {msgs === null && !error && <BlockLoading inline what="the room" />}
-        {msgs?.length === 0 && !between?.length && <EmptyState {...(empty ?? emptyNote(current))} />}
-        {msgs &&
-          rowsOf(msgs, between).map((row, i, rows) => {
-            const at = row.m ? row.m.at : row.x.at;
-            const before = rows[i - 1];
-            const beforeAt = before && (before.m ? before.m.at : before.x.at);
-            const newDay = beforeAt === undefined || day(beforeAt) !== day(at);
-            const dayLine = newDay && (
-              <div class="msg-day" role="separator">
-                <span>{dayLabel(at)}</span>
-              </div>
-            );
-            if (row.x) {
+      <TwinOwners.Provider value={twins}>
+        {!chip && <RoomAgents room={room.id} />}
+        <div
+          class={`thread-list${dropping ? " dropping" : ""}`}
+          ref={list}
+          // A scrolling list the keyboard can reach and scroll (axe's
+          // scrollable-region-focusable): a room with no links in sight has
+          // nothing else to Tab to.
+          tabIndex={0}
+          data-room={room.id}
+          onScroll={() => anchor.onScroll()}
+          {...(current.writable ? dropTarget(setDropping, (f) => here.current?.attach(f)) : {})}
+        >
+          {loaded?.older && (
+            <button class="chat-older" onClick={more} data-room-older>
+              Earlier messages
+            </button>
+          )}
+          {msgs === null && !error && <BlockLoading inline what="the room" />}
+          {msgs?.length === 0 && !between?.length && <EmptyState {...(empty ?? emptyNote(current))} />}
+          {msgs &&
+            rowsOf(msgs, between).map((row, i, rows) => {
+              const at = row.m ? row.m.at : row.x.at;
+              const before = rows[i - 1];
+              const beforeAt = before && (before.m ? before.m.at : before.x.at);
+              const newDay = beforeAt === undefined || day(beforeAt) !== day(at);
+              const dayLine = newDay && (
+                <div class="msg-day" role="separator">
+                  <span>{dayLabel(at)}</span>
+                </div>
+              );
+              if (row.x) {
+                return (
+                  <Fragment key={`x:${row.x.key}`}>
+                    {dayLine}
+                    {row.x.el}
+                  </Fragment>
+                );
+              }
+              const m = row.m;
+              // A message follows on from the one before it, unless something
+              // else came between them.
+              const prev = !newDay && before?.m && !before.m.system && !m.system && m.seq !== newAt ? before.m : undefined;
               return (
-                <Fragment key={`x:${row.x.key}`}>
+                <Fragment key={m.seq}>
                   {dayLine}
-                  {row.x.el}
+                  {m.seq === newAt && (
+                    <div class="msg-new" role="separator" data-new-line>
+                      <span>New</span>
+                    </div>
+                  )}
+                  <RoomMessage
+                    room={current}
+                    m={m}
+                    prev={prev}
+                    reply={(q) => here.current?.reply(q)}
+                    setError={setError}
+                    editing={editing === m.seq}
+                    setEditing={(on) => {
+                      setEditing(on ? m.seq : null);
+                      // Back to the composer once the edit is saved or cancelled.
+                      if (!on) here.current?.focus();
+                    }}
+                    relative={embedded}
+                    tokens={tokens}
+                  />
                 </Fragment>
               );
-            }
-            const m = row.m;
-            // A message follows on from the one before it, unless something
-            // else came between them.
-            const prev = !newDay && before?.m && !before.m.system && !m.system && m.seq !== newAt ? before.m : undefined;
-            return (
-              <Fragment key={m.seq}>
-                {dayLine}
-                {m.seq === newAt && (
-                  <div class="msg-new" role="separator" data-new-line>
-                    <span>New</span>
-                  </div>
-                )}
-                <RoomMessage
-                  room={current}
-                  m={m}
-                  prev={prev}
-                  reply={(q) => here.current?.reply(q)}
-                  setError={setError}
-                  editing={editing === m.seq}
-                  setEditing={(on) => {
-                    setEditing(on ? m.seq : null);
-                    // Back to the composer once the edit is saved or cancelled.
-                    if (!on) here.current?.focus();
-                  }}
-                  relative={embedded}
-                  tokens={tokens}
-                />
-              </Fragment>
-            );
-          })}
-        {!atBottom && (
-          <div class="jump-newest">
-            <button type="button" data-jump-newest onClick={toNewest}>
-              <ArrowIcon dir="down" size="xs" /> {unseen > 0 ? `${unseen} new ${unseen === 1 ? "message" : "messages"}` : "Jump to newest"}
-            </button>
-          </div>
+            })}
+          {!atBottom && (
+            <div class="jump-newest">
+              <button type="button" data-jump-newest onClick={toNewest}>
+                <ArrowIcon dir="down" size="xs" /> {unseen > 0 ? `${unseen} new ${unseen === 1 ? "message" : "messages"}` : "Jump to newest"}
+              </button>
+            </div>
+          )}
+        </div>
+        {error && <p class="thread-error">{error}</p>}
+        {current.writable ? (
+          <RoomCompose room={current} phone={phone} quote={quote} setQuote={setQuote} setError={setError} name={name} editLast={lastOwn ? () => setEditing(lastOwn.seq) : undefined} still={embedded || still} target={target} />
+        ) : (
+          <p class="thread-note" data-room-readonly>
+            {readOnly(current)}
+          </p>
         )}
-      </div>
-      {error && <p class="thread-error">{error}</p>}
-      {current.writable ? (
-        <RoomCompose room={current} phone={phone} quote={quote} setQuote={setQuote} setError={setError} name={name} editLast={lastOwn ? () => setEditing(lastOwn.seq) : undefined} still={embedded || still} target={target} />
-      ) : (
-        <p class="thread-note" data-room-readonly>
-          {readOnly(current)}
-        </p>
-      )}
+      </TwinOwners.Provider>
     </ComposeAt.Provider>
   );
 }

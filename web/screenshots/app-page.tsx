@@ -37,7 +37,7 @@ import { boards, byCard, cardOf, HERE, issues, LABELS, LEAD_ROOM, MACHINES, ME, 
 await startPageKey();
 
 const now = Date.now();
-/** Launch v1's lead, a session on the shots' daemon, as the spec names it. */
+/** Launch's lead, a session on the shots' daemon, as the spec names it. */
 const lead = JSON.parse(sessionStorage.getItem("shots.lead") ?? "null") ?? undefined;
 /** The chief of staff's proposal (#1278), for its pictures: "open", or "approved" once Approve is pressed. */
 const proposal = () => sessionStorage.getItem("shots.proposal");
@@ -197,6 +197,10 @@ function machines() {
     }),
     ...h.shells.map(([id, command]) => pane(h, id, { type: "terminal", command, attention: "working", branch: "main" })),
   ]);
+  // Priya's own build-box runs this release, as priya-mbp does: it can host a chief of staff.
+  const realClient = (fleet as unknown as { clientOf(h: string): unknown }).clientOf.bind(fleet);
+  const own = MACHINES.filter((h) => !h.owner).map((h) => h.name);
+  Object.defineProperty(fleet, "clientOf", { configurable: true, value: (h: string) => realClient(h) ?? (own.includes(h) ? { features: { chief_of_staff: true } } : null) });
   Object.defineProperty(fleet, "list", { configurable: true, get: () => [...real("list").call(fleet), ...hosts] });
   Object.defineProperty(fleet, "panes", { configurable: true, get: () => [...real("panes").call(fleet).filter((p: { key: string }) => !panes.some((f) => f.key === p.key)), ...panes] });
   fleet.inject([]);

@@ -4,33 +4,32 @@
 // like a reaction's: each agent, by machine or by session of one
 // (`@machine/session`, #875), and its state in plain words. Control says
 // each when the machine's daemon answers, and again when its agent replies.
-// A board channel's lead gets every post there by leading it, which control
-// keeps no status of: its row is drawn from the board. And a thread's agents
-// that have read this far (#646) read it.
+// A thread's agents that have read this far (#646) read it. A board
+// channel's lead gets every post there by leading it: no icon says so
+// (Arugula #1739), or every post, people's too, would carry one.
 
 import { useRef, useState } from "preact/hooks";
-import type { ChatMentionStatus, ChatMessage, ChatRoom, ChatThreadAgent, ProjectBoard } from "../proto";
+import type { ChatMentionStatus, ChatMessage, ChatRoom, ChatThreadAgent } from "../proto";
 import { chatAgentName, type LedBoard } from "../agent-name";
 import { usePlatformApi } from "../platform-api";
 import { CheckIcon, DotIcon, MachineIcon } from "../ui/icons";
 import { Popover, pressedShut } from "../ui/menu";
 import { Chip } from "../ui/state-chip";
-import { isAgentRoom, isBoardChannel } from "./agent-rooms";
+import { isAgentRoom } from "./agent-rooms";
 import { machineHandle, sessionSlug } from "./agents";
 import { typesMachine } from "./mention-typed";
-import { useLedBoards, useProjectBoards } from "./project-boards";
+import { useLedBoards } from "./project-boards";
 
-/** A row: a status, or a board channel's lead, which got the post. */
-type Row = Omit<ChatMentionStatus, "state"> & { state: ChatMentionStatus["state"] | "reached" };
+/** A row: an agent's status. */
+type Row = ChatMentionStatus;
 
 /** A state's tone, in no colour of its own (Arugula #1560): got it (read,
- * answered, reached) quiet, on its way a dim pulse, and what waits or didn't
+ * answered) quiet, on its way a dim pulse, and what waits or didn't
  * get there amber. */
 export function mentionTone(state: Row["state"]): "quiet" | "pending" | "warn" {
   switch (state) {
     case "read":
     case "answered":
-    case "reached":
       return "quiet";
     case "sending":
     case "delivered":
@@ -51,8 +50,6 @@ const routed = (state: Row["state"]) => ["fell_back", "waiting", "queued", "no_s
 /** A row's state, in plain words. */
 export function mentionWords(s: Row): string {
   switch (s.state) {
-    case "reached":
-      return "reached";
     case "sending":
       return "sending…";
     case "delivered":
@@ -106,20 +103,16 @@ export function mentionWho(s: Row, boards: readonly LedBoard[] = []): string {
 export function MentionStatus({ room, m, seen = [], insert }: { room: ChatRoom; m: ChatMessage; seen?: ChatThreadAgent[]; insert?: (text: string) => void }) {
   const { nav } = usePlatformApi();
   const led = useLedBoards();
-  const board = isBoardChannel(room) ? room.target : null;
-  const lead = useProjectBoards(board ? (room.project ?? undefined) : undefined)?.find((b) => b.id === board)?.lead;
   const [open, setOpen] = useState<"hover" | "tap" | null>(null);
   const from = useRef<HTMLButtonElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const agents = isAgentRoom(room);
-  const leads = (s: Row) => !!lead && lead.machine === s.machine && sessionSlug(s.for_session || s.session || lead.session) === sessionSlug(lead.session);
   const lines: Row[] = (m.mention_status ?? []).filter((s) => agents || !routed(s.state) || !s.machine_name || typesMachine(m.text ?? "", s.machine_name));
-  if (lead && !lines.some(leads) && ledBy(lead, m)) lines.unshift({ machine: lead.machine, machine_name: lead.machine_name, session: lead.session, state: "reached" });
   for (const a of seen) {
     const i = lines.findIndex((s) => s.machine === a.id && sessionSlug(s.for_session || s.session || a.name) === sessionSlug(a.name));
     const was = lines[i];
     if (!was) lines.push({ machine: a.id, machine_name: a.machine_name, session: a.name, state: "read" });
-    else if (was.state === "reached" || mentionTone(was.state) === "pending") lines[i] = { ...was, state: "read" };
+    else if (mentionTone(was.state) === "pending") lines[i] = { ...was, state: "read" };
   }
   if (!lines.length || m.deleted !== null) return null;
   const tone = (["warn", "pending"] as const).find((t) => lines.some((s) => mentionTone(s.state) === t)) ?? "quiet";
@@ -176,10 +169,4 @@ export function MentionStatus({ room, m, seen = [], insert }: { room: ChatRoom; 
       )}
     </span>
   );
-}
-
-/** Whether a board channel's lead got `m` by leading the channel: posted
- * since it took the lead, and not by the lead itself. */
-function ledBy(lead: NonNullable<ProjectBoard["lead"]>, m: ChatMessage): boolean {
-  return m.at >= lead.at && !(m.agent?.machine === lead.machine && sessionSlug(m.agent.session ?? "") === sessionSlug(lead.session));
 }

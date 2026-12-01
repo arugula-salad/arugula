@@ -32,7 +32,7 @@ type Ticket = [number, string, Lane, string[], string[]];
 
 const TICKETS: Record<string, { title: string; goal: string; tickets: Ticket[] }> = {
   [LAUNCH]: {
-    title: "Launch v1",
+    title: "Launch",
     goal: "Friends can plan a game night end to end: invite, RSVP, vote on games.",
     tickets: [
       [3, "Sign in with a magic link", "done", ["auth"], [ME]],
@@ -68,20 +68,21 @@ const TICKETS: Record<string, { title: string; goal: string; tickets: Ticket[] }
   },
 };
 
-/** Where Priya's own agent works: its card, on Launch v1. */
+/** Where Priya's own agent works: its card, on Launch. */
 export const MINE = { board: LAUNCH, row: "row_14", number: 14, title: "Fix the flaky session expiry test" };
 
 const HOUR = 3_600_000;
 const progress = (t: Ticket[]) => ({
   done: t.filter((x) => x[2] === "done").length,
   total: t.length,
-  proven: 0,
+  // Every Done ticket's PR merged with its checks green (see view).
+  proven: t.filter((x) => x[2] === "done").length,
   review: t.filter((x) => x[2] === "review").length,
   doing: t.filter((x) => x[2] === "doing").length,
 });
 
 /** The boards as `GET /api/projects/P/boards` lists them. `lead`: the
- * session that leads Launch v1, on this machine (its name, once known). */
+ * session that leads Launch, on this machine (its name, once known). */
 export function boards(now: number, lead?: { machine: string; name: string; session: string; pane?: number }): ProjectBoard[] {
   return Object.entries(TICKETS).map(([id, b], i) => ({
     id,
@@ -119,6 +120,8 @@ export function view(id: string, now: number, lead?: { machine: string; name: st
       : [],
     // A Done ticket's issue is closed, as the hub mirrors it.
     live: { state: lane === "done" ? ("closed" as const) : ("open" as const), kind: "native", number: n, title, labels, assignees: assignees.map(nameOf) },
+    // A Done ticket is proven by CI: the PR that closed it merged green.
+    ...(lane === "done" ? { proof: { by: "ci" as const, pointer: { kind: "forge_item" as const, id: `gamenight/app#${100 + n}` } } } : {}),
     created_at: now - (40 - i) * HOUR,
     updated_at: now - i * HOUR,
   });
@@ -213,12 +216,12 @@ export const ROOMS: { id: string; name: string; kind: "channel" | "dm"; topic: s
   { id: "dm_9a3e0004", name: "Marcus", kind: "dm", topic: "", with: "acct_marcus", said: [["acct_marcus", "Can you look at #11 when the agent's done?", 30]] },
 ];
 
-/** Launch v1's thread, where its lead (Priya's agent) and the team talk:
+/** Launch's thread, where its lead (Priya's agent) and the team talk:
  * the room `POST /api/chat/targets` opens for the board. Not in the chat
  * list the pictures show. */
 export const LEAD_ROOM = {
   id: "obj_6a3e0001",
-  name: "Launch v1",
+  name: "Launch",
   kind: "object" as const,
   target: LAUNCH,
   topic: "",
@@ -270,7 +273,8 @@ export function messages(r: (typeof ROOMS)[number] | typeof LEAD_ROOM, now: numb
     seq: i + 1,
     at: now - minsAgo * 60_000,
     author,
-    name: more?.agent ? `${nameOf(author)}'s agent on ${more.agent}` : nameOf(author),
+    // The author's own name, as control sends it: chat says whose agent (Arugula #1739).
+    name: nameOf(author),
     text,
     quote: null,
     pane: null,
@@ -345,7 +349,7 @@ export const PROPOSAL = {
   repo: "gamenight/app",
   prompt: null,
   sessions: [],
-  why: "It's next on Launch v1 and nobody has it. Your agent on #14 is nearly done, so the box has room.",
+  why: "It's next on Launch and nobody has it. Your agent on #14 is nearly done, so the box has room.",
 };
 
 /** The staff room as `GET /api/chat` lists it. */
