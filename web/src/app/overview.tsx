@@ -447,8 +447,6 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   const closedWeek = useClosedThisWeek(boardList, !phone);
   const quiet = o.boards.filter((b) => !moving(b));
   const [quietOpen, setQuietOpen] = useState(false);
-  const all = [...ovCards.flatMap((c) => c.sessions), ...o.loose];
-  const working = all.filter((s) => s.standing === "working").length;
   const failing = ovCards.filter((c) => c.standing === "failed" || c.standing === "checks_failing").length;
   const since = today();
   const doneToday = (views ?? []).flatMap((v) => v.zones.flatMap((z) => z.rows)).filter((r) => r.lane === "done" && r.updated_at >= since).length;
@@ -459,6 +457,8 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   const kinds = new Map<string, number>();
   for (const x of fleet.panes) if (mine.some((m) => m.key === x.key)) kinds.set(kindOf(x), (kinds.get(kindOf(x)) ?? 0) + 1);
   const failed = mine.filter((x) => x.standing === "failed").length;
+  // The title's working: Running's agents, one count (Arugula #1718).
+  const working = kinds.get("agent") ?? 0;
   const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const running = [
     kinds.get("agent") && plural(kinds.get("agent")!, "agent"),

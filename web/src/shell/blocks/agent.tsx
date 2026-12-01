@@ -308,6 +308,7 @@ function ToolCard({ t, live, openAt }: { t: Tool; live: boolean; openAt?: (path:
               {t.locations.map((l) => (
                 <span key={l} class="agent-tool-loc">
                   {l}
+                  {openAt && " "}
                   {openAt && (
                     <button class="link" data-open-file={l} title={`Open ${l}`} onClick={() => openAt(l)}>
                       Open file

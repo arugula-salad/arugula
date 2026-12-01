@@ -51,7 +51,6 @@ const rail = (page: Page, place: string) => page.locator(`[data-rail] [data-open
 const lit = (page: Page, place: string) => expect(rail(page, place)).toHaveAttribute("aria-current", "page");
 /** A view in the bar's place (Arugula #1345). */
 const view = (page: Page, key: string) => page.locator(`[data-platform-bar] [data-view-${key}]`);
-const here = (page: Page, key: string) => expect(view(page, key)).toHaveAttribute("aria-current", "page");
 /** The keys of the `data-<prefix>-…` hooks of `sel`'s children, in order. */
 const hooks = (page: Page, sel: string, prefix: string) =>
   page.locator(sel).evaluateAll((els, pre) => els.map((e) => [...e.attributes].find((a) => a.name.startsWith(pre))?.name.slice(pre.length) ?? "").filter(Boolean), `data-${prefix}-`);
@@ -121,12 +120,13 @@ test.describe("on a computer", () => {
   test("Machines lights on its page, the Runs list's and Build's old addresses, and Swarm's", async ({ page }, info) => {
     await openApp(page, () => `/p/${P}/boards`);
     // Machines opens on the Machines page, its one view Machines (no
-    // Workspaces for a reader off the hosted list; no Runs, Lift 6a).
+    // Workspaces for a reader off the hosted list; no Runs, Lift 6a): a
+    // lone view isn't drawn, the breadcrumb names it (Arugula #1718).
     await rail(page, "machines").click();
     await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/machines$`));
     await onlyLit(page, "machines");
-    expect(await hooks(page, "[data-place-views=machines] > *", "view")).toEqual(["machines"]);
-    await here(page, "machines");
+    await expect(page.locator("[data-place-views]")).toHaveCount(0);
+    await lit(page, "machines");
     await page.screenshot({ path: info.outputPath("frame-machines-views.png") });
     // The Runs list's old address is Running, over Machines; a spec's, Settings' Runs.
     await page.goto(`/p/${P}/runs`);
@@ -246,7 +246,7 @@ test.describe("on a computer", () => {
     await rail(page, "machines").click();
     await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/machines$`));
     await onlyLit(page, "machines");
-    await here(page, "machines");
+    await lit(page, "machines");
     await expect(page.locator("[data-app-path]")).toHaveText(/Arugula ▾\s*Machines/);
     const list = page.locator("[data-machines-list]");
     // No machine's page leads: a section per machine, a card per session.
@@ -285,14 +285,14 @@ test.describe("on a computer", () => {
     await expect(list.locator("[data-machines-machine-link]")).toHaveCount(1);
     await expect(page.locator("[data-app-path]")).toHaveText(/Arugula ▾\s*Machines/);
     await onlyLit(page, "machines");
-    await here(page, "machines");
+    await lit(page, "machines");
     // A machine, from its name.
     await list.locator("[data-machines-machine-link]").click();
     await expect(page.locator("[data-platform-machines] .app.ws")).toBeVisible();
     // The rail's Machines, back to the Machines page.
     await rail(page, "machines").click();
     await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/machines$`));
-    await here(page, "machines");
+    await lit(page, "machines");
   });
 
 });
