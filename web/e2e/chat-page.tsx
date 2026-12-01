@@ -84,6 +84,10 @@ const boardList: ProjectBoard[] = [
   board("brd_00000000000000000000000000000006", "Spring cleaning", false, true),
 ];
 
+/** The sessions leading the staff room and #1412's thread (Arugula #1439). */
+const COS = { machine: "m_dust", machine_name: "dust", session: `Chief of staff · ${P}` };
+const ISSUE_LEAD = { machine: "m_dust", machine_name: "dust", session: "1412" };
+
 const rooms: ChatRoom[] = [
   // A team channel tags its team's projects' boards (Arugula #1582).
   room("ch_00000001", "general", { topic: "everyone on the team", tag_projects: [P] }),
@@ -95,14 +99,14 @@ const rooms: ChatRoom[] = [
   room("dm_00000001", "Jake", { kind: "dm", with: person("acct_b", "Jake"), others: [person("acct_b", "Jake")] }),
   room("dm_00000002", "Mira", { kind: "dm", with: person("acct_c", "Mira"), others: [person("acct_c", "Mira")] }),
   // The reader's chief of staff (#1275): a DM of them and their agents.
-  room("dm_00000003", "Chief of staff", { kind: "dm", staff: true, project: P, others: [] }),
+  room("dm_00000003", "Chief of staff", { kind: "dm", staff: true, project: P, others: [], lead: COS }),
   // #agents: the project's own thread (#1522).
   room("ob_00000001", "agents", { kind: "object", team: null, target: P, project: P, topic: "work across boards: deploys, merge order, holds", unread: 1, last: 6 }),
   // Two boards' channels exist; the rest are made when first opened.
   room("ob_00000002", "Design lift", { kind: "object", team: null, target: boardList[0]!.id, project: P }),
   room("ob_00000003", "Product improvements", { kind: "object", team: null, target: boardList[2]!.id, project: P, unread: 2, wants: 2, last: 4 }),
   // An issue's comments: never listed in Chat.
-  room("ob_00000009", "#1412", { kind: "object", team: null, target: "iss_00000000000000000000000000001412", project: P, unread: 1 }),
+  room("ob_00000009", "#1412", { kind: "object", team: null, target: "iss_00000000000000000000000000001412", project: P, unread: 1, lead: ISSUE_LEAD }),
 ];
 
 const msg = (seq: number, name: string, text: string, more: Partial<ChatMessage> = {}): ChatMessage => ({
@@ -177,10 +181,24 @@ const messages: Record<string, ChatMessage[]> = {
     msg(5, "Sam", "@cos let docs-only PRs through the hold.", said([{ kind: "cos", text: "cos" }], { leads: LEADS, all: true, cos: true })),
     msg(6, "Chief of staff", "Done. Docs-only PRs merge now; the rest wait for 12:30.", { agent: agent("Chief of staff"), ...said([], { leads: LEADS, all: true }) }),
   ],
+  // The staff room and an issue's thread tell their lead of every post, and
+  // the issue's starter of its lead's own (#1678): control keeps a status of
+  // each, shown only for a mention, never for a read (Arugula #1751).
+  dm_00000003: [
+    msg(1, "Sam", "What's left before the cut?", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: COS.session, state: "working" }] }),
+    msg(2, "Sam", "@dust/lab rerun the lab too.", { mentions: ["machine:m_dust"], mention_status: [{ machine: "m_dust", machine_name: "dust", for_session: "lab", session: "lab", state: "delivered" }] }),
+    msg(3, "Sam", "Thanks.", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: COS.session, state: "read" }] }),
+  ],
+  ob_00000009: [
+    msg(1, "Sam", "Is the copy final?", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: "1412", state: "delivered" }] }),
+    msg(2, "1412", "Yes: PR up.", { agent: agent("1412"), mention_status: [{ machine: "m_dust", machine_name: "dust", session: "Design lift", state: "working" }] }),
+    msg(3, "Sam", "@dust/1412 rebase it, please.", { mentions: ["machine:m_dust"], mention_status: [{ machine: "m_dust", machine_name: "dust", for_session: "1412", session: "1412", state: "working" }] }),
+  ],
   // Design lift's channel: a post reaches its lead (#1536), shown as the lead (#1560).
   ob_00000002: [
     // Control's summary misses a lead its text-mention path told (#1536); the status has it.
-    msg(1, "Sam", "Rebase on main before the cut, please.", {
+    msg(1, "Sam", "@dust/design-lift rebase on main before the cut, please.", {
+      mentions: ["machine:m_dust"],
       ...said([], { leads: [] }),
       mention_status: [{ machine: "m_dust", machine_name: "dust", session: "Design lift", state: "read" }],
     }),
@@ -188,6 +206,8 @@ const messages: Record<string, ChatMessage[]> = {
     // A plain post: control keeps no status of the lead it reached by leading the channel, and shows none (Arugula #1739).
     msg(3, "Jake", "Is the cut today or tomorrow?"),
     { ...msg(4, "Sam", "@geek rerun the lab, please."), mention_status: [{ machine: "m_geek", machine_name: "geek", state: "working", session: "lab" }] },
+    // The lead read a plain post: still no icon (Arugula #1751).
+    { ...msg(5, "Jake", "Thanks."), mention_status: [{ machine: "m_dust", machine_name: "dust", session: "Design lift", state: "read" }] },
   ],
 };
 
