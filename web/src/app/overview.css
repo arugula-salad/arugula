@@ -18,13 +18,7 @@
 .ov.phone {
   grid-template-columns: minmax(0, 1fr);
 }
-/* Panes open beside tab 1 (§3.12): the right column narrows to a quarter. */
-.ov.is-beside {
-  grid-template-columns: minmax(0, 3fr) minmax(280px, 1fr);
-}
-.ov.is-beside > .ov-side > .k-panel-col:not(.is-shut) {
-  width: auto;
-}
+/* Panes open beside tab 1: the board desk's rule (../shared/boards/boards.css). */
 .ov-main {
   display: flex;
   flex-direction: column;
@@ -272,10 +266,6 @@
   }
   .ov:not(.phone) {
     grid-template-rows: minmax(0, 1fr);
-  }
-  /* Collapsed, the side is its strip and the work takes the rest (#1722). */
-  .ov:not(.phone):has(> .ov-side > .k-panel-col.is-shut) {
-    grid-template-columns: minmax(0, 1fr) auto;
   }
   /* The page's own section is no frame around it (#1588): the work's
      section and the panel are the page's, on the board's and the card's
