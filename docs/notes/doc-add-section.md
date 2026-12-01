@@ -11,6 +11,6 @@ the end, and naming both, or a section the Doc doesn't have, is refused with
 the sections it has. A Doc keeps the same limits as when it is made: 40
 sections, a heading of at most 200 characters, an intent of at most 500.
 
-A Doc kept on this machine takes all of it. A team's Doc takes a section at
-the end for now; before and after are refused for it until the platform's write
-takes a place.
+This works for a Doc kept on this machine and for a team's Doc. Against a
+platform that doesn't take a place yet, a team's section still arrives, at the
+end.

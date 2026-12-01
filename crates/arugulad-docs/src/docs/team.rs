@@ -414,16 +414,14 @@ impl Team {
     }
 
     /// `doc_add_section` (#1725): a pending section at the end, one PUT.
-    /// The platform's write only appends, so a place (before, after) is
-    /// refused until it takes one.
+    /// A place (before, after) is resolved here, by the library Docs' rules,
+    /// to a section's id, so the wire carries ids only. A platform that
+    /// predates them ignores the fields and appends.
     async fn add_section(&self, a: super::Added) -> Result<Value, String> {
-        if a.before.is_some() || a.after.is_some() {
-            return Err("before and after aren't yet for project Docs: a section is added at the end".into());
-        }
         let _io = self.io.lock().await;
         let (heading, intent) = (a.heading.trim(), a.intent.trim());
         super::check_added(heading, intent)?;
-        {
+        let (before, after, known) = {
             let st = self.state.lock().unwrap();
             if let Some(e) = &st.error {
                 return Err(e.clone());
@@ -440,12 +438,27 @@ impl Team {
             if view.sections.len() >= SECTIONS_MAX {
                 return Err(format!("a Doc has at most {SECTIONS_MAX} sections, and this one has them"));
             }
-        }
-        let w = DocWrite { heading: Some(heading.to_owned()), intent: Some(intent.to_owned()), ..Default::default() };
+            let at = super::insert_at(view.sections.iter().map(|s| (s.id.as_str(), s.heading.as_str())), &a)?;
+            // The section the place is next to, by id.
+            let (before, after) = match (&a.before, &a.after) {
+                (Some(_), _) => (view.sections.get(at).map(|s| s.id.clone()), None),
+                (_, Some(_)) => (None, view.sections.get(at - 1).map(|s| s.id.clone())),
+                _ => (None, None),
+            };
+            (before, after, view.sections.iter().map(|s| s.id.clone()).collect::<Vec<_>>())
+        };
+        let w = DocWrite {
+            heading: Some(heading.to_owned()),
+            intent: Some(intent.to_owned()),
+            before,
+            after,
+            ..Default::default()
+        };
         let view = self.put(w).await?;
-        let at = view.sections.len();
-        let id = view.sections.last().map(|s| s.id.clone()).unwrap_or_default();
-        Ok(json!({ "section": id, "heading": heading, "position": at }))
+        // The one section that wasn't there: where the platform put it.
+        let at = view.sections.iter().position(|s| !known.contains(&s.id)).unwrap_or(view.sections.len() - 1);
+        let id = view.sections[at].id.clone();
+        Ok(json!({ "section": id, "heading": heading, "position": at + 1 }))
     }
 
     fn check_fill(&self, section: &str, md: &str) -> Result<(), String> {
@@ -1000,6 +1013,8 @@ mod tests {
         /// The Doc's rev sealed into the served public link, as the platform
         /// keeps it: a read says the link is behind when the Doc moved past it.
         served_rev: Mutex<u64>,
+        /// Each PUT's JSON body, as it was sent.
+        bodies: Mutex<Vec<Value>>,
     }
 
     impl Fake {
@@ -1112,6 +1127,7 @@ mod tests {
                         Ok(serde_json::to_value(view.clone()).unwrap())
                     }
                     ("PUT", Body::Json(v)) => {
+                        self.bodies.lock().unwrap().push(v.clone());
                         let w: DocWrite = serde_json::from_value(v).unwrap();
                         let view = held.as_mut().unwrap();
                         if let Some(t) = w.title {
@@ -1122,10 +1138,15 @@ mod tests {
                             s.body = w.markdown;
                             s.rev += 1;
                         } else if let Some(heading) = w.heading {
-                            // As the platform does: at the end, pending.
+                            // As the platform does: pending, at the place or the end.
                             let id = format!("s{}", view.sections.len() + 1);
                             let intent = w.intent.unwrap_or_default();
-                            view.sections.push(Section { id, heading, intent, body: None, rev: 0 });
+                            let at = match (&w.before, &w.after) {
+                                (Some(b), _) => view.sections.iter().position(|s| &s.id == b).unwrap(),
+                                (_, Some(a)) => view.sections.iter().position(|s| &s.id == a).unwrap() + 1,
+                                _ => view.sections.len(),
+                            };
+                            view.sections.insert(at, Section { id, heading, intent, body: None, rev: 0 });
                             view.doc.sections += 1;
                         }
                         view.doc.rev += 1;
@@ -1199,10 +1220,10 @@ mod tests {
         assert_eq!((view.doc.title.as_str(), fake.count("PUT")), ("By id", puts + 2));
     }
 
-    /// #1725: a project Doc takes a section at the end, as one PUT; a place
-    /// isn't there yet, and is refused before anything is sent.
+    /// #1725: a project Doc takes a section at the end, as one PUT whose body
+    /// has no place; and before or after, by id or heading, goes as the id.
     #[tokio::test]
-    async fn add_section_appends_to_a_project_doc_and_refuses_a_place() {
+    async fn add_section_sends_a_place_as_an_id_and_appends_without_one() {
         let fake = seeded();
         let (team, _) = block(&fake, None);
         team.refresh().await.unwrap();
@@ -1211,12 +1232,29 @@ mod tests {
         assert_eq!((out["section"].as_str(), out["position"].as_u64()), (Some("s4"), Some(4)));
         assert_eq!(fake.count("PUT"), puts + 1);
         assert_eq!(team.state()["entries"][3]["heading"], "Next");
-        for key in ["before", "after"] {
-            let e = team.call("doc_add_section", json!({ "heading": "X", key: "s1" })).await.unwrap_err();
-            assert!(e.contains("aren't yet for project Docs"), "{e}");
+        let body = fake.bodies.lock().unwrap().last().cloned().unwrap();
+        assert!(body.get("before").is_none() && body.get("after").is_none(), "{body}");
+        // Before by heading, after by id: the body carries ids.
+        let out = team.call("doc_add_section", json!({ "heading": "B", "before": "Risks" })).await.unwrap();
+        assert_eq!((out["section"].as_str(), out["position"].as_u64()), (Some("s5"), Some(2)));
+        let body = fake.bodies.lock().unwrap().last().cloned().unwrap();
+        assert_eq!((body["before"].as_str(), body.get("after")), (Some("s2"), None), "{body}");
+        let out = team.call("doc_add_section", json!({ "heading": "A", "after": "s1" })).await.unwrap();
+        assert_eq!(out["position"].as_u64(), Some(2));
+        let body = fake.bodies.lock().unwrap().last().cloned().unwrap();
+        assert_eq!((body["after"].as_str(), body.get("before")), (Some("s1"), None), "{body}");
+        let heads: Vec<_> = team.state()["entries"].as_array().unwrap().iter().map(|e| e["heading"].clone()).collect();
+        assert_eq!(heads, ["Goal", "A", "B", "Risks", "Plan", "Next"]);
+        // Refused here, so nothing is sent.
+        let sent = fake.count("PUT");
+        for args in [
+            json!({ "heading": "X", "before": "Nope" }),
+            json!({ "heading": "X", "before": "s1", "after": "s2" }),
+            json!({ "heading": "" }),
+        ] {
+            assert!(team.call("doc_add_section", args).await.is_err());
         }
-        assert!(team.call("doc_add_section", json!({ "heading": "" })).await.is_err());
-        assert_eq!(fake.count("PUT"), puts + 1, "a refusal sent nothing");
+        assert_eq!(fake.count("PUT"), sent, "a refusal sent nothing");
     }
 
     /// Thirty fills are thirty PUTs and nothing else: the block holds the

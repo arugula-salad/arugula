@@ -11309,6 +11309,20 @@
       "DocWrite": {
         "description": "`PUT` [`PROJECT_DOC`]: what changes. `title` renames it, `layout` lays it out. With `section`,\nthat section's body becomes `markdown` (and its heading `heading`, when\ngiven); with no `section` but a `heading`, a section is added at the\nend, written when `markdown` is given and pending otherwise.",
         "properties": {
+          "after": {
+            "description": "Likewise, after this section (its id).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "before": {
+            "description": "With `heading` and no `section`: put the new section before this\nsection (its id) instead of at the end. Not with `after`; an unknown\nid or both is a 4xx. An older platform ignores it and appends.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "heading": {
             "default": null,
             "type": [
