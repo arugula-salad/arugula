@@ -336,6 +336,11 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* A phone's placed tab (Arugula #1714): its panes, most of the window high. */
+.ov.phone [data-kit="tree-panes"] {
+  height: calc(100dvh - 180px);
+  min-height: 220px;
+}
 
 /* The card's drawer leaves the bar uncovered: its path climbs back. */
 .ov .side-sheet-backdrop {

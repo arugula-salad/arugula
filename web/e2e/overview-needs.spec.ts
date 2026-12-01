@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devices, expect, test, type Page } from "@playwright/test";
-import { board, cli, launch, overview, P, paneItem, say } from "./overview-fixture";
+import { board, cli, launch, overview, ovView, P, paneItem, say } from "./overview-fixture";
 
 test.use({ permissions: ["local-network-access"] });
 
@@ -52,6 +52,7 @@ async function boardAsk(page: Page, shot: (name: string) => string) {
   // The system's light or dark, for the screenshots.
   await page.addInitScript(() => localStorage.setItem("arugula-appearance", JSON.stringify({ palette: "system" })));
   await overview(page);
+  await ovView(page, "Needs you");
   const answers: unknown[] = [];
   await page.route(`**/api/projects/${P}/boards`, (r) => r.fulfill({ json: { project: P, boards: [board(B, "Design lift")] } }));
   await page.route(`**/api/boards/${B}`, (r) => r.fulfill({ json: asking() }));
@@ -92,6 +93,8 @@ async function boardAsk(page: Page, shot: (name: string) => string) {
   }
   // Back on the Overview, answered in place, through the board's own route.
   await page.goBack();
+  await expect(page.locator("[data-overview]")).toBeVisible();
+  await ovView(page, "Needs you");
   await say(page, [BOARD_ASK]);
   await row(page, BOARD_ASK.id).locator("button[aria-expanded]").first().click();
   await row(page, BOARD_ASK.id).getByRole("button", { name: /recommended/ }).click();
@@ -459,6 +462,7 @@ test.describe("on a phone", () => {
 
   test("a row fits the column, expanded, its answers in reach", async ({ page }, info) => {
     await overview(page);
+    await ovView(page, "Needs you");
     await say(page, [{ ...APPROVAL, title: "Start a worker on #12 on geek, with a title that goes on and on and on and on and on?" }]);
     const r = row(page, APPROVAL.id);
     await r.locator("button[aria-expanded]").first().click();

@@ -12,7 +12,10 @@
 // open. The right column, on every tab, is Needs you, To do and a
 // teammate's asks (./overview-needs.tsx) above the agent panel, whose first
 // tab is the chief of staff; moving through Needs you peeks each asker there.
-// On a phone, one column and no panes.
+// On a phone, one view at a time, picked in the row under the top bar
+// (Arugula #1714, as a board's Lanes | Steps): the Overview (its title
+// line, Boards and Running), Needs you, the chief of staff (the panel),
+// then the tabs placed here, each its panes.
 //
 // Its old zoom addresses (`/p/:project/board/:board`, `…/card/:row`,
 // `…/work/:session`, Arugula #1287) still land: a board on its board, a
@@ -38,6 +41,7 @@ import { usePhone, useSubscribe } from "../shared/ui/hooks";
 import { ChevronIcon, IconButton, MoreIcon, PlusIcon } from "../shared/ui/icons";
 import { openMenu, type MenuItem } from "../shared/ui/menu";
 import { Tabs, type TabItem } from "../shared/kit/tabs";
+import { InViewsRow, useCurrentInView } from "../shared/kit/frame/views-row";
 import { PlaceDragGhost, TreePanes, type PaneItem } from "../shared/kit/panes/tree";
 import { addPane, ChangedLine, layoutItems, PaneBody, paneItem, retargetPane, paneMeta, PromptAsk, tabTitle, useNextMorningTidy, usePlaceDesk } from "../shared/boards/arranged";
 import { AddPaneSheet } from "../shared/boards/add-pane";
@@ -52,7 +56,7 @@ import { kindOf } from "../shell/fleet-model";
 import { asksOf, boardSays, overviewOf, type OvBoard, type OvSession, type Standing } from "../shell/fleet-overview";
 import { BoardsLedger, CLOSED_FOR_MS, moving, type ClosedBoard } from "./overview-ledger";
 import { NeedsYou } from "./needs-list";
-import { askerOf, paneOfItem, paneTarget } from "./needs";
+import { askerOf, needsCount, paneOfItem, paneTarget } from "./needs";
 import { AgentPanel, CHIEF, ovPane } from "./panel";
 import { useProjectInbox } from "../platform/inbox";
 import { names } from "../platform/links";
@@ -334,6 +338,9 @@ const defaultTitle = (name: string) => (name === BOARDS ? "Boards" : name);
 const ASKS = ["Show me what merged today", "Put the failing runs beside Boards", "Open the Docs that wait on me", "Keep a standup Doc here each morning"];
 /** Who the Overview's agent is, as a pane's title row and the header say it. */
 const CHIEF_WORD = "chief of staff";
+/** A phone's views besides the Overview's tabs (Arugula #1714). */
+const NEEDS_VIEW = "ov:needs";
+const CHIEF_VIEW = "ov:chief";
 /** The narrowest a pane gets before panes stack. */
 const PANE_MIN = 280;
 
@@ -489,10 +496,16 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   // what the chief of staff and you open goes beside it or in a tab of its
   // own, from the person's layout of `overview:prj_…` (#1496).
   // Its tab never becomes current and its pane never takes the keys.
-  const arranged = usePlaceLayout(phone ? null : `overview:${project}`, (why) => api.toast(`Couldn't change the layout: ${why}`));
+  // A phone reads it too: its tabs are views there (Arugula #1714).
+  const arranged = usePlaceLayout(`overview:${project}`, (why) => api.toast(`Couldn't change the layout: ${why}`));
   const layout = arranged.layout;
   const [tab, setTabNow] = useState(HOME);
-  const setTab = (t: string) => (busyNow(), setTabNow(t));
+  /** A phone's view besides the tabs: Needs you or the chief of staff, else null for the tab. */
+  const [phoneView, setPhoneView] = useState<typeof NEEDS_VIEW | typeof CHIEF_VIEW | null>(null);
+  const setTab = (t: string) => (busyNow(), setPhoneView(null), setTabNow(t));
+  // A phone's views, in the row under the top bar: the one shown in view.
+  const viewsBar = useRef<HTMLDivElement>(null);
+  useCurrentInView(viewsBar, ".is-current", phoneView ?? tab);
   const [focused, setFocused] = useState<string | null>(null);
   const [max, setMax] = useState<string | null>(null);
   /** Tabs you've looked at since they opened: their dot goes. */
@@ -506,7 +519,8 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   }, [tabNow.id]);
   // Its tabs and panes work as Machines' do (#1589): drag a pane to an edge or a tab, drag a divider, rename and order the tabs.
   const placeDesk = usePlaceDesk(arranged, tabNow, { defaults: [BOARDS], title: (t) => tabTitle(t, "Overview"), setTab });
-  const tabs: TabItem[] = layout.tabs.map((t, i) => ({ id: t.id, title: tabTitle(t, "Overview"), count: i + 1, closes: t.id !== HOME, dot: t.id !== tab && ((t.for_you && !looked.has(t.id)) || t.panes.some((x) => arranged.quiet.has(x.id))), ...placeDesk.tabExtra(t) }));
+  // A tab's count is its number key; a phone has none (as a board's, Arugula #1619).
+  const tabs: TabItem[] = layout.tabs.map((t, i) => ({ id: t.id, title: tabTitle(t, "Overview"), count: phone ? undefined : i + 1, closes: t.id !== HOME, dot: t.id !== tab && ((t.for_you && !looked.has(t.id)) || t.panes.some((x) => arranged.quiet.has(x.id))), ...placeDesk.tabExtra(t) }));
   useBindings(
     phone
       ? []
@@ -686,26 +700,19 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       close: () => closePane(BOARDS),
       data: { "data-ov-default": BOARDS },
     };
-  const main = phone ? (
-    <Surface kind="section" as="section" class="ov-main" aria-label="Overview" tabIndex={-1} data-ov-main data-work>
-      {title}
-      {boardsPane}
-      {runningLine}
-    </Surface>
-  ) : (
-    <Surface kind="section" as="section" class="ov-main" aria-label="Overview" tabIndex={-1} data-ov-main data-work>
-      <div class="ov-tabs" data-ov-tabs>
-        <Tabs label="The Overview's tabs" tabs={tabs} current={tabNow.id} onPick={setTab} onClose={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))} bar={{ "data-place-tabs": "" }} />
-        <IconButton label="Add a pane" class="bar-btn sq" aria-haspopup="dialog" data-place-add onClick={() => openSheet(null)}>
-          <PlusIcon size="sm" />
-        </IconButton>
-        {overnight.length > 0 && (
-          <button type="button" class="link m-meta ov-overnight" data-ov-overnight onClick={(e) => menuAt(e, overnight.map((x) => ({ label: `Reopen ${x.title}`, run: () => reopen(x.id), attrs: { "data-ov-reopen": x.id } })))}>
-            ↺ {overnight.length} closed overnight
-          </button>
-        )}
-      </div>
-      {tabNow.id === HOME && title}
+  // What waits on you in a tab here: its row says which, and opens it.
+  const tabOf = (i: InboxItem) => {
+    if (i.subject.place !== place || !i.subject.tab) return null;
+    const n = layout.tabs.findIndex((t) => t.id === i.subject.tab) + 1;
+    return n > 0 ? { n, go: () => setTab(i.subject.tab!) } : null;
+  };
+  const needs = <NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={tabOf} />;
+  const panel = (above?: typeof needs) => (
+    <AgentPanel project={project} above={above} targets={panelTabs.targets} current={panelTabs.current} onPick={panelTabs.pick} onClose={panelTabs.close} fleet={fleet} session={session} />
+  );
+  const sheet = paneSheet && <AddPaneSheet project={project} own={{ chat: roomChoices(project).map((c) => ({ key: typeof c.pane === "function" ? c.id : c.pane.ref, kind: "chat" as const, label: c.label, unread: c.unread, take: c.pane })) }} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && setFocused(pane))} />;
+  const panes = (
+    <>
       {placeDesk.root && (
         <TreePanes
           label={tabNow.id === HOME ? "Overview" : tabTitle(tabNow, "Overview")}
@@ -729,25 +736,48 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
           , or Reset puts Boards back.
         </EmptyLine>
       )}
+    </>
+  );
+  const closeTab = (t: string) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME));
+  // A phone's views (Arugula #1714): the Overview, Needs you, the chief of
+  // staff, then the tabs placed here, in the row under the top bar.
+  const phoneTabs: TabItem[] = [tabs[0]!, { id: NEEDS_VIEW, title: "Needs you", count: needsCount(inbox?.items ?? [], platform.me?.account) || undefined }, { id: CHIEF_VIEW, title: "Chief of staff" }, ...tabs.slice(1)];
+  const pickPhone = (id: string) => (id === NEEDS_VIEW || id === CHIEF_VIEW ? (busyNow(), setPhoneView(id)) : setTab(id));
+  const phoneViews = (bar?: typeof viewsBar) => <Tabs label="The Overview's views" tabs={phoneTabs} current={phoneView ?? tabNow.id} onPick={pickPhone} onClose={closeTab} barRef={bar} bar={{ "data-ov-views": "" }} />;
+  const main = phone ? (
+    <Surface kind="section" as="section" class="ov-main" aria-label="Overview" tabIndex={-1} data-ov-main data-work>
+      {tabNow.id === HOME && title}
+      {tabNow.id === HOME && !opened.length ? boardsPane : panes}
+      {runningLine}
+      {sheet}
+    </Surface>
+  ) : (
+    <Surface kind="section" as="section" class="ov-main" aria-label="Overview" tabIndex={-1} data-ov-main data-work>
+      <div class="ov-tabs" data-ov-tabs>
+        <Tabs label="The Overview's tabs" tabs={tabs} current={tabNow.id} onPick={setTab} onClose={closeTab} bar={{ "data-place-tabs": "" }} />
+        <IconButton label="Add a pane" class="bar-btn sq" aria-haspopup="dialog" data-place-add onClick={() => openSheet(null)}>
+          <PlusIcon size="sm" />
+        </IconButton>
+        {overnight.length > 0 && (
+          <button type="button" class="link m-meta ov-overnight" data-ov-overnight onClick={(e) => menuAt(e, overnight.map((x) => ({ label: `Reopen ${x.title}`, run: () => reopen(x.id), attrs: { "data-ov-reopen": x.id } })))}>
+            ↺ {overnight.length} closed overnight
+          </button>
+        )}
+      </div>
+      {tabNow.id === HOME && title}
+      {panes}
       {runningLine}
       <PlaceDragGhost />
-      {paneSheet && <AddPaneSheet project={project} own={{ chat: roomChoices(project).map((c) => ({ key: typeof c.pane === "function" ? c.id : c.pane.ref, kind: "chat" as const, label: c.label, unread: c.unread, take: c.pane })) }} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && setFocused(pane))} />}
+      {sheet}
     </Surface>
-  );
-  // What waits on you in a tab here: its row says which, and opens it.
-  const tabOf = (i: InboxItem) => {
-    if (i.subject.place !== place || !i.subject.tab) return null;
-    const n = layout.tabs.findIndex((t) => t.id === i.subject.tab) + 1;
-    return n > 0 ? { n, go: () => setTab(i.subject.tab!) } : null;
-  };
-  const needs = <NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={phone ? undefined : tabOf} />;
-  const panel = (above?: typeof needs) => (
-    <AgentPanel project={project} above={above} targets={panelTabs.targets} current={panelTabs.current} onPick={panelTabs.pick} onClose={panelTabs.close} fleet={fleet} session={session} />
   );
   return (
     <div class={["ov", phone && "phone", beside && "is-beside"].filter(Boolean).join(" ")} data-overview={project} data-ov-beside={beside || undefined} style={{ "--ov-bar-bottom": `${phone ? 0 : barBottom}px` }}>
       {phone ? (
-        [needs, main, panel()]
+        <>
+          <InViewsRow fallback={phoneViews()}>{phoneViews(viewsBar)}</InViewsRow>
+          {phoneView === NEEDS_VIEW ? needs : phoneView === CHIEF_VIEW ? panel() : main}
+        </>
       ) : (
         <>
           {main}

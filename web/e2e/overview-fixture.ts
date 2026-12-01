@@ -321,6 +321,12 @@ export type AskSpec = { host: string; person: { id: string; name: string; kind: 
 /** Asks of made-up panes on the Overview's project, beside the daemon's own: the fleet takes them as it takes a fake one. A `watch` one is a session you only view. */
 /** What the platform's Inbox lists (Arugula #1433), said to the page as
  * its stream says the Inbox changed. */
+/** A phone's Overview shows one view at a time (Arugula #1714): show this one, by its tab in the views row. A computer has no row, and shows them all. */
+export async function ovView(page: Page, name: "Overview" | "Needs you" | "Chief of staff") {
+  const views = page.locator("[data-ov-views]");
+  if (await views.count()) await views.getByRole("tab", { name: new RegExp(`^${name}`) }).click();
+}
+
 export const say = (page: Page, items: unknown[]) => page.evaluate((items) => (window as unknown as { __inboxSay(i: unknown[]): void }).__inboxSay(items), items);
 /** The Inbox's item for pane `pane` on `host` (#1431's): the reader's, or
  * `who`'s, not counted. */

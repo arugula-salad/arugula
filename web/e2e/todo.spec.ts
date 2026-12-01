@@ -12,7 +12,7 @@
 // of the composer, the note and Done, which continues that conversation:
 // answered there, its foot is the receipt.
 import { expect, test, type Page } from "@playwright/test";
-import { overview, P, say } from "./overview-fixture";
+import { overview, ovView, P, say } from "./overview-fixture";
 
 test.use({ permissions: ["local-network-access"] });
 
@@ -128,6 +128,7 @@ async function ended(page: Page) {
 
 /** The to-do, expanded: its row. */
 async function open(page: Page) {
+  await ovView(page, "Needs you");
   await say(page, [ASK, TODO]);
   const r = row(page, TODO.id);
   await expect(r).toBeVisible();
@@ -185,6 +186,7 @@ for (const [name, viewport] of [
       await page.screenshot({ path: info.outputPath("todo-receipt.png") });
 
       // The panel's card for it, in the staff room: the same receipt, from the record.
+      await ovView(page, "Chief of staff");
       const card = panel(page).locator(`[data-ov-staff="${TODO.subject.room}"] [data-proposal="${TODO.id}"]`);
       await expect(card).toHaveAttribute("data-ask-state", "answered");
       await expect(card).toHaveText(/^Done by you .* · swapped to PETG \(kept\)$/);
@@ -196,6 +198,7 @@ for (const [name, viewport] of [
       await overview(page);
       await staffTodo(page);
       await say(page, [TODO]);
+      await ovView(page, "Chief of staff");
       const card = panel(page).locator(`[data-ov-staff="${TODO.subject.room}"] [data-proposal="${TODO.id}"]`);
       await expect(card).toHaveAttribute("data-ask-state", "open");
       await expect(card.locator("[data-ask-label]")).toHaveText("waits on you");
@@ -239,7 +242,9 @@ for (const [name, viewport] of [
       const todo = await ended(page);
       await say(page, [todo]);
       // Its row peeks its asker: the ended session.
+      await ovView(page, "Needs you");
       await row(page, todo.id).locator("button[aria-expanded]").first().click();
+      await ovView(page, "Chief of staff");
       const head = panel(page).locator("[data-panel-head]");
       await expect(head).toHaveAttribute("data-panel-state", "ended");
       await expect(panel(page).locator("[data-panel-ended]")).toHaveText("read-only · session ended 3h ago");
