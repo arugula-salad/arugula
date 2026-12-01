@@ -117,7 +117,8 @@ export function view(id: string, now: number, lead?: { machine: string; name: st
     attachments: PRS[n]
       ? [{ id: `att_${n}`, role: "work" as const, pointer: { kind: "forge_item" as const, id: `gamenight/app#${PRS[n]}` }, live: { state: "open" as const, kind: "pr", number: PRS[n], title: `${title}`, repo: "gamenight/app" } }]
       : [],
-    live: { state: "open" as const, kind: "native", number: n, title, labels, assignees: assignees.map(nameOf) },
+    // A Done ticket's issue is closed, as the hub mirrors it.
+    live: { state: lane === "done" ? ("closed" as const) : ("open" as const), kind: "native", number: n, title, labels, assignees: assignees.map(nameOf) },
     created_at: now - (40 - i) * HOUR,
     updated_at: now - i * HOUR,
   });
@@ -127,6 +128,24 @@ export function view(id: string, now: number, lead?: { machine: string; name: st
     groups: [],
     docs: [],
   };
+}
+
+/** Who works on each card, as `GET /api/projects/P/sessions/by-card`
+ * groups them: the teammates' agents (MACHINES) and Priya's on #14, which
+ * waits on her to approve its commit. */
+export function byCard(now: number) {
+  const agent = (n: number, machine: { id: string; name: string }, pane: number, name: string, state: string) => {
+    const card = cardOf(n)!;
+    const t = TICKETS[card.board].tickets.find((x) => x[0] === n)!;
+    return {
+      card: { id: `iss_${n}`, number: n, title: t[1], board: { id: card.board, title: card.title }, lane: t[2] },
+      sessions: [{ kind: "agent" as const, id: pane, name, on: { kind: "machine" as const, ...machine }, state, updated_at: now - pane * 60_000 }],
+    };
+  };
+  return [
+    agent(MINE.number, { id: HERE, name: "priya-mbp" }, 2, "Priya's agent", "needs_input"),
+    ...MACHINES.flatMap((h) => h.agents.map(([pane, n, , attention]) => agent(n, { id: h.id, name: h.name }, pane, `${h.owner}'s agent`, attention))),
+  ];
 }
 
 /** The team's issues, as `GET /api/projects/P/issues` lists them. */
@@ -194,8 +213,26 @@ export const ROOMS: { id: string; name: string; kind: "channel" | "dm"; topic: s
   { id: "dm_9a3e0004", name: "Marcus", kind: "dm", topic: "", with: "acct_marcus", said: [["acct_marcus", "Can you look at #11 when the agent's done?", 30]] },
 ];
 
+/** Launch v1's thread, where its lead (Priya's agent) and the team talk:
+ * the room `POST /api/chat/targets` opens for the board. Not in the chat
+ * list the pictures show. */
+export const LEAD_ROOM = {
+  id: "obj_6a3e0001",
+  name: "Launch v1",
+  kind: "object" as const,
+  target: LAUNCH,
+  topic: "",
+  said: [
+    [ME, "Picked up #14: expires_after_ttl sleeps on the real clock, so it flakes under load. Giving the store a clock the test can move.", 130, { agent: "priya-mbp" }],
+    ["acct_jen", "#9 is in review: gamenight/app#41. Checks are green.", 75],
+    ["acct_marcus", "#11 renders the reminder in the host's time zone; sending at 9am tomorrow.", 48, { agent: "marcus-mbp" }],
+    ["acct_tomas", "Snack sign-up (#12) is on staging behind a flag.", 26],
+    [ME, "#14 passes 50 runs in a row with the fake clock. Waiting on Priya to approve the commit.", 6, { agent: "priya-mbp" }],
+  ] as Said[],
+};
+
 /** A room as `GET /api/chat` lists it. */
-export function room(r: (typeof ROOMS)[number]): ChatRoom {
+export function room(r: (typeof ROOMS)[number] | typeof LEAD_ROOM): ChatRoom {
   const last = r.said.length;
   return {
     id: r.id,
@@ -204,10 +241,10 @@ export function room(r: (typeof ROOMS)[number]): ChatRoom {
     name: r.name,
     machine: null,
     machine_name: null,
-    target: null,
+    target: "target" in r ? r.target : null,
     project: P,
-    with: r.with ? { account: r.with, name: nameOf(r.with), dnd: false } : null,
-    others: r.with ? [{ account: r.with, name: nameOf(r.with), dnd: false }] : [],
+    with: "with" in r && r.with ? { account: r.with, name: nameOf(r.with), dnd: false } : null,
+    others: "with" in r && r.with ? [{ account: r.with, name: nameOf(r.with), dnd: false }] : [],
     private: false,
     last,
     read: r.id === ROOMS[0].id ? last : last - 1,
@@ -228,7 +265,7 @@ export function room(r: (typeof ROOMS)[number]): ChatRoom {
 }
 
 /** A room's messages, as `GET /api/chat/rooms/:id/messages` answers. */
-export function messages(r: (typeof ROOMS)[number], now: number): ChatMessage[] {
+export function messages(r: (typeof ROOMS)[number] | typeof LEAD_ROOM, now: number): ChatMessage[] {
   return r.said.map(([author, text, minsAgo, more], i) => ({
     seq: i + 1,
     at: now - minsAgo * 60_000,
