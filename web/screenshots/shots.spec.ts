@@ -595,7 +595,11 @@ test.describe("blocks", () => {
     const frame = paneEl(page, block).frameLocator("iframe");
     await expect(frame.locator(".monaco-editor .view-lines").first()).toContainText("pub fn sweep", { timeout: 120_000 });
     await atPane(page, block);
-    await expect(paneEl(page, block).frameLocator("iframe").locator(".monaco-editor .view-lines").first()).toContainText("pub fn sweep", { timeout: 120_000 });
+    const editor = paneEl(page, block).frameLocator("iframe");
+    await expect(editor.locator(".monaco-editor .view-lines").first()).toContainText("pub fn sweep", { timeout: 120_000 });
+    // VS Code asks to open the repository in the file's parent folders: Never, as a person would.
+    const never = editor.locator(".notifications-toasts").getByRole("button", { name: "Never" });
+    if (await never.waitFor({ timeout: 10_000 }).then(() => true, () => false)) await never.click();
     await settled(page, 2500);
     await page.screenshot({ path: join(out, "editor.png") });
   });
@@ -738,6 +742,9 @@ test.describe("the app", () => {
     await row.locator('[data-answer="0"]').click();
     await expect(row).toContainText("Approve by you");
     await page.reload();
+    // The teammates' machines again: a reload drops what inApp added.
+    await page.waitForFunction(() => !!(window as unknown as { __app?: unknown }).__app, null, { timeout: 30_000 });
+    await page.evaluate(() => (window as unknown as { __shots: { machines(): void } }).__shots.machines());
     await expect(page.locator(`[data-ov-staff="${STAFF}"] [data-ask-state="answered"]`)).toBeVisible({ timeout: 20_000 });
     await settled(page, 1500);
     await page.screenshot({ path: join(out, "overview-proposal-approved.png") });
