@@ -189,8 +189,12 @@ test("on a phone an open ask's line is mark, kind and who, over its question at 
   const m = await ask.locator(".k-row-line").evaluate((line) => {
     const box = (s: string) => line.querySelector(s)!.getBoundingClientRect();
     const metas = [...line.querySelectorAll(".k-row-meta")].map((e) => e.getBoundingClientRect());
-    return { line: line.getBoundingClientRect(), pad: parseFloat(getComputedStyle(line).paddingLeft), mark: box(".k-state"), kind: box(".k-row-kind"), title: box(".k-row-title"), metas };
+    const answer = line.parentElement!.querySelector(".k-row-body button")!.getBoundingClientRect();
+    return { line: line.getBoundingClientRect(), pad: parseFloat(getComputedStyle(line).paddingLeft), mark: box(".k-state"), kind: box(".k-row-kind"), title: box(".k-row-title"), metas, answer };
   });
+  // The kind right after the mark, at the kit's gap; the answers from the question's edge.
+  expect(m.kind.left - m.mark.right).toBeLessThanOrEqual(10.5);
+  expect(Math.abs(m.answer.left - m.title.left)).toBeLessThanOrEqual(0.5);
   // One line: the kind and who and when sit level with the mark, who and when at its end.
   for (const b of [m.kind, ...m.metas]) expect(Math.abs(b.top + b.height / 2 - (m.mark.top + m.mark.height / 2))).toBeLessThanOrEqual(2);
   expect(m.metas.at(-1)!.right).toBeGreaterThan(m.line.right - m.pad - 2);
