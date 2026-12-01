@@ -1,8 +1,8 @@
 // Chat's Doc and board chips (Arugula #1749), on their fixture page: a Doc's
 // link, a board's link and a bare id draw as their kind's icon and title,
-// linking to the page (a Doc's key kept), and a board's chip takes the place
-// of its card; one control gives no chip for, as for a reader who can't see
-// it, stays the plain link and id.
+// linking to the page (a Doc's key kept), and a board has no card under the
+// message; one control gives no chip for, as for a reader who can't see it,
+// stays the plain link and id.
 import { expect, test } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
 
@@ -48,10 +48,10 @@ for (const theme of ["dark", "light"]) {
     await expect(boardChip).toHaveText("Design lift (web)");
     await expect(boardChip).toHaveAttribute("href", BOARD_LINK);
     await expect(boardChip.getByRole("img", { name: "board" })).toBeVisible();
-    await expect(msg(2).locator("[data-link-card-board]")).toHaveCount(0);
-    // One control gives no chip for still has its card (an older control's answer).
-    await expect(msg(5).locator("[data-link-card-board]")).toBeVisible();
-    await expect(msg(5).locator("[data-link-chip]")).toHaveCount(0);
+    await expect(msg(2).locator("[data-link-card-board], [data-link-cards]")).toHaveCount(0);
+    // A board's card from a control before chips isn't drawn either: the plain link.
+    await expect(msg(5).locator("[data-link-cards]")).toHaveCount(0);
+    await expect(msg(5).locator("a")).toHaveAttribute("href", BOARD_LINK);
 
     // Bare ids: chips to their pages; one in code stays code.
     await expect(msg(3).locator('[data-link-chip="doc"]')).toHaveAttribute("href", DOC_PAGE);
