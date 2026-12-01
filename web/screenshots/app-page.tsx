@@ -197,6 +197,10 @@ function machines() {
     }),
     ...h.shells.map(([id, command]) => pane(h, id, { type: "terminal", command, attention: "working", branch: "main" })),
   ]);
+  // Priya's own build-box runs this release, as priya-mbp does: it can host a chief of staff.
+  const realClient = (fleet as unknown as { clientOf(h: string): unknown }).clientOf.bind(fleet);
+  const own = MACHINES.filter((h) => !h.owner).map((h) => h.name);
+  Object.defineProperty(fleet, "clientOf", { configurable: true, value: (h: string) => realClient(h) ?? (own.includes(h) ? { features: { chief_of_staff: true } } : null) });
   Object.defineProperty(fleet, "list", { configurable: true, get: () => [...real("list").call(fleet), ...hosts] });
   Object.defineProperty(fleet, "panes", { configurable: true, get: () => [...real("panes").call(fleet).filter((p: { key: string }) => !panes.some((f) => f.key === p.key)), ...panes] });
   fleet.inject([]);

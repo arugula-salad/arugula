@@ -123,7 +123,7 @@ test.describe("desktop", () => {
   test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
   test("Machines: the sessions beside a busy tab", async ({ page }) => {
     await machines(page);
-    await page.screenshot({ path: join(out, "machines.png") });
+    await page.screenshot({ path: join(out, "machines-fleet.png") });
   });
 });
 
@@ -132,6 +132,6 @@ test.describe("phone", () => {
   test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });
   test("Machines on a phone", async ({ page }) => {
     await machines(page, true);
-    await page.screenshot({ path: join(out, "machines-phone.png") });
+    await page.screenshot({ path: join(out, "machines-fleet-phone.png") });
   });
 });
