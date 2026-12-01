@@ -282,15 +282,19 @@ pub async fn start_here(
     if let Some(r) = &worn {
         config["recipe"] = json!(r);
     }
-    if let Some(m) = blank(&s.permission_mode) {
-        config["permission_mode"] = json!(m);
+    // Arugula #1744: nobody watches a ladder agent's terminal, so each starts
+    // as a board's lead does, whoever starts it: in mode `auto` (unless the
+    // caller names one) with the lead's tools and the person's own settings.
+    // In the default mode every command is a card for the person.
+    config["permission_mode"] = json!(blank(&s.permission_mode).unwrap_or_else(|| "auto".into()));
+    let mut allow = s.allow.clone();
+    for t in crate::approvals::LEAD_ALLOW {
+        if !allow.iter().any(|x| x == t) {
+            allow.push((*t).to_owned());
+        }
     }
-    if !s.allow.is_empty() {
-        config["allow"] = s.allow.iter().map(|t| json!({ "tool": t })).collect();
-    }
-    if s.user_settings {
-        config["user_settings"] = json!(true);
-    }
+    config["allow"] = allow.iter().map(|t| json!({ "tool": t })).collect();
+    config["user_settings"] = json!(true);
     let req = arugula_proto::api::OpenRequest {
         kind: arugula_proto::BlockType::Agent,
         config,
@@ -308,6 +312,9 @@ pub async fn start_here(
         }
         None => return Err((StatusCode::SERVICE_UNAVAILABLE, "the daemon is stopping".into())),
     };
+    // Arugula #1606: its tab is in the board's project, whoever started it
+    // and wherever the caller's own session is; what it opens after inherits.
+    crate::approvals::put_in_project(app, &session, &claims.project).await;
     let said = match (&claims.rung, &issue) {
         (Rung::Issue, Some(i)) => {
             let take = false;
