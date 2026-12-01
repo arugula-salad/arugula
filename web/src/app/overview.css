@@ -253,8 +253,43 @@
 [data-standing="review"] {
   color: var(--review);
 }
+/* A row opened (#1720): a line each, the goal two, phases in two columns. */
 .ov-row-more {
+  display: grid;
+  gap: 4px;
   padding: 2px 34px 12px;
+  color: var(--ink-dim);
+  font-size: var(--text-meta);
+}
+.ov-row-more > *,
+.ov-phase > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ov-row-more > .ov-goal {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+}
+.ov-phase-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(280px, 50% - 12px)), 1fr));
+  gap: 2px 24px;
+}
+.ov-phase {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px 44px;
+  align-items: center;
+  gap: 10px;
+}
+.ov-phase[data-current] {
+  color: var(--ink);
+}
+.ov-phase[data-done] {
+  color: var(--ink-faint);
 }
 
 /* The right: Needs you over the panel, held in the window. */

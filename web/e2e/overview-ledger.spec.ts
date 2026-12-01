@@ -5,7 +5,7 @@
 // board closed this week keeps a dimmed row saying the questions still
 // open on it, one closed before that doesn't; a row opens in place (its
 // chevron, or Enter or Space on the row; `e` stays unbound, #1534) to its
-// goal and phases; axe passes it. On the
+// goal and phases, a line each with at most four cards in flight (#1720); axe passes it. On the
 // Overview's fixture (./overview-fixture.ts) with the platform's layouts
 // made up (./place-layout-fake.ts).
 import AxeBuilder from "@axe-core/playwright";
@@ -90,6 +90,51 @@ test("a row opens in place to its goal and phases, by its chevron or Enter or Sp
   await expect(launch.locator("[data-ov-board-more]")).toHaveCount(0);
   const r = await new AxeBuilder({ page }).include("[data-ov-ledger]").analyze();
   expect(r.violations).toEqual([]);
+});
+
+// An opened row (#1720): its goal clamped to two lines without its Doc id,
+// a line a phase with its bar (the current one in ink, finished ones faint),
+// two columns when wide, then at most four cards in flight and "+N more" on to the board.
+test("an opened row has its goal in two lines, a line a phase with its bar, and at most four cards, then +N more to the board", async ({ page }) => {
+  const BUSY = "brd_e2e4busy";
+  const goal = "Rebuild the web app in the decided brand and leave it smaller. The plan (Doc pdc_3135825ba26320df776c6ec750a26c17) is the context for every row. ".repeat(8);
+  const busy = { ...board(BUSY, "Busy"), goal };
+  const rows: [string, "doing" | "review" | "done", number, string][] = [
+    ...[1, 2, 3, 4, 5].map((i): [string, "doing", number, string] => [`row_d${i}`, "doing", 40 + i, `Doing number ${i} `.repeat(i === 1 ? 30 : 1)]),
+    ["row_r1", "review", 50, "Review one"],
+    ["row_f", "done", 51, "Finished"],
+  ];
+  const v = view(BUSY, "Busy", rows);
+  const group = (id: string, title: string, done: number, total: number) => ({ id, rev: 1, title, progress: { done, total, proven: 0, review: 0, doing: 0 } });
+  const groups = [group("zon_1", "R1: tokens and kit", 2, 2), group("zon_2", "R2: the new app", 3, 10), group("zon_3", "R3: the lead arranges the board", 0, 14)];
+  await fakeLayouts(page, PLACE);
+  await overview(page, null, false, undefined, undefined, [busy], [{ ...v, board: busy, groups }]);
+  const r = row(page, BUSY);
+  await r.getByRole("button", { name: "More about Busy" }).click();
+  const more = r.locator("[data-ov-board-more]");
+  // The goal: no Doc id, two lines at most.
+  const g = more.locator("[data-ov-goal]");
+  await expect(g).not.toContainText("pdc_");
+  const lines = await g.evaluate((el) => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight));
+  expect(Math.round(lines)).toBe(2);
+  // A line a phase, each with its bar and n/m, two side by side at this width.
+  const phases = more.locator("[data-ov-phase]");
+  await expect(phases).toHaveCount(3);
+  await expect(phases.nth(1)).toContainText("R2: the new app");
+  await expect(phases.nth(1)).toContainText("3/10");
+  await expect(phases.nth(1)).toHaveAttribute("data-current");
+  await expect(phases.nth(0)).toHaveAttribute("data-done");
+  await expect(more.locator("[data-ov-phase] .ov-bar")).toHaveCount(3);
+  const [a, b] = await Promise.all([phases.nth(0).boundingBox(), phases.nth(1).boundingBox()]);
+  expect(Math.round(a!.y)).toBe(Math.round(b!.y));
+  for (const i of [0, 1, 2]) expect((await phases.nth(i).boundingBox())!.height).toBeLessThan(24);
+  // Four of the six cards in flight, a line each, then +2 more on to the board.
+  const cards = more.locator("[data-ov-board-line]:has([data-standing])");
+  await expect(cards).toHaveCount(4);
+  for (const i of [0, 1, 2, 3]) expect((await cards.nth(i).boundingBox())!.height).toBeLessThan(24);
+  const rest = more.locator("[data-ov-board-rest]");
+  await expect(rest).toHaveText("+2 more");
+  await expect(rest).toHaveAttribute("href", (await r.locator("[data-ov-board-title]").getAttribute("href"))!);
 });
 
 // Plain type (#1646): a row's figures in the body face, its board's title at
