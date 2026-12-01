@@ -8,7 +8,7 @@ export type OpenKind = (typeof KINDS)[number];
 
 import type { Loudness } from "../chat/unread";
 
-/** One thing the picker offers; `take` is what picking it gives (made then, for a DM or a new shell). */
+/** One thing the picker offers; `take` is what picking it gives (made then, for a DM or a new shell); one that throws says why in the picker. */
 export interface Found<T> {
   /** Unique in its kind. */
   key: string;

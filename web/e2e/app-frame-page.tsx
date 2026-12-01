@@ -36,6 +36,8 @@ import { setSignedIn } from "../src/shell/signed-in";
 import { setPlatformHere } from "../src/shell/platform-links";
 import { followPlatformLinks } from "../src/app/platform-here";
 import { setHomeMachine } from "../src/shell/pins";
+import { startShell } from "../src/app/new-shell";
+import type { PlatformApi } from "../src/shared/platform-api";
 
 // The daemon's page key on this page's requests, as its own page has.
 await startPageKey();
@@ -145,13 +147,27 @@ setHomeMachine(SUITE);
 applyAppearance();
 watchKeyboard();
 
+// Your machines for Open anything (Arugula #1713), when a spec names them
+// (`window.__machines`): each is the suite's daemon, this page's origin, so
+// "New shell on …" starts a real shell through `startShell`.
+const named = (window as unknown as { __machines?: { machine: string; name: string }[] }).__machines;
+const machinePanes: PlatformApi["machinePanes"] = named && {
+  watch: () => () => {},
+  list: () => named.map((m) => ({ ...m, panes: [] })),
+  newShell: (machine) =>
+    startShell(named.find((m) => m.machine === machine)!.name, async (method, path, body) => {
+      const r = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      return { ok: r.ok, status: r.status, json: () => r.json() };
+    }),
+};
+
 // In the frame, as app.html's root is (shared/frame.css).
 const root = document.getElementById("root")!;
 root.classList.add("frame");
 render(
   // A board card's session (board-live.spec.ts, overview.spec.ts): the machine `m_suite` is the suite's daemon, this page's origin.
   <PlatformApiContext.Provider
-    value={{ ...platformApi, Machines: appMachines(() => null), Overview: appOverview(() => null), Inbox: appInbox(() => null), InboxPane: appInboxPane(() => null), AgentPanel: appAgentPanel(() => null), NeedsYou: appNeedsYou(() => null), Running: appRunning(() => null), ownPane: appOwnPane(() => null), ...appLive(() => null, (m) => (m === "m_suite" ? "" : undefined)), MachineSettings: appMachineSettings(() => null, (m) => (m === SUITE ? "" : undefined)), goToPane: (_machine, pane) => go(`/p/prj_aaaa0002/machines?pane=${pane}`) }}
+    value={{ ...platformApi, Machines: appMachines(() => null), Overview: appOverview(() => null), Inbox: appInbox(() => null), InboxPane: appInboxPane(() => null), AgentPanel: appAgentPanel(() => null), NeedsYou: appNeedsYou(() => null), Running: appRunning(() => null), ownPane: appOwnPane(() => null), ...appLive(() => null, (m) => (m === "m_suite" ? "" : undefined)), MachineSettings: appMachineSettings(() => null, (m) => (m === SUITE ? "" : undefined)), goToPane: (_machine, pane) => go(`/p/prj_aaaa0002/machines?pane=${pane}`), ...(machinePanes ? { machinePanes } : {}) }}
   >
     <PlatformPage />
     <MenuLayer />

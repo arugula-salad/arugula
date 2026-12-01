@@ -30,7 +30,8 @@ import type { FleetHost } from "../shell/fleet";
 import type { AppSession } from "./session";
 import type { Client } from "../shell/client";
 import { OPS, opPath } from "../shell/ops";
-import type { DocLinkUrl, DocMoveRequest, DocOpened, DocOpenRequest, DocRow, OpenRequest, OpenResponse } from "../shared/proto.gen";
+import type { DocLinkUrl, DocMoveRequest, DocOpened, DocOpenRequest, DocRow } from "../shared/proto.gen";
+import { startShell } from "./new-shell";
 import { notePane } from "../platform/places-kept";
 import { popOutIn } from "../shell/ui/panes/pop-out";
 import { MachinesList } from "./machines-list";
@@ -244,11 +245,8 @@ export function machinePanes(): MachinePanes[] {
 export async function newShell(id: string, session: AppSession | null): Promise<number> {
   const h = hostById(id, session);
   if (!h || !up || h.owner || h.state !== "connected") throw new Error("its machine is offline");
-  // `POST /api/blocks`, as Add a pane on Machines opens a block: a new tab there.
-  const res = await up.machines.fleet.request(h.name, "POST", "/api/blocks", { type: "terminal" } satisfies OpenRequest);
-  const v = await res.json<Partial<OpenResponse> & { error?: string }>().catch(() => null);
-  if (!res.ok || typeof v?.block !== "number") throw new Error(v?.error ?? `${h.name} said ${res.status}`);
-  return v.block;
+  const fleet = up.machines.fleet;
+  return startShell(h.name, (method, path, body) => fleet.request(h.name, method, path, body));
 }
 
 /** A machine's name, by control's id. */
