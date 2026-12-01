@@ -15,11 +15,12 @@ export const initials = (name: string) =>
     .map((w) => w[0]!.toUpperCase())
     .join("");
 
-/** `id`: whose color (an account, an agent's name): the name unless given. */
-export function Avatar({ name, agent, id }: { name: string; agent?: boolean; id?: string }) {
+/** `id`: whose color (an account, an agent's name, a lead's board): the name
+ * unless given. `mark`: an agent's other than ✻ (the chief of staff's ✦). */
+export function Avatar({ name, agent, id, mark }: { name: string; agent?: boolean; id?: string; mark?: string }) {
   return (
     <span class={agent ? "k-avatar is-agent" : "k-avatar"} style={idStyle(id ?? name)} role="img" aria-label={name} title={name} data-kit="avatar">
-      {agent ? "✻" : initials(name)}
+      {agent ? (mark ?? "✻") : initials(name)}
     </span>
   );
 }
