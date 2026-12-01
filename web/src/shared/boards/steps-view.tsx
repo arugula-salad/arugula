@@ -7,8 +7,8 @@
 // bar. A bar is filled when the row is ready or worked on, outlined
 // when it waits on an open row. Hovering a line draws only its links and
 // fades the rest; a click opens it as a tile's body does. The arrows are
-// pictures: each line says what it waits on in words, so a screen reader
-// (and a narrow pane, where they don't show) has them too. Done rows show
+// pictures: each line says what it waits on in words, to a screen reader
+// and as its tooltip, not on the line (#1734). Done rows show
 // in their place, a green check and struck through (not while hovered), unless the viewer hides them; a pane
 // narrower than NARROW starts them hidden. On a phone the board keeps
 // #1579's list (the Mobile board's).
@@ -130,6 +130,7 @@ export function StepsChart({ view, rows, folds, setFold, open, opened }: { view:
           data-steps-chain={l.chain ? "" : undefined}
           data-steps-near={near.has(l.row.id) ? "" : undefined}
           data-steps-done={l.done ? "" : undefined}
+          title={l.waits.join(" · ") || undefined}
           aria-current={opened === l.row.id ? "true" : undefined}
           onPointerEnter={(e) => e.pointerType === "mouse" && setHover(l.row.id)}
           onPointerLeave={(e) => e.pointerType === "mouse" && setHover(null)}
@@ -142,7 +143,7 @@ export function StepsChart({ view, rows, folds, setFold, open, opened }: { view:
             l.done,
             <>
               {" "}
-              <span class={narrow ? "steps-sr" : "k-row-meta"} data-board-steps-waits>
+              <span class="steps-sr" data-board-steps-waits>
                 {l.waits.join(" · ")}
               </span>{" "}
               <span class="steps-sr">{[l.chain && "on the longest chain", l.done ? "done" : `step ${l.col}`].filter(Boolean).join(", ")}</span>

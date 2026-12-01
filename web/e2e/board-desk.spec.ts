@@ -447,8 +447,13 @@ test("Lanes | Steps (#1614): Steps is the chart: bars by step, arrows for blocks
   await expect(chart.locator(".steps-line[data-steps-chain]")).toHaveCount(2);
   await expect(chart.locator("[data-board-chain]")).toHaveText("Longest chain: #1443 → #1622");
   // The arrows' words: what each line waits on.
+  // Said to a screen reader and as the line's tooltip, not on the line: the arrow shows it (#1734).
   await expect(line(1622).locator("[data-board-steps-waits]")).toHaveText("blocked by #1443");
+  await expect(line(1622).locator("[data-board-steps-waits]")).toHaveClass("steps-sr");
+  await expect(line(1622)).toHaveAttribute("title", "blocked by #1443");
   await expect(line(1416).locator("[data-board-steps-waits]")).toHaveText("after #1443");
+  await expect(line(1416)).toHaveAttribute("title", "after #1443");
+  await expect(line(1443)).not.toHaveAttribute("title");
   await expect(line(1622)).toHaveAccessibleName("#1622 Chat: polls, as cards blocked by #1443 on the longest chain, step 2");
   // Hovering a line draws only its links and fades the rest.
   await line(1416).hover();
