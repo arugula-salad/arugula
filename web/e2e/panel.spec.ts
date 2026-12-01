@@ -8,7 +8,7 @@
 // an agent's composer reaching it (#1557), and Claude Code in a terminal
 // read from its conversation, not its screen (#1591).
 import { expect, test, type Page } from "@playwright/test";
-import { overview, P, paneItem, proposing, say, START, suiteHost } from "./overview-fixture";
+import { overview, ovView, P, paneItem, proposing, say, START, suiteHost } from "./overview-fixture";
 import { phone390, threadScrolls } from "./thread-scroll";
 
 test.use({ permissions: ["local-network-access"], viewport: { width: 1440, height: 900 } });
@@ -426,6 +426,7 @@ for (const [where, use, touch] of [
     test.use(use);
     test(`a long thread in the panel scrolls to its first message, its reply box on screen (#1547)`, async ({ page }) => {
       await overview(page);
+      await ovView(page, "Chief of staff");
       await staffWithThread(page, true);
       const footer = panel(page).locator('[data-ov-staff="dm_cos"] [data-room="dm_cos"] [data-thread-footer="30"]');
       await footer.scrollIntoViewIfNeeded();

@@ -4,7 +4,7 @@
 // suite's daemon (./overview-fixture.ts), the chief of staff's room with a
 // long transcript.
 import { expect, test, type Page } from "@playwright/test";
-import { overview, P } from "./overview-fixture";
+import { overview, ovView, P } from "./overview-fixture";
 
 test.use({ permissions: ["local-network-access"] });
 
@@ -40,6 +40,8 @@ for (const size of SIZES)
     test("the panel keeps its height: the transcript and the composer both in it", async ({ page }, info) => {
       test.setTimeout(90_000);
       await overview(page);
+      // On a phone it's its own view (Arugula #1714).
+      await ovView(page, "Chief of staff");
       await longStaffRoom(page);
       const panel = page.locator("[data-kit=panel]");
       await expect(panel.locator('[data-ov-staff="dm_cos"]')).toContainText("Line 30");
