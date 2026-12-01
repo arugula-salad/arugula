@@ -371,7 +371,7 @@ export function staffRoom(open: boolean): ChatRoom {
 export function staffMessages(now: number, open: boolean): ChatMessage[] {
   const base = { quote: null, pane: null, edited: null, deleted: null, imported: null, reactions: [], files: [], pinned: false, also: false };
   return [
-    { ...base, seq: 1, at: now - 40 * 60_000, author: ME, name: "Priya's agent on priya-mbp", text: "Morning. #9 is in review with Jen, and Marcus's reminder emails go out at 9am. I'll keep an eye on both.", mentions: [], agent: { machine: HERE, machine_name: "priya-mbp" } },
+    { ...base, seq: 1, at: now - 40 * 60_000, author: ME, name: nameOf(ME), text: "Morning. #9 is in review with Jen, and Marcus's reminder emails go out at 9am. I'll keep an eye on both.", mentions: [], agent: { machine: HERE, machine_name: "priya-mbp" } },
     { ...base, seq: 2, at: now - 6 * 60_000, author: "", name: "", text: `Your chief of staff asks to start an agent on #15: ${PROPOSAL.why}`, mentions: open ? [ME] : [], agent: null, via: `ask:${PROPOSAL.id}` },
   ];
 }
