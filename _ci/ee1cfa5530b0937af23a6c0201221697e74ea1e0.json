@@ -2,8 +2,8 @@
   "schema": 1,
   "commit": "ee1cfa5530b0937af23a6c0201221697e74ea1e0",
   "branch": "main",
-  "state": "pending",
-  "at": "2026-12-01T16:15:56Z",
+  "state": "green",
+  "at": "2026-12-01T16:24:45Z",
   "phases": {
     "lint": {
       "verdict": "pass",
@@ -186,19 +186,19 @@
       ]
     },
     "windows": {
-      "verdict": "pending",
+      "verdict": "pass",
       "build": "newest",
       "runs": [
         {
           "name": "workspace",
           "id": 142788517088,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/46688228509/job/142788517088"
         },
         {
           "name": "workspace-clippy",
           "id": 142788517436,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/46688228509/job/142788517436"
         }
       ]
