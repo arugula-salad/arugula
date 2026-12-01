@@ -100,6 +100,29 @@ test.describe("on a computer", () => {
   });
 });
 
+test.describe("going back to a project", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test("its kept pane has moved to another project: it opens at its own page, not the other project's (Arugula #1606)", async ({ page }) => {
+    const { beta, site } = await twoProjects(page);
+    await openApp(page, `/p/${P}/machines?pane=${beta.pane}`);
+    await expect(page.locator(`[data-pane="${beta.pane}"]`)).toBeVisible();
+    // Its place is kept; leave for the other project.
+    await page.locator(`[data-rail] [data-project-mark="${SITE}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/p/${SITE}`));
+    // The pane moves to the other project meanwhile (a lead landing there).
+    await page.evaluate(
+      ([session, SITE]) => (window as unknown as { __app: { client: { intent(i: unknown): void } } }).__app.client.intent({ op: "set_session_project", session, project: { id: SITE, name: "Site" } }),
+      [beta.id, SITE] as const,
+    );
+    await expect.poll(() => page.evaluate((id) => (window as unknown as { __app: { client: { state: { sessions: { id: number; project?: { id: string } }[] } } } }).__app.client.state.sessions.find((s) => s.id === id)?.project?.id, beta.id)).toBe(SITE);
+    await page.locator(`[data-rail] [data-project-mark="${P}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*$`));
+    await expect(page.locator(`[data-rail] [data-project-mark="${P}"]`)).toHaveAttribute("aria-current", "true");
+    expect(site.id).toBeGreaterThan(0);
+  });
+});
+
 test.describe("on a phone", () => {
   const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices["Pixel 7"];
   test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });

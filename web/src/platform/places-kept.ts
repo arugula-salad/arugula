@@ -35,6 +35,12 @@ export function keptPath(v: unknown, project: string): string | null {
   return idOf(segment) === project ? v : null;
 }
 
+/** The history state of a step to a kept place: what it names (a pane) may
+ * have moved to another project since, so the machine page lets it go
+ * unrestored there instead of following it (Arugula #1606). */
+export const KEPT_STATE = { kept: true } as const;
+export const isKeptStep = () => (history.state as { kept?: boolean } | null)?.kept === true;
+
 /** Writes wait this long, so a run of steps is one save. */
 export const SETTLE_MS = 5000;
 const pending = new Map<string, string>();
