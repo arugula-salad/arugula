@@ -473,7 +473,7 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
         <p class="chat-none" data-chat-no-team>
           {scope && scope.team === null
             ? "Your machines' threads show here: a pane's or a session's. A team's channels and messages are in the team's project."
-            : "Chat is a team's: its channels and messages. Make a team or join one (your account's menu, Teams), and a pane's thread shows here too."}
+            : "Chat is a team's: its channels and messages. Make a team or join one (Teams, on your machines page), and a pane's thread shows here too."}
         </p>
       )}
       {groups.map((g) => {
