@@ -42,6 +42,15 @@ test.describe("on a computer", () => {
     // The title's working is Running's agents: one count (Arugula #1718).
     const agents = Number(/(\d+) agents?/.exec((await page.locator("[data-ov-running]").textContent()) ?? "")?.[1] ?? 0);
     await expect(main.locator("[data-ov-stats]")).toHaveText(new RegExp(`^${agents} working ·`));
+    // The top bar's "N running" is Running's panes and those elsewhere: one count (Arugula #1735).
+    const said = (await page.locator("[data-ov-running]").textContent()) ?? "";
+    const here = [...said.matchAll(/(\d+) (?:agent|server|shell|app)s?/g)].reduce((n, m) => n + Number(m[1]), 0);
+    const elsewhere = Number(/(\d+) elsewhere/.exec(said)?.[1] ?? 0);
+    await expect(page.locator("[data-open-running]")).toHaveAttribute("data-open-running", String(here + elsewhere));
+    // The ledger's last column holds a day with its year (the fixture's boards are from 1970), unclipped (Arugula #1735).
+    const last = launch.locator("[data-ov-board-last]");
+    await expect(last).toHaveText(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
+    expect(await last.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
     // The right: Needs you above the panel, as wide as the panel (420 by default).
     const [m, side] = await Promise.all([main.boundingBox(), page.locator("[data-ov-side]").boundingBox()]);
     expect(side!.x).toBeGreaterThan(m!.x + m!.width);

@@ -54,7 +54,7 @@ import { fillComposer } from "../shared/chat/room";
 import { control } from "../shared/controls";
 import { useBindings } from "../shared/keys";
 import type { Fleet } from "../shell/fleet";
-import { kindOf } from "../shell/fleet-model";
+import { kindOf, live as livePane } from "../shell/fleet-model";
 import { asksOf, boardSays, overviewOf, type OvBoard, type OvSession, type Standing } from "../shell/fleet-overview";
 import { BoardsLedger, CLOSED_FOR_MS, moving, type ClosedBoard } from "./overview-ledger";
 import { NeedsYou } from "./needs-list";
@@ -452,10 +452,14 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   const doneToday = (views ?? []).flatMap((v) => v.zones.flatMap((z) => z.rows)).filter((r) => r.lane === "done" && r.updated_at >= since).length;
 
   // Running: what runs in the project, by kind, and its CI runs going.
+  // The top bar's "N running" counts the same live panes on every machine;
+  // the rest are said as elsewhere, so the two add up (Arugula #1735).
   const ciRuns = useCiRuns(project, refocus);
   const mine = ovPanes.filter((x) => x.project === project);
   const kinds = new Map<string, number>();
-  for (const x of fleet.panes) if (mine.some((m) => m.key === x.key)) kinds.set(kindOf(x), (kinds.get(kindOf(x)) ?? 0) + 1);
+  const lives = fleet.panes.filter(livePane);
+  for (const x of lives) if (mine.some((m) => m.key === x.key)) kinds.set(kindOf(x), (kinds.get(kindOf(x)) ?? 0) + 1);
+  const elsewhere = lives.length - [...kinds.values()].reduce((a, b) => a + b, 0);
   const failed = mine.filter((x) => x.standing === "failed").length;
   // The title's working: Running's agents, one count (Arugula #1718).
   const working = kinds.get("agent") ?? 0;
@@ -679,6 +683,12 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       <b>Running</b>
       <span class="m-meta">
         {running.length ? running.join(" · ") : "nothing"}
+        {elsewhere ? (
+          <span data-ov-running-elsewhere title="Running on your machines outside this project">
+            {" · "}
+            {elsewhere} elsewhere
+          </span>
+        ) : null}
         {failed ? (
           <>
             {" · "}

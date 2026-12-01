@@ -19,7 +19,7 @@ import { Mark, type State } from "../shared/kit/state-mark";
 import { play } from "../shared/kit/news";
 import { win } from "../shared/kit/win";
 import { ChevronIcon, IconButton, StarIcon } from "../shared/ui/icons";
-import { ago } from "../shared/time";
+import { ago, day } from "../shared/time";
 import { STATE_WORD, type OvBoard, type OvCard } from "../shell/fleet-overview";
 import { follow, pathOf } from "../platform/router";
 import { names } from "../platform/links";
@@ -37,8 +37,6 @@ export interface ClosedBoard {
 
 /** How long a closed board stays in Boards. */
 export const CLOSED_FOR_MS = 7 * 24 * 3600_000;
-
-const DAY_FMT = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
 /** A row's words: `#983 · Its title`. */
 export function rowWords(r: BoardRow): string {
@@ -286,7 +284,7 @@ export function BoardsLedger({ project, boards, closed, pinned, pin, markOf, bus
             {c.total ? `${c.done}/${c.total}` : "–"}
           </span>
           <span class="ov-now m-meta" data-ov-board-says>
-            closed {DAY_FMT.format(c.closedAt)}
+            closed {day(c.closedAt, now)}
             {c.asks && c.asks.count > 0 && (
               <span data-standing="asks" data-ov-closed-asks>
                 {" "}

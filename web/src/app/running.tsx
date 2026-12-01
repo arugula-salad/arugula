@@ -16,13 +16,12 @@ import { Row } from "../shared/kit/row";
 import { Sheet } from "../shared/kit/sheet";
 import { StateMark } from "../shared/kit/state-mark";
 import { platformFetch } from "../shared/maintenance";
-import { agentRunning } from "../shared/needs-you";
 import { onOpenRunning, type RunningProps } from "../shared/platform-api";
 import { usePhone, useSubscribe } from "../shared/ui/hooks";
 import { CloseIcon, IconButton } from "../shared/ui/icons";
 import { ago } from "../shared/time";
 import type { Fleet, FleetPane } from "../shell/fleet";
-import { kindOf } from "../shell/fleet-model";
+import { kindOf, live } from "../shell/fleet-model";
 import { names } from "../platform/links";
 import { follow, pathOf } from "../platform/router";
 import { runs } from "../platform/runs";
@@ -30,9 +29,6 @@ import { boot } from "./machine-page";
 import { MachineCards } from "./machines-list";
 import "./overview.css";
 import type { AppSession } from "./session";
-
-/** Live: an agent that runs, or any other pane its machine still has. */
-const live = (p: FleetPane) => !p.stale && p.info.reason?.kind !== "exited" && (kindOf(p) !== "agent" || agentRunning(p.info));
 
 /** The drawer's opener and the drawer (`RunningProps`). */
 export function RunningPlace({ project, opened, closed, bare, session }: RunningProps & { session: AppSession | null }) {

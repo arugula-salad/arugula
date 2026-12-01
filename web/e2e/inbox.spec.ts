@@ -56,6 +56,9 @@ test("every project's items, grouped by project: the one you're in first, a team
   await expect(group(page, SITE).locator("[data-inbox-project-count]")).toHaveAttribute("data-inbox-project-count", "1");
   // A PR's row wears its GitHub mark with its checks (Arugula #1629).
   await expect(row(page, "run_3:checks_failed").locator('[data-inbox-pr="open"][data-checks="failed"]')).toBeVisible();
+  // Its mark is as wide as any row's, so every title starts at one x (Arugula #1735).
+  const starts = await Promise.all(["prp_1", "iss_7:mentioned", "run_3:checks_failed", "room:dm_1"].map(async (id) => Math.round((await row(page, id).locator("[data-row-title]").boundingBox())!.x)));
+  expect(new Set(starts).size).toBe(1);
   await expect(group(page, "prj_aaaa0001")).toContainText("nothing for you");
   await expect(group(page, "none").locator(`[data-need-item="room:dm_1"]`)).toBeVisible();
 });
@@ -163,7 +166,15 @@ test("your forge drafts are need rows (Arugula #1629): what and where, who wrote
   await expect(page.getByText("Discard this draft?")).toBeVisible();
 });
 
-test("the Inbox says review requests sent to a team aren't listed yet (#1648)", async ({ page }) => {
+test("the Inbox says review requests sent to a team aren't listed yet (#1648)", async ({ page }, info) => {
   await openInbox(page);
-  await expect(page.locator("[data-platform-inbox] [data-inbox-team-note]")).toHaveText("Review requests sent to a team aren't listed yet.");
+  const note = page.locator("[data-platform-inbox] [data-inbox-team-note]");
+  await expect(note).toHaveText("Review requests sent to a team aren't listed yet.");
+  // In the card, inset as its rows are, not flush to the column (Arugula #1735).
+  const card = page.locator("[data-platform-inbox] .inbox-list:has([data-inbox-team-note])");
+  await expect(card).toHaveCount(1);
+  const [c, n] = [(await card.boundingBox())!, (await note.boundingBox())!];
+  expect(n.x).toBeGreaterThan(c.x + 4);
+  expect(n.y + n.height).toBeLessThanOrEqual(c.y + c.height);
+  await page.screenshot({ path: info.outputPath("inbox-place.png") });
 });

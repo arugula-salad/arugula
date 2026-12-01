@@ -6,7 +6,7 @@
 import { cleanTitle } from "../shared/titles";
 import type { Fleet, FleetPane } from "./fleet";
 import { gateKey, type Action, type ActRequest, type ActResponse, type Reason, type WorkKind } from "../shared/proto";
-import { NEEDS_YOU } from "../shared/needs-you";
+import { agentRunning, NEEDS_YOU } from "../shared/needs-you";
 import { boardGroup } from "../shared/boards/text";
 import type { FlagName } from "./client";
 
@@ -154,6 +154,10 @@ export function kindOf(p: FleetPane): WorkKind {
   if (p.info.type === "browser") return "server";
   return "shell";
 }
+
+/** Live: an agent that runs, or any other pane its machine still has. The
+ * top bar's "N running" and the Overview's Running line count these (Arugula #1735). */
+export const live = (p: FleetPane) => !p.stale && p.info.reason?.kind !== "exited" && (kindOf(p) !== "agent" || agentRunning(p.info));
 
 /** Where a pane with no git project groups by project: its working
  * directory's top directory under a home directory (`~/dev/x` is "dev"),
