@@ -180,10 +180,13 @@ export function MentionStatus({ room, m, seen = [], insert }: { room: ChatRoom; 
 /** Whether `s` is a delivery the room implies (Arugula #1751): to its lead
  * (a board channel's, a staff room's chief of staff, an issue thread's), or,
  * for the lead's own post, to another session on its machine (the issue
- * thread's starter, #1678), and not to one the post names. */
+ * thread's starter, #1678), and not to one the post names. Control puts the
+ * lead's `machine:<id>` in the mentions of every post it tells the lead of,
+ * and its status's session is the one the daemon routed to, renamed or not,
+ * so neither says the post named it: the text (`@machine`, `@machine/session`)
+ * or a tag (`@cos`, `@board`) does. */
 function implied(lead: ChatRoomLead | undefined, m: ChatMessage, s: Row): boolean {
   if (!lead || lead.machine !== s.machine) return false;
-  if (m.mentions.includes(`machine:${s.machine}`) || m.tags?.some((t) => t.kind === "cos" || t.kind === "board")) return false;
-  const leads = sessionSlug(s.for_session || s.session || lead.session) === sessionSlug(lead.session);
-  return leads || (m.agent?.machine === lead.machine && sessionSlug(m.agent.session ?? "") === sessionSlug(lead.session));
+  if (m.tags?.some((t) => t.kind === "cos" || t.kind === "board")) return false;
+  return !typesMachine(m.text ?? "", s.machine_name || lead.machine_name);
 }
