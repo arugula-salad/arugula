@@ -101,6 +101,7 @@ export function collect(from, to) {
     if (files.every(([, f]) => /^(docs\/releases\/|crates\/proto\/fixtures\/releases\/)/.test(f))) continue;
     const pr = number(subject);
     const added = files.filter(([s, f]) => s === "A" && /^docs\/notes\/[^/]+\.md$/.test(f) && !f.endsWith("/README.md")).map(([, f]) => f);
+    let kept = 0;
     for (const f of added) {
       let text;
       try {
@@ -109,8 +110,11 @@ export function collect(from, to) {
         continue; // taken out again before TO
       }
       notes.push({ ...parseNote(f.split("/").pop(), text), pr });
+      kept++;
     }
-    if (added.length === 0 && pr) silent.push(pr);
+    // A PR whose notes were all taken out again (a revert) says nothing in
+    // the release, so it's listed as silent rather than left out.
+    if (kept === 0 && pr) silent.push(pr);
   }
   return { notes, silent };
 }

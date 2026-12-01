@@ -1976,7 +1976,7 @@
         "readOnlyHint": false,
         "title": "Build a document for the user"
       },
-      "description": "Build a Doc, a report, plan or write-up longer than a screen, in a block beside your pane that the user watches fill in. Make the outline with new, then fill each section in order, saying one sentence about it in the pane. Never write its files by hand.\n- new {title, beside?, layout?, private?, sections?}: Make a Doc and its outline (each section's heading and intent). Returns the block and section ids. Layout: tabs, or prototype (whole screen). When the current project (your block's, else your session's, else your clone's repo's, else the default) is a team's, a new Doc goes in it on Arugula; else it stays here. private: true keeps it here, for your person only.\n- list: The kept Docs, newest first: id, title, made, updated, author, open (its block), shared.\n- open {doc, beside?}: Open a Doc from list in a block you can fill, beside your pane. Lists its sections.\n- fill {block, markdown, section}: Write one section in Markdown (no HTML). ![alt](assets/<name>) shows a picture put there by asset first. At most 64 KB a section, 40 sections, 1 MiB a Doc; filling again replaces. Callouts, ```stats, ```chart, ```svg and ```prototype (an interactive page with arugula.copy and arugula.store) draw as more than code: call doc fences for their format before writing one.\n- rename {doc, title}: Retitle a Doc.\n- fences: The format of callouts and the ```stats, ```chart, ```svg and ```prototype fences: read it first.\n- asset {block, name, data?, path?}: Put a picture in a Doc: PNG, JPEG, GIF or WebP, up to 2 MB. path is absolute; an agent on a machine of its own sends base64 data. The name ends in the file's real extension; SVG is refused (use a ```svg fence). Put it before the fill that names it.\n- share {block}: Ask the user to share a finished Doc by link. They decide on a card; this returns {status: \"waiting\"} at once. Call share again for the outcome: shared (with the url), declined, lapsed or failed (with why). Ask once.\n- move {doc, project?}: Give a Doc to a project (a team's, or the user's own): it leaves this list.",
+      "description": "Build a Doc, a report, plan or write-up longer than a screen, in a block beside your pane that the user watches fill in. Make the outline with new, then fill each section in order, saying one sentence about it in the pane. Never write its files by hand.\n- new {title, beside?, layout?, private?, sections?}: Make a Doc and its outline (sections: heading, intent). Layout: tabs, or prototype (whole screen). When the current project (your block's, else your session's, else your clone's repo's, else the default) is a team's, a new Doc goes in it on Arugula; else it stays here. private: true keeps it here, for your person only.\n- list: The kept Docs, newest first: id, title, made, updated, author, open (its block), shared.\n- open {doc, beside?}: Open a Doc from list in a block you can fill. Lists its sections.\n- fill {block, markdown, section}: Write one section in Markdown (no HTML). ![alt](assets/<name>) shows a picture from asset. At most 64 KB a section, 40 sections, 1 MiB; filling again replaces. Callouts, ```stats, ```chart, ```svg and ```prototype (interactive; arugula.copy, arugula.store) draw as more than code: read doc fences before writing one.\n- add_section {block, heading, after?, before?, intent?}: Add a pending section at the end, or before or after one (id or heading; not both). Project Docs: end only.\n- rename {doc, title}: Retitle a Doc.\n- fences: Format of callouts and the ```stats, ```chart, ```svg, ```prototype fences: read first.\n- asset {block, name, data?, path?}: Put a picture in a Doc: PNG, JPEG, GIF or WebP, up to 2 MB. path is absolute (an agent on its own machine sends base64 data). The name ends in the file's real extension; no SVG (use a ```svg fence). Put it before the fill naming it.\n- share {block}: Ask the user to share a finished Doc by link. They decide on a card; returns {status: \"waiting\"}. Call share again for the outcome (shared with url, declined, lapsed, failed). Ask once.\n- move {doc, project?}: Give a Doc to a project (a team's, or the user's own): it leaves this list.",
       "inputSchema": {
         "$defs": {
           "DocLayoutArg": {
@@ -2022,6 +2022,22 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "after": {
+            "default": null,
+            "description": "add_section: Or after this section: its id or exact heading. Neither: at the end. Not both.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "before": {
+            "default": null,
+            "description": "add_section: Put it before this section: its id (s1, …) or exact heading.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "beside": {
             "anyOf": [
               {
@@ -2035,7 +2051,7 @@
           },
           "block": {
             "$ref": "#/$defs/PaneArg",
-            "description": "fill, asset, share: The Doc block (from doc new)."
+            "description": "fill, asset, share: The Doc block (from doc new). add_section: The Doc block (from doc new or doc open)."
           },
           "data": {
             "default": null,
@@ -2049,6 +2065,15 @@
             "description": "open: The Doc's id (doc list has them). rename: The Doc to rename: a Doc block as %N (any you can see, not only one you opened), or a Doc's id (a team Doc's pdc_ id, or a library Doc's). move: The Doc's id (doc list has them). Move one only when the user asks: its block, doc fill on it and doc open of this id go on with the project's Doc.",
             "type": "string"
           },
+          "heading": {
+            "description": "add_section: The new section's heading: one line, at most 200 characters.",
+            "type": "string"
+          },
+          "intent": {
+            "default": "",
+            "description": "add_section: One line on what the section will hold, at most 500 characters: the user reads it while the section is pending.",
+            "type": "string"
+          },
           "kind": {
             "description": "Which one (see the tool's description).",
             "enum": [
@@ -2056,6 +2081,7 @@
               "list",
               "open",
               "fill",
+              "add_section",
               "rename",
               "fences",
               "asset",

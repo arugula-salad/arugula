@@ -44,13 +44,13 @@ export const launch = (live?: number, lead?: unknown) => {
   return lead ? { ...v, board: { ...v.board, lead } } : v;
 };
 
-/** The platform's boards for the project, and the hub's sessions by card (`null`: the route isn't there yet, 404). The open boards' views come in one read, after `hold` if it's given; `null`: a hub with no such route (404). */
-export async function serve(page: Page, byCard: unknown = null, live?: number, lead?: () => unknown, hold?: Promise<void> | null, more: unknown[] = []) {
+/** The platform's boards for the project, and the hub's sessions by card (`null`: the route isn't there yet, 404). The open boards' views (Launch's, Later's and `views`) come in one read, after `hold` if it's given; `null`: a hub with no such route (404). */
+export async function serve(page: Page, byCard: unknown = null, live?: number, lead?: () => unknown, hold?: Promise<void> | null, more: unknown[] = [], views: unknown[] = []) {
   await page.route(`**/api/projects/${P}/boards`, (r) => r.fulfill({ json: { project: P, boards: [board(B, "Launch"), board(LATER, "Later"), ...more] } }));
   await page.route(`**/api/projects/${P}/boards/views`, async (r) => {
     if (hold === null) return r.fulfill({ status: 404, json: { error: "not found" } });
     await hold;
-    await r.fulfill({ json: [launch(live, lead?.()), view(LATER, "Later", [["row_z", "next", 21, "Someday"]])] });
+    await r.fulfill({ json: [launch(live, lead?.()), view(LATER, "Later", [["row_z", "next", 21, "Someday"]]), ...views] });
   });
   await page.route(`**/api/boards/${B}`, (r) => r.fulfill({ json: launch(live, lead?.()) }));
   await page.route(`**/api/boards/${LATER}`, (r) => r.fulfill({ json: view(LATER, "Later", [["row_z", "next", 21, "Someday"]]) }));
@@ -58,11 +58,11 @@ export async function serve(page: Page, byCard: unknown = null, live?: number, l
   await page.route("**/api/issues/iss_*", (r) => r.fulfill({ status: 404, json: { error: "not found" } }));
 }
 
-/** The app on the project's Overview, with an agent block on #12 beside the reset's terminal (in its session), and a second session in the project on no card. `more`: boards the project's list has besides Launch and Later (a closed one). */
-export async function overview(page: Page, byCard: unknown = null, live = false, lead?: () => unknown, hold?: Promise<void> | null, more: unknown[] = []): Promise<{ term: number; agent: number; scratch: number }> {
+/** The app on the project's Overview, with an agent block on #12 beside the reset's terminal (in its session), and a second session in the project on no card. `more`: boards the project's list has besides Launch and Later (a closed one); `views`: the open ones' views. */
+export async function overview(page: Page, byCard: unknown = null, live = false, lead?: () => unknown, hold?: Promise<void> | null, more: unknown[] = [], views: unknown[] = []): Promise<{ term: number; agent: number; scratch: number }> {
   await reset(page);
   const [term] = await panes(page);
-  await serve(page, byCard, live ? term : undefined, lead, hold, more);
+  await serve(page, byCard, live ? term : undefined, lead, hold, more, views);
   // In the built app's cascade (Arugula #1616).
   const body = await fixturePage("./app-frame-page.tsx", { appLast: true });
   await page.route(new RegExp(`/p/${P}`), (r) => r.fulfill({ contentType: "text/html", body }));
@@ -321,6 +321,15 @@ export type AskSpec = { host: string; person: { id: string; name: string; kind: 
 /** Asks of made-up panes on the Overview's project, beside the daemon's own: the fleet takes them as it takes a fake one. A `watch` one is a session you only view. */
 /** What the platform's Inbox lists (Arugula #1433), said to the page as
  * its stream says the Inbox changed. */
+/** A phone's Overview shows one pane at a time (Arugula #1714): show this one, from the menu its name opens. A computer shows them all. */
+export async function ovView(page: Page, name: "Boards" | "Needs you" | "Chief of staff") {
+  const head = page.locator("[data-ov-pager-name]");
+  if (!(await head.count())) return;
+  await head.click();
+  await page.locator(`[data-ov-pane-pick="${{ Boards: "home", "Needs you": "ov:needs", "Chief of staff": "ov:chief" }[name]}"]`).click();
+  await expect(page.locator("[data-ov-pager]")).toHaveAttribute("data-ov-pager", { Boards: "home", "Needs you": "ov:needs", "Chief of staff": "ov:chief" }[name]);
+}
+
 export const say = (page: Page, items: unknown[]) => page.evaluate((items) => (window as unknown as { __inboxSay(i: unknown[]): void }).__inboxSay(items), items);
 /** The Inbox's item for pane `pane` on `host` (#1431's): the reader's, or
  * `who`'s, not counted. */

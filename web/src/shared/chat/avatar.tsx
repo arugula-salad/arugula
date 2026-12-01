@@ -47,12 +47,15 @@ function Dot({ account, machine }: { account?: string; machine?: string }) {
 /** A message's picture: the account's (`account`; none for a deleted one),
  * or their initials on their color. `agent` is the machine of an agent's
  * message: the owner's picture, a machine badge, and the machine's dot.
+ * `face` is an agent's by its role (../agent-name.ts `agentFace`, Arugula
+ * #1715): its mark on its color, with the owner's picture in the corner.
  * `dot` shows presence (a person's; an agent's machine's). */
 export function MsgAvatar({
   who,
   name,
   account,
   agent,
+  face: mark,
   dot,
 }: {
   who: string;
@@ -60,40 +63,47 @@ export function MsgAvatar({
   /** Whose picture. None: letters only. */
   account?: string;
   agent?: string;
+  face?: { glyph: string; id?: string } | null;
   dot?: boolean;
 }) {
   // The picture sits over the letters and shows once it has loaded, so the
   // letters are what shows while it loads and when control has none.
   const [shown, setShown] = useState(false);
   const [failed, setFailed] = useState(() => !!account && none.has(account));
-  const face = (
-    <span class="msg-avatar" style={idStyle(who)} aria-hidden="true">
-      {initialsOf(name)}
-      {account && !failed && (
-        <img
-          class={shown ? "loaded" : ""}
-          src={avatarUrl(account)}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          referrerpolicy="no-referrer"
-          onLoad={() => setShown(true)}
-          onError={() => {
-            // Not asked for again this session: control said it has none.
-            if (account) none.add(account);
-            setFailed(true);
-          }}
-        />
-      )}
+  const img = (cls: string) =>
+    account &&
+    !failed && (
+      <img
+        class={cls}
+        src={avatarUrl(account)}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        referrerpolicy="no-referrer"
+        onLoad={() => setShown(true)}
+        onError={() => {
+          // Not asked for again this session: control said it has none.
+          if (account) none.add(account);
+          setFailed(true);
+        }}
+      />
+    );
+  const role = agent ? mark : null;
+  const pic = (
+    <span class="msg-avatar" style={idStyle(role ? (role.id ?? account ?? who) : who)} aria-hidden="true">
+      {role ? role.glyph : initialsOf(name)}
+      {!role && img(shown ? "loaded" : "")}
     </span>
   );
-  if (!dot && !agent) return face;
+  if (!dot && !agent) return pic;
   return (
-    <span class={agent ? "avatar-wrap by-agent" : "avatar-wrap"}>
-      {face}
+    <span class={agent ? "avatar-wrap by-agent" : "avatar-wrap"} data-agent-face={role?.glyph}>
+      {pic}
       {agent && (
-        <span class="avatar-mark" data-agent-mark title="An agent" aria-hidden="true">
+        // A role's corner is its person's picture, over the robot for one with none.
+        <span class="avatar-mark" data-agent-mark data-agent-person={role ? account : undefined} title="An agent" aria-hidden="true">
           <MachineIcon size="xs" />
+          {role && img("account-picture")}
         </span>
       )}
       {dot && <Dot account={agent ? undefined : account} machine={agent} />}

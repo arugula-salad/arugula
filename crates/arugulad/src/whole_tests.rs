@@ -191,6 +191,29 @@ fn the_issue_agent_names_an_agent_blocks_tools() {
     }
 }
 
+/// Agent↔lead talk is in the issue's thread, whose agent's posts reach the
+/// lead (Arugula #1678); the board channel is the team's. The issue agent,
+/// the board's lead and the chief of staff that starts one are told so.
+#[test]
+fn agent_and_lead_talk_in_the_issues_thread() {
+    register();
+    let agent = arugulad_control_tools::issue_agent_on_a_machine(None);
+    let report = agent.lines().find(|l| l.starts_with("- **Report to your lead")).expect("the report line");
+    assert!(report.contains("your issue's `iss_…` id") && report.contains("\"ready to queue: #N\""), "{report}");
+    assert!(report.contains("`signal: \"pr_ready\"`"), "{report}");
+    let channel = agent.lines().find(|l| l.starts_with("- **The board channel is the team's")).expect("the channel");
+    assert!(
+        channel.contains("QA") && channel.contains("\"live\"") && channel.contains("Not your reports"),
+        "{channel}"
+    );
+    let lead = arugulad_control_tools::board_lead_on_a_machine(None);
+    assert!(lead.contains("reach you as prompts, each labelled with its issue"), "{lead}");
+    assert!(lead.contains("don't tell it to post its reports there"), "{lead}");
+    assert!(!lead.contains("`{room: <board channel>, signal: \"pr_ready\"}`"), "{lead}");
+    let cos = arugulad_control_tools::chief_of_staff_on_a_machine(None);
+    assert!(cos.contains("The agent a start card opens reports in its issue's thread"), "{cos}");
+}
+
 /// What a start puts first (Arugula #1440): an agent on an issue is told
 /// its issue and board, then the issue agent's instructions; a board's
 /// lead, its board, then the lead's. The ladder's starts and `start_agent`

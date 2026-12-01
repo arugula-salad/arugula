@@ -18,13 +18,6 @@
 .ov.phone {
   grid-template-columns: minmax(0, 1fr);
 }
-/* Panes open beside tab 1 (§3.12): the right column narrows to a quarter. */
-.ov.is-beside {
-  grid-template-columns: minmax(0, 3fr) minmax(280px, 1fr);
-}
-.ov.is-beside > .ov-side > .k-panel-col:not(.is-shut) {
-  width: auto;
-}
 .ov-main {
   display: flex;
   flex-direction: column;
@@ -250,8 +243,43 @@
 [data-standing="review"] {
   color: var(--review);
 }
+/* A row opened (#1720): a line each, the goal two, phases in two columns. */
 .ov-row-more {
+  display: grid;
+  gap: 4px;
   padding: 2px 34px 12px;
+  color: var(--ink-dim);
+  font-size: var(--text-meta);
+}
+.ov-row-more > *,
+.ov-phase > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ov-row-more > .ov-goal {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+}
+.ov-phase-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(280px, 50% - 12px)), 1fr));
+  gap: 2px 24px;
+}
+.ov-phase {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px 44px;
+  align-items: center;
+  gap: 10px;
+}
+.ov-phase[data-current] {
+  color: var(--ink);
+}
+.ov-phase[data-done] {
+  color: var(--ink-faint);
 }
 
 /* The right: Needs you over the panel, held in the window. */
@@ -332,6 +360,27 @@
   .ov {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+/* A phone's panes (Arugula #1714), as a machine's (#815): one at a time,
+   the whole screen under the bars, its name and dots in the row above. */
+.ov-pager-head {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+}
+.ov-pager {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden auto;
+}
+.ov-pager > *,
+.ov-pager [data-kit="tree-panes"] {
+  flex: 1 0 auto;
+}
+.ov-pager > .k-panel-col,
+.ov-pager [data-kit="tree-panes"] {
+  height: 0;
+  min-height: min(360px, 100vh - 56px);
 }
 
 /* The card's drawer leaves the bar uncovered: its path climbs back. */

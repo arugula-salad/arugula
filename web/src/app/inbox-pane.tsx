@@ -60,17 +60,18 @@ export function InboxPane({ fleet, filter, setFilter }: { fleet: Fleet | null; f
       </header>
       {error && <p class="control-error">{error}</p>}
       {inbox === null && !error && <p class="dim">Loading…</p>}
-      {inbox !== null &&
-        (rows.length === 0 ? (
-          <p class="inbox-quiet" data-inbox-empty>
-            Nothing waiting{filterWords(f) && ` · ${filterWords(f)}`}
-          </p>
-        ) : (
-          <Surface kind="section" as="section" class="inbox-list">
+      {inbox !== null && (
+        <Surface kind="section" as="section" class="inbox-list">
+          {rows.length === 0 ? (
+            <p class="inbox-quiet" data-inbox-empty>
+              Nothing waiting{filterWords(f) && ` · ${filterWords(f)}`}
+            </p>
+          ) : (
             <NeedList label="Inbox">{rows.map((i: InboxItem) => needs.row(i, extra))}</NeedList>
-          </Surface>
-        ))}
-      {inbox !== null && (!f.reasons.length || f.reasons.includes("review_requested")) && <TeamNote />}
+          )}
+          {(!f.reasons.length || f.reasons.includes("review_requested")) && <TeamNote />}
+        </Surface>
+      )}
     </section>
   );
 }

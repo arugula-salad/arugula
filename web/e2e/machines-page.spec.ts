@@ -137,6 +137,9 @@ test.describe("on a computer", () => {
 
   test("machines in order, each with its sessions as cards and their panes; pins first; the last pane lit; quiet ones folded", async ({ page }, info) => {
     await stubPins(page, [{ machine: "b0b0000000000001", session: 2 }]);
+    // One approval for you: the head line's count is Needs you's (Arugula #1718).
+    const ask = { id: "prp_m1", kind: "approval", group: "decide", counts: true, title: "Start an agent on #7?", lines: [], from: { agent: "claude@amy" }, subject: { type: "proposal", id: "prp_m1", url: "/inbox", project: P }, answer: { via: "card", options: ["Approve", "Deny"] }, since: Date.now() - 60_000 };
+    await page.addInitScript((items) => ((window as unknown as { __inbox: unknown }).__inbox = items), [ask]);
     // Open the suite's pane, so it's the one you had open last; then Machines.
     const pane = await openApp(page, (p) => `/p/${P}/machines?pane=${p}`);
     await expect(page.locator(`[data-pane="${pane}"]`)).toBeVisible();
@@ -189,9 +192,11 @@ test.describe("on a computer", () => {
     await expect(quiet.locator("[data-machines-group]")).toHaveCount(2);
     await expect(quiet.locator("[data-machines-machine-link]")).toHaveText(["idle-box", "old-box"]);
     await expect(list).not.toContainText("eve-pc");
+    // The head line and Needs you agree: one source (Arugula #1718).
     await expect(list.locator("[data-machines-stats]")).toHaveText(/^6 machines · \d+ sessions · \d+ panes · 1 needs you$/);
-    // A computer keeps the bar's Machines view and the title in capitals (a phone's are Arugula #1620's).
-    await expect(page.locator("[data-place-views] [data-view-machines]")).toBeVisible();
+    await expect(list.getByRole("region", { name: "Needs you" })).toContainText("Start an agent on #7?");
+    // No lone Machines view beside the breadcrumb (Arugula #1718); the title in capitals (a phone's are Arugula #1620's).
+    await expect(page.locator("[data-place-views]")).toHaveCount(0);
     await expect(list.locator(".page-head h1")).toHaveCSS("text-transform", "uppercase");
     await page.screenshot({ path: info.outputPath("machines-desktop.png"), fullPage: true });
 

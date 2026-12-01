@@ -104,6 +104,23 @@ pub struct DocFillArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct DocAddSectionArgs {
+    /// The Doc block (from doc new or doc open).
+    pub block: PaneArg,
+    /// The new section's heading: one line, at most 200 characters.
+    pub heading: String,
+    /// One line on what the section will hold, at most 500 characters: the user reads it while the section is pending.
+    #[serde(default)]
+    pub intent: String,
+    /// Put it before this section: its id (s1, …) or exact heading.
+    #[serde(default)]
+    pub before: Option<String>,
+    /// Or after this section: its id or exact heading. Neither: at the end. Not both.
+    #[serde(default)]
+    pub after: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct DocRenameArgs {
     /// The Doc's new title: one line, at most 200 characters.
     pub title: String,
@@ -152,39 +169,45 @@ Every fence is checked before anything is written: a bad chart, tile, drawing or
 pub static DOC: &[Kind] = &[
     Kind {
         name: "new",
-        description: "Make a Doc and its outline (each section's heading and intent). Returns the block and section ids. Layout: tabs, or prototype (whole screen). When the current project (your block's, else your session's, else your clone's repo's, else the default) is a team's, a new Doc goes in it on Arugula; else it stays here. private: true keeps it here, for your person only.",
+        description: "Make a Doc and its outline (sections: heading, intent). Layout: tabs, or prototype (whole screen). When the current project (your block's, else your session's, else your clone's repo's, else the default) is a team's, a new Doc goes in it on Arugula; else it stays here. private: true keeps it here, for your person only.",
         schema: schema_for_type::<DocNewArgs>,
         flag: None,
     },
     kind_of::<DocsList, Docs>(),
     Kind {
         name: "open",
-        description: "Open a Doc from list in a block you can fill, beside your pane. Lists its sections.",
+        description: "Open a Doc from list in a block you can fill. Lists its sections.",
         schema: schema_for_type::<DocOpenArgs>,
         flag: None,
     },
     Kind {
         name: "fill",
-        description: r##"Write one section in Markdown (no HTML). ![alt](assets/<name>) shows a picture put there by asset first. At most 64 KB a section, 40 sections, 1 MiB a Doc; filling again replaces. Callouts, ```stats, ```chart, ```svg and ```prototype (an interactive page with arugula.copy and arugula.store) draw as more than code: call doc fences for their format before writing one."##,
+        description: r##"Write one section in Markdown (no HTML). ![alt](assets/<name>) shows a picture from asset. At most 64 KB a section, 40 sections, 1 MiB; filling again replaces. Callouts, ```stats, ```chart, ```svg and ```prototype (interactive; arugula.copy, arugula.store) draw as more than code: read doc fences before writing one."##,
         schema: schema_for_type::<DocFillArgs>,
+        flag: None,
+    },
+    Kind {
+        name: "add_section",
+        description: "Add a pending section at the end, or before or after one (id or heading; not both). Project Docs: end only.",
+        schema: schema_for_type::<DocAddSectionArgs>,
         flag: None,
     },
     Kind { name: "rename", description: "Retitle a Doc.", schema: schema_for_type::<DocRenameArgs>, flag: None },
     Kind {
         name: "fences",
-        description: "The format of callouts and the ```stats, ```chart, ```svg and ```prototype fences: read it first.",
+        description: "Format of callouts and the ```stats, ```chart, ```svg, ```prototype fences: read first.",
         schema: schema_for_type::<NoArgs>,
         flag: None,
     },
     Kind {
         name: "asset",
-        description: r##"Put a picture in a Doc: PNG, JPEG, GIF or WebP, up to 2 MB. path is absolute; an agent on a machine of its own sends base64 data. The name ends in the file's real extension; SVG is refused (use a ```svg fence). Put it before the fill that names it."##,
+        description: r##"Put a picture in a Doc: PNG, JPEG, GIF or WebP, up to 2 MB. path is absolute (an agent on its own machine sends base64 data). The name ends in the file's real extension; no SVG (use a ```svg fence). Put it before the fill naming it."##,
         schema: schema_for_type::<DocAssetArgs>,
         flag: None,
     },
     Kind {
         name: "share",
-        description: r##"Ask the user to share a finished Doc by link. They decide on a card; this returns {status: "waiting"} at once. Call share again for the outcome: shared (with the url), declined, lapsed or failed (with why). Ask once."##,
+        description: r##"Ask the user to share a finished Doc by link. They decide on a card; returns {status: "waiting"}. Call share again for the outcome (shared with url, declined, lapsed, failed). Ask once."##,
         schema: schema_for_type::<DocShareArgs>,
         flag: None,
     },
@@ -227,6 +250,10 @@ fn run<'a>(call: &'a Call<'a>, kind: Option<&'static str>, args: Value) -> BoxFu
             },
             Some("fill") => match parse(args) {
                 Ok(a) => doc_fill(call, a).await,
+                Err(e) => Err(e),
+            },
+            Some("add_section") => match parse(args) {
+                Ok(a) => doc_add_section(call, a).await,
                 Err(e) => Err(e),
             },
             Some("rename") => match parse(args) {
@@ -625,6 +652,28 @@ async fn doc_fill(call: &Call<'_>, a: DocFillArgs) -> Out {
     )
 }
 
+/// `doc add_section` (#1725): a pending section in a Doc this caller may
+/// drive, at the end or beside a named one.
+async fn doc_add_section(call: &Call<'_>, a: DocAddSectionArgs) -> Out {
+    let block = a.block.id()?;
+    let p = call.drivable(block).await?;
+    if p.info.kind != BlockType::Doc {
+        return Err(format!("%{block} isn't a Doc: doc new makes one"));
+    }
+    let b = call.app().mux.api(|r| Api::Block(block, r)).await.flatten().ok_or_else(|| format!("no block %{block}"))?;
+    let args = json!({ "heading": a.heading, "intent": a.intent, "before": a.before, "after": a.after });
+    let out = b.call_by("doc_add_section", args, Some(&call.by())).await?;
+    done(
+        format!(
+            "Added section {} {:?} to Doc %{block} at {}: fill it with doc fill",
+            out["section"].as_str().unwrap_or_default(),
+            out["heading"].as_str().unwrap_or_default(),
+            out["position"]
+        ),
+        json!({ "block": block, "section": out["section"], "heading": out["heading"], "position": out["position"] }),
+    )
+}
+
 /// `doc rename` (#979): a Doc's title, for the block that shows it or by
 /// its id. Renaming isn't filling: any Doc block the caller may see, not
 /// only one it opened. A team Doc goes through control, a library Doc's
@@ -872,5 +921,21 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(e.contains("doc") && e.contains("tabs") && e.contains("prototype"), "{e}");
+    }
+
+    /// #1725: `add_section` is in the tool, with a place that is before or
+    /// after and never both in its schema, and its text fits.
+    #[test]
+    fn doc_add_section_is_a_kind_with_a_place() {
+        let k = DOC.iter().find(|k| k.name == "add_section").unwrap();
+        for word in ["before or after", "id or heading", "not both", "Project Docs"] {
+            assert!(k.description.contains(word), "{word}");
+        }
+        let schema = serde_json::to_value((k.schema)().as_ref()).unwrap().to_string();
+        for field in ["block", "heading", "intent", "before", "after"] {
+            assert!(schema.contains(&format!("\"{field}\"")), "{field}");
+        }
+        let a: DocAddSectionArgs = serde_json::from_value(json!({ "block": "%1", "heading": "H" })).unwrap();
+        assert!(a.before.is_none() && a.after.is_none() && a.intent.is_empty());
     }
 }

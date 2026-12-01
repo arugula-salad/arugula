@@ -48,7 +48,7 @@ use serde_json::{Value, json};
 use std::sync::OnceLock;
 
 use super::{
-    ASSET_MAX, Changed, Entry, HEADING_MAX, SECTION_MAX, assets, embeds, hash,
+    ASSET_MAX, Changed, Entry, HEADING_MAX, SECTION_MAX, SECTIONS_MAX, assets, embeds, hash,
     link::{self, Fail, Manifest, ManifestAsset, ManifestEntry, PART_PLAIN, Remote},
     markdown,
 };
@@ -411,6 +411,41 @@ impl Team {
         let w = DocWrite { section: Some(section.to_owned()), markdown: Some(md.to_owned()), ..Default::default() };
         self.put(w).await?;
         Ok(json!({ "section": section, "bytes": md.len() }))
+    }
+
+    /// `doc_add_section` (#1725): a pending section at the end, one PUT.
+    /// The platform's write only appends, so a place (before, after) is
+    /// refused until it takes one.
+    async fn add_section(&self, a: super::Added) -> Result<Value, String> {
+        if a.before.is_some() || a.after.is_some() {
+            return Err("before and after aren't yet for project Docs: a section is added at the end".into());
+        }
+        let _io = self.io.lock().await;
+        let (heading, intent) = (a.heading.trim(), a.intent.trim());
+        super::check_added(heading, intent)?;
+        {
+            let st = self.state.lock().unwrap();
+            if let Some(e) = &st.error {
+                return Err(e.clone());
+            }
+            let Some(view) = &st.view else {
+                return Err(match &st.offline {
+                    Some(why) => Refused::Offline(why.clone()).sentence(),
+                    None => "this Doc hasn't been read yet: try again in a moment".into(),
+                });
+            };
+            if view.doc.layout.as_deref() == Some("prototype") {
+                return Err("a prototype Doc has one section".into());
+            }
+            if view.sections.len() >= SECTIONS_MAX {
+                return Err(format!("a Doc has at most {SECTIONS_MAX} sections, and this one has them"));
+            }
+        }
+        let w = DocWrite { heading: Some(heading.to_owned()), intent: Some(intent.to_owned()), ..Default::default() };
+        let view = self.put(w).await?;
+        let at = view.sections.len();
+        let id = view.sections.last().map(|s| s.id.clone()).unwrap_or_default();
+        Ok(json!({ "section": id, "heading": heading, "position": at }))
     }
 
     fn check_fill(&self, section: &str, md: &str) -> Result<(), String> {
@@ -806,6 +841,13 @@ impl Block for Team {
                     me.fill(&section, &markdown).await
                 })
             }
+            "doc_add_section" => {
+                let added = super::Added::from_json(&args);
+                Box::pin(async move {
+                    let me = me.ok_or("closed")?;
+                    me.add_section(added?).await
+                })
+            }
             "doc_rename" => {
                 let title = args["title"].as_str().map(str::to_owned);
                 Box::pin(async move {
@@ -1079,6 +1121,12 @@ mod tests {
                             let s = view.sections.iter_mut().find(|s| Some(&s.id) == w.section.as_ref()).unwrap();
                             s.body = w.markdown;
                             s.rev += 1;
+                        } else if let Some(heading) = w.heading {
+                            // As the platform does: at the end, pending.
+                            let id = format!("s{}", view.sections.len() + 1);
+                            let intent = w.intent.unwrap_or_default();
+                            view.sections.push(Section { id, heading, intent, body: None, rev: 0 });
+                            view.doc.sections += 1;
                         }
                         view.doc.rev += 1;
                         self.catch_up(view);
@@ -1149,6 +1197,26 @@ mod tests {
         // By id, with no block: the same one PUT.
         let view = rename(&*fake, "prj_t", "pdc_1", "By id").await.unwrap();
         assert_eq!((view.doc.title.as_str(), fake.count("PUT")), ("By id", puts + 2));
+    }
+
+    /// #1725: a project Doc takes a section at the end, as one PUT; a place
+    /// isn't there yet, and is refused before anything is sent.
+    #[tokio::test]
+    async fn add_section_appends_to_a_project_doc_and_refuses_a_place() {
+        let fake = seeded();
+        let (team, _) = block(&fake, None);
+        team.refresh().await.unwrap();
+        let puts = fake.count("PUT");
+        let out = team.call("doc_add_section", json!({ "heading": " Next ", "intent": "later" })).await.unwrap();
+        assert_eq!((out["section"].as_str(), out["position"].as_u64()), (Some("s4"), Some(4)));
+        assert_eq!(fake.count("PUT"), puts + 1);
+        assert_eq!(team.state()["entries"][3]["heading"], "Next");
+        for key in ["before", "after"] {
+            let e = team.call("doc_add_section", json!({ "heading": "X", key: "s1" })).await.unwrap_err();
+            assert!(e.contains("aren't yet for project Docs"), "{e}");
+        }
+        assert!(team.call("doc_add_section", json!({ "heading": "" })).await.is_err());
+        assert_eq!(fake.count("PUT"), puts + 1, "a refusal sent nothing");
     }
 
     /// Thirty fills are thirty PUTs and nothing else: the block holds the

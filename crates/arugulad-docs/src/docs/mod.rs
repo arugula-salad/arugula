@@ -505,6 +505,57 @@ impl Doc {
         Ok(json!({ "section": section, "bytes": md.len() }))
     }
 
+    /// `doc_add_section` (#1725): a pending section with its own heading,
+    /// at the end, or before or after a section named by id or exact
+    /// heading. The limits are `doc_outline`'s; `doc_fill` writes it.
+    async fn add_section(&self, a: Added) -> Result<Value, String> {
+        let _io = self.io.lock().await;
+        if let Some(team) = self.moved_to() {
+            drop(_io);
+            return team.call("doc_add_section", a.to_json()).await;
+        }
+        let (heading, intent) = (a.heading.trim(), a.intent.trim());
+        check_added(heading, intent)?;
+        let (id, at, planned) = {
+            let st = self.state.lock().unwrap();
+            if let Some(e) = &st.error {
+                return Err(e.clone());
+            }
+            if st.entries.is_empty() {
+                return Err("this Doc has no outline yet: send doc_outline first".into());
+            }
+            if st.layout == DocLayout::Prototype {
+                return Err("a prototype Doc has one section".into());
+            }
+            if st.entries.len() >= SECTIONS_MAX {
+                return Err(format!("a Doc has at most {SECTIONS_MAX} sections, and this one has them"));
+            }
+            let at = insert_at(st.entries.iter().map(|e| (e.id.as_str(), e.heading.as_str())), &a)?;
+            let id = format!("s{}", next_id(st.entries.iter().map(|e| e.id.as_str())));
+            let mut planned: Vec<Section> = st
+                .entries
+                .iter()
+                .map(|e| Section { id: e.id.clone(), heading: e.heading.clone(), intent: e.intent.clone() })
+                .collect();
+            planned.insert(at, Section { id: id.clone(), heading: heading.to_owned(), intent: intent.to_owned() });
+            (id, at, planned)
+        };
+        let outline = Outline { title: self.state.lock().unwrap().title.clone(), sections: planned };
+        let bytes = serde_json::to_vec_pretty(&outline).map_err(|e| e.to_string())?;
+        write(self.dir.clone(), OUTLINE, bytes).await?;
+        self.touched(None).await;
+        {
+            let mut st = self.state.lock().unwrap();
+            let entry =
+                Entry { id: id.clone(), heading: heading.to_owned(), intent: intent.to_owned(), body: None, rev: 0 };
+            let at = at.min(st.entries.len());
+            st.entries.insert(at, entry);
+            st.rev += 1;
+        }
+        (self.changed)();
+        Ok(json!({ "section": id, "heading": heading, "position": at + 1 }))
+    }
+
     /// `doc_asset_put`: a picture, by name; a name already kept is replaced.
     async fn asset_put(&self, name: &str, data: &str) -> Result<Value, String> {
         assets::check_name(name)?;
@@ -776,6 +827,76 @@ async fn write(dir: PathBuf, name: &str, bytes: Vec<u8>) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+/// What `doc_add_section` is given (#1725).
+#[derive(Debug, Clone)]
+pub(crate) struct Added {
+    pub heading: String,
+    pub intent: String,
+    /// An existing section's id or exact heading.
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+impl Added {
+    pub(crate) fn from_json(args: &Value) -> Result<Added, String> {
+        let text = |k: &str| args[k].as_str().map(str::to_owned);
+        Ok(Added {
+            heading: text("heading").ok_or("doc_add_section needs {heading, intent?, before? | after?}")?,
+            intent: text("intent").unwrap_or_default(),
+            before: text("before"),
+            after: text("after"),
+        })
+    }
+
+    pub(crate) fn to_json(&self) -> Value {
+        json!({ "heading": self.heading, "intent": self.intent, "before": self.before, "after": self.after })
+    }
+}
+
+/// The limits a new section keeps, `doc_outline`'s.
+pub(crate) fn check_added(heading: &str, intent: &str) -> Result<(), String> {
+    if heading.is_empty() {
+        return Err("a section needs a heading".into());
+    }
+    if heading.chars().count() > HEADING_MAX {
+        return Err(format!("the heading is over {HEADING_MAX} characters: shorten it"));
+    }
+    if intent.chars().count() > INTENT_MAX {
+        return Err(format!("the intent is over {INTENT_MAX} characters: shorten it"));
+    }
+    Ok(())
+}
+
+/// Where a new section goes among `sections` (id, heading): the end, or
+/// before or after the one `a` names by id, else by exact heading. Both
+/// named, or one that isn't there (or a heading that is two), is a refusal
+/// that names the sections there are.
+pub(crate) fn insert_at<'a>(sections: impl Iterator<Item = (&'a str, &'a str)>, a: &Added) -> Result<usize, String> {
+    let sections: Vec<(&str, &str)> = sections.collect();
+    let (name, after) = match (&a.before, &a.after) {
+        (None, None) => return Ok(sections.len()),
+        (Some(_), Some(_)) => return Err("give before or after, not both".into()),
+        (Some(n), None) => (n, false),
+        (None, Some(n)) => (n, true),
+    };
+    let has = || sections.iter().map(|(id, h)| format!("{id} {h:?}")).collect::<Vec<_>>().join(", ");
+    let by_id = sections.iter().position(|(id, _)| id == name);
+    let by_heading: Vec<usize> = sections.iter().enumerate().filter(|(_, (_, h))| h == name).map(|(i, _)| i).collect();
+    let at = match (by_id, by_heading.as_slice()) {
+        (Some(i), _) | (None, &[i]) => i,
+        (None, []) => return Err(format!("this Doc has no section {name:?}; it has {}", has())),
+        (None, _) => {
+            return Err(format!("more than one section is headed {name:?}: name one by its id; it has {}", has()));
+        }
+    };
+    Ok(if after { at + 1 } else { at })
+}
+
+/// The number after the largest `s<n>` id, so an id is never reused.
+pub(crate) fn next_id<'a>(ids: impl Iterator<Item = &'a str>) -> u64 {
+    ids.filter_map(|i| i.strip_prefix('s')?.parse::<u64>().ok()).max().unwrap_or(0) + 1
+}
+
 /// An id `doc_outline` made. Read back from `doc.json` only if it is one,
 /// so no file name comes from anything else.
 fn is_id(id: &str) -> bool {
@@ -930,6 +1051,13 @@ impl Block for Doc {
                     let me = me.ok_or("closed")?;
                     let markdown = markdown.ok_or("doc_fill needs {section, markdown}")?;
                     me.fill(&section, &markdown).await
+                })
+            }
+            "doc_add_section" => {
+                let added = Added::from_json(&args);
+                Box::pin(async move {
+                    let me = me.ok_or("closed")?;
+                    me.add_section(added?).await
                 })
             }
             "doc_rename" => {
@@ -1199,6 +1327,133 @@ mod tests {
         let ids: Vec<String> = entries(&d).iter().map(|e| e["id"].as_str().unwrap().to_owned()).collect();
         assert_eq!(ids, ["s1", "s2", "s3"]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    async fn add(d: &Doc, args: Value) -> Result<Value, String> {
+        d.call("doc_add_section", args).await
+    }
+
+    fn headings(d: &Doc) -> Vec<String> {
+        entries(d).iter().map(|e| e["heading"].as_str().unwrap().to_owned()).collect()
+    }
+
+    /// #1725: a section with its own heading goes at the end, with a new id,
+    /// pending, and `doc_fill` writes it.
+    #[tokio::test]
+    async fn add_section_appends_a_pending_section_with_a_new_id() {
+        let dir = temp("add-append");
+        let (d, _) = doc(&dir, false);
+        outline(&d, 2).await.unwrap();
+        let out = add(&d, json!({ "heading": "New", "intent": "what it holds" })).await.unwrap();
+        assert_eq!((out["section"].as_str(), out["position"].as_u64()), (Some("s3"), Some(3)));
+        assert_eq!(headings(&d), ["H1", "H2", "New"]);
+        assert!(entries(&d)[2]["body"].is_null());
+        fill(&d, "s3", "body").await.unwrap();
+        // The folder reads back in the same order.
+        let (back, _) = doc(&dir, true);
+        assert_eq!(headings(&back), ["H1", "H2", "New"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn add_section_before_a_section_by_id_or_heading() {
+        let dir = temp("add-before");
+        let (d, _) = doc(&dir, false);
+        outline(&d, 3).await.unwrap();
+        fill(&d, "s2", "kept").await.unwrap();
+        add(&d, json!({ "heading": "A", "before": "s2" })).await.unwrap();
+        add(&d, json!({ "heading": "B", "before": "H1" })).await.unwrap();
+        assert_eq!(headings(&d), ["B", "H1", "A", "H2", "H3"]);
+        // Ids are never reused, and a filled section keeps its body.
+        let ids: Vec<String> = entries(&d).iter().map(|e| e["id"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(ids, ["s5", "s1", "s4", "s2", "s3"]);
+        assert_eq!(entries(&d)[3]["body"], "kept");
+        let (back, _) = doc(&dir, true);
+        assert_eq!(headings(&back), ["B", "H1", "A", "H2", "H3"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn add_section_after_a_section_by_id_or_heading() {
+        let dir = temp("add-after");
+        let (d, _) = doc(&dir, false);
+        outline(&d, 3).await.unwrap();
+        add(&d, json!({ "heading": "A", "after": "s1" })).await.unwrap();
+        add(&d, json!({ "heading": "B", "after": "H3" })).await.unwrap();
+        assert_eq!(headings(&d), ["H1", "A", "H2", "H3", "B"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn add_section_refuses_an_unknown_section_and_names_the_ones_there_are() {
+        let dir = temp("add-unknown");
+        let (d, _) = doc(&dir, false);
+        outline(&d, 2).await.unwrap();
+        for key in ["before", "after"] {
+            let e = add(&d, json!({ "heading": "A", key: "Nope" })).await.unwrap_err();
+            assert!(e.contains("no section \"Nope\"") && e.contains("s1 \"H1\"") && e.contains("s2 \"H2\""), "{e}");
+        }
+        assert_eq!(headings(&d), ["H1", "H2"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn add_section_refuses_before_and_after_together() {
+        let dir = temp("add-both");
+        let (d, _) = doc(&dir, false);
+        outline(&d, 2).await.unwrap();
+        let e = add(&d, json!({ "heading": "A", "before": "s1", "after": "s2" })).await.unwrap_err();
+        assert_eq!(e, "give before or after, not both");
+        assert_eq!(headings(&d), ["H1", "H2"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn add_section_keeps_the_limits_of_a_new_doc() {
+        let dir = temp("add-limits");
+        let (d, _) = doc(&dir, false);
+        outline(&d, SECTIONS_MAX - 1).await.unwrap();
+        for (args, said) in [
+            (json!({ "heading": "" }), "needs a heading"),
+            (json!({ "heading": "x".repeat(HEADING_MAX + 1) }), "heading is over 200"),
+            (json!({ "heading": "A", "intent": "x".repeat(INTENT_MAX + 1) }), "intent is over 500"),
+            (json!({}), "doc_add_section needs"),
+        ] {
+            let e = add(&d, args).await.unwrap_err();
+            assert!(e.contains(said), "{e}");
+        }
+        add(&d, json!({ "heading": "last" })).await.unwrap();
+        let e = add(&d, json!({ "heading": "one more" })).await.unwrap_err();
+        assert!(e.contains("at most 40 sections"), "{e}");
+        assert_eq!(entries(&d).len(), SECTIONS_MAX);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn add_section_refuses_a_prototype_doc_and_one_with_no_outline() {
+        let dir = temp("add-proto");
+        let (d, _) = doc(&dir, false);
+        assert!(add(&d, json!({ "heading": "A" })).await.unwrap_err().contains("no outline yet"));
+        d.call("doc_outline", json!({ "title": "P", "layout": "prototype", "sections": [{ "heading": "P" }] }))
+            .await
+            .unwrap();
+        assert_eq!(add(&d, json!({ "heading": "A" })).await.unwrap_err(), "a prototype Doc has one section");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_heading_that_two_sections_share_is_named_by_id() {
+        let two = [("s1", "Same"), ("s2", "Same"), ("s3", "Other")];
+        let a = |before: &str| Added {
+            heading: "N".into(),
+            intent: String::new(),
+            before: Some(before.into()),
+            after: None,
+        };
+        let e = insert_at(two.into_iter(), &a("Same")).unwrap_err();
+        assert!(e.contains("more than one section is headed \"Same\"") && e.contains("s2"), "{e}");
+        assert_eq!(insert_at(two.into_iter(), &a("s2")), Ok(1));
+        assert_eq!(insert_at(two.into_iter(), &a("Other")), Ok(2));
     }
 
     #[tokio::test]

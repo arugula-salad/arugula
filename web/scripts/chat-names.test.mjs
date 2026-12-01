@@ -3,10 +3,10 @@
 // never `machine/…`. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chatAgentName } from "../src/shared/agent-name.ts";
+import { agentFace, chatAgentName } from "../src/shared/agent-name.ts";
 
 const boards = [
-  { title: "Design lift", lead: { machine: "m_dust", session: "Design lift" } },
+  { id: "brd_lift", title: "Design lift", lead: { machine: "m_dust", session: "Design lift" } },
   { title: "Old", closed_at: 1, lead: { machine: "m_dust", session: "old-work" } },
   { title: "No lead", lead: null },
 ];
@@ -27,4 +27,13 @@ test("the chief of staff reads as Chief of staff, any other agent by its session
   assert.equal(chatAgentName({ machine: "m_dust", machine_name: "dust", session: "ux pass" }), "ux pass");
   assert.equal(chatAgentName({ machine: "m_dust", machine_name: "dust" }), "an agent on dust");
   assert.doesNotMatch(chatAgentName({ machine: "m_dust", machine_name: "dust", session: "ux" }), /\//);
+});
+
+// Arugula #1715: its face in chat by the same rule.
+test("a lead's face is ✻ on its board's color, the chief of staff's ✦; any other agent has none", () => {
+  assert.deepEqual(agentFace({ machine: "m_dust", session: "design-lift" }, boards), { glyph: "✻", id: "brd_lift" });
+  assert.deepEqual(agentFace({ machine: "m_dust", session: "cos" }, boards), { glyph: "✦" });
+  assert.deepEqual(agentFace({ machine: "m_dust", session: "chief-of-staff-arugula" }, boards), { glyph: "✦" });
+  assert.equal(agentFace({ machine: "m_dust", session: "old-work" }, boards), null);
+  assert.equal(agentFace({ machine: "m_dust", session: "ux pass" }, boards), null);
 });
