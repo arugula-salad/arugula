@@ -136,11 +136,12 @@ export function pinnedCards(machines: MachineSection[], pins: readonly SessionPi
   return { pinned, machines: rest };
 }
 
-/** "3 machines · 5 sessions · 9 panes · 1 needs you". */
-export function statsLine(machines: number, cards: SessionCard[]): string {
+/** "3 machines · 5 sessions · 9 panes · 1 needs you": `asking` is Needs
+ * you's one count (./needs' needsCount), so the line and the list agree
+ * (Arugula #1718). */
+export function statsLine(machines: number, cards: SessionCard[], asking: number): string {
   const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
   const panes = cards.reduce((k, s) => k + s.panes, 0);
-  const asking = cards.reduce((k, s) => k + s.tabs.reduce((j, t) => j + t.panes.filter((p) => needsYou(p.info)).length, 0), 0);
   const parts = [n(machines, "machine", "machines"), n(cards.length, "session", "sessions"), n(panes, "pane", "panes")];
   if (asking) parts.push(`${asking} ${asking === 1 ? "needs" : "need"} you`);
   return parts.join(" · ");

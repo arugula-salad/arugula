@@ -96,7 +96,7 @@ window.fetch = async (input, init) => {
 
   // Issues.
   if (path === `/api/projects/${P}/issues`) return json({ project: P, issues: issues(now, url.searchParams.get("state") ?? "open"), more: false });
-  if (path === `/api/projects/${P}/issue-home`) return json({ project: P, name: "Game night", home: "native", chosen: true, repos: [], native_issues: true, both: false, labels: LABELS, team: TEAM });
+  if (path === `/api/projects/${P}/issue-home`) return json({ project: P, name: "Game night", home: "native", chosen: true, repos: [], native_issues: issues(now, "all").length, both: false, labels: LABELS, team: TEAM });
   if ((m = /^\/api\/issues\/iss_(\d+)$/.exec(path))) {
     const i = issues(now, "all").find((x) => x.number === Number(m![1]));
     return i ? json(i) : json({ error: "not found" }, 404);

@@ -39,6 +39,9 @@ test.describe("on a computer", () => {
     await expect(page.locator("[data-ov-quiet]")).toHaveCount(0);
     // Running: what runs here, one line.
     await expect(page.locator("[data-ov-running]")).toContainText(/Running\s*\d+ (agent|shell)/);
+    // The title's working is Running's agents: one count (Arugula #1718).
+    const agents = Number(/(\d+) agents?/.exec((await page.locator("[data-ov-running]").textContent()) ?? "")?.[1] ?? 0);
+    await expect(main.locator("[data-ov-stats]")).toHaveText(new RegExp(`^${agents} working ·`));
     // The right: Needs you above the panel, as wide as the panel (420 by default).
     const [m, side] = await Promise.all([main.boundingBox(), page.locator("[data-ov-side]").boundingBox()]);
     expect(side!.x).toBeGreaterThan(m!.x + m!.width);

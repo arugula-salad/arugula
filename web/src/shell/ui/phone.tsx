@@ -263,7 +263,7 @@ function PhoneSheet({ client, close }: { client: Client; close: () => void }) {
                     data-conversations
                     onClick={act(() => pickConversation(client, { session: where, cwd: (active !== undefined && client.cwd(active)) || undefined }, true))}
                   >
-                    Conversations
+                    Your work
                   </button>
                 )}
               </div>

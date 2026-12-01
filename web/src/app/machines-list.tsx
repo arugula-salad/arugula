@@ -16,6 +16,7 @@ import { parseMachines, type MachineAt } from "../shared/machine-paths";
 import { needsYou, NEEDS_YOU } from "../shared/needs-you";
 import { usePlatformApi } from "../shared/platform-api";
 import { NeedsYou } from "./needs-list";
+import { needsCount } from "./needs";
 import { EmptyState } from "../shared/ui/block-states";
 import { usePhone, useSubscribe } from "../shared/ui/hooks";
 import { Caret, ChevronIcon, IconButton, PinIcon } from "../shared/ui/icons";
@@ -32,6 +33,7 @@ import { KIND_LABEL, kindOf, shortHost, whatItDoes } from "../shell/fleet-model"
 import { lastTabOf } from "../shell/ui/shell/session-sidebar";
 import { names } from "../platform/links";
 import { session as platform } from "../platform/session";
+import { useProjectInbox } from "../platform/inbox";
 import { paneOf } from "../platform/places-kept";
 import { follow, go, pathOf } from "../platform/router";
 import { machineSections, pinnedCards, statsLine, type MachineSection, type SessionCard, type SessionTab } from "./machine-list";
@@ -186,6 +188,8 @@ export function MachinesList({
   if (machines.some(idOf)) sessionPins.want();
   const { pinned, machines: below } = pinnedCards(machines, sessionPins.on ? sessionPins.pins : [], idOf);
   const cards = machines.flatMap((m) => m.sessions);
+  // Needs you's count, the one its list below shows (Arugula #1654, #1718).
+  const asking = needsCount(useProjectInbox(project)?.items ?? [], platform.me?.account);
   // The machine the address names, by its id or its name, and its session's card.
   const named = show ? [...machines, ...quiet].find((m) => m.id === show || m.name === show || idOf(m) === show) : undefined;
   const at = named && card !== undefined && named.sessions.some((s) => s.id === card) ? card : undefined;
@@ -209,7 +213,7 @@ export function MachinesList({
         stats={
           (machines.length > 0 || quiet.length > 0) && (
             <span class="dim" data-machines-stats>
-              {statsLine(machines.length + quiet.length, cards)}
+              {statsLine(machines.length + quiet.length, cards, asking)}
             </span>
           )
         }
