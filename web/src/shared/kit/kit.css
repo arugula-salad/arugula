@@ -163,6 +163,17 @@ a.k-row-line {
 .k-row.is-need .k-row-kind {
   color: var(--needs);
 }
+/* A need's kind is its word; its question wraps to two lines, then cuts (Arugula #1738). */
+.k-row[data-need] .k-row-kind {
+  width: auto;
+}
+.k-row[data-need] .k-row-title {
+  display: -webkit-box;
+  margin-block: 4px;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 /* A teammate's need row is neutral (Arugula #1469): its mark isn't amber. */
 .k-row.is-plain[data-need] [data-state] > .k-mark {
   color: var(--ink-dim);

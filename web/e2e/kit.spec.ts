@@ -113,6 +113,32 @@ test("NeedRow answers in place, by keyboard, at a third of the screen", async ({
   expect(allow!.x + allow!.width).toBeLessThanOrEqual(360);
 });
 
+test("an ask's long question gets the line's width and wraps before it's cut (Arugula #1738)", async ({ page }) => {
+  await open(page);
+  const ask = section(page, "need-row").locator('[data-need="ask"]').first();
+  const question = "Three more tests sleep on the real clock. How should I fix them before the launch release?";
+  expect(question).toHaveLength(90);
+  await ask.locator(".k-row-title").evaluate((e, q) => (e.textContent = q), question);
+  for (const width of [1440, 412]) {
+    await page.setViewportSize({ width, height: 900 });
+    const m = await ask.locator(".k-row-line").evaluate((line) => {
+      const kind = line.querySelector(".k-row-kind")!;
+      const title = line.querySelector(".k-row-title")!;
+      const words = document.createRange();
+      words.selectNodeContents(kind);
+      return {
+        slack: kind.getBoundingClientRect().width - words.getBoundingClientRect().width,
+        lines: Math.round(title.clientHeight / parseFloat(getComputedStyle(title).lineHeight)),
+        share: title.clientWidth / line.clientWidth,
+      };
+    });
+    // The kind takes only its word; the question two lines, most of the line.
+    expect(m.slack, `at ${width}`).toBeLessThanOrEqual(1);
+    expect(m.lines, `at ${width}`).toBe(2);
+    expect(m.share, `at ${width}`).toBeGreaterThan(0.5);
+  }
+});
+
 test("tabs, choice, composer and sheet work by keyboard", async ({ page }) => {
   await open(page);
   const tabs = section(page, "tabs");
