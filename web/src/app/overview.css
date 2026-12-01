@@ -18,7 +18,6 @@
 .ov.phone {
   grid-template-columns: minmax(0, 1fr);
 }
-/* Panes open beside tab 1: the board desk's rule (../shared/boards/boards.css). */
 .ov-main {
   display: flex;
   flex-direction: column;
