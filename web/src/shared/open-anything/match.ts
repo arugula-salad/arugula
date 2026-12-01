@@ -3,7 +3,7 @@
 // (./picker.tsx) and its test (scripts/open-anything.test.mjs).
 
 /** The kinds, in the order the picker lists them. */
-export const KINDS = ["terminal", "agent", "chat", "doc", "pr", "issue", "board", "web", "run"] as const;
+export const KINDS = ["terminal", "agent", "chat", "doc", "pr", "issue", "board", "inbox", "web", "run"] as const;
 export type OpenKind = (typeof KINDS)[number];
 
 import type { Loudness } from "../chat/unread";

@@ -4417,7 +4417,7 @@ machine: string | null, };
  * show, and close or move a pane an agent opened that the person hasn't
  * touched; the rest is the person's (403).
  */
-export type LayoutChange = { "op": "show", pane: LayoutNewPane, intent: LayoutIntent, tab: string | null, in_place_of: string | null, beside?: string, edge?: LayoutEdge, } | { "op": "place", pane: string, target: string, edge: LayoutEdge, } | { "op": "weights", tab: string, panes: Array<string>, weights: Array<number>, } | { "op": "rename_tab", tab: string, title: string, } | { "op": "move_tab", tab: string, index: number, } | { "op": "move", pane: string, tab: string | null, index: number | null, } | { "op": "resize", pane: string, size: number, } | { "op": "maximise", pane: string, } | { "op": "close", pane: string, } | { "op": "close_tab", tab: string, } | { "op": "seen", tab: string, } | { "op": "reopen", pane: string, } | { "op": "reset", } | { "op": "pin", board: string, on: boolean, };
+export type LayoutChange = { "op": "show", pane: LayoutNewPane, intent: LayoutIntent, tab: string | null, in_place_of: string | null, beside?: string, edge?: LayoutEdge, } | { "op": "place", pane: string, target: string, edge: LayoutEdge, } | { "op": "weights", tab: string, panes: Array<string>, weights: Array<number>, } | { "op": "rename_tab", tab: string, title: string, } | { "op": "move_tab", tab: string, index: number, } | { "op": "move", pane: string, tab: string | null, index: number | null, } | { "op": "resize", pane: string, size: number, } | { "op": "maximise", pane: string, } | { "op": "close", pane: string, } | { "op": "close_tab", tab: string, } | { "op": "seen", tab: string, } | { "op": "reopen", pane: string, } | { "op": "reset", } | { "op": "retarget", pane: string, target: string, } | { "op": "pin", board: string, on: boolean, };
 
 /**
  * What a change answers.
@@ -4525,7 +4525,7 @@ offline: boolean, };
 /**
  * What a pane shows.
  */
-export type LayoutPaneKind = "doc" | "pr" | "preview" | "run" | "terminal" | "card" | "prompt" | "room" | "board" | "issue" | "other";
+export type LayoutPaneKind = "doc" | "pr" | "preview" | "run" | "terminal" | "card" | "prompt" | "room" | "board" | "issue" | "inbox" | "other";
 
 /**
  * A person's layout prefs: each of [`PREFS`]' keys on or off; a key left

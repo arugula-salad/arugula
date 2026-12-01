@@ -170,6 +170,32 @@ export function appInbox(session: () => AppSession | null): ComponentType {
   };
 }
 
+/** `PlatformApi.InboxPane` over `session` (Arugula #1648): the Inbox's pane, in the Inbox's chunk, its rows answered through the machines once they're reached, as the Inbox's are. */
+export function appInboxPane(session: () => AppSession | null): ComponentType<{ filter: string; setFilter: (ref: string) => void }> {
+  return function InboxPane({ filter, setFilter }) {
+    const s = session();
+    useSubscribe((fn) => s?.subscribe(fn) ?? (() => {}));
+    const [page, setPage] = useState<typeof import("./inbox-pane") | null>(null);
+    const [fleet, setFleet] = useState<Fleet | null>(null);
+    const reachable = !s || s.reachable !== false;
+    useEffect(() => {
+      let live = true;
+      void import("./inbox-pane").then((p) => live && setPage(() => p));
+      return () => void (live = false);
+    }, []);
+    useEffect(() => {
+      if (!reachable) return;
+      let live = true;
+      void load()
+        .then((p) => p.boot(s))
+        .then((b) => live && setFleet(b.machines.fleet));
+      return () => void (live = false);
+    }, [reachable]);
+    if (!page) return <p class="dim">Loading…</p>;
+    return <page.InboxPane fleet={reachable ? fleet : null} filter={filter} setFilter={setFilter} />;
+  };
+}
+
 /** `PlatformApi.Overview` over `session` (Arugula inversion, L6): the
  * project's Overview, in a chunk of its own with the machine page's. While
  * the hub can't reach machines from this host there is no Overview: the

@@ -126,6 +126,14 @@ export function applyHere(was: PlaceLayout, c: LayoutChange, now = Date.now()): 
       if (i > 0) l.tabs.splice(Math.max(1, Math.min(c.index, l.tabs.length - 1)), 0, ...l.tabs.splice(i, 1));
       break;
     }
+    case "retarget": {
+      const w = find(c.pane);
+      if (w && !w[0].panes.some((p) => p !== w[1] && p.kind === w[1].kind && p.ref === c.target)) {
+        w[1].ref = c.target;
+        if (w[0].id === HOME) home();
+      }
+      break;
+    }
     case "reset":
       l.closed.unshift(...l.tabs[0]!.panes);
       l.tabs[0]!.panes = [];

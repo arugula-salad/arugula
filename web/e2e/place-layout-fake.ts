@@ -134,6 +134,17 @@ export async function fakeLayouts(page: Page, place: string, { pins = true }: { 
         if (t.id === "home") changed(false);
         break;
       }
+      case "retarget": {
+        // In place: the pane keeps its id, tab, position, size and touched; a twin on its tab refuses it.
+        const w = where(c.pane);
+        if (!w) return { refused: "no such pane" };
+        if (w[0].panes.some((x) => x !== w[1] && x.kind === w[1].kind && x.ref === c.target)) return { refused: "a pane shows that already" };
+        w[1].ref = c.target;
+        if (w[0].id === "home") changed(agent);
+        out.pane = w[1].id;
+        out.tab = w[0].id;
+        break;
+      }
       case "rename_tab":
         tab(c.tab)!.title = c.title;
         break;

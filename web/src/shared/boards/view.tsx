@@ -54,7 +54,7 @@ import { BoardError, STALE_REV, boards } from "./store";
 import { DocLink, DocPicker } from "./docs";
 import { AddRowSheet } from "./add-row";
 import { AlertStrip, BoardNeedsYou, BoardSide, DeskTabs, PrFold, workerOf, RowItems, rowItemWords, useBoardInbox, useDeskWins } from "./desk";
-import { addPane, boardPlace, ChangedLine, PromptAsk, LANES, layoutItems, PaneBody, paneItem, paneMeta, prOf, rowOf, tabTitle, useNextMorningTidy, usePlaceDesk } from "./arranged";
+import { addPane, boardPlace, ChangedLine, PromptAsk, LANES, layoutItems, PaneBody, paneItem, retargetPane, paneMeta, prOf, rowOf, tabTitle, useNextMorningTidy, usePlaceDesk } from "./arranged";
 import { AddPaneSheet, type Own } from "./add-pane";
 import { busyNow, HOME, seenTab, usePlaceLayout } from "../place-layout";
 import { PlaceDragGhost, TreePanes, type PaneItem } from "../kit/panes/tree";
@@ -649,7 +649,7 @@ export function BoardPanel({
   };
   const item = (p: LayoutPane): PaneItem =>
     paneItem(p, {
-      body: <PaneBody p={p} project={view.board.project} platform={platform} own={own} />,
+      body: <PaneBody p={p} project={view.board.project} platform={platform} own={own} retarget={(q, ref) => void retargetPane(arranged, q, ref)} />,
       above: p.kind === "prompt" ? <PromptAsk p={p} /> : undefined,
       meta: paneMeta(p, defaultTitle),
       dot: arranged.quiet.has(p.id),

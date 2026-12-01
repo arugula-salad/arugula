@@ -17,7 +17,7 @@ import { treeOf } from "../place-tree";
 import { placeDrag, startPlaceDrag, type PlaceTarget } from "../kit/panes/place-drag";
 import { RoomPane, isRoomPane } from "../chat/room-pane";
 import { machineName } from "../chat/room";
-import { BoardsIcon, ChatIcon, DocsIcon, IssueIcon, PaneTypeIcon, PrIcon, PulseIcon, ExternalIcon } from "../ui/icons";
+import { BellIcon, BoardsIcon, ChatIcon, DocsIcon, IssueIcon, PaneTypeIcon, PrIcon, PulseIcon, ExternalIcon } from "../ui/icons";
 import type { MenuItem } from "../ui/menu";
 import type { PaneItem } from "../kit/panes/tree";
 import type { OpenPr } from "./text";
@@ -52,6 +52,8 @@ export function paneIcon(kind: LayoutPane["kind"]): ComponentChildren {
       return <IssueIcon size="sm" />;
     case "board":
       return <BoardsIcon />;
+    case "inbox":
+      return <BellIcon />;
     case "run":
       return <PulseIcon size="sm" />;
     case "preview":
@@ -91,7 +93,7 @@ function MachineDocPane({ p }: { p: LayoutPane }) {
 }
 
 /** What an opened pane shows, by its kind; the board's own (a Doc, a PR's or a card's drawer) come from `own`. */
-export function PaneBody({ p, project, platform, own }: { p: LayoutPane; project: string; platform: (path: string) => string | undefined; own: (p: LayoutPane) => ComponentChildren | null }) {
+export function PaneBody({ p, project, platform, own, retarget }: { p: LayoutPane; project: string; platform: (path: string) => string | undefined; own: (p: LayoutPane) => ComponentChildren | null; /** An Inbox pane's filter changed: its `ref` now (#1648). */ retarget?: (p: LayoutPane, ref: string) => void }) {
   const api = usePlatformApi();
   const mine = own(p);
   if (mine) return <>{mine}</>;
@@ -110,6 +112,8 @@ export function PaneBody({ p, project, platform, own }: { p: LayoutPane; project
   // A prompt's pane is its terminal, its question over it (`PromptAsk`, the pane's `above`).
   if ((p.kind === "terminal" || p.kind === "prompt") && api.LiveWork) return <api.LiveWork machine={p.machine!} pane={pane} />;
   if (p.kind === "prompt" && api.LiveAsk) return <api.LiveAsk machine={p.machine!} pane={pane} />;
+  // The Inbox, filtered (#1648): its rows, the app's; its chips change this pane's `ref`.
+  if (p.kind === "inbox" && api.InboxPane) return <api.InboxPane filter={p.ref} setFilter={(ref) => retarget?.(p, ref)} />;
   // A board is drawn in the pane (#1613): its lanes, compact, with ⤢ to its page.
   if (p.kind === "board" && p.ref.startsWith("brd_"))
     return (
@@ -313,3 +317,6 @@ export async function addPane(arranged: Arranged, tab: LayoutTab, pane: LayoutNe
   if (r?.pane && "tab" in where) await arranged.change({ op: "move", pane: r.pane, tab: null, index: null });
   return r?.pane ?? null;
 }
+
+/** A pane shown with another `ref`, in its place: same id, tab, position and size (an Inbox pane's filter, #1648). */
+export const retargetPane = (arranged: Arranged, p: LayoutPane, ref: string) => arranged.change({ op: "retarget", pane: p.id, target: ref });

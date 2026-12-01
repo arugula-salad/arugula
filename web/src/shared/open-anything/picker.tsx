@@ -144,7 +144,7 @@ export function OpenAnything<T>({
 const without = <K,>(s: Set<K>, k: K) => new Set([...s].filter((x) => x !== k));
 
 /** The kind word on a row, unless it says its own. */
-const WORD: Record<OpenKind, string> = { terminal: "shell", agent: "agent", chat: "room", doc: "doc", pr: "PR", issue: "issue", board: "board", web: "page", run: "run" };
+const WORD: Record<OpenKind, string> = { terminal: "shell", agent: "agent", chat: "room", doc: "doc", pr: "PR", issue: "issue", board: "board", inbox: "Inbox", web: "page", run: "run" };
 
 /** A row's meta: why it's refused, else its words and a room's unread count. */
 function metaOf<T>(f: Found<T>): ComponentChildren[] | undefined {

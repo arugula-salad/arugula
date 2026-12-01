@@ -42,8 +42,31 @@ import { toast } from "../platform/toast";
 import { ALERTS, openItem, opens, paneOfItem, paneTarget, useNeeds } from "./needs";
 import "./inbox.css";
 
+/** What an Inbox row offers besides its answers: Open, and Dismiss for what isn't an ask (an ask is answered). Shared with the Inbox pane (./inbox-pane.tsx). */
+export const rowExtra = (needs: ReturnType<typeof useNeeds>) => (i: InboxItem) => (
+  <>
+    {opens(i) && (
+      <Button keys="↵" onClick={() => openItem(i)}>
+        Open
+      </Button>
+    )}
+    {i.group !== "decide" && (
+      <Button data-inbox-done={i.id} disabled={needs.busy === i.id} onClick={() => void needs.dismiss(i)}>
+        Dismiss
+      </Button>
+    )}
+  </>
+);
+
+/** The Inbox's one quiet note: a review asked of a GitHub team isn't listed (#1650). Shared with the Inbox pane. */
+export const TeamNote = () => (
+  <p class="m-meta inbox-team-note" data-inbox-team-note>
+    Review requests sent to a team aren't listed yet.
+  </p>
+);
+
 /** Where an item goes in its project: decisions, to-dos, what names you, chat, alerts. */
-function rank(i: InboxItem): number {
+export function rank(i: InboxItem): number {
   if (ALERTS.has(i.kind)) return 4;
   if (i.group === "decide") return i.kind === "todo" ? 1 : 0;
   return i.group === "named" ? 2 : 3;
@@ -103,21 +126,7 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
   });
   needs.order(shown.flatMap((g) => [...g.mine, ...g.theirs.flatMap(([who, list]) => (unfolded.has(`${g.id} ${who}`) ? list : []))]));
 
-  // What isn't an ask is dismissed here; an ask is answered.
-  const extra = (i: InboxItem) => (
-    <>
-      {opens(i) && (
-        <Button keys="↵" onClick={() => openItem(i)}>
-          Open
-        </Button>
-      )}
-      {i.group !== "decide" && (
-        <Button data-inbox-done={i.id} disabled={needs.busy === i.id} onClick={() => void needs.dismiss(i)}>
-          Dismiss
-        </Button>
-      )}
-    </>
-  );
+  const extra = rowExtra(needs);
 
   const by = inbox?.by_project ?? {};
   const mineDrafts = drafts.drafts ?? [];
@@ -180,6 +189,7 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
             })}
           </Surface>
         )}
+        {inbox !== null && <TeamNote />}
         {/* Only when there are some: a read that fails says nothing here. */}
         {mineDrafts.length > 0 && (
           <Surface kind="section" as="section" class="inbox-list" data-inbox-group="draft">

@@ -11,8 +11,8 @@
 //! pane off once its work is done, so the view stays the person's.
 
 use arugula_control_wire::layout::{
-    Edge, Intent, LayoutChange, LayoutChanged, LayoutPrefs, NewPane, PaneKind, Place, PlaceLayout, REF_MAX, TITLE_MAX,
-    agent_layout,
+    Edge, InboxFilter, Intent, LayoutChange, LayoutChanged, LayoutPrefs, NewPane, PaneKind, Place, PlaceLayout,
+    REF_MAX, TITLE_MAX, agent_layout,
 };
 use arugula_proto::{Attention, BlockType, PaneId, PaneInfo, api::RunRequest};
 use reqwest::Method;
@@ -38,9 +38,9 @@ pub(crate) const SHOW: Kind = Kind {
 pub struct ShowPlaceArgs {
     /// board brd_... or overview (overview prj_... for another project).
     pub place: String,
-    /// What the pane shows: doc, pr, preview, run, terminal, card, prompt (a blocked agent's permission or question, answered there), room, board or issue.
+    /// What the pane shows: doc, pr, preview, run, terminal, card, prompt (a blocked agent's permission or question, answered there), room, board, issue or inbox (their Inbox, filtered).
     pub pane: String,
-    /// What it is, by pane: a Doc's id (a team's pdc_…, or one kept on this machine), OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_... (a card), a room's id, brd_..., or the waiting pane's %N. Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.
+    /// What it is, by pane: a Doc's id (a team's pdc_…, or one kept on this machine), OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_... (a card), a room's id, brd_..., an Inbox filter, or the waiting pane's %N. An inbox's ref is space-separated words, or all (alone) for all of it: review_requested, checks_failed, changes_requested, mentioned, assigned, done, project:prj_..., repo:OWNER/NAME; words of a kind are alternatives, kinds all apply (review_requested repo:acme/web: reviews waiting on them, in that repo). Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.
     #[serde(rename = "ref", default)]
     pub target: String,
     /// Its title, one line.
@@ -85,11 +85,16 @@ async fn place_of(c: &Call<'_>, asked: &str) -> Result<String, String> {
 
 fn kind_of(s: &str) -> Result<PaneKind, String> {
     match serde_json::from_value(json!(s.trim())) {
-        Ok(PaneKind::Other) | Err(_) => {
-            Err(format!("pane is doc, pr, preview, run, terminal, card, prompt, room, board or issue, not {s:?}"))
-        }
+        Ok(PaneKind::Other) | Err(_) => Err(format!(
+            "pane is doc, pr, preview, run, terminal, card, prompt, room, board, issue or inbox, not {s:?}"
+        )),
         Ok(k) => Ok(k),
     }
+}
+
+/// An Inbox pane's ref is a filter (`all`: the whole Inbox), said back in its one form.
+fn inbox_ref(s: &str) -> Result<String, String> {
+    InboxFilter::parse(s).map(|f| f.to_string()).map_err(|e| format!("ref for an inbox pane is a filter: {e}"))
 }
 
 fn line(what: &str, s: &str) -> Result<String, String> {
@@ -273,6 +278,10 @@ pub(crate) async fn show_place(c: &Call<'_>, a: ShowPlaceArgs) -> Out {
     };
     let kind = kind_of(&a.pane)?;
     let mut target = a.target.trim().to_owned();
+    if kind == PaneKind::Inbox {
+        // No ref is all of it.
+        target = inbox_ref(if target.is_empty() { "all" } else { &target })?;
+    }
     let machine = a.machine.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty());
     let title = line("title", &a.title)?;
     let here = on_this_machine(c, machine.as_deref());
@@ -381,11 +390,22 @@ mod tests {
     }
 
     #[test]
+    fn an_inbox_pane_takes_a_filter_and_refuses_a_bad_one() {
+        assert_eq!(inbox_ref("all"), Ok("all".into()));
+        assert_eq!(inbox_ref(""), Ok("all".into()));
+        assert!(inbox_ref("all mentioned").unwrap_err().contains("stands alone"));
+        assert_eq!(inbox_ref("  review_requested  repo:acme/web "), Ok("review_requested repo:acme/web".into()));
+        let e = inbox_ref("review_requested urgent").unwrap_err();
+        assert!(e.contains("\"urgent\"") && e.contains("changes_requested") && e.contains("project:prj_"), "{e}");
+    }
+
+    #[test]
     fn a_pane_kind_is_one_of_seven() {
         assert_eq!(kind_of("prompt"), Ok(PaneKind::Prompt));
         assert_eq!(kind_of("room"), Ok(PaneKind::Room));
         assert_eq!(kind_of("board"), Ok(PaneKind::Board));
         assert_eq!(kind_of("issue"), Ok(PaneKind::Issue));
+        assert_eq!(kind_of("inbox"), Ok(PaneKind::Inbox));
         assert_eq!(kind_of(" doc "), Ok(PaneKind::Doc));
         assert!(kind_of("hologram").unwrap_err().contains("doc, pr, preview"));
     }

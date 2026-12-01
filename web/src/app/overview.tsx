@@ -39,7 +39,7 @@ import { ChevronIcon, IconButton, MoreIcon, PlusIcon } from "../shared/ui/icons"
 import { openMenu, type MenuItem } from "../shared/ui/menu";
 import { Tabs, type TabItem } from "../shared/kit/tabs";
 import { PlaceDragGhost, TreePanes, type PaneItem } from "../shared/kit/panes/tree";
-import { addPane, ChangedLine, layoutItems, PaneBody, paneItem, paneMeta, PromptAsk, tabTitle, useNextMorningTidy, usePlaceDesk } from "../shared/boards/arranged";
+import { addPane, ChangedLine, layoutItems, PaneBody, paneItem, retargetPane, paneMeta, PromptAsk, tabTitle, useNextMorningTidy, usePlaceDesk } from "../shared/boards/arranged";
 import { AddPaneSheet } from "../shared/boards/add-pane";
 import { EmptyLine, Shapes } from "../shared/ui/block-states";
 import { roomChoices } from "../shared/chat/room-pane";
@@ -544,7 +544,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   };
   const item = (x: LayoutPane): PaneItem =>
     paneItem(x, {
-      body: <PaneBody p={x} project={project} platform={(path) => path} own={own} />,
+      body: <PaneBody p={x} project={project} platform={(path) => path} own={own} retarget={(q, ref) => void retargetPane(arranged, q, ref)} />,
       above: x.kind === "prompt" ? <PromptAsk p={x} /> : undefined,
       meta: paneMeta(x, defaultTitle, CHIEF_WORD),
       dot: arranged.quiet.has(x.id),
