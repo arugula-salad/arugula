@@ -68,6 +68,8 @@ use arugulad_base::ladder::SKIPS_CHECKS;
 /// A chief of staff's block's title (Arugula #1338), unless the caller
 /// names another, with the project's name after it (Arugula #1340): for
 /// people to read. Nothing goes by it: see [`chief_session`].
+/// Control's refusal of a staff room in a personal project, word for word.
+const PERSONAL_CHIEF: &str = "A chief of staff needs a team project, and this one is personal. Make a team in Teams… on your machines page (one person is fine), move this project into it with Move to project… in its settings, then start the chief of staff again.";
 const CHIEF_TITLE: &str = arugula_control_wire::sessions::CHIEF_OF_STAFF;
 
 /// [`CHIEF_TITLE`] for the project named `project`.
@@ -3558,6 +3560,11 @@ impl ToolCall<'_, '_> {
             true => Some(self.chosen_project(a.project.as_deref()).await?),
             false => None,
         };
+        // Arugula #1727: control makes no staff room for a personal
+        // project (its 400 says this), so refuse before a pane opens.
+        if staff.as_ref().is_some_and(|p| p.person.is_some()) {
+            return Err(PERSONAL_CHIEF.into());
+        }
         let (mut before, mut closed, mut chief_name) = (None, vec![], None);
         if let Some(p) = &staff {
             let title = a.title.take().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
