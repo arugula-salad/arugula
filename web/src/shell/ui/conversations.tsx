@@ -138,7 +138,9 @@ function tilde(path: string, home: string | null): string {
 
 function homeOf(list: Conversation[]): string | null {
   for (const c of list) {
-    const m = /^(\/home\/[^/]+|\/Users\/[^/]+|\/root)(\/|$)/.exec(c.cwd);
+    // The first `home/<name>` anywhere: /var/home on Fedora Atomic, or a
+    // home that lives under another folder.
+    const m = /^(.*?\/home\/[^/]+|\/Users\/[^/]+|\/root)(\/|$)/.exec(c.cwd);
     if (m) return m[1];
   }
   return null;
