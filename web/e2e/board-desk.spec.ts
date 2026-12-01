@@ -454,6 +454,54 @@ test("Lanes | Steps (#1614): Steps is the chart: bars by step, arrows for blocks
   await expect(page.locator("[data-board-steps-chart]")).toHaveCount(0);
 });
 
+// #1717: done #1444 blocked #1622 (so it's a line); #1416 has no PR under it here, so it and #1448 are the loose ones.
+const STEPPED_DONE = {
+  ...STEPPED,
+  zones: STEPPED.zones.map((z) => ({
+    ...z,
+    rows: z.rows.map((r) =>
+      r.id === "row_1444"
+        ? at(r, 1, { relations: [rel("blocks", "out", 1622)] })
+        : r.id === "row_1622"
+          ? at(r, 2, { relations: [rel("blocks", "in", 1443), rel("blocks", "in", 1444)] })
+          : r.id === "row_1416"
+            ? { ...r, marks: [] }
+            : r,
+    ),
+  })),
+};
+
+test("Steps (#1717): a done line has a green check and a struck title (not while hovered); loose rows sit one a line; the toggles are centred in their bar", async ({ page }, info) => {
+  await openDesk(page);
+  await page.route(`**/api/boards/${B}`, (r) => r.fulfill({ json: STEPPED_DONE }));
+  await page.reload();
+  await page.getByRole("radiogroup", { name: "View" }).getByRole("radio", { name: "Steps" }).click();
+  const chart = page.locator("[data-board-steps-chart]");
+  const done = chart.locator('.steps-line[data-board-steps-row="row_1444"]');
+  await expect(done).toHaveAttribute("data-steps-done", "");
+  await expect(done.locator('[data-state="done"] .k-mark')).toHaveText("✓");
+  const ink = (v: string) => page.evaluate((v) => { const s = document.createElement("span"); s.style.color = `var(${v})`; document.body.append(s); const c = getComputedStyle(s).color; s.remove(); return c; }, v);
+  await expect(done.locator(".k-mark")).toHaveCSS("color", await ink("--done"));
+  await expect(done.locator(".k-row-title")).toHaveCSS("text-decoration-line", "line-through");
+  await expect(chart.locator('.steps-line[data-board-steps-row="row_1443"] .k-row-title')).toHaveCSS("text-decoration-line", "none");
+  await page.screenshot({ path: info.outputPath("board-steps-done.png") });
+  await done.hover();
+  await expect(done.locator(".k-row-title")).toHaveCSS("text-decoration-line", "none");
+  await page.mouse.move(5, 5);
+  // The loose rows: each its own line, one under the other.
+  const loose = chart.locator("[data-board-steps-loose] [data-board-steps-row]");
+  await expect(loose).toHaveCount(2);
+  const [a, b] = [(await loose.nth(0).boundingBox())!, (await loose.nth(1).boundingBox())!];
+  expect(b.x).toBe(a.x);
+  expect(b.y).toBeGreaterThanOrEqual(a.y + a.height);
+  // Each toggle's middle is its bar's middle.
+  const bar = (await chart.locator(".steps-tools").boundingBox())!;
+  for (const name of ["Done", "All arrows"]) {
+    const t = (await chart.getByRole("switch", { name }).boundingBox())!;
+    expect(Math.abs(t.y + t.height / 2 - (bar.y + bar.height / 2))).toBeLessThanOrEqual(0.5);
+  }
+});
+
 test("on a phone Lanes | Steps is a tab (#1579)", async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openStepped(page);

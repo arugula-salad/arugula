@@ -1234,6 +1234,9 @@ a.board-tile-title:focus-visible {
   gap: 8px 16px;
   align-items: center;
 }
+.steps-tools > span {
+  display: flex;
+}
 .steps-tools > p {
   flex: 1;
   margin: 0;
@@ -1274,14 +1277,12 @@ a.board-tile-title:focus-visible {
 .steps-lines {
   gap: 0;
 }
-.steps-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 12px;
-}
 .steps-line:hover,
 .steps-line[aria-current] {
   background: var(--hover);
+}
+.steps-line[data-steps-done]:not(:hover, :focus-visible) .k-row-title {
+  text-decoration: line-through;
 }
 .steps-chart[data-steps-held] .steps-line:not([data-steps-near]) {
   opacity: 0.35;

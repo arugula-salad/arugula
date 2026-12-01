@@ -3,13 +3,13 @@
 // each linked row is a line, its title on the left and a bar in its step's
 // column; a link is an elbow arrow from the bar that comes first into the
 // bar that waits; the longest open chain's bars are ringed and its arrows
-// thick. Rows nothing links to sit in a strip under their band rather than
-// a line each. A bar is filled when the row is ready or worked on, outlined
+// thick. Rows nothing links to sit under their band, one a line, with no
+// bar. A bar is filled when the row is ready or worked on, outlined
 // when it waits on an open row. Hovering a line draws only its links and
 // fades the rest; a click opens it as a tile's body does. The arrows are
 // pictures: each line says what it waits on in words, so a screen reader
 // (and a narrow pane, where they don't show) has them too. Done rows show
-// in their place, struck through, unless the viewer hides them; a pane
+// in their place, a green check and struck through (not while hovered), unless the viewer hides them; a pane
 // narrower than NARROW starts them hidden. On a phone the board keeps
 // #1579's list (the Mobile board's).
 
@@ -18,6 +18,7 @@ import type { BoardRow, BoardView } from "../proto";
 import { Toggle } from "../kit/field";
 import { SectionHead } from "../ui/section-head";
 import { Row } from "../kit/row";
+import { Mark } from "../kit/state-mark";
 import { pointerLabel, rowGlyph } from "./text";
 import { STEPS_DONE, STEPS_LINKS, type Folds } from "./folds";
 import { NARROW, linksOf, stepChart, type StepLine, type StepLink } from "./steps";
@@ -118,6 +119,7 @@ export function StepsChart({ view, rows, folds, setFold, open, opened }: { view:
           data-lane={l.row.lane}
           data-steps-chain={l.chain ? "" : undefined}
           data-steps-near={near.has(l.row.id) ? "" : undefined}
+          data-steps-done={l.done ? "" : undefined}
           aria-current={opened === l.row.id ? "true" : undefined}
           onPointerEnter={(e) => e.pointerType === "mouse" && setHover(l.row.id)}
           onPointerLeave={(e) => e.pointerType === "mouse" && setHover(null)}
@@ -126,7 +128,7 @@ export function StepsChart({ view, rows, folds, setFold, open, opened }: { view:
           onClick={() => open(l.row.id)}
         >
           <span class="steps-lab">
-            <span aria-hidden="true">{rowGlyph(l.row)}</span>
+            {l.done ? <Mark state="done" /> : <span aria-hidden="true">{rowGlyph(l.row)}</span>}
             <span class="m-id">{label}</span>{" "}
             <span class="k-row-title">{l.row.live?.title ?? l.row.note}</span>{" "}
             <span class={narrow ? "steps-sr" : "k-row-meta"} data-board-steps-waits>
@@ -175,7 +177,7 @@ export function StepsChart({ view, rows, folds, setFold, open, opened }: { view:
           {p.loose.length > 0 && (
             <div data-board-steps-loose={p.key}>
               <p class="m-meta">Nothing links to these · {p.loose.length}</p>
-              <ul class="board-rows steps-strip">
+              <ul class="board-rows steps-lines">
                 {p.loose.map((r) => (
                   <li key={r.id}>
                     <Row mark={<span aria-hidden="true">{rowGlyph(r)}</span>} label={pointerLabel(r.pointer, r.live)} title={r.live?.title ?? r.note} kind={opened === r.id ? "selected" : "plain"} onClick={() => open(r.id)} data-board-steps-row={r.id} data-lane={r.lane} />
