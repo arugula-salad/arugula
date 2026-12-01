@@ -188,7 +188,7 @@ pub static DOC: &[Kind] = &[
     },
     Kind {
         name: "add_section",
-        description: "Add a pending section at the end, or before or after one (id or heading; not both). Project Docs: end only.",
+        description: "Add a pending section at the end, or before or after one (id or heading; not both).",
         schema: schema_for_type::<DocAddSectionArgs>,
         flag: None,
     },
@@ -928,7 +928,7 @@ mod tests {
     #[test]
     fn doc_add_section_is_a_kind_with_a_place() {
         let k = DOC.iter().find(|k| k.name == "add_section").unwrap();
-        for word in ["before or after", "id or heading", "not both", "Project Docs"] {
+        for word in ["before or after", "id or heading", "not both"] {
             assert!(k.description.contains(word), "{word}");
         }
         let schema = serde_json::to_value((k.schema)().as_ref()).unwrap().to_string();

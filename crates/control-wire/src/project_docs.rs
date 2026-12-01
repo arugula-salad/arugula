@@ -396,6 +396,16 @@ pub struct DocWrite {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub layout: Option<String>,
+    /// With `heading` and no `section`: put the new section before this
+    /// section (its id) instead of at the end. Not with `after`; an unknown
+    /// id or both is a 4xx. An older platform ignores it and appends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub before: Option<String>,
+    /// Likewise, after this section (its id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub after: Option<String>,
 }
 
 /// The 409 to a [`DocMove`] when the Doc is in a team's project already.

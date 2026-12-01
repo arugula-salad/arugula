@@ -6001,7 +6001,17 @@ export type ProjectDocWrite = { title: string | null, section: string | null, he
  * Sets the layout (`doc`, `tabs` or `prototype`); omitted leaves it as
  * it is.
  */
-layout?: string, };
+layout?: string, 
+/**
+ * With `heading` and no `section`: put the new section before this
+ * section (its id) instead of at the end. Not with `after`; an unknown
+ * id or both is a 4xx. An older platform ignores it and appends.
+ */
+before?: string, 
+/**
+ * Likewise, after this section (its id).
+ */
+after?: string, };
 
 export type ProjectMember = { account: string, 
 /**
