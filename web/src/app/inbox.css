@@ -71,6 +71,7 @@
   flex-direction: column;
   gap: var(--gap);
   min-width: 0;
+  padding: var(--gap);
 }
 .inbox-pane-filter {
   display: flex;
