@@ -70,41 +70,40 @@ export function MsgAvatar({
   // letters are what shows while it loads and when control has none.
   const [shown, setShown] = useState(false);
   const [failed, setFailed] = useState(() => !!account && none.has(account));
+  const img = (cls: string) =>
+    account &&
+    !failed && (
+      <img
+        class={cls}
+        src={avatarUrl(account)}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        referrerpolicy="no-referrer"
+        onLoad={() => setShown(true)}
+        onError={() => {
+          // Not asked for again this session: control said it has none.
+          if (account) none.add(account);
+          setFailed(true);
+        }}
+      />
+    );
+  const role = agent ? mark : null;
   const pic = (
-    <span class="msg-avatar" style={idStyle(who)} aria-hidden="true">
-      {initialsOf(name)}
-      {account && !failed && (
-        <img
-          class={shown ? "loaded" : ""}
-          src={avatarUrl(account)}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          referrerpolicy="no-referrer"
-          onLoad={() => setShown(true)}
-          onError={() => {
-            // Not asked for again this session: control said it has none.
-            if (account) none.add(account);
-            setFailed(true);
-          }}
-        />
-      )}
+    <span class="msg-avatar" style={idStyle(role ? (role.id ?? account ?? who) : who)} aria-hidden="true">
+      {role ? role.glyph : initialsOf(name)}
+      {!role && img(shown ? "loaded" : "")}
     </span>
   );
-  const role = agent ? mark : null;
   if (!dot && !agent) return pic;
   return (
     <span class={agent ? "avatar-wrap by-agent" : "avatar-wrap"} data-agent-face={role?.glyph}>
-      {role ? (
-        <span class="msg-avatar" style={idStyle(role.id ?? account ?? who)} aria-hidden="true">
-          {role.glyph}
-        </span>
-      ) : (
-        pic
-      )}
+      {pic}
       {agent && (
-        <span class="avatar-mark" data-agent-mark title="An agent" aria-hidden="true">
-          {role ? pic : <MachineIcon size="xs" />}
+        // A role's corner is its person's picture, over the robot for one with none.
+        <span class="avatar-mark" data-agent-mark data-agent-person={role ? account : undefined} title="An agent" aria-hidden="true">
+          <MachineIcon size="xs" />
+          {role && img("account-picture")}
         </span>
       )}
       {dot && <Dot account={agent ? undefined : account} machine={agent} />}
