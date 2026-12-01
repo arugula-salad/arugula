@@ -187,9 +187,10 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
                 </div>
               );
             })}
+            {/* In the card with its rows, as the Inbox pane's (#1719, Arugula #1735). */}
+            <TeamNote />
           </Surface>
         )}
-        {inbox !== null && <TeamNote />}
         {/* Only when there are some: a read that fails says nothing here. */}
         {mineDrafts.length > 0 && (
           <Surface kind="section" as="section" class="inbox-list" data-inbox-group="draft">

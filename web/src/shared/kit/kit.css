@@ -223,12 +223,12 @@ a.k-row-line {
     padding-block: 6px;
   }
   .k-row-title {
-    flex-basis: calc(100% - 21px);
+    flex-basis: calc(100% - 39px);
   }
   .k-row-kind {
     order: 1;
     width: auto;
-    margin-left: 21px;
+    margin-left: 39px;
   }
   .k-row-meta {
     order: 2;
@@ -573,8 +573,11 @@ a.k-row-line {
   color: var(--gh-open);
   vertical-align: middle;
 }
-.k-row-line > .k-pr {
-  min-width: 29px;
+/* A need row's mark is one width, a PR's or not (Arugula #1735). */
+.k-row-line > .k-pr,
+.k-row[data-need] .k-row-line > .k-state {
+  flex: none;
+  width: 29px;
 }
 .k-pr[data-pr="draft"] {
   color: var(--gh-draft);
