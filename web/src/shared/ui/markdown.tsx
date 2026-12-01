@@ -72,6 +72,7 @@ export function Markdown({
   landed,
   machine,
   tag,
+  chip,
 }: {
   text: string;
   refs: string | null;
@@ -82,11 +83,12 @@ export function Markdown({
   landed?: (token: string) => boolean;
   machine?: ForgeInline["machine"];
   tag?: ForgeInline["tag"];
+  chip?: ForgeInline["chip"];
 }) {
   // A poll that changes nothing hands back the same text: don't parse it again.
   const out = useMemo(
-    () => blocks(bodyLines(text), { refs, embeds, image, chat, isMe, landed, machine, tag, text: chat?.text }),
-    [text, refs, embeds, image, chat, isMe, landed, machine, tag],
+    () => blocks(bodyLines(text), { refs, embeds, image, chat, isMe, landed, machine, tag, chip, text: chat?.text }),
+    [text, refs, embeds, image, chat, isMe, landed, machine, tag, chip],
   );
   return <div class={chat ? (chat.jumbo ? "md md-chat md-jumbo" : "md md-chat") : "md"}>{out}</div>;
 }

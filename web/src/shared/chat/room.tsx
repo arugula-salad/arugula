@@ -33,7 +33,7 @@ import { BROADCAST_CONFIRM_OVER, broadcastOptions, usesBroadcast } from "./alert
 // Saved items (#116) fill the toolbar's save, mark-unread and reminder hooks.
 import "./saved-hooks";
 import { EmojiPicker } from "./emoji-picker";
-import { MessagePreviews } from "./previews";
+import { MessagePreviews, useChips, useLinked } from "./previews";
 import { useBackCloses } from "../ui/back-closes";
 import { closeMenu, MenuHost, pressedShut, type MenuItem } from "../ui/menu";
 import { hookFor, itemsOf, openMsgMenu } from "./msg-actions";
@@ -648,6 +648,9 @@ export function RoomMessage({
   const tagged = useTagged(room, m);
   // Mine or my agent's: I may delete it, not rewrite what an agent said.
   const owned = !!m.author && m.author === chat.me;
+  // Its links' cards, and its Docs and boards as chips in its text (Arugula #1749).
+  const linked = useLinked(room.id, m.seq, m.text ?? "");
+  const chip = useChips(linked.chips);
   const forMe = m.mentions.includes(chat.me);
   // A token reached someone if it names me and I'm mentioned, or names one
   // of the room's people whom control recorded in `mentions` (#438).
@@ -798,12 +801,12 @@ export function RoomMessage({
             }}
           />
         ) : (
-          m.text && <ChatMarkdown text={m.text} isMe={chat.isMe} landed={landed} machine={machineIcon} tag={tagged.tag} />
+          m.text && <ChatMarkdown text={m.text} isMe={chat.isMe} landed={landed} machine={machineIcon} tag={tagged.tag} chip={chip} />
         )}
         {m.edited !== null && !editing && <span class="thread-tag" title={new Date(m.edited).toLocaleString()}>(edited)</span>}
         <PinnedMark m={m} />
         <MessageFiles files={m.files} />
-        {!editing && m.text && <MessagePreviews room={room.id} seq={m.seq} text={m.text} mine={owned} />}
+        {!editing && m.text && <MessagePreviews room={room.id} seq={m.seq} text={m.text} mine={owned} linked={linked} />}
         {m.pane && <PaneChip pane={m.pane} quote={m.quote} />}
         {!m.pane && m.quote && (
           <div class="thread-quote">
