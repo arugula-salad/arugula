@@ -49,6 +49,7 @@ import { openMenu, type MenuItem } from "../../shared/ui/menu";
 import { CloseIcon, IconButton, MoreIcon } from "../../shared/ui/icons";
 import { useSubscribe } from "../../shared/ui/hooks";
 import { conversationContinued } from "./machine-telemetry";
+import { homeOf, tilde } from "./home-path";
 
 export interface Conversation {
   id: string;
@@ -129,19 +130,6 @@ export function ConversationsLayer() {
  * first screen as a person sees it opts in with `__arugulaFirstRun`. */
 export function yourWorkHome(): boolean {
   return !navigator.webdriver || !!(window as { __arugulaFirstRun?: boolean }).__arugulaFirstRun;
-}
-
-/** `~/dev/x` for `/home/me/dev/x` (the daemon's home, guessed from paths). */
-function tilde(path: string, home: string | null): string {
-  return home && (path === home || path.startsWith(home + "/")) ? "~" + path.slice(home.length) : path;
-}
-
-function homeOf(list: Conversation[]): string | null {
-  for (const c of list) {
-    const m = /^(\/home\/[^/]+|\/Users\/[^/]+|\/root)(\/|$)/.exec(c.cwd);
-    if (m) return m[1];
-  }
-  return null;
 }
 
 /** A folder's name: its repo, as people call it. */
@@ -318,7 +306,7 @@ export function YourWork({
     if (!hosts) return [];
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     return hosts.map((h) => {
-      const home = homeOf(h.list);
+      const home = homeOf(h.list.map((c) => c.cwd));
       const hits = h.list.filter((c) => {
         // On the Overview, one open in a pane is in Not on a card instead.
         if (on && openHere(c, h.host)) return false;
