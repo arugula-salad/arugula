@@ -11,7 +11,7 @@ import type { ChatTeamSettings } from "../../shared/proto";
 import { keywords, setKeywords, setTeamSettings, teamSettings } from "../../shared/chat/alerts";
 import type { LabsFlags } from "../../shared/ui/labs-flags";
 import { useSubscribe } from "../../shared/ui/hooks";
-import { Section } from "../../shared/ui/settings-section";
+import { LoadFailed, Section } from "../../shared/ui/settings-section";
 import { joined, some } from "./summary";
 import { hubCall } from "./teams";
 
@@ -155,16 +155,21 @@ export function TeamChat({ team, name, role }: { team: string; name: string; rol
   const [s, setS] = useState<ChatTeamSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [again, setAgain] = useState(0);
   const owner = role === "owner";
   const who = name || "the team";
   useEffect(() => {
     let live = true;
     hubCall<LabsFlags>("GET", "/api/flags").then(
-      (f) => live && setOn(f.teams[team]?.flags[CHAT] === true),
+      (f) => {
+        if (!live) return;
+        setOn(f.teams[team]?.flags[CHAT] === true);
+        setErr("");
+      },
       (e: Error) => live && setErr(e.message),
     );
     return () => void (live = false);
-  }, [team]);
+  }, [team, again]);
   const rules = on === true && owner && chat.on === true;
   useEffect(() => {
     if (rules) teamSettings(team).then(setS, (e: Error) => setErr(e.message));
@@ -210,7 +215,7 @@ export function TeamChat({ team, name, role }: { team: string; name: string; rol
         </label>
       )}
       {rules && s && <OwnersOnly team={team} name={who} s={s} setS={setS} setErr={setErr} />}
-      {err ? <p class="control-error">{err}</p> : null}
+      {err ? on === null ? <LoadFailed err={err} retry={() => setAgain((n) => n + 1)} /> : <p class="control-error">{err}</p> : null}
     </Section>
   );
 }

@@ -16,7 +16,7 @@ import { ago } from "../../shared/time";
 import { ConfirmRemove } from "../../shared/ui/confirm";
 import { CopyText } from "../../shared/ui/copy";
 import { ExternalIcon } from "../../shared/ui/icons";
-import { Section } from "../../shared/ui/settings-section";
+import { LoadFailed, Section } from "../../shared/ui/settings-section";
 import { Chip } from "../../shared/ui/state-chip";
 import { names } from "../links";
 import { useMachines } from "../pages/machine-settings";
@@ -143,7 +143,7 @@ export function OwnerMachines({ owner, name, role }: { owner: string; name: stri
       lede={team ? `The machines shared with ${name}. Its members can open them.` : "Your machines that aren't a team's."}
       hooks={{ "data-owner-machines": owner }}
     >
-      {err && <p class="control-error">{err}</p>}
+      {err && <LoadFailed err={err} retry={reloadDirectory} />}
       {list && (
         <ul class="platform-list settings-rows">
           {list.map((d) => {

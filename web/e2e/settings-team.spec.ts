@@ -149,6 +149,29 @@ test("Labs whose flags don't load says so, with no ↗ to control's page", async
   await expect(section(page, "labs").locator("[data-settings-control]")).toHaveCount(0);
 });
 
+// Arugula #1707: a blip that fails every read at once leaves Machines,
+// Chat, Project defaults and Labs saying why, each with Try again, which
+// loads it in place once the answers are back.
+test("a team's rows whose reads fail say why and load again on Try again", async ({ page }) => {
+  let down = true;
+  await open(page, "/settings/team/tm_1/machines");
+  // Registered after `open`'s, so these answer first: down, then back.
+  await page.route(/\/api\/flags$/, (r) => (down ? json(r, { error: "control is restarting" }, 502) : json(r, kept())));
+  await page.route(/\/api\/directory$/, (r) => (down ? json(r, { error: "control is restarting" }, 502) : json(r, { daemons: directory, offers: [] })));
+  await page.route(/\/api\/owners\/[^/]+\/settings$/, (r) => (down ? json(r, { error: "control is restarting" }, 502) : json(r, [])));
+  for (const id of ["machines", "team-chat", "defaults", "labs"]) {
+    down = true;
+    await page.goto(`/settings/team/tm_1/${id}`);
+    for (const each of ["machines", "team-chat", "defaults", "labs"]) await expect(row(page, each)).toHaveAttribute("data-settings-summary", "Couldn't load");
+    const s = section(page, id);
+    await expect(s.locator("[data-load-failed]")).toContainText("control is restarting");
+    down = false;
+    await s.locator("[data-load-retry]").click();
+    await expect(s.locator("[data-load-failed]")).toHaveCount(0);
+    await expect(row(page, id)).not.toHaveAttribute("data-settings-summary", "Couldn't load");
+  }
+});
+
 test("Chat: a team's owner turns it on here, and a viewer reads it", async ({ page }) => {
   await open(page, "/settings/team/tm_1/team-chat");
   const chat = section(page, "team-chat");
@@ -175,6 +198,10 @@ test("Just you: your machines in no team, and no roster", async ({ page }) => {
   await open(page, "/settings/team/personal");
   await expect(row(page, "members")).toHaveCount(0);
   await expect(row(page, "machines")).toHaveAttribute("data-settings-summary", "1 machine · online");
+  // No team is the normal case for Personal: every row it has loads (#1707).
+  await expect(row(page, "defaults")).toHaveAttribute("data-settings-summary", /^Default project/);
+  await expect(row(page, "labs")).toHaveAttribute("data-settings-summary", /set$/);
+  await expect(page.locator("[data-load-failed]")).toHaveCount(0);
   await line(page, "machines").click();
   await expect(page).toHaveURL(/\/settings\/team\/personal\/machines$/);
   const machines = section(page, "machines");
