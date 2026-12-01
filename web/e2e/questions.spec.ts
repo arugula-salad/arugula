@@ -186,6 +186,29 @@ test.describe("phone", () => {
     await expect(block.locator(".agent-tool .agent-tool-status").last()).toHaveText("completed");
   });
 
+  test("an ask's question shows in full in its row, not cut after two lines (Arugula #1750)", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await reset(page);
+    const id = await agent(page, "ask one");
+    const block = paneEl(page, id);
+    await expect(block.getByRole("dialog", { name: "Which colour do you prefer?" })).toBeVisible();
+    // phone.png's question (web/screenshots/demo_acp.py), in the block's ask row.
+    const question = "Three more tests sleep on the real clock. How should I handle them?";
+    const title = block.locator('.k-row[data-need="ask"] .k-row-title').first();
+    await title.evaluate((e, q) => (e.textContent = q), question);
+    const m = await title.evaluate((e) => {
+      const last = document.createRange();
+      last.setStart(e.firstChild!, e.textContent!.lastIndexOf(" ") + 1);
+      last.setEnd(e.firstChild!, e.textContent!.length);
+      const word = last.getBoundingClientRect();
+      const box = e.getBoundingClientRect();
+      return { cut: e.scrollHeight > e.clientHeight, lastShows: word.bottom <= box.bottom + 0.5 && word.right <= box.right + 0.5 };
+    });
+    expect(m.cut).toBe(false);
+    expect(m.lastShows).toBe(true);
+    await expect(title).toHaveText(question);
+  });
+
   test("Claude Code's question in a terminal, answered from the phone", async ({ page }) => {
     await reset(page);
     const [term] = await panes(page);
