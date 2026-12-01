@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devices, expect, test, type Page } from "@playwright/test";
 import type { PaneId } from "../src/shared/proto";
-import { inProject, menu, open, paneEl, panes, ready, reset, text } from "../e2e/helpers";
+import { inProject, menu, menuItem, open, paneEl, panes, ready, reset, text } from "../e2e/helpers";
 import { fixturePage } from "../e2e/fixture-page";
 import { HERE, LAUNCH, MINE, P, PERSONAL, ROOMS, STAFF } from "./team";
 import "../e2e/local-token";
@@ -244,6 +244,7 @@ function seedConversation(cwd: string) {
   say("Done: Store takes a Clock, the test uses a fake one, and sweep() drops expired sessions. All 6 tests pass, 50 runs in a row.");
   lines.push({ type: "ai-title", aiTitle: "Fix flaky expires_after_ttl", sessionId: id });
   writeFileSync(join(dir, `${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  return id;
 }
 
 function git(cwd: string, ...args: string[]) {
@@ -600,7 +601,7 @@ test.describe("blocks", () => {
   });
 
   test("a Claude Code conversation from a terminal", async ({ page }) => {
-    seedConversation(repo());
+    const id = seedConversation(repo());
     await open(page);
     await newSession(page, "claude");
     const [shell] = await panes(page);
@@ -608,11 +609,14 @@ test.describe("blocks", () => {
     await prompted(page, shell, 1);
     await line(page, shell, "cd ~/src/game-night && git log --oneline -3 && git status -sb");
     await prompted(page, shell, 2);
-    await menu(page, paneEl(page, shell), "Claude Code conversations…");
-    const dialog = page.getByRole("dialog", { name: "Claude Code conversations" });
-    await expect(dialog.getByText("Fix flaky expires_after_ttl")).toBeVisible();
+    await menu(page, paneEl(page, shell), "Your work…");
+    const dialog = page.getByRole("dialog", { name: "Your work" });
+    const row = dialog.locator(`[data-conversation="${id}"]`);
+    await expect(row.locator(".yw-first")).toHaveText("expires_after_ttl fails about one run in five on CI. find out why");
     const agents = await page.evaluate(() => window.__arugula.client.state!.panes.filter((p) => p.type === "agent").map((p) => p.id));
-    await dialog.getByText("Fix flaky expires_after_ttl").click();
+    await row.click();
+    await row.locator("[data-conv-more]").click();
+    await (await menuItem(page, "Open as agent block")).click();
     await expect(dialog).toBeHidden();
     const block = await page.evaluate(async (old) => {
       for (;;) {
@@ -729,7 +733,7 @@ test.describe("the app", () => {
     await proposalOverview(page);
     await page.screenshot({ path: join(out, "overview-proposal.png") });
     // Approved from Needs you: a receipt, and its room says what came of it.
-    const row = page.locator('[data-ov-needs] [data-need="approval"]');
+    const row = page.locator('[data-needs-list] [data-need="approval"]');
     await row.locator("button[aria-expanded]").first().click();
     await row.locator('[data-answer="0"]').click();
     await expect(row).toContainText("Approve by you");
