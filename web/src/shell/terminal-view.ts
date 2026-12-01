@@ -808,31 +808,43 @@ export class TerminalView {
     return this.term.modes.mouseTrackingMode !== "none";
   }
 
-  /** Resize once what was written before is drawn. xterm.js resizes at
-   * once but parses writes later, so a snapshot made at the old size, or
-   * output the program wrote before the new one, was drawn at the new
-   * size: on a phone taking a pane's size just after attaching, its
-   * cursor moves and repaints landed mid-scrollback (Arugula #1721). */
+  /** Writes xterm.js hasn't parsed yet. */
+  private unparsed = 0;
+
+  /** Resize now, or, with writes not yet parsed, once they are. xterm.js
+   * resizes at once but parses writes later, so a snapshot made at the
+   * old size, or output the program wrote before the new one, was drawn
+   * at the new size: on a phone taking a pane's size just after
+   * attaching, its cursor moves and repaints landed mid-scrollback
+   * (Arugula #1721). */
   resize(cols: number, rows: number) {
     if (cols <= 0 || rows <= 0 || (cols === this.cols && rows === this.rows)) return;
+    if (!this.unparsed) {
+      this.term.resize(cols, rows);
+      return;
+    }
     const size = { cols, rows };
     this.size = size;
-    this.term.write(NOTHING, () => {
+    this.write(NOTHING, () => {
       if (cols !== this.term.cols || rows !== this.term.rows) this.term.resize(cols, rows);
       if (this.size === size) this.size = null;
     });
   }
 
   write(data: Uint8Array, done?: () => void) {
-    this.term.write(data, done);
+    this.unparsed++;
+    this.term.write(data, () => {
+      this.unparsed--;
+      done?.();
+    });
   }
 
   /** A long write in pieces. xterm yields to the page between writes, never
    * inside one, and it takes split escapes and UTF-8 as they come. */
   writeInPieces(data: Uint8Array, done?: () => void) {
     let at = 0;
-    for (; data.length - at > WRITE_PIECE; at += WRITE_PIECE) this.term.write(data.subarray(at, at + WRITE_PIECE));
-    this.term.write(data.subarray(at), done);
+    for (; data.length - at > WRITE_PIECE; at += WRITE_PIECE) this.write(data.subarray(at, at + WRITE_PIECE));
+    this.write(data.subarray(at), done);
   }
 
   /** Before a snapshot of the screen alone, after falling behind: keep the
