@@ -1,10 +1,12 @@
-// The Overview on a phone, either way up (Arugula #1714): its views in the
-// row under the top bar, as a board's Lanes | Steps are: the Overview
-// (Boards first), Needs you, the chief of staff, then the tabs the chief of
-// staff placed (a stand-up, usage, weekly), each one tap away. At a
-// desktop's width it's as it was: its tabs over the panes, Needs you and the
-// panel beside them, and no views of the phone's. On the Overview's fixture
-// (./overview-fixture.ts), its layout made up (./place-layout-fake.ts).
+// The Overview on a phone, either way up (Arugula #1714), as a machine's
+// panes are (#815): one pane at a time, the whole screen under the bars,
+// a swipe sideways to the next or previous: the chief of staff first, then
+// Needs you, Boards and the tabs the chief of staff placed (a stand-up,
+// usage, weekly). The row under the top bar names the pane (a menu of them
+// all) with the machine's dots. At a desktop's width it's as it was: its
+// tabs over the panes, Needs you and the panel beside them. On the
+// Overview's fixture (./overview-fixture.ts), its layout made up
+// (./place-layout-fake.ts).
 import { writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { overview, P, say } from "./overview-fixture";
@@ -46,45 +48,76 @@ for (const size of PHONES)
   test.describe(size.name, () => {
     test.use({ viewport: size.viewport, hasTouch: true, isMobile: true });
 
-    test("the Overview's views: Boards first, then Needs you, the chief of staff and the placed tabs, each a tap away", async ({ page }, info) => {
+    test("one pane at a time, the whole screen: the chief of staff first, a swipe to Needs you, Boards and each placed tab", async ({ page }, info) => {
       test.setTimeout(90_000);
       const tabs = await open(page);
-      const views = page.locator("[data-ov-views]");
-      await expect(views.getByRole("tab")).toHaveCount(3 + PLACED.length);
-      await page.screenshot({ path: info.outputPath("overview-phone.png") });
-      await expect(views.getByRole("tab").nth(0)).toHaveText("Overview");
-      await expect(views.getByRole("tab").nth(0)).toHaveAttribute("aria-selected", "true");
-      await expect(views.getByRole("tab").nth(1)).toHaveText("Needs you1");
-      await expect(views.getByRole("tab").nth(2)).toHaveText("Chief of staff");
-      // The Overview is its title line over Boards: nothing above them.
-      await expect(page.locator("[data-ov-boards-pane]")).toBeVisible();
-      await inView(page, "[data-ov-title]");
-      await expect(page.locator("[data-needs-list]")).toHaveCount(0);
-      await expect(page.locator("[data-kit=panel]")).toHaveCount(0);
+      const pager = page.locator("[data-ov-pager]");
+      const shown = (id: string) => expect(pager).toHaveAttribute("data-ov-pager", id);
+      const cdp = await page.context().newCDPSession(page);
+      /** A finger drawn sideways across the middle of the shown pane, as on a machine's (phone.spec.ts). */
+      const swipe = async (dx: number) => {
+        const box = (await pager.boundingBox())!;
+        const x = box.x + box.width / 2 - dx / 2;
+        const y = box.y + Math.min(box.height / 2, 120);
+        const touch = (type: string, i: number) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: x + (dx * i) / 8, y }] });
+        await touch("touchStart", 0);
+        for (let i = 1; i <= 8; i++) await touch("touchMove", i);
+        await touch("touchEnd", 8);
+        await page.waitForTimeout(400);
+      };
+      const ORDER = ["ov:chief", "ov:needs", "home", ...tabs];
 
-      await views.getByRole("tab", { name: /Needs you/ }).click();
-      await expect(page.locator('[data-need-item="fy_standup"]')).toBeVisible();
-      await inView(page, "[data-needs-list]");
-      await expect(page.locator("[data-ov-boards-pane]")).toHaveCount(0);
-      await page.screenshot({ path: info.outputPath("overview-phone-needs.png") });
-
-      await views.getByRole("tab", { name: "Chief of staff" }).click();
-      await expect(page.locator("[data-kit=panel]")).toBeVisible();
-      await inView(page, "[data-kit=panel]");
+      // The chief of staff first, the whole screen under the bars; the row says where, and that Needs you has one.
+      await shown("ov:chief");
+      await expect(page.locator("[data-ov-pager-name]")).toContainText("Chief of staff");
+      await expect(page.locator("[data-ov-pager-needs]")).toHaveText("· Needs you 1");
+      await expect(page.locator("[data-ov-pager-pos] .pane-dots i")).toHaveCount(ORDER.length);
+      await expect(page.locator("[data-ov-pager-pos] .pane-count")).toHaveText(`1/${ORDER.length}`);
+      const panel = page.locator("[data-kit=panel]");
+      await expect(panel).toBeVisible();
+      const [p, vp] = [(await pager.boundingBox())!, page.viewportSize()!];
+      expect(p.y + p.height).toBeLessThanOrEqual(vp.height + 1);
+      expect(p.height).toBeGreaterThanOrEqual(Math.min(220, vp.height * 0.5));
+      // On a phone on its side the panel keeps its own height (Arugula #1618), and the pane scrolls.
+      expect((await panel.boundingBox())!.y).toBeLessThan(vp.height / 2);
       await page.screenshot({ path: info.outputPath("overview-phone-chief.png") });
 
+      // The first: nothing before it, so a swipe back rubber-bands.
+      await swipe(250);
+      await shown("ov:chief");
+
+      await swipe(-250);
+      await shown("ov:needs");
+      await expect(page.locator('[data-need-item="fy_standup"]')).toBeVisible();
+      await expect(page.locator("[data-ov-pager-pos] .pane-count")).toHaveText(`2/${ORDER.length}`);
+      await expect(page.locator("[data-ov-pager-needs]")).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath("overview-phone-needs.png") });
+
+      await swipe(-250);
+      await shown("home");
+      await expect(page.locator("[data-ov-boards-pane]")).toBeVisible();
+      await expect(page.locator("[data-ov-title]")).toBeVisible();
+      await page.screenshot({ path: info.outputPath("overview-phone-boards.png") });
+
       for (const [i, title] of PLACED.entries()) {
-        const t = views.locator(`[data-tab="${tabs[i]}"]`);
-        await t.click();
-        await expect(t).toHaveAttribute("aria-selected", "true");
-        await expect(page.locator(".k-pane-title", { hasText: title })).toBeVisible();
+        await swipe(-250);
+        await shown(tabs[i]!);
+        await expect(page.locator("[data-ov-pager-name]")).toContainText(title);
         await expect(page.locator(".k-pane-body", { hasText: `The pdc_${i}` })).toBeVisible();
-        await inView(page, "[data-kit=tree-panes]");
       }
       await page.screenshot({ path: info.outputPath("overview-phone-weekly.png") });
+      // The last: nothing after it.
+      await swipe(-250);
+      await shown(tabs.at(-1)!);
+      // Back the way it came.
+      await swipe(250);
+      await shown(tabs.at(-2)!);
 
-      await views.getByRole("tab", { name: "Overview" }).click();
-      await expect(page.locator("[data-ov-boards-pane]")).toBeVisible();
+      // Its name opens a menu of them all: one tap more to any.
+      await page.locator("[data-ov-pager-name]").click();
+      await page.locator('[data-ov-pane-pick="ov:chief"]').click();
+      await shown("ov:chief");
+      await expect(panel).toBeVisible();
     });
   });
 
