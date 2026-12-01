@@ -163,9 +163,9 @@ a.k-row-line {
 .k-row.is-need .k-row-kind {
   color: var(--needs);
 }
-/* A need's kind is its word; its question wraps to two lines, then cuts (Arugula #1738). */
+/* A need's kind sits by its question, which wraps to two lines, then cuts (Arugula #1738). */
 .k-row[data-need] .k-row-kind {
-  width: auto;
+  text-align: right;
 }
 .k-row[data-need] .k-row-title {
   display: -webkit-box;

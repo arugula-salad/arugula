@@ -127,13 +127,14 @@ test("an ask's long question gets the line's width and wraps before it's cut (Ar
       const words = document.createRange();
       words.selectNodeContents(kind);
       return {
-        slack: kind.getBoundingClientRect().width - words.getBoundingClientRect().width,
+        gap: title.getBoundingClientRect().left - words.getBoundingClientRect().right,
         lines: Math.round(title.clientHeight / parseFloat(getComputedStyle(title).lineHeight)),
         share: title.clientWidth / line.clientWidth,
       };
     });
-    // The kind takes only its word; the question two lines, most of the line.
-    expect(m.slack, `at ${width}`).toBeLessThanOrEqual(1);
+    // No more than the kit's gap between the kind's word and the question (a third
+    // of the screen puts the kind under it); the question two lines, most of the line.
+    expect(m.gap, `at ${width}`).toBeLessThanOrEqual(10);
     expect(m.lines, `at ${width}`).toBe(2);
     expect(m.share, `at ${width}`).toBeGreaterThan(0.5);
   }
