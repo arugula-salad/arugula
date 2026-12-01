@@ -47,6 +47,8 @@ export function OpenAnything<T>({
 }) {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
+  // Why the last pick didn't open (a new shell its machine refused).
+  const [failed, setFailed] = useState("");
   const [found, setFound] = useState<{ words: string; by: Partial<Record<OpenKind, Found<T>[]>>; waiting: Set<OpenKind> }>({ words: "", by: {}, waiting: new Set() });
   const box = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -85,9 +87,12 @@ export function OpenAnything<T>({
   const choose = async (f: Found<T>) => {
     if (busy) return;
     setBusy(true);
+    setFailed("");
     try {
       const t = typeof f.take === "function" ? await (f.take as () => Promise<T | null>)() : f.take;
       if (t !== null) await pick(t);
+    } catch (e) {
+      setFailed(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -125,6 +130,11 @@ export function OpenAnything<T>({
         }}
       />
       {children}
+      {failed && (
+        <p class="control-error" role="alert" data-open-anything-failed>
+          {failed}
+        </p>
+      )}
       <div ref={list} class="open-anything-list" inert={busy}>
         {groups.map(({ s, rows, fresh, reading }) => (
           <section key={s.kind} class="open-anything-group" data-open-anything-kind={s.kind}>

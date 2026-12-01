@@ -120,7 +120,7 @@ export function usePlaceSources(project: string, own: Own = {}, here?: string): 
       fresh: (q) =>
         newShell && q.only === null
           ? machines
-              .map((m): F => ({ key: `new:${m.machine}`, kind: "terminal", label: `New shell on ${m.name}`, take: () => newShell(m.machine).then((n) => pane("terminal", `%${n}`, `${m.name} shell`, m.machine), () => null) }))
+              .map((m): F => ({ key: `new:${m.machine}`, kind: "terminal", label: `New shell on ${m.name}`, take: () => newShell(m.machine).then((n) => pane("terminal", `%${n}`, `${m.name} shell`, m.machine), (e: unknown) => { throw new Error(`Couldn't start a shell on ${m.name}: ${e instanceof Error ? e.message : String(e)}`); }) }))
               .filter((f) => !q.words || score(f, q.words) !== null)
               .slice(0, 3)
           : [],

@@ -521,6 +521,26 @@ test("Open anything: an address is a web page, Enter opens the top one, the arro
   await expect(sheet).toHaveCount(0);
 });
 
+test("New shell on a machine starts a shell there and places it; one the machine refuses says why in the sheet (Arugula #1713)", async ({ page }) => {
+  // dust is the suite's daemon (app-frame-page's `__machines`).
+  await page.addInitScript(() => void ((window as unknown as { __machines: unknown }).__machines = [{ machine: "m_suite", name: "dust" }]));
+  const l = await openBoard(page);
+  await page.locator("[data-place-add]").click();
+  const sheet = page.locator("[data-add-pane-sheet]");
+  const row = sheet.locator('[data-open-anything-row="new:m_suite"] .k-row-line');
+  await expect(row).toHaveText(/New shell on dust/);
+  // Refused: the machine's reason, in the sheet, which stays open.
+  await page.route("**/api/run", (r) => r.fulfill({ status: 503, json: { error: "too many panes" } }), { times: 1 });
+  await row.click();
+  await expect(sheet.locator("[data-open-anything-failed]")).toHaveText("Couldn't start a shell on dust: too many panes");
+  const shown = l.posted.length;
+  // Started: a real shell on the daemon, right of the board.
+  await row.click();
+  await expect.poll(() => l.posted.length).toBeGreaterThan(shown);
+  expect(l.posted.at(-1)).toMatchObject({ op: "show", pane: { kind: "terminal", ref: expect.stringMatching(/^%\d+$/), machine: "m_suite", title: "dust shell" }, beside: "lanes", edge: "right" });
+  await expect(sheet).toHaveCount(0);
+});
+
 test("adding a pane is the layout's, as on Machines: no + pane in the board's header; a pane's + adds beside it, an empty tab offers one (#1589)", async ({ page }) => {
   const l = await openBoard(page);
   await expect(page.locator("[data-board-head] [data-place-add], .board-desk-head [data-place-add]")).toHaveCount(0);
