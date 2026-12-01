@@ -629,6 +629,18 @@ function AgentBlock({ client, id, s }: { client: Client; id: PaneId; s: AgentSta
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   });
+  // The log shrinks when an ask's card opens (or grows) under it: it keeps
+  // its end in view, so the last message ends above the card (Arugula #1752).
+  const log = !!s;
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [log]);
   if (!s) return <BlockLoading what="the agent" />;
   const tools = s.entries.filter((e) => e.type === "tool");
   const liveFrom = tools.length > LIVE_TERMINALS ? (tools[tools.length - LIVE_TERMINALS] as Tool).id : null;

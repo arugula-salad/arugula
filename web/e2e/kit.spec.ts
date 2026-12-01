@@ -181,6 +181,28 @@ test("on a phone an ask's question shows in full; on a desktop it's cut after tw
   expect(long.lines).toBeGreaterThan(2);
 });
 
+test("on a phone an open ask's line is mark, kind and who, over its question at full width (Arugula #1752)", async ({ page }) => {
+  await open(page);
+  const ask = section(page, "need-row").locator('[data-need="ask"][data-open]').first();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ask.locator(".k-row-title").evaluate((e) => (e.textContent = "Three more tests sleep on the real clock. How should I handle them?"));
+  const m = await ask.locator(".k-row-line").evaluate((line) => {
+    const box = (s: string) => line.querySelector(s)!.getBoundingClientRect();
+    const metas = [...line.querySelectorAll(".k-row-meta")].map((e) => e.getBoundingClientRect());
+    const answer = line.parentElement!.querySelector(".k-row-body button")!.getBoundingClientRect();
+    return { line: line.getBoundingClientRect(), pad: parseFloat(getComputedStyle(line).paddingLeft), mark: box(".k-state"), kind: box(".k-row-kind"), title: box(".k-row-title"), metas, answer };
+  });
+  // The kind right after the mark, at the kit's gap; the answers from the question's edge.
+  expect(m.kind.left - m.mark.right).toBeLessThanOrEqual(10.5);
+  expect(Math.abs(m.answer.left - m.title.left)).toBeLessThanOrEqual(0.5);
+  // One line: the kind and who and when sit level with the mark, who and when at its end.
+  for (const b of [m.kind, ...m.metas]) expect(Math.abs(b.top + b.height / 2 - (m.mark.top + m.mark.height / 2))).toBeLessThanOrEqual(2);
+  expect(m.metas.at(-1)!.right).toBeGreaterThan(m.line.right - m.pad - 2);
+  // The question under it, from the line's content edge.
+  expect(m.title.top).toBeGreaterThanOrEqual(Math.max(m.kind.bottom, m.mark.bottom));
+  expect(Math.abs(m.title.left - (m.line.left + m.pad))).toBeLessThanOrEqual(0.5);
+});
+
 test("tabs, choice, composer and sheet work by keyboard", async ({ page }) => {
   await open(page);
   const tabs = section(page, "tabs");

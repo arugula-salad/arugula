@@ -803,6 +803,29 @@ test.describe("phone", () => {
     const agent = await agentBlock(page);
     await atPane(page, agent);
     await expect(page.getByText("Inject the clock everywhere")).toBeVisible();
+    // The card's line is one line, its question under it from the content's
+    // edge, and the conversation's last message ends above it (Arugula #1752).
+    await settled(page, 500);
+    const at = await page.locator(".agent-asks").evaluate((asks) => {
+      const line = asks.querySelector(".k-row-line")!;
+      const box = (e: Element) => e.getBoundingClientRect();
+      const log = asks.parentElement!.querySelector(".agent-log")!;
+      return {
+        heads: [".k-state", ".k-row-kind", ".k-row-meta"].map((s) => box(line.querySelector(s)!).top),
+        markGap: box(line.querySelector(".k-row-kind")!).left - box(line.querySelector(".k-state")!).right,
+        // Each row of answers' first button (Skip sits after Submit).
+        answers: [...asks.querySelectorAll(".k-row-body button")].map(box).filter((b, i, all) => i === 0 || b.top !== all[i - 1].top).map((b) => b.left),
+        title: box(line.querySelector(".k-row-title")!),
+        edge: box(line).left + parseFloat(getComputedStyle(line).paddingLeft),
+        lastBottom: box(log.lastElementChild!).bottom,
+        card: box(asks).top,
+      };
+    });
+    expect(Math.max(...at.heads) - Math.min(...at.heads)).toBeLessThanOrEqual(6);
+    expect(Math.abs(at.title.left - at.edge)).toBeLessThanOrEqual(0.5);
+    expect(at.markGap).toBeLessThanOrEqual(10.5);
+    for (const x of at.answers) expect(Math.abs(x - at.title.left)).toBeLessThanOrEqual(0.5);
+    expect(at.lastBottom).toBeLessThanOrEqual(at.card);
     await page.screenshot({ path: join(out, "phone.png") });
     await atPane(page, tests);
     await page.locator(".sheet-button").click();
