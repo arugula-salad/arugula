@@ -139,6 +139,25 @@ test("/docs goes to the current project's Docs", async ({ page }) => {
   await expect(titles(page)).toHaveCount(4);
 });
 
+test("Linked takes a board that links the Doc as it does, without a reload (#1736)", async ({ page }) => {
+  const id = "pdc_aaaa0010";
+  const d = docOf(SITE, id, "Gift cards plan", "acct_a", HOUR);
+  const view = { doc: d, sections: [{ id: "s1", heading: "Goal", intent: "", body: "Sell gift cards.", rev: 1 }], assets: [], writer: true, deleter: true, link: null };
+  const json = (r: Route, body: unknown) => r.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  let linked: unknown[] = [];
+  await open(page, `/p/${SITE}/docs/${id}`, team(), async () => {
+    await page.route(new RegExp(`/api/projects/[^/]+/docs/${id}/boards$`), (r) => json(r, { boards: linked }));
+    await page.route(new RegExp(`/api/projects/[^/]+/docs/${id}$`), (r) => json(r, view));
+  });
+  const toc = page.locator("[data-doc-toc]");
+  await expect(toc.locator("[data-doc-toc-go]")).toHaveText(["Goal"]);
+  await expect(toc.locator("[data-doc-board]")).toHaveCount(0);
+  // A board links it: control says that board changed, not the Doc.
+  linked = [{ board: "brd_aaaa0003", title: "Gift cards", strip: true, rows: 0 }];
+  await page.evaluate(() => (window as unknown as { __chat: { heard(ev: unknown): void } }).__chat.heard({ type: "object", target: "brd_aaaa0003" }));
+  await expect(toc.locator("[data-doc-board=brd_aaaa0003]")).toContainText("Gift cards");
+});
+
 test("a Doc opens as its paper with its contents beside it: On this page scrolls to a section, and Linked is its boards", async ({ page }) => {
   const id = "pdc_aaaa0009";
   const d = docOf(SITE, id, "Launch checklist", "acct_a", HOUR);

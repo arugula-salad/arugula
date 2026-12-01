@@ -126,6 +126,14 @@ export function WorkSlot({ machine, pane, reach, watch }: { machine: string; pan
   useSlot(view, ref);
   // Its stream comes though its tab isn't the one the client shows.
   useEffect(() => (info ? client!.drawAlone(id) : undefined), [client, !!info, id]);
+  // A block (an agent's) is sent to a page only while the page views it
+  // (#739), and this client views no tab: it views the block's, at the
+  // size it has, so its turns come as they happen (Arugula #1736). A
+  // terminal's tab is viewed as it's fitted, below.
+  const blockTab = info && info.type !== "terminal" ? client!.tabOfPane(id) : undefined;
+  useEffect(() => {
+    if (blockTab) client!.view(blockTab.id, blockTab.cols, blockTab.rows, id, false);
+  }, [client, id, blockTab?.id]);
   const readOnly = !!watch || (!!info && !mayAnswer(client!, id));
   // A pane you watch takes no keys: they stop here, before its terminal hears them.
   useEffect(() => {
