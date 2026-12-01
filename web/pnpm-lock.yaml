@@ -29,9 +29,6 @@ importers:
       '@fontsource-variable/big-shoulders-display':
         specifier: ^5.3.0
         version: 5.3.0
-      '@fontsource/barlow-condensed':
-        specifier: ^5.3.0
-        version: 5.3.0
       '@lezer/highlight':
         specifier: ^1.2.5
         version: 1.2.5
@@ -113,9 +110,6 @@ packages:
 
   '@fontsource-variable/big-shoulders-display@5.3.0':
     resolution: {integrity: sha512-7k1REXMZFEa7gSWOURbmCJW5Gv9D0EbEFQgosZidM8Ob/qpPlK96vqyIzCTnNZ/C0XFZWxeKU53D3QdeHctYCA==}
-
-  '@fontsource/barlow-condensed@5.3.0':
-    resolution: {integrity: sha512-RA7MmIx0v3eQ6Gcf74qLVLOwLB0GpPOzx+eU9iG/AmCnSJGcIWYeU8y6CEMGZ210MGwGg5CZhzLkkvyZdTTk1g==}
 
   '@lezer/common@1.5.3':
     resolution: {integrity: sha512-H0iErY4e43LpXbYDyBci5W4v/RwTgGV3YzYOlJPiGZ8RY8w51kVE+xLn1tg3Z6UmSfyETvtsUK3r7YsgDQEI7Q==}
@@ -786,8 +780,6 @@ snapshots:
       w3c-keyname: 2.2.8
 
   '@fontsource-variable/big-shoulders-display@5.3.0': {}
-
-  '@fontsource/barlow-condensed@5.3.0': {}
 
   '@lezer/common@1.5.3': {}
 
