@@ -1720,11 +1720,6 @@ button.att {
   border: 1px solid color-mix(in srgb, var(--review) 40%, transparent);
 }
 
-.host-seen {
-  color: var(--ink-dim);
-  font-size: var(--text-meta);
-}
-
 .host-picker {
   gap: 8px;
 }
@@ -2491,11 +2486,6 @@ button.agent-image {
 
 .agent-image.missing {
   font-size: var(--text-meta);
-  color: var(--ink-dim);
-}
-
-.agent-empty {
-  margin: auto;
   color: var(--ink-dim);
 }
 

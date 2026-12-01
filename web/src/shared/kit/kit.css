@@ -163,7 +163,8 @@ a.k-row-line {
 .k-row.is-need .k-row-kind {
   color: var(--needs);
 }
-/* A need's kind sits by its question: two lines, then cut (#1738); on a phone, all of it (Arugula #1750). */
+/* A need's kind sits by its question: two lines, then cut (#1738); on a phone, all of it (Arugula #1750).
+   An open one on a phone is one line, mark, kind, then who and when at its end, over the question, full width (Arugula #1752). */
 .k-row[data-need] .k-row-kind {
   text-align: right;
 }
@@ -177,6 +178,21 @@ a.k-row-line {
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   .k-row[data-need] .k-row-title {
     display: block;
+  }
+  .k-row[data-need][data-open] .k-row-line {
+    flex-wrap: wrap;
+    padding-block: 6px;
+  }
+  .k-row[data-need][data-open] .k-row-kind {
+    width: auto;
+    margin: 0;
+  }
+  .k-row[data-need][data-open] .k-row-title {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .k-row[data-need][data-open] .k-row-title + .k-row-meta {
+    margin-left: auto;
   }
 }
 /* A teammate's need row is neutral (Arugula #1469): its mark isn't amber. */
