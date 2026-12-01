@@ -83,6 +83,27 @@ test("the chief of staff opens a Doc beside Boards without taking the focus; Boa
   await page.screenshot({ path: info.outputPath("overview-layout-doc.png") });
 });
 
+test("collapsing the side hands its width to the work, with or without panes beside Boards; opening it takes the width back (#1722)", async ({ page }, info) => {
+  const l = await open(page);
+  const main = async () => (await page.locator("[data-ov-main]").boundingBox())!.width;
+  for (const beside of [false, true]) {
+    if (beside) {
+      await l.lead(doc(1));
+      await expect(page.locator(".ov.is-beside")).toBeVisible();
+    }
+    const [wide, s] = [await main(), await side(page)];
+    await page.locator("[data-panel-collapse]").click();
+    await expect(page.locator("[data-panel-shut]")).toBeVisible();
+    expect(await side(page)).toBeLessThan(60);
+    // The work grows by the side's width, less the strip's.
+    expect(Math.abs(await main() - wide - (s - (await side(page))))).toBeLessThan(2);
+    await page.screenshot({ path: info.outputPath(`overview-collapsed${beside ? "-beside" : ""}.png`) });
+    await page.locator("[data-panel-open]").click();
+    await expect(page.locator("[data-kit=panel]")).toBeVisible();
+    expect(Math.abs(await main() - wide)).toBeLessThan(2);
+  }
+});
+
 test("busy in the last 4 seconds, the chief of staff's pane arrives quietly with a dot; looking at it takes the dot", async ({ page }) => {
   const l = await open(page);
   await page.locator("[data-ov-title] h1").click();

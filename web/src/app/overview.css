@@ -273,6 +273,10 @@
   .ov:not(.phone) {
     grid-template-rows: minmax(0, 1fr);
   }
+  /* Collapsed, the side is its strip and the work takes the rest (#1722). */
+  .ov:not(.phone):has(> .ov-side > .k-panel-col.is-shut) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
   /* The page's own section is no frame around it (#1588): the work's
      section and the panel are the page's, on the board's and the card's
      lines, and the work's runs to the foot as the panel does. */

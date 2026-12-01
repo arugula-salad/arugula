@@ -44,6 +44,11 @@
   grid-template-columns: minmax(0, 3fr) minmax(280px, 1fr);
 }
 
+/* Collapsed, the side is its strip and the work takes the rest (#1722). */
+.board-desk:has(> .board-desk-side > .k-panel-col.is-shut) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 /* On a phone the tabs' + sits at their end, not on a line of its own
    (Arugula #1619). */
 .platform-main[data-phone] .board-desk-tabs {
