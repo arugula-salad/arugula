@@ -787,6 +787,23 @@ screenshots:
     (cd web && SHOTS_OUT="$img" pnpm exec playwright test -c screenshots.config.ts)
     scripts/webp "$img"
 
+# One scripted take on the screenshots' demo (web/screenshots/recording.spec.ts),
+# encoded by web/screenshots/encode.sh into SITE_DIR's public/video and img.
+# The launch recording, its 10 s loop and the README's tour GIF (Arugula #1378).
+recording:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    site="${SITE_DIR:-{{justfile_directory()}}/../site}"
+    [ -d "$site/apps/site/public/img" ] || { echo "$site isn't a checkout of arugula-salad/site: set SITE_DIR" >&2; exit 1; }
+    public="$(cd "$site/apps/site/public" && pwd)"
+    take="$(mktemp -d)"
+    (cd web && pnpm run build)
+    # As the specs' daemons: ../target/debug, a link to CARGO_TARGET_DIR's.
+    {{just_executable()}} e2e-build
+    (cd web && REC_OUT="$take" pnpm exec playwright test -c recording.config.ts)
+    web/screenshots/encode.sh "$take" "$public"
+    rm -rf "$take"
+
 # The local Docker test stack (testnet/README.md): up|test|break|measure|down [profile] [claim...].
 testnet cmd="test" profile="ssh" *claims:
     #!/usr/bin/env bash
