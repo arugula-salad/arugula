@@ -16,6 +16,7 @@
     {"method":"DELETE","path":"/api/boards/{id}/grant","auth":"session","clients":["page","native"]},
     {"method":"POST","path":"/api/boards/{id}/reopen","auth":"session","clients":["page","cli","native"]},
     {"method":"POST","path":"/api/boards/{id}/rows/{row}/ask","auth":"session","clients":["page","cli","native"]},
+    {"method":"POST","path":"/api/boards/{id}/rows/{row}/ask/withdraw","auth":"session","clients":["page","cli","native"]},
     {"method":"DELETE","path":"/api/boards/{id}/rows/{row}/hold","auth":"session","clients":["page","native"]},
     {"method":"PUT","path":"/api/boards/{id}/rows/{row}/hold","auth":"session","clients":["page","native"]},
     {"method":"PUT","path":"/api/boards/{id}/rows/{row}/lane","auth":"session","clients":["page","native"]},

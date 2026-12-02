@@ -963,6 +963,74 @@
         }
       }
     },
+    "/api/boards/{id}/rows/{row}/ask/withdraw": {
+      "post": {
+        "operationId": "POST_api_boards_id_rows_row_ask_withdraw",
+        "x-arugula-clients": [
+          "page",
+          "cli",
+          "native"
+        ],
+        "security": [
+          {
+            "deviceSignature": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardView"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "row",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithdrawAsk"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/boards/{id}/rows/{row}/hold": {
       "put": {
         "operationId": "PUT_api_boards_id_rows_row_hold",
@@ -7361,7 +7429,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "An agent's card on the row's issue (Arugula #1469): `todo` (its\n`question` is what it asked to be done, its `answer` Done or\nCan't) or `approval` (Approve or Deny); `withdrawn` (Arugula\n#1627): a board ask taken back unanswered, its `answer`\n[`ASK_WITHDRAWN`], `answered_by` who took it back and `note` why.\nNone: a board ask answered.",
+            "description": "An agent's card on the row's issue (Arugula #1469): `todo` (its\n`question` is what it asked to be done, its `answer` Done or\nCan't) or `approval` (Approve or Deny); `withdrawn` (Arugula\n#1627): a board ask taken back unanswered, its `answer`\n[`ASK_WITHDRAWN`], `answered_by` who took it back (a person, or an\nagent and its machine) and `note` why.\nNone: a board ask answered.",
             "type": [
               "string",
               "null"
@@ -16845,6 +16913,19 @@
           "name",
           "until"
         ],
+        "type": "object"
+      },
+      "WithdrawAsk": {
+        "additionalProperties": false,
+        "description": "[`BOARD_ROW_ASK_WITHDRAW`]'s and [`AGENT_BOARD_ROW_ASK_WITHDRAW`]'s body: why it is taken back, on one line of\nat most [`ASK_NOTE_MAX`] characters (\"answered in chat: A, see seq 362\").",
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "WithheldRepo": {
