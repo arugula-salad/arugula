@@ -24,6 +24,9 @@ just e2e         # the browser tests (run them if you touched web/)
 
 - Open an issue first for anything bigger than a small fix, so we can agree
   on the shape before you spend time on it.
+- Adding a block type (a pane that isn't a terminal, like a PR or a Doc)?
+  [docs/block-types.md](docs/block-types.md) walks through it, with a
+  checklist of every file to touch and the tests to run.
 - Keep a pull request to one change, with tests where it changes behaviour,
   and docs updated if they'd become wrong.
 - CI doesn't run on pull requests: it runs on our own machines, on every

@@ -202,7 +202,7 @@ nothing marked `mux:` names the edge or the block kinds.
   conversations (`conversations/`, in `arugulad-agent`), the IDE bridge (`ide/` in `arugulad-editor`, the mux's half in `mux:ide/`), invites
   (`invite/`, in `arugulad-invite`), board pins (`board_block.rs`),
   configured agent harnesses
-  (`mux:inventory.rs`).
+  (`mux:inventory.rs`). Adding a block type: [docs/block-types.md](docs/block-types.md).
 - **Reach:** other daemons (`hosts.rs`), machines that aren't this host
   (`mux:labs/machine.rs`), sandbox providers (the trait in `mux:provider/`,
   the `sandbox-providers` flag's gate on the one in use, `provider_gate.rs`; the
