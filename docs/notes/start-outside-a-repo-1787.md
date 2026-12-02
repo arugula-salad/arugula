@@ -1,6 +1,6 @@
 ---
 section: Fixed
-title: A chief of staff outside a repo can get an agent started on an issue
+title: A chief of staff outside a repo can start agents
 line: Approving a start asked by a chief of staff in a folder that isn't a repo now starts the agent in a worktree of the project's clone on that machine, or says up front that there is none.
 headline: no
 ---
