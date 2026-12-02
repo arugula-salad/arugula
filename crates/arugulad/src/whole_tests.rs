@@ -128,6 +128,34 @@ fn the_chief_of_staff_puts_what_waits_on_its_person_in_a_tab_of_the_overview() {
     assert!(section.contains("`in_place_of` `boards`"), "{section}");
 }
 
+/// The chief of staff uses what Arugula has (Arugula #1761): standing
+/// watches it never re-arms, one thread's `chat.reply` rather than a room,
+/// `deploy.ended`, board asks with options, `blocks` links for gates, and
+/// no heartbeat. No answer needs a watch (#1465).
+#[test]
+fn the_chief_of_staff_uses_standing_watches_asks_and_gates() {
+    register();
+    let text = arugulad_control_tools::chief_of_staff_on_a_machine(None);
+    let from = text.find("5. **Keep the doorbells.**").expect("the doorbells step");
+    let bells = &text[from..text[from..].find("\n6. ").map_or(text.len(), |n| from + n)];
+    for want in [
+        "`standing` true",
+        "`deploy.ended`",
+        "`board.wait.changed`",
+        "`event` `chat.reply`, `match` `{\"room\": \"<brd_…>\", \"thread\": <its seq>}`",
+        "**No heartbeat.**",
+        "Never watch `chat.posted`",
+    ] {
+        assert!(bells.contains(want), "{want}: {bells}");
+    }
+    assert!(!text.contains("`event` `ask.answered`, `match`"), "a card's answer needs no watch: {text}");
+    let decide = text.lines().find(|l| l.starts_with("- **A decision for your person**")).expect("decisions");
+    assert!(decide.contains("`board_write` kind `ask`") && decide.contains("`options`"), "{decide}");
+    let from = text.find("## Gates and milestones").expect("the gates section");
+    let gates = &text[from..text[from + 1..].find("\n## ").map_or(text.len(), |n| from + 1 + n)];
+    assert!(gates.contains("`link` kind `blocks`") && gates.contains("Ready line"), "{gates}");
+}
+
 /// A board's lead that asks for a wider grant hears the answer in the
 /// board channel, never in staff (Arugula #1461, #1536): the chief of staff leads
 /// staff, so a post there reaches only itself. Both recipes say so.
