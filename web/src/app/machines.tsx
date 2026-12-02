@@ -141,6 +141,11 @@ export function appMachinePanes(session: () => AppSession | null): NonNullable<P
   };
 }
 
+/** `PlatformApi.openForge` over `session` (#1800). */
+export function appOpenForge(session: () => AppSession | null): NonNullable<PlatformApi["openForge"]> {
+  return async (pr) => (await load()).openForge(pr, session());
+}
+
 /** `PlatformApi.Inbox` over `session` (Lift 6d, #1486): the Inbox, in a
  * chunk of its own, drawn at once; a pane's ask answers in place once the
  * machines are reached, and opens its pane while they aren't (or can't be:
