@@ -29,14 +29,14 @@ Every agent starts knowing nothing. Its prompt says:
 
 - **Its issue**, `#N` and its title, and what "done" means for it (the issue's "Done when").
 - **What it builds on**: the PRs and issues already merged that it uses, by number, with the files or calls it'll touch.
-- **Its siblings**: the other agents working now, each one's issue and what it builds. They reach each other with `post_thread`, `room` = the sibling issue's `iss_…` id (`forge_read` kind `issue` gives it). Whoever merges second rebases.
+- **Its siblings**: the other agents working now, each one's issue and what it builds. They reach each other with `post_thread`, `room` = the sibling issue's id (`iss_…`, or `fi_…` for a Plane item; `forge_read` kind `issue` gives it). Whoever merges second rebases.
 - **The project's rules**, the ones that apply to this work: where it works, how it builds and tests, what goes in a PR.
 - **The board**: its `brd_…` id. Its standing instructions already say to report in its issue's thread, where you hear it, and what goes in the board channel: don't tell it to post its reports there.
 - **How it ends a turn**: "Don't merge. End your turn with your PR link(s), checks, what you tested and what you didn't, and whether a server release is needed." Product questions (wording people see, defaults, what's allowed) come back as 2 to 4 options with a recommendation; engineering choices are its own, written in its PR.
 
 ## Talk to them
 
-Each issue agent leads its issue's thread, and you talk with it there. To tell one something, `post_thread` with `room` = its issue's `iss_…` id. It gets that as its next prompt, wherever it runs. Its own posts in that thread (its plan, questions, "PR up", "ready to queue: #N") reach you as prompts, each labelled with its issue: answer in the same thread. Issue agents post with `signal: "pr_ready"` when their PR is up, and `blocked` when they need you. Each post wakes you, so there's nothing to watch for, and never `agent.idle`, which fires at every turn end. Keep the issue's thread for that issue's work, so a person who reads it later sees the whole story.
+Each issue agent leads its issue's thread, and you talk with it there. To tell one something, `post_thread` with `room` = its issue's id (`iss_…`, or a Plane item's `fi_…`). It gets that as its next prompt, wherever it runs. Its own posts in that thread (its plan, questions, "PR up", "ready to queue: #N") reach you as prompts, each labelled with its issue: answer in the same thread. Issue agents post with `signal: "pr_ready"` when their PR is up, and `blocked` when they need you. Each post wakes you, so there's nothing to watch for, and never `agent.idle`, which fires at every turn end. Keep the issue's thread for that issue's work, so a person who reads it later sees the whole story.
 
 On this machine you can also read an agent's block (`read_output`, `format` `messages`) and `wait` on it until `idle`.
 

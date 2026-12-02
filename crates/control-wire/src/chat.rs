@@ -46,7 +46,7 @@ pub enum ChatKind {
     /// none come in since native #203, and those that did stay).
     Archive,
     /// The thread on an object (M196), by its global id: a native issue
-    /// (`iss_`), a mirrored GitHub PR or issue (`fi_`) or a hosted
+    /// (`iss_`), a mirrored GitHub PR or issue or a Plane item (`fi_`) or a hosted
     /// workspace (`hw_`). Its people are its project's members. A board's
     /// (`brd_`) is its channel, and a project's own (`prj_`) is its
     /// #agents (Arugula #1536).

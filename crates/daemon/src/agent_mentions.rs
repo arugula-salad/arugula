@@ -1193,6 +1193,12 @@ pub(crate) trait Daemon {
     /// The name of the tab each of our panes is in, for those whose tab has
     /// one (#491).
     async fn tab_names(&self) -> Vec<(PaneId, String)>;
+    /// The name each of our agent blocks was started under before its title
+    /// named it (Arugula #1788), for the answer that gave it out. Only an
+    /// @mention matches it: it is shown to no one.
+    async fn aliases(&self) -> Vec<(PaneId, String)> {
+        vec![]
+    }
     /// What each of our panes was last up to, and the issue it works on
     /// (#577).
     async fn activity(&self) -> Vec<(PaneId, Activity)>;
@@ -1270,6 +1276,16 @@ impl Daemon for App {
     async fn tab_names(&self) -> Vec<(PaneId, String)> {
         let panes = self.mux.api(Api::Panes).await.unwrap_or_default();
         panes.into_iter().filter_map(|p| Some((p.info.id, p.tab_name?))).collect()
+    }
+
+    async fn aliases(&self) -> Vec<(PaneId, String)> {
+        let mut out = vec![];
+        for p in self.mux.api(Api::Panes).await.unwrap_or_default() {
+            let block = self.mux.api(|r| Api::Block(p.info.id, r)).await.flatten();
+            let alias = block.and_then(|b| b.config()["alias"].as_str().map(str::trim).map(str::to_owned));
+            out.extend(alias.filter(|a| !a.is_empty()).map(|a| (p.info.id, a)));
+        }
+        out
     }
 
     async fn activity(&self) -> Vec<(PaneId, Activity)> {
@@ -1741,6 +1757,13 @@ async fn route(app: &impl Daemon, m: &AgentMention) -> OpAnswer {
             let tabbed: Vec<PaneId> = tabs.iter().filter(|(_, n)| slug(n) == want).map(|(p, _)| *p).collect();
             hits = sessions.iter().map(|(p, _)| *p).filter(|p| tabbed.contains(p)).collect();
         }
+        // The name a session was started under, before its title named it
+        // (Arugula #1788): what a start's answer gave out still reaches it.
+        if hits.is_empty() && lead.is_none() {
+            let aliased: Vec<PaneId> =
+                app.aliases().await.into_iter().filter(|(_, n)| slug(n) == want).map(|(p, _)| p).collect();
+            hits = sessions.iter().map(|(p, _)| *p).filter(|p| aliased.contains(p)).collect();
+        }
         // A lead's own post (Arugula #1563), told it by a control that
         // couldn't tell it was: nothing to give, and the lead isn't gone.
         if lead.is_some()
@@ -2017,6 +2040,8 @@ mod tests {
         names: Vec<(PaneId, String)>,
         /// The panes' tabs' names.
         tabs: Vec<(PaneId, String)>,
+        /// The names the panes were started under (Arugula #1788).
+        aliased: Vec<(PaneId, String)>,
         sent: Mutex<Vec<(PaneId, String, Driver)>>,
         /// The mention each follow-up carried.
         tagged: Mutex<Vec<(PaneId, MentionTag)>>,
@@ -2049,6 +2074,7 @@ mod tests {
                 live: live.to_vec(),
                 names: vec![],
                 tabs: vec![],
+                aliased: vec![],
                 sent: Mutex::default(),
                 tagged: Mutex::default(),
                 queueing: vec![],
@@ -2073,6 +2099,12 @@ mod tests {
         /// Panes in tabs of these names.
         fn tabbed(mut self, tabs: &[(PaneId, &str)]) -> Self {
             self.tabs = tabs.iter().map(|(p, n)| (*p, (*n).to_owned())).collect();
+            self
+        }
+
+        /// Panes started under these names (Arugula #1788).
+        fn aliased(mut self, aliases: &[(PaneId, &str)]) -> Self {
+            self.aliased = aliases.iter().map(|(p, n)| (*p, (*n).to_owned())).collect();
             self
         }
 
@@ -2157,6 +2189,10 @@ mod tests {
 
         async fn tab_names(&self) -> Vec<(PaneId, String)> {
             self.tabs.clone()
+        }
+
+        async fn aliases(&self) -> Vec<(PaneId, String)> {
+            self.aliased.clone()
         }
 
         async fn activity(&self) -> Vec<(PaneId, Activity)> {
@@ -3816,6 +3852,27 @@ mod tests {
             assert!(got.contains(&format!("Answer with post_thread in room ob_b ({at})")), "{got}");
         }
         assert!(d.state.unread().is_empty() && d.notices.lock().unwrap().is_empty());
+    }
+
+    /// A session started under a name its title then replaced (Arugula
+    /// #1788) is still reached by it, and by its title's slug; a name that
+    /// was never its own reaches no one. The alias is no session's name.
+    #[tokio::test]
+    async fn a_name_a_start_gave_out_still_reaches_its_session() {
+        let d = Fake::new("alias", &[4, 5])
+            .named(&[(4, "Lead · Chief of staff first class"), (5, "Other")])
+            .aliased(&[(4, "lead-brdb3817c2f8fdb9")]);
+        for (seq, name) in [(1, "lead-brdb3817c2f8fdb9"), (2, "lead-chief-of-staff-first-class")] {
+            let m = AgentMention { session: Some(name.into()), ..mention() };
+            let m = AgentMention { seq, ..m };
+            let got = deliver(&d, &m).await;
+            assert_eq!(got, routed(RoutedStep::Named, Some("Lead · Chief of staff first class".into()), None, true));
+        }
+        assert_eq!(d.got(4).len(), 2);
+        let m = AgentMention { session: Some("lead-brd0000000000000".into()), seq: 3, ..mention() };
+        let got = deliver(&d, &m).await;
+        assert_eq!(got, nowhere("lead-brd0000000000000", &["lead-chief-of-staff-first-class", "other"]));
+        assert!(d.got(5).is_empty());
     }
 
     /// A lead goes by its conversation alone (Arugula #1563): a session that
