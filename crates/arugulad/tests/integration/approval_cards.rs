@@ -1224,3 +1224,65 @@ fn an_approved_close_takes_the_display_blocks_the_agent_opened() {
     assert!(pane(&d, worker).is_none() && shown.iter().all(|&b| pane(&d, b).is_none()), "closed");
     assert!(pane(&d, shell).is_some(), "its terminal stays");
 }
+
+/// Arugula #1776: an approved start launches for the block that asked, by
+/// its pane, though its name drifted (its machine renamed) and another block
+/// here still goes by the name the card was made under: never in that one's
+/// directory.
+#[test]
+fn a_start_approved_after_a_rename_launches_for_the_asking_block_not_one_left_with_its_old_name() {
+    let w = world("rename-start", false);
+    let old = w.tmp.join("old");
+    std::fs::create_dir_all(&old).unwrap();
+    let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": old, "title": "Chief of staff on old-name",
+        "prompt": "hi" });
+    let stale = w.d.open_with(json!({ "type": "agent", "config": config }));
+    w.d.wait(stale, "idle");
+    let mut op = json!({ "ask": "prp_0", "action": "start",
+        "issue": { "id": "iss_12", "number": 12, "title": "Fix the login" } });
+    op["op"] = json!("agents.approved");
+    op["project"] = json!("prj_1");
+    op["session"] = json!("Chief of staff on old-name");
+    op["pane"] = json!(w.chief);
+    w.f.send(json!({ "t": "op", "id": "s-renamed", "op": op }));
+    w.d.wait_for("its answer", || w.f.answer("s-renamed").is_some());
+    let a = w.f.answer("s-renamed").unwrap();
+    assert_eq!(a["answer"], "approved", "{a}");
+    let block = a["block"].as_u64().unwrap();
+    let cwd = w.d.get(&format!("/api/blocks/{block}"))["state"]["cwd"].as_str().unwrap().to_owned();
+    assert_eq!(git(Path::new(&cwd), &["branch", "--show-current"]), "feat/12-fix-the-login", "{cwd}");
+    let common = git(Path::new(&cwd), &["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    assert_eq!(Path::new(&common), w.work.join(".git"), "a worktree of the asker's clone, not {}", old.display());
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
+
+/// Arugula #1776: a chief of staff replaced by a new block of the same
+/// session name asks, and its approved start launches its agent.
+#[test]
+fn a_start_asked_by_a_replacing_chief_of_staff_launches_its_agent() {
+    let w = world("replaced-start", false);
+    w.d.post(&format!("/api/panes/{}/close", w.chief), json!({}));
+    w.d.wait_for("closed", || pane(&w.d, w.chief).is_none());
+    let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": w.work, "title": "Chief of staff",
+        "prompt": "hello" });
+    let chief = w.d.open_with(json!({ "type": "agent", "config": config }));
+    w.d.wait(chief, "idle");
+    assert_ne!(chief, w.chief, "a new block");
+    let mcp = Mcp::bridge(&w.d, Some(chief));
+    let asked = mcp
+        .call("ask_approval", json!({ "action": "start", "issue": "#12", "why": "it's next", "project": "prj_1" }))
+        .unwrap();
+    assert_eq!(asked["ask"], "prp_0", "{asked}");
+    let card = w.f.asked("POST /api/daemon/projects/prj_1/proposals")[0].clone();
+    assert_eq!((&card["session"], &card["pane"]), (&json!("Chief of staff"), &json!(chief)), "{card}");
+    w.f.send(json!({ "t": "op", "id": "s-replaced", "op": { "op": "agents.approved", "ask": "prp_0",
+        "project": "prj_1", "action": "start", "session": card["session"], "pane": card["pane"],
+        "issue": { "id": "iss_12", "number": 12, "title": "Fix the login" } } }));
+    w.d.wait_for("its answer", || w.f.answer("s-replaced").is_some());
+    let a = w.f.answer("s-replaced").unwrap();
+    assert_eq!(a["answer"], "approved", "{a}");
+    let block = a["block"].as_u64().unwrap();
+    w.d.wait(block, "idle");
+    assert!(prompts(&w.d, block).contains("Work on #12, Fix the login."), "{}", prompts(&w.d, block));
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
