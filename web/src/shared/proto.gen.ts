@@ -340,7 +340,8 @@ export type BoardAnsweredAsk = { id: string, question: string, answer: string, a
  * `question` is what it asked to be done, its `answer` Done or
  * Can't) or `approval` (Approve or Deny); `withdrawn` (Arugula
  * #1627): a board ask taken back unanswered, its `answer`
- * [`ASK_WITHDRAWN`], `answered_by` who took it back and `note` why.
+ * [`ASK_WITHDRAWN`], `answered_by` who took it back (a person, or an
+ * agent and its machine) and `note` why.
  * None: a board ask answered.
  */
 kind?: string, 
