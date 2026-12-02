@@ -199,9 +199,13 @@ buttons on the board, in your Inbox and on your phone. A decision that is no
 row's comes in staff as numbered options, its pick first. Starting, closing
 and running boards stay approval cards.
 
-**Gates.** A milestone is an issue on a board of its own ("Milestones", made
-by the chief of staff, with no lead), and what it waits on is `blocks`
-links from each gating issue, wherever its row is. The board's Ready line
+**Gates.** A milestone is an issue on the project's milestones board, and
+what it waits on is `blocks` links from each gating issue, wherever its row
+is. The project has one such board ("Milestones", with no lead), shared by
+everyone and by every person's chief of staff: the first chief of staff
+that needs it makes it, and the others find it by its title. It's a board
+like any other, in the boards list, so people edit, group and watch it too:
+the start of the project's plan. The board's Ready line
 shows the milestones whose blockers are all closed. A gating issue's PR
 merging, going red or leaving the queue wakes it through
 `board.wait.changed`, which Arugula emits only for a wait across boards:
