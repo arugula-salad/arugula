@@ -8644,7 +8644,7 @@
           },
           {
             "const": "object",
-            "description": "The thread on an object (M196), by its global id: a native issue\n(`iss_`), a mirrored GitHub PR or issue (`fi_`) or a hosted\nworkspace (`hw_`). Its people are its project's members. A board's\n(`brd_`) is its channel, and a project's own (`prj_`) is its\n#agents (Arugula #1536).",
+            "description": "The thread on an object (M196), by its global id: a native issue\n(`iss_`), a mirrored GitHub PR or issue or a Plane item (`fi_`) or a hosted\nworkspace (`hw_`). Its people are its project's members. A board's\n(`brd_`) is its channel, and a project's own (`prj_`) is its\n#agents (Arugula #1536).",
             "type": "string"
           }
         ]

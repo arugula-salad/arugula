@@ -228,7 +228,7 @@ fn agent_and_lead_talk_in_the_issues_thread() {
     register();
     let agent = arugulad_control_tools::issue_agent_on_a_machine(None);
     let report = agent.lines().find(|l| l.starts_with("- **Report to your lead")).expect("the report line");
-    assert!(report.contains("your issue's `iss_…` id") && report.contains("\"ready to queue: #N\""), "{report}");
+    assert!(report.contains("`room` = your issue's id") && report.contains("\"ready to queue: #N\""), "{report}");
     assert!(report.contains("`signal: \"pr_ready\"`"), "{report}");
     let channel = agent.lines().find(|l| l.starts_with("- **The board channel is the team's")).expect("the channel");
     assert!(
