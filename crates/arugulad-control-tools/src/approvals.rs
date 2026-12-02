@@ -357,6 +357,15 @@ pub(crate) async fn ask_approval(c: &Call<'_>, a: AskApprovalArgs) -> Out {
         .ok_or("your block has no session name for the card: give its tab a name")?;
     let cards = cards_of(c, me, &blocks).await?;
     let project = c.current_project(a.project.as_deref()).await?;
+    // Arugula #1776: a start whose worktree has nowhere to be made (the
+    // asker in no repo, and no clone here of the project's) is refused now,
+    // not once it's approved.
+    if matches!(proposal, Proposal::Start { .. }) {
+        let dir = arugulad_base::approvals::block_dir(c.app(), me).await;
+        arugulad_base::approvals::start_repo(c.app(), &project, &session, dir.as_deref())
+            .await
+            .map_err(|why| format!("{why}. No card was made."))?;
+    }
     let conversation = arugulad_base::agent_mentions::asking(c.app(), me).await;
     let what = waits_line(&proposal, &cards);
     let mut body =

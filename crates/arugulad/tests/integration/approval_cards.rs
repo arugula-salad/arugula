@@ -87,6 +87,10 @@ async fn any(State(f): State<Fake>, req: Request) -> Response {
         }
         ("PUT", ["api", "daemon", "chat", "mention-state"]) => Json(json!({})).into_response(),
         ("GET", ["api", "daemon", "boards", "brd_1"]) => Json(board_view()).into_response(),
+        // Arugula #1776: the project's linked repos, one waiting to be purged.
+        ("GET", ["api", "projects", "prj_1", "repos"]) => Json(json!({ "project": "prj_1", "repos": [
+            { "full_name": "acme/gone", "purge_after": 1 }, { "full_name": "acme/app", "private": true }] }))
+        .into_response(),
         _ => (StatusCode::NOT_FOUND, Json(json!({ "error": format!("no route {method} {path}") }))).into_response(),
     }
 }
@@ -403,6 +407,8 @@ fn a_cards_answer_wakes_the_conversation_that_asked_with_no_watch() {
     let _ = std::fs::remove_dir_all(&tmp);
     let bin = tmp.join("agents/claude/node_modules/.bin");
     std::fs::create_dir_all(&bin).unwrap();
+    // A start is asked from a repo, its worktree made there (Arugula #1776).
+    git(&tmp, &["init", "-q", "-b", "main"]);
     let acp = bin.join("claude-agent-acp");
     std::fs::write(&acp, format!("#!/bin/sh\nexec {PYTHON} {} \"$@\"\n", fake())).unwrap();
     std::fs::set_permissions(&acp, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -485,6 +491,8 @@ fn an_agent_supersedes_withdraws_and_reads_its_card_and_says_where_to_answer_it(
     let tmp = std::env::temp_dir().join(format!("arugula-withdraw-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
+    // A start is asked from a repo, its worktree made there (Arugula #1776).
+    git(&tmp, &["init", "-q", "-b", "main"]);
     let d = Daemon::child_in(&[], &[], |state| enroll(state, &url));
     d.wait_for("the daemon on the relay", || f.said.lock().unwrap().iter().any(|v| v["t"] == "ops"));
     let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": tmp, "title": "Chief of staff",
@@ -557,6 +565,8 @@ fn an_agent_blocks_to_do_is_its_pane_waiting_on_you_until_the_answer_reaches_the
     let _ = std::fs::remove_dir_all(&tmp);
     let bin = tmp.join("agents/claude/node_modules/.bin");
     std::fs::create_dir_all(&bin).unwrap();
+    // A start is asked from a repo, its worktree made there (Arugula #1776).
+    git(&tmp, &["init", "-q", "-b", "main"]);
     let acp = bin.join("claude-agent-acp");
     std::fs::write(&acp, format!("#!/bin/sh\nexec {PYTHON} {} \"$@\"\n", fake())).unwrap();
     std::fs::set_permissions(&acp, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1192,5 +1202,55 @@ fn a_start_asked_by_a_replacing_chief_of_staff_launches_its_agent() {
     let block = a["block"].as_u64().unwrap();
     w.d.wait(block, "idle");
     assert!(prompts(&w.d, block).contains("Work on #12, Fix the login."), "{}", prompts(&w.d, block));
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
+
+/// Arugula #1776: a chief of staff works in its home folder, in no repo.
+/// Its start on an issue is refused when it asks while this machine has no
+/// clone of the project's linked repo; with one, it's asked, and approved
+/// it launches in a worktree of that clone.
+#[test]
+fn an_issue_start_from_a_chief_of_staff_in_no_repo_launches_in_the_projects_clone() {
+    let w = world("home-start", false);
+    let home = w.tmp.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": home, "title": "Chief of staff · prj_1",
+        "prompt": "hello" });
+    let chief = w.d.open_with(json!({ "type": "agent", "config": config }));
+    w.d.wait(chief, "idle");
+    let mcp = Mcp::bridge(&w.d, Some(chief));
+    let ask = json!({ "action": "start", "issue": "#12", "why": "it's next", "project": "prj_1" });
+
+    // No clone of acme/app here: refused before any card.
+    let why = mcp.call("ask_approval", ask.clone()).unwrap_err();
+    assert!(why.contains("isn't a git repo") && why.contains("no clone of acme/app"), "{why}");
+    assert!(why.contains("No card was made"), "{why}");
+    assert_eq!(w.cards(), 0, "nothing reached control");
+
+    // A clone of it, open in a pane here.
+    let acme = w.tmp.join("acme");
+    std::fs::create_dir_all(&acme).unwrap();
+    git(&acme, &["init", "-q", "--bare", "-b", "main", "app.git"]);
+    git(&w.tmp, &["init", "-q", "-b", "main", "app"]);
+    let app = w.tmp.join("app");
+    git(&app, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    git(&app, &["remote", "add", "origin", acme.join("app.git").to_str().unwrap()]);
+    git(&app, &["push", "-q", "origin", "main"]);
+    w.d.post("/api/run", json!({ "cwd": app }));
+
+    let asked = mcp.call("ask_approval", ask).unwrap();
+    assert_eq!(asked["ask"], "prp_0", "{asked}");
+    let card = w.f.asked("POST /api/daemon/projects/prj_1/proposals")[0].clone();
+    w.f.send(json!({ "t": "op", "id": "s-home", "op": { "op": "agents.approved", "ask": "prp_0",
+        "project": "prj_1", "action": "start", "session": card["session"], "pane": card["pane"],
+        "issue": { "id": "iss_12", "number": 12, "title": "Fix the login" } } }));
+    w.d.wait_for("its answer", || w.f.answer("s-home").is_some());
+    let a = w.f.answer("s-home").unwrap();
+    assert_eq!(a["answer"], "approved", "{a}");
+    let block = a["block"].as_u64().unwrap();
+    let cwd = w.d.get(&format!("/api/blocks/{block}"))["state"]["cwd"].as_str().unwrap().to_owned();
+    assert_eq!(git(Path::new(&cwd), &["branch", "--show-current"]), "feat/12-fix-the-login", "{cwd}");
+    let common = git(Path::new(&cwd), &["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    assert_eq!(Path::new(&common), app.join(".git"), "a worktree of the project's clone: {cwd}");
     let _ = std::fs::remove_dir_all(&w.tmp);
 }
