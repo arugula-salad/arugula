@@ -53,7 +53,7 @@ const RETRY: Duration = Duration::from_secs(60);
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The most of a check's output kept and compared, in characters.
-const CHECK_OUT_MAX: usize = 2000;
+const CHECK_OUT_MAX: usize = 1000;
 
 /// The longest a check's command may be, in characters.
 pub const CHECK_MAX: usize = 2000;

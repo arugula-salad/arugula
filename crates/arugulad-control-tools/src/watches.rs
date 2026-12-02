@@ -534,6 +534,8 @@ async fn schedule(c: &Call<'_>, a: ScheduleArgs) -> Out {
     if prompt.chars().count() > schedules::PROMPT_MAX {
         return Err(format!("prompt: {} characters, at most {}", prompt.chars().count(), schedules::PROMPT_MAX));
     }
+    // A pane of this machine's, its session's name from here: a check runs
+    // only for a session this machine has, never one named from elsewhere.
     let (session, name) = session(c).await?;
     let Some(session_name) = name else {
         return Err("a schedule finds its session by name, and this one has none: name it (/rename in Claude Code, or an agent block's session) and schedule again".into());
