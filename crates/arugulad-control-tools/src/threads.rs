@@ -1307,7 +1307,8 @@ mod tests {
         assert!(plain.get("mentions").is_none(), "{plain}");
         assert_eq!(super::mentions_note(&plain), "");
         // A chief of staff that isn't running (Arugula #1765).
-        let held = json!({ "mentions": [{ "machine": "jake-mini", "state": "waiting", "asked": "chief-of-staff-prj-1" }] });
+        let held =
+            json!({ "mentions": [{ "machine": "jake-mini", "state": "waiting", "asked": "chief-of-staff-prj-1" }] });
         assert_eq!(
             super::mentions_note(&held),
             "  [@jake-mini: held: chief-of-staff-prj-1 isn't running there; it gets it when it starts]"
