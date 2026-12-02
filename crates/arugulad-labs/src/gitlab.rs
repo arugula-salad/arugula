@@ -701,11 +701,20 @@ impl Adapter for Gitlab {
                 return Err(self.refused());
             }
             let mr = Self::mr(repo, number);
+            // A line comment is a discussion at a diff position, which needs
+            // the MR's diff refs: not yet (#1800).
+            if let Write::Review { comments, .. } = w
+                && !comments.is_empty()
+            {
+                return Err(Error::Http(
+                    "GitLab's line comments aren't sent from Arugula yet: send the review without them, and comment on the lines on GitLab".into(),
+                ));
+            }
             match w {
                 Write::Comment { body } => {
                     Ok(Sent { url: self.note(repo, number, body).await?, said: "commented".into() })
                 }
-                Write::Review { event: ReviewEvent::Approve, body } => {
+                Write::Review { event: ReviewEvent::Approve, body, .. } => {
                     self.send(reqwest::Method::POST, &format!("{mr}/approve"), Some(&json!({}))).await?;
                     let url = match body.as_deref().filter(|b| !b.trim().is_empty()) {
                         Some(b) => self.note(repo, number, b).await?,
@@ -713,7 +722,7 @@ impl Adapter for Gitlab {
                     };
                     Ok(Sent { url, said: "approved".into() })
                 }
-                Write::Review { event, body } => {
+                Write::Review { event, body, .. } => {
                     let b = body.as_deref().unwrap_or_default();
                     let url = self.note(repo, number, b).await?;
                     let said = if *event == ReviewEvent::RequestChanges {

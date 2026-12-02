@@ -21,7 +21,7 @@ use futures_util::future::BoxFuture;
 use tracing::info;
 
 use super::{
-    Adapter, Error, Polled, RateLimit, Sent, Write,
+    Adapter, Error, Polled, PrFiles, RateLimit, Sent, Write,
     model::{Event, Item, Linked, Me, Review, Reviewer},
 };
 use crate::review::Runner;
@@ -188,7 +188,9 @@ impl Adapter for Github {
         Box::pin(async move {
             match w {
                 Write::Comment { body } => self.comment(repo, number, body).await,
-                Write::Review { event, body } => self.review(repo, number, *event, body.as_deref()).await,
+                Write::Review { event, body, comments, commit } => {
+                    self.review(repo, number, *event, body.as_deref(), comments, commit.as_deref()).await
+                }
                 Write::Merge { style } => self.merge(repo, number, style.as_deref()).await,
                 Write::Rerun => self.rerun_failed(repo, number).await,
                 Write::Live { .. } => Err(Error::Http("live updates go through the block's hook".into())),
@@ -202,6 +204,10 @@ impl Adapter for Github {
 
     fn rerun_api(&self) -> bool {
         true
+    }
+
+    fn files<'a>(&'a self, repo: &'a str, number: u64) -> BoxFuture<'a, Result<PrFiles, Error>> {
+        Box::pin(Github::pr_files(self, repo, number))
     }
 
     fn merge_styles<'a>(&'a self, repo: &'a str) -> BoxFuture<'a, Result<Option<Vec<String>>, Error>> {

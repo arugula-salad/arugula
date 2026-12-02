@@ -302,6 +302,57 @@ pub enum ReviewEvent {
     Comment,
 }
 
+/// Which side of a diff a line comment is on: the base's lines (`left`,
+/// removed) or the head's (`right`, added or unchanged), as GitHub names
+/// them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    Left,
+    #[default]
+    Right,
+}
+
+/// A comment on one line of a pull request's diff (#1800): its file, the
+/// line's number on that side, and the text. It goes out with a review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct LineComment {
+    /// The file, from the repository's top (`src/lib.rs`).
+    pub path: String,
+    /// The line's number in that side's file.
+    pub line: u32,
+    /// `right` (the default): the head's line; `left`: a removed line.
+    #[serde(default)]
+    pub side: Side,
+    pub body: String,
+}
+
+/// A line comment held on the block until the next review sends it
+/// (`line_comment`), with who wrote it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Pending {
+    pub id: String,
+    #[serde(flatten)]
+    pub comment: LineComment,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub by: Option<String>,
+    pub at_ms: u64,
+    /// The PR's head when it was written: the review goes against it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub head: Option<String>,
+    /// The last review couldn't send it, and why: it's still held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub error: Option<String>,
+}
+
 /// A write to the forge: the methods `comment`, `review`, `merge`,
 /// `rerun_checks` and `live`, with what each takes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -317,6 +368,14 @@ pub enum Write {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         body: Option<String>,
+        /// Line comments sent with it (#1800).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "ts", ts(as = "Option<Vec<LineComment>>", optional))]
+        comments: Vec<LineComment>,
+        /// The head its line comments were written on (GitHub's `commit_id`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        commit: Option<String>,
     },
     Merge {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -618,6 +677,10 @@ pub struct ForgeState {
     /// is when it isn't (Forgejo).
     pub rerun: Option<Rerun>,
     pub drafts: Vec<Draft>,
+    /// Line comments held for the next review (#1800), oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Pending>>", optional))]
+    pub pending: Vec<Pending>,
     pub updated_ms: u64,
     pub polls: u64,
     /// M40: pokes heard (webhooks through control or straight here).
@@ -699,6 +762,49 @@ pub struct Written {
     /// The review gate it approved (the rail's `allow`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate: Option<Gate>,
+}
+
+/// `pending` (and `line_comment`, `unpend`): the line comments the next
+/// review sends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingList {
+    pub pending: Vec<Pending>,
+}
+
+/// One file a pull request changes, as the diff block draws it (#1800,
+/// `files`): its hunks are `[kind, old line, new line, text]` per line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PrFile {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub old: Option<String>,
+    /// `modified`, `added`, `deleted` or `renamed`.
+    pub status: String,
+    pub add: u32,
+    pub del: u32,
+    /// The forge sent no patch: binary, or too big.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub big: bool,
+    pub hunks: Vec<PrHunk>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PrHunk {
+    pub at: String,
+    pub lines: Vec<(char, u32, u32, String)>,
+}
+
+/// `files`: what the pull request changes, at its head.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PrFiles {
+    pub files: Vec<PrFile>,
+    /// The forge lists at most this many files: more weren't shown.
+    pub truncated: bool,
 }
 
 /// `diff`: the diff block opened for the PR.
@@ -1138,11 +1244,16 @@ mod wire {
             for (write, head) in [
                 (Write::Comment { body: "b".into() }, json!({ "method": "comment", "body": "b" })),
                 (
-                    Write::Review { event: ReviewEvent::RequestChanges, body: Some("b".into()) },
+                    Write::Review {
+                        event: ReviewEvent::RequestChanges,
+                        body: Some("b".into()),
+                        comments: vec![],
+                        commit: None,
+                    },
                     json!({ "method": "review", "event": "request_changes", "body": "b" }),
                 ),
                 (
-                    Write::Review { event: ReviewEvent::Approve, body: None },
+                    Write::Review { event: ReviewEvent::Approve, body: None, comments: vec![], commit: None },
                     json!({ "method": "review", "event": "approve" }),
                 ),
                 (Write::Merge { style: Some("squash".into()) }, json!({ "method": "merge", "style": "squash" })),
@@ -1247,11 +1358,16 @@ mod wire {
             for (w, j) in [
                 (Write::Comment { body: "b".into() }, json!({ "method": "comment", "body": "b" })),
                 (
-                    Write::Review { event: ReviewEvent::Comment, body: None },
+                    Write::Review { event: ReviewEvent::Comment, body: None, comments: vec![], commit: None },
                     json!({ "method": "review", "event": "comment" }),
                 ),
                 (
-                    Write::Review { event: ReviewEvent::Approve, body: Some("lgtm".into()) },
+                    Write::Review {
+                        event: ReviewEvent::Approve,
+                        body: Some("lgtm".into()),
+                        comments: vec![],
+                        commit: None,
+                    },
                     json!({ "method": "review", "event": "approve", "body": "lgtm" }),
                 ),
                 (Write::Merge { style: None }, json!({ "method": "merge" })),
@@ -1278,7 +1394,10 @@ mod wire {
             )
             .unwrap();
             assert_eq!(d.status, DraftStatus::Waiting);
-            assert_eq!(d.write, Write::Review { event: ReviewEvent::Approve, body: None });
+            assert_eq!(
+                d.write,
+                Write::Review { event: ReviewEvent::Approve, body: None, comments: vec![], commit: None }
+            );
             let l: AgentLink = serde_json::from_value(
                 json!({ "branch": "b", "worktree": "/w", "base": "main", "block": 3, "agent": "claude",
                     "at_ms": 1, "pr": null, "pr_url": null, "pr_block": null }),
