@@ -585,7 +585,7 @@ async fn hook(
 /// Whether a block is an agent's invites (#234): the owner's to answer,
 /// and it shows only its own cards.
 /// What answering a task's card (M79) from another account says.
-const OWN_ACCOUNT_ONLY: &str = "only this machine's own account allows tasks for its agents";
+pub(crate) const OWN_ACCOUNT_ONLY: &str = "only this machine's own account allows tasks for its agents";
 
 /// Whether the request comes over a channel from a device of another account
 /// than this machine's (a team's other owner is `Owner` here all the same).
@@ -938,67 +938,20 @@ async fn call(
         serde_json::from_slice(&body).map_err(|e| bad(e.to_string()))?
     };
     let who = who.map(|axum::Extension(w)| w).unwrap_or(crate::acl::Principal::Owner);
-    let owner = who.is_owner();
-    let by = match method.as_str() {
-        // M11: a file block's `open` is the owner's only. M36: a forge
-        // block's writes say who sent them.
-        "approve" | "expire" | "deny" | "answer" | "decline" | "send" | "terminal" | "open" | "comment" | "review"
-        | "merge" | "rerun_checks" | "revise" | "drop" => who_is(&app, who.clone(), dev.as_deref()).await,
-        _ => None,
+    let block = app.mux.api(|r| Api::Block(id, r)).await.flatten();
+    // Who may call it is its kind's to say (#1796): a pane that isn't a
+    // block is a terminal.
+    let kind = block.as_ref().map_or(arugula_proto::BlockType::Terminal, |b| b.kind());
+    let called = crate::block_calls::method(kind, &method)?;
+    let caller = crate::block_calls::Caller {
+        owner: who.is_owner(),
+        foreign: foreign(&app, &dev),
+        agent: crate::invite::agent(&headers),
     };
-    // Answering an agent (a tool's approval, its question, its dialog), or
-    // continuing a debugger, drives it (#959).
-    if !owner
-        && matches!(method.as_str(), "answer" | "decline" | "terminal" | "approve" | "deny" | "continue")
-        && !is_review(&app, id).await
-    {
-        may_drive(&app, &who, id).await?;
-    }
-    if let Some(b) = app.mux.api(|r| Api::Block(id, r)).await.flatten() {
-        // An agent's invites (#234) are the owner's, and not for an agent
-        // on the owner's CLI either (as a forge's drafts, a courtesy).
-        if b.kind() == arugula_proto::BlockType::Invite && (!owner || crate::invite::agent(&headers)) {
-            return Err(ApiError(StatusCode::FORBIDDEN, crate::invite::OWNER_ONLY.into()));
-        }
-        // A Doc's share card (#1067) is answered by the owner, and not by an
-        // agent on the owner's CLI or a team's other owner (the mux refuses
-        // every other principal's answer too).
-        if b.kind() == arugula_proto::BlockType::Doc
-            && matches!(method.as_str(), "answer" | "decline" | "terminal" | "approve" | "deny")
-            && (!owner || foreign(&app, &dev) || crate::invite::agent(&headers))
-        {
-            return Err(ApiError(StatusCode::FORBIDDEN, crate::mux::DOC_OWNER_ONLY.into()));
-        }
-        // A Doc's link (#1066) is the owner's, and not for an agent on the
-        // owner's CLI either: it publishes (or reads back the key). As for
-        // invites, an honor system: the CLI says when an agent runs it.
-        if b.kind() == arugula_proto::BlockType::Doc && crate::doc_shares::METHODS.contains(&method.as_str()) {
-            if !owner || foreign(&app, &dev) {
-                return Err(ApiError(StatusCode::FORBIDDEN, crate::doc_shares::OWNER_ONLY.into()));
-            }
-            if crate::invite::agent(&headers) {
-                return Err(ApiError(StatusCode::FORBIDDEN, crate::doc_shares::AGENT_ASKS.into()));
-            }
-        }
-        // M79: a task's card, and taking a grant back, are this machine's
-        // own account's: not an editor's, nor a team's other owner's. So is
-        // *Run there*, which reaches the account's other machines as this
-        // daemon.
-        if b.kind() == arugula_proto::BlockType::Agents
-            && matches!(
-                method.as_str(),
-                "answer" | "decline" | "approve" | "deny" | "terminal" | "revoke" | "run_there"
-            )
-            && (!owner || foreign(&app, &dev))
-        {
-            return Err(ApiError(StatusCode::FORBIDDEN, OWN_ACCOUNT_ONLY.into()));
-        }
-        // M203: a project's own issue, as this machine read it, is its
-        // owner's: not a team's other owner's devices (`authz` refuses
-        // everyone else).
-        if b.kind() == arugula_proto::BlockType::Forge && method == "native_issue" && (!owner || foreign(&app, &dev)) {
-            return Err(ApiError(StatusCode::FORBIDDEN, "only the owner can do that".into()));
-        }
+    crate::block_calls::may(&app, &who, caller, id, kind, &method, called.may).await?;
+    // Its card, its log and the audit log say who (M29, M36).
+    let by = if called.records_by { who_is(&app, who.clone(), dev.as_deref()).await } else { None };
+    if let Some(b) = block {
         // The CLI says when an agent runs it (CLAUDECODE, AI_AGENT): a forge
         // block makes its writes drafts then (M36). A courtesy, not a
         // boundary.
@@ -1013,7 +966,11 @@ async fn call(
         let gate = method == "approve" && ["key", "member"].iter().any(|k| args.get(*k).is_some());
         let answering = !gate && matches!(method.as_str(), "answer" | "decline" | "terminal" | "approve" | "deny");
         if !(answering && app.mux.api(|r| Api::Holds(id, r)).await.unwrap_or(false)) {
-            return block_call(&app, id, &b, &method, args, by).await.map(Json).map_err(bad);
+            let out = block_call(&app, id, &b, &method, args, by).await;
+            if !called.listed {
+                crate::block_calls::unlisted(kind, &method, caller, &out);
+            }
+            return out.map(Json).map_err(bad);
         }
         return answer_terminal(&app, id, &method, args, by).await.map(answered);
     }

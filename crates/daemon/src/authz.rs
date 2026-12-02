@@ -45,7 +45,7 @@ pub(crate) fn segments(path: &str) -> Option<Vec<String>> {
         .collect()
 }
 
-fn policy(method: &Method, path: &str) -> Policy {
+pub(crate) fn policy(method: &Method, path: &str) -> Policy {
     // An operation (#451) says what it needs in its declaration; it matches
     // the segments decoded, as below.
     if let Some(p) = crate::ops::policy(method, path) {
