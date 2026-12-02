@@ -84,7 +84,8 @@ pub enum ConversationThen {
 pub(super) fn register() {
     use crate::mcp::{ops::call_of, registry};
     static LIST: Kind = kind_of::<ConversationsList, AgentBlock>();
-    static SHOW: Kind = kind_of::<ConversationOpen, AgentBlock>();
+    static SHOW: registry::ShowSpec =
+        registry::ShowSpec { kind: kind_of::<ConversationOpen, AgentBlock>(), open: registry::Open::Run(show) };
     fn list<'a>(c: &'a Call<'a>, _: Option<&'static str>, args: Value) -> BoxFuture<'a, Out> {
         Box::pin(call_of::<ConversationsList, AgentBlock>(c, args))
     }
@@ -92,7 +93,7 @@ pub(super) fn register() {
         Box::pin(call_of::<ConversationOpen, AgentBlock>(c, args))
     }
     registry::kind(registry::ToolKind { tool: "list", after: Some("panes"), kind: &LIST, run: list });
-    registry::kind(registry::ToolKind { tool: "show", after: Some("issue"), kind: &SHOW, run: show });
+    registry::show(Some("issue"), &SHOW);
 }
 
 impl Handle<AgentBlock> for ConversationsList {

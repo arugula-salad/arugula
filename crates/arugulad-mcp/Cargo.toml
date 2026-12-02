@@ -18,6 +18,7 @@ arugula-proto = { workspace = true, features = ["schema"] }
 arugulad-base = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
+futures-util = { workspace = true }
 regex = { workspace = true }
 # MCP (M16), pinned as the base pins it.
 rmcp = { version = "=3.5.0", default-features = false, features = ["server", "schemars", "transport-io", "transport-streamable-http-server"] }

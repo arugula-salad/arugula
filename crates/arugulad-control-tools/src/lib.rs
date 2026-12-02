@@ -128,7 +128,9 @@ pub fn register() {
     for (after, kind, run) in kinds {
         registry::kind(registry::ToolKind { tool: "list", after: Some(after), kind, run });
     }
-    registry::kind(registry::ToolKind { tool: "show", after: Some("board"), kind: &places::SHOW, run: run_show_place });
+    static PLACE: registry::ShowSpec =
+        registry::ShowSpec { kind: places::SHOW, open: registry::Open::Run(run_show_place) };
+    registry::show(Some("board"), &PLACE);
     registry::control_tools(Box::new(Reach));
 }
 

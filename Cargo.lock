@@ -628,6 +628,7 @@ dependencies = [
  "arugulad-base",
  "axum",
  "base64 0.23.1",
+ "futures-util",
  "nix",
  "regex",
  "rmcp",
