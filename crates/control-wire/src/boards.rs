@@ -90,6 +90,12 @@ pub const BOARD_ROW_LANE: &str = "/api/boards/{id}/rows/{row}/lane";
 /// `POST` [`AnswerAsk`]: the person an ask names answers it, or an owner or
 /// editor for them. A machine and its agents never do.
 pub const BOARD_ASK_ANSWER: &str = "/api/boards/{id}/asks/{ask}/answer";
+/// `POST` [`WithdrawAsk`]: a person takes back the row's open ask (Arugula
+/// #1627): the one who asked (or whose agent did), the person it names, or
+/// an owner or editor. As [`AGENT_BOARD_ROW_ASK_WITHDRAW`]: it closes with
+/// the note and no answer, and leaves Needs you. Answered [`BoardView`]; 403
+/// for anyone else, 409 when the row has no open ask.
+pub const BOARD_ROW_ASK_WITHDRAW: &str = "/api/boards/{id}/rows/{row}/ask/withdraw";
 /// `POST`, no body: a person presses **Run this board** (Arugula #1416), and
 /// control puts the board's "Run this board" card, with its defaults, in
 /// their staff room, answered [`BoardRunAsked`]. One card per board: an open
@@ -186,7 +192,7 @@ pub const AGENT_BOARD_ROW_ASK: &str = "/api/daemon/boards/{id}/rows/{row}/ask";
 /// `POST` [`WithdrawAsk`]: an agent takes back the row's open ask
 /// (Arugula #1627, `boards.write`), as when its person answered in chat:
 /// only an agent on the machine whose agent asked it (403 for another
-/// machine's, or a person's ask). It closes with the note in the row's
+/// machine's, or a person's ask); a person has [`BOARD_ROW_ASK_WITHDRAW`]. It closes with the note in the row's
 /// history, as [`ASK_WITHDRAWN`], and leaves Needs you; it answers nothing
 /// and approves nothing. Answered [`BoardView`]; 409 when the row has no
 /// open ask.
@@ -330,6 +336,11 @@ pub fn board_ask_answer(id: &str, ask: &str) -> String {
 /// [`AGENT_BOARD_ROW_ASK`] for `row` of `id`.
 pub fn agent_board_row_ask(id: &str, row: &str) -> String {
     format!("/api/daemon/boards/{id}/rows/{row}/ask")
+}
+
+/// [`BOARD_ROW_ASK_WITHDRAW`] for `row` of `id`.
+pub fn board_row_ask_withdraw(id: &str, row: &str) -> String {
+    format!("/api/boards/{id}/rows/{row}/ask/withdraw")
 }
 
 /// [`AGENT_BOARD_ROW_ASK_WITHDRAW`] for `row` of `id`.
@@ -1975,7 +1986,8 @@ pub struct AnsweredAsk {
     /// `question` is what it asked to be done, its `answer` Done or
     /// Can't) or `approval` (Approve or Deny); `withdrawn` (Arugula
     /// #1627): a board ask taken back unanswered, its `answer`
-    /// [`ASK_WITHDRAWN`], `answered_by` who took it back and `note` why.
+    /// [`ASK_WITHDRAWN`], `answered_by` who took it back (a person, or an
+    /// agent and its machine) and `note` why.
     /// None: a board ask answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -2260,7 +2272,7 @@ pub struct AnswerAsk {
     pub text: Option<String>,
 }
 
-/// [`AGENT_BOARD_ROW_ASK_WITHDRAW`]'s body: why it is taken back, on one line of
+/// [`BOARD_ROW_ASK_WITHDRAW`]'s and [`AGENT_BOARD_ROW_ASK_WITHDRAW`]'s body: why it is taken back, on one line of
 /// at most [`ASK_NOTE_MAX`] characters ("answered in chat: A, see seq 362").
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

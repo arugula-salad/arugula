@@ -118,7 +118,7 @@
           "type": "string"
         },
         "kind": {
-          "description": "An agent's card on the row's issue (Arugula #1469): `todo` (its\n`question` is what it asked to be done, its `answer` Done or\nCan't) or `approval` (Approve or Deny); `withdrawn` (Arugula\n#1627): a board ask taken back unanswered, its `answer`\n[`ASK_WITHDRAWN`], `answered_by` who took it back and `note` why.\nNone: a board ask answered.",
+          "description": "An agent's card on the row's issue (Arugula #1469): `todo` (its\n`question` is what it asked to be done, its `answer` Done or\nCan't) or `approval` (Approve or Deny); `withdrawn` (Arugula\n#1627): a board ask taken back unanswered, its `answer`\n[`ASK_WITHDRAWN`], `answered_by` who took it back (a person, or an\nagent and its machine) and `note` why.\nNone: a board ask answered.",
           "type": [
             "string",
             "null"
@@ -3624,7 +3624,7 @@
     },
     "WithdrawAsk": {
       "additionalProperties": false,
-      "description": "[`AGENT_BOARD_ROW_ASK_WITHDRAW`]'s body: why it is taken back, on one line of\nat most [`ASK_NOTE_MAX`] characters (\"answered in chat: A, see seq 362\").",
+      "description": "[`BOARD_ROW_ASK_WITHDRAW`]'s and [`AGENT_BOARD_ROW_ASK_WITHDRAW`]'s body: why it is taken back, on one line of\nat most [`ASK_NOTE_MAX`] characters (\"answered in chat: A, see seq 362\").",
       "properties": {
         "note": {
           "type": [

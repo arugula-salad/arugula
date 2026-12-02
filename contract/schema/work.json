@@ -200,7 +200,7 @@
           "type": "string"
         },
         "kind": {
-          "description": "An agent's card on the row's issue (Arugula #1469): `todo` (its\n`question` is what it asked to be done, its `answer` Done or\nCan't) or `approval` (Approve or Deny); `withdrawn` (Arugula\n#1627): a board ask taken back unanswered, its `answer`\n[`ASK_WITHDRAWN`], `answered_by` who took it back and `note` why.\nNone: a board ask answered.",
+          "description": "An agent's card on the row's issue (Arugula #1469): `todo` (its\n`question` is what it asked to be done, its `answer` Done or\nCan't) or `approval` (Approve or Deny); `withdrawn` (Arugula\n#1627): a board ask taken back unanswered, its `answer`\n[`ASK_WITHDRAWN`], `answered_by` who took it back (a person, or an\nagent and its machine) and `note` why.\nNone: a board ask answered.",
           "type": [
             "string",
             "null"
