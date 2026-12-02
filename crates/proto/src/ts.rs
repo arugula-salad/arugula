@@ -315,6 +315,7 @@ fn generate() -> String {
     out.push('\n');
     out.push_str(&ops_table());
     out.push_str(&flags_table());
+    out.push_str(&kinds_table());
     out
 }
 
@@ -365,6 +366,39 @@ fn flags_table() -> String {
     }
     out.push_str("] as const;\n");
     out
+}
+
+/// What each block type is (`arugula_proto::block_kind::KINDS`, #1794),
+/// by its wire name: the pane header's word and glyph, the fleet's work
+/// kind, Reset's views and the Labs blocks read it. `satisfies` makes a
+/// type without a row fail the web's typecheck.
+fn kinds_table() -> String {
+    let s = |v: &str| serde_json::to_string(v).expect("a string serializes");
+    let mut out = String::from(
+        "\n/** What each block type is (`arugula_proto::block_kind::KINDS`): its word, its glyph,\n * how the fleet groups it, and its Labs flag. */\nexport const KINDS = {\n",
+    );
+    for k in crate::block_kind::KINDS {
+        out.push_str(&format!(
+            "  {}: {{ word: {}, glyph: {}, work: {}, view: {}, closes_with_agent: {}, only_shown: {}, flag: {} }},\n",
+            wire(&k.kind),
+            s(k.word),
+            s(k.glyph),
+            wire(&k.work),
+            k.view,
+            k.closes_with_agent,
+            k.only_shown,
+            k.flag.map_or("null".into(), s),
+        ));
+    }
+    out.push_str(
+        "} as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null }>;\n",
+    );
+    out
+}
+
+/// A value's name on the wire, quoted.
+fn wire(v: &impl serde::Serialize) -> String {
+    serde_json::to_string(v).expect("a wire name serializes")
 }
 
 fn path() -> PathBuf {

@@ -217,28 +217,13 @@ impl arugula_mux::mux::Usage for Hooks {
     }
 }
 
-/// A block type as telemetry names it.
+/// A block type as telemetry names it: its `KINDS` row's word, but for
+/// an imported conversation and a forge's issue, told by their config.
 fn block_kind(kind: BlockType, config: &Value) -> BlockKind {
     match kind {
-        BlockType::Terminal => BlockKind::Terminal,
-        BlockType::Browser => BlockKind::Browser,
         BlockType::Agent if config.get("import").is_some_and(|i| !i.is_null()) => BlockKind::Conversation,
-        BlockType::Agent => BlockKind::Agent,
-        BlockType::Chat => BlockKind::Chat,
-        BlockType::Editor => BlockKind::Editor,
-        BlockType::Diff => BlockKind::Review,
-        BlockType::File => BlockKind::Files,
-        BlockType::Workspace => BlockKind::Workspace,
-        BlockType::App => BlockKind::Studio,
         BlockType::Forge if config["kind"] == "issue" => BlockKind::Issue,
-        BlockType::Forge => BlockKind::Pr,
-        BlockType::Remote
-        | BlockType::Invite
-        | BlockType::Agents
-        | BlockType::Doc
-        | BlockType::TeamChat
-        | BlockType::Board
-        | BlockType::Unknown => BlockKind::Other,
+        _ => serde_json::from_value(Value::from(kind.spec().telemetry)).unwrap_or(BlockKind::Other),
     }
 }
 

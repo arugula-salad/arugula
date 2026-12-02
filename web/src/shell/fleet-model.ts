@@ -4,6 +4,7 @@
 // and the rail agree and the tests can check them directly.
 
 import { cleanTitle } from "../shared/titles";
+import { kindSpec } from "../shared/kinds";
 import type { Fleet, FleetPane } from "./fleet";
 import { gateKey, type Action, type ActRequest, type ActResponse, type Reason, type WorkKind } from "../shared/proto";
 import { agentRunning, NEEDS_YOU } from "../shared/needs-you";
@@ -146,13 +147,9 @@ export function editorAt(p: FleetPane): string | null {
   return p.info.editor.line ? `${p.info.file}:${p.info.editor.line}` : p.info.file;
 }
 
+/** What it's busy with, as the pane says, else its type's (`KINDS`). */
 export function kindOf(p: FleetPane): WorkKind {
-  if (p.info.kind) return p.info.kind;
-  if (p.info.type === "agent") return "agent";
-  if (p.info.type === "app") return "app";
-  if (p.info.type === "forge") return "pr";
-  if (p.info.type === "browser") return "server";
-  return "shell";
+  return p.info.kind ?? kindSpec(p.info.type)?.work ?? "shell";
 }
 
 /** Live: an agent that runs, or any other pane its machine still has. The

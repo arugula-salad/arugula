@@ -281,6 +281,12 @@ fn what_it_names() {
     assert_eq!(runtime("acp", &["my-agent".into()]), AgentRuntime::Other);
     assert_eq!(block_kind(BlockType::Forge, &serde_json::json!({ "kind": "issue" })), BlockKind::Issue);
     assert_eq!(block_kind(BlockType::Diff, &Value::Null), BlockKind::Review);
+    assert_eq!(block_kind(BlockType::Agent, &serde_json::json!({ "import": "x" })), BlockKind::Conversation);
+    // Each KINDS row's word is one telemetry knows: a typo isn't "other".
+    for k in arugula_proto::block_kind::KINDS {
+        let named = block_kind(k.kind, &Value::Null);
+        assert_eq!(named == BlockKind::Other, k.telemetry == "other", "{:?}'s telemetry {}", k.kind, k.telemetry);
+    }
     let home = Path::new("/home/me");
     assert_eq!(channel(Path::new("/home/me/.local/bin/arugulad"), home), Channel::Script);
     assert_eq!(channel(Path::new("/opt/homebrew/Cellar/arugula/0.42.0/bin/arugulad"), home), Channel::Homebrew);

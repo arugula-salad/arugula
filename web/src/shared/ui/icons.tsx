@@ -12,6 +12,7 @@
 // notices are in THIRD_PARTY.md), copied in and drawn at this file's stroke.
 
 import type { ComponentChildren, JSX } from "preact";
+import type { KindGlyph } from "../kinds";
 
 export type IconSize = "xs" | "sm" | "md" | "lg";
 const PX: Record<IconSize, number> = { xs: 12, sm: 14, md: 16, lg: 18 };
@@ -631,8 +632,9 @@ export const PulseIcon = ({ size = "xs" }: Sized) => (
   </Svg>
 );
 
-/** What a block of each type draws in its pane's header (UI audit #177). */
-const PANE_GLYPH: Record<string, string> = {
+/** What a block of each type draws in its pane's header (UI audit #177):
+ * every glyph a `KINDS` row names, and a forge's issue and an nvim editor. */
+const PANE_GLYPH: Record<KindGlyph | "nvim" | "issue" | "native-issue", string> = {
   terminal: "M4 6l6 6-6 6M12 18h8",
   remote: "M3 4h18v12H3zM7 8l3 2-3 2M12 12h4M8 20h8M12 16v4",
   agent: "M7 8h10v11H7zM12 8V4M9 12h1M14 12h1M10 16h4",
@@ -652,11 +654,13 @@ const PANE_GLYPH: Record<string, string> = {
   app: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM16.5 13v7M13 16.5h7",
   invite: "M9 5a3 3 0 1 0 0 6a3 3 0 1 0 0-6M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M19 8v6M16 11h6",
   agents: "M3 10h8v8H3zM13 10h8v8h-8zM7 10V6M17 10V6M6 14h.5M8.5 14h.5M16 14h.5M18.5 14h.5",
+  // A board's lanes: three columns of cards.
+  board: "M3 4h18v16H3zM9 4v16M15 4v16M5 7h2M11 7h2M17 7h2M5 10h2M11 10h2",
 };
 
 export const PaneTypeIcon = ({ type }: { type: string }) => (
   <Svg size="sm" data-pane-glyph={type}>
-    <path d={PANE_GLYPH[type] ?? PANE_GLYPH.terminal} />
+    <path d={(PANE_GLYPH as Partial<Record<string, string>>)[type] ?? PANE_GLYPH.terminal} />
   </Svg>
 );
 

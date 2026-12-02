@@ -2,6 +2,7 @@
 
 import type { Client } from "../../client";
 import type { PaneId, PaneInfo, Rect, TabView } from "../../../shared/proto";
+import { kindSpec } from "../../../shared/kinds";
 import type { Cell } from "../cells";
 import { paneItems } from "../commands";
 import { startDrag } from "../drag";
@@ -16,22 +17,12 @@ import { ContextStrip } from "../../blocks/agent-context";
 import { BarTitle, BarWhere } from "../../../shared/ui/bar";
 import { PaneHead } from "../../../shared/kit/panes/pane-head";
 
-/** What kind of pane it is, in a word. */
+/** What kind of pane it is, in a word: a terminal's work, else its
+ * type's (`KINDS`), else a newer daemon's type as it is. */
 export function paneType(info: PaneInfo | undefined): string {
-  switch (info?.type) {
-    case undefined:
-      return "pane";
-    case "terminal":
-      return info.kind && info.kind !== "shell" ? info.kind : "shell";
-    case "diff":
-      return "changes";
-    case "browser":
-      return "web";
-    case "team_chat":
-      return "chat";
-    default:
-      return info?.type ?? "pane";
-  }
+  if (!info) return "pane";
+  if (info.type === "terminal" && info.kind && info.kind !== "shell") return info.kind;
+  return kindSpec(info.type)?.word ?? info.type ?? "pane";
 }
 
 /** How the pane is, from what the daemon says: its attention, else
@@ -63,17 +54,14 @@ export function paneGlyph(client: Client, id: PaneId, info: PaneInfo | undefined
   }
   // #1734: an nvim editor block, a terminal typed as an editor.
   if (info?.app === "nvim") return { glyph: "nvim", word: "nvim editor" };
-  return { glyph: info?.type ?? "terminal", word: paneType(info) };
+  return { glyph: kindSpec(info?.type)?.glyph ?? "terminal", word: paneType(info) };
 }
-
-/** Blocks with no process behind them (#1589): a page, a Doc, a PR, an
- * issue, changes. Machines' Reset may close an agent's; never a terminal's
- * or an agent's, which are live. */
-const VIEWS = new Set<string | undefined>(["browser", "diff", "file", "forge", "doc", "board", "team_chat", "agents", "workspace"]);
 
 /** An agent opened it and no person has moved it since: Reset's to close. */
 export function agentsToReset(info: PaneInfo | undefined): boolean {
-  return !!info?.started_by && !info.touched && VIEWS.has(info.type);
+  // A view (`KINDS`, #1589): no process behind it, a page, a Doc, a PR, an
+  // issue, changes. Never a terminal's or an agent's, which are live.
+  return !!info?.started_by && !info.touched && !!kindSpec(info.type)?.view;
 }
 
 /** Who opened it, when an agent did: the pane it said it runs in. */
