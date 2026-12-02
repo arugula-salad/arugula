@@ -21,6 +21,11 @@ export const isStaffRoom = (r: ChatRoom, project?: string): boolean => r.kind ==
  * About (who's in it, who a post reaches). */
 export const isAgentRoom = (r: ChatRoom): boolean => isAgentsRoom(r) || isBoardChannel(r);
 
+/** Whether `r` is a room of `project`'s Agents section: its chief of staff,
+ * #agents or a board's channel. These carry no team of their own, so a page
+ * scoped to a team lists them by project (Arugula #1753). */
+export const inAgents = (r: ChatRoom, project: string): boolean => (isStaffRoom(r, project) || (isAgentRoom(r) && r.project === project)) && !r.archived;
+
 /** Which tags `r`'s composer offers and its messages draw (Arugula #1582). */
 export const roomTags = (r: ChatRoom): RoomTags => (isAgentsRoom(r) ? "agents" : isBoardChannel(r) ? "board" : "room");
 
@@ -45,17 +50,19 @@ export interface AgentRooms {
 }
 
 /** The Agents section of `project`'s Chat, from the rooms the reader has
- * and the project's boards. */
-export function agentRooms(rooms: ChatRoom[], boards: ProjectBoard[], project: string): AgentRooms {
-  const channel = (b: ProjectBoard): BoardChannel => {
+ * and the project's boards. A room in `placed` (starred, or in a section of
+ * the reader's own) is in that one place, not here (Arugula #1753). */
+export function agentRooms(rooms: ChatRoom[], boards: ProjectBoard[], project: string, placed: ReadonlySet<string> = new Set()): AgentRooms {
+  const free = (r: ChatRoom | undefined) => (r && !placed.has(r.id) ? r : undefined);
+  const channel = (b: ProjectBoard): BoardChannel[] => {
     const room = rooms.find((r) => isBoardChannel(r) && r.target === b.id);
-    return room ? { board: b, room } : { board: b };
+    return room ? (free(room) ? [{ board: b, room }] : []) : [{ board: b }];
   };
   const mine = boards.filter((b) => b.project === project);
   return {
-    staff: rooms.find((r) => isStaffRoom(r, project)),
-    agents: rooms.find((r) => isAgentsRoom(r, project)),
-    open: mine.filter((b) => !b.closed_at).map(channel),
-    closed: mine.filter((b) => !!b.closed_at).map(channel),
+    staff: free(rooms.find((r) => isStaffRoom(r, project))),
+    agents: free(rooms.find((r) => isAgentsRoom(r, project))),
+    open: mine.filter((b) => !b.closed_at).flatMap(channel),
+    closed: mine.filter((b) => !!b.closed_at).flatMap(channel),
   };
 }

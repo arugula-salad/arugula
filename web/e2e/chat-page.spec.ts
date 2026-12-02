@@ -224,6 +224,49 @@ test.describe("Agents (Arugula #1522)", () => {
     await expect(section.locator('[data-agents-room]')).toBeVisible();
   });
 
+  test("a starred or moved agents' room is in that one place, not in Agents; unstarred, it is back (Arugula #1753)", async ({ page }) => {
+    await open(page, `/p/${P}/chat/${GENERAL}`);
+    const agents = page.locator('[data-chat-group="agents"]');
+    const starred = page.locator('[data-chat-group="starred"]');
+    const titles = () => agents.locator("[data-kit=row] .k-row-title");
+    await expect(agents.locator("[data-agents-room]")).toBeVisible();
+    // Star #agents: it leaves Agents and is under Starred.
+    await agents.locator("[data-agents-room] > .k-row-line").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Star", exact: true }).click();
+    await expect(agents.locator("[data-agents-room]")).toHaveCount(0);
+    await expect(starred.locator(`[data-chat-room="${AGENTS}"] .k-row-title`)).toHaveText("agents");
+    await expect(starred.locator(`[data-chat-room="${AGENTS}"] .chat-sigil`)).toHaveText("#");
+    // The chief of staff keeps its name and its place in Starred, not in Direct messages.
+    await agents.locator("[data-agents-staff] > .k-row-line").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Star", exact: true }).click();
+    await expect(starred.locator('[data-chat-room="dm_00000003"] .k-row-title')).toHaveText("Chief of staff · Arugula");
+    await expect(agents.locator("[data-agents-staff]")).toHaveCount(0);
+    // Its click opens the same place.
+    await starred.locator(`[data-chat-room="${AGENTS}"] > .k-row-line`).click();
+    await expect(page.locator("[data-app-path]")).toHaveText(/Chat\s*#agents/);
+    // A board's channel, made first, moves to a new section.
+    const a2p = agents.locator('[data-agents-board="brd_00000000000000000000000000000002"]');
+    await a2p.locator("> .k-row-line").click();
+    await expect(a2p).toHaveAttribute("data-chat-room", /^ob_/);
+    await a2p.locator("> .k-row-line").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "New section…" }).click();
+    await page.getByRole("textbox", { name: "New section" }).fill("Ops");
+    await page.keyboard.press("Enter");
+    const ops = page.locator("section[data-chat-group]").filter({ has: page.getByRole("heading", { name: "Ops" }) });
+    await expect(ops.locator(".k-row-title")).toHaveText("A2P");
+    await expect(agents.locator('[data-agents-board="brd_00000000000000000000000000000002"]')).toHaveCount(0);
+    // Unstar: back in Agents, in its usual order.
+    await starred.locator(`[data-chat-room="${AGENTS}"] > .k-row-line`).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Remove from Starred" }).click();
+    await expect(starred.locator(`[data-chat-room="${AGENTS}"]`)).toHaveCount(0);
+    await expect(agents.locator("[data-agents-room]")).toBeVisible();
+    await expect(titles().first()).toHaveText("agents");
+    // A channel not made yet has no menu to place it by.
+    const un = agents.locator("[data-agents-board]:not([data-chat-room])").first();
+    await un.locator("> .k-row-line").click({ button: "right" });
+    await expect(page.getByRole("menuitem", { name: "Star", exact: true })).toHaveCount(0);
+  });
+
   test("#agents: its name, its About beside it, and a thread in place that Esc leaves", async ({ page }) => {
     await open(page, `/p/${P}/chat/${GENERAL}`);
     await page.locator("[data-agents-room] > .k-row-line").click();
