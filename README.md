@@ -175,6 +175,8 @@ For working on Arugula itself:
 - [docs/development.md](docs/development.md): building from source, testing, releasing, and the
   code's layout.
 - [docs/testing.md](docs/testing.md): the test suites.
+- [docs/block-types.md](docs/block-types.md): adding a block type, step by step, with a
+  checklist.
 - [docs/control-e2e.md](docs/control-e2e.md): what control can do to your machines, and the
   design of its keys, channels and relay.
 - [DECISIONS.md](DECISIONS.md): the decisions that still hold, an index of the records in
