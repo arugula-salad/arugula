@@ -64,9 +64,10 @@ ff -ss 6 -i "$site/video/arugula-loop-10s-1x1.mp4" -frames:v 1 -vf scale=720:-2 
 gif() { # input width fps output
   ff -i "$1" -vf "fps=$3,scale=$2:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle" "$4"
 }
-gif "$site/video/arugula-loop-10s-16x9.mp4" 960 12 "$site/img/arugula-loop-10s.gif"
-gif "$site/video/arugula-loop-10s-1x1.mp4" 720 12 "$site/img/arugula-loop-10s-1x1.gif"
-gif "$work/master.mp4" 1200 10 "$site/img/arugula-tour.gif"
+# The Magic-moment videos' recipe: 128 colours, Bayer, 15 fps, 1200 wide.
+gif "$site/video/arugula-loop-10s-16x9.mp4" 1200 15 "$site/img/arugula-loop-10s.gif"
+gif "$site/video/arugula-loop-10s-1x1.mp4" 1080 15 "$site/img/arugula-loop-10s-1x1.gif"
+gif "$work/master.mp4" 1200 15 "$site/img/arugula-tour.gif"
 
 size=$(wc -c <"$site/img/arugula-tour.gif")
 [ "$size" -le 5242880 ] || { echo "arugula-tour.gif is $((size / 1024)) KB, over GitHub's 5 MB" >&2; exit 1; }
