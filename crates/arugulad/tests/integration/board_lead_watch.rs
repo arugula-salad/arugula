@@ -117,7 +117,8 @@ fn a_boards_lead_gets_a_standing_watch_on_what_its_board_waits_on() {
     assert_eq!(watches(&f), 1);
     let w = f.asked("POST /api/daemon/watches")[0].clone();
     assert_eq!(w["event"], "board.wait.changed", "{w}");
-    assert_eq!(w["match"], json!({ "board": "brd_1" }), "{w}");
+    // The daemon fills in the current project (Arugula #1730).
+    assert_eq!(w["match"], json!({ "board": "brd_1", "project": "prj_1" }), "{w}");
     assert_eq!((&w["standing"], &w["note"]), (&json!(true), &json!("work this board waits on moved")), "{w}");
     let hours = (w["expires_in_ms"].as_u64().unwrap()) / 3_600_000;
     assert_eq!(hours, 24 * 7, "the 7-day maximum: {w}");
