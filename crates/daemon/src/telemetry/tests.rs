@@ -282,6 +282,34 @@ fn what_it_names() {
     assert_eq!(block_kind(BlockType::Forge, &serde_json::json!({ "kind": "issue" })), BlockKind::Issue);
     assert_eq!(block_kind(BlockType::Diff, &Value::Null), BlockKind::Review);
     assert_eq!(block_kind(BlockType::Agent, &serde_json::json!({ "import": "x" })), BlockKind::Conversation);
+    // What each type is counted as, byte for byte, as before KINDS (#1794):
+    // dashboards key on these.
+    let named = |t: BlockType, config: Value| serde_json::to_value(block_kind(t, &config)).unwrap();
+    let pinned = [
+        (BlockType::Terminal, "terminal"),
+        (BlockType::Browser, "browser"),
+        (BlockType::Agent, "agent"),
+        (BlockType::Editor, "editor"),
+        (BlockType::Diff, "review"),
+        (BlockType::File, "files"),
+        (BlockType::Remote, "other"),
+        (BlockType::Workspace, "workspace"),
+        (BlockType::App, "studio"),
+        (BlockType::Forge, "pr"),
+        (BlockType::Invite, "other"),
+        (BlockType::Agents, "other"),
+        (BlockType::Doc, "other"),
+        (BlockType::Chat, "chat"),
+        (BlockType::TeamChat, "other"),
+        (BlockType::Board, "other"),
+        (BlockType::Unknown, "other"),
+    ];
+    assert_eq!(pinned.len(), arugula_proto::block_kind::KINDS.len() + 1, "pin the new type's telemetry here");
+    for (t, want) in pinned {
+        assert_eq!(named(t, Value::Null), want, "{t:?}");
+    }
+    assert_eq!(named(BlockType::Agent, serde_json::json!({ "import": "x" })), "conversation");
+    assert_eq!(named(BlockType::Forge, serde_json::json!({ "kind": "issue" })), "issue");
     // Each KINDS row's word is one telemetry knows: a typo isn't "other".
     for k in arugula_proto::block_kind::KINDS {
         let named = block_kind(k.kind, &Value::Null);
