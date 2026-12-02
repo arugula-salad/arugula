@@ -149,7 +149,7 @@ fun peekedOf(key: String, fleet: HomeFleet, model: HomeModel): Peeked? {
         val pane = parts.getOrNull(2)?.toIntOrNull() ?: return null
         if (parts.size != 3) return null
         val m = fleet.find(parts[1]) ?: return null
-        val p = (m.agents + m.panes).firstOrNull { it.id == pane } ?: return null
+        val p = m.pane(pane) ?: return null
         return Peeked.Pane(m, p)
     }
     val parts = key.split("#")
@@ -198,7 +198,7 @@ val Peeked.place: String
 
 val Peeked.standing: Standing
     get() = when (this) {
-        is Peeked.Pane -> m.standing((m.agents + m.panes).firstOrNull { it.id == p.id } ?: p)
+        is Peeked.Pane -> m.standing(m.pane(p.id) ?: p)
         is Peeked.Hosted -> s.standing
     }
 

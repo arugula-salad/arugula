@@ -407,9 +407,15 @@ its methods, and `POST /api/blocks` opens it.
   should be placed there needs a `PaneKind` (then `just contract-schema`),
   a branch in `PaneBody`, and a pin of the new commit in the cloud
   repository. Most kinds don't; a Doc, a PR and a board do.
-- **The iPhone app** is sent terminals and agent blocks only
-  (`native/core/src/ffi.rs`); other kinds don't show there yet. Nothing to
-  do, but say so in the pull request if people will look for it on a phone.
+- **The phone apps** are free: a card from your `KINDS` row. The native
+  core (`summary` in `native/core/src/ffi.rs`) sends every block that isn't
+  a terminal or an agent in `blocks`, with its row's `word` and `glyph`, the
+  pane's `title` (your `summary().title`), a `line` of where it is (the
+  file, else the repository and branch, else the folder) and its
+  attention. Never its state. The iPhone app draws it as a card with
+  **Open on the web**, and a question raised on it is answered like any
+  pane's. If your glyph is new, give it an SF Symbol in `BlockCard.symbol`
+  (`native/ios/Arugula/WorkLevel.swift`); without one it gets a plain square.
 
 ## Tests
 

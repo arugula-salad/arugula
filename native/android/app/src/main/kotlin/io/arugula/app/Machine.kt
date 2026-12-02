@@ -49,6 +49,9 @@ data class PaneRow(
     val onIssueProject: String?,
     val onBoards: List<Pair<String, String>>,
     val mentionsOff: Boolean,
+    /** A block other than a terminal or an agent (#1795): what its KINDS row calls it, and a line of where it is. */
+    val word: String? = null,
+    val line: String? = null,
 ) {
     data class Option(val label: String)
     data class Question(val question: String, val header: String?, val multiSelect: Boolean, val options: List<Option>)
@@ -60,6 +63,7 @@ data class PaneRow(
     /** What to call it: its program's title, else the conversation it resumes, else its program where it is. */
     val name: String
         get() {
+            if (isBlock) return title?.trim()?.ifEmpty { null } ?: (word ?: type ?: "block").replaceFirstChar { it.uppercase() }
             val cleaned = (title ?: "").dropWhile { !it.isLetterOrDigit() }.trim()
             val shellTitle = Regex("^[^\\s@]+@[^\\s:]+:").containsMatchIn(cleaned)
             if (readable(cleaned) && !shellTitle && cleaned != program && cleaned.lowercase() != "claude code") return cleaned
@@ -89,6 +93,9 @@ data class PaneRow(
         }
 
     val isAgent get() = type == "agent" || work == "agent"
+
+    /** A Doc, a PR, a board, changes…: drawn as a card. */
+    val isBlock get() = type != null && type != "terminal" && type != "agent"
 
     /** Wants you first, then working, done and idle. */
     val order: Int
@@ -127,7 +134,7 @@ data class PaneRow(
                 o.str("title"), o.str("work"), o.str("resumes"), project, o.long("last_ms"), o.str("type"),
                 o.obj("session_project")?.str("id"), on?.str("issue"), on?.str("project"),
                 on?.optJSONArray("boards").objects().map { it.optString("board") to it.optString("row") },
-                o.optBoolean("mentions_off"),
+                o.optBoolean("mentions_off"), o.str("word"), o.str("line"),
             )
         }
     }
@@ -148,6 +155,10 @@ class MachineSession(private val api: Api, val machine: Machine) {
     var panes by mutableStateOf<List<PaneRow>>(emptyList())
         private set
     var agents by mutableStateOf<List<PaneRow>>(emptyList())
+        private set
+
+    /** Its other blocks, each drawn as a card (#1795). */
+    var blocks by mutableStateOf<List<PaneRow>>(emptyList())
         private set
     var tabs by mutableStateOf<List<TabLayout>>(emptyList())
         private set
@@ -224,6 +235,7 @@ class MachineSession(private val api: Api, val machine: Machine) {
                     summary = s
                     panes = o.list("panes", PaneRow::of)
                     agents = o.list("agents", PaneRow::of)
+                    blocks = o.list("blocks", PaneRow::of)
                     tabs = o.list("tabs") { t ->
                         TabLayout(
                             t.getInt("id"), t.str("name"), t.optInt("cols"), t.optInt("rows"),
@@ -273,7 +285,7 @@ class MachineSession(private val api: Api, val machine: Machine) {
     }
 
     /** A pane or an agent block, by its id. */
-    fun pane(id: Int) = panes.firstOrNull { it.id == id } ?: agents.firstOrNull { it.id == id }
+    fun pane(id: Int) = panes.firstOrNull { it.id == id } ?: agents.firstOrNull { it.id == id } ?: blocks.firstOrNull { it.id == id }
 
     /** The tab being watched: its panes' bytes go to [terms], at the tab's own size. */
     private var watched: TabLayout? = null

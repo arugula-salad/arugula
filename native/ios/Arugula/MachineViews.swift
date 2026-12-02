@@ -20,6 +20,8 @@ final class MachineSession: ObservableObject {
     @Published var sessions: [MuxSession] = []
     /// Its agent blocks, for home (the views here are terminals').
     @Published var agents: [PaneRow] = []
+    /// Its other blocks, each drawn as a card (#1795).
+    @Published var blocks: [PaneRow] = []
     /// This person's role in each session; nil when the machine says none
     /// (its owner, as the web's fleet reads it).
     @Published var roles: [UInt32: String]?
@@ -113,6 +115,7 @@ final class MachineSession: ObservableObject {
             tabs = list.tabs ?? []
             sessions = list.sessions ?? []
             agents = list.agents ?? []
+            blocks = list.blocks ?? []
             roles = list.roles.map { Dictionary($0.map { ($0.session, $0.role) }, uniquingKeysWith: { a, _ in a }) }
             // A pane's conversation changes rarely: look again at most every 20 seconds.
             if Date().timeIntervalSince(conversationsAt) > 20 {
@@ -277,6 +280,12 @@ final class MachineSession: ObservableObject {
         let host = HostIn(id: machine.id, name: machine.name, online: true, owner: machine.owner, panes: summary)
         return Sections.of([host], shown: shown, recent: nil)?.machines.first?.sessions ?? []
     }
+
+    /// Its terminals, agent blocks and other blocks.
+    var all: [PaneRow] { panes + agents + blocks }
+
+    /// A pane or block by its id.
+    func row(_ id: UInt32) -> PaneRow? { all.first { $0.id == id } }
 
     /// This person's role in a pane's session: `owner`, `editor` or `viewer`.
     func role(of pane: PaneRow) -> String {
@@ -695,7 +704,7 @@ struct MachinesView: View {
     /// on the right. Its tab: the one you were in, else one that needs you,
     /// else the first.
     private func openSession(_ m: MachineSession, _ c: Sections.Card) {
-        let rows = m.panes + m.agents
+        let rows = m.all
         let tab = c.tabs.first { $0.panes.contains { $0 == last?.pane && last?.machine == m.machine.id } }
             ?? c.tabs.first { $0.panes.contains { p in rows.contains { $0.id == p && $0.needsYou } } }
             ?? c.tabs.first
@@ -713,7 +722,7 @@ struct MachinesView: View {
         note(m, row)
         if width == .regular {
             picked = Picked(machine: m.machine.id, tab: row.tab, pane: row.id)
-        } else if row.isAgent {
+        } else if row.isAgent || row.isBlock {
             path.append(SessionRef(machine: m.machine.id, session: c.id, tab: row.tab))
         } else {
             drive(m, row)
@@ -768,7 +777,7 @@ struct MachinesView: View {
             LiveTab(session: m, tab: t.0, card: t.1, lit: p.pane, label: nil) { open(m, $0) }
                 .id("\(p.machine)/\(p.tab)")
         } else if let l = last, let m = reached(l.machine),
-                  let row = (m.panes + m.agents).first(where: { $0.id == l.pane }), let t = live(m, tab: row.tab) {
+                  let row = m.row(l.pane), let t = live(m, tab: row.tab) {
             LiveTab(session: m, tab: t.0, card: t.1, lit: l.pane, label: "Where you were") { open(m, $0) }
                 .id("\(l.machine)/\(row.tab)")
         } else {
@@ -867,7 +876,7 @@ struct SessionCardView: View {
     }
 
     private func row(_ id: UInt32) -> PaneRow? {
-        session.panes.first { $0.id == id } ?? session.agents.first { $0.id == id }
+        session.row(id)
     }
 
     private func name(of t: Sections.Card.Tab) -> String {
@@ -969,7 +978,7 @@ struct SessionScreen: View {
                     ScrollView {
                         VStack(spacing: 12) {
                             ForEach(on.panes, id: \.self) { p in
-                                if let row = session.panes.first(where: { $0.id == p }) ?? session.agents.first(where: { $0.id == p }) {
+                                if let row = session.row(p) {
                                     StackedPane(session: session, row: row, tab: layout, last: p == last, width: g.size.width - 20, drive: drive)
                                 }
                             }
@@ -997,7 +1006,7 @@ struct SessionScreen: View {
             HStack(spacing: 6) {
                 ForEach(tabs) { t in
                     let picked = t.id == on
-                    let needs = t.panes.contains { p in (session.panes + session.agents).contains { $0.id == p && $0.needsYou } }
+                    let needs = t.panes.contains { p in session.all.contains { $0.id == p && $0.needsYou } }
                     Button { tab = t.id } label: {
                         HStack(spacing: 5) {
                             if needs { Circle().fill(picked ? Palette.void : Palette.accent).frame(width: 6, height: 6) }
@@ -1036,7 +1045,7 @@ struct StackedPane: View {
 
     var body: some View {
         let cell = tab.cells.first { $0.pane == row.id }
-        let terminal = !row.isAgent && (cell?.kind ?? "terminal") == "terminal"
+        let terminal = !row.isAgent && !row.isBlock && (cell?.kind ?? "terminal") == "terminal"
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Circle().fill(PaneLook.tone(row).color).frame(width: 7, height: 7)
@@ -1065,6 +1074,8 @@ struct StackedPane: View {
                     .clipped()
                     // A new size makes a new terminal: it needs the pane's snapshot.
                     .onChange(of: size) { _, _ in session.rewatch() }
+            } else if row.isBlock {
+                BlockCard(session: session, row: row)
             } else {
                 BlockSlot(session: session, pane: row).frame(height: 260)
             }
@@ -1167,6 +1178,9 @@ struct TabCanvas: View {
                 .contentShape(Rectangle())
                 .onTapGesture { focus(row) }
                 .accessibilityIdentifier("tab-pane-\(c.pane)")
+        } else if let block = session.blocks.first(where: { $0.id == c.pane }) {
+            BlockCard(session: session, row: block, compact: true)
+                .overlay(Rectangle().strokeBorder(PaneLook.tone(block).color.opacity(block.needsYou ? 0.9 : 0.35), lineWidth: block.needsYou ? 2 : 1))
         } else {
             ZStack {
                 Rectangle().fill(Palette.surface)

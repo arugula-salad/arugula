@@ -582,7 +582,7 @@ struct HomeState {
         // project, those placed nowhere on your own machines (the core's rule).
         var panes: [(MachineSession, PaneRow)] = []
         for m in fleet.machines {
-            for p in m.panes + m.agents
+            for p in m.all
             where Shown.shows(project.shown, project: p.session_project?.id, card: p.on_issue?.project, yours: m.machine.yours) {
                 panes.append((m, p))
             }
