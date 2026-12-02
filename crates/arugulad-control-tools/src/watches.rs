@@ -38,7 +38,9 @@
 //!   https://app.arugula.io/issues/iss_1545620a176cab44b21084c27493241e):
 //!   the call blocks until it fires, and its message is the answer.
 
-use arugula_control_wire::events::{self, AGENT_EVENTS, EventsPage};
+use arugula_control_wire::events::{
+    self, AGENT_DIGEST, AGENT_EVENTS, DIGEST_LIMIT_MAX, Digest, DigestCursor, DigestEvent, DigestTold, EventsPage,
+};
 use arugula_control_wire::watch::{
     AGENT_WATCHES, AGENT_WATCHES_CANCEL, EVERY_DEFAULT_MS, EventTarget, HEAD_MIN, TARGET_TYPES, TARGETS_MAX,
     WatchCancel, WatchCancelled, WatchCreate, WatchList, WatchMade, WatchState, WatchTarget, Watcher, event_target,
@@ -60,13 +62,13 @@ use crate::mcp::tools::{Call, Kind, Out, done, parse};
 
 pub(crate) const TOOL: &str = "watch";
 
-pub(crate) const DESCRIPTION: &str = "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It arrives as a follow-up when it fires, once unless standing: an event watch that stays live, firing at most once per every (5m) with every event since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo linked to Arugula's GitHub App, else wait with pr; head (a sha): only that commit's checks count; without it, a PR whose head just moved waits for the new head; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why, 200 characters) comes back when it fires or expires. This machine's own (agent.idle, pane.exited; match {\"pane\": \"4\"}; pane.output.matched adds pattern, a regex on new lines) need no account. If it already happened, create says so, no watch. A watch belongs to this Claude Code session, not its pane. Needs Arugula's hooks in a terminal, or an agent block.";
+pub(crate) const DESCRIPTION: &str = "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It arrives as a follow-up when it fires, once unless standing: an event watch that stays live, firing at most once per every (5m) with every event since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo linked to Arugula's GitHub App, else wait with pr; head (a sha): only that commit's checks count; without it, a PR whose head just moved waits for the new head; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why, 200 characters) comes back when it fires or expires. This machine's own (agent.idle, pane.exited; match {\"pane\": \"4\"}; pane.output.matched adds pattern, a regex on new lines) need no account. If it already happened, create says so, no watch. It belongs to this Claude Code session, not its pane: needs Arugula's hooks, or an agent block.";
 
 /// `watch`'s kinds.
 pub(crate) const KINDS: &[Kind] = &[
     Kind {
         name: "create",
-        description: "Wake this session when a PR, a hosted session, a chat room, a run or a deploy gets somewhere, or an event happens (an agent or a pane on this machine's too). End your turn after.",
+        description: "Make a watch on the targets above, then end your turn.",
         schema: schema_for_type::<CreateArgs>,
         flag: None,
     },
@@ -78,20 +80,26 @@ pub(crate) const KINDS: &[Kind] = &[
     },
     Kind {
         name: "cancel",
-        description: "Cancel one of this session's watches by id, or all of them.",
+        description: "Cancel a watch of this session's by id, or all.",
         schema: schema_for_type::<CancelArgs>,
         flag: None,
     },
     Kind {
         name: "types",
-        description: "The event types create's event takes: what each means, its match fields, and whether this machine can watch it now.",
+        description: "The event types create takes: each one's meaning, match fields, and whether this machine can watch it.",
         schema: schema_for_type::<TypesArgs>,
         flag: None,
     },
     Kind {
         name: "events",
-        description: "A project's event log after a number, oldest first: a line each, whole with types; cut at 24 KB, so read on.",
+        description: "A project's event log after a number, a line each (whole with types), cut at 24 KB.",
         schema: schema_for_type::<EventsArgs>,
+        flag: None,
+    },
+    Kind {
+        name: "digest",
+        description: "What's new for you since after (a digest's next), in a few KB: posts told to you, watch fires, merges, deploys, issues, asks answered, what's live.",
+        schema: schema_for_type::<DigestArgs>,
         flag: None,
     },
 ];
@@ -196,6 +204,20 @@ pub struct EventsArgs {
     /// At most this many (default 50, at most 200).
     #[serde(default)]
     pub limit: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct DigestArgs {
+    /// The project (prj_… or its name). Default: the current project.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// The last digest's next. Without it: the last hour.
+    #[serde(default)]
+    pub after: Option<String>,
+    /// The most the answer's lines may be, in bytes (default 8000, at most
+    /// 24000): cut short, its next reads on from the cut.
+    #[serde(default)]
+    pub max_bytes: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -328,6 +350,7 @@ pub(crate) async fn watch(c: &Call<'_>, kind: &str, args: Value) -> Out {
             done(text.clone(), serde_json::json!({ "types": text }))
         }
         "events" => read_events(c, parse(args)?).await,
+        "digest" => digest(c, parse(args)?).await,
         k => Err(format!("{TOOL} kind {k} isn't wired up")),
     }
 }
@@ -930,6 +953,160 @@ fn compact_event(e: &events::Event) -> Value {
     v
 }
 
+/// A digest's size when it isn't told, and the most it may be: a chief of
+/// staff reads one on every wake (#1767).
+const DIGEST_BYTES_DEFAULT: usize = 8000;
+const DIGEST_BYTES_MAX: usize = 24 * 1024;
+
+/// `digest`: what's new for the calling session since `after`, across its
+/// project (#1767). The cloud picks what's told to the session and the
+/// events; this cuts it to size and says it a line each.
+async fn digest(c: &Call<'_>, a: DigestArgs) -> Out {
+    let after = match a.after.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None => None,
+        Some(s) => Some(
+            DigestCursor::parse(s).ok_or_else(|| format!("after {s}: a digest's next, like d1.1200.1796178186767"))?,
+        ),
+    };
+    if c.app().control.enrolled().is_none() {
+        return Err(said(CloudRefused::NotJoined));
+    }
+    let project = c.current_project(a.project.as_deref()).await?;
+    let (session, conversation) = match c.own_pane() {
+        Some(pane) => (
+            arugulad_base::agent_mentions::session_name(c.app(), pane).await,
+            arugulad_base::agent_mentions::conversation(c.app(), pane).await,
+        ),
+        None => (None, None),
+    };
+    let path = digest_path(&project, after, session.as_deref(), conversation.as_deref());
+    let v = c.app().control.cloud(Method::GET, &path, None).await;
+    let v = v.map_err(|e| match e {
+        CloudRefused::OldControl | CloudRefused::Said { status: 404 | 405, .. } => {
+            "Arugula cloud doesn't serve digests yet: read watch kind events and read_thread replies".into()
+        }
+        e => said(e),
+    })?;
+    let d: Digest = serde_json::from_value(v).map_err(|e| format!("Arugula cloud sent an answer I can't read: {e}"))?;
+    let max = a.max_bytes.unwrap_or(DIGEST_BYTES_DEFAULT).clamp(500, DIGEST_BYTES_MAX);
+    let (text, next, more) = digest_text(&d, max);
+    done(text, json!({ "next": next, "more": more }))
+}
+
+/// [`AGENT_DIGEST`] with its query, [`events::DigestQuery`].
+fn digest_path(
+    project: &str,
+    after: Option<DigestCursor>,
+    session: Option<&str>,
+    conversation: Option<&str>,
+) -> String {
+    let mut q = url::form_urlencoded::Serializer::new(String::new());
+    q.append_pair("project", project).append_pair("limit", &DIGEST_LIMIT_MAX.to_string());
+    if let Some(after) = after {
+        q.append_pair("after", &after.to_string());
+    }
+    if let Some(s) = session {
+        q.append_pair("session", s);
+    }
+    if let Some(c) = conversation {
+        q.append_pair("conversation", c);
+    }
+    format!("{AGENT_DIGEST}?{}", q.finish())
+}
+
+/// The start of someone's words, on one line: at most `n` characters.
+fn excerpt(s: &str, n: usize) -> String {
+    let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    match one.char_indices().nth(n) {
+        Some((i, _)) => format!("{}…", &one[..i]),
+        None => one,
+    }
+}
+
+fn told_line(t: &DigestTold) -> String {
+    let room = if t.room_name.is_empty() { t.room.clone() } else { format!("{} {}", t.room_name, t.room) };
+    let from = if t.from.is_empty() { String::new() } else { format!(" {}:", t.from) };
+    let thread = match (t.parent, &t.parent_text) {
+        (Some(p), Some(pt)) if p != t.seq => format!(" (in thread {p}: {})", excerpt(pt, 80)),
+        (Some(p), None) if p != t.seq => format!(" (in thread {p})"),
+        _ => String::new(),
+    };
+    let state = if t.state.is_empty() { String::new() } else { format!(" [{}]", t.state) };
+    format!("- [{room} {}]{from} {}{thread}{state}", t.seq, excerpt(&t.text, 240))
+}
+
+fn event_line(e: &DigestEvent) -> String {
+    let title = e.title.as_deref().map(|t| format!(": {}", excerpt(t, 80))).unwrap_or_default();
+    let state = e.state.as_deref().map(|s| format!(" {s}")).unwrap_or_default();
+    let by = e.by.as_deref().map(|b| format!(" by {b}")).unwrap_or_default();
+    format!("- {} {}{state}{title}{by}", e.kind, e.about)
+}
+
+/// A digest as an agent reads it, its lines at most `max` bytes, and where
+/// to read on: what was told and the events go in by time, until the next
+/// would pass `max` (the first always goes in). Cut short, each kind's
+/// cursor stops before the first left out of it, so nothing is lost (one
+/// told in the same millisecond as the cut may come again).
+fn digest_text(d: &Digest, max: usize) -> (String, String, bool) {
+    let mut cursor = DigestCursor::parse(&d.next).unwrap_or_default();
+    let (mut ti, mut ei, mut bytes) = (0, 0, 0);
+    let (mut told, mut evs) = (vec![], vec![]);
+    let mut cut = false;
+    while ti < d.told.len() || ei < d.events.len() {
+        let take_told = match (d.told.get(ti), d.events.get(ei)) {
+            (Some(t), Some(e)) => t.at_ms <= e.at_ms,
+            (t, _) => t.is_some(),
+        };
+        let line = if take_told { told_line(&d.told[ti]) } else { event_line(&d.events[ei]) };
+        if bytes > 0 && bytes + line.len() + 1 > max {
+            cut = true;
+            break;
+        }
+        bytes += line.len() + 1;
+        if take_told {
+            told.push(line);
+            ti += 1;
+        } else {
+            evs.push(line);
+            ei += 1;
+        }
+    }
+    if cut {
+        if let Some(t) = d.told.get(ti) {
+            cursor.told_ms = t.at_ms.saturating_sub(1);
+        }
+        if let Some(e) = d.events.get(ei) {
+            cursor.event = e.seq.saturating_sub(1);
+        }
+    }
+    let more = cut || d.more;
+    let mut lines = vec![];
+    if let Some(n) = d.gone_before {
+        lines.push(format!("The log no longer keeps events before #{n}: some since your cursor are gone."));
+    }
+    match told.len() {
+        0 => lines.push("Told you: nothing new.".into()),
+        n => {
+            lines.push(format!("Told you ({n}, others' words):"));
+            lines.extend(told);
+        }
+    }
+    match evs.len() {
+        0 => lines.push("Events: none.".into()),
+        n => {
+            lines.push(format!("Events ({n}):"));
+            lines.extend(evs);
+        }
+    }
+    for l in &d.live {
+        lines.push(format!("Live: {}", l.what()));
+    }
+    let next = cursor.to_string();
+    let read_on = if more { "; there's more: read again with it" } else { "" };
+    lines.push(format!("next: {next}{read_on}"));
+    (lines.join("\n"), next, more)
+}
+
 /// [`AGENT_EVENTS`] with its query, [`events::EventsQuery`].
 fn events_path(project: String, after: u64, types: &[String], limit: Option<u32>) -> String {
     let mut q = url::form_urlencoded::Serializer::new(String::new());
@@ -999,6 +1176,76 @@ mod tests {
     use serde_json::json;
 
     use super::said as said_of;
+
+    fn told(seq: i64, at_ms: u64) -> DigestTold {
+        DigestTold {
+            room: "brd_b3817c2f8fdb91ee2120bc3bf354d2db".into(),
+            room_name: "Chief of staff".into(),
+            seq,
+            parent: Some(seq - 1),
+            parent_text: Some("Which of the boards should go first this week? ".repeat(6)),
+            from: "alecraso's agent on dust".into(),
+            text: "@cos the release is out and the board's phase 2 rows are in review; ".repeat(8),
+            state: "read".into(),
+            at_ms,
+        }
+    }
+
+    fn merged(seq: u64, at_ms: u64) -> DigestEvent {
+        DigestEvent {
+            seq,
+            kind: "github.pr.merged".into(),
+            about: format!("arugula-salad/arugula#{seq}"),
+            title: Some("Block kinds: close the three holes found declaring who may call each method".into()),
+            state: None,
+            by: Some("alecraso".into()),
+            at_ms,
+        }
+    }
+
+    fn busy(told_n: usize, events_n: usize) -> Digest {
+        Digest {
+            told: (0..told_n).map(|i| told(10 + 2 * i as i64, 1_000 + 10 * i as u64)).collect(),
+            events: (0..events_n).map(|i| merged(500 + i as u64, 1_005 + 7 * i as u64)).collect(),
+            live: vec![],
+            next: DigestCursor { event: 900, told_ms: 5_000 }.to_string(),
+            more: false,
+            gone_before: None,
+        }
+    }
+
+    #[test]
+    fn a_busy_hour_is_a_few_kb_in_one_read() {
+        // A busy hour for a chief of staff: ten posts told to it, a
+        // reply each, and twenty merges, deploys and issues.
+        let (text, next, more) = digest_text(&busy(10, 20), DIGEST_BYTES_DEFAULT);
+        assert!(text.len() <= DIGEST_BYTES_DEFAULT + 200, "{} bytes", text.len());
+        assert!(!more, "{text}");
+        assert_eq!(next, "d1.900.5000", "all of it read: the cloud's cursor");
+        assert_eq!(text.matches("- [Chief of staff brd_").count(), 10);
+        assert_eq!(text.matches("- github.pr.merged").count(), 20);
+        assert!(text.contains("(in thread 9: Which of the boards"), "{text}");
+        assert!(!text.contains("Pinned"), "no pins");
+    }
+
+    #[test]
+    fn a_cut_digest_reads_on_with_nothing_lost() {
+        let d = busy(40, 40);
+        let (text, next, more) = digest_text(&d, DIGEST_BYTES_DEFAULT);
+        assert!(more);
+        assert!(text.len() <= DIGEST_BYTES_DEFAULT + 200, "{} bytes", text.len());
+        let cur = DigestCursor::parse(&next).unwrap();
+        let shown_told = text.matches("- [Chief of staff").count();
+        let shown_events = text.matches("- github.pr.merged").count();
+        assert!(shown_told > 0 && shown_events > 0, "{text}");
+        // The next read starts at the first left out of each.
+        assert!(d.told[shown_told].at_ms > cur.told_ms && d.told[shown_told - 1].at_ms <= cur.told_ms);
+        assert_eq!(cur.event, d.events[shown_events].seq - 1);
+        // One line that's too big still goes in alone.
+        let (text, _, more) = digest_text(&d, 10);
+        assert!(more);
+        assert_eq!(text.lines().filter(|l| l.starts_with("- ")).count(), 1);
+    }
 
     #[test]
     fn a_refusal_that_says_why_is_not_a_missing_route() {
