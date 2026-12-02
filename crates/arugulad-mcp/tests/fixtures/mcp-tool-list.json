@@ -5387,7 +5387,7 @@
                 "type": "null"
               }
             ],
-            "description": "port, file, pr, issue, conversation, chat, board, app, workspace: Beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). changes: The pane whose repository it is (its directory, on its machine). Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). place: Next to this pane: the ref of one on the place, or its own (lanes, boards, running). Default: under your own panes, a column of yours. Where they moved a pane is theirs: don't undo it."
+            "description": "port, file, pr, issue, conversation, chat, board, app, workspace: Beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). changes: The pane whose repository it is (its directory, on its machine). Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). place: Next to this pane, in its tab: the ref of one on the place, or its own (lanes, boards, running). Default: under your own panes, a column of yours. Where they moved a pane is theirs: don't undo it."
           },
           "board": {
             "description": "board: The board: its id (brd_..., board_read lists a project's boards).",
@@ -5443,7 +5443,7 @@
           },
           "intent": {
             "default": null,
-            "description": "place: beside (default): next to the place's own panes, for what you're discussing. for_you: a tab of its own for what waits on them (a review, a PR, a prompt), with a Needs you row. Neither takes their focus. close: take your pane with this ref off, its work done. You only move what you opened and they haven't touched; a fourth pane of yours in a tab closes your oldest. Shown again, a pane updates.",
+            "description": "place: beside (default): next to the place's own panes, for what you're discussing. for_you: a tab of its own for what waits on them (a review, a PR, a prompt), with a Needs you row; with beside naming a pane in such a tab, it joins that tab instead. Neither takes their focus. close: take your pane with this ref off, its work done. You only move what you opened and they haven't touched; a fourth pane of yours in a tab closes your oldest. Shown again, a pane updates.",
             "type": [
               "string",
               "null"
@@ -5641,7 +5641,7 @@
         "properties": {
           "beside": {
             "default": null,
-            "description": "port, file, pr, issue, conversation, chat, board: Beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). changes: The pane whose repository it is (its directory, on its machine). Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). place: Next to this pane: the ref of one on the place, or its own (lanes, boards, running). Default: under your own panes, a column of yours. Where they moved a pane is theirs: don't undo it.",
+            "description": "port, file, pr, issue, conversation, chat, board: Beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). changes: The pane whose repository it is (its directory, on its machine). Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). place: Next to this pane, in its tab: the ref of one on the place, or its own (lanes, boards, running). Default: under your own panes, a column of yours. Where they moved a pane is theirs: don't undo it.",
             "type": [
               "string",
               "null"
@@ -5693,7 +5693,7 @@
           },
           "intent": {
             "default": null,
-            "description": "place: beside (default): next to the place's own panes, for what you're discussing. for_you: a tab of its own for what waits on them (a review, a PR, a prompt), with a Needs you row. Neither takes their focus. close: take your pane with this ref off, its work done. You only move what you opened and they haven't touched; a fourth pane of yours in a tab closes your oldest. Shown again, a pane updates.",
+            "description": "place: beside (default): next to the place's own panes, for what you're discussing. for_you: a tab of its own for what waits on them (a review, a PR, a prompt), with a Needs you row; with beside naming a pane in such a tab, it joins that tab instead. Neither takes their focus. close: take your pane with this ref off, its work done. You only move what you opened and they haven't touched; a fourth pane of yours in a tab closes your oldest. Shown again, a pane updates.",
             "type": [
               "string",
               "null"
