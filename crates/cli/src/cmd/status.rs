@@ -133,7 +133,7 @@ pub fn lines(
     out
 }
 
-const SETUP: &str = "`arugula setup claude`, or Getting started's Agents step";
+const SETUP: &str = "`arugula setup claude`, or Getting started's Use Claude Code with Arugula";
 
 /// The agents' lines (#335), from `/api/setup?part=agents`: each adapter,
 /// then Claude Code's MCP server.

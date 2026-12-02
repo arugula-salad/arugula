@@ -874,7 +874,7 @@ function RunThread({ run, msg, thread }: { run: RunView; msg?: number; thread?: 
     <div class="run-thread">
       <h2>Thread</h2>
       {on === false ? (
-        <p class="dim">Threads come with chat, which is off for you. A team owner turns it on for the team under Teams, on your machines page.</p>
+        <p class="dim">Threads come with chat, which is off for you. A team owner turns it on for the team in its Team settings.</p>
       ) : (
         <div class="issue-thread chat-thread" data-run-thread={room?.id}>
           {room ? (
