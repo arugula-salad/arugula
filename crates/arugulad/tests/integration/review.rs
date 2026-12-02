@@ -375,12 +375,13 @@ async fn a_viewer_sees_them_and_cant_change_them() {
     assert!(d.state(diff)["files"].as_array().unwrap().iter().any(|f| f["open"] == true), "still open");
 
     // An editor may change what's drawn, but not point the file block at
-    // another file of the owner's.
+    // another file of the owner's: its `open` is the owner's (#1796), so
+    // `call` refuses it before the block would.
     d.post("/api/acl", json!({ "session": session, "principal": format!("tailnet:{FRIEND}"), "role": "editor" }));
     let st = post(format!("/api/blocks/{file}/call/goto"), json!({ "line": 3 })).await.unwrap().status().as_u16();
     assert_eq!(st, 200);
     let res = post(format!("/api/blocks/{file}/call/open"), json!({ "path": "/etc/hostname" })).await.unwrap();
-    assert_eq!(res.status().as_u16(), 400);
+    assert_eq!(res.status().as_u16(), 403);
     assert!(res.text().await.unwrap().contains("only the owner"));
 }
 
