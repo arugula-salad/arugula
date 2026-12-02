@@ -60,7 +60,7 @@ use crate::mcp::tools::{Call, Kind, Out, done, parse};
 
 pub(crate) const TOOL: &str = "watch";
 
-pub(crate) const DESCRIPTION: &str = "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It arrives as a follow-up when it fires, once unless standing: an event watch that stays live, firing at most once per every (5m) with every event since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo linked to Arugula's GitHub App, else wait with pr; head (a sha): only that commit's checks count; without it, a PR whose head just moved waits for the new head; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a chat room's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why, 200 characters) comes back when it fires or expires. This machine's own (agent.idle, pane.exited; match {\"pane\": \"4\"}; pane.output.matched adds pattern, a regex on new lines) need no account. If it already happened, create says so, no watch. A watch belongs to this Claude Code session, not its pane. Needs Arugula's hooks in a terminal, or an agent block.";
+pub(crate) const DESCRIPTION: &str = "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It arrives as a follow-up when it fires, once unless standing: an event watch that stays live, firing at most once per every (5m) with every event since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo linked to Arugula's GitHub App, else wait with pr; head (a sha): only that commit's checks count; without it, a PR whose head just moved waits for the new head; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why, 200 characters) comes back when it fires or expires. This machine's own (agent.idle, pane.exited; match {\"pane\": \"4\"}; pane.output.matched adds pattern, a regex on new lines) need no account. If it already happened, create says so, no watch. A watch belongs to this Claude Code session, not its pane. Needs Arugula's hooks in a terminal, or an agent block.";
 
 /// `watch`'s kinds.
 pub(crate) const KINDS: &[Kind] = &[
@@ -108,8 +108,9 @@ pub struct CreateArgs {
     /// A run (run_…) or a deploy (dep_…), or several: until it ends.
     #[serde(default)]
     pub run: Option<PrList>,
-    /// A chat room (its id, as read_thread gives it): until a reply in it
-    /// that this session didn't write.
+    /// A chat room, as post_thread names it (its id, a board's or an
+    /// issue's id, or staff): until a reply in it that this session didn't
+    /// write.
     #[serde(default)]
     pub room: Option<String>,
     /// With room: only a reply under this thread (its root message's
@@ -465,11 +466,17 @@ async fn create(c: &Call<'_>, a: CreateArgs) -> Out {
 /// `create`'s cloud watch: what control made, and a standing one's gap.
 async fn make_cloud(c: &Call<'_>, a: CreateArgs) -> Result<(WatchMade, Option<u64>), String> {
     let mut body = create_body(a)?;
-    // A board's id is its thread's room: control's watches take the room's.
+    // A board's or an issue's id, `staff` or `agents` is its thread's room
+    // to post_thread: control's watches take the room's own (Arugula #1491).
     for t in &mut body.targets {
         if let WatchTarget::Thread { room, .. } = t {
             *room = crate::threads::thread_room(c, room).await?;
         }
+    }
+    if body.event.as_deref().is_some_and(|e| e.starts_with("chat."))
+        && let Some(Value::String(room)) = body.matches.as_mut().and_then(|m| m.get_mut("room"))
+    {
+        *room = crate::threads::thread_room(c, room).await?;
     }
     (body.session, body.session_name) = session(c).await?;
     // What `exclude_self` skips: this pane's block, as the machine reports

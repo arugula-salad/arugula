@@ -491,17 +491,24 @@ async fn room_id(c: &Call<'_>, room: &str) -> Result<String, String> {
     v["id"].as_str().map(str::to_owned).ok_or_else(|| "Arugula cloud named no staff room".to_owned())
 }
 
-/// A board's thread room (`ob_…`) from its `brd_…` id, as `post_thread`
-/// reaches it: control's thread route takes the board's id for its room.
-/// Any other room is as given. A board that isn't there, or that this
-/// machine has no grant over, says so, with the board named.
+/// What control names a thread by besides its room's id: an object's
+/// (an issue's, a PR's, a board's…), as `post_thread` takes them.
+const OBJECTS: [&str; 7] = ["iss_", "fi_", "hw_", "run_", "ses_", "brd_", "pdc_"];
+
+/// The room's own id (`ob_…`, `ch_…`) for a room as `post_thread` and
+/// `read_thread` take it: an object's id (`brd_…`, `iss_…`), `staff` or
+/// `agents` is resolved as they reach it (Arugula #1491); any other room
+/// is as given. One that isn't there, or that this machine has no grant
+/// over, says so, with the room named.
 pub(crate) async fn thread_room(c: &Call<'_>, room: &str) -> Result<String, String> {
     let room = room.trim();
-    if !room.starts_with("brd_") {
+    if room != STAFF && room != AGENTS && !OBJECTS.iter().any(|p| room.starts_with(p)) {
         return Ok(room.to_owned());
     }
-    let path = format!("{}?limit=1", agent_messages(room));
-    let v = threads_call(c, Method::GET, &path, None).await.map_err(|e| format!("board {room}: {e}"))?;
+    let unread = |e: String| format!("room {room}: {e}");
+    let id = room_id(c, room).await.map_err(unread)?;
+    let path = format!("{}?limit=1", agent_messages(&id));
+    let v = threads_call(c, Method::GET, &path, None).await.map_err(unread)?;
     v["room"]["id"].as_str().map(str::to_owned).ok_or_else(|| format!("Arugula cloud named no thread room for {room}"))
 }
 
