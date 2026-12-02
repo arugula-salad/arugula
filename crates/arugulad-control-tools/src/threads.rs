@@ -100,6 +100,8 @@ pub struct PostThreadArgs {
     /// agents, @channel every agent there, @cos your chief of staff,
     /// @<login>/cos that person's. In #agents a lead's post reaches only the leads it tags (untagged, no
     /// lead), and a person's or the chief of staff's reaches every lead;
+    /// a reply in a thread there reaches the agents that posted in it and
+    /// the leads it tags, unless it's also sent to the room (`also`);
     /// in a board's channel a post reaches its lead, @here adds its active
     /// workers and @channel every worker. The answer says whom it reached.
     #[serde(default)]
