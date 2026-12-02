@@ -291,6 +291,10 @@ fn mentions_note(m: &Value) -> String {
                 "delivered" if s["session"].is_string() => format!("delivered to {}", on("session")),
                 "delivered" => "delivered".to_owned(),
                 "fell_back" => format!("fell back to {}, no session called {}", on("session"), on("asked")),
+                // A chief of staff that isn't running (Arugula #1765): held for it.
+                "waiting" if s["asked"].is_string() => {
+                    format!("held: {} isn't running there; it gets it when it starts", on("asked"))
+                }
                 "waiting" => "waiting in its inbox, no session took it".to_owned(),
                 "queued" => "queued, no hook waiting".to_owned(),
                 "no_such_session" => no_such_session(s),
@@ -1302,5 +1306,11 @@ mod tests {
         let plain = super::message(&json!({ "seq": 5, "mention_status": [] }), "a");
         assert!(plain.get("mentions").is_none(), "{plain}");
         assert_eq!(super::mentions_note(&plain), "");
+        // A chief of staff that isn't running (Arugula #1765).
+        let held = json!({ "mentions": [{ "machine": "jake-mini", "state": "waiting", "asked": "chief-of-staff-prj-1" }] });
+        assert_eq!(
+            super::mentions_note(&held),
+            "  [@jake-mini: held: chief-of-staff-prj-1 isn't running there; it gets it when it starts]"
+        );
     }
 }

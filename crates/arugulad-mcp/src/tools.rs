@@ -3704,6 +3704,13 @@ impl ToolCall<'_, '_> {
         if let Some(c) = &chief_of_staff {
             tail.push_str(&format!(". {}", c.said));
         }
+        // Posts held for it while no chief of staff ran here (Arugula #1765).
+        if let Some(name) = &chief_name {
+            let held = arugulad_base::agent_mentions::deliver_held(self.app, block, name).await;
+            if held > 0 {
+                tail.push_str(&format!(". {held} post(s) held for it while it wasn't running are its next prompts"));
+            }
+        }
         done(
             format!(
                 "Started an agent in %{block}{tail}; wait on it (until needs_input or idle): the answer has its last message and the work it left; read_output for its transcript"

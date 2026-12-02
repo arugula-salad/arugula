@@ -61,7 +61,8 @@ export function mentionWords(s: Row): string {
     case "fell_back":
       return `went to ${s.session ?? "another session"}: no session called ${s.asked ?? "that"}`;
     case "waiting":
-      return "waiting: no session took it";
+      // A chief of staff that isn't running (Arugula #1765): held for it.
+      return s.asked ? "held: not running, it gets it when it starts" : "waiting: no session took it";
     case "queued":
       return "held: no hooks";
     case "silenced":

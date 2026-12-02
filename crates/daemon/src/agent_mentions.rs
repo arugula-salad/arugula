@@ -667,6 +667,27 @@ impl State {
         self.unread.lock().unwrap().clone()
     }
 
+    /// Take the mentions held for the session called `name` (Arugula
+    /// #1765): the ones that named it, by [`slug`], and found it not running.
+    /// They leave the inbox, oldest first.
+    fn take_held(&self, name: &str) -> Vec<AgentMention> {
+        let want = slug(name);
+        let mut u = self.unread.lock().unwrap();
+        let (held, rest): (Vec<_>, Vec<_>) =
+            u.drain(..).partition(|m| m.session.as_deref().is_some_and(|s| slug(s) == want));
+        *u = rest;
+        drop(u);
+        if !held.is_empty() {
+            self.save();
+        }
+        held
+    }
+
+    /// Whether a mention of `room` still waits in the inbox.
+    fn unread_in(&self, room: &str) -> bool {
+        self.unread.lock().unwrap().iter().any(|m| m.room == room)
+    }
+
     fn keep(&self, m: &AgentMention) {
         let mut u = self.unread.lock().unwrap();
         u.push(m.clone());
@@ -1461,12 +1482,47 @@ fn routed(step: RoutedStep, session: Option<String>, asked: Option<&str>, handed
             queued: !handed,
             names: vec![],
             silenced: false,
+            held: false,
         }),
     }
 }
 
 /// The most session names an answer lists when the one asked for isn't there.
 const NAMES_LISTED: usize = 10;
+
+/// Whether `name`, as [`slug`] spells it, is a chief of staff's (Arugula
+/// #1457): `chief-of-staff-prj-…`, by its project's id.
+fn is_chief(name: &str) -> bool {
+    let prefix = format!("{}-prj-", slug(arugula_control_wire::sessions::CHIEF_OF_STAFF));
+    name.strip_prefix(&prefix).is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// A chief of staff just started in `pane` as `name` (Arugula #1765): the
+/// mentions held for it while it wasn't running are its prompts now. How
+/// many went in.
+pub async fn deliver_held(app: &App, pane: PaneId, name: &str) -> usize {
+    held_to(app, pane, name).await
+}
+
+async fn held_to(app: &impl Daemon, pane: PaneId, name: &str) -> usize {
+    let state = app.mentions();
+    let mut given = 0;
+    for m in state.take_held(name) {
+        let by = Driver { who: "agent-mention".into(), name: m.author.clone() };
+        let notes = vec!["(held for you while you weren't running)".to_owned()];
+        match app.follow_up(pane, framed(&m, &notes), by, tag_of(&m, &notes)).await {
+            Ok(_) => given += 1,
+            Err(e) => {
+                warn!(room = m.room, seq = m.seq, error = %e, "a held mention didn't go in: back to the inbox");
+                state.keep(&m);
+            }
+        }
+        if !state.unread_in(&m.room) {
+            app.clear_notice(&notice_key(&m.room)).await;
+        }
+    }
+    given
+}
 
 /// The name of the session in `pane`, as the sender reads it.
 async fn named(app: &impl Daemon, pane: PaneId) -> Option<String> {
@@ -1720,6 +1776,24 @@ async fn route(app: &impl Daemon, m: &AgentMention) -> OpAnswer {
         }
         state.keep(m);
         app.notice(inbox_notice(m)).await;
+        // A chief of staff that isn't running here (Arugula #1765) is held
+        // for: it gets the message when it starts ([`deliver_held`]). Not
+        // the asker's own, which never takes it.
+        let own = sessions.iter().any(|(p, n)| author.contains(p) && slug(n) == want);
+        if lead.is_none() && is_chief(&want) && !own {
+            return OpAnswer::Done {
+                url: None,
+                routed: Some(Routed {
+                    step: RoutedStep::Inbox,
+                    session: None,
+                    asked: Some(want),
+                    queued: false,
+                    names: vec![],
+                    silenced: false,
+                    held: true,
+                }),
+            };
+        }
         // The asker's own session isn't offered: naming it reaches no one (#575).
         let open: Vec<_> =
             sessions.iter().filter(|(p, _)| !silent.contains(p) && !author.contains(p)).cloned().collect();
@@ -1738,6 +1812,7 @@ async fn route(app: &impl Daemon, m: &AgentMention) -> OpAnswer {
                 queued: false,
                 names,
                 silenced: false,
+                held: false,
             }),
         };
     }
@@ -1875,6 +1950,7 @@ fn silenced_answer(session: Option<String>) -> OpAnswer {
             queued: false,
             names: vec![],
             silenced: true,
+            held: false,
         }),
     }
 }
@@ -2863,6 +2939,7 @@ mod tests {
                 queued: false,
                 names: names.iter().map(|n| (*n).to_owned()).collect(),
                 silenced: false,
+                held: false,
             }),
         }
     }
@@ -2914,10 +2991,75 @@ mod tests {
         let OpAnswer::Done { routed: Some(r), .. } = deliver(&d, &m).await else { panic!("no route") };
         assert_eq!(r.step, RoutedStep::Named);
         assert_eq!((d.got(4).len(), d.got(9).len(), d.got(11).len()), (0, 1, 0));
-        // None can: the inbox, as before.
+        // None can: a chief of staff is held for (Arugula #1765).
         d.live = vec![4];
         let m = AgentMention { seq: 8, ..m };
-        assert_eq!(deliver(&d, &m).await, nowhere(CHIEF_SLUG, &["billing", CHIEF_SLUG]));
+        assert_eq!(deliver(&d, &m).await, held_for(CHIEF_SLUG));
+    }
+
+    /// The answer to a mention held for a chief of staff that isn't running
+    /// (Arugula #1765).
+    fn held_for(asked: &str) -> OpAnswer {
+        OpAnswer::Done {
+            url: None,
+            routed: Some(Routed {
+                step: RoutedStep::Inbox,
+                session: None,
+                asked: Some(asked.into()),
+                queued: false,
+                names: vec![],
+                silenced: false,
+                held: true,
+            }),
+        }
+    }
+
+    /// Another person's chief of staff (Arugula #1765), not running here: the
+    /// message is held for it, not "no such session", and it gets it when it
+    /// starts. Any other name still reaches no one.
+    #[tokio::test]
+    async fn a_chief_of_staff_not_running_is_held_for_until_it_starts() {
+        let mut d = Fake::new("chief-held", &[4]).named(&[(4, "Billing")]);
+        d.state.note_post("ch_x", 4);
+        let m = AgentMention { session: Some(CHIEF_SLUG.into()), ..mention() };
+        assert_eq!(deliver(&d, &m).await, held_for(CHIEF_SLUG));
+        assert!(d.sent.lock().unwrap().is_empty(), "no other session takes it");
+        let other = AgentMention { session: Some("nobody".into()), seq: 8, ..mention() };
+        assert_eq!(deliver(&d, &other).await, nowhere("nobody", &["billing"]));
+        assert_eq!(d.state.unread().len(), 2);
+        // It starts in pane 9: the held one goes in, the other waits.
+        d.live.push(9);
+        assert_eq!(held_to(&d, 9, CHIEF).await, 1);
+        let got = d.got(9);
+        assert_eq!(got.len(), 1);
+        assert!(got[0].contains("held for you while you weren't running"), "{}", got[0]);
+        assert_eq!(d.state.unread().iter().map(|m| m.seq).collect::<Vec<_>>(), [8]);
+        // Taken once.
+        assert_eq!(held_to(&d, 9, CHIEF).await, 0);
+    }
+
+    /// A pane that can't take a held one leaves it in the inbox, for the next
+    /// start; the room's card goes once nothing of it waits.
+    #[tokio::test]
+    async fn a_held_mention_a_pane_cant_take_waits_again() {
+        let d = Fake::new("chief-held-gone", &[4]).named(&[(4, "Billing")]);
+        let m = AgentMention { session: Some(CHIEF_SLUG.into()), ..mention() };
+        deliver(&d, &m).await;
+        assert_eq!(held_to(&d, 9, CHIEF).await, 0);
+        assert_eq!(d.state.unread().len(), 1);
+        assert!(!d.notices.lock().unwrap().is_empty());
+        assert_eq!(held_to(&d, 4, CHIEF).await, 1);
+        assert!(d.notices.lock().unwrap().is_empty());
+    }
+
+    /// A chief of staff's name is by its project's id, and nothing else is.
+    #[test]
+    fn a_chief_of_staffs_name_is_known_by_its_project() {
+        assert!(is_chief(CHIEF_SLUG));
+        assert!(is_chief(&slug(&arugula_control_wire::sessions::chief_session("prj_1"))));
+        assert!(!is_chief("chief-of-staff-protocol"));
+        assert!(!is_chief("chief-of-staff-prj-"));
+        assert!(!is_chief("billing"));
     }
 
     /// Naming one's own session isn't offered: it isn't in the names the
@@ -3461,7 +3603,7 @@ mod tests {
     }
 
     fn bare(step: RoutedStep) -> Routed {
-        Routed { step, session: None, asked: None, queued: false, names: vec![], silenced: false }
+        Routed { step, session: None, asked: None, queued: false, names: vec![], silenced: false, held: false }
     }
 
     fn watch_message(id: &str, session: &str) -> AgentMention {

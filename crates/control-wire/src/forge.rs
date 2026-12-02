@@ -776,6 +776,12 @@ pub struct Routed {
     /// (#579): the message waits in the inbox. With `asked`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub silenced: bool,
+    /// With `asked`, step `inbox`: it names a chief of staff (Arugula #1765)
+    /// that isn't running on the machine. It is held for it, and its session
+    /// gets it when it starts. A daemon from before it says nothing: no such
+    /// session.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
 }
 
 /// Which of the daemon's steps took an `agents.mention`.

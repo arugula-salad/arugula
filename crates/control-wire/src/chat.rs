@@ -649,7 +649,9 @@ pub enum ChatMentionState {
     Delivered,
     /// The session it named wasn't there (`asked`): it went to `session`.
     FellBack,
-    /// No session took it: it waits in the machine's inbox.
+    /// No session took it: it waits in the machine's inbox. With `asked`
+    /// (Arugula #1765): the chief of staff it named isn't running there; it
+    /// is held for it, and its session gets it when it starts.
     Waiting,
     /// The session (`session`) has it queued, but its hooks aren't
     /// listening to take it (#571).
