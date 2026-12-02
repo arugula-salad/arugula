@@ -176,6 +176,11 @@ pub struct Config {
     /// whatever the block or the project is called.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// The name a ladder start's answer gave it before its title named it
+    /// (Arugula #1788). An @mention by it still reaches the block; it is
+    /// shown to no one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
     /// The ACP session, once there is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,

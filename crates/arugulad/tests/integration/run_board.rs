@@ -391,6 +391,25 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
     d.wait(lead_block, "idle");
     assert!(prompts(&d, lead_block).contains("You lead the board brd_1"), "{}", prompts(&d, lead_block));
 
+    // Arugula #1788: the name the answer gives the lead is one an @mention
+    // reaches it by, and so is the name it was started under; one that was
+    // never its own reaches no one.
+    let given = said.split_once(" (").and_then(|(_, r)| r.split_once(") ")).map(|(n, _)| n).unwrap().to_owned();
+    assert_eq!(given, "lead-launch", "{a}");
+    for (i, name) in [given.as_str(), "lead-brd1"].into_iter().enumerate() {
+        let note = format!("Reach by name {i}?");
+        f.send(json!({ "t": "op", "id": format!("n-{i}"), "op": { "op": "agents.mention", "room": "ch_board",
+            "target": BOARD, "room_name": "Launch", "seq": 20 + i, "author": "Jake", "text": note,
+            "session": name } }));
+        d.wait_for("the lead hears its name", || prompts(&d, lead_block).contains(&note));
+        d.wait(lead_block, "idle");
+    }
+    f.send(json!({ "t": "op", "id": "n-x", "op": { "op": "agents.mention", "room": "ch_board", "target": BOARD,
+        "room_name": "Launch", "seq": 30, "author": "Jake", "text": "Anyone?", "session": "lead-brd2" } }));
+    d.wait_for("its answer", || f.answer("n-x").is_some());
+    assert_eq!(f.answer("n-x").unwrap()["routed"]["step"], "inbox", "{:?}", f.answer("n-x"));
+    assert!(!prompts(&d, lead_block).contains("Anyone?"));
+
     // A post on the board's thread reaches its lead.
     f.send(json!({ "t": "op", "id": "m-1", "op": { "op": "agents.mention", "room": "ch_board", "target": BOARD,
         "room_name": "Launch", "seq": 7, "author": "Jake", "text": "How far along is it?", "session": session } }));
