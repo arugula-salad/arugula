@@ -699,8 +699,27 @@ private fun watching(m: MachineSession, layout: TabLayout): Map<Int, Term> {
 
 /** Open a pane full screen, to type in it; an agent block has no terminal. */
 private fun Nav.openPane(m: MachineSession, p: PaneRow) {
-    if (p.type != "agent") push(Dest.Terminal(m.machine.id, p.id, p.tab))
+    if (p.type != "agent" && !p.isBlock) push(Dest.Terminal(m.machine.id, p.id, p.tab))
 }
+
+/**
+ * A block the app has no view of its own for (a Doc, a PR, a board, changes: #1795), as a card: its KINDS word, a line of
+ * where it is, and Open on the web. What it asks is answered as any pane's is.
+ */
+@Composable
+fun BlockCard(m: MachineSession, p: PaneRow, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val base = LocalHeading.current?.model?.url
+    val scope = rememberCoroutineScope()
+    Column(modifier.testTag("block-card-${p.id}"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Caps(p.word ?: p.type ?: "block")
+        p.line?.let { Text(it, style = Face.mono(11.sp), color = Palette.subtle, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        if (base != null) AnswerButton("Open on the web", Modifier.testTag("block-web-${p.id}")) { scope.launch { openOnPlatform(context, base, blockPath(m, p)) } }
+    }
+}
+
+/** A block on the web app: its machine's page, at the pane, in its session's project when it has one (#1795). */
+fun blockPath(m: MachineSession, p: PaneRow) = (p.sessionProject?.let { "/p/$it" } ?: "") + "/machines/${m.machine.id}?pane=${p.id}"
 
 /** A phone's session tab: its panes stacked, each live with its last lines, and what it asks answered in place. */
 @Composable
@@ -723,7 +742,9 @@ private fun LiveStack(api: Api, m: MachineSession, layout: TabLayout, tab: Sessi
                     if (p.needsYou) NeedsChip()
                 }
                 val term = terms[id]
-                if (term != null && cell != null) {
+                if (p.isBlock) {
+                    BlockCard(m, p)
+                } else if (term != null && cell != null) {
                     TermView(
                         term, m.frames, cell.cols, PREVIEW_LINES,
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Palette.void).clickable { nav.openPane(m, p) }.testTag("live-$id"),

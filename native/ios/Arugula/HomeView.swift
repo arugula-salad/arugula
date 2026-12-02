@@ -203,7 +203,7 @@ struct HomeView: View {
 
     private func route(machine: String, pane: UInt32) -> ZoomRoute? {
         guard let m = fleet.machines.first(where: { $0.machine.id == machine }),
-              let p = (m.agents + m.panes).first(where: { $0.id == pane }) else { return nil }
+              let p = m.row(pane) else { return nil }
         let personal = scope.projects.first { $0.team == nil }?.id
         if let on = p.on_issue, let card = on.boards?.first, let project = on.project ?? personal {
             return ZoomRoute(project: project, zoom: .card(board: card.board, row: card.row))

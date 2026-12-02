@@ -76,13 +76,18 @@ sealed interface WorkSlot {
         override val peeked get() = Peeked.Pane(m, p)
     }
 
+    /** A Doc, a PR, a board, changes: its card (#1795). */
+    data class Card(val m: MachineSession, val p: PaneRow) : WorkSlot {
+        override val peeked get() = Peeked.Pane(m, p)
+    }
+
     data class Hosted(val s: SessionRow) : WorkSlot {
         override val peeked get() = Peeked.Hosted(s)
     }
 
     companion object {
         fun of(p: Peeked): WorkSlot = when (p) {
-            is Peeked.Pane -> if (p.p.type == "agent") Block(p.m, p.p) else Terminal(p.m, p.p)
+            is Peeked.Pane -> if (p.p.isBlock) Card(p.m, p.p) else if (p.p.type == "agent") Block(p.m, p.p) else Terminal(p.m, p.p)
             is Peeked.Hosted -> Hosted(p.s)
         }
     }
@@ -166,8 +171,8 @@ private fun order(slots: List<WorkSlot>, key: String?): List<WorkSlot> {
 
 /** A pane's question, permission or failure, or a hosted session's wait, as Needs you reads it. */
 private fun need(slot: WorkSlot, model: HomeModel): Need? = when (slot) {
-    is WorkSlot.Terminal, is WorkSlot.Block -> {
-        val (m, row) = if (slot is WorkSlot.Terminal) slot.m to slot.p else (slot as WorkSlot.Block).m to slot.p
+    is WorkSlot.Terminal, is WorkSlot.Block, is WorkSlot.Card -> {
+        val (m, row) = (slot.peeked as Peeked.Pane).let { it.m to it.p }
         val p = m.pane(row.id) ?: row
         if (p.needsYou) paneNeed(m, p).copy(who = slot.peeked.name) else null
     }
@@ -290,6 +295,7 @@ private fun WorkPane(api: Api, slot: WorkSlot, outlined: Boolean, modifier: Modi
         when (slot) {
             is WorkSlot.Terminal -> WorkTerminal(slot.m, slot.p, Modifier.weight(1f))
             is WorkSlot.Block -> BlockSlot(slot.m, slot.p, Modifier.weight(1f))
+            is WorkSlot.Card -> BlockCard(slot.m, slot.p, Modifier.weight(1f).padding(10.dp))
             is WorkSlot.Hosted -> HostedSlot(api, slot.s, Modifier.weight(1f))
         }
     }

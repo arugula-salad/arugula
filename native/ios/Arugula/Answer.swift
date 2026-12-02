@@ -337,6 +337,7 @@ struct SessionPeek: View {
     let openThread: (SessionWave.Row) -> Void
     let toast: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @State private var lines = ""
     @State private var reply = ""
     @State private var problem: String?
@@ -392,6 +393,12 @@ struct SessionPeek: View {
                             .accessibilityIdentifier("peek-stop")
                     }
                     switch peeked {
+                    case .pane(let m, let p) where p.isBlock:
+                        Button("Open on the web") {
+                            Task { if let u = await BlockCard.web(m, p) { openURL(u) } }
+                        }
+                        .buttonStyle(AnswerButton())
+                        .accessibilityIdentifier("peek-web")
                     case .pane(let m, let p) where p.type != "agent":
                         Button("Open terminal") {
                             dismiss()
@@ -450,6 +457,7 @@ struct SessionPeek: View {
         case .pane(let m, let p):
             let on = "\(title) on \(m.machine.name)"
             if m.role(of: p) == "viewer" { return "Watching \(on): you can read it, not type to it." }
+            if p.isBlock { return "Reading \(on): open it on the web to work in it." }
             return p.isAgent || m.conversations[p.id] != nil
                 ? "Talking to \(on): a reply goes straight to this agent."
                 : "Typing into \(on): a reply goes to this terminal."
@@ -472,7 +480,7 @@ struct SessionPeek: View {
         do {
             switch peeked {
             case .pane(let m, let p):
-                may = m.role(of: p) != "viewer"
+                may = m.role(of: p) != "viewer" && !p.isBlock
                 silenced = m.panes.first { $0.id == p.id }?.mentions_off ?? p.mentions_off ?? false
                 let text = try await m.request("GET", "/api/panes/\(p.id)/capture") as? String ?? ""
                 lines = Self.last(text, 24)

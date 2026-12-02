@@ -182,7 +182,7 @@ func peeked(_ key: String, fleet: HomeFleet, model: HomeModel) -> Peeked? {
         let parts = key.split(separator: ":")
         guard parts.count == 3, let pane = UInt32(parts[2]),
               let m = fleet.machines.first(where: { $0.machine.id == parts[1] }),
-              let p = (m.agents + m.panes).first(where: { $0.id == pane }) else { return nil }
+              let p = m.row(pane) else { return nil }
         return .pane(m, p)
     }
     let parts = key.split(separator: "#")
@@ -266,7 +266,7 @@ extension Peeked {
         // name (a lead's, as its chip names it), else what the pane shows.
         case .pane(let m, let p):
             m.conversations[p.id] ?? ZoomCenter.shared.names[key]
-                ?? (p.isAgent ? nil : m.sessions.first { $0.tabs.contains(p.tab) }?.name) ?? p.name
+                ?? (p.isAgent || p.isBlock ? nil : m.sessions.first { $0.tabs.contains(p.tab) }?.name) ?? p.name
         case .hosted(let s): s.issue.map { "#\($0.number) \($0.title)" } ?? "Arugula cloud"
         }
     }
@@ -283,7 +283,7 @@ extension Peeked {
     @MainActor
     var standing: Standing {
         switch self {
-        case .pane(let m, let p): m.standing(of: (m.agents + m.panes).first { $0.id == p.id } ?? p)
+        case .pane(let m, let p): m.standing(of: m.row(p.id) ?? p)
         case .hosted(let s): s.standing
         }
     }
