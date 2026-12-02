@@ -304,14 +304,22 @@ it work at a phone's width.
 
 ### 6. Let agents and the CLI open it
 
-For `show kind note` in MCP, four edits in
-`crates/arugulad-mcp/src/tools.rs`; follow `board` through each:
+For `show kind note` in MCP, register a `ShowSpec` (the base's
+`mcp/registry.rs`); follow `board`:
 
-1. an args struct (`ShowBoardArgs`): its doc comments are the tool's text;
-2. a `Kind` row in `show`'s table, with its description and schema;
-3. the dispatch arm, `("show", Some("board"))`;
-4. the handler (`show_board`), which builds an `OpenRequest` with the
-   block's `kind` and `config` and calls `self.open`.
+1. an args struct (`ShowBoardArgs` in `crates/arugulad-mcp/src/tools.rs`):
+   its doc comments are the tool's text;
+2. a `ShowSpec` row: its `Kind` (name, description, schema, flag) and how it
+   opens. A plain kind is `Open::Block`: a function from its arguments to the
+   block's `kind`, `config` and the answer's words (`show_board`), and `show`
+   does `beside`, the machine, the open and the answer. That row is the one
+   registration. `Open::Run` is the escape hatch, for a kind that does more
+   than open a block (`pr` reads the forge, `changes` waits for the diff).
+
+A core kind's row goes in `SHOW` in `crates/arugulad-mcp/src/tools.rs`; a
+feature crate's goes through `registry::show(Some("after"), &SPEC)` from its
+`register` (`arugulad-control-tools`' `place`). `show`'s table and its
+dispatch both read the rows, so there's nothing else to wire.
 
 Then re-bless the tool list, which only main's CI checks:
 
@@ -401,8 +409,8 @@ When it applies:
   `web/src/shell/ui/shell/pane-header.tsx` `paneType` and `VIEWS`;
   `web/src/shell/fleet-model.ts` `kindOf`
 - [ ] `web/src/shell/ui/commands.tsx`: a menu entry
-- [ ] MCP `show`: args, `Kind` row, dispatch, handler in
-  `crates/arugulad-mcp/src/tools.rs`; `block_is` in
+- [ ] MCP `show`: args and a `ShowSpec` row (`Open::Block`), in `SHOW` in
+  `crates/arugulad-mcp/src/tools.rs` or a crate's `registry::show`; `block_is` in
   `crates/arugulad-control-tools/src/places.rs`; re-bless
   `mcp-tool-list.json`
 - [ ] `capture`'s special case, if its text lives elsewhere
