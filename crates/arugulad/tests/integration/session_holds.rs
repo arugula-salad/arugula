@@ -67,7 +67,11 @@ fn open(d: &Daemon, name: Option<&str>) -> u64 {
     if let Some(n) = name {
         config["session"] = json!(n);
     }
-    d.open_with(json!({ "type": "agent", "config": config }))
+    let id = d.open_with(json!({ "type": "agent", "config": config }));
+    // Its name is read from its events: closing before its first turn ends
+    // can beat that read, as it did on Windows (Arugula #1778).
+    d.wait(id, "idle");
+    id
 }
 
 async fn told_once(f: &FakeControl) -> Vec<Value> {
