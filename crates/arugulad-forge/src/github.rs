@@ -188,8 +188,8 @@ impl Adapter for Github {
         Box::pin(async move {
             match w {
                 Write::Comment { body } => self.comment(repo, number, body).await,
-                Write::Review { event, body, comments } => {
-                    self.review(repo, number, *event, body.as_deref(), comments).await
+                Write::Review { event, body, comments, commit } => {
+                    self.review(repo, number, *event, body.as_deref(), comments, commit.as_deref()).await
                 }
                 Write::Merge { style } => self.merge(repo, number, style.as_deref()).await,
                 Write::Rerun => self.rerun_failed(repo, number).await,

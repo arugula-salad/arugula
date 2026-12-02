@@ -2950,7 +2950,11 @@ error?: string, } & ({ "method": "comment", body: string, } | { "method": "revie
 /**
  * Line comments sent with it (#1800).
  */
-comments?: Array<LineComment>, } | { "method": "merge", style?: string, } | { "method": "rerun_checks" } | { "method": "live", on: boolean, });
+comments?: Array<LineComment>, 
+/**
+ * The head its line comments were written on (GitHub's `commit_id`).
+ */
+commit?: string, } | { "method": "merge", style?: string, } | { "method": "rerun_checks" } | { "method": "live", on: boolean, });
 
 export type DraftSent = { draft: ForgeDraft, 
 /**
@@ -5808,6 +5812,14 @@ export type PaneOp = { "op": "set_policy", policy: Policy, } | { "op": "purge" }
  * (`line_comment`), with who wrote it.
  */
 export type Pending = { id: string, by?: string, at_ms: number, 
+/**
+ * The PR's head when it was written: the review goes against it.
+ */
+head?: string, 
+/**
+ * The last review couldn't send it, and why: it's still held.
+ */
+error?: string, 
 /**
  * The file, from the repository's top (`src/lib.rs`).
  */

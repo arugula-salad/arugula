@@ -1967,7 +1967,9 @@ impl ToolCall<'_, '_> {
                         PrReviewEvent::Comment => ReviewEvent::Comment,
                     };
                     match line_comments(a.line_comments) {
-                        Ok(comments) => self.pr_write(&a.block, Write::Review { event, body: a.body, comments }).await,
+                        Ok(comments) => {
+                            self.pr_write(&a.block, Write::Review { event, body: a.body, comments, commit: None }).await
+                        }
                         Err(e) => Err(e),
                     }
                 }
@@ -4874,11 +4876,16 @@ mod tests {
         let call = |w: Write| write_call(&w);
         assert_eq!(call(Write::Comment { body: "hi".into() }), ("comment".into(), json!({ "body": "hi" })));
         assert_eq!(
-            call(Write::Review { event: ReviewEvent::RequestChanges, body: Some("no".into()), comments: vec![] }),
+            call(Write::Review {
+                event: ReviewEvent::RequestChanges,
+                body: Some("no".into()),
+                comments: vec![],
+                commit: None
+            }),
             ("review".into(), json!({ "event": "request_changes", "body": "no" }))
         );
         assert_eq!(
-            call(Write::Review { event: ReviewEvent::Approve, body: None, comments: vec![] }),
+            call(Write::Review { event: ReviewEvent::Approve, body: None, comments: vec![], commit: None }),
             ("review".into(), json!({ "event": "approve" }))
         );
         assert_eq!(call(Write::Merge { style: None }), ("merge".into(), json!({})));

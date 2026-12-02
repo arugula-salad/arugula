@@ -55,11 +55,15 @@ fn review_event(event: ReviewEvent) -> &'static str {
 }
 
 /// A review as GitHub's `POST pulls/N/reviews` takes it: each line comment
-/// by its path, its line and side (not the old `position`).
-pub fn review_request(event: ReviewEvent, body: Option<&str>, comments: &[LineComment]) -> Value {
+/// by its path, its line and side (not the old `position`), against the
+/// commit they were written on (`commit_id`; GitHub's default is the head).
+pub fn review_request(event: ReviewEvent, body: Option<&str>, comments: &[LineComment], commit: Option<&str>) -> Value {
     let mut req = json!({ "event": review_event(event) });
     if let Some(b) = body {
         req["body"] = json!(b);
+    }
+    if let Some(c) = commit {
+        req["commit_id"] = json!(c);
     }
     if !comments.is_empty() {
         req["comments"] = comments
@@ -597,8 +601,9 @@ impl<T: TokenSource> Github<T> {
         event: ReviewEvent,
         body: Option<&str>,
         comments: &[LineComment],
+        commit: Option<&str>,
     ) -> Result<Sent, Error> {
-        let req = review_request(event, body, comments);
+        let req = review_request(event, body, comments, commit);
         let path = format!("repos/{repo}/pulls/{number}/reviews");
         let (v, _) = self.send(reqwest::Method::POST, repo, &path, Some(&req)).await?;
         let said = match event {
@@ -751,12 +756,14 @@ mod tests {
             ReviewEvent::RequestChanges,
             Some("a few things"),
             &[c("src/lib.rs", 12, Side::Right), c("README.md", 3, Side::Left)],
+            Some("abc123"),
         );
         assert_eq!(
             req,
             json!({
                 "event": "REQUEST_CHANGES",
                 "body": "a few things",
+                "commit_id": "abc123",
                 "comments": [
                     { "path": "src/lib.rs", "line": 12, "side": "RIGHT", "body": "on 12" },
                     { "path": "README.md", "line": 3, "side": "LEFT", "body": "on 3" },
@@ -764,7 +771,7 @@ mod tests {
             })
         );
         // None: as before, no `comments` at all.
-        assert_eq!(review_request(ReviewEvent::Approve, None, &[]), json!({ "event": "APPROVE" }));
+        assert_eq!(review_request(ReviewEvent::Approve, None, &[], None), json!({ "event": "APPROVE" }));
     }
 
     #[test]

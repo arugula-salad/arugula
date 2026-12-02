@@ -251,7 +251,8 @@ impl WriteExt for Write {
                 {
                     return Err("that review needs a body".into());
                 }
-                Ok(Write::Review { event, body: body.filter(|b| !b.trim().is_empty()), comments })
+                let commit = args["commit"].as_str().filter(|c| !c.is_empty()).map(str::to_owned);
+                Ok(Write::Review { event, body: body.filter(|b| !b.trim().is_empty()), comments, commit })
             }
             "merge" => {
                 let style = args["style"].as_str().map(str::to_owned);
@@ -294,6 +295,17 @@ impl WriteExt for Write {
 /// (`agent: true`).
 fn is_agent(args: &Value, by: Option<&str>) -> bool {
     args["agent"] == true || by.is_some_and(|b| b.starts_with("mcp:"))
+}
+
+/// Whether a line comment's line is in a PR's diff: a removed or unchanged
+/// line on the left, an added or unchanged one on the right.
+fn in_diff(files: &PrFiles, c: &LineComment) -> bool {
+    files.files.iter().filter(|f| f.path == c.path).flat_map(|f| &f.hunks).flat_map(|h| &h.lines).any(|l| {
+        match c.side {
+            Side::Left => matches!(l.0, ' ' | '-') && l.1 == c.line,
+            Side::Right => matches!(l.0, ' ' | '+') && l.2 == c.line,
+        }
+    })
 }
 
 /// "1 line comment", "3 line comments".
@@ -1208,8 +1220,21 @@ impl ForgeBlock {
                 args = json!({});
             }
             args["comments"] = json!(held.iter().map(|p| &p.comment).collect::<Vec<_>>());
+            // Against the head they were written on; written on several
+            // heads, the one now (a gone line is said below).
+            let first = held[0].head.clone();
+            let head = if held.iter().all(|p| p.head == first) { first } else { self.head() };
+            if let Some(h) = head {
+                args["commit"] = json!(h);
+            }
         }
-        let w = Write::from_call(method, &args)?;
+        let mut w = Write::from_call(method, &args)?;
+        // An agent's line comments are on the head it read.
+        if let Write::Review { comments, commit: commit @ None, .. } = &mut w
+            && !comments.is_empty()
+        {
+            *commit = self.head();
+        }
         if let Some(why) = self.adapter.lock().unwrap().as_ref().and_then(|a| a.read_only()) {
             return Err(why);
         }
@@ -1260,8 +1285,16 @@ impl ForgeBlock {
         // Approving the review asked of you (the rail's `allow`): its card
         // closes saying who.
         let gate = args["key"].as_str().and_then(|k| self.gate.lock().unwrap().clone().filter(|g| g.key() == k));
-        let sent = self.send(&w, by.as_deref(), None).await?;
+        let sent = match self.send(&w, by.as_deref(), None).await {
+            Ok(sent) => sent,
+            // Refused: the held comments stay, each saying why.
+            Err(e) if !held.is_empty() => return Err(self.not_sent(&held, e).await),
+            Err(e) => return Err(e),
+        };
         if !held.is_empty() {
+            for p in &held {
+                self.log_line_comment(p);
+            }
             self.set_pending(|p| p.retain(|c| !held.iter().any(|h| h.id == c.id)));
         }
         to_value(Written { sent: w.what().into(), url: sent.url, said: sent.said, by, gate })
@@ -1284,8 +1317,75 @@ impl ForgeBlock {
         line_ok(&c)?;
         let id = format!("c{}", self.next_draft.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
         crate::review::log(&self.ctx, &json!({ "e": "line_comment", "id": id, "by": by, "comment": c }));
-        let p = Pending { id, comment: c, by, at_ms: now_ms() };
+        let p = Pending { id, comment: c, by, at_ms: now_ms(), head: self.head(), error: None };
         Ok(self.set_pending(|all| all.push(p)))
+    }
+
+    /// The PR's head commit, as last read.
+    fn head(&self) -> Option<String> {
+        let st = self.state.lock().unwrap();
+        st.pr.as_ref().map(|p| p.item.head.sha.clone()).filter(|s| !s.is_empty())
+    }
+
+    /// A review with held comments was refused (#1800): the comments whose
+    /// line isn't in the diff now say so, or, when none is gone, each says
+    /// what the forge said. All stay held. The answer names the gone ones.
+    async fn not_sent(&self, held: &[Pending], e: String) -> String {
+        let (repo, number) = self.repo();
+        let files = match self.connect().await {
+            Ok(a) => a.files(&repo, number).await.ok(),
+            Err(_) => None,
+        };
+        let gone: Vec<&Pending> =
+            files.as_ref().map(|f| held.iter().filter(|p| !in_diff(f, &p.comment)).collect()).unwrap_or_default();
+        let why = |p: &Pending| -> String {
+            if gone.iter().any(|g| g.id == p.id) {
+                "its line isn't in the diff any more".into()
+            } else if gone.is_empty() {
+                e.clone()
+            } else {
+                String::new()
+            }
+        };
+        self.set_pending(|all| {
+            for p in all.iter_mut().filter(|p| held.iter().any(|h| h.id == p.id)) {
+                p.error = Some(why(p)).filter(|w| !w.is_empty());
+            }
+        });
+        if gone.is_empty() {
+            return format!("{e} (the line comments are still held)");
+        }
+        let named: Vec<String> =
+            gone.iter().map(|p| format!("{} ({}:{})", p.id, p.comment.path, p.comment.line)).collect();
+        format!(
+            "not sent: {} {} in the diff any more; remove {} (unpend) or review without {}. The forge said: {e}",
+            named.join(", "),
+            if gone.len() == 1 { "isn't" } else { "aren't" },
+            if gone.len() == 1 { "it" } else { "them" },
+            if gone.len() == 1 { "it" } else { "them" },
+        )
+    }
+
+    /// A sent line comment in the block's log, with who wrote it: the
+    /// review went out as the owner's login.
+    fn log_line_comment(&self, p: &Pending) {
+        let c = &p.comment;
+        let side = if c.side == Side::Left { " (old)" } else { "" };
+        let text = format!("a line comment on {}:{}{side}: {}", c.path, c.line, c.body.lines().next().unwrap_or(""));
+        if let Ok(mut l) = self.ctx.log() {
+            let at = l.end();
+            let _ = l.record(
+                at,
+                crate::store::Event::Command {
+                    at_ms: now_ms(),
+                    text: Some(text),
+                    cwd: None,
+                    by: p.by.clone(),
+                    kind: HistoryKind::Action,
+                },
+            );
+            let _ = l.record(at, crate::store::Event::End { at_ms: now_ms(), exit: Some(0) });
+        }
     }
 
     /// `unpend {id}`: drop a held line comment.
@@ -2157,7 +2257,7 @@ fn edited(w: &Write, content: &Value) -> Write {
         Write::Comment { body: b } => {
             Write::Comment { body: body.filter(|x| !x.trim().is_empty()).unwrap_or_else(|| b.clone()) }
         }
-        Write::Review { event, body: b, comments } => Write::Review {
+        Write::Review { event, body: b, comments, commit } => Write::Review {
             event: serde_json::from_value(content["event"].clone()).unwrap_or(*event),
             body: match body {
                 Some(x) if x.trim().is_empty() => None,
@@ -2165,6 +2265,7 @@ fn edited(w: &Write, content: &Value) -> Write {
                 None => b.clone(),
             },
             comments: comments.clone(),
+            commit: commit.clone(),
         },
         Write::Merge { style } => Write::Merge { style: style.clone() },
         Write::Rerun => Write::Rerun,
@@ -2338,13 +2439,9 @@ impl Block for ForgeBlock {
             for p in &st.pending {
                 let c = &p.comment;
                 let side = if c.side == Side::Left { " (old)" } else { "" };
-                out.push_str(&format!(
-                    "  {} {}:{}{side}: {}\n",
-                    p.id,
-                    c.path,
-                    c.line,
-                    c.body.lines().next().unwrap_or("")
-                ));
+                let not = p.error.as_deref().map(|e| format!(" (not sent: {e})")).unwrap_or_default();
+                let first = c.body.lines().next().unwrap_or("");
+                out.push_str(&format!("  {} {}:{}{side}: {first}{not}\n", p.id, c.path, c.line));
             }
         }
         out
@@ -2857,7 +2954,12 @@ mod tests {
         assert_eq!(c.drafts[0].status, DraftStatus::Waiting);
         assert_eq!(
             c.drafts[1].write,
-            Write::Review { event: ReviewEvent::RequestChanges, body: Some("no".into()), comments: vec![] }
+            Write::Review {
+                event: ReviewEvent::RequestChanges,
+                body: Some("no".into()),
+                comments: vec![],
+                commit: None
+            }
         );
         assert!(c.link.is_none() && c.new.is_none());
         // M37's: a new issue and a link with nothing but what they began with.
@@ -3033,10 +3135,15 @@ mod tests {
             edited(&d.write, &json!({ "body": "LGTM, thanks" })),
             Write::Comment { body: "LGTM, thanks".into() }
         );
-        let r = Write::Review { event: ReviewEvent::Comment, body: Some("hm".into()), comments: vec![] };
+        let r = Write::Review { event: ReviewEvent::Comment, body: Some("hm".into()), comments: vec![], commit: None };
         assert_eq!(
             edited(&r, &json!({ "event": "request_changes" })),
-            Write::Review { event: ReviewEvent::RequestChanges, body: Some("hm".into()), comments: vec![] }
+            Write::Review {
+                event: ReviewEvent::RequestChanges,
+                body: Some("hm".into()),
+                comments: vec![],
+                commit: None
+            }
         );
         let v = serde_json::to_value(&d).unwrap();
         assert_eq!((v["method"].as_str(), v["body"].as_str()), (Some("comment"), Some("LGTM")));
@@ -3047,7 +3154,7 @@ mod tests {
         assert!(Write::from_call("comment", &json!({})).is_err());
         assert_eq!(
             Write::from_call("review", &json!({ "event": "approve" })).unwrap(),
-            Write::Review { event: ReviewEvent::Approve, body: None, comments: vec![] }
+            Write::Review { event: ReviewEvent::Approve, body: None, comments: vec![], commit: None }
         );
         assert!(Write::from_call("review", &json!({ "event": "request_changes" })).is_err());
         assert!(Write::from_call("review", &json!({ "event": "yes" })).is_err());

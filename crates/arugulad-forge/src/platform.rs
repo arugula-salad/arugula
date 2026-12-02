@@ -233,6 +233,7 @@ pub fn shown(d: &ForgeDraft, author: &str, error: Option<String>) -> Option<Draf
             },
             body: Some(body).filter(|b| !b.is_empty()),
             comments: Vec::new(),
+            commit: None,
         },
         _ => return None,
     };
@@ -287,7 +288,7 @@ mod tests {
         let r = new_draft(
             "acme/app",
             7,
-            &draft("d18", Write::Review { event: ReviewEvent::Approve, body: None, comments: vec![] }),
+            &draft("d18", Write::Review { event: ReviewEvent::Approve, body: None, comments: vec![], commit: None }),
         )
         .unwrap();
         assert_eq!((r.kind.as_str(), r.event.as_deref(), r.body.as_str()), ("review", Some("APPROVE"), ""));
@@ -300,6 +301,7 @@ mod tests {
                 side: Default::default(),
                 body: "why?".into(),
             }],
+            commit: None,
         };
         for w in [Write::Merge { style: None }, Write::Rerun, Write::Live { on: true }, lines] {
             assert!(new_draft("acme/app", 7, &draft("d19", w)).is_none());
@@ -321,7 +323,12 @@ mod tests {
         let s = shown(&d, "Jake", None).unwrap();
         assert_eq!(
             s.write,
-            Write::Review { event: ReviewEvent::RequestChanges, body: Some("split it".into()), comments: vec![] }
+            Write::Review {
+                event: ReviewEvent::RequestChanges,
+                body: Some("split it".into()),
+                comments: vec![],
+                commit: None
+            }
         );
         assert_eq!((s.by.as_str(), s.at_ms, s.status), ("mcp:codex", 9, DraftStatus::Waiting));
         d.agent = None;

@@ -4025,6 +4025,13 @@
                     },
                     "type": "array"
                   },
+                  "commit": {
+                    "description": "The head its line comments were written on (GitHub's `commit_id`).",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "event": {
                     "$ref": "#/$defs/ReviewEvent"
                   },

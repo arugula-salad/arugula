@@ -532,8 +532,11 @@ impl Adapter for Forgejo {
                         .await?;
                     Ok(Sent { url: v["html_url"].as_str().map(|u| absolute(&site, u)), said: "commented".into() })
                 }
-                Write::Review { event, body, comments } => {
-                    let req = review_request(*event, body.as_deref(), comments);
+                Write::Review { event, body, comments, commit } => {
+                    let mut req = review_request(*event, body.as_deref(), comments);
+                    if let Some(c) = commit {
+                        req["commit_id"] = json!(c);
+                    }
                     let (v, _) = self
                         .send(reqwest::Method::POST, &format!("repos/{repo}/pulls/{number}/reviews"), Some(&req))
                         .await?;

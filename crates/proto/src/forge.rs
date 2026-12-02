@@ -343,6 +343,14 @@ pub struct Pending {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub by: Option<String>,
     pub at_ms: u64,
+    /// The PR's head when it was written: the review goes against it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub head: Option<String>,
+    /// The last review couldn't send it, and why: it's still held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub error: Option<String>,
 }
 
 /// A write to the forge: the methods `comment`, `review`, `merge`,
@@ -364,6 +372,10 @@ pub enum Write {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[cfg_attr(feature = "ts", ts(as = "Option<Vec<LineComment>>", optional))]
         comments: Vec<LineComment>,
+        /// The head its line comments were written on (GitHub's `commit_id`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        commit: Option<String>,
     },
     Merge {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1232,11 +1244,16 @@ mod wire {
             for (write, head) in [
                 (Write::Comment { body: "b".into() }, json!({ "method": "comment", "body": "b" })),
                 (
-                    Write::Review { event: ReviewEvent::RequestChanges, body: Some("b".into()), comments: vec![] },
+                    Write::Review {
+                        event: ReviewEvent::RequestChanges,
+                        body: Some("b".into()),
+                        comments: vec![],
+                        commit: None,
+                    },
                     json!({ "method": "review", "event": "request_changes", "body": "b" }),
                 ),
                 (
-                    Write::Review { event: ReviewEvent::Approve, body: None, comments: vec![] },
+                    Write::Review { event: ReviewEvent::Approve, body: None, comments: vec![], commit: None },
                     json!({ "method": "review", "event": "approve" }),
                 ),
                 (Write::Merge { style: Some("squash".into()) }, json!({ "method": "merge", "style": "squash" })),
@@ -1341,11 +1358,16 @@ mod wire {
             for (w, j) in [
                 (Write::Comment { body: "b".into() }, json!({ "method": "comment", "body": "b" })),
                 (
-                    Write::Review { event: ReviewEvent::Comment, body: None, comments: vec![] },
+                    Write::Review { event: ReviewEvent::Comment, body: None, comments: vec![], commit: None },
                     json!({ "method": "review", "event": "comment" }),
                 ),
                 (
-                    Write::Review { event: ReviewEvent::Approve, body: Some("lgtm".into()), comments: vec![] },
+                    Write::Review {
+                        event: ReviewEvent::Approve,
+                        body: Some("lgtm".into()),
+                        comments: vec![],
+                        commit: None,
+                    },
                     json!({ "method": "review", "event": "approve", "body": "lgtm" }),
                 ),
                 (Write::Merge { style: None }, json!({ "method": "merge" })),
@@ -1372,7 +1394,10 @@ mod wire {
             )
             .unwrap();
             assert_eq!(d.status, DraftStatus::Waiting);
-            assert_eq!(d.write, Write::Review { event: ReviewEvent::Approve, body: None, comments: vec![] });
+            assert_eq!(
+                d.write,
+                Write::Review { event: ReviewEvent::Approve, body: None, comments: vec![], commit: None }
+            );
             let l: AgentLink = serde_json::from_value(
                 json!({ "branch": "b", "worktree": "/w", "base": "main", "block": 3, "agent": "claude",
                     "at_ms": 1, "pr": null, "pr_url": null, "pr_block": null }),
