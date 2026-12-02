@@ -92,6 +92,7 @@ pub mod rules;
 mod selfupdate;
 pub mod server;
 mod session_card;
+mod session_holds;
 mod session_project;
 mod setup;
 mod share;
@@ -1279,6 +1280,7 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
     let first_dial = args.hosted.then(|| control.hold_dial());
     control.start(app.clone());
     session_project::start(app.clone());
+    session_holds::start(app.clone());
     if let Some(first_dial) = first_dial {
         hosted::start(&app, state_dir.clone(), args.control_url.clone(), first_dial);
     }

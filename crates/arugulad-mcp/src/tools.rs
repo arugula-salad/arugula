@@ -517,8 +517,8 @@ pub struct StartAgentArgs {
     /// the board's grant first (its machines, how many agents at once, not
     /// lapsed or revoked) and that the machine is online. It opens in a tab
     /// of its own there. A lead runs board-lead's instructions first, an
-    /// issue agent issue-agent's. Only prompt, recipe, issue, cwd, session,
-    /// to, permission_mode, allow and user_settings apply.
+    /// issue agent issue-agent's. Only prompt, recipe, issue, take, cwd,
+    /// session, to, permission_mode, allow and user_settings apply.
     #[serde(default)]
     pub board: Option<String>,
     /// With board: another of your machines to start it on, by name or id.
@@ -526,7 +526,7 @@ pub struct StartAgentArgs {
     /// machines that are online.
     #[serde(default)]
     pub to: Option<String>,
-    /// With issue: take the row over when another machine's agent works it, or another session holds it (the one that last started an agent on it, until the issue closes or it lets go with board_write release_row). Without it, the start is refused, naming who holds it; with it, that agent is folded under "earlier agents", this session holds the row, and the session that held it is told.
+    /// With issue (also with board): take the row over when another machine's agent works it, or another session holds it (the one that last started an agent on it, until the issue closes or it lets go with board_write release_row). Without it, the start is refused, naming who holds it; with it, that agent is folded under "earlier agents", this session holds the row, and the session that held it is told.
     #[serde(default)]
     pub take: bool,
 }
@@ -3889,12 +3889,11 @@ impl ToolCall<'_, '_> {
             (a.chat, "chat"),
             (a.worktree.is_some(), "worktree"),
             (a.project.is_some(), "project"),
-            (a.take, "take"),
         ];
         let given: Vec<&str> = others.iter().filter(|(on, _)| *on).map(|(_, n)| *n).collect();
         if !given.is_empty() {
             return Err(format!(
-                "a start for a board takes prompt, recipe, issue, cwd, session, to, permission_mode, allow and user_settings, not {}",
+                "a start for a board takes prompt, recipe, issue, take, cwd, session, to, permission_mode, allow and user_settings, not {}",
                 given.join(", ")
             ));
         }
@@ -3928,6 +3927,7 @@ impl ToolCall<'_, '_> {
             permission_mode: blank(a.permission_mode),
             allow: a.allow,
             user_settings: a.user_settings,
+            take: a.take,
         };
         let started = arugulad_base::ladder::start(self.app, ask).await?;
         // Opened here, it's this caller's: it reads and closes what it

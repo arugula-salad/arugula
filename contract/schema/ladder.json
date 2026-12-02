@@ -59,6 +59,10 @@
             "null"
           ]
         },
+        "take": {
+          "description": "Take the issue's row from the session that holds it (Arugula #765,\n#1691), as `start_agent`'s `take` does: the start isn't refused for a\nhold, and the new agent holds the row.",
+          "type": "boolean"
+        },
         "ticket": {
           "type": "string"
         },

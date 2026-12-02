@@ -186,6 +186,11 @@ pub struct LadderStart {
     /// deny lists, default mode, CLAUDE.md), without their hooks.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub user_settings: bool,
+    /// Take the issue's row from the session that holds it (Arugula #765,
+    /// #1691), as `start_agent`'s `take` does: the start isn't refused for a
+    /// hold, and the new agent holds the row.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub take: bool,
 }
 
 /// The target's answer to a [`LadderStart`].

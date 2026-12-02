@@ -184,6 +184,13 @@ pub const AGENT_BOARD_ROW_HOLD: &str = "/api/daemon/boards/{id}/rows/{row}/hold"
 /// has the issue shows it gone.
 pub const AGENT_BOARD_ROW_SESSION_HOLD_RELEASE: &str = "/api/daemon/boards/{id}/rows/{row}/session-hold/release";
 
+/// `POST` [`ReleaseSessionHolds`]: a session has ended (its pane closed or
+/// exited), so every row it held (Arugula #765) is let go at once, across the
+/// calling machine's projects (Arugula #1691). The machine is the one that
+/// signed the request; control answers [`SessionHoldsReleased`]. A daemon
+/// whose control doesn't have the route yet gets a 404 or 405, and carries on.
+pub const AGENT_SESSION_HOLDS_RELEASE: &str = "/api/daemon/session-holds/release";
+
 /// `POST` [`ResolveItems`]: an agent asks which issues and PRs of the board's
 /// project its references (`#N`, `owner/repo#N`, `IDENT-N`) name, before it
 /// adds or attaches them (`boards.write`). Nothing changes.
@@ -1043,6 +1050,25 @@ pub struct ReleaseSessionHold {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub session: Option<String>,
+}
+
+/// [`AGENT_SESSION_HOLDS_RELEASE`]'s body: the session that ended, by its
+/// name, as its machine's daemon matches it (without case, as
+/// [`SessionHold::is`] does). Only the calling machine's own holds go.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "BoardReleaseSessionHolds"))]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseSessionHolds {
+    pub session: String,
+}
+
+/// [`AGENT_SESSION_HOLDS_RELEASE`]'s answer: how many holds it let go.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "BoardSessionHoldsReleased"))]
+pub struct SessionHoldsReleased {
+    pub released: u32,
 }
 
 /// The epic a board follows: its children are the board's rows, and the
@@ -3510,6 +3536,19 @@ mod tests {
         );
         assert_eq!(text, want);
         assert!(text.lines().all(|l| l.chars().count() <= TEXT_WIDTH), "{text}");
+    }
+
+    /// A session's end releases all its holds by one route, whose body and
+    /// answer are small and exact (Arugula #1691).
+    #[test]
+    fn a_session_end_releases_its_holds_by_one_route() {
+        assert_eq!(AGENT_SESSION_HOLDS_RELEASE, "/api/daemon/session-holds/release");
+        let body = serde_json::to_value(ReleaseSessionHolds { session: "Rail and Machines".into() }).unwrap();
+        assert_eq!(body, serde_json::json!({ "session": "Rail and Machines" }));
+        assert_eq!(serde_json::from_value::<ReleaseSessionHolds>(body).unwrap().session, "Rail and Machines");
+        assert!(serde_json::from_value::<ReleaseSessionHolds>(serde_json::json!({ "session": "a", "x": 1 })).is_err());
+        let said = serde_json::from_value::<SessionHoldsReleased>(serde_json::json!({ "released": 2 })).unwrap();
+        assert_eq!(said, SessionHoldsReleased { released: 2 });
     }
 
     /// The session that holds a row is named under it, by its machine's name
