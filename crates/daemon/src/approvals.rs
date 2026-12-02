@@ -539,6 +539,7 @@ async fn close(app: &Arc<App>, blocks: &[PaneId]) -> Result<String, String> {
             Some(b) => b.config().get("worktree").cloned().and_then(|w| serde_json::from_value(w).ok()),
             None => None,
         };
+        let opened = app.mux.api(|r| Api::Opened(id, r)).await.unwrap_or_default().len();
         if app.mux.api(|r| Api::Close(id, r)).await != Some(true) {
             gone.push(format!("%{id}"));
             continue;
@@ -548,7 +549,11 @@ async fn close(app: &Arc<App>, blocks: &[PaneId]) -> Result<String, String> {
         {
             crate::worktree::settle(&runner, &w).await;
         }
-        closed.push(format!("%{id}"));
+        closed.push(match opened {
+            0 => format!("%{id}"),
+            1 => format!("%{id} and the 1 block it opened"),
+            n => format!("%{id} and the {n} blocks it opened"),
+        });
     }
     Ok(match (closed.is_empty(), gone.is_empty()) {
         (false, true) => format!("closed {} on {}", closed.join(", "), app.hosts.name()),

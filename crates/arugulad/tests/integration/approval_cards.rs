@@ -1098,3 +1098,37 @@ fn a_task_from_a_session_that_is_gone_says_it_isnt_running() {
     assert!(a["error"].as_str().unwrap().contains("Closed long ago isn't running on "), "{a}");
     let _ = std::fs::remove_dir_all(&w.tmp);
 }
+
+/// Arugula #1743: an approved close of an agent block closes the display
+/// blocks it opened too, and keeps a terminal it started.
+#[test]
+fn an_approved_close_takes_the_display_blocks_the_agent_opened() {
+    let f = Fake::default();
+    let (_rt, url) = serve(f.clone());
+    let d = Daemon::child_in(&[], &[], |state| enroll(state, &url));
+    d.wait_for("the daemon on the relay", || f.said.lock().unwrap().iter().any(|v| v["t"] == "ops"));
+    let agent = |title: &str| {
+        let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": d.sessions, "title": title,
+            "prompt": "hello" });
+        let a = d.open_with(json!({ "type": "agent", "config": config }));
+        d.wait(a, "idle");
+        a
+    };
+    let (chief, worker) = (agent("Chief of staff"), agent("worker"));
+    let file = d.sessions.join("opened.txt");
+    std::fs::write(&file, "one\n").unwrap();
+    // Through the agent's own token, as it opens them.
+    let open = |tool: &str, args: Value| super::mcp::agent_mcp(&d, worker, tool, args).unwrap();
+    let shown: Vec<u64> =
+        (0..2).map(|_| open("show", json!({ "kind": "file", "path": file }))["block"].as_u64().unwrap()).collect();
+    let shell = open("run", json!({ "command": "sleep 300" }))["pane"].as_u64().unwrap();
+
+    f.send(json!({ "t": "op", "id": "approve-1", "op": { "op": "agents.approved", "ask": "prp_1",
+        "project": "prj_1", "action": "close", "session": "Chief of staff", "pane": chief, "blocks": [worker] } }));
+    d.wait_for("its answer", || f.answer("approve-1").is_some());
+    let a = f.answer("approve-1").unwrap();
+    assert_eq!(a["answer"], "approved", "{a}");
+    assert!(a["said"].as_str().unwrap().contains("and the 2 blocks it opened"), "{a}");
+    assert!(pane(&d, worker).is_none() && shown.iter().all(|&b| pane(&d, b).is_none()), "closed");
+    assert!(pane(&d, shell).is_some(), "its terminal stays");
+}

@@ -937,6 +937,9 @@ pub struct DocLinkUrl {
 pub struct Closed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeOutcome>,
+    /// The display blocks it opened that closed with it (Arugula #1743).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opened: Vec<PaneId>,
 }
 
 /// What an agent block's last turn produced (AR-1, #1475): its final

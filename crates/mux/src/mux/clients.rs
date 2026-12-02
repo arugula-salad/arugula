@@ -9,8 +9,8 @@ use crate::{
 };
 use arugula_core::{Effect, Intent, Role};
 use arugula_proto::{
-    Activity, Attention, ClientId, ClientMsg, Delta, Driver, EventKind, MachineId, Owner, PaneId, PaneInfo, PaneOp,
-    Presence, ServerMsg, SessionId, State, TabId,
+    Activity, Attention, BlockType, ClientId, ClientMsg, Delta, Driver, EventKind, MachineId, Owner, PaneId, PaneInfo,
+    PaneOp, Presence, ServerMsg, SessionId, State, TabId,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -290,6 +290,12 @@ impl Daemon {
             })
             .collect();
         let taken = if client.is_some() { taken(&self.mux, &intent) } else { vec![] };
+        // An agent block that closes takes the display blocks it opened
+        // (Arugula #1743); read before its meta goes.
+        let opened = match &intent {
+            Intent::ClosePane { pane } => self.opened_by_agent(*pane),
+            _ => vec![],
+        };
         let effects = self.mux.apply(intent.clone()).map_err(|e| refused(e.to_string()))?;
         self.take_from_agents(&taken);
         let was = std::mem::replace(&mut self.was, was);
@@ -447,7 +453,44 @@ impl Daemon {
         self.was = was;
         self.changed();
         self.emit(None, EventKind::Layout { rev: self.mux.rev });
+        // A tab left with none of its own closes as an emptied tab does.
+        for pane in opened {
+            if self.panes.contains_key(&pane) || self.blocks.contains_key(&pane) {
+                let _ = self.intent(None, Intent::ClosePane { pane });
+            }
+        }
         Ok(())
+    }
+
+    /// The display blocks (a PR or issue, a diff, a Doc, a file) that agent
+    /// block `agent` opened, and those the agents among them opened in
+    /// turn, on this machine. Terminals, runs and other agent blocks may
+    /// hold work: they stay. Empty for a pane that isn't an agent block.
+    pub(super) fn opened_by_agent(&self, agent: PaneId) -> Vec<PaneId> {
+        let kind = |p: &PaneId| self.meta.get(p).map_or(BlockType::Terminal, |m| m.kind);
+        if kind(&agent) != BlockType::Agent {
+            return vec![];
+        }
+        let by = |p: &PaneId| self.meta.get(p).and_then(|m| m.started_by.as_ref()).and_then(|s| s.block);
+        let mut out: Vec<PaneId> = vec![];
+        let mut seen = vec![agent];
+        let mut parents = vec![agent];
+        while let Some(parent) = parents.pop() {
+            let mut kids: Vec<PaneId> = self.meta.keys().copied().filter(|p| by(p) == Some(parent)).collect();
+            kids.sort_unstable();
+            for k in kids {
+                if seen.contains(&k) {
+                    continue;
+                }
+                seen.push(k);
+                // Whatever it is, what it opened is looked at too.
+                parents.push(k);
+                if matches!(kind(&k), BlockType::Forge | BlockType::Diff | BlockType::Doc | BlockType::File) {
+                    out.push(k);
+                }
+            }
+        }
+        out
     }
 
     /// Resize panes whose cells changed, tell every client, and save soon.

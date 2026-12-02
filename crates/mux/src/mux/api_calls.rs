@@ -236,6 +236,9 @@ impl Daemon {
             Api::Block(id, reply) => {
                 let _ = reply.send(self.blocks.get(&id).cloned());
             }
+            Api::Opened(pane, reply) => {
+                let _ = reply.send(self.opened_by_agent(pane));
+            }
             Api::OwnTab(pane, name, reply) => {
                 let _ = reply.send(self.own_tab(pane, name));
             }

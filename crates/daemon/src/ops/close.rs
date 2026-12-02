@@ -62,6 +62,8 @@ pub(crate) async fn close(app: &App, id: arugula_proto::PaneId) -> Option<(Close
             .map(|p| Pane::of(p).place),
         false => None,
     };
+    // An agent block's display blocks go with it (Arugula #1743).
+    let opened = app.mux.api(|r| Api::Opened(id, r)).await.unwrap_or_default();
     if app.mux.api(|r| Api::Close(id, r)).await != Some(true) {
         return None;
     }
@@ -78,7 +80,7 @@ pub(crate) async fn close(app: &App, id: arugula_proto::PaneId) -> Option<(Close
         }),
         None => None,
     };
-    Some((Closed { worktree }, told))
+    Some((Closed { worktree, opened }, told))
 }
 
 impl McpOp for ClosePane {
@@ -100,10 +102,16 @@ impl McpOp for ClosePane {
     }
 
     fn answer(_: &Call<'_>, _: &CloseArgs, &pane: &arugula_proto::PaneId, closed: Closed) -> Out {
-        let summary = match &closed.worktree {
-            Some(w) => format!("Closed %{pane}; {}", crate::worktree::sentence(w)),
-            None => format!("Closed %{pane}"),
+        let n = closed.opened.len();
+        let with = match n {
+            0 => String::new(),
+            1 => ", and the 1 block it opened".into(),
+            n => format!(", and the {n} blocks it opened"),
         };
-        done(summary, crate::mcp::results::ClosedPane { pane, worktree: closed.worktree })
+        let summary = match &closed.worktree {
+            Some(w) => format!("Closed %{pane}{with}; {}", crate::worktree::sentence(w)),
+            None => format!("Closed %{pane}{with}"),
+        };
+        done(summary, crate::mcp::results::ClosedPane { pane, worktree: closed.worktree, opened: closed.opened })
     }
 }

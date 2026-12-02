@@ -247,6 +247,9 @@ pub enum Api {
     Open(OpenRequest, Option<crate::acl::Principal>, oneshot::Sender<Result<PaneId, String>>),
     /// A non-terminal block, to describe or call.
     Block(PaneId, oneshot::Sender<Option<Arc<dyn Block>>>),
+    /// The display blocks an agent block opened, and those they opened,
+    /// that closing it closes too (Arugula #1743).
+    Opened(PaneId, oneshot::Sender<Vec<PaneId>>),
     Machines(oneshot::Sender<Vec<Machine>>),
     /// The machine a pane runs on.
     MachineOf(PaneId, oneshot::Sender<Option<Machine>>),

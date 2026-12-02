@@ -21,6 +21,9 @@ pub struct ClosedPane {
     pub pane: PaneId,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worktree: Option<arugula_proto::api::WorktreeOutcome>,
+    /// The display blocks it opened that closed with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opened: Vec<PaneId>,
 }
 
 /// The last command in a [`PaneEntry`].
@@ -323,7 +326,7 @@ mod tests {
 
     #[test]
     fn a_closed_pane_and_an_app() {
-        same(ClosedPane { pane: 7, worktree: None }, json!({ "pane": 7 }));
+        same(ClosedPane { pane: 7, worktree: None, opened: vec![] }, json!({ "pane": 7 }));
         #[cfg(feature = "labs")]
         same(AppOpened { block: 9, app: "notes".into() }, json!({ "block": 9, "app": "notes" }));
     }
