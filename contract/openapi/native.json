@@ -9782,6 +9782,15 @@
             },
             "type": "array"
           },
+          "from_pane": {
+            "description": "An agent's post: the pane on its machine that wrote it (Arugula\n#1779), kept, never shown. Two blocks of one name on a machine are\ntold apart by it: one's post in the other's thread is not the lead's\nown. A person's post ignores it.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "notify_anyway": {
             "description": "\"Notify anyway\" (#115): in a DM, push the other person though they\nhave paused notifications. For this message only; anywhere else it\ndoes nothing.",
             "type": [

@@ -1713,9 +1713,14 @@ async fn route(app: &impl Daemon, m: &AgentMention) -> OpAnswer {
     // isn't the plain way.
     let mut notes: Vec<String> = vec![];
     // The panes of the session that wrote the message: never given it (#575).
-    let author: Vec<PaneId> = match m.from_session.as_deref().map(slug).filter(|a| !a.is_empty()) {
-        Some(from) => app.sessions().await.into_iter().filter(|(_, n)| slug(n) == from).map(|(p, _)| p).collect(),
-        None => vec![],
+    // The one pane that wrote it, when control says (Arugula #1779): another
+    // block of its name is someone else.
+    let author: Vec<PaneId> = match (m.from_pane, m.from_session.as_deref().map(slug).filter(|a| !a.is_empty())) {
+        (Some(pane), _) => vec![pane],
+        (None, Some(from)) => {
+            app.sessions().await.into_iter().filter(|(_, n)| slug(n) == from).map(|(p, _)| p).collect()
+        }
+        (None, None) => vec![],
     };
     // The sessions whose owner silenced mentions (#579) are no takers either:
     // like the author's, they're skipped, and the sender is told which one
@@ -1743,6 +1748,8 @@ async fn route(app: &impl Daemon, m: &AgentMention) -> OpAnswer {
     // holds it, whatever its session is called now; none holding it is the
     // lead gone.
     let want = m.session.as_deref().map(slug).filter(|w| !w.is_empty()).or(lead.map(str::to_owned));
+    // The lead's pane, when control named one that didn't take it.
+    let lead_pane = m.pane.filter(|_| lead.is_none());
     if let Some(want) = want {
         let tabs = app.tab_names().await;
         let mut hits: Vec<PaneId> = match lead {
@@ -1763,6 +1770,17 @@ async fn route(app: &impl Daemon, m: &AgentMention) -> OpAnswer {
             let aliased: Vec<PaneId> =
                 app.aliases().await.into_iter().filter(|(_, n)| slug(n) == want).map(|(p, _)| p).collect();
             hits = sessions.iter().map(|(p, _)| *p).filter(|p| aliased.contains(p)).collect();
+        }
+        // A lead's pane that is there but couldn't take it leaves it to that
+        // pane alone; one that is gone, to the name only while one block has
+        // it (Arugula #1779): with several, the lead isn't any of them.
+        if let Some(pane) = lead_pane {
+            if sessions.iter().any(|(p, _)| *p == pane) {
+                hits = vec![pane];
+            } else if hits.len() > 1 {
+                debug!(room = m.room, seq = m.seq, "a lead's pane is gone and its name is shared: not given");
+                hits.clear();
+            }
         }
         // A lead's own post (Arugula #1563), told it by a control that
         // couldn't tell it was: nothing to give, and the lead isn't gone.
@@ -2249,6 +2267,7 @@ mod tests {
             session: None,
             pane: None,
             from_session: None,
+            from_pane: None,
             root_line: None,
             others: vec![],
             from_owner: false,
@@ -2601,6 +2620,48 @@ mod tests {
         let m = AgentMention { session: Some("views".into()), pane: Some(99), ..mention() };
         assert_eq!(deliver(&d, &m).await, routed(RoutedStep::Named, Some("views".into()), None, true));
         assert_eq!(d.sent.lock().unwrap().iter().map(|s| s.0).collect::<Vec<_>>(), [7]);
+    }
+
+    /// Two blocks of one name (Arugula #1779): one's post in the other's
+    /// thread reaches the lead, as control says which pane wrote it; the
+    /// lead's own doesn't come back to it.
+    #[tokio::test]
+    async fn a_same_named_blocks_post_reaches_the_lead() {
+        let d = Fake::new("same-name", &[4, 9]).named(&[(4, "agent-work"), (9, "agent-work")]);
+        let lead = |from: u32| AgentMention {
+            session: Some("agent-work".into()),
+            pane: Some(4),
+            from_session: Some("agent-work".into()),
+            from_pane: Some(from),
+            ..mention()
+        };
+        assert_eq!(deliver(&d, &lead(9)).await, routed(RoutedStep::Named, Some("agent-work".into()), None, true));
+        assert_eq!((d.got(4).len(), d.got(9).len()), (1, 0));
+        let own = AgentMention { seq: 8, ..lead(4) };
+        let OpAnswer::Done { routed: Some(r), .. } = deliver(&d, &own).await else { panic!("no route") };
+        assert_eq!(r.step, RoutedStep::Inbox);
+        assert_eq!((d.got(4).len(), d.got(9).len()), (1, 0));
+    }
+
+    /// A lead whose block ended (Arugula #1779): its name, which two other
+    /// blocks have, isn't the lead's, so neither gets the post and the answer
+    /// says it waits. One block of the name still takes it, as a rename.
+    #[tokio::test]
+    async fn a_gone_leads_post_doesnt_land_on_a_same_named_sibling() {
+        let d = Fake::new("gone-lead", &[9, 11]).named(&[(9, "agent-work"), (11, "agent-work")]);
+        let m = AgentMention {
+            session: Some("agent-work".into()),
+            pane: Some(4),
+            from_session: Some("someone".into()),
+            ..mention()
+        };
+        let OpAnswer::Done { routed: Some(r), .. } = deliver(&d, &m).await else { panic!("no route") };
+        assert_eq!((r.step, r.asked.as_deref()), (RoutedStep::Inbox, Some("agent-work")));
+        assert_eq!((d.got(9).len(), d.got(11).len()), (0, 0));
+        assert_eq!(d.state.unread().len(), 1);
+
+        let d = Fake::new("gone-lead-one", &[9]).named(&[(9, "agent-work")]);
+        assert_eq!(deliver(&d, &m).await, routed(RoutedStep::Named, Some("agent-work".into()), None, true));
     }
 
     /// The session that last posted in the thread gets it, framed; another

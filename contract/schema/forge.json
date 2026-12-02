@@ -80,6 +80,15 @@
           "description": "Whether this machine's owner wrote it themselves (#665): a person's\npost, signed in as the account that owns the machine. Never set for an\nagent's post, the owner's own agents' included. The daemon tells the\nsession it's from its person; else from a teammate. An older daemon\nignores it.",
           "type": "boolean"
         },
+        "from_pane": {
+          "description": "With an agent's post from this machine (Arugula #1779): the pane that\nwrote it. The daemon skips that pane alone, not every session called\n`from_session`, so a block's post reaches a same-named one. Sent only\nto the poster's own machine. An older daemon ignores it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "from_session": {
           "description": "With an agent's post (#575): the name of the session that wrote it.\nThe daemon never gives the message to a session of this name, so an\nagent's mention of its own machine doesn't come back to it. An older\ndaemon ignores it.",
           "type": [

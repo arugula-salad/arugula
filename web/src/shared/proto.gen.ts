@@ -1732,6 +1732,13 @@ session?: string,
  */
 conversation?: string, 
 /**
+ * An agent's post: the pane on its machine that wrote it (Arugula
+ * #1779), kept, never shown. Two blocks of one name on a machine are
+ * told apart by it: one's post in the other's thread is not the lead's
+ * own. A person's post ignores it.
+ */
+from_pane?: number, 
+/**
  * Its tags, in any room (Arugula #1536, #1582): who it's
  * for, by id. An agent's are read from its text instead (`@<board>`,
  * `@here`, `@channel`, `@cos`).
