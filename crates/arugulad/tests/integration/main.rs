@@ -152,6 +152,7 @@ mod version;
 mod vm_layout;
 mod wait_watched;
 mod waits;
+mod watch_rooms;
 mod windows;
 mod windows_agents;
 #[cfg(feature = "labs")]
