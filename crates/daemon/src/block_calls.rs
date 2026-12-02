@@ -124,8 +124,10 @@ fn refusal(kind: BlockType, name: &str, why: Why) -> &'static str {
 
 /// Who might call a method `kind` doesn't list, and whether it's recorded
 /// as theirs: the rules `call` had before methods were declared, by the
-/// method's name. Each declared method is the same (tested), so day one
-/// is as before. It goes when unlisted methods are refused.
+/// method's name, with the three holes #1796 found closed (an agent's
+/// `start`, `resume` and `fork` drive it; a Doc's `doc_rename` is the
+/// owner's; an invite is this machine's own account's). Each declared
+/// method is the same (tested). It goes when unlisted methods are refused.
 pub(crate) fn today(kind: BlockType, name: &str) -> (May, bool) {
     use BlockType as T;
     let card = CARDS.contains(&name);
@@ -135,7 +137,8 @@ pub(crate) fn today(kind: BlockType, name: &str) -> (May, bool) {
     );
     let post = Method::POST;
     let may = match kind {
-        T::Invite => May::OwnerNotAgent,
+        T::Invite => May::AccountNotAgent,
+        T::Agent | T::Chat if matches!(name, "start" | "resume" | "fork") => May::Drive,
         T::Doc if card || crate::doc_shares::METHODS.contains(&name) => May::AccountNotAgent,
         T::Agents if card || matches!(name, "revoke" | "run_there") => May::Account,
         T::Forge if name == "native_issue" => May::Account,
@@ -264,9 +267,9 @@ mod tests {
             ("send", "yyydn by"),
             ("cancel", W),
             ("continue", D),
-            ("start", W),
-            ("resume", W),
-            ("fork", W),
+            ("start", D),
+            ("resume", D),
+            ("fork", D),
             ("forget", W),
             ("set_title", W),
             ("set_work", W),
@@ -330,7 +333,7 @@ mod tests {
                     ("answer", "yyyyn by"),
                 ],
             ),
-            (Invite, &[("draft", "ynynn"), ("drafts", "ynynn"), ("state", "ynynn"), ("answer", "ynynn by")]),
+            (Invite, &[("draft", "ynnnn"), ("drafts", "ynnnn"), ("state", "ynnnn"), ("answer", "ynnnn by")]),
             (
                 Agents,
                 &[
@@ -351,7 +354,7 @@ mod tests {
                     ("doc_outline", O),
                     ("doc_fill", O),
                     ("doc_add_section", O),
-                    ("doc_rename", W),
+                    ("doc_rename", O),
                     ("doc_asset_put", O),
                     ("doc_asset", "yyyyy"),
                     ("doc_share", "ynnnn"),
@@ -417,7 +420,7 @@ mod tests {
         let c = row(BlockType::Forge, "line_comment");
         assert_eq!(c, Called { may: May::Write, records_by: false, listed: false });
         let c = row(BlockType::Invite, "anything");
-        assert_eq!((c.may, c.listed), (May::OwnerNotAgent, false));
+        assert_eq!((c.may, c.listed), (May::AccountNotAgent, false));
         let c = row(BlockType::Terminal, "mouse");
         assert_eq!((c.may, c.listed), (May::Drive, false));
         // A name the router decoded is checked as the router saw it.

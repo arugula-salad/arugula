@@ -1343,3 +1343,34 @@ fn wait_idle_blocks_while_a_turn_is_running() {
     d.call(id, "cancel", json!({}));
     assert_eq!(d.wait(id, "idle"), "idle");
 }
+
+/// #1796: `start`, `resume` and `fork` start an agent block's process, as
+/// `continue` does, so an editor the owner hasn't trusted to drive is
+/// refused them; trusted, nothing refuses them for trust (whatever the
+/// block then says); and the owner is never asked.
+#[test]
+fn starting_an_agent_block_needs_the_owners_trust() {
+    const FRIEND: &str = "friend@example.com";
+    let d = Daemon::child_with(&["--owner", "me@example.com", "--tailscale-socket", "/nonexistent/sock"]);
+    let id = d.open("hello");
+    d.wait(id, "idle");
+    let panes = d.get("/api/panes");
+    let session = panes.as_array().unwrap().iter().find(|p| p["id"] == id).unwrap()["session"].as_u64().unwrap();
+    d.post("/api/acl", json!({ "session": session, "principal": format!("tailnet:{FRIEND}"), "role": "editor" }));
+    let call = |m: &str| d.raw_as(FRIEND, "POST", &format!("/api/blocks/{id}/call/{m}"), Some(json!({})));
+    let refused = |(status, why): &(u16, String)| *status == 403 && why.contains("ask them to trust you");
+    for m in ["start", "resume", "fork"] {
+        let got = call(m);
+        assert!(refused(&got), "untrusted: {m}: {got:?}");
+    }
+    d.trust(id, &format!("tailnet:{FRIEND}"), 30);
+    d.wait_for("the trust", || !refused(&call("fork")));
+    for m in ["start", "resume", "fork"] {
+        let got = call(m);
+        assert!(!refused(&got), "trusted: {m}: {got:?}");
+    }
+    for m in ["start", "resume", "fork"] {
+        let (status, why) = d.raw("POST", &format!("/api/blocks/{id}/call/{m}"), Some(json!({})));
+        assert_ne!(status, 403, "owner: {m}: {why}");
+    }
+}
