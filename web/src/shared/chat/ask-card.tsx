@@ -309,6 +309,8 @@ export function answeredLine(a: ChatAsk): string {
   // Its agent took it back (withdrawn, or superseded by a newer card): nobody approved it.
   if (p.state === "cancelled" || p.state === "withdrawn" || p.state === "superseded") return "Its agent withdrew it.";
   if (p.state === "failed") return `${who} approved it, and it failed: ${p.outcome ?? "no reason given"}`;
+  // A dismiss says what it did as the person (Arugula #1745): "Aaron dismissed 3 asks."
+  if (p.action === "dismiss_asks") return `${who} ${p.outcome ?? "dismissed them"}.`;
   return `${who} approved: ${p.outcome ?? "done"}`;
 }
 
@@ -409,7 +411,7 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
   const [busy, setBusy] = useState<"Approve" | "Deny" | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const p = a.proposal!;
-  const action = p.action === "close" ? "close" : p.action === "run_board" ? "run_board" : "start";
+  const action = p.action === "close" || p.action === "run_board" || p.action === "dismiss_asks" ? p.action : "start";
   if (p.state !== "open" || !a.open) {
     // A machine's start is a block there (`%N`), with no page of its own.
     const started = p.started?.startsWith("ses_") && project ? api.sessionHref?.(project, p.started) : undefined;
@@ -440,7 +442,8 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
       setBusy(null);
     }
   };
-  const what = `Chief of staff · ${action === "close" ? "stop sessions" : action === "run_board" ? "run a board" : "start an agent"}`;
+  const what = `Chief of staff · ${action === "close" ? "stop sessions" : action === "run_board" ? "run a board" : action === "dismiss_asks" ? "dismiss asks" : "start an agent"}`;
+  const asks = p.asks ?? [];
   const issue = p.issue;
   // A native issue's page, in its project where the page knows it.
   const issueHref = issue && (project ? `/p/${enc(project)}/issues/${enc(issue.id)}` : `/issues/${enc(issue.id)}`);
@@ -476,6 +479,20 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
     >
       {action === "run_board" && p.run ? (
         <RunLines run={p.run} project={project} />
+      ) : action === "dismiss_asks" ? (
+        <>
+          <p class="session-card-line session-ask-question" data-proposal-dismiss={asks.length}>
+            Dismiss {asks.length === 1 ? "1 ask" : `${asks.length} asks`} from Needs you
+          </p>
+          <ul class="proposal-sessions" data-proposal-asks>
+            {asks.map((x) => (
+              <li key={x.id} data-proposal-ask={x.id}>
+                {x.item} {x.question} <span class="dim">· {x.board}</span>
+                {x.why && <span class="dim"> · {x.why}</span>}
+              </li>
+            ))}
+          </ul>
+        </>
       ) : action === "start" ? (
         <>
           {issue && (
@@ -517,7 +534,7 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
       {a.mine ? (
         <div class="session-ask-choices" role="group" aria-label={what}>
           <button type="button" class="primary small" disabled={!!busy} aria-busy={busy === "Approve" || undefined} data-proposal-approve onClick={() => void answer("Approve")}>
-            {busy === "Approve" ? (action === "close" ? "Stopping…" : "Starting…") : "Approve"}
+            {busy === "Approve" ? (action === "close" ? "Stopping…" : action === "dismiss_asks" ? "Dismissing…" : "Starting…") : "Approve"}
           </button>
           <button type="button" class="secondary small" disabled={!!busy} aria-busy={busy === "Deny" || undefined} data-proposal-deny onClick={() => void answer("Deny")}>
             Deny

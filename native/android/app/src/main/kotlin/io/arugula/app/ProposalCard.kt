@@ -113,6 +113,7 @@ fun ProposalCard(api: Api, room: ChatRoom, message: ChatMessage) {
             when {
                 p.word != "waiting" || !r.open -> Text(p.line, Modifier.testTag("proposal-line"), style = Face.ui(14.sp), color = Palette.subtle)
                 p.action == "todo" -> Elsewhere("A to-do is answered from Needs you, or on the web.")
+                p.action == "dismiss_asks" -> Elsewhere("Dismissing asks is answered from Needs you, or on the web, where it lists them.")
                 r.mine -> FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (c in listOf("Approve", "Deny")) {
                         AnswerButton(

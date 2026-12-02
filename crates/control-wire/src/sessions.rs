@@ -771,7 +771,7 @@ pub struct MachineProposed {
 pub struct ChatProposal {
     /// `prp_…`.
     pub id: String,
-    /// `start`, `close`, `run_board` or `todo`.
+    /// `start`, `close`, `run_board`, `todo` or `dismiss_asks`.
     pub action: String,
     /// The session that proposed it, `ses_…`.
     pub by_session: String,
@@ -803,6 +803,29 @@ pub struct ChatProposal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub todo: Option<ProposalTodo>,
+    /// `dismiss_asks` (Arugula #1745): the asks it dismisses, as the card
+    /// says each.
+    #[serde(default)]
+    pub asks: Vec<ProposalAsk>,
+}
+
+/// One ask a `dismiss_asks` card dismisses ([`ChatProposal::asks`], Arugula
+/// #1745), as it was when the card was raised.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ProposalAsk {
+    /// `ask_…`.
+    pub id: String,
+    pub question: String,
+    /// Its row's item, `#811`.
+    pub item: String,
+    /// Its board's title.
+    pub board: String,
+    /// Why it's no longer wanted, in the agent's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub why: Option<String>,
 }
 
 /// A to-do's lines ([`ChatProposal::todo`], Arugula #1462): plain text, as

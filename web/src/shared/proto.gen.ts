@@ -1867,7 +1867,7 @@ export type ChatProposal = {
  */
 id: string, 
 /**
- * `start`, `close`, `run_board` or `todo`.
+ * `start`, `close`, `run_board`, `todo` or `dismiss_asks`.
  */
 action: string, 
 /**
@@ -1919,7 +1919,12 @@ run?: ProposalRun,
 /**
  * `todo`: what to do, how, and its receipt.
  */
-todo?: ProposalTodo, };
+todo?: ProposalTodo, 
+/**
+ * `dismiss_asks` (Arugula #1745): the asks it dismisses, as the card
+ * says each.
+ */
+asks: Array<ProposalAsk>, };
 
 /**
  * Why control pushed someone.
@@ -6359,6 +6364,28 @@ export type ProjectTeam = { id: string, name: string,
  * The reader's role in it: `owner`, `editor` or `viewer`.
  */
 role: string, members: Array<ProjectMember>, };
+
+/**
+ * One ask a `dismiss_asks` card dismisses ([`ChatProposal::asks`], Arugula
+ * #1745), as it was when the card was raised.
+ */
+export type ProposalAsk = { 
+/**
+ * `ask_…`.
+ */
+id: string, question: string, 
+/**
+ * Its row's item, `#811`.
+ */
+item: string, 
+/**
+ * Its board's title.
+ */
+board: string, 
+/**
+ * Why it's no longer wanted, in the agent's words.
+ */
+why?: string, };
 
 /**
  * [`ChatProposal::issue`].
