@@ -6124,7 +6124,7 @@
             "description": "A chief of staff just started (Arugula #1338): its project, the name of\nits session, and whether that session leads the person's staff room in\nthe project, said.",
             "properties": {
               "closed": {
-                "description": "Agent blocks on this machine closed first (Arugula #1340): the one\nthat led, and any other going by this one's name.",
+                "description": "Agent blocks on this machine closed once it started (Arugula #1340,\n#1501): the one that led, and any other going by this one's name.",
                 "items": {
                   "minimum": 0,
                   "type": "integer"
@@ -6544,7 +6544,7 @@
             "description": "A chief of staff just started (Arugula #1338): its project, the name of\nits session, and whether that session leads the person's staff room in\nthe project, said.",
             "properties": {
               "closed": {
-                "description": "Agent blocks on this machine closed first (Arugula #1340): the one\nthat led, and any other going by this one's name.",
+                "description": "Agent blocks on this machine closed once it started (Arugula #1340,\n#1501): the one that led, and any other going by this one's name.",
                 "items": {
                   "minimum": 0,
                   "type": "integer"
