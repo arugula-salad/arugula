@@ -1111,4 +1111,48 @@ mod tests {
         assert_eq!((&b[2]["word"], &b[2]["line"]), (&json!("changes"), &json!("/r")));
         assert!(b[0].get("state").is_none(), "never a block's state");
     }
+
+    /// A pane like the terminal's, of another kind.
+    fn pane_of(s: &State, id: u32, kind: &str) -> arugula_proto::PaneInfo {
+        let mut p = serde_json::to_value(&s.panes[0]).unwrap();
+        p["id"] = json!(id);
+        p["type"] = json!(kind);
+        serde_json::from_value(p).expect("a pane")
+    }
+
+    /// A tab of `panes`.
+    fn tab_of(id: u32, panes: &[u32]) -> arugula_proto::TabView {
+        let cells: Vec<_> = panes.iter().map(|p| json!([p, { "x": 0, "y": 0, "cols": 80, "rows": 24 }])).collect();
+        serde_json::from_value(json!({
+            "id": id, "name": null, "cols": 80, "rows": 24, "owner": null, "zoom": null,
+            "root": { "type": "pane", "pane": panes[0] }, "layout": { "panes": cells, "splits": [] },
+        }))
+        .expect("a tab")
+    }
+
+    /// A guest is sent only the sessions it may read, their tabs and those
+    /// tabs' panes (the daemon's `state_for`): a block it was sent outside
+    /// any tab it was sent (an editor in the swarm, say) isn't a card, as a
+    /// terminal there isn't in `panes`.
+    #[test]
+    fn a_guest_gets_only_the_blocks_in_the_tabs_it_was_sent() {
+        let mut s = state();
+        s.panes.extend([pane_of(&s, 4, "doc"), pane_of(&s, 9, "board"), pane_of(&s, 10, "terminal")]);
+        s.tabs = vec![tab_of(7, &[2, 4])];
+        let v: serde_json::Value = serde_json::from_str(&summary(&s)).unwrap();
+        let ids = |k: &str| v[k].as_array().unwrap().iter().map(|p| p["id"].as_u64().unwrap()).collect::<Vec<_>>();
+        assert_eq!((ids("panes"), ids("blocks")), (vec![2], vec![4]));
+    }
+
+    /// A newer daemon's kind this build doesn't know is still a card, with
+    /// the default row's word and glyph.
+    #[test]
+    fn a_kind_this_build_doesnt_know_is_a_card_with_the_default_row() {
+        let mut s = state();
+        s.panes.push(pane_of(&s, 4, "embed"));
+        s.tabs = vec![tab_of(7, &[2, 4])];
+        let v: serde_json::Value = serde_json::from_str(&summary(&s)).unwrap();
+        let b = &v["blocks"][0];
+        assert_eq!((&b["id"], &b["word"], &b["glyph"]), (&json!(4), &json!("block"), &json!("terminal")));
+    }
 }
