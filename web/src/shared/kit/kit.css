@@ -1051,30 +1051,12 @@ a.k-ref:hover {
   flex: 1;
   border-top: 1px solid var(--line);
 }
-/* A transcript: prose in sans, ids and code in mono, a tool call one line that opens. */
-.k-panel-tool-call {
-  margin: 4px 0;
-  color: var(--ink-dim);
-  font: var(--text-meta) / 1.5 var(--font-mono);
-}
-.k-panel-tool-call > summary {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.k-panel-tool-call > summary:hover {
-  color: var(--ink);
-}
-.k-panel-tool-call > pre {
-  margin: 4px 0 8px;
-  padding: 8px 10px;
-  overflow: auto;
-  border-radius: var(--radius-control);
-  background: var(--well);
-  color: var(--well-ink);
-  font: inherit;
-  white-space: pre-wrap;
+/* An agent's transcript: the agent block's own log (shell/blocks/agent-log.tsx,
+   #1793), in the body's scroll and padding rather than its own. */
+.k-panel-body .k-panel-log {
+  flex: none;
+  overflow: visible;
+  padding: 0;
 }
 /* At `MID` (ui/phone.ts), stacked under the page: most of the window, and
    on a phone on its side all of it under the bar, so the transcript keeps

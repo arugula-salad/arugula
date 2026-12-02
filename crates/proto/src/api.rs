@@ -67,7 +67,7 @@
 //! | GET | `/api/panes/N/diff` | | `PaneDiff`: the edit its diff card shows (M28) |
 //! | GET | `/api/sessions/N/secrets` | | `[SecretFinding]`: panes whose recent output looks like it holds a secret |
 //! | GET | `/api/conversations` | `all`, `q=`, `cwd=`, `live`, `limit=` | `ConversationList` (M33) |
-//! | GET | `/api/panes/N/conversation` | `rev=` | `PaneConversation`: the Claude Code conversation a terminal runs, as Markdown (Arugula #1591) |
+//! | GET | `/api/panes/N/conversation` | `rev=` | `PaneConversation`: the Claude Code conversation a terminal runs, as Markdown and an agent block's entries (Arugula #1591, #1793) |
 //! | POST | `/api/push/subscribe`, `/api/push/test` | a browser's subscription | `PushSubscriptions` |
 //! | GET | `/api/hosts` | | `HostList`: the daemons a client can switch between |
 //! | POST | `/api/hosts` | `AddHost` | `Host` (replaces one with the same name) |
@@ -1963,6 +1963,12 @@ pub struct PaneConversation {
     /// None when it's the rev asked for (or none was found).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub markdown: Option<String>,
+    /// The same conversation as an agent block's entries (its state's
+    /// `entries`), with the Markdown: the agent panel draws them as the
+    /// block does (Arugula #1793).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "unknown[]"))]
+    pub entries: Option<Vec<serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
 }

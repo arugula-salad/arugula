@@ -16,18 +16,20 @@
 // tab is the room's, with its head (#1342). While the room's chief of staff
 // is asleep, the same pick and start move it to another machine (StaffMove,
 // #1453), and while no session leads the room, start one there (#1472).
-// While it runs, Restart (#1500) starts a new one on the machine it runs on,
-// after one confirm: start_agent there closes the lead's block on its own
+// While it runs, Restart (#1500), in the tab's ⋯ (#1793), starts a new one
+// on the machine it runs on, after one confirm: start_agent there closes the lead's block on its own
 // machine before the new one opens and hands it the lead, and the new one
 // carries on from the machine's notes (`~/.chief-of-staff/`), so the page
 // closes nothing and sends no handoff.
 
+import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { chat } from "../shared/chat-store";
 import { platformFetch } from "../shared/maintenance";
 import { Button } from "../shared/kit/button";
 import { Surface } from "../shared/kit/surface";
 import { useSubscribe } from "../shared/ui/hooks";
+import type { MenuItem } from "../shared/ui/menu";
 import type { Fleet } from "../shell/fleet";
 import { directory } from "../shell/hosts";
 import { shortHost } from "../shell/fleet-model";
@@ -268,20 +270,29 @@ export function StaffMove({ project, fleet, hostedIn, asleepOn }: { project: str
   );
 }
 
-/** In the chief of staff's head while it runs on `runsOn` (Arugula #1500):
- * Restart, to pick up a new recipe. Only if that machine can start one; the
- * start is Start's, grant check and all, and a failed one says why (the
- * tab then offers Start, as with no lead). Its confirm opens over the room. */
-export function StaffRestart({ project, fleet, hostedIn, runsOn }: { project: string; fleet: Fleet; hostedIn: (id: string | undefined) => string | undefined; runsOn: string }) {
-  const s = useStaffStart(project, fleet, hostedIn, undefined, runsOn);
-  if (!s.on) return null;
+/** Restart (Arugula #1500), in the chief of staff's ⋯ while it runs on
+ * `runsOn` (#1793): to pick up a new recipe. Only if that machine can start
+ * one; the start is Start's, grant check and all, and a failed one says why
+ * (the tab then offers Start, as with no lead). `item` goes in the ⋯ and
+ * `card`, its confirm and what follows, over the room. */
+export function useStaffRestart(project: string, fleet: Fleet, hostedIn: (id: string | undefined) => string | undefined, runsOn: string | undefined): { item: MenuItem | null; card: ComponentChildren } {
+  // On no machine, none: `only` names one no spot has.
+  const s = useStaffStart(project, fleet, hostedIn, undefined, runsOn ?? "");
   const busy = s.step.at === "starting";
-  return (
-    <div data-ov-staff-restart={runsOn}>
-      <Button disabled={busy || (s.step.at !== "idle" && s.step.at !== "failed")} data-ov-staff-restart-open onClick={() => s.setStep({ at: "confirm", spot: s.on! })}>
-        {busy ? "Restarting…" : "Restart"}
-      </Button>
-      <StaffAfter s={s} />
-    </div>
-  );
+  const item: MenuItem | null =
+    runsOn && s.on
+      ? {
+          label: busy ? "Restarting…" : "Restart",
+          hint: `A new chief of staff on ${shortHost(runsOn)}, carrying on from its notes`,
+          disabled: s.step.at !== "idle" && s.step.at !== "failed",
+          run: () => s.setStep({ at: "confirm", spot: s.on! }),
+        }
+      : null;
+  const card =
+    runsOn && s.step.at !== "idle" ? (
+      <div data-ov-staff-restart={runsOn}>
+        <StaffAfter s={s} />
+      </div>
+    ) : null;
+  return { item, card };
 }

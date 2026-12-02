@@ -117,13 +117,14 @@ the ✻ mark on a well. Its name is its label.
 
 `Panel` (`panel.tsx`): the agent panel on the right: its tabs (the chief of
 staff first, a visitor in italics with its ×), a head (who, its state, its
-rung, its machine; Transcript or Terminal; ⤢ the floor), the transcript or a
-well, and the composer, or a line saying why there's none. It owns its
+rung, its machine; Transcript, or the chief of staff's Chat, or Terminal where
+the agent has a terminal; its ⋯; ⤢ the floor), the transcript or a well, and
+the composer, or a line saying why there's none. It owns its
 widths (420; `[` 320, `]` 600, `\` a strip), the floor (`f`, Esc) and `l`/`h`
 focus. Don't build a panel of your own: a place draws one with `usePanel()`,
 whose tabs are `PanelTarget`s (an agent, a room, a reply thread), and a
-reply thread opens inside it. `Transcript` draws an agent's Markdown with its
-tool calls folded to a line. Names come from `agentName()`
+reply thread opens inside it. An agent's transcript is the agent block's own
+log (`AgentLog`, `shell/blocks/agent-log.tsx`), its tool calls folded to a line. Names come from `agentName()`
 (`shared/agent-name.ts`), never a string of your own.
 
 ## Composer

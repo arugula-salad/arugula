@@ -1,4 +1,3 @@
-import { AgentMessage } from "../../shared/agent-message";
 // Agent blocks (M6b): an agent run as messages, thoughts and tool-call
 // cards, with its commands' output as text (in a read-only terminal if it
 // has colours or redraws its line), permission
@@ -6,23 +5,21 @@ import { AgentMessage } from "../../shared/agent-message";
 // composer, which takes images and files pasted, dropped or picked (M71).
 // Works the same on a phone.
 
-import { render, type ComponentChildren } from "preact";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
+import { render } from "preact";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Client } from "../client";
 import type { PaneId } from "../../shared/proto";
-import { palette, TERMINAL_FONT, terminalTheme } from "../../shared/appearance";
 import { AdapterHelp, installAdapter, type Adapter } from "../ui/adapter";
 import { askText } from "../../shared/ui/menu";
 import { answeredLine, mayAnswer } from "../ui/term-ask";
 import { registerBlock, type BlockView } from "./view";
+import { AgentLog, strip, type Entry } from "./agent-log";
 import { BlockLoading } from "./block-states";
 import { openFile } from "./diff";
 import { workChip } from "../../shared/boards/text";
 import { platformHref } from "../platform-links";
 import { ContextStrip, CostEstimate, type AgentContext, type Estimate } from "./agent-context";
-import { headline, type Ask, type Question } from "../../shared/ask";
+import { headline, type Ask } from "../../shared/ask";
 import { askNeed, NeedRow } from "../../shared/kit/need-row";
 import { needAge } from "../../shared/needs-you";
 import { pick, store } from "../upload";
@@ -30,35 +27,6 @@ import { Chip, ObjectChip } from "../../shared/ui/state-chip";
 import { Bar } from "../../shared/ui/bar";
 import { CloseIcon, IconButton } from "../../shared/ui/icons";
 import { Modal } from "../../shared/ui/modal";
-
-export interface Tool {
-  type: "tool";
-  id: string;
-  /** The agent's name for it (AskUserQuestion), when it says. */
-  name?: string;
-  title: string;
-  kind: string;
-  status: string;
-  command?: string;
-  output: string;
-  exit?: number;
-  text: string;
-  locations: string[];
-  questions?: Question[];
-  started_ms: number;
-  ended_ms?: number;
-  forgotten?: boolean;
-}
-
-/** #79: an opened conversation's entry off the branch Continue resumes. */
-type Mark = { forgotten?: boolean };
-
-export type Entry =
-  | ({ type: "user"; text: string; images?: string[]; at_ms: number } & Mark)
-  | ({ type: "agent"; text: string; id?: string } & Mark)
-  | ({ type: "thought"; text: string; id?: string } & Mark)
-  | ({ type: "note"; text: string; at_ms: number } & Mark)
-  | Tool;
 
 export interface Perm {
   id: string;
@@ -189,16 +157,6 @@ function WornBar({ s }: { s: AgentState }) {
   );
 }
 
-/** What the block no longer holds, in the agent's and the chat's same
- * words (UI audit #178). */
-export function EarlierNote({ n, id }: { n: number; id: PaneId }) {
-  return (
-    <div class="agent-note">
-      {n} earlier {n === 1 ? "entry isn't" : "entries aren't"} shown here: <code>arugula capture %{id}</code> has them.
-    </div>
-  );
-}
-
 export const STATUS: Record<AgentState["status"], string> = {
   starting: "Starting",
   ready: "Ready",
@@ -207,126 +165,9 @@ export const STATUS: Record<AgentState["status"], string> = {
   exited: "Stopped",
 };
 
-const strip = (s: string) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, "");
-
-/** Tool cards older than this many show plain text instead of a terminal. */
-const LIVE_TERMINALS = 30;
-
-/** Output only a terminal can draw: escape codes, or a carriage return that
- * overwrites its line. Most has neither (Claude Code's never does), and a
- * `<pre>` draws that for far less: each terminal adds `<style>` tags, which
- * make the browser restyle the whole page, every other block's included. */
-const NEEDS_TERMINAL = /\x1b|\r(?!\n)/;
-
 export function money(n: number, currency: string | null) {
   const sym = !currency || currency === "USD" ? "$" : `${currency} `;
   return `${sym}${n < 0.01 ? n.toFixed(4) : n.toFixed(2)}`;
-}
-
-/** A command's output, drawn by a read-only terminal (ANSI and all). */
-function Output({ data }: { data: string }) {
-  const host = useRef<HTMLDivElement>(null);
-  const term = useRef<{ t: Terminal; fit: FitAddon; written: string } | null>(null);
-  const lines = Math.min(Math.max(data.split("\n").length, 1), 16);
-  useLayoutEffect(() => {
-    const t = new Terminal({
-      theme: { ...terminalTheme(), background: palette().ui.letterbox },
-      disableStdin: true,
-      convertEol: true,
-      cursorStyle: "underline",
-      cursorInactiveStyle: "none",
-      fontSize: 12,
-      fontFamily: TERMINAL_FONT,
-      rows: lines,
-      cols: 80,
-      scrollback: 2000,
-    });
-    const fit = new FitAddon();
-    t.loadAddon(fit);
-    t.open(host.current!);
-    term.current = { t, fit, written: "" };
-    const resize = () => {
-      const d = fit.proposeDimensions();
-      if (d && d.cols > 0) t.resize(d.cols, t.rows);
-    };
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(host.current!);
-    return () => {
-      ro.disconnect();
-      t.dispose();
-      term.current = null;
-    };
-  }, []);
-  useEffect(() => {
-    const cur = term.current;
-    if (!cur) return;
-    if (cur.t.rows !== lines) cur.t.resize(cur.t.cols, lines);
-    if (data.startsWith(cur.written)) {
-      cur.t.write(data.slice(cur.written.length));
-    } else {
-      cur.t.reset();
-      cur.t.write(data);
-    }
-    cur.written = data;
-  }, [data, lines]);
-  return <div class="agent-output" ref={host} />;
-}
-
-/** A command's output with no terminal: scrolled to its end, as a terminal
- * is, by the box's reversed column rather than by measuring it. */
-function PlainOutput({ data }: { data: string }) {
-  return (
-    <pre class="agent-tool-text agent-tool-tail">
-      <span>{data}</span>
-    </pre>
-  );
-}
-
-function ToolCard({ t, live, openAt }: { t: Tool; live: boolean; openAt?: (path: string) => void }) {
-  const [open, setOpen] = useState(true);
-  const icon = t.name === "AskUserQuestion" ? "?" : { execute: "$", edit: "✎", read: "◱", delete: "✕", move: "→", search: "⌕", fetch: "↓", think: "…" }[t.kind] ?? "⚙";
-  const body = t.output || t.text;
-  // Every update draws every card: look through the output, or strip it, once.
-  const terminal = useMemo(() => NEEDS_TERMINAL.test(t.output), [t.output]);
-  const plain = useMemo(() => (terminal ? strip(t.output) : t.output), [terminal, t.output]);
-  return (
-    <div class={`agent-tool ${t.status}${live && terminal ? " agent-tool-term" : ""}`} data-tool={t.id}>
-      <button class="agent-tool-head" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <span class="agent-tool-icon">{icon}</span>
-        <span class="agent-tool-title">{t.title || t.kind || "tool"}</span>
-        <span class={`agent-tool-status ${t.status}`}>
-          {t.status === "in_progress" ? "running" : t.status}
-          {t.exit != null && t.exit !== 0 ? ` (exit ${t.exit})` : ""}
-        </span>
-      </button>
-      {open && (
-        <>
-          {t.command && t.command !== t.title && <pre class="agent-tool-cmd">$ {t.command}</pre>}
-          {t.locations.length > 0 && (
-            <div class="agent-tool-locs">
-              {t.locations.map((l) => (
-                <span key={l} class="agent-tool-loc">
-                  {l}
-                  {openAt && " "}
-                  {openAt && (
-                    <button class="link" data-open-file={l} title={`Open ${l}`} onClick={() => openAt(l)}>
-                      Open file
-                    </button>
-                  )}{" "}
-                </span>
-              ))}
-            </div>
-          )}
-          {t.output ? (
-            live && terminal ? <Output data={t.output} /> : <PlainOutput data={plain} />
-          ) : body ? (
-            <pre class="agent-tool-text">{body}</pre>
-          ) : null}
-        </>
-      )}
-    </div>
-  );
 }
 
 /** The first word of a command: what a standing rule allows by default
@@ -642,9 +483,6 @@ function AgentBlock({ client, id, s }: { client: Client; id: PaneId; s: AgentSta
     return () => ro.disconnect();
   }, [log]);
   if (!s) return <BlockLoading what="the agent" />;
-  const tools = s.entries.filter((e) => e.type === "tool");
-  const liveFrom = tools.length > LIVE_TERMINALS ? (tools[tools.length - LIVE_TERMINALS] as Tool).id : null;
-  let live = liveFrom === null;
   const archived = s.agent === "managoat";
   const stopped = s.status === "stopped" || s.status === "exited";
   // M33: a conversation opened here, not continued yet.
@@ -736,45 +574,17 @@ function AgentBlock({ client, id, s }: { client: Client; id: PaneId; s: AgentSta
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}
       >
-        {s.entries_from > 0 && <EarlierNote n={s.entries_from} id={id} />}
-        {rows(s.entries, (e, i) => {
-          switch (e.type) {
-            case "user":
-              return (
-                <div key={i} class="agent-user">
-                  {e.text}
-                  {e.images?.length ? (
-                    <div class="agent-images">
-                      {e.images.map((name) => (
-                        <KeptImage key={name} client={client} id={id} name={name} />
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-              );
-            case "agent":
-              return <AgentMessage key={i} text={e.text} />;
-            case "thought":
-              return <AgentMessage key={i} text={e.text} thought />;
-            case "note":
-              if (repeats && i === last) return null;
-              return (
-                <div key={i} class="agent-note">
-                  {e.text}
-                </div>
-              );
-            case "tool": {
-              if (e.id === liveFrom) live = true;
-              // While its card shows, the card says it; this row would say
-              // it again. Answered, the row is the transcript's record.
-              if (e.name === "AskUserQuestion" && open.length > 0 && e.status !== "completed" && e.status !== "failed") return null;
-              // An archived Managoat conversation's paths were in its
-              // sandbox, not here.
-              const openAt = client.state?.roles || archived ? undefined : (path: string) => void openFile(client, id, path, null);
-              return <ToolCard key={e.id} t={e} live={live} openAt={openAt} />;
-            }
-          }
-        })}
+        <AgentLog
+          entries={s.entries}
+          from={s.entries_from}
+          id={id}
+          // The error the strip by the composer says; and an open question,
+          // which its card says: answered, the row is the transcript's record.
+          skip={(e, i) => (e.type === "note" && repeats && i === last) || (e.type === "tool" && e.name === "AskUserQuestion" && open.length > 0 && e.status !== "completed" && e.status !== "failed")}
+          image={(name) => <KeptImage key={name} client={client} id={id} name={name} />}
+          // An archived Managoat conversation's paths were in its sandbox, not here.
+          openAt={client.state?.roles || archived ? undefined : (path) => void openFile(client, id, path, null)}
+        />
         {s.status === "working" && !s.pending.length && !open.length && <div class="agent-working">Working…</div>}
         {s.queued.length > 0 && <div class="agent-note">Queued: {s.queued.join(" · ")}</div>}
       </div>
@@ -813,36 +623,6 @@ function AgentBlock({ client, id, s }: { client: Client; id: PaneId; s: AgentSta
       {archived ? <p class="agent-note">Archived cloud transcript. Agents in the cloud run on cloud workspaces in your Arugula projects now.</p> : <AgentComposer client={client} id={id} s={s} attached={attached} setAttached={setAttached} />}
     </div>
   );
-}
-
-/**
- * The entries, with each run the agent won't remember after Continue (#79)
- * folded under the note the daemon puts before it.
- */
-function rows(entries: Entry[], show: (e: Entry, i: number) => ComponentChildren): ComponentChildren[] {
-  const out: ComponentChildren[] = [];
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
-    const next = entries[i + 1];
-    if (!e.forgotten && !(e.type === "note" && next?.forgotten)) {
-      out.push(show(e, i));
-      continue;
-    }
-    const label = e.forgotten ? "Not in what it remembers" : e.text;
-    const run: ComponentChildren[] = [];
-    let j = e.forgotten ? i : i + 1;
-    for (; j < entries.length && entries[j].forgotten; j++) run.push(show(entries[j], j));
-    out.push(
-      <details key={`forgotten-${i}`} class="agent-forgotten">
-        <summary>
-          {label} <span class="agent-forgotten-n">({run.length === 1 ? "1 entry" : `${run.length} entries`})</span>
-        </summary>
-        {run}
-      </details>,
-    );
-    i = j - 1;
-  }
-  return out;
 }
 
 /** Plain text of the transcript, roughly as `capture --text` gives it. */

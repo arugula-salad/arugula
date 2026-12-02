@@ -2,7 +2,8 @@
 // column: whatever a place puts over it (`above`: the Overview's Needs you),
 // then the panel, which takes the rest. The panel is its tabs (the chief of
 // staff first, a visitor in italics with its ×), a head (the agent's mark,
-// name, state, rung and machine; Transcript or Terminal; ⤢ the floor), the
+// name, state, rung and machine; Transcript, or the chief of staff's Chat,
+// or Terminal; its ⋯; ⤢ the floor), the
 // body (a transcript or a well, with a thread drawn over it while one is
 // open), and its foot (the composer, or why there is none).
 //
@@ -12,7 +13,7 @@
 // floor (`f`: its body, the transcript or the terminal, over the whole page;
 // ⤢ or Esc leaves it, and its tabs, head and composer stay where they were); and its keys,
 // in the one key table: `l` focuses the panel, `s` flips to the chief of
-// staff and back (#1534), `v` Transcript or Terminal. What a tab shows is the
+// staff and back (#1534), `v` Transcript (or Chat) or Terminal. What a tab shows is the
 // page's: `AgentPanel` (app/panel.tsx) draws agents, rooms and threads in
 // it, and a place reaches that through `usePanel()`.
 
@@ -21,9 +22,6 @@ import { useRef, useState } from "preact/hooks";
 import { control } from "../controls";
 import { useBindings, type Binding } from "../keys";
 import { usePlatformApi } from "../platform-api";
-import { ChatMarkdown } from "../chat/chat-markdown";
-import { surfacesFor } from "../surfaces";
-import { partsOf } from "../transcript";
 import { dialogUp } from "../ui/modal";
 import { ChevronIcon, ExpandIcon, IconButton, MoreIcon } from "../ui/icons";
 import { escapeTaken, menuBelow, openMenu, type MenuItem } from "../ui/menu";
@@ -81,7 +79,11 @@ export interface PanelHead {
   person?: boolean;
 }
 
-export type PanelView = "transcript" | "terminal";
+/** What a tab's body shows: an agent's transcript, the chief of staff's
+ * room (its chat), or the agent's own terminal. */
+export type PanelView = "transcript" | "chat" | "terminal";
+
+const VIEW_LABEL: Record<PanelView, string> = { transcript: "Transcript", chat: "Chat", terminal: "Terminal" };
 
 const WIDTHS = [320, 420, 600] as const;
 const STORE = "arugula.panel";
@@ -108,6 +110,8 @@ export function Panel({
   head,
   view,
   onView,
+  views = ["transcript", "terminal"],
+  more,
   floors = true,
   back,
   above,
@@ -126,9 +130,13 @@ export function Panel({
   onClose?: (id: string) => void;
   /** Who it is; or the place's own head, drawn as it is. */
   head: PanelHead | VNode;
-  /** Transcript or Terminal, where the tab has both (`onView`). */
+  /** Transcript (or Chat) or Terminal, where the tab has both (`onView`). */
   view?: PanelView;
   onView?: (v: PanelView) => void;
+  /** The views it flips between, in order (`v` goes to the next). */
+  views?: readonly PanelView[];
+  /** The head's ⋯: what else the tab does, out of the way (Restart). */
+  more?: MenuItem[];
   /** Whether it goes full screen (`f`). */
   floors?: boolean;
   /** Drilled into something (a thread): the way back, also Esc, and what
@@ -164,8 +172,8 @@ export function Panel({
   const focusPanel = () => requestAnimationFrame(() => col.current?.querySelector<HTMLElement>("[data-kit=panel]")?.focus());
 
   // The keys read the panel as it is now.
-  const now = useRef({ size, floor, view, onView, back, floors, tabs, current, onPick });
-  now.current = { size, floor, view, onView, back, floors, tabs, current, onPick };
+  const now = useRef({ size, floor, view, onView, views, back, floors, tabs, current, onPick });
+  now.current = { size, floor, view, onView, views, back, floors, tabs, current, onPick };
   // The tab `s` came from, to flip back to.
   const before = useRef<string | null>(null);
   /** Where `s` goes: the chief of staff's tab, or from it back to the tab before. */
@@ -197,7 +205,10 @@ export function Panel({
     {
       ...control("panel-view"),
       when: () => !!now.current.onView && !now.current.size.shut,
-      run: () => now.current.onView!(now.current.view === "terminal" ? "transcript" : "terminal"),
+      run: () => {
+        const { views: all, view: at } = now.current;
+        now.current.onView!(all[(all.indexOf(at!) + 1) % all.length]!);
+      },
     },
     { ...control("panel-floor"), when: () => now.current.floors && !now.current.size.shut, run: () => setFloor((f) => !f) },
     { ...control("panel-narrow"), run: () => step(-1) },
@@ -260,13 +271,27 @@ export function Panel({
           </div>
           {onView && (
             <div class="k-panel-views" role="group" aria-label="Show">
-              {(["transcript", "terminal"] as const).map((v) => (
+              {views.map((v) => (
                 <button key={v} type="button" aria-pressed={view === v} data-panel-view={v} onClick={() => onView(v)}>
-                  {v === "transcript" ? "Transcript" : "Terminal"}
+                  {VIEW_LABEL[v]}
                 </button>
               ))}
             </div>
           )}
+          {more?.length ? (
+            <IconButton
+              class="k-panel-tool"
+              label="More"
+              title="More"
+              data-panel-head-more
+              onClick={(e) => {
+                const from = e.currentTarget;
+                openMenu(menuBelow(from, true), more, { from, end: true, label: head.name });
+              }}
+            >
+              <MoreIcon />
+            </IconButton>
+          ) : null}
           {floors && !floor && (
             <IconButton class="k-panel-tool" label="Full screen" title="Full screen (f)" aria-pressed={false} data-panel-floor-toggle onClick={() => setFloor(true)}>
               <ExpandIcon />
@@ -317,27 +342,5 @@ export function PanelNote({ children, end, ...data }: { children: ComponentChild
     <p class={end ? "k-panel-note is-end m-meta" : "k-panel-note"} {...data}>
       {children}
     </p>
-  );
-}
-
-/** An agent's transcript (its Markdown: an agent block's, or a terminal's
- * Claude Code conversation, #1591): prose as chat draws a message, sans with
- * ids and code in mono, and each tool call folded to its one line, which
- * opens; with surfacesFor's `said`, no tool calls. */
-export function Transcript({ text, ...data }: { text: string } & { [d: `data-${string}`]: unknown }) {
-  const parts = partsOf(text, surfacesFor().transcript);
-  return (
-    <div class="k-panel-transcript" {...data}>
-      {parts.map((p, i) =>
-        p.kind === "prose" ? (
-          <ChatMarkdown key={i} text={p.text} />
-        ) : (
-          <details key={i} class="k-panel-tool-call" data-panel-tool>
-            <summary>{p.line.replace(/\*\*/g, "").replace(/`/g, "")}</summary>
-            {p.body && <pre>{p.body}</pre>}
-          </details>
-        ),
-      )}
-    </div>
   );
 }

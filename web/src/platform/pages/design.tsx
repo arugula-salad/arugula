@@ -19,7 +19,7 @@ import { Choice, TextField, Toggle } from "../../shared/kit/field";
 import { Kbd } from "../../shared/kit/kbd";
 import { paint as paintLook, sliders as startAt, type Sliders } from "../../shared/kit/look";
 import { NeedList, NeedRow, type Need, type Receipt } from "../../shared/kit/need-row";
-import { Panel, PanelNote } from "../../shared/kit/panel";
+import { Panel, PanelNote, type PanelView } from "../../shared/kit/panel";
 import { Row } from "../../shared/kit/row";
 import { Sheet } from "../../shared/kit/sheet";
 import { MARKS, StateMark, type State } from "../../shared/kit/state-mark";
@@ -125,7 +125,7 @@ function TabsDemo() {
 
 function PanelDemo() {
   const [at, setAt] = useState("chief");
-  const [view, setView] = useState<"transcript" | "terminal">("transcript");
+  const [view, setView] = useState<PanelView>("transcript");
   const tabs: TabItem[] = [
     { id: "chief", title: "Chief of staff" },
     { id: "1431", title: "#1431 staging checkout", closes: true, peek: true },

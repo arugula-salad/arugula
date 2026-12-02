@@ -213,14 +213,15 @@ export async function proposing(page: Page, proposal: typeof START | typeof CLOS
  * `window.said`): the fixture page answers chat itself, so it's made up in
  * the page. */
 
-export async function staffRoomOn(page: Page, lead: unknown): Promise<{ host: string; head: Locator }> {
+export async function staffRoomOn(page: Page, lead: unknown, leadOf?: (o: { host: string; term: number }) => unknown): Promise<{ host: string; head: Locator }> {
   await page.route("**/api/hosts", async (r) => {
     const list = (await (await r.fetch()).json()) as { this: string; hosts: unknown[] };
     const pi = { name: "pi", id: "m_pi", urls: ["http://127.0.0.1:9"], transport: "tailnet", added_ms: 0, last_seen_ms: null, status: "offline" };
     await r.fulfill({ json: { ...list, hosts: [...list.hosts, { name: list.this, id: "m_suite", urls: [], transport: "tailnet", added_ms: 0, last_seen_ms: null }, pi] } });
   });
-  await overview(page);
+  const { term } = await overview(page);
   const host = await suiteHost(page);
+  if (leadOf) lead = leadOf({ host, term });
   await page.evaluate((host) => {
     type Fleet = { list: unknown[]; clientOf(h: string): unknown; request(h: string, ...rest: unknown[]): Promise<unknown> };
     const w = window as unknown as { __app: { fleet: Fleet }; __asked: string[] };

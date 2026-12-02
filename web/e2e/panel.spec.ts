@@ -101,8 +101,9 @@ test("the peek follows the selection: j and k put each asker in front, the chief
   // A visitor's tab is in italics, with its ×.
   await expect(panel(page).locator(`[data-tab="${a}"]`)).toHaveClass(/is-peek/);
   await expect(panel(page).locator(`[data-tab-x="${a}"]`)).toBeVisible();
-  // On its terminal (#1617).
-  await expect(panel(page).locator("[data-panel-terminal]")).toBeVisible({ timeout: 20_000 });
+  // An agent block: its transcript, as its block draws it, with no Terminal: it has none (#1793).
+  await expect(panel(page).locator("[data-panel-transcript] .agent-user").first()).toBeVisible({ timeout: 20_000 });
+  await expect(panel(page).locator("[data-panel-view]")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("panel-worker.png") });
   await page.keyboard.press("j");
   await expect(panel(page).locator(`[data-tab="${s}"]`)).toHaveAttribute("aria-selected", "true");
@@ -120,8 +121,7 @@ test("a picture dropped on an agent's composer is outlined while it's dragged, t
   await say(page, [{ ...paneItem(host, agent), title: "Which colour?", since: 1 }]);
   await row(page, `${host}.${agent}:1`).locator("button[aria-expanded]").first().click();
   await expect(panel(page).locator(`[data-tab="${a}"]`)).toHaveAttribute("aria-selected", "true");
-  // The composer is under its transcript; it opens on its terminal (#1617).
-  await panel(page).locator('[data-panel-view="transcript"]').click();
+  // The composer is under its transcript.
   const box = panel(page).locator("[data-kit=composer]");
   const drag = (type: string) =>
     box.evaluate((el, type) => {
@@ -205,7 +205,7 @@ test("a peeked session opens on its terminal, live in a well (#1617); v flips to
   await expect(panel(page).locator(`[data-kit=well] [data-panel-terminal="${term}"] .xterm`)).toBeVisible({ timeout: 20_000 });
 });
 
-test("an agent block's terminal draws a turn that starts after the page loaded, as it happens (#1736)", async ({ page }) => {
+test("an agent block is its transcript, drawn as its block draws it, with no Terminal; a turn that starts after the page loaded comes as it happens (#1736, #1793)", async ({ page }, info) => {
   await suiteIsListed(page);
   const { agent } = await overview(page);
   const host = await suiteHost(page);
@@ -214,17 +214,23 @@ test("an agent block's terminal draws a turn that starts after the page loaded, 
   await say(page, [{ ...paneItem(host, agent), title: "Which colour?" }]);
   await row(page, `${host}.${agent}:1`).locator("button[aria-expanded]").first().click();
   await expect(panel(page).locator(`[data-tab="${key}"]`)).toHaveAttribute("aria-selected", "true");
-  await expect(panel(page).locator('[data-panel-view="terminal"]')).toHaveAttribute("aria-pressed", "true");
-  // Its conversation so far, from the page's first look at it.
-  const well = panel(page).locator(`[data-kit=well] [data-panel-terminal="${agent}"]`);
-  await expect(well).toContainText("hello", { timeout: 20_000 });
+  // It runs its agent with no screen: no Terminal, and `v` does nothing.
+  await expect(panel(page).locator("[data-panel-view]")).toHaveCount(0);
+  const log = panel(page).locator(`[data-panel-transcript="${key}"]`);
+  // Its conversation so far, the block's own log.
+  await expect(log).toContainText("hello", { timeout: 20_000 });
+  await expect(log.locator(".agent-user").first()).toBeVisible();
+  await blur(page);
+  await page.keyboard.press("v");
+  await expect(panel(page).locator("[data-panel-terminal]")).toHaveCount(0);
   // A turn the page didn't load: its machine is told, not the panel.
   await page.evaluate(
     (id) => fetch(`/api/blocks/${id}/call/send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "look: sent after the page loaded", files: [] }) }),
     agent,
   );
-  await expect(well).toContainText("look: sent after the page loaded", { timeout: 20_000 });
-  await expect(well).toContainText("Saw 0 image(s) []", { timeout: 20_000 });
+  await expect(log).toContainText("look: sent after the page loaded", { timeout: 20_000 });
+  await expect(log).toContainText("Saw 0 image(s) []", { timeout: 20_000 });
+  await page.screenshot({ path: info.outputPath("panel-agent-block.png") });
 });
 
 test("Claude Code in a terminal: its whole conversation, its tool calls folded; it follows at the bottom and stays where you scrolled; none found says so (#1591)", async ({ page }) => {
@@ -233,7 +239,15 @@ test("Claude Code in a terminal: its whole conversation, its tool calls folded; 
   // A lead's terminal running Claude Code, its conversation as the machine reads it from its transcript.
   const ID = 4242;
   const turns = (n: number) => Array.from({ length: n }, (_, i) => `## You\n\nmessage ${i}\n\nanswer ${i}\n\n**Bash** \`ls ${i}\` (completed, exit 0)\n\n\`\`\`\nfile-${i}\n\`\`\`\n`).join("\n");
-  let convo: Record<string, unknown> = { session: "s1", rev: "s1:80", markdown: turns(80) };
+  // As the machine gives it: its Markdown, and the same as an agent block's entries (#1793).
+  const entries = (n: number) =>
+    Array.from({ length: n }, (_, i) => [
+      { type: "user", text: `message ${i}`, at_ms: i },
+      { type: "agent", text: `answer ${i}` },
+      { type: "tool", id: `t${i}`, title: `ls ${i}`, kind: "execute", status: "completed", command: `ls ${i}`, output: `file-${i}`, exit: 0, text: "", locations: [], started_ms: i },
+    ]).flat();
+  const at = (n: number) => ({ session: "s1", rev: `s1:${n}`, markdown: turns(n), entries: entries(n) });
+  let convo: Record<string, unknown> = at(80);
   const asked: string[] = [];
   await page.route(`**/api/panes/${ID}/conversation*`, (r) => {
     const rev = new URL(r.request().url()).searchParams.get("rev");
@@ -266,27 +280,34 @@ test("Claude Code in a terminal: its whole conversation, its tool calls folded; 
   // It opens on its terminal (#1617): Transcript shows its conversation.
   await panel(page).locator('[data-panel-view="transcript"]').click();
   const t = panel(page).locator('[data-panel-transcript][data-panel-conversation="s1"]');
-  // The whole of it, from its first message, the tool calls folded to their line.
-  await expect(t).toContainText("message 0", { timeout: 20_000 });
-  await expect(t).toContainText("answer 79");
-  await expect(t.locator("[data-panel-tool]")).toHaveCount(80);
-  await expect(t.locator("[data-panel-tool]").first()).not.toHaveAttribute("open");
+  // The whole of it, from its first message, as an agent block draws it, the tool calls folded to their line.
+  await expect(t.locator(".agent-user").first()).toContainText("message 0", { timeout: 20_000 });
+  await expect(t.locator(".agent-msg").last()).toContainText("answer 79");
+  await expect(t.locator("[data-tool]")).toHaveCount(80);
+  await expect(t.locator("[data-tool] .agent-tool-head").first()).toHaveAttribute("aria-expanded", "false");
   const body = panel(page).locator("[data-panel-body]");
   const gap = () => body.evaluate((b) => b.scrollHeight - b.scrollTop - b.clientHeight);
   // It opens at the bottom.
   await expect.poll(gap).toBeLessThan(30);
   // Read again with the rev it has: unchanged, nothing new.
   await expect.poll(() => asked.includes("s1:80"), { timeout: 10_000 }).toBe(true);
+  // A tool call opens to its output.
+  await t.locator("[data-tool] .agent-tool-head").first().click();
+  await expect(t.locator("[data-tool]").first()).toContainText("file-0");
   // Scrolled up, a new turn doesn't move it.
   await body.evaluate((b) => b.scrollTo({ top: 0 }));
-  convo = { session: "s1", rev: "s1:81", markdown: turns(81) };
+  convo = at(81);
   await expect(t).toContainText("answer 80", { timeout: 10_000 });
   expect(await body.evaluate((b) => b.scrollTop)).toBe(0);
   // Back at the bottom, it follows the next one.
   await body.evaluate((b) => b.scrollTo({ top: b.scrollHeight }));
-  convo = { session: "s1", rev: "s1:82", markdown: turns(82) };
+  convo = at(82);
   await expect(t).toContainText("answer 81", { timeout: 10_000 });
   await expect.poll(gap).toBeLessThan(30);
+  // A machine before #1793 gives its Markdown alone: drawn the same way, a tool call a card.
+  convo = { session: "s1", rev: "s1:83", markdown: turns(83) };
+  await expect(t).toContainText("answer 82", { timeout: 10_000 });
+  await expect(t.locator("[data-tool]")).toHaveCount(83);
   // No conversation found: it says so, never the screen, and offers the terminal.
   convo = { session: null, rev: "", why: "No Claude Code conversation is running in this terminal that Arugula knows of." };
   const none = panel(page).locator('[data-panel-conversation="none"]');
@@ -512,7 +533,7 @@ test.describe("shots", () => {
     await say(page, [...around(host, term), ask]);
     await row(page, ask.id).locator("button[aria-expanded]").first().click();
     await expect(row(page, ask.id).getByRole("button", { name: /^Truncate middle/ })).toBeVisible();
-    await expect(panel(page).locator("[data-panel-terminal]")).toBeVisible({ timeout: 20_000 });
+    await expect(panel(page).locator("[data-panel-transcript] .agent-user").first()).toBeVisible({ timeout: 20_000 });
     await shoot(page, info, "shot-1");
   });
 
@@ -531,7 +552,7 @@ test.describe("shots", () => {
     await say(page, [...around(host, term), todo]);
     await row(page, todo.id).locator("button[aria-expanded]").first().click();
     await expect(row(page, todo.id).getByRole("textbox", { name: /Note/ })).toBeVisible();
-    await expect(panel(page).locator("[data-panel-terminal]")).toBeVisible({ timeout: 20_000 });
+    await expect(panel(page).locator("[data-panel-transcript] .agent-user").first()).toBeVisible({ timeout: 20_000 });
     await shoot(page, info, "shot-2");
   });
 

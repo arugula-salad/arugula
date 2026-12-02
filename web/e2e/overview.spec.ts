@@ -352,8 +352,8 @@ test.describe("on a computer", () => {
     await expect(machine).toHaveValue(host);
     await expect(move.locator("[data-ov-staff-cannot]")).toHaveCount(0);
     await expect(move.locator("[data-ov-staff-go]")).toHaveText("Run it on another machine");
-    // Restart is for one that runs: not while it's asleep.
-    await expect(page.locator("[data-ov-staff-restart]")).toHaveCount(0);
+    // Restart is for one that runs: not while it's asleep, so no ⋯.
+    await expect(panel.locator("[data-panel-head-more]")).toHaveCount(0);
     await machine.selectOption("laptop");
     await startsOnLaptop(page, move, head, "It leads your person's staff room in Arugula. Session Chief of staff · Arugula on pi led it before: it's told to stand down");
     await expect(panel.locator('[data-tab="chief"]')).toHaveAttribute("aria-selected", "true");
@@ -418,12 +418,17 @@ test.describe("on a computer", () => {
     await expect(room.locator('[data-msg="3"] .receipt-icon')).toHaveAttribute("data-receipt", "1");
   });
 
-  test("a running chief of staff has Restart:after one confirm it starts a new one on the same machine through Start's path, closes nothing itself, and the room ends led by the new block (Arugula #1500)", async ({ page }) => {
+  test("a running chief of staff has Restart in its ⋯: after one confirm it starts a new one on the same machine through Start's path, closes nothing itself, and the room ends led by the new block (Arugula #1500, #1793)", async ({ page }, info) => {
     const { head } = await staffRoomOn(page, { machine: "m_laptop", machine_name: "laptop", session: "old chief" });
     const panel = page.locator("[data-kit=panel]");
     await expect(head).toHaveAttribute("data-panel-state", "idle");
     await expect(head).toContainText("laptop");
+    // Its room is Chat; its lead has no terminal on this page, so no Terminal (#1793).
+    await expect(panel.locator("[data-panel-view]")).toHaveCount(0);
+    // Restart isn't a line of its own over the room: it's in the head's ⋯.
     const restart = panel.locator('[data-ov-staff-restart="laptop"]');
+    await expect(restart).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("panel-chief.png") });
     await expect(panel.locator("[data-ov-staff-move]")).toHaveCount(0);
     const calls: { tool: string; arguments: unknown }[] = [];
     await page.route("**/api/mcp/call", (r) => {
@@ -433,12 +438,15 @@ test.describe("on a computer", () => {
     await page.route("**/api/grants", (r) => r.fulfill({ json: r.request().method() === "POST" ? {} : { grants: [] } }));
     const lead = () => page.evaluate(() => (window as unknown as { __chat: { rooms: { staff?: boolean; lead: { session: string; machine_name: string } }[] } }).__chat.rooms.find((x) => x.staff)!.lead);
     // One confirm first: Cancel starts nothing.
-    await restart.locator("[data-ov-staff-restart-open]").click();
+    await panel.locator("[data-panel-head-more]").click();
+    await page.getByRole("menuitem", { name: /^Restart/ }).click();
     await expect(restart.locator("[data-ov-staff-confirm]")).toContainText("Restart your chief of staff?");
+    await page.screenshot({ path: info.outputPath("panel-chief-restart.png") });
     await restart.locator("[data-ov-staff-restart-cancel]").click();
     await expect(restart.locator("[data-ov-staff-confirm]")).toHaveCount(0);
     expect(calls).toHaveLength(0);
-    await restart.locator("[data-ov-staff-restart-open]").click();
+    await panel.locator("[data-panel-head-more]").click();
+    await page.getByRole("menuitem", { name: /^Restart/ }).click();
     await restart.locator("[data-ov-staff-restart-go]").click();
     await restart.locator("[data-ov-staff-allow]").click();
     await expect.poll(() => calls.map((c) => c.tool)).toEqual(["start_agent"]);
@@ -446,19 +454,38 @@ test.describe("on a computer", () => {
     expect(await page.evaluate(() => (window as unknown as { __asked: string[] }).__asked)).toEqual(["laptop"]);
     await expect.poll(lead).toEqual({ machine: "m_laptop", machine_name: "laptop", session: "Chief of staff · Arugula" });
     await expect(head).toHaveAttribute("data-panel-state", "idle");
-    await expect(restart.locator("[data-ov-staff-restart-open]")).toBeEnabled();
+    await expect(restart).toHaveCount(0);
+    await panel.locator("[data-panel-head-more]").click();
+    await expect(page.getByRole("menuitem", { name: /^Restart/ })).toBeEnabled();
+  });
+
+  test("a chief of staff in a terminal: its tab reads Chat / Terminal, opens on Chat, and v shows its terminal live (#1793)", async ({ page }, info) => {
+    await staffRoomOn(page, null, ({ host, term }) => ({ machine: "m_suite", machine_name: host, session: "chief in a terminal", pane: term }));
+    const panel = page.locator("[data-kit=panel]");
+    await expect(panel.locator("[data-panel-view]")).toHaveText(["Chat", "Terminal"], { timeout: 20_000 });
+    await expect(panel.locator('[data-panel-view="chat"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(panel.locator('[data-ov-staff="dm_cos"]')).toBeVisible();
+    await page.screenshot({ path: info.outputPath("panel-chief-chat.png") });
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("v");
+    await expect(panel.locator('[data-panel-view="terminal"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(panel.locator("[data-kit=well] [data-panel-terminal] .xterm")).toBeVisible({ timeout: 20_000 });
+    await panel.locator('[data-panel-view="chat"]').click();
+    await expect(panel.locator('[data-ov-staff="dm_cos"]')).toBeVisible();
   });
 
   test("a Restart that fails to start says why and leaves the room led by the running chief of staff (Arugula #1500)", async ({ page }) => {
     const { head } = await staffRoomOn(page, { machine: "m_laptop", machine_name: "laptop", session: "old chief" });
-    const restart = page.locator('[data-kit=panel] [data-ov-staff-restart="laptop"]');
+    const panel = page.locator("[data-kit=panel]");
+    const restart = panel.locator('[data-ov-staff-restart="laptop"]');
     const calls: { tool: string }[] = [];
     await page.route("**/api/mcp/call", (r) => {
       calls.push(r.request().postDataJSON());
       return r.fulfill({ json: { isError: true, content: [{ type: "text", text: "no agent adapter here" }] } });
     });
     await page.route("**/api/grants", (r) => r.fulfill({ json: r.request().method() === "POST" ? {} : { grants: [] } }));
-    await restart.locator("[data-ov-staff-restart-open]").click();
+    await panel.locator("[data-panel-head-more]").click();
+    await page.getByRole("menuitem", { name: /^Restart/ }).click();
     await restart.locator("[data-ov-staff-restart-go]").click();
     await restart.locator("[data-ov-staff-allow]").click();
     await expect(restart.locator("[data-ov-staff-failed]")).toHaveText("no agent adapter here");
