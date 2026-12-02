@@ -1065,7 +1065,7 @@
         },
         {
           "const": "waiting",
-          "description": "No session took it: it waits in the machine's inbox.",
+          "description": "No session took it: it waits in the machine's inbox. With `asked`\n(Arugula #1765): the chief of staff it named isn't running there; it\nis held for it, and its session gets it when it starts.",
           "type": "string"
         },
         {

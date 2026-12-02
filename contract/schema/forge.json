@@ -1547,6 +1547,10 @@
             "null"
           ]
         },
+        "held": {
+          "description": "With `asked`, step `inbox`: it names a chief of staff (Arugula #1765)\nthat isn't running on the machine. It is held for it, and its session\ngets it when it starts. A daemon from before it says nothing: no such\nsession.",
+          "type": "boolean"
+        },
         "names": {
           "description": "With `asked`: the names a mention could have used (sessions and\ntabs, at most 10), since no session was called that (#576).",
           "items": {
