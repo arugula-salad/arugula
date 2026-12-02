@@ -176,7 +176,7 @@ pub static DOC: &[Kind] = &[
     kind_of::<DocsList, Docs>(),
     Kind {
         name: "open",
-        description: "Open a Doc from list in a block you can fill. Lists its sections.",
+        description: "Open a Doc from list in a block you can fill. Lists its sections, with their markdown.",
         schema: schema_for_type::<DocOpenArgs>,
         flag: None,
     },
@@ -550,18 +550,8 @@ async fn doc_open(call: &Call<'_>, a: DocOpenArgs) -> Out {
         return Err(e);
     }
     let state = b.state();
-    let outline: Vec<Value> = state["entries"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|e| {
-            if e["body"].is_null() {
-                json!({ "id": e["id"], "heading": e["heading"], "pending": true, "intent": e["intent"] })
-            } else {
-                json!({ "id": e["id"], "heading": e["heading"], "pending": false })
-            }
-        })
-        .collect();
+    let entries = state["entries"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let (outline, cut) = open_outline(entries);
     let ids: Vec<&Value> = outline.iter().map(|s| &s["id"]).collect();
     // The Doc's other blocks, which this caller doesn't drive.
     let doc = b.config()["doc"].as_str().unwrap_or(&a.doc).to_owned();
@@ -589,10 +579,43 @@ async fn doc_open(call: &Call<'_>, a: DocOpenArgs) -> Out {
             s["heading"].as_str().unwrap_or_default()
         );
     }
-    done(
-        summary,
-        json!({ "block": block, "doc": a.doc, "title": state["title"], "sections": ids, "outline": outline, "also_open": others }),
-    )
+    let mut out = json!({ "block": block, "doc": a.doc, "title": state["title"], "sections": ids, "outline": outline, "also_open": others });
+    if let Some(from) = cut {
+        summary += &format!(
+            "\nThe outline's markdown stops before {from} ({} KB at most): read_output on %{block} has all of it",
+            OPEN_MARKDOWN_MAX / 1024
+        );
+        out["markdown_cut_at"] = json!(from);
+    }
+    done(summary, out)
+}
+
+/// How much of a Doc's Markdown `doc open` answers with (Arugula #1764):
+/// past it, `read_output` on the block has the rest.
+const OPEN_MARKDOWN_MAX: usize = 64 * 1024;
+
+/// `doc open`'s outline: each section's id and heading, a pending one's
+/// intent and a filled one's markdown, in order until [`OPEN_MARKDOWN_MAX`]
+/// is spent. The section the markdown stops before, if it does.
+fn open_outline(entries: &[Value]) -> (Vec<Value>, Option<String>) {
+    let (mut left, mut cut) = (OPEN_MARKDOWN_MAX, None);
+    let outline = entries
+        .iter()
+        .map(|e| {
+            let Some(body) = e["body"].as_str() else {
+                return json!({ "id": e["id"], "heading": e["heading"], "pending": true, "intent": e["intent"] });
+            };
+            let mut s = json!({ "id": e["id"], "heading": e["heading"], "pending": false });
+            if cut.is_none() && body.len() <= left {
+                left -= body.len();
+                s["markdown"] = json!(body);
+            } else if cut.is_none() {
+                cut = Some(e["id"].as_str().unwrap_or_default().to_owned());
+            }
+            s
+        })
+        .collect();
+    (outline, cut)
 }
 
 /// The Doc blocks this caller may use, its own first and then ones nobody
@@ -830,6 +853,30 @@ mod tests {
         for name in ["arugula.copy", "arugula.store", "```prototype", "```chart", "```stats"] {
             assert!(fill.contains(name), "{name}");
         }
+    }
+
+    /// Arugula #1764: `doc open` answers with each filled section's markdown,
+    /// in order, until 64 KB; from the section that doesn't fit on, none.
+    #[test]
+    fn open_carries_the_markdown_until_its_cap() {
+        let entries = vec![
+            json!({ "id": "s1", "heading": "Goal", "body": "One", "intent": "" }),
+            json!({ "id": "s2", "heading": "Risks", "body": null, "intent": "what could go wrong" }),
+            json!({ "id": "s3", "heading": "Plan", "body": "x".repeat(OPEN_MARKDOWN_MAX - 3), "intent": "" }),
+        ];
+        let (outline, cut) = open_outline(&entries);
+        assert_eq!(cut, None);
+        assert_eq!(outline[0]["markdown"], "One");
+        assert_eq!((outline[1]["pending"].as_bool(), outline[1].get("markdown")), (Some(true), None));
+        assert_eq!(outline[2]["markdown"].as_str().map(str::len), Some(OPEN_MARKDOWN_MAX - 3), "exactly the cap fits");
+
+        let mut over = entries.clone();
+        over.push(json!({ "id": "s4", "heading": "Next", "body": "y", "intent": "" }));
+        over.push(json!({ "id": "s5", "heading": "Last", "body": "", "intent": "" }));
+        let (outline, cut) = open_outline(&over);
+        assert_eq!(cut.as_deref(), Some("s4"));
+        assert!(outline[3].get("markdown").is_none() && outline[4].get("markdown").is_none(), "none after the cut");
+        assert_eq!(outline[4]["pending"], false, "still listed as filled");
     }
 
     fn chosen(team: bool, rule: arugulad_base::mcp::issues::Rule) -> Chosen {

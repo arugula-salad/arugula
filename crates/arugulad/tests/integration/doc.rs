@@ -525,7 +525,7 @@ fn doc_open_says_what_each_unwritten_section_was_meant_to_hold() {
     assert_eq!(opened["sections"], json!(["s1", "s2", "s3"]));
     let sections = opened["outline"].as_array().unwrap();
     assert_eq!(sections.len(), 3);
-    assert_eq!(sections[0], json!({ "id": "s1", "heading": "Part 1", "pending": false }));
+    assert_eq!(sections[0], json!({ "id": "s1", "heading": "Part 1", "pending": false, "markdown": "Done." }));
     assert_eq!(sections[1], json!({ "id": "s2", "heading": "Part 2", "pending": true, "intent": "what part 2 holds" }));
 }
 
