@@ -8,7 +8,7 @@ use super::server::{EXT_FILES, EXT_VERSION};
 const README: &str = include_str!("ext/README.md");
 const LICENSE: &str = include_str!("../../../../LICENSE-MIT");
 
-/// The extension's file name: `arugula-editor-0.2.4.vsix`.
+/// The extension's file name: `arugula-editor-0.2.5.vsix`.
 pub fn file_name() -> String {
     format!("arugula-editor-{EXT_VERSION}.vsix")
 }
