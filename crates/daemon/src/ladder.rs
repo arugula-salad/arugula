@@ -285,6 +285,12 @@ pub async fn start_here(
     if let Some(r) = &worn {
         config["recipe"] = json!(r);
     }
+    // Arugula #1788: its title is the name an @mention reaches it by; the
+    // session name the start was asked under still does, as an alias nobody
+    // is shown.
+    if crate::agent_mentions::slug(&session) != crate::agent_mentions::slug(&title) {
+        config["alias"] = json!(session);
+    }
     // Arugula #1744: nobody watches a ladder agent's terminal, so each starts
     // as a board's lead does, whoever starts it: in mode `auto` (unless the
     // caller names one) with the lead's tools (unless the caller names its

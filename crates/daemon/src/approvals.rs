@@ -442,10 +442,14 @@ async fn run_board(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<Pa
         user_settings: true,
         ..Default::default()
     };
+    // Arugula #1788: the name an @mention of the lead reaches it by is its
+    // title's slug, not the session name it was started under.
+    let mention = crate::agent_mentions::slug(ask.title.as_deref().unwrap_or_default());
     let started = crate::ladder::start(app, ask).await?;
+    let name = if mention.is_empty() { started.session.clone() } else { mention };
     let said = format!(
-        "started the board's lead %{} ({}) on {} in {}: {}",
-        started.block, started.session, started.machine, started.cwd, started.said
+        "started the board's lead %{} ({name}) on {} in {}: {}",
+        started.block, started.machine, started.cwd, started.said
     );
     Ok((said, Some(started.block)))
 }
