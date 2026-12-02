@@ -322,6 +322,17 @@ fn mentions_note(m: &Value) -> String {
 /// so it is in the machine's inbox, and these are the names it has.
 fn no_such_session(s: &Value) -> String {
     let names: Vec<&str> = s["names"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    // The name is there but isn't the lead's (Arugula #1779): its block
+    // ended, and more than one other block has its name.
+    let asked = s["asked"].as_str().unwrap_or("?");
+    if names
+        .iter()
+        .any(|n| arugula_control_wire::forge::session_slug(n) == arugula_control_wire::forge::session_slug(asked))
+    {
+        return format!(
+            "the session it was for has ended, and more than one session there is called {asked}, so it is in the machine's inbox"
+        );
+    }
     let tail =
         if names.is_empty() { "it has no sessions".to_owned() } else { format!("its sessions: {}", names.join(", ")) };
     format!("no session called {}, so it is in the machine's inbox; {tail}", s["asked"].as_str().unwrap_or("?"))
@@ -982,6 +993,11 @@ pub(crate) async fn post_thread(c: &Call<'_>, a: PostThreadArgs) -> Out {
     {
         body["conversation"] = json!(id);
     }
+    // Its pane (Arugula #1779): a block of the same name isn't it, so its
+    // post in that one's thread is told to it.
+    if let Some(pane) = pane {
+        body["from_pane"] = json!(pane);
+    }
     let v = threads_call(c, Method::POST, &agent_messages(room), Some(body)).await?;
     // The session that posts is the one a mention in this thread is for
     // (#394): the room's last poster, and the thread's, whose root is the
@@ -1369,6 +1385,12 @@ mod tests {
         assert_eq!(
             super::mentions_note(&held),
             "  [@jake-mini: held: chief-of-staff-prj-1 isn't running there; it gets it when it starts]"
+        );
+        // A lead whose block ended, its name shared by others (Arugula #1779).
+        let gone = json!({ "mentions": [{ "machine": "dust", "state": "no_such_session", "asked": "agent-work", "names": ["Agent work", "views"] }] });
+        assert_eq!(
+            super::mentions_note(&gone),
+            "  [@dust: the session it was for has ended, and more than one session there is called agent-work, so it is in the machine's inbox]"
         );
     }
 }

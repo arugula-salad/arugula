@@ -431,6 +431,12 @@ pub struct AgentMention {
     /// daemon ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_session: Option<String>,
+    /// With an agent's post from this machine (Arugula #1779): the pane that
+    /// wrote it. The daemon skips that pane alone, not every session called
+    /// `from_session`, so a block's post reaches a same-named one. Sent only
+    /// to the poster's own machine. An older daemon ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_pane: Option<u32>,
     /// With a reply (#580): the first line of the thread's root message,
     /// about 120 characters at most. The daemon names the thread by it when
     /// replies come in together; without it, by the root's number. An older
