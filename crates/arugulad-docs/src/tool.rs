@@ -540,6 +540,15 @@ async fn doc_open(call: &Call<'_>, a: DocOpenArgs) -> Out {
         call.started(block).await;
     }
     let b = call.app().mux.api(|r| Api::Block(block, r)).await.flatten().ok_or_else(|| format!("no block %{block}"))?;
+    // A team Doc's block reads it from control after it opens: read it now,
+    // so the answer lists its sections (Arugula #1764). Offline, what the
+    // block last read will do.
+    if b.config()["project"].as_str().is_some_and(|p| !p.is_empty())
+        && let Err(e) = b.call_by("doc_outline", json!({}), Some(&call.by())).await
+        && b.state()["entries"].as_array().is_none_or(Vec::is_empty)
+    {
+        return Err(e);
+    }
     let state = b.state();
     let outline: Vec<Value> = state["entries"]
         .as_array()
