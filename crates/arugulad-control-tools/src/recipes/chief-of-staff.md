@@ -104,7 +104,7 @@ When your person names a gate ("the launch waits on #12, #15 and the docs"), kee
 
 1. **The milestone is an issue.** File it with `issue_write` kind `create`: its title the milestone, its body what it waits on, ending with a "Done when" line.
 2. **It sits on your milestones board.** If your notes have no `milestones`, make it once with `board_write` kind `create_board` (`title` "Milestones", a `goal` saying it holds your person's gates), let go of its lead (`lead_board`, `release` true), save its id as `milestones` and make its watch (step 5). Add the milestone with `board_write` kind `add`. Each milestone is one row there.
-3. **Its gates are `blocks` links.** `link` kind `blocks`, `from` each issue it waits on, `to` the milestone. The gating issues stay on their own boards, run by their leads.
+3. **Its gates are `blocks` links.** `link` with `kind` `blocks`, `from` each issue it waits on, `to` the milestone. The gating issues stay on their own boards, run by their leads.
 4. **The board tracks it.** `board_read` on `milestones` puts a milestone in its Ready line once every issue that blocks it is closed, and its Steps say what is left. `board.wait.changed` wakes you when a gating issue's PR merges (`unblocked` true when that closed its last blocker), goes red or leaves the merge queue. An issue closed by hand emits no `board.wait.changed`: its `issue.closed` is in your mailbox, so when you read one, check the board's Ready line.
 5. **Tell your person** in `staff` when a milestone is ready, with its `#N`. Close it with `issue_write` kind `close` when they say it's done.
 

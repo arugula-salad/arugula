@@ -153,7 +153,7 @@ fn the_chief_of_staff_uses_standing_watches_asks_and_gates() {
     assert!(decide.contains("`board_write` kind `ask`") && decide.contains("`options`"), "{decide}");
     let from = text.find("## Gates and milestones").expect("the gates section");
     let gates = &text[from..text[from + 1..].find("\n## ").map_or(text.len(), |n| from + 1 + n)];
-    assert!(gates.contains("`link` kind `blocks`") && gates.contains("Ready line"), "{gates}");
+    assert!(gates.contains("`link` with `kind` `blocks`") && gates.contains("Ready line"), "{gates}");
 }
 
 /// A board's lead that asks for a wider grant hears the answer in the
