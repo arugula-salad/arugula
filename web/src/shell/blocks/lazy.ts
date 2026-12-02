@@ -7,14 +7,15 @@
 import type { Client, FlagName } from "../client";
 import { loadLabs, type Labs } from "../labs-load";
 import type { BlockType, PaneId } from "../../shared/proto";
+import { KINDS } from "../../shared/proto.gen";
 import { showLabsOff } from "./labs-off";
 import { registerBlock, type BlockView } from "./view";
 
 const LABS_BLOCKS = ["app", "workspace", "agents"] as const;
 type LabsBlock = (typeof LABS_BLOCKS)[number];
 
-/** The Labs flag each needs. */
-const FLAGS: Record<LabsBlock, FlagName> = { app: "studio", workspace: "chant-workspaces", agents: "agent-delegation" };
+/** The Labs flag each needs: its `KINDS` row's. */
+const FLAGS: Record<LabsBlock, FlagName> = { app: KINDS.app.flag, workspace: KINDS.workspace.flag, agents: KINDS.agents.flag };
 const TITLES: Record<LabsBlock, string> = { app: "App", workspace: "Workspace", agents: "Team agents" };
 
 function rendererOf(labs: Labs, type: LabsBlock) {

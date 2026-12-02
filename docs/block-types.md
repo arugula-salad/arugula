@@ -61,11 +61,36 @@ Then regenerate the web client's types, which CI checks:
 just proto-ts
 ```
 
-Two exhaustive `match`es now fail to compile until you list the new type:
-`every_type_the_daemon_makes_has_a_kind` in `crates/daemon/src/lib.rs`
-(both lists) and `block_kind` in `crates/daemon/src/telemetry.rs` (map it to
-`BlockKind::Other` unless telemetry should count it on its own, which is a
-change to `arugula_proto::telemetry` and [telemetry.md](telemetry.md)).
+Then give it a row in `KINDS`, in `crates/proto/src/block_kind.rs`: the
+facts every surface reads about a kind, said once (#1794). Rows are in
+`BlockType`'s order, and fields you leave out take `KindSpec::DEFAULT`:
+
+```rust
+    KindSpec { kind: BlockType::Note, word: "note", glyph: "note", view: true, ..KindSpec::DEFAULT },
+```
+
+| Field | What reads it | Default |
+|---|---|---|
+| `word` | the pane header and lists (`paneType`) | `block` |
+| `glyph` | the header's glyph: a key of `PANE_GLYPH` in `web/src/shared/ui/icons.tsx`, which you add | a terminal's |
+| `work` | how the fleet and swarm group it (`kindOf`) | `Shell` |
+| `view` | no process behind it: Machines' Reset closes one an agent opened and no person moved | `false` |
+| `closes_with_agent` | closed with the agent block that opened it (`opened_by_agent` in the mux): what it shows is that agent's work, like a PR, changes or a Doc | `false` |
+| `only_shown` | its state goes to a page only while the page shows it (`only_shown` in the mux): for heavy state | `false` |
+| `flag` | the Labs flag it needs: the daemon's `Flagged` registration and the web's Labs chunk read it | none |
+| `telemetry` | telemetry's word for it (`BlockKind`, kebab-case): `other` unless telemetry should count it on its own, which is a change to `arugula_control_wire::telemetry` and [telemetry.md](telemetry.md) | `other` |
+
+`view` and `closes_with_agent` are two sets on purpose: a page or a board is
+Reset's to close, but stays when the agent that opened it closes.
+
+Nothing fails quietly now. Without a row,
+`every_block_type_has_exactly_one_row` (proto) fails, and so does the web's
+typecheck: `just proto-ts` writes `KINDS` into `proto.gen.ts` as a
+`Record<BlockType, …>`, and `PANE_GLYPH` must draw every glyph a row names.
+Two more checks make you list the type: `every_type_the_daemon_makes_has_a_kind`
+in `crates/daemon/src/lib.rs` (both lists) and the pinned telemetry words in
+`what_it_names` (`crates/daemon/src/telemetry/tests.rs`), which dashboards
+key on.
 
 ### 2. Implement the block
 
@@ -177,8 +202,7 @@ What to know about the trait:
   A block that holds a secret takes it through `BlockCtx` (`Secrets`).
 - **`state` is pushed whole on every `ctx.changed()`.** Keep it to what the
   renderer draws. A large state (a transcript, a Doc) should be sent only
-  while the block is shown: add the kind to `only_shown` in
-  `crates/mux/src/mux/blocks.rs`.
+  while the block is shown: set `only_shown` in its `KINDS` row.
 - **`text` is what agents read** through `capture` and `read_output`. Make
   it useful on its own. If it lives elsewhere (the board reads control), see
   the board's special case in `capture` (`crates/arugulad-mcp/src/tools.rs`
@@ -284,18 +308,15 @@ await client.request("POST", `/api/blocks/${id}/call/set`, { text });
 await client.openBlock({ type: "note", config: { text }, split: from, from_pane: from });
 ```
 
-Then the places in the shell that know each type by name. Each falls back
-quietly when a type is missing, so nothing fails if you skip one; check
-each:
+The header's word and glyph, Reset, and the fleet's grouping read the
+type's `KINDS` row (step 1) through `kindSpec` (`web/src/shared/kinds.ts`);
+its glyph's path goes in `PANE_GLYPH` (`web/src/shared/ui/icons.tsx`), or
+the typecheck fails. Two places still know types by name:
 
 | Where | What | Without it |
 |---|---|---|
-| `web/src/shared/ui/icons.tsx`, `PANE_GLYPH` | the header's glyph | a terminal's glyph |
-| `web/src/shell/ui/shell/pane-header.tsx`, `paneType` | the word for it, if not its wire name | the wire name (`team_chat`) |
-| `pane-header.tsx`, `VIEWS` | a view with no process: Machines' Reset closes one an agent opened | never reset |
-| `web/src/shell/fleet-model.ts`, `kindOf` | how the fleet and swarm group it | "shell" |
 | `web/src/shell/ui/commands.tsx` | an entry in the pane menu, if people open it by hand | — |
-| `web/src/shell/blocks/lazy.ts` | a Labs kind: its chunk and flag | — |
+| `web/src/shell/blocks/lazy.ts` | a Labs kind: its chunk (its flag comes from `KINDS`) | — |
 
 Styling: use the kit's parts and role tokens (`web/src/shared/kit/`,
 [design/language.md](design/language.md)); no new colour, size or shape
@@ -379,10 +400,18 @@ Every kind:
 
 - [ ] `crates/proto/src/lib.rs`: the `BlockType` variant, with its config
   in the doc comment
+- [ ] `crates/proto/src/block_kind.rs`: its `KINDS` row (word, glyph,
+  work, view, closes_with_agent, only_shown, flag, telemetry). This
+  replaces the old per-surface maps (`PANE_GLYPH`'s lookup, `paneType`,
+  `VIEWS`, `kindOf`, the mux's `only_shown` and an agent's views,
+  telemetry's `block_kind`)
 - [ ] `just proto-ts`: `web/src/shared/proto.gen.ts`
+- [ ] `web/src/shared/ui/icons.tsx`: `PANE_GLYPH`'s path for its glyph,
+  unless it shares one
 - [ ] `crates/daemon/src/lib.rs`: both lists in
   `every_type_the_daemon_makes_has_a_kind`
-- [ ] `crates/daemon/src/telemetry.rs`: `block_kind`
+- [ ] `crates/daemon/src/telemetry/tests.rs`: its pinned word in
+  `what_it_names`
 - [ ] the kind's file: `impl Block`, `impl BlockKind` (or `Make`), unit tests
 - [ ] its registration: `kinds()` in `crates/daemon/src/lib.rs`, or its
   feature crate's `Feature::kinds`
@@ -393,13 +422,7 @@ Every kind:
 When it applies:
 
 - [ ] `crates/daemon/src/api.rs` `call`: write, drive and owner-only methods
-- [ ] `crates/mux/src/mux/blocks.rs`: `only_shown` (heavy state),
-  `open_block` defaults
-- [ ] `crates/mux/src/mux/clients.rs`: counted among the views an agent
-  opened
-- [ ] `web/src/shared/ui/icons.tsx` `PANE_GLYPH`;
-  `web/src/shell/ui/shell/pane-header.tsx` `paneType` and `VIEWS`;
-  `web/src/shell/fleet-model.ts` `kindOf`
+- [ ] `crates/mux/src/mux/blocks.rs`: `open_block` defaults
 - [ ] `web/src/shell/ui/commands.tsx`: a menu entry
 - [ ] MCP `show`: args, `Kind` row, dispatch, handler in
   `crates/arugulad-mcp/src/tools.rs`; `block_is` in
@@ -409,6 +432,8 @@ When it applies:
 - [ ] a CLI verb in `crates/cli/src/cmd/`
 - [ ] a place pane: `PaneKind`, `just contract-schema`, `PaneBody`, the
   cloud pin
-- [ ] a Labs flag: `labs::Flagged` and `web/src/shell/blocks/lazy.ts`
+- [ ] a Labs flag: its `KINDS` row's `flag`, its `Flagged` registration
+  in `crates/arugulad-labs/src/lib.rs`, and its chunk in
+  `web/src/shell/blocks/lazy.ts`
 - [ ] a browser spec in `web/e2e/`
 - [ ] the main-only tests above, run by hand

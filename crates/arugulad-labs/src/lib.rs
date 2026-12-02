@@ -150,13 +150,17 @@ impl Hooks for Labs {
     /// Each is made only where the machine has its flag on ([`Flagged`]).
     fn kinds(&self, kinds: &mut BlockKinds, invite: &crate::invite::Hook) {
         use crate::block::Make;
-        use arugula_proto::flags::{AGENT_DELEGATION, CHANT_WORKSPACES, STUDIO};
+        // Each one's flag is its KINDS row's.
+        let flag_of = |t: BlockType| t.spec().flag.expect("a Labs block has a flag");
         kinds.add(
             BlockType::Agents,
-            Flagged { flag: AGENT_DELEGATION, kind: agents::block::AgentsKind(invite.clone()) },
+            Flagged { flag: flag_of(BlockType::Agents), kind: agents::block::AgentsKind(invite.clone()) },
         );
-        kinds.add(BlockType::App, Flagged { flag: STUDIO, kind: Make(apps::AppBlock::create) });
-        kinds.add(BlockType::Workspace, Flagged { flag: CHANT_WORKSPACES, kind: Make(workspace::Workspace::create) });
+        kinds.add(BlockType::App, Flagged { flag: flag_of(BlockType::App), kind: Make(apps::AppBlock::create) });
+        kinds.add(
+            BlockType::Workspace,
+            Flagged { flag: flag_of(BlockType::Workspace), kind: Make(workspace::Workspace::create) },
+        );
     }
 
     fn start(&self, app: &Arc<App>) {

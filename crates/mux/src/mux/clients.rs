@@ -462,9 +462,9 @@ impl Daemon {
         Ok(())
     }
 
-    /// The display blocks (a PR or issue, a diff, a Doc, a file) that agent
-    /// block `agent` opened, and those the agents among them opened in
-    /// turn, on this machine. Terminals, runs and other agent blocks may
+    /// The display blocks (`closes_with_agent` in `KINDS`: a PR or issue,
+    /// a diff, a Doc, a file) that agent block `agent` opened, and those
+    /// the agents among them opened in turn, on this machine. Terminals, runs and other agent blocks may
     /// hold work: they stay. Empty for a pane that isn't an agent block.
     pub(super) fn opened_by_agent(&self, agent: PaneId) -> Vec<PaneId> {
         let kind = |p: &PaneId| self.meta.get(p).map_or(BlockType::Terminal, |m| m.kind);
@@ -485,7 +485,7 @@ impl Daemon {
                 seen.push(k);
                 // Whatever it is, what it opened is looked at too.
                 parents.push(k);
-                if matches!(kind(&k), BlockType::Forge | BlockType::Diff | BlockType::Doc | BlockType::File) {
+                if kind(&k).spec().closes_with_agent {
                     out.push(k);
                 }
             }
