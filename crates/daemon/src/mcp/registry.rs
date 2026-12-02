@@ -263,7 +263,8 @@ pub struct ShowSpec {
     pub open: Open,
 }
 
-/// How a `show` kind opens its block.
+/// How a `show` kind opens its block. A plain kind is [`Open::Block`]: its
+/// one registration is all it needs. [`Open::Run`] is the escape hatch.
 pub enum Open {
     /// Its arguments as a block: `show` puts it beside the pane `beside`
     /// names (default the caller's own), on that pane's machine, and
@@ -304,7 +305,9 @@ pub fn kind(k: ToolKind) {
 }
 
 /// Adds a kind to `show`, after the kind `after` (`None`: first). Its name
-/// must be new in `show`.
+/// must be new in `show`. The table is the base's rows, then these in the
+/// order the binary registers its crates (a fixed list, `main.rs`), so the
+/// tool text is the same in every build.
 pub fn show(after: Option<&'static str>, spec: &'static ShowSpec) {
     SHOWS.lock().unwrap().push(Show { after, spec });
 }
