@@ -311,7 +311,7 @@ pub const CATALOG: &[EventType] = &[
     },
     EventType {
         name: "chat.reply",
-        meaning: "A message was posted in a chat thread, or in a room.",
+        meaning: "A message was posted in a chat thread, or in a room. Its data names its seq, its thread (the first message's seq) and, for a reply, its parent: read_thread with that room and thread reads it.",
         matches: &[
             m("room", "the room, by its id"),
             m("thread", "the thread, its root message's number"),
@@ -323,7 +323,7 @@ pub const CATALOG: &[EventType] = &[
     },
     EventType {
         name: "chat.posted",
-        meaning: "A message was posted in a project's #agents or a board's channel, with whom it's for: its tags resolved by id (the boards whose leads it wakes, the chief of staff, here or channel). The bus delivers it to them; its receipt is what that delivered.",
+        meaning: "A message was posted in a project's #agents or a board's channel, with whom it's for: its tags resolved by id (the boards whose leads it wakes, the chief of staff, here or channel). The bus delivers it to them; its receipt is what that delivered. Its data names its seq, its thread and, for a reply, its parent, as chat.reply's does.",
         matches: &[
             m("room", "the room, by its id"),
             BOARD,
