@@ -48,10 +48,10 @@ pub struct ShowPlaceArgs {
     /// Its state now, one line ("running · 3m", "waits for Allow"): shown while its machine is offline.
     #[serde(default)]
     pub state: Option<String>,
-    /// beside (default): next to the place's own panes, for what you're discussing. for_you: a tab of its own for what waits on them (a review, a PR, a prompt), with a Needs you row. Neither takes their focus. close: take your pane with this ref off, its work done. You only move what you opened and they haven't touched; a fourth pane of yours in a tab closes your oldest. Shown again, a pane updates.
+    /// beside (default): next to the place's own panes, for what you're discussing. for_you: a tab of its own for what waits on them (a review, a PR, a prompt), with a Needs you row; with beside naming a pane in such a tab, it joins that tab instead. Neither takes their focus. close: take your pane with this ref off, its work done. You only move what you opened and they haven't touched; a fourth pane of yours in a tab closes your oldest. Shown again, a pane updates.
     #[serde(default)]
     pub intent: Option<String>,
-    /// Next to this pane: the ref of one on the place, or its own (lanes, boards, running). Default: under your own panes, a column of yours. Where they moved a pane is theirs: don't undo it.
+    /// Next to this pane, in its tab: the ref of one on the place, or its own (lanes, boards, running). Default: under your own panes, a column of yours. Where they moved a pane is theirs: don't undo it.
     #[serde(default)]
     pub beside: Option<String>,
     /// Which side of beside: right (default), bottom, left or top.

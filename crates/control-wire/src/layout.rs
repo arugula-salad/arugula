@@ -13,7 +13,9 @@
 //! - **Who owns what.** An agent only rearranges a pane an agent opened and
 //!   the person hasn't touched (moved, resized, maximised). At most
 //!   [`AGENT_PANES`] untouched agent panes a tab: a fourth closes the oldest
-//!   ([`LayoutChanged::closed`]). The limit binds agents, not the person. A
+//!   ([`LayoutChanged::closed`]); a for_you tab agents opened holds up to
+//!   [`PANES_MAX`], so a lead and its agents fit in one. The limit binds
+//!   agents, not the person. A
 //!   default pane the person closed stays closed until Reset; an agent may
 //!   show a pane in place of an open one for a while
 //!   ([`Pane::in_place_of`]), and closing that pane puts it back.
@@ -21,7 +23,8 @@
 //!   part of the conversation now. [`Intent::ForYou`] opens a tab for
 //!   something waiting on the person (a prompt, a Doc to review, a PR to
 //!   approve), and the Inbox gets a row pointing at it
-//!   ([`crate::projects::InboxSubject::tab`]). The record has no current
+//!   ([`crate::projects::InboxSubject::tab`]). A pane shown `beside` one in
+//!   another tab joins that tab, with either intent (Arugula #1747). The record has no current
 //!   tab: which tab is showing is the page's, so nothing an agent does
 //!   switches the person there.
 //! - **Changed.** While the home tab differs from the default,
