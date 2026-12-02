@@ -377,6 +377,19 @@ impl Team {
         }
     }
 
+    /// A block opened a moment ago may not have read its Doc yet: a write
+    /// reads it first rather than being refused (Arugula #1764). A read that
+    /// fails leaves the reason for the write's checks to give.
+    async fn read_first(&self) {
+        let unread = {
+            let st = self.state.lock().unwrap();
+            st.view.is_none() && st.error.is_none()
+        };
+        if unread {
+            let _ = self.refresh().await;
+        }
+    }
+
     /// The sections' ids and headings, as the Doc has them now: `doc_outline`
     /// of a Doc `doc new` made reads it, so `doc new` answers as it does for a
     /// library Doc.
@@ -406,6 +419,7 @@ impl Team {
     /// made here on what the block has read, so a bad fence is one line and
     /// nothing is sent; then one PUT.
     async fn fill(&self, section: &str, md: &str) -> Result<Value, String> {
+        self.read_first().await;
         let _io = self.io.lock().await;
         self.check_fill(section, md)?;
         let w = DocWrite { section: Some(section.to_owned()), markdown: Some(md.to_owned()), ..Default::default() };
@@ -418,6 +432,7 @@ impl Team {
     /// to a section's id, so the wire carries ids only. A platform that
     /// predates them ignores the fields and appends.
     async fn add_section(&self, a: super::Added) -> Result<Value, String> {
+        self.read_first().await;
         let _io = self.io.lock().await;
         let (heading, intent) = (a.heading.trim(), a.intent.trim());
         super::check_added(heading, intent)?;
@@ -1255,6 +1270,34 @@ mod tests {
             assert!(team.call("doc_add_section", args).await.is_err());
         }
         assert_eq!(fake.count("PUT"), sent, "a refusal sent nothing");
+    }
+
+    /// #1764: a filled Doc whose first block closed opens in a new block that
+    /// hasn't read it yet. `doc_outline` (what `doc open` asks) lists every
+    /// section, and a fill sent before any read revises one rather than being
+    /// refused.
+    #[tokio::test]
+    async fn a_filled_doc_reopened_after_its_block_closed_lists_its_sections_and_takes_a_fill() {
+        let fake = seeded();
+        let (first, _) = block(&fake, Some(temp("reopen-first").join(CACHE)));
+        first.refresh().await.unwrap();
+        for id in ["s1", "s2", "s3"] {
+            first.fill(id, &format!("Body {id}")).await.unwrap();
+        }
+        drop(first);
+        // Its own folder, as a new block has: nothing cached, nothing read.
+        let (again, _) = block(&fake, Some(temp("reopen-again").join(CACHE)));
+        assert_eq!(again.state()["entries"], json!([]), "a new block hasn't read the Doc");
+        let out = again.call("doc_outline", json!({})).await.unwrap();
+        let ids: Vec<_> = out["sections"].as_array().unwrap().iter().map(|s| s["id"].clone()).collect();
+        assert_eq!(ids, ["s1", "s2", "s3"]);
+        let entries = again.state()["entries"].clone();
+        assert_eq!((entries[1]["heading"].as_str(), entries[1]["body"].as_str()), (Some("Risks"), Some("Body s2")));
+
+        let (fresh, _) = block(&fake, Some(temp("reopen-fill").join(CACHE)));
+        fresh.call("doc_fill", json!({ "section": "s2", "markdown": "Revised" })).await.unwrap();
+        assert_eq!(fresh.state()["entries"][1]["body"], "Revised");
+        assert_eq!(fake.view.lock().unwrap().as_ref().unwrap().sections[1].body.as_deref(), Some("Revised"));
     }
 
     /// Thirty fills are thirty PUTs and nothing else: the block holds the
