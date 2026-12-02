@@ -311,9 +311,9 @@ const NOTE: &[Method] = &[m("set", Write, true), m("state", Write, false)];
 
 The design had five (`Read` to `OwnerNotAgent`). `Account` and
 `AccountNotAgent` are there because today's rules tell two owners apart: a
-team's other owner is the owner to this machine (for `checkout`, or an
-invite), but not for what only this machine's own account may do (the
-agents catalog's tasks, a project's own issue, a Doc's link).
+team's other owner is the owner to this machine (for `checkout`), but not
+for what only this machine's own account may do (the agents catalog's
+tasks, a project's own issue, a Doc's link, an agent's invite).
 
 `records_by: true` names whoever called it: the block gets their name
 through `call_by` (the owner's is left out, except for a gate or a forge),

@@ -316,9 +316,10 @@ async fn act(
     if panes.is_empty() {
         return Err(bad("name a pane (pane) or several (panes)"));
     }
-    // An agent's invite (#234): the owner's alone, and not an agent's on
-    // the owner's CLI (a courtesy, as for `call`).
-    if !who.is_owner() || crate::invite::agent(&headers) {
+    // An agent's invite (#234): this machine's own account's alone, not a
+    // team's other owner's (#1796), and not an agent's on its CLI (a
+    // courtesy, as for `call`).
+    if !who.is_owner() || foreign(&app, &dev) || crate::invite::agent(&headers) {
         for p in &panes {
             if is_invite(&app, *p).await {
                 return Err(ApiError(StatusCode::FORBIDDEN, crate::invite::OWNER_ONLY.into()));

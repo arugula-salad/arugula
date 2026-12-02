@@ -141,9 +141,10 @@ const AGENT: &[Method] = &[
     m("send", Drive, true),
     m("cancel", Write, false),
     m("continue", Drive, false),
-    m("start", Write, false),
-    m("resume", Write, false),
-    m("fork", Write, false),
+    // Each starts its process, as `continue` does (#1796).
+    m("start", Drive, false),
+    m("resume", Drive, false),
+    m("fork", Drive, false),
     m("forget", Write, false),
     m("set_title", Write, false),
     m("set_work", Write, false),
@@ -220,9 +221,10 @@ const FORGE: &[Method] = &[
     m("native_issue", Account, false),
 ];
 
-/// An agent's invite (#234): the owner's, and not an agent's on their CLI.
+/// An agent's invite (#234): this machine's own account's, and not an
+/// agent's on its CLI (#1796: not a team's other owner's).
 const INVITE: &[Method] =
-    &[m("draft", OwnerNotAgent, false), m("drafts", OwnerNotAgent, false), m("state", OwnerNotAgent, false)];
+    &[m("draft", AccountNotAgent, false), m("drafts", AccountNotAgent, false), m("state", AccountNotAgent, false)];
 
 const AGENTS: &[Method] = &[
     m("refresh", Write, false),
@@ -245,7 +247,7 @@ const DOC: &[Method] = &[
     m("doc_outline", Owner, false),
     m("doc_fill", Owner, false),
     m("doc_add_section", Owner, false),
-    m("doc_rename", Write, false),
+    m("doc_rename", Owner, false),
     m("doc_asset_put", Owner, false),
     // Its pictures, which a viewer's page shows (#965).
     m("doc_asset", Read, false),
@@ -362,7 +364,7 @@ pub static KINDS: &[KindSpec] = &[
         word: "invite",
         glyph: "invite",
         methods: INVITE,
-        answers: OwnerNotAgent,
+        answers: AccountNotAgent,
         ..KindSpec::DEFAULT
     },
     KindSpec {
