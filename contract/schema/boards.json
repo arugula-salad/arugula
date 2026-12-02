@@ -2662,8 +2662,75 @@
             "$ref": "#/$defs/PersonAsk"
           },
           "type": "array"
+        },
+        "cards": {
+          "default": [],
+          "description": "The agents' approval cards and to-dos waiting on the person.",
+          "items": {
+            "$ref": "#/$defs/PersonCard"
+          },
+          "type": "array"
         }
       },
+      "type": "object"
+    },
+    "PersonCard": {
+      "description": "An agent's approval card or to-do waiting on a person, as their Needs\nyou says it (Arugula #1745).",
+      "properties": {
+        "created_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "description": "The agent that asked, as Needs you names it.",
+          "type": "string"
+        },
+        "id": {
+          "description": "`prp_…`.",
+          "type": "string"
+        },
+        "issue": {
+          "description": "The native issue it is on, `#N`, and whether that is `open` or\n`closed`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "issue_state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "`approval` or `todo`.",
+          "type": "string"
+        },
+        "lines": {
+          "default": [],
+          "description": "Its lines there: its terms, then `Why: …`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "project": {
+          "type": "string"
+        },
+        "title": {
+          "description": "What it asks, as its Needs you item's title says it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "project",
+        "kind",
+        "title",
+        "from",
+        "created_at"
+      ],
       "type": "object"
     },
     "Pointer": {

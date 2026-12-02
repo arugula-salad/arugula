@@ -14369,21 +14369,22 @@
         ]
       },
       "ProposalAsk": {
-        "description": "One ask a `dismiss_asks` card dismisses ([`ChatProposal::asks`], Arugula\n#1745), as it was when the card was raised.",
+        "description": "One ask or card a `dismiss_asks` card dismisses ([`ChatProposal::asks`],\nArugula #1745), as it was when the card was raised.",
         "properties": {
           "board": {
-            "description": "Its board's title.",
+            "description": "Its board's title; for a card, who asked (`from Chief of staff`).",
             "type": "string"
           },
           "id": {
-            "description": "`ask_…`.",
+            "description": "`ask_…`, or a card's `prp_…`.",
             "type": "string"
           },
           "item": {
-            "description": "Its row's item, `#811`.",
+            "description": "Its row's item, `#811`; a card's issue, or empty.",
             "type": "string"
           },
           "question": {
+            "description": "The ask's question, or the card's title.",
             "type": "string"
           },
           "why": {

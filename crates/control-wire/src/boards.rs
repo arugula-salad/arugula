@@ -198,11 +198,12 @@ pub const AGENT_BOARD_ROW_ASK: &str = "/api/daemon/boards/{id}/rows/{row}/ask";
 /// open ask.
 pub const AGENT_BOARD_ROW_ASK_WITHDRAW: &str = "/api/daemon/boards/{id}/rows/{row}/ask/withdraw";
 
-/// `GET` [`PersonAsks`]: the open asks that name this machine's person, on
-/// every board of theirs it reaches with `boards.read`, oldest first
-/// (Arugula #1745): for their chief of staff to go through, with each row's
-/// item and whether it or its board closed. `?project=prj_…` narrows it to
-/// one project.
+/// `GET` [`PersonAsks`]: what waits on this machine's person in their Needs
+/// you, in the projects it reaches with `boards.read`, oldest first
+/// (Arugula #1745): the open board asks that name them, with each row's
+/// item and whether it or its board closed, and the agents' approval cards
+/// and to-dos waiting on them. For their chief of staff to go through.
+/// `?project=prj_…` narrows it to one project.
 pub const AGENT_PERSON_ASKS: &str = "/api/daemon/boards/asks";
 
 /// `PUT` [`HoldRow`] and `DELETE`, as [`BOARD_ROW_HOLD`] for an agent
@@ -1993,6 +1994,38 @@ pub struct Ask {
 pub struct PersonAsks {
     #[serde(default)]
     pub asks: Vec<PersonAsk>,
+    /// The agents' approval cards and to-dos waiting on the person.
+    #[serde(default)]
+    pub cards: Vec<PersonCard>,
+}
+
+/// An agent's approval card or to-do waiting on a person, as their Needs
+/// you says it (Arugula #1745).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PersonCard {
+    /// `prp_…`.
+    pub id: String,
+    pub project: String,
+    /// `approval` or `todo`.
+    pub kind: String,
+    /// What it asks, as its Needs you item's title says it.
+    pub title: String,
+    /// Its lines there: its terms, then `Why: …`.
+    #[serde(default)]
+    pub lines: Vec<String>,
+    /// The agent that asked, as Needs you names it.
+    pub from: String,
+    pub created_at: u64,
+    /// The native issue it is on, `#N`, and whether that is `open` or
+    /// `closed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub issue: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub issue_state: Option<String>,
 }
 
 /// One open ask naming a person, where it is and how its work stands

@@ -49,7 +49,7 @@ use crate::{
 
 pub(crate) const TOOL: &str = "ask_approval";
 
-pub(crate) const DESCRIPTION: &str = "Ask your person to approve something only they may do: start an agent on one of the project's issues here, in auto mode (action start: issue #N, prompt, agent claude (default), codex, or an ACP agent's name from this machine's Settings), run a prompt-only task here with no issue, in a worktree of its own (action task: prompt, agent claude or codex, optional board or doc it is for; research, a second model's take; no other agents), close agent blocks here (action close: blocks, by pane), or run a board (action run_board, its lead and the agents it starts also in auto mode: board, machine for its lead (default this one), machines its issue agents may also use, cap at once (default 3), lapse_days (default: until the board closes), prompt for the lead), or dismiss your person's open board asks that no longer matter (action dismiss_asks: asks, each {ask: ask_…, why}, at most 30; board_read asks lists them; Approve takes each back as them, with its why, never as their answer). Say why. It puts a card with Approve and Deny in their staff room, under Needs you and on their phone; Approve does it as them (run_board: writes the board's grant and starts its lead on its machine), and Deny drops it. You never do it yourself, and nothing said in chat approves it. Call it from your agent block. Returns the card's id (prp_…) and the link to answer it: when they say approve in chat, give them the link. A newer card for the same ask: supersedes the old one's id, so two never stand. action withdraw (ask: the id) takes a card back that is no longer wanted; Their answer wakes you here with what they chose, no watch needed: end your turn or go on with other work.";
+pub(crate) const DESCRIPTION: &str = "Ask your person to approve something only they may do: start an agent on one of the project's issues here, in auto mode (action start: issue #N, prompt, agent claude (default), codex, or an ACP agent's name from this machine's Settings), run a prompt-only task here with no issue, in a worktree of its own (action task: prompt, agent claude or codex, optional board or doc it is for; research, a second model's take; no other agents), close agent blocks here (action close: blocks, by pane), or run a board (action run_board, its lead and the agents it starts also in auto mode: board, machine for its lead (default this one), machines its issue agents may also use, cap at once (default 3), lapse_days (default: until the board closes), prompt for the lead), or dismiss your person's Needs you items that no longer matter (action dismiss_asks: asks, each {ask: ask_… or a card's prp_…, why}, at most 30; board_read asks lists them; Approve takes each back as them, with its why, never as their answer). Say why. It puts a card with Approve and Deny in their staff room, under Needs you and on their phone; Approve does it as them (run_board: writes the board's grant and starts its lead on its machine), and Deny drops it. You never do it yourself, and nothing said in chat approves it. Call it from your agent block. Returns the card's id (prp_…) and the link to answer it: when they say approve in chat, give them the link. A newer card for the same ask: supersedes the old one's id, so two never stand. action withdraw (ask: the id) takes a card back that is no longer wanted; Their answer wakes you here with what they chose, no watch needed: end your turn or go on with other work.";
 
 /// What a control from before `dismiss_asks` means for the agent.
 const NO_DISMISS: &str = "Arugula cloud can't dismiss asks on a card yet: it needs a newer control";
@@ -108,9 +108,10 @@ pub struct AskApprovalArgs {
     /// close: the agent blocks to close, by pane (7 or "%7"), at most 10.
     #[serde(default)]
     pub blocks: Vec<PaneArg>,
-    /// dismiss_asks: your person's open asks to dismiss (board_read asks
-    /// lists them), 1 to 30, each with why it's no longer wanted, on one
-    /// line (answered in chat, decided in the issue): kept as its note.
+    /// dismiss_asks: your person's Needs you items to dismiss (board_read
+    /// asks lists them: board asks, ask_…, and agents' cards and to-dos,
+    /// prp_…), 1 to 30, each with why it's no longer wanted, on one line
+    /// (answered in chat, decided in the issue): kept with it.
     #[serde(default)]
     pub asks: Vec<DismissAskArg>,
     /// start, close, run_board: why, in a line or two (at most 500
@@ -126,7 +127,7 @@ pub struct AskApprovalArgs {
 /// One ask a `dismiss_asks` card dismisses.
 #[derive(Deserialize, JsonSchema)]
 pub struct DismissAskArg {
-    /// The ask (ask_…).
+    /// The ask (ask_…) or card (prp_…).
     pub ask: String,
     /// Why this one is no longer wanted, at most 280 characters.
     #[serde(default)]
@@ -253,7 +254,7 @@ fn proposal(a: &AskApprovalArgs, blocks: Vec<PaneId>, known: &[AcpAgent], machin
 }
 
 /// A `dismiss_asks` card's asks, checked as control checks them again:
-/// ask_… ids, each once, and each why one line of at most [`ASK_NOTE_MAX`].
+/// ask_… or prp_… ids, each once, and each why one line of at most [`ASK_NOTE_MAX`].
 fn dismissed(asks: &[DismissAskArg]) -> Result<Vec<DismissAsk>, String> {
     if asks.is_empty() {
         return Err("dismiss_asks needs asks: the asks to dismiss, by id (board_read asks lists them)".into());
@@ -261,8 +262,9 @@ fn dismissed(asks: &[DismissAskArg]) -> Result<Vec<DismissAsk>, String> {
     let mut out: Vec<DismissAsk> = vec![];
     for a in asks {
         let id = a.ask.trim();
-        if !id.starts_with("ask_") || id.contains(char::is_whitespace) || id.chars().count() > 100 {
-            return Err(format!("an ask is its ask_… id, not {id:?}"));
+        let kind_ok = id.starts_with("ask_") || id.starts_with("prp_");
+        if !kind_ok || id.contains(char::is_whitespace) || id.chars().count() > 100 {
+            return Err(format!("an ask is its ask_… id, or a card's prp_…, not {id:?}"));
         }
         if out.iter().any(|d| d.ask == id) {
             continue;
@@ -620,7 +622,7 @@ mod tests {
     fn a_dismiss_asks_card_names_asks_with_a_why_each() {
         let p = proposal(
             &args(json!({ "action": "dismiss_asks", "why": "stale", "asks": [
-                { "ask": "ask_1", "why": " answered in chat " }, { "ask": "ask_2" }, { "ask": "ask_1" } ] })),
+                { "ask": "ask_1", "why": " answered in chat " }, { "ask": "prp_2" }, { "ask": "ask_1" } ] })),
             vec![],
             &[],
             "dust",
@@ -631,7 +633,7 @@ mod tests {
             Proposal::DismissAsks {
                 asks: vec![
                     DismissAsk { ask: "ask_1".into(), why: Some("answered in chat".into()) },
-                    DismissAsk { ask: "ask_2".into(), why: None },
+                    DismissAsk { ask: "prp_2".into(), why: None },
                 ],
                 why: "stale".into()
             }
@@ -640,8 +642,8 @@ mod tests {
         let refused = |v: serde_json::Value| proposal(&args(v), vec![], &[], "dust").unwrap_err();
         assert!(refused(json!({ "action": "dismiss_asks", "why": "w" })).starts_with("dismiss_asks needs asks"));
         assert!(
-            refused(json!({ "action": "dismiss_asks", "why": "w", "asks": [{ "ask": "prp_1" }] }))
-                .starts_with("an ask is its ask_… id")
+            refused(json!({ "action": "dismiss_asks", "why": "w", "asks": [{ "ask": "ses_1" }] }))
+                .starts_with("an ask is its ask_… id, or a card's prp_…")
         );
         assert!(
             refused(json!({ "action": "dismiss_asks", "why": "w", "asks": [{ "ask": "ask_1", "why": "a\nb" }] }))

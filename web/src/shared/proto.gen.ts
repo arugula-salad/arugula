@@ -6366,20 +6366,24 @@ export type ProjectTeam = { id: string, name: string,
 role: string, members: Array<ProjectMember>, };
 
 /**
- * One ask a `dismiss_asks` card dismisses ([`ChatProposal::asks`], Arugula
- * #1745), as it was when the card was raised.
+ * One ask or card a `dismiss_asks` card dismisses ([`ChatProposal::asks`],
+ * Arugula #1745), as it was when the card was raised.
  */
 export type ProposalAsk = { 
 /**
- * `ask_…`.
+ * `ask_…`, or a card's `prp_…`.
  */
-id: string, question: string, 
+id: string, 
 /**
- * Its row's item, `#811`.
+ * The ask's question, or the card's title.
+ */
+question: string, 
+/**
+ * Its row's item, `#811`; a card's issue, or empty.
  */
 item: string, 
 /**
- * Its board's title.
+ * Its board's title; for a card, who asked (`from Chief of staff`).
  */
 board: string, 
 /**

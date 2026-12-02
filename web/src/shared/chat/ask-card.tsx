@@ -302,9 +302,18 @@ export function lapseWords(days: number | null | undefined): string {
 }
 
 /** What answering a proposal did, in a line: who, and what came of it. */
+/** A card its person dismissed on their chief of staff's Dismiss card
+ * (Arugula #1745): "Dismissed by Aaron: answered in chat." */
+function dismissedLine(a: ChatAsk): string | null {
+  const o = a.proposal?.outcome;
+  return a.proposal?.state === "cancelled" && o?.startsWith("dismissed by ") ? `D${o.slice(1)}.` : null;
+}
+
 export function answeredLine(a: ChatAsk): string {
   const p = a.proposal!;
   const who = p.answered_by_name || "Someone";
+  const dismissed = dismissedLine(a);
+  if (dismissed) return dismissed;
   if (p.state === "denied") return `${who} denied it.`;
   // Its agent took it back (withdrawn, or superseded by a newer card): nobody approved it.
   if (p.state === "cancelled" || p.state === "withdrawn" || p.state === "superseded") return "Its agent withdrew it.";
@@ -332,7 +341,7 @@ export function todoReceipt(a: ChatAsk): Partial<Receipt> | null {
 /** What answering a to-do left, in a line: the row's receipt; cancelled, its agent's. */
 function todoLine(a: ChatAsk): string {
   const p = a.proposal!;
-  if (p.state === "cancelled") return "Its agent cancelled it.";
+  if (p.state === "cancelled") return dismissedLine(a) ?? "Its agent cancelled it.";
   const r = todoReceipt(a);
   return receiptLine({ what: r?.what ?? "Answered", by: a.mine ? "you" : p.answered_by_name || "someone", at: r?.at ?? "", note: r?.note });
 }

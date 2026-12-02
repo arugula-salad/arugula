@@ -124,11 +124,12 @@ pub struct ReadBoardArgs {
     /// and when) and, with board, which of its rows each one runs.
     #[serde(default)]
     pub live: bool,
-    /// Your person's open asks, on every board of theirs (or the project's,
-    /// with project), oldest first: each with its row's item and whether it
-    /// or its board closed, and its age (Arugula #1745). For their chief of
-    /// staff to go through: ask_approval dismiss_asks puts the stale ones on
-    /// one card for them to approve.
+    /// What waits on your person in Needs you (or in project), oldest first
+    /// (Arugula #1745): their open board asks, each with its row's item and
+    /// whether it or its board closed, and agents' approval cards and
+    /// to-dos for them; each with its age. For their chief of staff to go
+    /// through: ask_approval dismiss_asks puts the stale ones on one card
+    /// for them to approve.
     #[serde(default)]
     pub asks: bool,
 }
@@ -1679,20 +1680,23 @@ async fn asks_read(c: &Call<'_>, a: &ReadBoardArgs) -> Out {
 /// of staff weighs: its age, its item's state, its board's, who asked.
 fn asks_text(asks: &PersonAsks, project: Option<&str>, now: u64) -> String {
     let place = project.map(|p| format!(" in project {p}")).unwrap_or_default();
-    if asks.asks.is_empty() {
-        return format!("Your person has no open asks on boards{place}.");
+    if asks.asks.is_empty() && asks.cards.is_empty() {
+        return format!("Nothing waits on your person in Needs you{place}: no board asks, cards or to-dos.");
     }
-    let n = asks.asks.len();
+    let age = |at: u64| match now.saturating_sub(at) / 86_400_000 {
+        0 => "today".to_owned(),
+        1 => "1 day old".to_owned(),
+        d => format!("{d} days old"),
+    };
     let mut out = format!(
-        "Your person's open asks on boards{place}: {n}, oldest first. Whether one was answered in chat isn't known here: judge it from its issue's thread or its board's channel. ask_approval action dismiss_asks puts the ones that no longer matter on one card; nothing is dismissed until they approve it."
+        "What waits on your person in Needs you{place}: {} board ask(s) and {} card(s), oldest first. Whether one was answered in chat isn't known here: judge it from its issue's thread or its board's channel. ask_approval action dismiss_asks puts the ones that no longer matter on one card, by id (ask_… or prp_…); nothing is dismissed until they approve it.",
+        asks.asks.len(),
+        asks.cards.len()
     );
+    if !asks.asks.is_empty() {
+        out += "\nBoard asks:";
+    }
     for p in &asks.asks {
-        let days = now.saturating_sub(p.ask.created_at) / 86_400_000;
-        let age = match days {
-            0 => "today".to_owned(),
-            1 => "1 day old".to_owned(),
-            d => format!("{d} days old"),
-        };
         let state = match p.item_state.as_deref() {
             Some(s) => format!(" ({s})"),
             None => String::new(),
@@ -1700,13 +1704,33 @@ fn asks_text(asks: &PersonAsks, project: Option<&str>, now: u64) -> String {
         let title = if p.item_title.is_empty() { String::new() } else { format!(" {}", p.item_title) };
         let board = if p.board_closed { " (closed)" } else { "" };
         out += &format!(
-            "\n- {} · {age} · {}{title}{state} · board {} ({}){board} · asked by {}",
-            p.ask.id, p.item, p.board_title, p.board, p.ask.asked_by
+            "\n- {} · {} · {}{title}{state} · board {} ({}){board} · asked by {}",
+            p.ask.id,
+            age(p.ask.created_at),
+            p.item,
+            p.board_title,
+            p.board,
+            p.ask.asked_by
         );
         out += &format!("\n  {}", p.ask.question);
         if !p.ask.options.is_empty() {
             let rec = p.ask.recommend.as_deref().map(|r| format!(", recommending {r}")).unwrap_or_default();
             out += &format!(" Options: {}{rec}.", p.ask.options.join(" / "));
+        }
+    }
+    if !asks.cards.is_empty() {
+        out += "\nCards and to-dos:";
+    }
+    for c in &asks.cards {
+        let issue = match (&c.issue, &c.issue_state) {
+            (Some(i), Some(s)) => format!(" · on {i} ({s})"),
+            (Some(i), None) => format!(" · on {i}"),
+            _ => String::new(),
+        };
+        out += &format!("\n- {} · {} · {} · {} · from {}{issue}", c.id, age(c.created_at), c.kind, c.project, c.from);
+        out += &format!("\n  {}", c.title);
+        for l in &c.lines {
+            out += &format!("\n  {l}");
         }
     }
     out
@@ -2132,11 +2156,24 @@ mod tests {
             }))
             .unwrap()
         };
+        let card = serde_json::from_value::<wire::PersonCard>(json!({
+            "id": "prp_1", "project": "prj_1", "kind": "todo", "title": "Rotate the key", "lines": ["Why: it leaked"],
+            "from": "Chief of staff", "created_at": 14 * day, "issue": "#12", "issue_state": "closed",
+        }))
+        .unwrap();
         let asks = PersonAsks {
             asks: vec![ask("ask_1", "#811", Some("closed"), true, 0), ask("ask_2", "o/r#4", None, false, 20 * day)],
+            cards: vec![card],
         };
         let t = asks_text(&asks, None, 21 * day);
-        assert!(t.starts_with("Your person's open asks on boards: 2, oldest first."), "{t}");
+        assert!(
+            t.starts_with("What waits on your person in Needs you: 2 board ask(s) and 1 card(s), oldest first."),
+            "{t}"
+        );
+        assert!(
+            t.ends_with("\nCards and to-dos:\n- prp_1 · 7 days old · todo · prj_1 · from Chief of staff · on #12 (closed)\n  Rotate the key\n  Why: it leaked"),
+            "{t}"
+        );
         assert!(t.contains("ask_approval action dismiss_asks"), "{t}");
         assert!(
             t.contains("\n- ask_1 · 21 days old · #811 Menu (closed) · board Launch (brd_1) (closed) · asked by an agent on dust\n  Ship it? Options: Yes / No, recommending Yes."),
@@ -2144,7 +2181,7 @@ mod tests {
         );
         assert!(t.contains("\n- ask_2 · 1 day old · o/r#4 Menu · board Launch (brd_1) · asked by"), "{t}");
         let none = asks_text(&PersonAsks::default(), Some("prj_1"), 0);
-        assert_eq!(none, "Your person has no open asks on boards in project prj_1.");
+        assert_eq!(none, "Nothing waits on your person in Needs you in project prj_1: no board asks, cards or to-dos.");
     }
 
     /// board_read with q, lane or group answers only the rows that match, and says

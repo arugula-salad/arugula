@@ -2034,10 +2034,10 @@
       "type": "object"
     },
     "DismissAsk": {
-      "description": "One ask a [`Proposal::DismissAsks`] card dismisses, and why that one.",
+      "description": "One ask or card a [`Proposal::DismissAsks`] card dismisses, and why\nthat one.",
       "properties": {
         "ask": {
-          "description": "`ask_…`.",
+          "description": "A board ask's `ask_…`, or an approval card's or to-do's `prp_…`.",
           "type": "string"
         },
         "why": {
@@ -4387,7 +4387,7 @@
           "type": "object"
         },
         {
-          "description": "Dismiss these open board asks of its person's (Arugula #1745), as\nthe chief of staff judged them no longer wanted (answered in chat,\ndecided elsewhere). **Approve** takes each back as the person, as\n#1627's withdraw does, with its `why` as the note; never as an\nanswer. One already closed is left. 1 to [`PROPOSAL_DISMISS_MAX`].",
+          "description": "Dismiss these of its person's Needs you items (Arugula #1745), as\nthe chief of staff judged them no longer wanted (answered in chat,\ndecided elsewhere): open board asks, and agents' approval cards and\nto-dos. **Approve** takes each back as the person, with its `why`\nkept: an ask as #1627's withdraw does, a card cancelled; never as an\nanswer. One already closed is left. 1 to [`PROPOSAL_DISMISS_MAX`].",
           "properties": {
             "action": {
               "const": "dismiss_asks",

@@ -630,10 +630,11 @@ pub enum Proposal {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         conversation: Option<TodoConversation>,
     },
-    /// Dismiss these open board asks of its person's (Arugula #1745), as
+    /// Dismiss these of its person's Needs you items (Arugula #1745), as
     /// the chief of staff judged them no longer wanted (answered in chat,
-    /// decided elsewhere). **Approve** takes each back as the person, as
-    /// #1627's withdraw does, with its `why` as the note; never as an
+    /// decided elsewhere): open board asks, and agents' approval cards and
+    /// to-dos. **Approve** takes each back as the person, with its `why`
+    /// kept: an ask as #1627's withdraw does, a card cancelled; never as an
     /// answer. One already closed is left. 1 to [`PROPOSAL_DISMISS_MAX`].
     DismissAsks {
         asks: Vec<DismissAsk>,
@@ -642,12 +643,13 @@ pub enum Proposal {
     },
 }
 
-/// One ask a [`Proposal::DismissAsks`] card dismisses, and why that one.
+/// One ask or card a [`Proposal::DismissAsks`] card dismisses, and why
+/// that one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct DismissAsk {
-    /// `ask_…`.
+    /// A board ask's `ask_…`, or an approval card's or to-do's `prp_…`.
     pub ask: String,
     /// Why it's no longer wanted, on one line, at most
     /// `boards::ASK_NOTE_MAX` characters: kept as the withdrawn ask's note.
@@ -809,18 +811,19 @@ pub struct ChatProposal {
     pub asks: Vec<ProposalAsk>,
 }
 
-/// One ask a `dismiss_asks` card dismisses ([`ChatProposal::asks`], Arugula
-/// #1745), as it was when the card was raised.
+/// One ask or card a `dismiss_asks` card dismisses ([`ChatProposal::asks`],
+/// Arugula #1745), as it was when the card was raised.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ProposalAsk {
-    /// `ask_…`.
+    /// `ask_…`, or a card's `prp_…`.
     pub id: String,
+    /// The ask's question, or the card's title.
     pub question: String,
-    /// Its row's item, `#811`.
+    /// Its row's item, `#811`; a card's issue, or empty.
     pub item: String,
-    /// Its board's title.
+    /// Its board's title; for a card, who asked (`from Chief of staff`).
     pub board: String,
     /// Why it's no longer wanted, in the agent's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
