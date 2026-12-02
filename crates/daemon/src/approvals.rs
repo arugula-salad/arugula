@@ -475,11 +475,13 @@ fn no_clone(machine: &str, repos: &[String]) -> String {
     )
 }
 
-/// The asking agent's directory: its block's, if it's still the agent of
-/// that name; else a live block's of that name; else its pane, when that is
-/// still an agent block here (a name drifts: a retitled tab, a machine
-/// renamed; a pane's id doesn't, Arugula #1742); none when it's gone. A
-/// directory that isn't a repo is still its directory.
+/// The asking agent's directory: its pane's, whenever that is still an
+/// agent block here, whatever it's named now (a name drifts: a retitled tab,
+/// a machine renamed; a pane's id doesn't, Arugula #1742, #1776); else, its
+/// pane gone, a block's of that name, one whose agent still runs first (a
+/// chief of staff replaced by one of the same name, the old block left in
+/// its tab); none when there's neither. A directory that isn't a repo is
+/// still its directory.
 async fn asker_dir(app: &App, a: &AskApproved) -> Result<String, String> {
     let gone = || {
         format!(
@@ -489,17 +491,31 @@ async fn asker_dir(app: &App, a: &AskApproved) -> Result<String, String> {
         )
     };
     let panes = app.mux.api(Api::Panes).await.unwrap_or_default();
-    let mut agents = vec![];
-    let mut asker_here = false;
-    for p in panes.into_iter().filter(|p| p.info.kind == BlockType::Agent && p.info.host.is_none()) {
-        asker_here |= p.info.id == a.pane;
-        if crate::agent_mentions::session_name(app, p.info.id).await.as_deref() == Some(a.session.as_str()) {
-            agents.push(p.info.id);
-        }
+    let agents: Vec<PaneId> = panes
+        .into_iter()
+        .filter(|p| p.info.kind == BlockType::Agent && p.info.host.is_none())
+        .map(|p| p.info.id)
+        .collect();
+    let mut found = None;
+    if agents.contains(&a.pane) {
+        found = app.mux.api(|r| Api::Block(a.pane, r)).await.flatten().map(|b| (a.pane, b));
     }
-    let id = agents.iter().find(|&&id| id == a.pane).or(agents.first()).copied().or(asker_here.then_some(a.pane));
-    let Some(id) = id else { return Err(gone()) };
-    let Some(b) = app.mux.api(|r| Api::Block(id, r)).await.flatten() else { return Err(gone()) };
+    if found.is_none() {
+        let mut named = vec![];
+        for id in agents {
+            if crate::agent_mentions::session_name(app, id).await.as_deref() != Some(a.session.as_str()) {
+                continue;
+            }
+            if let Some(b) = app.mux.api(|r| Api::Block(id, r)).await.flatten() {
+                named.push((id, b));
+            }
+        }
+        let runs = |(_, b): &&(PaneId, Arc<dyn crate::block::Block>)| {
+            !matches!(b.state()["status"].as_str(), Some("exited" | "stopped"))
+        };
+        found = named.iter().find(runs).or(named.first()).cloned();
+    }
+    let Some((id, b)) = found else { return Err(gone()) };
     // An agent block's pane says no cwd: its agent's is in its state.
     let (state, config) = (b.state(), b.config());
     state["cwd"]
