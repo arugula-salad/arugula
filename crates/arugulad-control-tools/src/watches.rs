@@ -33,6 +33,12 @@
 //!   its last fire. `exclude_self` skips what this session caused itself:
 //!   its own block (this pane) asking or going idle. The cloud keeps both;
 //!   the daemon's own types fire once.
+//! - **Schedules** (Arugula #1768): `schedule` wakes this session on a
+//!   clock with a prompt it stores, a cron in a time zone or one time, held
+//!   by the daemon (`arugulad_base::schedules`) and kept to the session's
+//!   name, so a new conversation of that name gets them. `list` shows them
+//!   with their next fire; `cancel` takes one by id (`sch_…`), never with
+//!   `all`.
 //! - **Waits.** `wait` with an event is a short-lived watch, made and
 //!   checked as `create`'s ([`wait_event`],
 //!   https://app.arugula.io/issues/iss_1545620a176cab44b21084c27493241e):
@@ -49,6 +55,7 @@ use std::time::Duration;
 use arugula_proto::PaneId;
 use arugulad_base::forge_wait::PrRef;
 use arugulad_base::local_watches::{self, On};
+use arugulad_base::schedules;
 use reqwest::Method;
 use rmcp::handler::server::common::schema_for_type;
 use schemars::JsonSchema;
@@ -60,37 +67,43 @@ use crate::mcp::tools::{Call, Kind, Out, done, parse};
 
 pub(crate) const TOOL: &str = "watch";
 
-pub(crate) const DESCRIPTION: &str = "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It arrives as a follow-up when it fires, once unless standing: an event watch that stays live, firing at most once per every (5m) with every event since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo linked to Arugula's GitHub App, else wait with pr; head (a sha): only that commit's checks count; without it, a PR whose head just moved waits for the new head; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why, 200 characters) comes back when it fires or expires. This machine's own (agent.idle, pane.exited; match {\"pane\": \"4\"}; pane.output.matched adds pattern, a regex on new lines) need no account. If it already happened, create says so, no watch. A watch belongs to this Claude Code session, not its pane. Needs Arugula's hooks in a terminal, or an agent block.";
+pub(crate) const DESCRIPTION: &str = "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It fires once, as a follow-up, unless standing: an event watch that stays live, firing at most every 5m (every) with what matched since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo linked to Arugula's GitHub App, else wait with pr; head (a sha): only that commit's checks; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why) comes back with it. This machine's own (agent.idle, pane.exited, pane.output.matched; match {\"pane\": \"4\"}) need no account. A watch belongs to this Claude Code session, not its pane. Needs Arugula's hooks in a terminal, or an agent block.";
 
 /// `watch`'s kinds.
 pub(crate) const KINDS: &[Kind] = &[
     Kind {
         name: "create",
-        description: "Wake this session when a PR, a hosted session, a chat room, a run or a deploy gets somewhere, or an event happens (an agent or a pane on this machine's too). End your turn after.",
+        description: "Wake this session when a target gets somewhere or an event happens; if it already happened, it says so. End your turn after.",
         schema: schema_for_type::<CreateArgs>,
         flag: None,
     },
     Kind {
+        name: "schedule",
+        description: "Wake this session on a clock with a prompt you store: cron (\"47 8 * * *\", \"0 10-22/3 * * mon\") or at (\"in 1h\"), in tz (America/New_York). Kept to this session's name across restarts; a missed fire comes once. Cancel by id.",
+        schema: schema_for_type::<ScheduleArgs>,
+        flag: None,
+    },
+    Kind {
         name: "list",
-        description: "This session's live watches (all: every session's on this machine).",
+        description: "This session's live watches and schedules (all: every session's on this machine).",
         schema: schema_for_type::<ListArgs>,
         flag: None,
     },
     Kind {
         name: "cancel",
-        description: "Cancel one of this session's watches by id, or all of them.",
+        description: "Cancel one of this session's watches by id, or all of them (a schedule only by id).",
         schema: schema_for_type::<CancelArgs>,
         flag: None,
     },
     Kind {
         name: "types",
-        description: "The event types create's event takes: what each means, its match fields, and whether this machine can watch it now.",
+        description: "The event types create's event takes, their match fields, and whether this machine can watch each now.",
         schema: schema_for_type::<TypesArgs>,
         flag: None,
     },
     Kind {
         name: "events",
-        description: "A project's event log after a number, oldest first: a line each, whole with types; cut at 24 KB, so read on.",
+        description: "A project's event log after a number, oldest first; cut at 24 KB, so read on.",
         schema: schema_for_type::<EventsArgs>,
         flag: None,
     },
@@ -163,6 +176,28 @@ pub struct CreateArgs {
     pub exclude_self: bool,
 }
 
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct ScheduleArgs {
+    /// When it fires, five fields as cron reads them: minute hour
+    /// day-of-month month day-of-week, in tz. "47 8 * * *" daily at 8:47,
+    /// "23 7 * * mon" Mondays at 7:23, "0 10-22/3 * * *" every 3 hours from
+    /// 10 AM to 10 PM. Or at.
+    #[serde(default)]
+    pub cron: Option<String>,
+    /// Once instead: "in 45m", "in 2h", "in 1d", or a time in tz like
+    /// "2026-12-03 14:00".
+    #[serde(default)]
+    pub at: Option<String>,
+    /// The time zone, an IANA name like America/New_York (its daylight
+    /// saving time too). Default: this machine's.
+    #[serde(default)]
+    pub tz: Option<String>,
+    /// What this session is told each time it fires: its instructions, up
+    /// to 8000 characters.
+    #[serde(default)]
+    pub prompt: String,
+}
+
 /// One id, or several. Whichever target happens first fires the watch.
 #[derive(Deserialize, JsonSchema)]
 #[serde(untagged)]
@@ -200,10 +235,10 @@ pub struct EventsArgs {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct CancelArgs {
-    /// The watch's id (wch_…).
+    /// The watch's id (wch_…), or a schedule's (sch_…).
     #[serde(default)]
     pub id: Option<String>,
-    /// All of this session's watches.
+    /// All of this session's watches; not its schedules, which go by id.
     #[serde(default)]
     pub all: bool,
 }
@@ -320,6 +355,7 @@ pub(crate) async fn watch(c: &Call<'_>, kind: &str, args: Value) -> Out {
     c.owners_own(TOOL).await?;
     match kind {
         "create" => create(c, parse(args)?).await,
+        "schedule" => schedule(c, parse(args)?).await,
         "list" => list(c, parse(args)?).await,
         "cancel" => cancel(c, parse(args)?).await,
         "types" => {
@@ -461,6 +497,39 @@ async fn create(c: &Call<'_>, a: CreateArgs) -> Out {
         Some(ms) => standing_said(made, ms),
         None => made_said(made, "Arugula cloud made no watch, and said nothing of why"),
     }
+}
+
+/// `schedule` (Arugula #1768): the daemon keeps it, to this session's name.
+async fn schedule(c: &Call<'_>, a: ScheduleArgs) -> Out {
+    let (tz, tz_name) = schedules::zone(a.tz.as_deref())?;
+    let now = schedules::now();
+    let (cron, at_ms) = match (a.cron.as_deref().map(str::trim).filter(|s| !s.is_empty()), a.at.as_deref()) {
+        (Some(_), Some(_)) => return Err("schedule takes cron or at, not both".into()),
+        (None, None) => return Err("schedule needs cron (like \"47 8 * * *\") or at (like \"in 1h\")".into()),
+        (Some(c), None) => {
+            schedules::Cron::parse(c)?;
+            (Some(c.to_owned()), None)
+        }
+        (None, Some(w)) => (None, Some(schedules::at(w, &tz, now)?)),
+    };
+    let prompt = a.prompt.trim().to_owned();
+    if prompt.is_empty() {
+        return Err("schedule needs prompt: what this session is told when it fires".into());
+    }
+    if prompt.chars().count() > schedules::PROMPT_MAX {
+        return Err(format!("prompt: {} characters, at most {}", prompt.chars().count(), schedules::PROMPT_MAX));
+    }
+    let (session, name) = session(c).await?;
+    let Some(session_name) = name else {
+        return Err("a schedule finds its session by name, and this one has none: name it (/rename in Claude Code, or an agent block's session) and schedule again".into());
+    };
+    let ask = schedules::Ask { session, session_name: session_name.clone(), cron, at_ms, tz: tz_name, prompt };
+    let (id, next) = c.app().schedules.make(ask, now)?;
+    let text = format!(
+        "Schedule {id} is live: its next fire is {}. Each fire comes to the session named {session_name:?} on this machine as a follow-up with your prompt, across restarts and new conversations of that name; one missed while it's away comes once when it's back. End your turn; don't make it again. watch list shows it, watch cancel with its id ends it.",
+        schedules::when(next, &tz)
+    );
+    done(text, json!({ "id": id, "next_ms": next, "session_name": session_name }))
 }
 
 /// `create`'s cloud watch: what control made, and a standing one's gap.
@@ -792,11 +861,13 @@ fn standing_said(made: WatchMade, every: u64) -> Out {
 }
 
 async fn list(c: &Call<'_>, a: ListArgs) -> Out {
-    let session = match a.all {
+    let me = match a.all {
         true => None,
-        false => Some(session(c).await?.0),
+        false => Some(session(c).await?),
     };
+    let session = me.as_ref().map(|(s, _)| s.clone());
     let mut got = WatchList { watches: c.app().local_watches.list(session.as_deref()) };
+    got.watches.extend(c.app().schedules.list(me.as_ref().map(|(s, n)| (s.as_str(), n.as_deref()))));
     // The cloud's, when this machine has joined it.
     let mut unread = None;
     if c.app().control.enrolled().is_some() {
@@ -826,6 +897,10 @@ async fn list(c: &Call<'_>, a: ListArgs) -> Out {
                 .every_ms
                 .and_then(|ms| u64::try_from(ms).ok())
                 .map_or(String::new(), |ms| format!(", standing: at most every {}", every_word(ms)));
+            // A schedule's target says its next fire; it has no end.
+            if w.id.starts_with("sch_") {
+                return format!("{}{whose}: {}", w.id, w.targets.join(" or "));
+            }
             format!("{}{whose}: {}{every}, until {}", w.id, w.targets.join(" or "), when(w.expires_ms))
         })
         .collect();
@@ -948,7 +1023,11 @@ async fn cancel(c: &Call<'_>, a: CancelArgs) -> Out {
     if id.is_none() && !a.all {
         return Err("cancel needs an id (wch_…), or all".into());
     }
-    let (session, _) = session(c).await?;
+    let (session, name) = session(c).await?;
+    // A schedule, this machine's too (Arugula #1768).
+    if let Some(i) = id.as_deref().filter(|i| c.app().schedules.has(i)) {
+        return cancelled(WatchCancelled { cancelled: c.app().schedules.cancel(&session, name.as_deref(), i) });
+    }
     let watches = &c.app().local_watches;
     // One of this machine's own: the cloud doesn't know it.
     if let Some(i) = id.as_deref().filter(|i| watches.has(i)) {

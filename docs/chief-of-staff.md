@@ -186,19 +186,17 @@ ask, no clock.
   it as a prompt already.
 - **No watch for an answer.** Your answer to its approval card or to a board
   ask comes back to it as a follow-up (Arugula #1465).
-- **Clock work, on an alarm.** Its stand-ups, digests, pickup checks and
-  sweeps run on a clock, and nothing in Arugula wakes it on one yet (timed
-  wakes: Arugula #1768; rituals: #1773). Until then its alarm is one watch
-  that can't fire (`machine.updated` for its own machine at a version no
-  daemon runs), with `expires` set to the next job's time: a watch that
-  expires tells its session so, within about a minute (control's sweep), and
-  that message wakes it. It does the job and sets the alarm for the next.
-  An expiry doesn't start a paused Cloud workspace's box, so a job there can
-  be late. A watch's `every` is the least gap between a standing watch's
-  fires, not a schedule, and it never makes a board, a room or an issue to
-  watch it.
+- **Clock work, on schedules.** Its stand-ups, digests, pickup checks and
+  sweeps are `watch` kind `schedule` (Arugula #1768): a cron in your time
+  zone, or one time (`at`), with a prompt naming the job. The daemon keeps
+  them to its session's name, so they outlive a restart and a new
+  conversation, and a fire missed while it's down comes once when it's back.
+  It never makes them again on a fresh conversation, and cancels them by id
+  when it's moved. A watch's `every` is the least gap between a standing
+  watch's fires, not a schedule, and it never makes a board, a room or an
+  issue to watch it.
 
-That's 5 standing watches, 6 with milestones, one alarm, and one more for each question
+That's 5 standing watches, 6 with milestones, and one more for each question
 a lead hasn't answered, of the 20 a session may hold
 (`control-wire::watch::PER_SESSION`).
 

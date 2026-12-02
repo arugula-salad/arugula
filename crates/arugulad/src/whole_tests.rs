@@ -131,7 +131,8 @@ fn the_chief_of_staff_puts_what_waits_on_its_person_in_a_tab_of_the_overview() {
 /// The chief of staff uses what Arugula has (Arugula #1761): standing
 /// watches it never re-arms, one thread's `chat.reply` rather than a room,
 /// `deploy.ended`, board asks with options, `blocks` links for gates, and
-/// clock work on an alarm watch's expiry. No answer needs a watch (#1465).
+/// clock work on schedules (#1768) it never makes again on a fresh
+/// conversation. No answer needs a watch (#1465).
 #[test]
 fn the_chief_of_staff_uses_standing_watches_asks_and_gates() {
     register();
@@ -144,7 +145,8 @@ fn the_chief_of_staff_uses_standing_watches_asks_and_gates() {
         "`board.wait.changed`",
         "`event` `chat.reply`, `match` `{\"room\": \"<brd_…>\", \"thread\": <its seq>}`",
         "**Clock work.**",
-        "`expires` the time until that job",
+        "`watch` kind `schedule`, with a `cron`",
+        "never make one again because this conversation has no earlier turn",
         "Never watch `chat.posted`",
     ] {
         assert!(bells.contains(want), "{want}: {bells}");

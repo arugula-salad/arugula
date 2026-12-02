@@ -7181,7 +7181,7 @@
         "readOnlyHint": false,
         "title": "Watch for something to happen"
       },
-      "description": "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It arrives as a follow-up when it fires, once unless standing: an event watch that stays live, firing at most once per every (5m) with every event since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo linked to Arugula's GitHub App, else wait with pr; head (a sha): only that commit's checks count; without it, a PR whose head just moved waits for the new head; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why, 200 characters) comes back when it fires or expires. This machine's own (agent.idle, pane.exited; match {\"pane\": \"4\"}; pane.output.matched adds pattern, a regex on new lines) need no account. If it already happened, create says so, no watch. A watch belongs to this Claude Code session, not its pane. Needs Arugula's hooks in a terminal, or an agent block.\n- create {event?, every?, exclude_self?, expires?, from?, head?, match?, note?, parent?, pr?, room?, run?, session?, standing?, until?}: Wake this session when a PR, a hosted session, a chat room, a run or a deploy gets somewhere, or an event happens (an agent or a pane on this machine's too). End your turn after.\n- list {all?}: This session's live watches (all: every session's on this machine).\n- cancel {all?, id?}: Cancel one of this session's watches by id, or all of them.\n- types: The event types create's event takes: what each means, its match fields, and whether this machine can watch it now.\n- events {after?, limit?, project?, types?}: A project's event log after a number, oldest first: a line each, whole with types; cut at 24 KB, so read on.",
+      "description": "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It fires once, as a follow-up, unless standing: an event watch that stays live, firing at most every 5m (every) with what matched since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo linked to Arugula's GitHub App, else wait with pr; head (a sha): only that commit's checks; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why) comes back with it. This machine's own (agent.idle, pane.exited, pane.output.matched; match {\"pane\": \"4\"}) need no account. A watch belongs to this Claude Code session, not its pane. Needs Arugula's hooks in a terminal, or an agent block.\n- create {event?, every?, exclude_self?, expires?, from?, head?, match?, note?, parent?, pr?, room?, run?, session?, standing?, until?}: Wake this session when a target gets somewhere or an event happens; if it already happened, it says so. End your turn after.\n- schedule {at?, cron?, prompt?, tz?}: Wake this session on a clock with a prompt you store: cron (\"47 8 * * *\", \"0 10-22/3 * * mon\") or at (\"in 1h\"), in tz (America/New_York). Kept to this session's name across restarts; a missed fire comes once. Cancel by id.\n- list {all?}: This session's live watches and schedules (all: every session's on this machine).\n- cancel {all?, id?}: Cancel one of this session's watches by id, or all of them (a schedule only by id).\n- types: The event types create's event takes, their match fields, and whether this machine can watch each now.\n- events {after?, limit?, project?, types?}: A project's event log after a number, oldest first; cut at 24 KB, so read on.",
       "inputSchema": {
         "$defs": {
           "PrList": {
@@ -7210,8 +7210,24 @@
           },
           "all": {
             "default": false,
-            "description": "list: Every session's watches on this machine, not only this session's. cancel: All of this session's watches.",
+            "description": "list: Every session's watches on this machine, not only this session's. cancel: All of this session's watches; not its schedules, which go by id.",
             "type": "boolean"
+          },
+          "at": {
+            "default": null,
+            "description": "schedule: Once instead: \"in 45m\", \"in 2h\", \"in 1d\", or a time in tz like\n\"2026-12-03 14:00\".",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cron": {
+            "default": null,
+            "description": "schedule: When it fires, five fields as cron reads them: minute hour\nday-of-month month day-of-week, in tz. \"47 8 * * *\" daily at 8:47,\n\"23 7 * * mon\" Mondays at 7:23, \"0 10-22/3 * * *\" every 3 hours from\n10 AM to 10 PM. Or at.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "event": {
             "default": null,
@@ -7260,7 +7276,7 @@
           },
           "id": {
             "default": null,
-            "description": "cancel: The watch's id (wch_…).",
+            "description": "cancel: The watch's id (wch_…), or a schedule's (sch_…).",
             "type": [
               "string",
               "null"
@@ -7270,6 +7286,7 @@
             "description": "Which one (see the tool's description).",
             "enum": [
               "create",
+              "schedule",
               "list",
               "cancel",
               "types",
@@ -7332,6 +7349,11 @@
               "null"
             ]
           },
+          "prompt": {
+            "default": "",
+            "description": "schedule: What this session is told each time it fires: its instructions, up\nto 8000 characters.",
+            "type": "string"
+          },
           "room": {
             "default": null,
             "description": "create: A chat room, as post_thread names it (its id, a board's or an\nissue's id, or staff): until a reply in it that this session didn't\nwrite.",
@@ -7377,6 +7399,14 @@
               }
             ],
             "description": "events: Only these types (types lists them), or one."
+          },
+          "tz": {
+            "default": null,
+            "description": "schedule: The time zone, an IANA name like America/New_York (its daylight\nsaving time too). Default: this machine's.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "until": {
             "default": null,

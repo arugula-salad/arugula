@@ -885,7 +885,7 @@ fn files_note(m: &AgentMention) -> String {
 
 /// `text` in a fence longer than any run of backticks in it, so nothing in
 /// it can close the fence and write lines of its own after it.
-fn fenced(text: &str) -> String {
+pub(crate) fn fenced(text: &str) -> String {
     let (mut longest, mut run) = (0, 0);
     for c in text.chars() {
         run = if c == '`' { run + 1 } else { 0 };
@@ -1072,7 +1072,10 @@ pub async fn keep_telling(
                     // daemon's to send again (`local_watches`).
                     if tag.is_local_watch() {
                         if let (Turn::Dropped(_), Some(id)) = (&turn, &tag.watch) {
-                            app.local_watches.untold(id);
+                            match id.starts_with("sch_") {
+                                true => app.schedules.untold(id),
+                                false => app.local_watches.untold(id),
+                            }
                         }
                         continue;
                     }
@@ -1946,6 +1949,40 @@ async fn watched(app: &impl Daemon, m: &AgentMention, w: &WatchTag) -> OpAnswer 
         }
     }
     routed(RoutedStep::Away, None, None, true)
+}
+
+/// A schedule's fire (Arugula #1768): to the live session named `name`,
+/// the one in conversation `conversation` first, as a watch's message goes
+/// (with no room, so a dropped one is the daemon's to send again). Some
+/// when a session took it, with its conversation now; none when no session
+/// of that name is running.
+pub async fn scheduled(
+    app: &App,
+    name: &str,
+    conversation: &str,
+    id: &str,
+    headline: String,
+    text: String,
+) -> Option<Option<String>> {
+    let want = slug(name);
+    let mut panes: Vec<PaneId> =
+        session_names(app, None).await.into_iter().filter(|(_, n)| slug(n) == want).map(|(p, _)| p).collect();
+    let convs = Daemon::conversations(app).await;
+    panes.sort_by_key(|p| !convs.iter().any(|(q, s)| q == p && s == conversation));
+    let by = Driver { who: "watch".into(), name: "Arugula".into() };
+    for pane in panes {
+        let tag = MentionTag {
+            room: String::new(),
+            seq: 0,
+            headline: headline.clone(),
+            thread: None,
+            watch: Some(id.into()),
+        };
+        if Daemon::follow_up(app, pane, text.clone(), by.clone(), tag).await.is_ok() {
+            return Some(convs.iter().find(|(q, _)| *q == pane).map(|(_, s)| s.clone()));
+        }
+    }
+    None
 }
 
 /// What a session is told of its watch (#631): Arugula's words, ids and
