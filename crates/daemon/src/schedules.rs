@@ -363,10 +363,19 @@ impl Schedule {
     /// next fire.
     fn row(&self) -> WatchRow {
         let next = self.next();
-        let then = match next {
-            Some(n) => format!("; next fire {}", when(n, &self.tz())),
-            None => "; fired, waiting for its session".into(),
+        let tz = self.tz();
+        let mut then = match next {
+            Some(n) => format!("; next fire {}", when(n, &tz)),
+            None => String::new(),
         };
+        // A fire no session took yet waits: say where.
+        if let Some(f) = self.fire.as_ref().filter(|f| !f.delivered) {
+            then.push_str(&format!(
+                "; held: no session named {:?} is running here to take its fire for {}",
+                self.session_name,
+                when(f.slot_ms, &tz)
+            ));
+        }
         WatchRow {
             id: self.id.clone(),
             session: self.session.clone(),
@@ -740,12 +749,15 @@ mod tests {
         assert_eq!(u.len(), 1);
         assert!(u[0].text.contains("fired for Sat 5 Dec 8:47 AM EST"), "{}", u[0].text);
         assert!(u[0].text.contains("It missed 2 earlier fires since Thu 3 Dec 8:47 AM EST"), "{}", u[0].text);
+        let row = &s.list(None)[0].targets[0];
+        assert!(row.contains("; held: no session named \"Feedback intake\" is running here to take its fire for Sat 5 Dec 8:47 AM EST"), "{row}");
         // Still no session by the next slot: folded in, not sent twice.
         assert!(s.tick(ms("2026-12-06T14:00:00Z")));
         let u = s.untaken();
         assert_eq!(u.len(), 1);
         assert!(u[0].text.contains("It missed 3 earlier fires since Thu 3 Dec"), "{}", u[0].text);
         s.delivered(&id, None, ms("2026-12-06T14:00:00Z"));
+        assert!(!s.list(None)[0].targets[0].contains("held"));
         assert!(s.tick(ms("2026-12-07T14:00:00Z")));
         assert!(!s.untaken()[0].text.contains("missed"));
     }
