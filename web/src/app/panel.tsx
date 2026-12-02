@@ -4,18 +4,20 @@
 // right third, below Needs you.
 //
 // - The chief of staff is always the first tab: the reader's staff room
-//   with its own agents (#1275), its messages and its box. Its head says
-//   where it runs and whether a message is heard now (#1342); while it's
-//   asleep or no session leads it, the room offers to run it elsewhere
-//   (#1453, #1472), and while it runs, Restart (#1500); with no room yet,
-//   Start (#1341, ./panel-staff.tsx).
-// - An agent's tab is its session: its transcript (an agent block's
-//   Markdown, its tool calls folded to a line; a terminal's last lines in a
-//   well), read from its machine through the page's own connection while
-//   the tab is open, never through control (#1271); Claude Code in a
-//   terminal, its conversation read from its transcript file and folded the
-//   same way (#1591), never its screen; `v` shows the pane itself, live, in
-//   a well. It stays where you scrolled; at the bottom, it follows. Its composer writes to it as the peek did: an
+//   with its own agents (#1275), its messages and its box: Chat, and
+//   Terminal where its lead runs in a terminal (an agent block has none,
+//   #1793). Its head says where it runs and whether a message is heard now
+//   (#1342); while it's asleep or no session leads it, the room offers to
+//   run it elsewhere (#1453, #1472), and while it runs, Restart is in its ⋯
+//   (#1500, #1793); with no room yet, Start (#1341, ./panel-staff.tsx).
+// - An agent's tab is its session: its transcript, drawn as its agent
+//   block draws it (AgentLog, #1793), read from its machine through the
+//   page's own connection while the tab is open, never through control
+//   (#1271): an agent block's state; Claude Code in a terminal, its
+//   conversation, read from its transcript file (#1591), never its screen;
+//   a terminal's shell, its last lines in a well. Terminal (`v`) shows the pane itself, live, in a well: only a
+//   terminal's, as an agent block runs its agent with no screen. It stays
+//   where you scrolled; at the bottom, it follows. Its composer writes to it as the peek did: an
 //   agent block at its next tool call, a terminal typed with Enter, a
 //   cloud workspace's session in its thread; Silence and Stop sit beside
 //   it. A teammate's session, or one on a machine this page doesn't reach,
@@ -47,7 +49,7 @@ import { pastedName } from "../shared/chat/files";
 import { upload } from "../shared/chat/files-upload";
 import { Composer } from "../shared/kit/composer";
 import { receiptLine, type Receipt } from "../shared/kit/need-row";
-import { CHIEF_KEY, Panel, PanelNote, panelKey, Transcript, type AgentPanelProps, type PanelHead, type PanelTarget, type PanelView } from "../shared/kit/panel";
+import { CHIEF_KEY, Panel, PanelNote, panelKey, type AgentPanelProps, type PanelHead, type PanelTarget, type PanelView } from "../shared/kit/panel";
 import type { State } from "../shared/kit/state-mark";
 import type { TabItem } from "../shared/kit/tabs";
 import { Well } from "../shared/kit/well";
@@ -63,10 +65,12 @@ import type { Fleet, FleetPane } from "../shell/fleet";
 import { activityOf, kindOf, shortHost } from "../shell/fleet-model";
 import { boardLead, leadAwake, type LeadAwake, type OvPane, type Standing } from "../shell/fleet-overview";
 import { store } from "../shell/upload";
+import { AgentLog, entriesOf, type Entry } from "../shell/blocks/agent-log";
+import type { AgentState } from "../shell/blocks/agent";
 import { answerItem, readInbox } from "../platform/inbox";
 import { boot } from "./machine-page";
 import { paneOwner, receiptOf, sessionName, yours } from "./needs";
-import { StaffMove, StaffRestart, StaffStart } from "./panel-staff";
+import { StaffMove, StaffStart, useStaffRestart } from "./panel-staff";
 import type { AppSession } from "./session";
 import { NeedsYou } from "./needs-list";
 
@@ -100,6 +104,8 @@ interface Shown {
   flush?: boolean;
   view?: PanelView;
   onView?: (v: PanelView) => void;
+  views?: readonly PanelView[];
+  more?: MenuItem[];
 }
 
 /** It asks, it failed, it works, or it's quiet: what a tile says of a pane. */
@@ -228,6 +234,8 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
       head={shown.head}
       view={shown.view}
       onView={shown.onView}
+      views={shown.views}
+      more={shown.more}
       floors={surfacesFor().floor}
       lede={note || shown.lede ? (
         <>
@@ -277,7 +285,7 @@ function TerminalWell({ machine, pane, watch }: { machine: string; pane: number;
 /** The chief of staff's tab: its room, or Start. */
 function useChief(on: boolean, place: Place, picked: PanelView | undefined, setView: (v: PanelView) => void): { shown: Shown; room: ChatRoom | null } {
   // Its room first: it's where you talk to it.
-  const view = picked ?? "transcript";
+  const view = picked ?? "chat";
   const { fleet, project, hostedIn } = place;
   const { projectName } = usePlatformApi();
   const r = chat.rooms.find((x) => x.staff && x.project === project) ?? null;
@@ -287,7 +295,12 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
   const at = leadAwake(lead, l && fleet.hostById(l.machine));
   const head = chiefHead(at);
   const pane = lead?.peek.lead;
-  const term = on && pane && surfacesFor().terminal ? { machine: pane.machine ?? pane.host, pane: pane.id } : null;
+  // Its terminal where it runs in one: started as an agent block, it has
+  // none to show (#1793).
+  const block = pane && fleet.panes.find((p) => p.host === pane.host && p.id === pane.id)?.info.type === "agent";
+  const term = on && pane && !block && surfacesFor().terminal ? { machine: pane.machine ?? pane.host, pane: pane.id } : null;
+  const runs = on && r?.project && (at.state === "awake" || at.state === "idle" || at.state === "unknown") ? at.machine : undefined;
+  const restart = useStaffRestart(project, fleet, hostedIn, runs);
   if (!on) return { shown: { head, body: null }, room: null };
   if (!r) {
     const body =
@@ -306,18 +319,20 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
   const lede =
     (at.state === "asleep" || at.state === "none") && r.project ? (
       <StaffMove key={at.state === "asleep" ? at.machine : ""} project={r.project} fleet={fleet} hostedIn={hostedIn} asleepOn={at.state === "asleep" ? at.machine : undefined} />
-    ) : (at.state === "awake" || at.state === "idle" || at.state === "unknown") && r.project ? (
-      <StaffRestart key={at.machine} project={r.project} fleet={fleet} hostedIn={hostedIn} runsOn={at.machine} />
-    ) : undefined;
+    ) : (
+      restart.card
+    );
   const terminal = term && view === "terminal";
   return {
     room: r,
     shown: {
       head,
       lede,
+      more: restart.item ? [restart.item] : undefined,
       flush: !terminal,
       view: term ? view : undefined,
       onView: term ? setView : undefined,
+      views: ["chat", "terminal"],
       body: terminal ? (
         <TerminalWell machine={term.machine} pane={term.pane} />
       ) : (
@@ -367,21 +382,28 @@ function useThread(t: Extract<PanelTarget, { kind: "thread" }> | null): { shown:
 const AT_END_PX = 24;
 
 /** A transcript that opens at its newest line and follows it as it grows,
- * while you're at the bottom: scrolled up, it stays where you are (#1591). */
-function Tail({ children, text }: { children: ComponentChildren; text: string }) {
+ * while you're at the bottom: scrolled up, it stays where you are (#1591).
+ * It follows its size, so a tool call opened at the bottom keeps it there. */
+function Tail({ children }: { children: ComponentChildren }) {
   const ref = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
-  useEffect(() => {
-    const box = ref.current?.closest<HTMLElement>("[data-panel-body]");
-    if (!box) return;
-    const on = () => (atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight <= AT_END_PX);
-    box.addEventListener("scroll", on, { passive: true });
-    return () => box.removeEventListener("scroll", on);
-  }, []);
   useLayoutEffect(() => {
-    const box = ref.current?.closest<HTMLElement>("[data-panel-body]");
-    if (box && atEnd.current) box.scrollTop = box.scrollHeight;
-  }, [text]);
+    const el = ref.current;
+    const box = el?.closest<HTMLElement>("[data-panel-body]");
+    if (!el || !box) return;
+    const on = () => (atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight <= AT_END_PX);
+    const follow = () => {
+      if (atEnd.current) box.scrollTop = box.scrollHeight;
+    };
+    follow();
+    box.addEventListener("scroll", on, { passive: true });
+    const grows = new ResizeObserver(follow);
+    grows.observe(el);
+    return () => {
+      box.removeEventListener("scroll", on);
+      grows.disconnect();
+    };
+  }, []);
   return <div ref={ref}>{children}</div>;
 }
 
@@ -404,11 +426,13 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
   const block = hosted?.card.block && /^\d+$/.test(hosted.card.block) ? Number(hosted.card.block) : null;
   // Where its lines are read: its pane, else its cloud workspace's block while the box runs.
   const read = pane ? { host: pane.host, id: pane.id } : box?.state === "connected" && block !== null && !hosted?.card.parked ? { host: box.name, id: block } : null;
-  // An agent block's lines (a cloud workspace's too) are its transcript, in Markdown.
+  // An agent block (a cloud workspace's too) is its transcript: the block's
+  // own state, drawn as the block draws it (#1793).
   const md = pane ? pane.info.type === "agent" : !!hostedId;
+  const blockState = useBlock(fleet, md ? read : null);
   // Claude Code in a terminal: its conversation, not its screen (#1591).
   const convoOf = !!pane && !md && kindOf(pane) === "agent";
-  const lines = useLines(fleet, convoOf ? null : read, md);
+  const lines = useLines(fleet, convoOf || md ? null : read);
   const convo = useConversation(fleet, convoOf ? read : null);
 
   // Ended: its agent exited, its cloud session is done, or its pane is gone from a machine the page reaches.
@@ -420,10 +444,11 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
   const todo = useTodo(ended && t ? t : null, hostName, project);
   // Its terminal first (#1617); ended, its transcript, which says when.
   const view = picked ?? (ended ? "transcript" : "terminal");
+  const said = surfacesFor().transcript === "said";
 
-  const [said, setSaid] = useState<{ key: string; text: string } | null>(null);
+  const [told, setTold] = useState<{ key: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const say = (text: string) => setSaid({ key, text });
+  const say = (text: string) => setTold({ key, text });
 
   if (!t) return { head: { name: "", rung: "" }, body: null };
   const machineName = host?.name ?? (hosted?.card.workspace_name || pane?.host);
@@ -445,8 +470,10 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
           : { status: far ? "far" : "reading" }),
   };
 
-  // The terminal: the pane itself, live, in a well, where the page draws one.
-  const term = pane && surfacesFor().terminal && api.LiveWork ? { machine: t.machine, pane: pane.id } : null;
+  // The terminal: the pane itself, live, in a well, where the page draws
+  // one. A terminal's only: an agent block runs its agent with no screen
+  // (an ACP adapter's pipes), so it has none to show (#1793).
+  const term = pane && pane.info.type !== "agent" && surfacesFor().terminal && api.LiveWork ? { machine: t.machine, pane: pane.id } : null;
   if (term && view === "terminal")
     return { head, view, onView: setView, body: <TerminalWell machine={term.machine} pane={term.pane} watch={team} /> };
 
@@ -465,11 +492,21 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
       says = "Its pane is gone from its machine, so its lines are too.";
     }
   }
-  const text = convoOf ? (convo && "markdown" in convo ? convo.markdown : "") : (tail?.join("\n") ?? "");
+  const text = tail?.join("\n") ?? "";
   const body = (
     <>
-      <Tail key={key} text={text}>
-        {convoOf && read ? (
+      <Tail key={key}>
+        {md && read ? (
+          blockState ? (
+            <div class="agent-log k-panel-log" data-panel-transcript={key} data-panel-live="">
+              <AgentLog entries={blockState.entries} from={blockState.entries_from} id={read.id} folded said={said} />
+              {blockState.status === "working" && !blockState.pending.length && !blockState.asks.some((a) => !a.accepted) && <div class="agent-working">Working…</div>}
+              {blockState.queued.length > 0 && <div class="agent-note">Queued: {blockState.queued.join(" · ")}</div>}
+            </div>
+          ) : (
+            <PanelNote data-panel-transcript={key}>Reading its transcript…</PanelNote>
+          )
+        ) : convoOf && read ? (
           !convo ? (
             <PanelNote data-panel-conversation="reading">Reading its conversation…</PanelNote>
           ) : "none" in convo ? (
@@ -482,10 +519,15 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
               )}
             </PanelNote>
           ) : (
-            <Transcript text={text} data-panel-transcript={key} data-panel-conversation={convo.session} data-panel-live="" />
+            <div class="agent-log k-panel-log" data-panel-transcript={key} data-panel-conversation={convo.session} data-panel-live="">
+              <AgentLog entries={convo.entries} id={pane!.id} folded said={said} />
+            </div>
           )
         ) : md && tail?.length ? (
-          <Transcript text={text} data-panel-transcript={key} data-panel-live={read ? "" : undefined} />
+          // A cloud workspace's, its box parked: its last answer.
+          <div class="agent-log k-panel-log" data-panel-transcript={key}>
+            <AgentLog entries={entriesOf(text)} id={0} folded said={said} />
+          </div>
         ) : (
           <Well>
             <pre data-panel-transcript={key} data-panel-live={read ? "" : undefined}>
@@ -499,9 +541,9 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
           </PanelNote>
         )}
       </Tail>
-      {said?.key === key && (
+      {told?.key === key && (
         <p class="dim" role="status" data-panel-said>
-          {said.text}
+          {told.text}
         </p>
       )}
     </>
@@ -675,8 +717,8 @@ function useTodo(t: Extract<PanelTarget, { kind: "agent" }> | null, host: string
   return found ?? (kept.current?.key === key ? kept.current.item : null);
 }
 
-/** A pane's last lines, read from its machine while the tab is open and the page is shown; `md`: they're Markdown. */
-function useLines(fleet: Fleet, at: { host: string; id: number } | null, md: boolean): string[] | null {
+/** A terminal's last lines, read from its machine while the tab is open and the page is shown. */
+function useLines(fleet: Fleet, at: { host: string; id: number } | null): string[] | null {
   const [lines, setLines] = useState<string[] | null>(null);
   const key = at ? `${at.host}:${at.id}` : "";
   useEffect(() => {
@@ -690,7 +732,7 @@ function useLines(fleet: Fleet, at: { host: string; id: number } | null, md: boo
         const text = res.ok && res.text ? await res.text() : "";
         const all = text.split("\n").map((l) => l.trimEnd());
         while (all.length && !all[all.length - 1]) all.pop();
-        if (live) setLines(lastLines(all, md, LINES));
+        if (live) setLines(lastLines(all, false, LINES));
       } catch {
         // Its machine isn't reachable now: the lines it had stay.
       }
@@ -701,8 +743,39 @@ function useLines(fleet: Fleet, at: { host: string; id: number } | null, md: boo
       live = false;
       clearInterval(t);
     };
-  }, [key, md]);
+  }, [key]);
   return lines;
+}
+
+/** An agent block's state (`GET /api/blocks/N`, a viewer's), read from its
+ * machine while the tab is open and the page is shown: its entries, as its
+ * block draws them (#1793). */
+function useBlock(fleet: Fleet, at: { host: string; id: number } | null): AgentState | null {
+  const [state, setState] = useState<AgentState | null>(null);
+  const key = at ? `${at.host}:${at.id}` : "";
+  useEffect(() => {
+    setState(null);
+    if (!at) return;
+    let live = true;
+    const read = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const res = await fleet.request(at.host, "GET", `/api/blocks/${at.id}`);
+        if (!res.ok) return;
+        const d = await res.json<{ state?: AgentState }>();
+        if (live && Array.isArray(d.state?.entries)) setState(d.state);
+      } catch {
+        // Its machine isn't reachable now: what it had stays.
+      }
+    };
+    void read();
+    const t = setInterval(() => void read(), LINES_EVERY_MS);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [key]);
+  return state;
 }
 
 /** A terminal's Claude Code conversation as its machine reads it from the
@@ -710,7 +783,7 @@ function useLines(fleet: Fleet, at: { host: string; id: number } | null, md: boo
  * its tab is open: its Markdown comes again only when it grew. `none` says
  * why there's none to show: no conversation found, or a machine too old to
  * read one. */
-type Convo = { session: string; markdown: string } | { none: string };
+type Convo = { session: string; entries: Entry[] } | { none: string };
 
 function useConversation(fleet: Fleet, at: { host: string; id: number } | null): Convo | null {
   const [convo, setConvo] = useState<Convo | null>(null);
@@ -737,7 +810,8 @@ function useConversation(fleet: Fleet, at: { host: string; id: number } | null):
           setConvo({ none: c.why ?? "No Claude Code conversation was found in this terminal." });
         } else if (c.markdown != null) {
           rev = c.rev;
-          setConvo({ session: c.session, markdown: c.markdown });
+          // Its entries; a machine before #1793 gives only its Markdown.
+          setConvo({ session: c.session, entries: (c.entries as Entry[] | undefined) ?? entriesOf(c.markdown) });
         }
       } catch {
         // Its machine isn't reachable now: what it had stays.

@@ -5501,7 +5501,13 @@ rev: string,
 /**
  * None when it's the rev asked for (or none was found).
  */
-markdown?: string | null, why?: string | null, };
+markdown?: string | null, 
+/**
+ * The same conversation as an agent block's entries (its state's
+ * `entries`), with the Markdown: the agent panel draws them as the
+ * block does (Arugula #1793).
+ */
+entries?: unknown[], why?: string | null, };
 
 export type PaneInfo = { id: number, 
 /**

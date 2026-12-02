@@ -78,8 +78,13 @@ impl Panels {
 /// there), as Markdown unless it's still at `rev`. Blocking: it reads the
 /// file.
 pub fn read(pane: PaneId, session: Option<&str>, rev: Option<&str>) -> PaneConversation {
-    let none =
-        |why: &str| PaneConversation { session: None, rev: String::new(), markdown: None, why: Some(why.into()) };
+    let none = |why: &str| PaneConversation {
+        session: None,
+        rev: String::new(),
+        markdown: None,
+        entries: None,
+        why: Some(why.into()),
+    };
     let Some(session) = session else {
         return none("No Claude Code conversation is running in this terminal that Arugula knows of.");
     };
@@ -101,20 +106,25 @@ pub fn read(pane: PaneId, session: Option<&str>, rev: Option<&str>) -> PaneConve
     // What was read, as long as the file was just after.
     let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or_default();
     let now = format!("{session}:{len}");
-    let markdown = (rev != Some(now.as_str())).then(|| markdown(f.follow.entries(false)));
-    PaneConversation { session: Some(session.to_owned()), rev: now, markdown, why: None }
+    let (markdown, entries) = if rev == Some(now.as_str()) {
+        (None, None)
+    } else {
+        let entries = cut_all(f.follow.entries(false));
+        let json = entries.iter().filter_map(|e| serde_json::to_value(e).ok()).collect();
+        (Some(Transcript::from_entries(entries).markdown()), Some(json))
+    };
+    PaneConversation { session: Some(session.to_owned()), rev: now, markdown, entries, why: None }
 }
 
-/// `entries` as an agent block's Markdown, each tool call's output cut to
-/// its last [`OUTPUT`] bytes.
-fn markdown(mut entries: Vec<Entry>) -> String {
+/// `entries`, each tool call's output cut to its last [`OUTPUT`] bytes.
+fn cut_all(mut entries: Vec<Entry>) -> Vec<Entry> {
     for e in &mut entries {
         if let Entry::Tool(t) = e {
             cut(&mut t.output);
             cut(&mut t.text);
         }
     }
-    Transcript::from_entries(entries).markdown()
+    entries
 }
 
 /// `s`'s last [`OUTPUT`] bytes, from a line's start, after a line that
@@ -156,9 +166,16 @@ mod tests {
         let first = read(9002, Some("s"), None);
         let md = first.markdown.unwrap();
         assert!(md.contains("## You\n\nhello"), "{md}");
-        // The same rev: no Markdown.
+        // And as an agent block's entries, which the panel draws (#1793).
+        let entries = first.entries.unwrap();
+        assert_eq!(
+            (entries[0]["type"].as_str(), entries[0]["text"].as_str()),
+            (Some("user"), Some("hello")),
+            "{entries:?}"
+        );
+        // The same rev: no Markdown, no entries.
         let same = read(9002, Some("s"), Some(&first.rev));
-        assert_eq!((same.rev.as_str(), same.markdown), (first.rev.as_str(), None));
+        assert_eq!((same.rev.as_str(), same.markdown, same.entries), (first.rev.as_str(), None, None));
         // Appended: the whole of it again, at a new rev.
         std::fs::write(&path, format!("{USER}\n{REPLY}\n")).unwrap();
         let next = read(9002, Some("s"), Some(&first.rev));

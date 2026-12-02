@@ -133,7 +133,7 @@ test("moving through the rows peeks each asker in the panel beside it: an agent'
   await away(page);
   await page.keyboard.press("j");
   await expect(panel.locator('[data-tab^="agent:"]')).toHaveAttribute("aria-selected", "true");
-  await expect(panel.locator("[data-panel-terminal]")).toBeVisible({ timeout: 20_000 });
+  await expect(panel.locator("[data-panel-transcript]")).toBeVisible({ timeout: 20_000 });
   await page.keyboard.press("j");
   await expect(row(page, "prp_cos")).toHaveAttribute("data-selected", "true");
   await expect(panel.locator('[data-tab="chief"]')).toHaveAttribute("aria-selected", "true");
