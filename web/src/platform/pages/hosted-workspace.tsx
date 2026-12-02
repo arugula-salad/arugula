@@ -32,7 +32,7 @@ import { useSubscribe } from "../../shared/ui/hooks";
 import { workspaceTone, type Tone } from "../swarm";
 import { Missing } from "./project";
 import { Time } from "../../shared/ui/time";
-import { SIZES, sizeOf, type Size } from "../settings/workspace-size";
+import { FREE_IN_BETA, SIZES, sizeOf, type Size } from "../settings/workspace-size";
 import { mayWrite } from "./issues";
 import { InferenceKeys, Previews, Secrets, WorkspaceActions, type Spec } from "./hosted-manage";
 import { ExternalIcon } from "../../shared/ui/icons";
@@ -311,6 +311,9 @@ function NewWorkspace({ project: id, close }: { project: string; close: () => vo
       <form onSubmit={(e) => void submit(e)} data-hosted-new-form>
         <h2>Create a cloud workspace</h2>
         <p class="dim">Its box is made now and joins the project in a minute or two. Its repos, packages and setup script come after, with Edit on its page or <code>arugula cloud edit</code>.</p>
+        <p class="dim" data-hosted-new-price>
+          {FREE_IN_BETA}
+        </p>
         <label>
           Name
           <input autofocus required value={name} placeholder="dev" data-hosted-new-name onInput={(e) => setName(e.currentTarget.value)} />
@@ -321,7 +324,7 @@ function NewWorkspace({ project: id, close }: { project: string; close: () => vo
             <label key={s.size} class="control-check">
               <input type="radio" name="size" value={s.size} checked={size === s.size} data-hosted-new-size={s.size} onChange={() => setSize(s.size)} />
               <span>
-                {s.label} <span class="dim">· {s.per_hour} an hour while it runs</span>
+                {s.label}
               </span>
             </label>
           ))}

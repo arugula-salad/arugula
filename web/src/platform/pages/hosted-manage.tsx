@@ -141,7 +141,7 @@ function EditSpec({ p, w, close, saved }: { p: PlatformProject; w: Workspace; cl
             <label key={z.size} class="control-check">
               <input type="radio" name="size" value={z.size} checked={size === z.size} data-hosted-edit-size={z.size} onChange={() => setSize(z.size)} />
               <span>
-                {z.label} <span class="dim">· {z.per_hour} an hour while it runs</span>
+                {z.label}
               </span>
             </label>
           ))}

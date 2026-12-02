@@ -15,10 +15,13 @@ import { StateChip } from "../../shared/ui/state-chip";
 export type Size = "small" | "large";
 
 /** Each size, as the platform's `Size` is built (compute/template.rs). */
-export const SIZES: { size: Size; label: string; box: string; per_hour: string }[] = [
-  { size: "small", label: "Small: 2 vCPU, 2 GiB", box: "2 vCPU, 2 GiB", per_hour: "$0.13" },
-  { size: "large", label: "Large: 8 vCPU, 8 GiB", box: "8 vCPU, 8 GiB", per_hour: "$0.53" },
+export const SIZES: { size: Size; label: string; box: string }[] = [
+  { size: "small", label: "Small: 2 vCPU, 2 GiB", box: "2 vCPU, 2 GiB" },
+  { size: "large", label: "Large: 8 vCPU, 8 GiB", box: "8 vCPU, 8 GiB" },
 ];
+
+/** What a workspace costs, as the pricing page says (Arugula #1757). */
+export const FREE_IN_BETA = "Free in the beta: 2 workspaces, 60 hours a month.";
 
 /** A spec's size: small unless it says (a small spec leaves it out). */
 export const sizeOf = (spec: { size?: string }): Size => (spec.size === "large" ? "large" : "small");
@@ -94,8 +97,7 @@ export function WorkspaceSize({ p }: { p: PlatformProject }) {
       more={
         <>
           <p>
-            Small is 2 vCPU and 2 GiB, large 8 vCPU and 8 GiB, enough for a Rust build. While its box runs, small costs about{" "}
-            {SIZES[0].per_hour} an hour and large about {SIZES[1].per_hour}, at E2B's prices; a paused box costs nothing.
+            Small is 2 vCPU and 2 GiB, large 8 vCPU and 8 GiB, enough for a Rust build. {FREE_IN_BETA}
           </p>
           <p>
             A rebuild makes its box again from its spec: its disk starts over. Agent sessions on it carry on in the new box, from their
