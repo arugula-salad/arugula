@@ -98,7 +98,7 @@
       "type": "object"
     },
     "AnsweredAsk": {
-      "description": "An ask that was answered, kept in the row's history.",
+      "description": "An ask that was answered, or withdrawn, kept in the row's history.",
       "properties": {
         "answer": {
           "type": "string"
@@ -118,14 +118,14 @@
           "type": "string"
         },
         "kind": {
-          "description": "An agent's card on the row's issue (Arugula #1469): `todo` (its\n`question` is what it asked to be done, its `answer` Done or\nCan't) or `approval` (Approve or Deny). None: a board ask.",
+          "description": "An agent's card on the row's issue (Arugula #1469): `todo` (its\n`question` is what it asked to be done, its `answer` Done or\nCan't) or `approval` (Approve or Deny); `withdrawn` (Arugula\n#1627): a board ask taken back unanswered, its `answer`\n[`ASK_WITHDRAWN`], `answered_by` who took it back (a person, or an\nagent and its machine) and `note` why.\nNone: a board ask answered.",
           "type": [
             "string",
             "null"
           ]
         },
         "note": {
-          "description": "A to-do's note, as its record keeps it, for its person alone.",
+          "description": "A to-do's note, as its record keeps it, for its person alone; a\nwithdrawn ask's, for everyone who reads the row.",
           "type": [
             "string",
             "null"
@@ -3620,6 +3620,19 @@
       "required": [
         "project"
       ],
+      "type": "object"
+    },
+    "WithdrawAsk": {
+      "additionalProperties": false,
+      "description": "[`BOARD_ROW_ASK_WITHDRAW`]'s and [`AGENT_BOARD_ROW_ASK_WITHDRAW`]'s body: why it is taken back, on one line of\nat most [`ASK_NOTE_MAX`] characters (\"answered in chat: A, see seq 362\").",
+      "properties": {
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "WorkItems": {

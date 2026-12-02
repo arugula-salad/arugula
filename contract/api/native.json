@@ -194,6 +194,11 @@
       "request": "AnswerAsk",
       "response": "BoardView"
     },
+    "POST /api/boards/{id}/rows/{row}/ask/withdraw": {
+      "handler": "crates/platform/src/boards/asks.rs#withdraw_route",
+      "request": "WithdrawAsk",
+      "response": "BoardView"
+    },
     "POST /api/boards/{id}/attachments": {
       "handler": "crates/platform/src/boards.rs#attach_route",
       "request": "AttachRow",

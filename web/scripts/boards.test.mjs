@@ -707,6 +707,8 @@ test("the agents' items on a board's issues: by row, oldest first; who they wait
   assert.deepEqual(answeredWords({ kind: "approval", question: "Start?", answer: "Approve" }), { verb: "answered", what: "Approve" });
   assert.deepEqual(answeredWords({ kind: "todo", question: "Rotate the key", answer: "Done", note: "in 1Password" }), { verb: "did", what: "Rotate the key", note: "in 1Password" });
   assert.deepEqual(answeredWords({ kind: "todo", question: "Rotate the key", answer: "Can't" }), { verb: "couldn't do", what: "Rotate the key", note: undefined });
+  // A withdrawn ask (Arugula #1627) is never an answer: it says why.
+  assert.deepEqual(answeredWords({ kind: "withdrawn", question: "Ship it?", answer: "Withdrawn", note: "answered in chat: A, see seq 362" }), { verb: "withdrew the ask", what: "Ship it?", note: "answered in chat: A, see seq 362" });
 });
 
 test("a board's lead line says when its lead isn't reachable", () => {

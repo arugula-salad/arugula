@@ -90,6 +90,12 @@ pub const BOARD_ROW_LANE: &str = "/api/boards/{id}/rows/{row}/lane";
 /// `POST` [`AnswerAsk`]: the person an ask names answers it, or an owner or
 /// editor for them. A machine and its agents never do.
 pub const BOARD_ASK_ANSWER: &str = "/api/boards/{id}/asks/{ask}/answer";
+/// `POST` [`WithdrawAsk`]: a person takes back the row's open ask (Arugula
+/// #1627): the one who asked (or whose agent did), the person it names, or
+/// an owner or editor. As [`AGENT_BOARD_ROW_ASK_WITHDRAW`]: it closes with
+/// the note and no answer, and leaves Needs you. Answered [`BoardView`]; 403
+/// for anyone else, 409 when the row has no open ask.
+pub const BOARD_ROW_ASK_WITHDRAW: &str = "/api/boards/{id}/rows/{row}/ask/withdraw";
 /// `POST`, no body: a person presses **Run this board** (Arugula #1416), and
 /// control puts the board's "Run this board" card, with its defaults, in
 /// their staff room, answered [`BoardRunAsked`]. One card per board: an open
@@ -182,6 +188,15 @@ pub fn agent_board_lead(id: &str) -> String {
 /// (`boards.write`). It reads the answer from the board; there is no route
 /// for it to answer.
 pub const AGENT_BOARD_ROW_ASK: &str = "/api/daemon/boards/{id}/rows/{row}/ask";
+
+/// `POST` [`WithdrawAsk`]: an agent takes back the row's open ask
+/// (Arugula #1627, `boards.write`), as when its person answered in chat:
+/// only an agent on the machine whose agent asked it (403 for another
+/// machine's, or a person's ask); a person has [`BOARD_ROW_ASK_WITHDRAW`]. It closes with the note in the row's
+/// history, as [`ASK_WITHDRAWN`], and leaves Needs you; it answers nothing
+/// and approves nothing. Answered [`BoardView`]; 409 when the row has no
+/// open ask.
+pub const AGENT_BOARD_ROW_ASK_WITHDRAW: &str = "/api/daemon/boards/{id}/rows/{row}/ask/withdraw";
 
 /// `PUT` [`HoldRow`] and `DELETE`, as [`BOARD_ROW_HOLD`] for an agent
 /// (`boards.write`); the mark says an agent made it.
@@ -323,6 +338,16 @@ pub fn agent_board_row_ask(id: &str, row: &str) -> String {
     format!("/api/daemon/boards/{id}/rows/{row}/ask")
 }
 
+/// [`BOARD_ROW_ASK_WITHDRAW`] for `row` of `id`.
+pub fn board_row_ask_withdraw(id: &str, row: &str) -> String {
+    format!("/api/boards/{id}/rows/{row}/ask/withdraw")
+}
+
+/// [`AGENT_BOARD_ROW_ASK_WITHDRAW`] for `row` of `id`.
+pub fn agent_board_row_ask_withdraw(id: &str, row: &str) -> String {
+    format!("/api/daemon/boards/{id}/rows/{row}/ask/withdraw")
+}
+
 /// [`AGENT_BOARD_ROW_HOLD`] for `row` of `id`.
 pub fn agent_board_row_hold(id: &str, row: &str) -> String {
     format!("/api/daemon/boards/{id}/rows/{row}/hold")
@@ -421,6 +446,11 @@ pub const ASK_OPTIONS_MAX: usize = 4;
 pub const ASK_OPTION_MAX: usize = 80;
 /// How many answered asks a row carries, newest first.
 pub const ASKED_SHOWN: usize = 3;
+/// A withdrawn ask's note (Arugula #1627), on one line.
+pub const ASK_NOTE_MAX: usize = 280;
+/// A withdrawn ask's `answer` in its row's history ([`AnsweredAsk`] of kind
+/// `withdrawn`): never one of its options, and never the person's.
+pub const ASK_WITHDRAWN: &str = "Withdrawn";
 
 /// What a row points at. `None` is free text. The ids are the platform's:
 /// `fi_…` (a mirrored PR or issue), `iss_…`, `run_…`, `hw_…`, `pdc_…` (a
@@ -1941,7 +1971,7 @@ pub struct Ask {
     pub link: Option<String>,
 }
 
-/// An ask that was answered, kept in the row's history.
+/// An ask that was answered, or withdrawn, kept in the row's history.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "BoardAnsweredAsk"))]
@@ -1954,11 +1984,16 @@ pub struct AnsweredAsk {
     pub answered_at: u64,
     /// An agent's card on the row's issue (Arugula #1469): `todo` (its
     /// `question` is what it asked to be done, its `answer` Done or
-    /// Can't) or `approval` (Approve or Deny). None: a board ask.
+    /// Can't) or `approval` (Approve or Deny); `withdrawn` (Arugula
+    /// #1627): a board ask taken back unanswered, its `answer`
+    /// [`ASK_WITHDRAWN`], `answered_by` who took it back (a person, or an
+    /// agent and its machine) and `note` why.
+    /// None: a board ask answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub kind: Option<String>,
-    /// A to-do's note, as its record keeps it, for its person alone.
+    /// A to-do's note, as its record keeps it, for its person alone; a
+    /// withdrawn ask's, for everyone who reads the row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub note: Option<String>,
@@ -2235,6 +2270,18 @@ pub struct AnswerAsk {
     pub option: Option<String>,
     #[serde(default)]
     pub text: Option<String>,
+}
+
+/// [`BOARD_ROW_ASK_WITHDRAW`]'s and [`AGENT_BOARD_ROW_ASK_WITHDRAW`]'s body: why it is taken back, on one line of
+/// at most [`ASK_NOTE_MAX`] characters ("answered in chat: A, see seq 362").
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "BoardWithdrawAsk"))]
+#[serde(deny_unknown_fields)]
+pub struct WithdrawAsk {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub note: Option<String>,
 }
 
 /// An issue as a starter writes it: `#N`, `owner/repo#N` or `IDENT-N`.
@@ -3011,7 +3058,11 @@ fn lane_text<'a>(out: &mut String, title: &str, rows: impl Iterator<Item = &'a R
         if r.ask.is_none()
             && let Some(a) = r.asked.first()
         {
-            let line = format!("answered: {} → {}", a.question, a.answer);
+            let line = match (a.kind.as_deref(), a.note.as_deref().filter(|n| !n.is_empty())) {
+                (Some("withdrawn"), Some(note)) => format!("withdrawn: {} ({note})", a.question),
+                (Some("withdrawn"), None) => format!("withdrawn: {}", a.question),
+                _ => format!("answered: {} → {}", a.question, a.answer),
+            };
             *out += &format!("      {}\n", fit(&line, TEXT_WIDTH - 6));
         }
         if let Some(s) = r.sessions.last() {
@@ -4106,8 +4157,15 @@ Done: People can sign up.
             kind: None,
             note: None,
         }];
-        let text = render(&view(lanes(vec![(Lane::Review, vec![r])])));
+        let text = render(&view(lanes(vec![(Lane::Review, vec![r.clone()])])));
         assert!(text.contains("      answered: Ship it? → Yes\n"), "{text}");
+        // A withdrawn ask never reads as an answer (Arugula #1627).
+        r.asked[0].answer = ASK_WITHDRAWN.into();
+        r.asked[0].kind = Some("withdrawn".into());
+        r.asked[0].note = Some("answered in chat".into());
+        let text = render(&view(lanes(vec![(Lane::Review, vec![r])])));
+        assert!(text.contains("      withdrawn: Ship it? (answered in chat)\n"), "{text}");
+        assert!(!text.contains("→"), "{text}");
     }
 
     #[test]

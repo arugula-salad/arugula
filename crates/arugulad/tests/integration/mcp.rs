@@ -3634,6 +3634,7 @@ async fn an_agent_reads_and_writes_a_board() {
             "link_doc",
             "unlink_doc",
             "ask",
+            "withdraw_ask",
             "note",
             "hold",
             "release_row",

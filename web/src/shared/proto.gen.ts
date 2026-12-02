@@ -332,17 +332,22 @@ added: number,
 attached: number, board: BoardView, };
 
 /**
- * An ask that was answered, kept in the row's history.
+ * An ask that was answered, or withdrawn, kept in the row's history.
  */
 export type BoardAnsweredAsk = { id: string, question: string, answer: string, asked_by: string, answered_by: string, answered_at: number, 
 /**
  * An agent's card on the row's issue (Arugula #1469): `todo` (its
  * `question` is what it asked to be done, its `answer` Done or
- * Can't) or `approval` (Approve or Deny). None: a board ask.
+ * Can't) or `approval` (Approve or Deny); `withdrawn` (Arugula
+ * #1627): a board ask taken back unanswered, its `answer`
+ * [`ASK_WITHDRAWN`], `answered_by` who took it back (a person, or an
+ * agent and its machine) and `note` why.
+ * None: a board ask answered.
  */
 kind?: string, 
 /**
- * A to-do's note, as its record keeps it, for its person alone.
+ * A to-do's note, as its record keeps it, for its person alone; a
+ * withdrawn ask's, for everyone who reads the row.
  */
 note?: string, };
 

@@ -1219,8 +1219,9 @@ function Answered({ asked }: { asked: BoardAnsweredAsk[] }) {
     <details class="board-asked" data-board-asked={asked.length}>
       <summary class="dim">Answered ({asked.length})</summary>
       {asked.map((q) => (
-        <p key={q.id} class="board-asked-one">
+        <p key={q.id} class="board-asked-one" data-board-asked-kind={q.kind ?? "ask"}>
           {q.question} <b>{q.answer}</b> <span class="dim">· {q.answered_by}, {day(q.answered_at)}</span>
+          {q.kind === "withdrawn" && q.note && <span class="dim"> · {q.note}</span>}
         </p>
       ))}
     </details>
