@@ -7181,7 +7181,7 @@
         "readOnlyHint": false,
         "title": "Watch for something to happen"
       },
-      "description": "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It arrives as a follow-up when it fires, once unless standing: an event watch that stays live, firing at most once per every (5m) with every event since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo linked to Arugula's GitHub App, else wait with pr; head (a sha): only that commit's checks count; without it, a PR whose head just moved waits for the new head; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why, 200 characters) comes back when it fires or expires. This machine's own (agent.idle, pane.exited; match {\"pane\": \"4\"}; pane.output.matched adds pattern, a regex on new lines) need no account. If it already happened, create says so, no watch. A watch belongs to this Claude Code session, not its pane. Needs Arugula's hooks in a terminal, or an agent block.\n- create {event?, every?, exclude_self?, expires?, from?, head?, match?, note?, parent?, pr?, room?, run?, session?, standing?, until?}: Wake this session when a PR, a hosted session, a chat room, a run or a deploy gets somewhere, or an event happens (an agent or a pane on this machine's too). End your turn after.\n- list {all?}: This session's live watches (all: every session's on this machine).\n- cancel {all?, id?}: Cancel one of this session's watches by id, or all of them.\n- types: The event types create's event takes: what each means, its match fields, and whether this machine can watch it now.\n- events {after?, limit?, project?, types?}: A project's event log after a number, oldest first: a line each, whole with types; cut at 24 KB, so read on.",
+      "description": "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It arrives as a follow-up when it fires, once unless standing: an event watch that stays live, firing at most once per every (5m) with every event since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo linked to Arugula's GitHub App, else wait with pr; head (a sha): only that commit's checks count; without it, a PR whose head just moved waits for the new head; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why, 200 characters) comes back when it fires or expires. This machine's own (agent.idle, pane.exited; match {\"pane\": \"4\"}; pane.output.matched adds pattern, a regex on new lines) need no account. If it already happened, create says so, no watch. It belongs to this Claude Code session, not its pane: needs Arugula's hooks, or an agent block.\n- create {event?, every?, exclude_self?, expires?, from?, head?, match?, note?, parent?, pr?, room?, run?, session?, standing?, until?}: Make a watch on the targets above, then end your turn.\n- list {all?}: This session's live watches (all: every session's on this machine).\n- cancel {all?, id?}: Cancel a watch of this session's by id, or all.\n- types: The event types create takes: each one's meaning, match fields, and whether this machine can watch it.\n- events {after?, limit?, project?, types?}: A project's event log after a number, a line each (whole with types), cut at 24 KB.\n- digest {after?, max_bytes?, project?}: What's new for you since after (a digest's next), in a few KB: posts told to you, watch fires, merges, deploys, issues, asks answered, what's live.",
       "inputSchema": {
         "$defs": {
           "PrList": {
@@ -7202,11 +7202,12 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
           "after": {
-            "default": 0,
-            "description": "events: Events numbered after this: 0 for the oldest kept, or the last\nread's next_after.",
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
+            "default": null,
+            "description": "events: Events numbered after this: 0 for the oldest kept, or the last\nread's next_after. digest: The last digest's next. Without it: the last hour.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "all": {
             "default": false,
@@ -7273,7 +7274,8 @@
               "list",
               "cancel",
               "types",
-              "events"
+              "events",
+              "digest"
             ],
             "type": "string"
           },
@@ -7293,6 +7295,16 @@
             "description": "create: With event: field and value pairs the event must have, from the\ntype's match fields ({\"issue\": \"#12\"}). Without project, a type that\nmatches on it gets the current project's, so #N is its issue.",
             "type": [
               "object",
+              "null"
+            ]
+          },
+          "max_bytes": {
+            "default": null,
+            "description": "digest: The most the answer's lines may be, in bytes (default 8000, at most\n24000): cut short, its next reads on from the cut.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -7326,7 +7338,7 @@
           },
           "project": {
             "default": null,
-            "description": "events: The project (prj_… or its name). Default: the current project.",
+            "description": "events, digest: The project (prj_… or its name). Default: the current project.",
             "type": [
               "string",
               "null"
