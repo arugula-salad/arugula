@@ -366,7 +366,7 @@ class HomeState(project: Project?, fleet: HomeFleet, model: HomeModel, inbox: Li
         // project, those placed nowhere on your own machines (the core's rule).
         val shown = project.shown
         val panes = fleet.machines.flatMap { m ->
-            (m.panes + m.agents).filter { p -> shown.shows(p.sessionProject, p.onIssueProject, m.machine.yours) }.map { m to it }
+            (m.panes + m.agents + m.blocks).filter { p -> shown.shows(p.sessionProject, p.onIssueProject, m.machine.yours) }.map { m to it }
         }
 
         for ((m, p) in panes) if (p.needsYou) needs += paneNeed(m, p)

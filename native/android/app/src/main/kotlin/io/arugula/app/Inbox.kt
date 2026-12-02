@@ -241,7 +241,7 @@ fun HomeFleet.paneOf(i: InboxItem): Pair<MachineSession, PaneRow>? {
     if (s.type != "pane") return null
     val m = find(s.machine ?: return null) ?: return null
     val id = s.pane?.trimStart('%')?.toIntOrNull() ?: return null
-    return (m.panes + m.agents).firstOrNull { it.id == id }?.let { m to it }
+    return m.pane(id)?.let { m to it }
 }
 
 /**

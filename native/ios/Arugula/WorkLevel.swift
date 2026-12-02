@@ -14,18 +14,20 @@ import SwiftUI
 enum WorkSlot: Identifiable {
     case terminal(MachineSession, PaneRow)
     case block(MachineSession, PaneRow)
+    /// A Doc, a PR, a board, changes: its card (#1795).
+    case card(MachineSession, PaneRow)
     case hosted(SessionWave.Row)
 
     init(_ p: Peeked) {
         switch p {
-        case .pane(let m, let row): self = row.type == "agent" ? .block(m, row) : .terminal(m, row)
+        case .pane(let m, let row): self = row.isBlock ? .card(m, row) : row.type == "agent" ? .block(m, row) : .terminal(m, row)
         case .hosted(let s): self = .hosted(s)
         }
     }
 
     var peeked: Peeked {
         switch self {
-        case .terminal(let m, let p), .block(let m, let p): .pane(m, p)
+        case .terminal(let m, let p), .block(let m, let p), .card(let m, let p): .pane(m, p)
         case .hosted(let s): .hosted(s)
         }
     }
@@ -123,8 +125,8 @@ struct WorkLevel: View {
     /// as Needs you reads it.
     private func need(_ slot: WorkSlot) -> Need? {
         switch slot {
-        case .terminal(let m, let row), .block(let m, let row):
-            let p = (m.agents + m.panes).first { $0.id == row.id } ?? row
+        case .terminal(let m, let row), .block(let m, let row), .card(let m, let row):
+            let p = m.row(row.id) ?? row
             guard p.needsYou else { return nil }
             let text = p.reason?.headline.isEmpty == false ? p.reason!.headline : (p.ask?.message ?? "")
             return Need(
@@ -311,6 +313,9 @@ struct WorkPane: View {
                 WorkTerminal(session: m, pane: p)
             case .block(let m, let p):
                 BlockSlot(session: m, pane: p)
+            case .card(let m, let p):
+                BlockCard(session: m, row: p)
+                Spacer(minLength: 0)
             case .hosted(let s):
                 HostedSlot(control: control, session: s)
             }
@@ -326,7 +331,7 @@ struct WorkPane: View {
     private func facts(_ standing: Standing) -> String {
         var bits = [slot.peeked.place]
         switch slot {
-        case .terminal(_, let p), .block(_, let p):
+        case .terminal(_, let p), .block(_, let p), .card(_, let p):
             if let b = p.branch { bits.append("⎇ \(b)") }
         case .hosted:
             break
@@ -452,6 +457,97 @@ struct BlockSlot: View {
             await look()
         } catch {
             problem = describe(error)
+        }
+    }
+}
+
+/// A block the app has no view of its own for (a Doc, a PR, a board,
+/// changes: Arugula #1795), as a card: its KINDS row's glyph and word, a line
+/// of where it is, and Open on the web, which opens it on the web client's
+/// page of its machine. What it asks is answered as any pane's is, under
+/// Needs you or over the Work level. `compact`: the glyph and its name only,
+/// for an iPad's tab drawn whole.
+struct BlockCard: View {
+    @ObservedObject var session: MachineSession
+    let row: PaneRow
+    var compact = false
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        if compact {
+            VStack(spacing: 6) {
+                Image(systemName: Self.symbol(row)).font(.system(size: 18)).foregroundStyle(PaneLook.tone(row).color)
+                Text(row.name).font(Face.ui(12, "SemiBold")).foregroundStyle(Palette.fg).lineLimit(2).multilineTextAlignment(.center)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Palette.surface)
+            .contentShape(Rectangle())
+            .onTapGesture { open() }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("block-card-\(row.id)")
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: Self.symbol(row))
+                        .font(.system(size: 20))
+                        .foregroundStyle(PaneLook.tone(row).color)
+                        .frame(width: 28)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Caps(row.word ?? row.type ?? "block")
+                        if let line = row.line, !line.isEmpty {
+                            Text(line).font(Face.mono(11)).foregroundStyle(Palette.subtle).lineLimit(1).truncationMode(.middle)
+                        }
+                        if row.needsYou, let h = row.reason?.headline, !h.isEmpty {
+                            Text(h).font(Face.ui(13)).foregroundStyle(Palette.fg).lineLimit(2)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                Button("Open on the web") { open() }
+                    .buttonStyle(AnswerButton())
+                    .accessibilityIdentifier("block-web-\(row.id)")
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.void)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("block-card-\(row.id)")
+        }
+    }
+
+    private func open() {
+        Task { if let u = await Self.web(session, row) { openURL(u) } }
+    }
+
+    /// The block on the web client: its machine's page, at the pane, in its
+    /// session's project when it has one.
+    static func web(_ session: MachineSession, _ row: PaneRow) async -> URL? {
+        guard let origin = await Platform.origin(session.control) else { return nil }
+        let project = row.session_project.map { "p/\($0.id)/" } ?? ""
+        return URL(string: "\(project)machines/\(session.machine.id)?pane=\(row.id)", relativeTo: origin.appending(path: ""))?.absoluteURL
+    }
+
+    /// The SF Symbol for a KINDS glyph (`PANE_GLYPH`'s names); a kind this
+    /// build doesn't know gets a plain one.
+    static func symbol(_ row: PaneRow) -> String {
+        if row.work == "issue" { return "smallcircle.filled.circle" }
+        switch row.glyph {
+        case "browser": return "globe"
+        case "editor": return "chevron.left.forwardslash.chevron.right"
+        case "diff": return "plusminus"
+        case "file": return "doc.text"
+        case "remote": return "network"
+        case "workspace": return "square.stack.3d.up"
+        case "app": return "app"
+        case "pr": return "arrow.triangle.pull"
+        case "invite": return "envelope"
+        case "agents": return "person.2"
+        case "doc": return "doc.richtext"
+        case "chat", "team_chat": return "bubble.left.and.bubble.right"
+        case "board": return "rectangle.split.3x1"
+        default: return "square.dashed"
         }
     }
 }
