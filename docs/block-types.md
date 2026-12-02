@@ -333,10 +333,15 @@ the kind doesn't have, fails the typecheck
 (`web/src/shell/blocks/typed-views.check.ts` pins that). The wrapper does
 the rest of a `BlockView`: showing and hiding, updates, `text` (what it
 draws, unless you pass `text`), `title` (its `KINDS` word, unless you pass
-`title`), focus and disposal, and draws a broken block's error. `Body` also
-gets `id`, `shown` (some client draws it now) and the page's `client`. A
-`Body` that leaves `client` out of its props is ready for a sandboxed frame
-later.
+`title`), focus and disposal, and draws a broken block's error.
+
+A plain view takes `ViewProps<K>` alone, as the note does: `id`, `state`,
+`call` and `shown` (some client draws it now). Start there. Everything it
+does goes through `call`, so it needs no `client`, and the same `Body` can
+draw in a sandboxed frame later (an embed, #1801). Take
+`ViewProps<K> & { client: Client }` only when it does something only the
+page can (opens a block beside itself, reads Arugula cloud as the person
+looking): the board and file views do.
 
 A kind whose renderer owns its element (a terminal-like one) uses
 `registerBlock` and a `BlockView` instead; the agent and browser blocks do.
