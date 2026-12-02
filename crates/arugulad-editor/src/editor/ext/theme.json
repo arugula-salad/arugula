@@ -18,18 +18,18 @@
     "editorLineNumber.activeForeground": "#dbe4ec",
     "editorIndentGuide.background1": "#212b35",
     "editorWhitespace.foreground": "#303a44",
-    "editorWidget.background": "#08121b",
-    "editorGroupHeader.tabsBackground": "#08121b",
+    "editorWidget.background": "#0f1922",
+    "editorGroupHeader.tabsBackground": "#0f1922",
     "editorGroup.border": "#212b35",
     "tab.activeBackground": "#01080f",
-    "tab.inactiveBackground": "#08121b",
+    "tab.inactiveBackground": "#0f1922",
     "tab.activeForeground": "#dbe4ec",
     "tab.inactiveForeground": "#9ba8b5",
     "tab.border": "#050e17",
     "tab.activeBorderTop": "#78ce57",
-    "sideBar.background": "#08121b",
+    "sideBar.background": "#0f1922",
     "sideBar.foreground": "#bbc6d1",
-    "sideBarSectionHeader.background": "#08121b",
+    "sideBarSectionHeader.background": "#0f1922",
     "activityBar.background": "#050e17",
     "activityBar.foreground": "#78ce57",
     "activityBar.inactiveForeground": "#9ba8b5",
@@ -162,7 +162,7 @@
         "variable.parameter"
       ],
       "settings": {
-        "foreground": "#ec6c5f"
+        "foreground": "#ec6e61"
       }
     },
     {
@@ -200,7 +200,7 @@
         "support.macro"
       ],
       "settings": {
-        "foreground": "#ec6c5f"
+        "foreground": "#ec6e61"
       }
     },
     {
@@ -225,7 +225,7 @@
         "markup.deleted"
       ],
       "settings": {
-        "foreground": "#ec6c5f"
+        "foreground": "#ec6e61"
       }
     },
     {
@@ -233,7 +233,7 @@
         "invalid"
       ],
       "settings": {
-        "foreground": "#ec6c5f"
+        "foreground": "#ec6e61"
       }
     }
   ]
