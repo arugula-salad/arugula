@@ -38,6 +38,8 @@ struct Fake {
     /// What the daemon said on its relay socket, and what's for it to hear.
     said: Arc<Mutex<Vec<Value>>>,
     outbox: Arc<Mutex<Vec<String>>>,
+    /// The project's linked repos (`owner/name`), as control lists them.
+    repos: Arc<Mutex<Vec<String>>>,
 }
 
 impl Fake {
@@ -84,6 +86,10 @@ async fn any(State(f): State<Fake>, req: Request) -> Response {
         ("POST", ["api", "daemon", "watches"]) => {
             let n = f.asked("POST /api/daemon/watches").len() - 1;
             Json(json!({ "id": format!("wch_{n}"), "state": "live", "expires_ms": 1 })).into_response()
+        }
+        ("GET", ["api", "projects", "prj_1", "repos"]) => {
+            let repos: Vec<Value> = f.repos.lock().unwrap().iter().map(|r| json!({ "full_name": r })).collect();
+            Json(json!({ "repos": repos })).into_response()
         }
         ("PUT", ["api", "daemon", "chat", "mention-state"]) => Json(json!({})).into_response(),
         ("GET", ["api", "daemon", "boards", "brd_1"]) => Json(board_view()).into_response(),
@@ -403,6 +409,8 @@ fn a_cards_answer_wakes_the_conversation_that_asked_with_no_watch() {
     let _ = std::fs::remove_dir_all(&tmp);
     let bin = tmp.join("agents/claude/node_modules/.bin");
     std::fs::create_dir_all(&bin).unwrap();
+    // The asker works in a repo: a start from one that doesn't has its own rules (Arugula #1787).
+    git(&tmp, &["init", "-q", "-b", "main"]);
     let acp = bin.join("claude-agent-acp");
     std::fs::write(&acp, format!("#!/bin/sh\nexec {PYTHON} {} \"$@\"\n", fake())).unwrap();
     std::fs::set_permissions(&acp, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -485,6 +493,7 @@ fn an_agent_supersedes_withdraws_and_reads_its_card_and_says_where_to_answer_it(
     let tmp = std::env::temp_dir().join(format!("arugula-withdraw-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
+    git(&tmp, &["init", "-q", "-b", "main"]);
     let d = Daemon::child_in(&[], &[], |state| enroll(state, &url));
     d.wait_for("the daemon on the relay", || f.said.lock().unwrap().iter().any(|v| v["t"] == "ops"));
     let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": tmp, "title": "Chief of staff",
@@ -557,6 +566,8 @@ fn an_agent_blocks_to_do_is_its_pane_waiting_on_you_until_the_answer_reaches_the
     let _ = std::fs::remove_dir_all(&tmp);
     let bin = tmp.join("agents/claude/node_modules/.bin");
     std::fs::create_dir_all(&bin).unwrap();
+    // The asker works in a repo: a start from one that doesn't has its own rules (Arugula #1787).
+    git(&tmp, &["init", "-q", "-b", "main"]);
     let acp = bin.join("claude-agent-acp");
     std::fs::write(&acp, format!("#!/bin/sh\nexec {PYTHON} {} \"$@\"\n", fake())).unwrap();
     std::fs::set_permissions(&acp, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -747,6 +758,12 @@ fn fake_adapter(agents: &Path, kind: &str, bin: &str) {
 }
 
 fn world(name: &str, codex: bool) -> World {
+    world_in(name, codex, false)
+}
+
+/// `clone`: this machine's home holds a clone of `acme/widgets`, for a start
+/// from an asker in no repo (Arugula #1787).
+fn world_in(name: &str, codex: bool, clone: bool) -> World {
     let f = Fake::default();
     let (rt, url) = serve(f.clone());
     let tmp = std::env::temp_dir().join(format!("arugula-cards-{name}-{}", std::process::id()));
@@ -765,7 +782,19 @@ fn world(name: &str, codex: bool) -> World {
         fake_adapter(&agents, "codex", "codex-acp");
     }
     let agents_dir = agents.display().to_string();
-    let d = Daemon::child_in(&[], &[("ARUGULA_AGENTS_DIR", &agents_dir)], |state| enroll(state, &url));
+    let home = tmp.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    if clone {
+        let bare = tmp.join("acme/widgets.git");
+        git(&tmp, &["clone", "-q", "--bare", work.to_str().unwrap(), bare.to_str().unwrap()]);
+        git(&tmp, &["clone", "-q", bare.to_str().unwrap(), home.join("dev/acme/widgets").to_str().unwrap()]);
+    }
+    let home_dir = home.display().to_string();
+    let mut env = vec![("ARUGULA_AGENTS_DIR", agents_dir.as_str())];
+    if clone {
+        env.push(("HOME", home_dir.as_str()));
+    }
+    let d = Daemon::child_in(&[], &env, |state| enroll(state, &url));
     d.wait_for("the daemon on the relay", || f.said.lock().unwrap().iter().any(|v| v["t"] == "ops"));
     let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": work, "title": "Chief of staff",
         "prompt": "hello" });
@@ -1080,6 +1109,69 @@ fn a_task_from_a_block_in_a_directory_that_is_no_repo_starts_there() {
     let block = a["block"].as_u64().unwrap();
     let cwd = w.d.get(&format!("/api/blocks/{block}"))["state"]["cwd"].as_str().unwrap().to_owned();
     assert_eq!(Path::new(&cwd).canonicalize().unwrap(), plain.canonicalize().unwrap(), "{cwd}");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
+
+/// Arugula #1787: a chief of staff in a directory that is no repo, and this
+/// machine's clone of the project's repo. The asker "Scratch" is in the plain
+/// directory; control says the project links `repos`.
+fn scratch_asker(w: &World, repos: &[&str]) -> u64 {
+    *w.f.repos.lock().unwrap() = repos.iter().map(|r| (*r).to_owned()).collect();
+    let plain = w.tmp.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let config =
+        json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": plain, "title": "Scratch", "prompt": "hi" });
+    let asker = w.d.open_with(json!({ "type": "agent", "config": config }));
+    w.d.wait(asker, "idle");
+    asker
+}
+
+#[test]
+fn a_start_from_a_chief_of_staff_outside_a_repo_starts_in_a_worktree_of_the_projects_clone() {
+    let w = world_in("start-no-repo", true, true);
+    let asker = scratch_asker(&w, &["acme/widgets"]);
+    let ask = Mcp::bridge(&w.d, Some(asker));
+    let out = ask
+        .call("ask_approval", json!({ "action": "start", "issue": "#12", "why": "it's next", "project": "prj_1" }))
+        .unwrap();
+    assert!(out.to_string().contains("Asked for approval"), "{out}");
+    let sent = &w.f.asked("POST /api/daemon/projects/prj_1/proposals")[0];
+    assert_eq!(sent["proposal"]["repo"], "acme/widgets", "the card names the clone: {sent}");
+    let mut op = json!({ "ask": "prp_0", "action": "start",
+        "issue": { "id": "iss_12", "number": 12, "title": "Fix the login" } });
+    op["op"] = json!("agents.approved");
+    op["project"] = json!("prj_1");
+    op["session"] = json!("Scratch");
+    op["pane"] = json!(asker);
+    w.f.send(json!({ "t": "op", "id": "s-plain", "op": op }));
+    w.d.wait_for("its answer", || w.f.answer("s-plain").is_some());
+    let a = w.f.answer("s-plain").unwrap();
+    assert_eq!(a["answer"], "approved", "{a}");
+    let block = a["block"].as_u64().unwrap();
+    let b = w.d.get(&format!("/api/blocks/{block}"));
+    let cwd = b["state"]["cwd"].as_str().unwrap();
+    assert_eq!(b["state"]["worktree"], cwd, "{b}");
+    assert_ne!(Path::new(cwd).canonicalize().unwrap(), w.tmp.join("plain").canonicalize().unwrap(), "{cwd}");
+    let top = git(Path::new(cwd), &["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    let clone = w.tmp.join("home/dev/acme/widgets/.git");
+    assert_eq!(Path::new(&top).canonicalize().unwrap(), clone.canonicalize().unwrap(), "{top}");
+    assert_eq!(git(Path::new(cwd), &["branch", "--show-current"]), "feat/12-fix-the-login");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
+
+#[test]
+fn a_start_from_outside_a_repo_with_no_clone_here_is_refused_when_asked_and_raises_no_card() {
+    let w = world("start-no-clone", true);
+    let asker = scratch_asker(&w, &[]);
+    let ask = Mcp::bridge(&w.d, Some(asker));
+    let err = ask
+        .call("ask_approval", json!({ "action": "start", "issue": "#12", "why": "it's next", "project": "prj_1" }))
+        .unwrap_err();
+    assert!(
+        err.contains(" has no clone of the project's repo, and you work in no repo, so the card wasn't raised"),
+        "{err}"
+    );
+    assert_eq!(w.cards(), 0, "no card reached control");
     let _ = std::fs::remove_dir_all(&w.tmp);
 }
 

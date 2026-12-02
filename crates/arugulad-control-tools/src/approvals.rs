@@ -357,6 +357,13 @@ pub(crate) async fn ask_approval(c: &Call<'_>, a: AskApprovalArgs) -> Out {
         .ok_or("your block has no session name for the card: give its tab a name")?;
     let cards = cards_of(c, me, &blocks).await?;
     let project = c.current_project(a.project.as_deref()).await?;
+    // Arugula #1787: a start from an agent in no repo works in this machine's
+    // clone of the project's repo, which the card names; with none, the card
+    // isn't raised, where its Approve could only fail.
+    let mut proposal = proposal;
+    if let Proposal::Start { repo, .. } = &mut proposal {
+        *repo = arugulad_base::approvals::start_place(c.app(), &session, me, &project, vec![], true).await?.1;
+    }
     let conversation = arugulad_base::agent_mentions::asking(c.app(), me).await;
     let what = waits_line(&proposal, &cards);
     let mut body =
