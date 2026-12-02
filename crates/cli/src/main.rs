@@ -565,7 +565,7 @@ enum Command {
     /// this daemon pins (or updates an older one), and for Claude Code adds
     /// Arugula's MCP server, so it can start its helpers as panes, and its
     /// hooks (`arugula hooks install`), so a terminal Claude's questions
-    /// come to cards. Says what changed. Getting started's Agents step does the same.
+    /// come to cards. Says what changed. Getting started's "Use Claude Code with Arugula" does the same.
     Setup(cmd::setup::Args),
     /// Join stdin and stdout to this daemon's socket.
     ///

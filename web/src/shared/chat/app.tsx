@@ -58,7 +58,7 @@ export function ChatApp({ route, fit, scope }: { route: ChatRoute; fit?: ChatFit
     note = (
       <EmptyState
         title="Chat is off for you."
-        why="A team owner turns it on for the team under Teams, on your machines page: its channels, messages and threads."
+        why="A team owner turns it on for the team in its Team settings: its channels, messages and threads."
       />
     );
   return (
