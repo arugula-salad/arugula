@@ -535,7 +535,9 @@ export function uiOf(t: Record<string, string>, dark: boolean): Ui {
       bg: t.well,
       fg: t["well-ink"],
       dim: t["well-dim"],
-      surface: t.canvas,
+      // A section's, as the panes beside an editor block are (--surface
+      // aliased --section before Lift 7, #1780).
+      surface: t.section,
       letterbox: t.rail,
       raised: t["card-raised"],
       "raised-hover": mix(t["card-raised"], t.ink, 0.08),
