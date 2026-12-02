@@ -25,9 +25,9 @@
 use std::time::Duration;
 
 use arugula_control_wire::chat::{
-    AGENT_REPLIES, AGENT_ROOMS, AGENT_SEARCH, ChatPin, ChatReached, ChatReaction, ChatStaffReach, ChatSystem, LeadRoom, MAX_FILE_BYTES,
-    MAX_FILES, SYSTEM_VIA, agent_files, agent_held, agent_machine_sessions, agent_messages, agent_pin, agent_reactions,
-    agent_room_lead, agent_staff_room, agent_thread_agents, pins_line, reactions_line, system_text,
+    AGENT_REPLIES, AGENT_ROOMS, AGENT_SEARCH, ChatPin, ChatReached, ChatReaction, ChatStaffReach, ChatSystem, LeadRoom,
+    MAX_FILE_BYTES, MAX_FILES, SYSTEM_VIA, agent_files, agent_held, agent_machine_sessions, agent_messages, agent_pin,
+    agent_reactions, agent_room_lead, agent_staff_room, agent_thread_agents, pins_line, reactions_line, system_text,
 };
 use reqwest::Method;
 use rmcp::handler::server::common::schema_for_type;
@@ -1034,11 +1034,8 @@ fn reach_note(v: &Value) -> String {
     let whys = v["unreached_why"].as_array().map_or(&[][..], Vec::as_slice);
     let why_of = |w: &str| whys.iter().any(|y| y["word"].as_str() == Some(w));
     let outside = staff.as_ref().map_or(&[][..], |r| r.outside.as_slice());
-    let words: Vec<&str> = u
-        .iter()
-        .filter_map(Value::as_str)
-        .filter(|w| !why_of(w) && !outside.iter().any(|o| o == w))
-        .collect();
+    let words: Vec<&str> =
+        u.iter().filter_map(Value::as_str).filter(|w| !why_of(w) && !outside.iter().any(|o| o == w)).collect();
     if !words.is_empty() {
         s += &format!(" (@{} reached nobody there)", words.join(", @"));
     }
