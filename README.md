@@ -10,7 +10,7 @@ terminals; the browser, the desktop app and your phone draw them. Claude
 Code, Codex and plain shells sit side by side as panes, on every machine
 you've connected.
 
-![A recording: Claude Code asks to run cargo test, the request appears in Needs you on the Overview in the browser and on a phone, and it's allowed from the phone](https://arugula.io/img/arugula-loop-10s.gif)
+![A recording: Claude Code fixes a flaky test on a laptop, asks to commit, and the commit is approved from a phone](https://arugula.io/img/arugula-loop-10s.gif)
 
 - **Any agent, on any machine.** On app.arugula.io, the Overview is
   where a project opens: each board in one row, with the tickets in
@@ -77,7 +77,7 @@ you've connected.
   (`code --install-extension arugula.arugula-editor`), or `arugula editors
   install` puts in the daemon's own copy.
 
-[![A tour of the Overview: a project's three boards, one row each, then the Launch v1 board with an agent on each ticket in flight, then ticket #14's agent and shell, live, and back out](https://arugula.io/img/dive.gif)](https://arugula.io)
+[![A tour: the Overview, then the Launch board, then Claude Code at work on ticket #14 on a laptop, its commit approved from a phone, and a teammate watching it land from her own laptop](https://arugula.io/img/arugula-tour.gif)](https://arugula.io)
 
 Linux (x86_64, arm64), macOS (Apple silicon and Intel) and Windows 10 and 11
 (x86_64).
