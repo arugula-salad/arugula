@@ -43,7 +43,8 @@ import { usePlatformApi, type ChatNav, type PlatformApi, type PlatformTeam } fro
 import { Count } from "../ui/state-chip";
 import { Row } from "../kit/row";
 import { AGENTS_GROUP, AgentsSection, agentOrder, movedByKey, useAgentRooms } from "./agents-section";
-import { isAgentRoom, isAgentsRoom, isBoardChannel, isStaffRoom } from "./agent-rooms";
+import { agentName } from "../agent-name";
+import { inAgents, isAgentRoom, isAgentsRoom, isBoardChannel, isStaffRoom } from "./agent-rooms";
 import { AgentAbout } from "./agent-about";
 import { composerLine } from "./tags";
 import { placeLayouts } from "../place-layout";
@@ -126,7 +127,8 @@ function groupsOf(store: ChatStore, api: PlatformApi, dragging: boolean, scope?:
   const sb = store.sidebar;
   const out: Group[] = [];
   const label = (r: ChatRoom) => roomLabel(r, api);
-  const all = store.rooms.filter((r) => inScope(r, scope));
+  // The agents' rooms have no team: a project's page lists them by project, so they can be placed (Arugula #1753).
+  const all = store.rooms.filter((r) => inScope(r, scope) || (!!scope?.project && inAgents(r, scope.project)));
   const starred = present(sb.starred, all);
   if (starred.length || dragging) {
     out.push({ key: STARRED, title: "★ Starred", rooms: ordered(starred, sortOf(sb, STARRED), label), none: "Drag a room here, or star it.", drop: STARRED, sort: "name" });
@@ -393,7 +395,7 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
             <span class="chat-sigil">{roomSigil(r)}</span>
           )
         }
-        title={roomLabel(r, api)}
+        title={scope?.project && isStaffRoom(r, scope.project) ? `${agentName({ role: "chief" })} · ${scope.name}` : roomLabel(r, api)}
         meta={[
           r.with?.dnd && (
             <span class="chat-dnd" title={`${r.with.name} has paused notifications`} aria-label="Paused notifications" data-dnd>
@@ -416,7 +418,7 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
             setDragging(null);
             setOver(null);
           },
-          onContextMenu: (e: MouseEvent) => openRoomMenu(e, store, r, api.toast, [leaveItem(store, r, api)].filter((x) => x !== null)),
+          onContextMenu: (e: MouseEvent) => openRoomMenu(e, store, r, api.toast, [r.staff ? null : leaveItem(store, r, api)].filter((x) => x !== null)),
         }}
         onClick={(e) => {
           if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

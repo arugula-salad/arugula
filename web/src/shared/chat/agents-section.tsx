@@ -17,8 +17,9 @@ import { Count } from "../ui/state-chip";
 import { ChevronIcon } from "../ui/icons";
 import { agentName } from "../agent-name";
 import { counted, bold, read } from "./unread";
+import { placed } from "./sidebar";
 import { agentRooms, type AgentRooms, type BoardChannel } from "./agent-rooms";
-import { toggleGroup } from "./sections";
+import { openRoomMenu, toggleGroup } from "./sections";
 import { useProjectBoards } from "./project-boards";
 import { IdChip } from "../kit/avatar";
 
@@ -32,7 +33,7 @@ export const movedByKey = () => Date.now() - movedAt < 1500;
 /** The section's rooms, for the keys that move through the rooms. */
 export function useAgentRooms(store: ChatStore, project: string | undefined): AgentRooms | null {
   const list = useProjectBoards(project, true);
-  return project ? agentRooms(store.rooms, list ?? [], project) : null;
+  return project ? agentRooms(store.rooms, list ?? [], project, placed(store.sidebar)) : null;
 }
 
 /** The rooms the section shows, in its order (for Alt+↑/↓). */
@@ -76,6 +77,8 @@ export function AgentsSection({ store, rooms, picked, projectName }: { store: Ch
     ],
     [picked, ids.join(), !!rooms.agents, !!rooms.staff],
   );
+  // Star and Move are a made room's: a board's channel not yet opened has none.
+  const menu = (r: ChatRoom | undefined) => (r ? { onContextMenu: (e: MouseEvent) => openRoomMenu(e, store, r, api.toast) } : undefined);
   const linkOf = (r: ChatRoom | undefined) => (r ? nav.roomHref(r.id) : undefined);
   const unread = [rooms.staff, rooms.agents, ...rooms.open.map((c) => c.room)].reduce((n, r) => n + (r?.unread ?? 0), 0);
   const channel = (c: BoardChannel, closed = false) => {
@@ -105,7 +108,7 @@ export function AgentsSection({ store, rooms, picked, projectName }: { store: Ch
             <span class={`chat-lead-dot presence-dot presence-${lead ? "active" : "offline"}`} data-board-lead={lead ? "" : undefined} title={lead ? "It has a lead" : "No lead yet"} />
           ),
         ].filter(Boolean)}
-        line={{ title: `#${c.board.title}: its lead, its workers and its people` }}
+        line={{ title: `#${c.board.title}: its lead, its workers and its people`, ...menu(r) }}
         onClick={(e) => {
           if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
           e.preventDefault();
@@ -144,7 +147,7 @@ export function AgentsSection({ store, rooms, picked, projectName }: { store: Ch
               }
               title={`${agentName({ role: "chief" })} · ${projectName}`}
               meta={counted(rooms.staff) > 0 ? [<Count for="you">{counted(rooms.staff)}</Count>] : undefined}
-              line={{ title: "Only you and your chief of staff" }}
+              line={{ title: "Only you and your chief of staff", ...menu(rooms.staff) }}
               onClick={(e) => {
                 if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
                 e.preventDefault();
@@ -163,7 +166,7 @@ export function AgentsSection({ store, rooms, picked, projectName }: { store: Ch
               lead={<span class="chat-sigil">#</span>}
               title="agents"
               meta={counted(rooms.agents) > 0 ? [<Count for={rooms.agents.mentions ? "mention" : "you"}>{counted(rooms.agents)}</Count>] : undefined}
-              line={{ title: "#agents: work across boards, such as deploys, merge order and holds" }}
+              line={{ title: "#agents: work across boards, such as deploys, merge order and holds", ...menu(rooms.agents) }}
               onClick={(e) => {
                 if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
                 e.preventDefault();
