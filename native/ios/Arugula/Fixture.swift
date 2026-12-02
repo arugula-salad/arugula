@@ -2,8 +2,9 @@
 // with no sign-in and no machine, for screenshots on a simulator (#1795):
 //   xcrun simctl launch booted io.arugula.ios -fixture session
 //   xcrun simctl io booted screenshot cards.png
-// `session` is a session's tab stacked, as an iPhone shows it; `work` is the
-// Work level of the block that asks, with its question over it.
+// `session` is a session's tab stacked, as an iPhone shows it; `needs` is the
+// Overview's Needs you, as HomeState merges it; `work` is the Work level of
+// the block that asks, with its question over it.
 
 #if DEBUG
 import SwiftUI
@@ -71,6 +72,7 @@ struct FixtureScreen: View {
             if let m = session {
                 switch name {
                 case "work": work(m)
+                case "needs": needs(m)
                 default: SessionScreen(session: m, id: 1, shown: nil, tab: 10, last: nil) { _ in }
                 }
             } else {
@@ -78,6 +80,30 @@ struct FixtureScreen: View {
             }
         }
         .onAppear { session = Fixture.session() }
+    }
+
+    /// Needs you, as home merges it from the machines and draws its rows.
+    private func needs(_ m: MachineSession) -> some View {
+        let fleet = HomeFleet()
+        fleet.load(fixture: [m])
+        let project = try? JSONDecoder().decode(Projects.Project.self, from: Data(#"{"id": "prj_fixture", "name": "Arugula"}"#.utf8))
+        let state = project.map { HomeState(project: $0, fleet: fleet, model: model) } ?? HomeState()
+        return List {
+            Section {
+                ForEach(state.needs) { n in
+                    VStack(alignment: .leading, spacing: 8) {
+                        NeedRow(need: n)
+                        NeedAnswer(need: n, control: m.control, model: model) { _ in }
+                    }
+                    .voidRow()
+                }
+            } header: {
+                Caps("\(NEEDS_YOU) · \(state.needs.count)")
+            }
+        }
+        .voidList()
+        .navigationTitle("Overview")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     /// The asking block's Work level: its question over it, as WorkLevel draws one.

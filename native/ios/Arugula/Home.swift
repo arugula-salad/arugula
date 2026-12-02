@@ -123,6 +123,11 @@ final class HomeFleet: ObservableObject {
     private var watching: [String: AnyCancellable] = [:]
     private static let atOnce = 4
 
+    #if DEBUG
+    /// The fixture's machines (Fixture.swift), as if reached.
+    func load(fixture: [MachineSession]) { machines = fixture }
+    #endif
+
     func load(_ control: Control) async {
         guard let d = try? await control.get("/api/directory", as: Directory.self) else { return }
         directory = d.daemons
