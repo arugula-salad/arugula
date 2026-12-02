@@ -1791,7 +1791,11 @@ reached?: ChatReached,
 /**
  * Its tags as kept, by id: an agent's, read from its text.
  */
-tags?: Array<ChatTag>, };
+tags?: Array<ChatTag>, 
+/**
+ * In a staff room (Arugula #1784): whom its words named there.
+ */
+staff?: ChatStaffReach, };
 
 /**
  * Who's around, for one reader: themselves and everyone who shares a team
@@ -2202,6 +2206,25 @@ sorts: { [key in string]: ChatSort }, };
  * How a group's rooms are ordered.
  */
 export type ChatSort = "name" | "recent";
+
+/**
+ * What a post in a staff room (Arugula #1784) did with the people it
+ * named: only the room's person and their agents read it.
+ */
+export type ChatStaffReach = { 
+/**
+ * The room's person, by their login.
+ */
+person: string, 
+/**
+ * The `@words` of `unreached` that named another person of the
+ * project: they can't read the room, so they weren't told.
+ */
+outside?: Array<string>, 
+/**
+ * The `@word` that named the room's person, when the post pushed them.
+ */
+notified?: string, };
 
 /**
  * What a system line tells of (#119).

@@ -1006,6 +1006,25 @@ pub struct ChatUnreachedWhy {
     pub reads: Vec<String>,
 }
 
+/// What a post in a staff room (Arugula #1784) did with the people it
+/// named: only the room's person and their agents read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatStaffReach {
+    /// The room's person, by their login.
+    pub person: String,
+    /// The `@words` of `unreached` that named another person of the
+    /// project: they can't read the room, so they weren't told.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub outside: Vec<String>,
+    /// The `@word` that named the room's person, when the post pushed them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub notified: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -1049,6 +1068,10 @@ pub struct ChatPosted {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<ChatTag>>"))]
     pub tags: Vec<ChatTag>,
+    /// In a staff room (Arugula #1784): whom its words named there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub staff: Option<ChatStaffReach>,
 }
 
 /// A comment on an exported native issue, on its way to GitHub (M205): a
