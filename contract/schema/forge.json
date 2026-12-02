@@ -1785,6 +1785,10 @@
         "session": {
           "description": "The Claude Code session's id (or an agent block's, for its harness).",
           "type": "string"
+        },
+        "stays_live": {
+          "description": "A standing watch's fire (Arugula #1783): the watch stays live after\nthis message, so its session isn't told to make another. False for\na one-shot's fire and for any watch's last message; an older daemon\nignores it.",
+          "type": "boolean"
         }
       },
       "required": [
