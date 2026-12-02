@@ -758,7 +758,7 @@ async fn deliver_all(app: &App) {
             room_name: "watch".into(),
             author: "Arugula".into(),
             text,
-            watch: Some(WatchTag { id: id.clone(), session, first_prompt: None }),
+            watch: Some(WatchTag { id: id.clone(), session, first_prompt: None, stays_live: false }),
             ..AgentMention::default()
         };
         let answer = crate::agent_mentions::deliver(app, &m).await;

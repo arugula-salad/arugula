@@ -292,6 +292,12 @@ pub struct WatchTag {
     /// Claude Code conversation with it; an older daemon ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_prompt: Option<String>,
+    /// A standing watch's fire (Arugula #1783): the watch stays live after
+    /// this message, so its session isn't told to make another. False for
+    /// a one-shot's fire and for any watch's last message; an older daemon
+    /// ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stays_live: bool,
 }
 
 impl WatchTag {
@@ -566,6 +572,20 @@ mod tests {
         .unwrap();
         assert!(back.standing && back.exclude_self);
         assert_eq!((back.every_ms, back.pane.as_deref()), (Some(60_000), Some("4")));
+    }
+
+    /// A fire that keeps its watch live (Arugula #1783) says so; any other
+    /// message reads as before, so an older daemon or cloud sees no change.
+    #[test]
+    fn a_watch_tag_says_when_its_watch_stays_live() {
+        let one = WatchTag { id: "wch_1".into(), session: "c-1".into(), ..Default::default() };
+        assert_eq!(serde_json::to_value(&one).unwrap(), serde_json::json!({"id": "wch_1", "session": "c-1"}));
+        let standing = WatchTag { stays_live: true, ..one.clone() };
+        let v = serde_json::to_value(&standing).unwrap();
+        assert_eq!(v["stays_live"], true);
+        assert_eq!(serde_json::from_value::<WatchTag>(v).unwrap(), standing);
+        let old: WatchTag = serde_json::from_value(serde_json::json!({"id": "wch_1", "session": "c-1"})).unwrap();
+        assert!(!old.stays_live);
     }
 
     #[test]
