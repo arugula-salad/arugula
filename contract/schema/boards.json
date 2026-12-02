@@ -1079,6 +1079,13 @@
           },
           "type": "array"
         },
+        "environments": {
+          "description": "What runs in each of the project's environments (Arugula #1769),\nwhich the rows' [`Row::live_in`] name. Empty when nothing is known.",
+          "items": {
+            "$ref": "#/$defs/LiveEnvironment"
+          },
+          "type": "array"
+        },
         "grant": {
           "anyOf": [
             {
@@ -1837,6 +1844,149 @@
       ],
       "type": "object"
     },
+    "LiveEnvironment": {
+      "description": "What runs in one of a project's environments now, and how that is known\n(Arugula #1769): worked out on every read and never stored. Not the\nlatest successful deploy: the newest apply decides it, and one that\nfailed or is running leaves it unknown. No environment at all says\nnothing, never \"not live\".",
+      "properties": {
+        "commit": {
+          "description": "The full commit it runs; absent while it's unknown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deploy": {
+          "description": "The deploy (`dep_…`) it read, for [`LiveSource::Deploy`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "environment": {
+          "description": "Its name: `production`.",
+          "type": "string"
+        },
+        "observed_at": {
+          "description": "When this was observed, in milliseconds: the server's start, or the\ndeploy's end.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pins": {
+          "description": "The commits `commit` pins (the open repo at `open/`), when they're\nknown.",
+          "items": {
+            "$ref": "#/$defs/LivePin"
+          },
+          "type": "array"
+        },
+        "release": {
+          "description": "The release's name, when it has one: `server-412`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repo": {
+          "description": "The commit's repo, `OWNER/NAME`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/LiveSource"
+        },
+        "unknown": {
+          "description": "Why the commit isn't known, when it isn't: `its last deploy failed`,\n`the server's build doesn't say`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "environment",
+        "source",
+        "observed_at"
+      ],
+      "type": "object"
+    },
+    "LiveIn": {
+      "description": "A row whose merged work an environment runs (Arugula #1769): its\nenvironment's commit (or the commit that commit pins) contains the\nmerge of a PR of the row. Worked out on every read; a rollback takes it\naway.",
+      "properties": {
+        "commit": {
+          "description": "The environment's commit, in full.",
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "observed_at": {
+          "description": "When the environment's commit was observed, in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "release": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/LiveSource"
+        }
+      },
+      "required": [
+        "environment",
+        "source",
+        "commit",
+        "observed_at"
+      ],
+      "type": "object"
+    },
+    "LivePin": {
+      "description": "A commit another commit pins: the open repo at a cloud commit's `open/`\ngitlink.",
+      "properties": {
+        "commit": {
+          "description": "The full commit id.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The gitlink's path: `open`.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "`OWNER/NAME`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "repo",
+        "commit"
+      ],
+      "type": "object"
+    },
+    "LiveSource": {
+      "description": "How an environment's commit is known (Arugula #1769).",
+      "oneOf": [
+        {
+          "const": "running_server",
+          "description": "The running server said what it runs: Arugula's own production,\nfrom the hub's build (its release and the commit it was cut from).",
+          "type": "string"
+        },
+        {
+          "const": "deploy",
+          "description": "The environment's newest applied deploy (Deploys, #314).",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "A source a newer platform knows.",
+          "type": "string"
+        }
+      ]
+    },
     "LiveState": {
       "description": "What a pointer to an item, an issue or a run is now, from data control\nalready has (the forge mirror, the issues and runs tables): a separate fact, never written\nover the row's stored `status`.",
       "oneOf": [
@@ -1883,6 +2033,19 @@
           "type": "string"
         }
       ]
+    },
+    "LiveView": {
+      "description": "[`AGENT_PROJECT_LIVE`]'s answer: each environment the project has\nevidence for, by name. Empty: nothing is known, which isn't \"not live\".",
+      "properties": {
+        "environments": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/LiveEnvironment"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
     },
     "MachineSession": {
       "additionalProperties": false,
@@ -3042,6 +3205,13 @@
             }
           ],
           "description": "A `fi_`, `iss_` or `run_` pointer's state now, when the reader may see the\nitem ([`BoardView`] is read with it; a write's answer has it too)."
+        },
+        "live_in": {
+          "description": "The environments that run a merged PR of the row (Arugula #1769),\nin [`BoardView::environments`]' order. Empty says nothing: no\nevidence isn't \"not live\".",
+          "items": {
+            "$ref": "#/$defs/LiveIn"
+          },
+          "type": "array"
         },
         "marks": {
           "description": "What the lane doesn't say, in a fixed order: `not_finished`,\n`cancelled`, `after`, `blocked_by`, then one `earlier` for each closed block.",

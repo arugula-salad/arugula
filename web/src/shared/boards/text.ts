@@ -3,7 +3,7 @@
 // typed as a pointer. Plain functions, for the view and its tests
 // (scripts/boards.test.mjs).
 
-import type { BoardSource, BoardAttachment, BoardBlockState, BoardBlockWord, BoardGroup, BoardLane, BoardMark, BoardProgress, BoardLive, BoardLiveState, BoardPointer, BoardProof, BoardRow, BoardRowRelation, BoardRowSession, BoardView, BoardWorkItem, BoardZone, ProjectBoard, RelationKind, OnIssue, InboxItem, BoardAnsweredAsk, BoardAsk } from "../proto";
+import type { LiveSource, BoardSource, BoardAttachment, BoardBlockState, BoardBlockWord, BoardGroup, BoardLane, BoardMark, BoardProgress, BoardLive, BoardLiveState, BoardPointer, BoardProof, BoardRow, BoardRowRelation, BoardRowSession, BoardView, BoardWorkItem, BoardZone, ProjectBoard, RelationKind, OnIssue, InboxItem, BoardAnsweredAsk, BoardAsk } from "../proto";
 import type { Need } from "../kit/need-row";
 import type { Tone } from "../ui/state-chip";
 
@@ -164,6 +164,17 @@ export function stalledFor(since: number, now: number): string {
   if (d > 0) return `${d}d`;
   if (h === 0) return `${min}m`;
   return min === 0 ? `${h}h` : `${h}h${min}m`;
+}
+
+/** The source of what an environment runs, in words: `the running server`, `its last deploy`. */
+const LIVE_SOURCE: Record<LiveSource, string> = { running_server: "the running server", deploy: "its last deploy", other: "the platform" };
+
+/** A row's Live marks (Arugula #1769), one for each environment that runs a merged PR of it: `Live in production`, and for the hover the environment's commit, release, source and age (`1a2b3c4d5e6f (server-412) · the running server · 3m ago`). None says nothing: no evidence isn't "not live". */
+export function liveInOf(r: Pick<BoardRow, "live_in">, now: number = Date.now()): { environment: string; words: string; title: string }[] {
+  return (r.live_in ?? []).map((l) => {
+    const release = l.release ? ` (${l.release})` : "";
+    return { environment: l.environment, words: `Live in ${l.environment}`, title: `${l.commit.slice(0, 12)}${release} · ${LIVE_SOURCE[l.source] ?? "the platform"} · ${stalledFor(l.observed_at, now)} ago` };
+  });
 }
 
 /** Whether an attachment is an agent block holding its row: work, reported and not closed, and not taken over (#404). A person releases it by taking it off. */
@@ -614,12 +625,13 @@ export function tileState(r: Pick<BoardRow, "lane" | "ask" | "live" | "attachmen
 }
 
 /** A tile's meta line, each part dim: its open PR and where it is (`PR #2868 · queued 2m`), else a done item's end (`merged · proven`); then who works on it (`fix-crumb · working`); a row with neither in Next or Doing says `no agent yet`. */
-export function tileMeta(r: Pick<BoardRow, "lane" | "pointer" | "live" | "attachments" | "proof" | "marks">, who: { name: string; word: string } | undefined, now: number = Date.now()): string[] {
+export function tileMeta(r: Pick<BoardRow, "lane" | "pointer" | "live" | "attachments" | "proof" | "marks" | "live_in">, who: { name: string; word: string } | undefined, now: number = Date.now()): string[] {
   const out: string[] = [];
   const pr = openPrs({ zones: [{ rows: [r as BoardRow] } as BoardZone] })[0];
   if (pr && pr.id !== (r.pointer.kind === "forge_item" ? r.pointer.id : "")) out.push(`PR ${pr.label} · ${prWord(pr.live, now)}`);
   else if (pr) out.push(prWord(pr.live, now));
   else if (r.lane === "done" && r.live) out.push([liveWord(r.live), proofMark(r)?.proven ? "proven" : ""].filter(Boolean).join(" · "));
+  for (const l of liveInOf(r, now)) out.push(l.words);
   if (who) out.push(`${who.name} · ${who.word}`);
   if (!out.length && (r.lane === "next" || r.lane === "doing") && r.pointer.kind !== "none") out.push("no agent yet");
   return out;

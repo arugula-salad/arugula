@@ -3,7 +3,7 @@
 // the board routes' paths. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { closedWithLine, holdsRow, stalledFor, settledFacts, LANE_GLYPH, asCheck, groupMove, liveTone, prsOf, assigneesLine, chipOf, counted, debounced, epicLine, firstLine, groupLine, isCard, laneCount, liveWord, marksOf, waitingOf, notFinishedLine, readyCount, relationLine, UNSEEN_BLOCKER, needsDot, needsYou, needsYouLine, parsePointer, pointerHref, pointerLabel, pointerToSend, proofMark, rowGlyph, sections, stepActive, workLabel, rowRef, workChip, onIssueChip, boardGroup, NO_BOARD, sourceLine, sourceLinked, leftOutLine, docWords, docHref, onBoardWords, pointerText, rowMatches, findLine, boardMatches, rowHasLabel, rowHasPerson, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, NO_GROUP, topAndMore, liveSessions, LANES, openPrs, prWord, redLine, deskLine, progressWords, tileState, tileMeta, needsFirst, boardItems, itemFor, itemNeed, itemWord, answeredWords, leadReachWords } from "../src/shared/boards/text.ts";
+import { closedWithLine, holdsRow, stalledFor, settledFacts, LANE_GLYPH, asCheck, groupMove, liveTone, prsOf, assigneesLine, chipOf, counted, debounced, epicLine, firstLine, groupLine, isCard, laneCount, liveWord, marksOf, waitingOf, notFinishedLine, readyCount, relationLine, UNSEEN_BLOCKER, needsDot, needsYou, needsYouLine, parsePointer, pointerHref, pointerLabel, pointerToSend, proofMark, rowGlyph, sections, stepActive, workLabel, rowRef, workChip, onIssueChip, boardGroup, NO_BOARD, sourceLine, sourceLinked, leftOutLine, docWords, docHref, onBoardWords, pointerText, rowMatches, findLine, boardMatches, rowHasLabel, rowHasPerson, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, NO_GROUP, topAndMore, liveSessions, LANES, openPrs, prWord, redLine, deskLine, progressWords, tileState, tileMeta, liveInOf, needsFirst, boardItems, itemFor, itemNeed, itemWord, answeredWords, leadReachWords } from "../src/shared/boards/text.ts";
 import { parse, pathOf } from "../src/platform/paths.ts";
 
 const P = "prj_8f2ec0ffee00112233445566778899aa";
@@ -654,6 +654,14 @@ test("a tile says its state in a word and who it waits on, no fill; those that w
   assert.deepEqual(tileMeta(row("done", { live: { state: "merged", kind: "pr", number: 3, title: "t" }, proof: { by: "ci" } }), undefined), ["merged · proven"]);
   assert.deepEqual(tileMeta(row("done", { live: { state: "closed", kind: "native", number: 3, title: "t" } }), undefined), ["closed"]);
   assert.deepEqual(tileMeta(row("next"), undefined), ["no agent yet"]);
+  // A row an environment runs says Live in it, with the commit, release, source and age on hover (Arugula #1769); none says nothing.
+  const prod = { environment: "production", source: "running_server", commit: "1a2b3c4d5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d", release: "server-412", observed_at: 0 };
+  assert.deepEqual(tileMeta(row("done", { live: { state: "closed", kind: "native", number: 3, title: "t" }, live_in: [prod] }), undefined, 180_000), ["closed", "Live in production"]);
+  assert.deepEqual(liveInOf({ live_in: [prod, { ...prod, environment: "staging", source: "deploy", release: undefined }] }, 180_000), [
+    { environment: "production", words: "Live in production", title: "1a2b3c4d5e6f (server-412) · the running server · 3m ago" },
+    { environment: "staging", words: "Live in staging", title: "1a2b3c4d5e6f · its last deploy · 3m ago" },
+  ]);
+  assert.deepEqual(liveInOf({}), []);
   assert.deepEqual(needsFirst([row("a"), row("b", { ask: ask(true) }), row("c")]).map((r) => r.id), ["b", "a", "c"]);
 });
 

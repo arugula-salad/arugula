@@ -696,6 +696,22 @@ draft?: boolean,
 checks?: BoardChecks, };
 
 /**
+ * A row whose merged work an environment runs (Arugula #1769): its
+ * environment's commit (or the commit that commit pins) contains the
+ * merge of a PR of the row. Worked out on every read; a rollback takes it
+ * away.
+ */
+export type BoardLiveIn = { environment: string, source: LiveSource, 
+/**
+ * The environment's commit, in full.
+ */
+commit: string, release?: string, 
+/**
+ * When the environment's commit was observed, in milliseconds.
+ */
+observed_at: number, };
+
+/**
  * What a pointer to an item, an issue or a run is now, from data control
  * already has (the forge mirror, the issues and runs tables): a separate fact, never written
  * over the row's stored `status`.
@@ -879,6 +895,12 @@ group?: string,
  * `cancelled`, `after`, `blocked_by`, then one `earlier` for each closed block.
  */
 marks?: Array<BoardMark>, 
+/**
+ * The environments that run a merged PR of the row (Arugula #1769),
+ * in [`BoardView::environments`]' order. Empty says nothing: no
+ * evidence isn't "not live".
+ */
+live_in?: Array<BoardLiveIn>, 
 /**
  * The row's one open question: asked, else raised by the board.
  */
@@ -1102,7 +1124,12 @@ grant?: BoardGrant,
  * Its channel and its project's #agents (Arugula #1536); `None` from a
  * server before them.
  */
-rooms?: BoardRooms, };
+rooms?: BoardRooms, 
+/**
+ * What runs in each of the project's environments (Arugula #1769),
+ * which the rows' [`Row::live_in`] name. Empty when nothing is known.
+ */
+environments?: Array<LiveEnvironment>, };
 
 /**
  * One thing a row may point at.
@@ -4679,6 +4706,73 @@ process?: string,
  * Started from the pane asked about (it or a process under it).
  */
 pane?: boolean, };
+
+/**
+ * What runs in one of a project's environments now, and how that is known
+ * (Arugula #1769): worked out on every read and never stored. Not the
+ * latest successful deploy: the newest apply decides it, and one that
+ * failed or is running leaves it unknown. No environment at all says
+ * nothing, never "not live".
+ */
+export type LiveEnvironment = { 
+/**
+ * Its name: `production`.
+ */
+environment: string, source: LiveSource, 
+/**
+ * The deploy (`dep_…`) it read, for [`LiveSource::Deploy`].
+ */
+deploy?: string, 
+/**
+ * The full commit it runs; absent while it's unknown.
+ */
+commit?: string, 
+/**
+ * The commit's repo, `OWNER/NAME`.
+ */
+repo?: string, 
+/**
+ * The release's name, when it has one: `server-412`.
+ */
+release?: string, 
+/**
+ * The commits `commit` pins (the open repo at `open/`), when they're
+ * known.
+ */
+pins?: Array<LivePin>, 
+/**
+ * When this was observed, in milliseconds: the server's start, or the
+ * deploy's end.
+ */
+observed_at: number, 
+/**
+ * Why the commit isn't known, when it isn't: `its last deploy failed`,
+ * `the server's build doesn't say`.
+ */
+unknown?: string, };
+
+/**
+ * A commit another commit pins: the open repo at a cloud commit's `open/`
+ * gitlink.
+ */
+export type LivePin = { 
+/**
+ * The gitlink's path: `open`.
+ */
+path: string, 
+/**
+ * `OWNER/NAME`.
+ */
+repo: string, 
+/**
+ * The full commit id.
+ */
+commit: string, };
+
+/**
+ * How an environment's commit is known (Arugula #1769).
+ */
+export type LiveSource = "running_server" | "deploy" | "other";
 
 /**
  * Who did what an event says.

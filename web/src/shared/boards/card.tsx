@@ -33,7 +33,7 @@ import { boards, type ForgeChecks } from "./store";
 import { DocLink, DocPicker } from "./docs";
 import { rowSessions, type RowSession } from "./row-sessions";
 import type { SessionsByCard } from "../project-sessions";
-import { LANES, closedWithLine, asCheck, liveTone, prsOf, assigneesLine, blockFacts, BLOCK_LABEL, chipOf, settledFacts, holdsRow, isCard, liveWord, queueChip, marksOf, waitingOf, type NotFinished, pointerHref, pointerLabel, relationLine, RELATION_KINDS, liveSessions, type LiveSession, tileState, topAndMore } from "./text";
+import { LANES, closedWithLine, asCheck, liveTone, liveInOf, prsOf, assigneesLine, blockFacts, BLOCK_LABEL, chipOf, settledFacts, holdsRow, isCard, liveWord, queueChip, marksOf, waitingOf, type NotFinished, pointerHref, pointerLabel, relationLine, RELATION_KINDS, liveSessions, type LiveSession, tileState, topAndMore } from "./text";
 
 export type Act = (write: () => Promise<BoardView>) => Promise<boolean>;
 
@@ -335,6 +335,7 @@ export function Drawer({ r, platform, close, project, others, write, act, id, wh
   const readable = r.pointer.kind === "issue" || (r.pointer.kind === "forge_item" && r.live?.provider !== "plane");
   const external = r.pointer.kind === "forge_item" || r.pointer.kind === "link";
   const marks = marksOf(r);
+  const live = liveInOf(r);
   const waiting = waitingOf(r);
   const holding = r.attachments.some(holdsRow);
   const api = usePlatformApi();
@@ -403,6 +404,15 @@ export function Drawer({ r, platform, close, project, others, write, act, id, wh
           {marks.blocked.map((m, i) => (
             <StateChip key={i} tone="accent" data-board-mark="blocked_by" title={m.title ?? "You can't read the item that blocks this one"}>
               {m.words}
+            </StateChip>
+          ))}
+        </div>
+      )}
+      {live.length > 0 && (
+        <div class="board-line" data-board-drawer-live>
+          {live.map((l) => (
+            <StateChip key={l.environment} tone="ok" data-board-mark="live_in" title={l.title}>
+              {l.words}
             </StateChip>
           ))}
         </div>
