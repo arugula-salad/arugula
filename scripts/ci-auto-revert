@@ -103,8 +103,8 @@ case "$author" in
   *) tell="@$author" ;;
 esac
 number=$(printf '%s\n' "$subject" | sed -n 's/.*(#\([0-9][0-9]*\))\( \[skip ci\]\)\{0,1\}$/\1/p')
-# Any `Arugula #N` in a merged pull request's text closes that native issue, and
-# this one takes the work back out. Its subject's name for it stays out.
+# A merged pull request's title that names `Arugula #N` closes that native issue,
+# and this one takes the work back out. Its subject's name for it stays out.
 safe=$(printf '%s' "$subject" | sed -e 's/Arugula #\([0-9]\)/issue \1/g' -e 's/ *\[skip ci\]//g')
 title="Revert \"$safe\""
 
