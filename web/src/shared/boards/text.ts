@@ -856,8 +856,9 @@ export function itemWord(i: Pick<InboxItem, "kind">, who: string): string {
   return `${i.kind === "todo" ? "waits on" : "asks"} ${who}`;
 }
 
-/** An answer's words in a card's Activity, after who: a board ask's or an approval's `answered Squash`; a to-do's `did Rotate the key` (`couldn't do …` for Can't), with the note its record keeps. */
+/** An answer's words in a card's Activity, after who: a board ask's or an approval's `answered Squash`; a to-do's `did Rotate the key` (`couldn't do …` for Can't), with the note its record keeps; a withdrawn ask's `withdrew the ask Ship it?` (Arugula #1627), with why: never an answer. */
 export function answeredWords(a: Pick<BoardAnsweredAsk, "kind" | "question" | "answer" | "note">): { verb: string; what: string; note?: string } {
   if (a.kind === "todo") return { verb: a.answer === "Can't" ? "couldn't do" : "did", what: a.question, note: a.note || undefined };
+  if (a.kind === "withdrawn") return { verb: "withdrew the ask", what: a.question, note: a.note || undefined };
   return { verb: "answered", what: a.answer };
 }

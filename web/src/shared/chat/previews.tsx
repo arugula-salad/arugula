@@ -336,9 +336,11 @@ function AskCard({ c, again }: { c: Extract<Preview, { kind: "ask" }>; again: ()
       () => (setSaid(null), again()),
       (e: Error) => setSaid(e.message),
     );
-  const receipt = done ? { what: done.answer, by: done.answered_by, at: clock(done.answered_at) } : undefined;
+  // A withdrawn ask's receipt says so, with why (Arugula #1627).
+  const withdrawn = done?.kind === "withdrawn";
+  const receipt = done ? { what: done.answer, by: done.answered_by, at: clock(done.answered_at), note: withdrawn ? done.note || undefined : undefined } : undefined;
   return (
-    <div class="link-card" data-link-card-ask={c.ask.id} data-ask-state={done ? "answered" : "open"}>
+    <div class="link-card" data-link-card-ask={c.ask.id} data-ask-state={done ? (withdrawn ? "withdrawn" : "answered") : "open"}>
       <NeedList label={`Asked on ${c.board_title}`}>
         <NeedRow
           need={askNeed(c.ask, c.issue ?? undefined, Date.now())}
