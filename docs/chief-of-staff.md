@@ -180,7 +180,8 @@ ask, no clock.
   it's written for the per-session behaviour of Arugula #1762.
 - **One thread, not a room.** A question it asks a board's lead gets a
   standing `chat.reply` watch on that thread alone (`room` and `thread`),
-  cancelled once the lead answers. It never watches `chat.posted` or a whole
+  cancelled once the lead answers. The event names the reply's `thread`,
+  so `read_thread` with that room and thread reads it in one call. It never watches `chat.posted` or a whole
   room: a post for it in #agents or a board channel tags `@cos`, and reaches
   it as a prompt already.
 - **No watch for an answer.** Your answer to its approval card or to a board

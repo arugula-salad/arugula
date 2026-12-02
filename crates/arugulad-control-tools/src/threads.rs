@@ -69,7 +69,9 @@ pub struct ReadThreadArgs {
     pub mentions_only: bool,
     /// Read the replies in the thread of this message (its seq) instead of
     /// the room: a message listed with a thread says how many replies it
-    /// has. The message itself comes back as `parent`.
+    /// has. A reply's seq (as a chat.reply or chat.posted event names it)
+    /// reads the thread it's in. The thread's first message comes back as
+    /// `parent`.
     #[serde(default)]
     pub thread: Option<i64>,
     /// Instead of reading the room: list the sessions of this machine (its
@@ -779,8 +781,9 @@ pub(crate) async fn read_thread(c: &Call<'_>, a: ReadThreadArgs) -> Out {
     if let Some(l) = lead_line(room) {
         about += &format!("\n{l}");
     }
-    // In a thread, who else is here and what they're on (#649).
-    if let Some(root) = a.thread {
+    // In a thread, who else is here and what they're on (#649). Its root is
+    // the parent control answers: a reply's seq reads its thread (#1763).
+    if let Some(root) = a.thread.map(|t| v["parent"]["seq"].as_i64().unwrap_or(t)) {
         let at = agent_thread_agents(&id, root);
         if let Ok(who) = threads_call(c, Method::GET, &at, None).await {
             let line = agents_line(&who);
@@ -797,8 +800,9 @@ pub(crate) async fn read_thread(c: &Call<'_>, a: ReadThreadArgs) -> Out {
         messages.len(),
         if a.mentions_only { " that mention you" } else { "" },
         match (&parent, a.thread) {
-            (Some(p), Some(t)) => format!(
-                " in the thread of {t} ({}: {})",
+            (Some(p), Some(_)) => format!(
+                " in the thread of {} ({}: {})",
+                p["seq"],
                 p["by"].as_str().unwrap_or("?"),
                 p["text"].as_str().unwrap_or("")
             ),

@@ -174,7 +174,9 @@ pub struct ReadThreadArgs {
     /// room of this project by its id: a board's thread, an issue's, a
     /// channel.
     pub room: String,
-    /// The replies under this message (its seq) instead of the room.
+    /// The replies under this message (its seq) instead of the room; a
+    /// reply's seq, as a chat.reply or chat.posted event names it, reads
+    /// the thread it's in.
     #[serde(default)]
     pub thread: Option<i64>,
     /// Messages after this seq, oldest first (a previous read's next_after).
@@ -463,7 +465,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         .with_annotations(read_doc),
         Tool::new(
             READ_THREAD,
-            "Read a room in this project as the person who asked you may: staff (their own room with their agents, made the first time) or a room's id (a board's thread, an issue's, a channel). Oldest first after a seq (after), or the newest page; thread reads the replies under one message. Returns the messages (seq, who, text) and next_after.",
+            "Read a room in this project as the person who asked you may: staff (their own room with their agents, made the first time) or a room's id (a board's thread, an issue's, a channel). Oldest first after a seq (after), or the newest page; thread reads the replies under one message (a reply's seq reads its thread). Returns the messages (seq, who, text) and next_after.",
             schema_for_type::<ReadThreadArgs>(),
         )
         .with_title("Read a room")

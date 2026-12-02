@@ -76,7 +76,7 @@
         },
         "thread": {
           "default": null,
-          "description": "The replies in the thread of this message instead of the room's\nlist (#106).",
+          "description": "The replies in the thread of this message instead of the room's\nlist (#106); a reply's seq reads the thread it's in (#1763).",
           "format": "int64",
           "type": [
             "integer",
@@ -1445,7 +1445,7 @@
         },
         "thread": {
           "default": null,
-          "description": "Read the replies in the thread of this message instead of the\nroom's list (#106).",
+          "description": "Read the replies in the thread of this message instead of the\nroom's list (#106); a reply's seq reads the thread it's in (#1763).",
           "format": "int64",
           "type": [
             "integer",

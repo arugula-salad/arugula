@@ -792,7 +792,7 @@ pub struct ChatMessagesQuery {
     #[serde(default)]
     pub limit: Option<u32>,
     /// Read the replies in the thread of this message instead of the
-    /// room's list (#106).
+    /// room's list (#106); a reply's seq reads the thread it's in (#1763).
     #[serde(default)]
     pub thread: Option<i64>,
 }
@@ -2112,7 +2112,7 @@ pub struct AgentMessagesQuery {
     #[serde(default)]
     pub mentions: bool,
     /// The replies in the thread of this message instead of the room's
-    /// list (#106).
+    /// list (#106); a reply's seq reads the thread it's in (#1763).
     #[serde(default)]
     pub thread: Option<i64>,
 }

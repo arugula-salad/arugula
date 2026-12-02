@@ -4480,7 +4480,7 @@
           },
           "thread": {
             "default": null,
-            "description": "Read the replies in the thread of this message (its seq) instead of\nthe room: a message listed with a thread says how many replies it\nhas. The message itself comes back as `parent`.",
+            "description": "Read the replies in the thread of this message (its seq) instead of\nthe room: a message listed with a thread says how many replies it\nhas. A reply's seq (as a chat.reply or chat.posted event names it)\nreads the thread it's in. The thread's first message comes back as\n`parent`.",
             "format": "int64",
             "type": [
               "integer",
