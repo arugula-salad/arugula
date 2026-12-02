@@ -203,7 +203,7 @@ pub const AGENT_BOARD_ROW_ASK_WITHDRAW: &str = "/api/daemon/boards/{id}/rows/{ro
 /// (Arugula #1745): for their chief of staff to go through, with each row's
 /// item and whether it or its board closed. `?project=prj_…` narrows it to
 /// one project.
-pub const AGENT_PERSON_ASKS: &str = "/api/daemon/asks";
+pub const AGENT_PERSON_ASKS: &str = "/api/daemon/boards/asks";
 
 /// `PUT` [`HoldRow`] and `DELETE`, as [`BOARD_ROW_HOLD`] for an agent
 /// (`boards.write`); the mark says an agent made it.
