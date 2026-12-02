@@ -543,6 +543,7 @@ pub const CATALOG: &[EventType] = &[
         meaning: "Work a board's row waits on, held by another board, moved: its PR merged, went red, or left the merge queue.",
         matches: &[
             BOARD,
+            PROJECT,
             m("item", "the waiting row's #N on the board"),
             m("blocker", "the blocking issue's #N"),
             m("pr", "the blocker's pull request, owner/repo#N"),
@@ -801,7 +802,8 @@ mod tests {
     fn a_boards_wait_is_a_cloud_event_a_board_can_be_watched_on() {
         let t = lookup("board.wait.changed").expect("in the catalog");
         let fields: Vec<&str> = t.matches.iter().map(|f| f.name).collect();
-        assert_eq!(fields, ["board", "item", "blocker", "pr", "what"]);
+        // A project in the match scopes the grant check (Arugula #1730).
+        assert_eq!(fields, ["board", "project", "item", "blocker", "pr", "what"]);
         assert_eq!((t.home, t.power), (Home::Cloud, Some("boards.read")));
         // `unblocked` rides in data, which stays metadata only.
         let data = json!({ "board": "brd_1", "item": "#7", "blocker": "#3", "pr": "o/r#9", "what": "merged", "unblocked": true });

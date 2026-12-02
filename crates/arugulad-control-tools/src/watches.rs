@@ -1178,6 +1178,9 @@ mod tests {
         assert!(wants(json!({ "event": "board.lead.lost" })), "every board in the project");
         assert!(wants(json!({ "event": "board.lead.lost", "match": { "board": "brd_1" } })));
         assert!(!wants(json!({ "event": "board.lead.lost", "match": { "project": "prj_2" } })));
+        assert!(wants(json!({ "event": "board.wait.changed" })), "every board in the project");
+        assert!(wants(json!({ "event": "board.wait.changed", "match": { "board": "brd_1" } })));
+        assert!(!wants(json!({ "event": "board.wait.changed", "match": { "project": "prj_2" } })));
         assert!(!wants(json!({ "run": "run_1" })));
     }
 
