@@ -2601,6 +2601,71 @@
       ],
       "type": "object"
     },
+    "PersonAsk": {
+      "description": "One open ask naming a person, where it is and how its work stands\n(Arugula #1745). Whether it was answered in chat is not known here: its\nreader judges that.",
+      "properties": {
+        "ask": {
+          "$ref": "#/$defs/Ask",
+          "description": "The ask, as its row shows it to its person."
+        },
+        "board": {
+          "description": "`brd_…`.",
+          "type": "string"
+        },
+        "board_closed": {
+          "default": false,
+          "description": "The board is closed.",
+          "type": "boolean"
+        },
+        "board_title": {
+          "type": "string"
+        },
+        "item": {
+          "description": "The row's item: `#N`, `owner/repo#N` or a Plane key.",
+          "type": "string"
+        },
+        "item_state": {
+          "description": "`open`, `closed` or `merged`; none: not known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item_title": {
+          "default": "",
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "row": {
+          "description": "`row_…`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ask",
+        "project",
+        "board",
+        "board_title",
+        "row",
+        "item"
+      ],
+      "type": "object"
+    },
+    "PersonAsks": {
+      "description": "[`AGENT_PERSON_ASKS`]'s answer (Arugula #1745).",
+      "properties": {
+        "asks": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PersonAsk"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "Pointer": {
       "description": "What a row points at. `None` is free text. The ids are the platform's:\n`fi_…` (a mirrored PR or issue), `iss_…`, `run_…`, `hw_…`, `pdc_…` (a\nproject Doc).",
       "oneOf": [

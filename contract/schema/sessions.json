@@ -479,6 +479,26 @@
       ],
       "type": "object"
     },
+    "DismissAsk": {
+      "description": "One ask a [`Proposal::DismissAsks`] card dismisses, and why that one.",
+      "properties": {
+        "ask": {
+          "description": "`ask_…`.",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why it's no longer wanted, on one line, at most\n`boards::ASK_NOTE_MAX` characters: kept as the withdrawn ask's note.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ask"
+      ],
+      "type": "object"
+    },
     "GrantMachine": {
       "description": "A machine a [`BoardGrant`] names: its id, and its name now (its id while\nit can't be told).",
       "properties": {
@@ -839,6 +859,30 @@
           "required": [
             "action",
             "what"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Dismiss these open board asks of its person's (Arugula #1745), as\nthe chief of staff judged them no longer wanted (answered in chat,\ndecided elsewhere). **Approve** takes each back as the person, as\n#1627's withdraw does, with its `why` as the note; never as an\nanswer. One already closed is left. 1 to [`PROPOSAL_DISMISS_MAX`].",
+          "properties": {
+            "action": {
+              "const": "dismiss_asks",
+              "type": "string"
+            },
+            "asks": {
+              "items": {
+                "$ref": "#/$defs/DismissAsk"
+              },
+              "type": "array"
+            },
+            "why": {
+              "default": "",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "asks"
           ],
           "type": "object"
         }

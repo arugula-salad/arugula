@@ -472,6 +472,9 @@ pub const PROPOSAL_WHY_MAX: usize = 500;
 pub const PROPOSAL_PROMPT_MAX: usize = 4000;
 /// The most sessions one [`Proposal::Close`] names.
 pub const PROPOSAL_CLOSE_MAX: usize = 10;
+/// The most board asks one [`Proposal::DismissAsks`] card dismisses
+/// (Arugula #1745).
+pub const PROPOSAL_DISMISS_MAX: usize = 30;
 /// The most proposals one session keeps open at once.
 pub const PROPOSALS_OPEN_MAX: usize = 5;
 /// A [`Proposal::RunBoard`]'s cap when it names none: issue agents at once.
@@ -627,6 +630,30 @@ pub enum Proposal {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         conversation: Option<TodoConversation>,
     },
+    /// Dismiss these open board asks of its person's (Arugula #1745), as
+    /// the chief of staff judged them no longer wanted (answered in chat,
+    /// decided elsewhere). **Approve** takes each back as the person, as
+    /// #1627's withdraw does, with its `why` as the note; never as an
+    /// answer. One already closed is left. 1 to [`PROPOSAL_DISMISS_MAX`].
+    DismissAsks {
+        asks: Vec<DismissAsk>,
+        #[serde(default)]
+        why: String,
+    },
+}
+
+/// One ask a [`Proposal::DismissAsks`] card dismisses, and why that one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DismissAsk {
+    /// `ask_…`.
+    pub ask: String,
+    /// Why it's no longer wanted, on one line, at most
+    /// `boards::ASK_NOTE_MAX` characters: kept as the withdrawn ask's note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub why: Option<String>,
 }
 
 impl Proposal {
@@ -637,7 +664,8 @@ impl Proposal {
             | Proposal::Task { why, .. }
             | Proposal::Close { why, .. }
             | Proposal::RunBoard { why, .. }
-            | Proposal::Todo { why, .. } => why,
+            | Proposal::Todo { why, .. }
+            | Proposal::DismissAsks { why, .. } => why,
         }
     }
 }

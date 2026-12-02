@@ -52,11 +52,11 @@
 
 use arugula_control_wire::boards::{
     self as wire, AGENT_BOARD_REACH, AddDoc, AttachRole, AttachRow, BoardList, BoardView, CloseBoard, EditBoard,
-    IssueRef, LeadBoard, Live, LiveView, MoveEntry, NewAsk, NewBoard, Pointer, PutEntry, ResolveItems, Resolved, Row,
-    agent_board, agent_board_attachment, agent_board_attachments, agent_board_close, agent_board_doc, agent_board_docs,
-    agent_board_entries, agent_board_entry, agent_board_entry_move, agent_board_lead, agent_board_reopen,
-    agent_board_resolve, agent_board_row_ask, agent_board_row_ask_withdraw, agent_board_row_hold,
-    agent_board_row_session_hold_release, agent_project_boards, agent_project_live,
+    IssueRef, LeadBoard, Live, LiveView, MoveEntry, NewAsk, NewBoard, PersonAsks, Pointer, PutEntry, ResolveItems,
+    Resolved, Row, agent_board, agent_board_attachment, agent_board_attachments, agent_board_close, agent_board_doc,
+    agent_board_docs, agent_board_entries, agent_board_entry, agent_board_entry_move, agent_board_lead,
+    agent_board_reopen, agent_board_resolve, agent_board_row_ask, agent_board_row_ask_withdraw, agent_board_row_hold,
+    agent_board_row_session_hold_release, agent_person_asks, agent_project_boards, agent_project_live,
 };
 use arugula_control_wire::issues::{NewIssue, agent_project_issues};
 use reqwest::Method;
@@ -124,6 +124,13 @@ pub struct ReadBoardArgs {
     /// and when) and, with board, which of its rows each one runs.
     #[serde(default)]
     pub live: bool,
+    /// Your person's open asks, on every board of theirs (or the project's,
+    /// with project), oldest first: each with its row's item and whether it
+    /// or its board closed, and its age (Arugula #1745). For their chief of
+    /// staff to go through: ask_approval dismiss_asks puts the stale ones on
+    /// one card for them to approve.
+    #[serde(default)]
+    pub asks: bool,
 }
 
 /// A board's lane, to read only its rows.
@@ -1551,6 +1558,9 @@ pub(crate) async fn board_read(c: &Call<'_>, a: ReadBoardArgs) -> Out {
     if a.live {
         return live_read(c, &a).await;
     }
+    if a.asks {
+        return asks_read(c, &a).await;
+    }
     if let Some(named) = a.board.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
         let id = board_named(c, named, a.project.as_deref()).await?;
         let view = read_view(c, &id).await?;
@@ -1633,6 +1643,71 @@ fn live_text(project: &str, live: &LiveView, view: Option<&BoardView>, now: u64)
             0 => format!("\n  It runs none of {}'s rows yet.", v.board.title),
             n => format!("\n  It runs {n} of {}'s rows: {}", v.board.title, runs.join(", ")),
         };
+    }
+    out
+}
+
+/// `board_read` with `asks` (Arugula #1745): the person's open asks.
+async fn asks_read(c: &Call<'_>, a: &ReadBoardArgs) -> Out {
+    if a.board.is_some() || a.live {
+        return Err("asks reads every board of your person's: no board or live with it".into());
+    }
+    let project = match a.project.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => Some(c.chosen_project(Some(p)).await?.id),
+        None => None,
+    };
+    let v = match c.app().control.cloud(Method::GET, &agent_person_asks(project.as_deref()), None).await {
+        Ok(v) => v,
+        Err(CloudRefused::Said { status: 404 | 405, said, .. }) if said.starts_with("control answered") => {
+            return Err("Arugula cloud can't list your person's asks yet: it needs a newer control".into());
+        }
+        Err(CloudRefused::OldControl) => {
+            return Err("Arugula cloud can't list your person's asks yet: it needs a newer control".into());
+        }
+        Err(e) => return Err(said(e)),
+    };
+    let asks: PersonAsks =
+        serde_json::from_value(v).map_err(|e| format!("Arugula cloud sent asks I can't read: {e}"))?;
+    let s = asks_text(&asks, project.as_deref(), now_ms());
+    match a.verbose {
+        true => done(s, asks),
+        false => done(s, serde_json::json!({})),
+    }
+}
+
+/// What `asks_read` says: each open ask, oldest first, with what a chief
+/// of staff weighs: its age, its item's state, its board's, who asked.
+fn asks_text(asks: &PersonAsks, project: Option<&str>, now: u64) -> String {
+    let place = project.map(|p| format!(" in project {p}")).unwrap_or_default();
+    if asks.asks.is_empty() {
+        return format!("Your person has no open asks on boards{place}.");
+    }
+    let n = asks.asks.len();
+    let mut out = format!(
+        "Your person's open asks on boards{place}: {n}, oldest first. Whether one was answered in chat isn't known here: judge it from its issue's thread or its board's channel. ask_approval action dismiss_asks puts the ones that no longer matter on one card; nothing is dismissed until they approve it."
+    );
+    for p in &asks.asks {
+        let days = now.saturating_sub(p.ask.created_at) / 86_400_000;
+        let age = match days {
+            0 => "today".to_owned(),
+            1 => "1 day old".to_owned(),
+            d => format!("{d} days old"),
+        };
+        let state = match p.item_state.as_deref() {
+            Some(s) => format!(" ({s})"),
+            None => String::new(),
+        };
+        let title = if p.item_title.is_empty() { String::new() } else { format!(" {}", p.item_title) };
+        let board = if p.board_closed { " (closed)" } else { "" };
+        out += &format!(
+            "\n- {} · {age} · {}{title}{state} · board {} ({}){board} · asked by {}",
+            p.ask.id, p.item, p.board_title, p.board, p.ask.asked_by
+        );
+        out += &format!("\n  {}", p.ask.question);
+        if !p.ask.options.is_empty() {
+            let rec = p.ask.recommend.as_deref().map(|r| format!(", recommending {r}")).unwrap_or_default();
+            out += &format!(" Options: {}{rec}.", p.ask.options.join(" / "));
+        }
     }
     out
 }
@@ -2034,11 +2109,42 @@ mod tests {
             label: None,
             person: None,
             live: false,
+            asks: false,
         }
     }
 
     fn ids(v: &BoardView) -> Vec<&str> {
         rows(v).map(|r| r.id.as_str()).collect()
+    }
+
+    /// board_read asks (Arugula #1745) lists the person's open asks, oldest
+    /// first, with each one's age, item, board and who asked; a closed item
+    /// or board says so.
+    #[test]
+    fn board_read_asks_lists_each_with_what_a_chief_of_staff_weighs() {
+        let day = 86_400_000;
+        let ask = |id: &str, item: &str, state: Option<&str>, closed: bool, at: u64| {
+            serde_json::from_value::<wire::PersonAsk>(json!({
+                "ask": { "id": id, "who": "a", "who_name": "Ana", "question": "Ship it?", "options": ["Yes", "No"],
+                         "recommend": "Yes", "asked_by": "an agent on dust", "created_at": at },
+                "project": "prj_1", "board": "brd_1", "board_title": "Launch", "board_closed": closed,
+                "row": "row_1", "item": item, "item_title": "Menu", "item_state": state,
+            }))
+            .unwrap()
+        };
+        let asks = PersonAsks {
+            asks: vec![ask("ask_1", "#811", Some("closed"), true, 0), ask("ask_2", "o/r#4", None, false, 20 * day)],
+        };
+        let t = asks_text(&asks, None, 21 * day);
+        assert!(t.starts_with("Your person's open asks on boards: 2, oldest first."), "{t}");
+        assert!(t.contains("ask_approval action dismiss_asks"), "{t}");
+        assert!(
+            t.contains("\n- ask_1 · 21 days old · #811 Menu (closed) · board Launch (brd_1) (closed) · asked by an agent on dust\n  Ship it? Options: Yes / No, recommending Yes."),
+            "{t}"
+        );
+        assert!(t.contains("\n- ask_2 · 1 day old · o/r#4 Menu · board Launch (brd_1) · asked by"), "{t}");
+        let none = asks_text(&PersonAsks::default(), Some("prj_1"), 0);
+        assert_eq!(none, "Your person has no open asks on boards in project prj_1.");
     }
 
     /// board_read with q, lane or group answers only the rows that match, and says
