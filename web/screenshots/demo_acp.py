@@ -3,21 +3,34 @@
 on stdio, like crates/daemon/tests/fake_acp.py, but with a transcript that
 looks like real work. Nothing here calls a model.
 
+DEMO_ACP_PACE (seconds) paces the work for `just recording`: a beat
+between steps, and a test run's output line by line. Unset, it all comes
+at once, as the pictures want it.
+
 Prompts:
   fix the flaky session test   reads, runs the tests (with output), edits,
                                then asks to commit (an approval card)
   and the other sleeps?        asks which approach (a question card)
+  pick up #14                  says what it will do first
 """
 
 import json
+import os
 import sys
 import threading
+import time
 
 out_lock = threading.Lock()
 next_id = [0]
 waiting = {}
 cost = [0.0]
 caps = {}
+pace = float(os.environ.get("DEMO_ACP_PACE") or 0)
+
+
+def beat(n=1.0):
+    if pace:
+        time.sleep(pace * n)
 
 
 def send(m):
@@ -74,7 +87,11 @@ def prompt(mid, p):
 
     def msg(t):
         n[0] += 1
-        up({"sessionUpdate": "agent_message_chunk", "messageId": f"m{mid}-{n[0]}", "content": {"type": "text", "text": t}})
+        words = t.split(" ")
+        for i in range(0, len(words), 4) if pace else [0]:
+            chunk = " ".join(words[i:i + 4]) + (" " if i + 4 < len(words) else "") if pace else t
+            up({"sessionUpdate": "agent_message_chunk", "messageId": f"m{mid}-{n[0]}", "content": {"type": "text", "text": chunk}})
+            beat(0.04)
 
     def tool(tid, title, kind, status="completed", **extra):
         up({"sessionUpdate": "tool_call", "toolCallId": tid, "title": title, "kind": kind, "status": status, **extra})
@@ -82,20 +99,28 @@ def prompt(mid, p):
     def terminal(tid, cmd, output, code):
         tool(tid, "Terminal", "execute", "pending", _meta={"terminal_info": {"terminal_id": tid}})
         up({"sessionUpdate": "tool_call_update", "toolCallId": tid, "title": cmd, "rawInput": {"command": cmd}, "status": "in_progress"})
-        up({"sessionUpdate": "tool_call_update", "toolCallId": tid, "_meta": {"terminal_output": {"terminal_id": tid, "data": output}}})
+        for chunk in output.splitlines(keepends=True) if pace else [output]:
+            up({"sessionUpdate": "tool_call_update", "toolCallId": tid, "_meta": {"terminal_output": {"terminal_id": tid, "data": chunk}}})
+            beat(0.06)
         up({"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "completed",
             "_meta": {"terminal_exit": {"terminal_id": tid, "exit_code": code}}})
 
     up({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": text}})
     if text.startswith("fix"):
         up({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "Run the session tests first to see which one fails, and how."}})
+        beat()
         terminal(f"t{mid}a", "cargo test session", TESTS, 101)
+        beat()
         tool(f"t{mid}b", "Read src/session.rs", "read", locations=[{"path": "/home/priya/src/game-night/src/session.rs", "line": 198}])
+        beat()
         msg("`expires_after_ttl` sleeps 100 ms and expects the session to be gone, so it fails whenever the expiry "
             "sweep runs late. I'll give `Store` a clock and advance it in the test instead of sleeping.")
+        beat(1.5)
         tool(f"t{mid}c", "Edit src/session.rs", "edit", locations=[{"path": "/home/priya/src/game-night/src/session.rs"}])
+        beat()
         terminal(f"t{mid}d", "cargo test session",
                  "running 6 tests\r\n......\r\ntest result: \x1b[32mok\x1b[0m. 6 passed; 0 failed; 0 ignored; finished in 0.02s\r\n", 0)
+        beat()
         cmd = 'git commit -am "session: advance a test clock instead of sleeping"'
         tid = f"t{mid}e"
         tool(tid, "Terminal", "execute", "pending", _meta={"terminal_info": {"terminal_id": tid}})
@@ -116,6 +141,9 @@ def prompt(mid, p):
         else:
             up({"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "failed"})
             msg("OK, I left it uncommitted.")
+    elif text.startswith("pick up"):
+        msg("On #14. `expires_after_ttl` fails about one run in five on CI, so I'll run the session tests "
+            "until it does, then read the test.")
     else:
         tid = f"toolu_{mid}"
         meta = {"claudeCode": {"toolName": "AskUserQuestion"}}

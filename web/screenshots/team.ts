@@ -4,7 +4,7 @@
 // screenshots/app-page.tsx answers the platform's routes from here; the
 // specs read the ids. Every name is made up.
 
-import type { BoardView, ChatMessage, ChatRoom, NativeIssue, ProjectBoard } from "../src/shared/proto";
+import type { BoardBlockWord, BoardView, ChatMessage, ChatRoom, NativeIssue, ProjectBoard } from "../src/shared/proto";
 
 /** The team's project; Priya's own. */
 export const P = "prj_9a3e0002";
@@ -20,6 +20,8 @@ export const PEOPLE = [
   { account: "acct_jen", name: "Jen", role: "editor" },
   { account: "acct_tomas", name: "Tomás", role: "editor" },
 ] as const;
+/** Ticket N's issue id, as the platform's ids look (four hex digits or more). */
+export const issueId = (n: number) => `iss_${String(n).padStart(4, "0")}`;
 const nameOf = (a: string) => PEOPLE.find((p) => p.account === a)?.name ?? a;
 
 export const LAUNCH = "brd_6a3e0001";
@@ -104,20 +106,23 @@ const LANES: Lane[] = ["next", "doing", "review", "done"];
 /** A PR on a card in Review: open, its checks green. */
 const PRS: Record<number, number> = { 9: 41, 32: 44 };
 
-/** A board's view, as `GET /api/boards/:id` answers. */
-export function view(id: string, now: number, lead?: { machine: string; name: string; session: string; pane?: number }): BoardView {
+/** A board's view, as `GET /api/boards/:id` answers. With `mine` (the
+ * recording's), #14 holds Priya's agent block, in that state. */
+export function view(id: string, now: number, lead?: { machine: string; name: string; session: string; pane?: number }, mine?: string): BoardView {
   const b = TICKETS[id];
   const board = boards(now, lead).find((x) => x.id === id)!;
   const row = ([n, title, lane, labels, assignees]: Ticket, i: number) => ({
     id: `row_${n}`,
     rev: 1,
-    pointer: { kind: "issue" as const, id: `iss_${n}` },
+    pointer: { kind: "issue" as const, id: issueId(n) },
     note: "",
     status: "none" as const,
     lane,
     attachments: PRS[n]
       ? [{ id: `att_${n}`, role: "work" as const, pointer: { kind: "forge_item" as const, id: `gamenight/app#${PRS[n]}` }, live: { state: "open" as const, kind: "pr", number: PRS[n], title: `${title}`, repo: "gamenight/app" } }]
-      : [],
+      : n === MINE.number && mine && lead?.pane !== undefined
+        ? [{ id: `att_${n}`, role: "work" as const, pointer: { kind: "block" as const, machine: lead.machine, pane: String(lead.pane) }, block: { state: mine as BoardBlockWord, title: "Claude Code", branch: "fix-flaky-expiry" } }]
+        : [],
     // A Done ticket's issue is closed, as the hub mirrors it.
     live: { state: lane === "done" ? ("closed" as const) : ("open" as const), kind: "native", number: n, title, labels, assignees: assignees.map(nameOf) },
     // A Done ticket is proven by CI: the PR that closed it merged green.
@@ -135,18 +140,19 @@ export function view(id: string, now: number, lead?: { machine: string; name: st
 
 /** Who works on each card, as `GET /api/projects/P/sessions/by-card`
  * groups them: the teammates' agents (MACHINES) and Priya's on #14, which
- * waits on her to approve its commit. */
-export function byCard(now: number) {
+ * waits on her to approve its commit (or `mine`: its pane, and its state as
+ * the recording has it). */
+export function byCard(now: number, mine: { pane?: number; state?: string } = {}) {
   const agent = (n: number, machine: { id: string; name: string }, pane: number, name: string, state: string) => {
     const card = cardOf(n)!;
     const t = TICKETS[card.board].tickets.find((x) => x[0] === n)!;
     return {
-      card: { id: `iss_${n}`, number: n, title: t[1], board: { id: card.board, title: card.title }, lane: t[2] },
+      card: { id: issueId(n), number: n, title: t[1], board: { id: card.board, title: card.title }, lane: t[2] },
       sessions: [{ kind: "agent" as const, id: pane, name, on: { kind: "machine" as const, ...machine }, state, updated_at: now - pane * 60_000 }],
     };
   };
   return [
-    agent(MINE.number, { id: HERE, name: "priya-mbp" }, 2, "Priya's agent", "needs_input"),
+    agent(MINE.number, { id: HERE, name: "priya-mbp" }, mine.pane ?? 2, "Priya's agent", mine.state ?? "needs_input"),
     ...MACHINES.flatMap((h) => h.agents.map(([pane, n, , attention]) => agent(n, { id: h.id, name: h.name }, pane, `${h.owner}'s agent`, attention))),
   ];
 }
@@ -161,7 +167,7 @@ export function issues(now: number, state: string): NativeIssue[] {
   const all = [...Object.values(TICKETS).flatMap((b) => b.tickets), ...extra];
   return all
     .map(([n, title, lane, labels, assignees]) => ({
-      id: `iss_${n}`,
+      id: issueId(n),
       project: P,
       number: n,
       title,
@@ -345,7 +351,7 @@ export const PROPOSAL = {
   id: "prp_9a3e0001",
   action: "start",
   by_session: "ses_9a3e00cos",
-  issue: { id: "iss_15", number: 15, title: "Download a calendar invite (.ics)" },
+  issue: { id: issueId(15), number: 15, title: "Download a calendar invite (.ics)" },
   repo: "gamenight/app",
   prompt: null,
   sessions: [],

@@ -17,6 +17,7 @@ import "../src/platform/settings.css";
 import "../src/shared/fields.css";
 import "../src/shared/buttons.css";
 import { startPageKey } from "../src/shell/local-key";
+import { Client } from "../src/shell/client";
 import { PlatformApiContext } from "../src/shared/platform-api";
 import { MenuLayer, PromptLayer } from "../src/shared/ui/menu";
 import { platformApi } from "../src/platform/api";
@@ -32,13 +33,19 @@ import { apply as applyAppearance } from "../src/shared/appearance";
 import { setSignedIn } from "../src/shell/signed-in";
 import { setPlatformHere } from "../src/shell/platform-links";
 import { followPlatformLinks } from "../src/app/platform-here";
-import { boards, byCard, cardOf, HERE, issues, LABELS, LEAD_ROOM, MACHINES, ME, messages, P, PEOPLE, PERSONAL, PROPOSAL, proposalAsk, room, ROOMS, STAFF, staffMessages, staffRoom, TEAM, view } from "./team";
+import { boards, byCard, cardOf, HERE, issueId, issues, LABELS, LEAD_ROOM, MACHINES, ME, messages, P, PEOPLE, PERSONAL, PROPOSAL, proposalAsk, room, ROOMS, STAFF, staffMessages, staffRoom, TEAM, view } from "./team";
 
 await startPageKey();
 
 const now = Date.now();
 /** Launch's lead, a session on the shots' daemon, as the spec names it. */
 const lead = JSON.parse(sessionStorage.getItem("shots.lead") ?? "null") ?? undefined;
+/** The recording's last beat is Jen's laptop: signed in as her, and the
+ * daemon a teammate's machine, whose panes she watches. */
+const jen = sessionStorage.getItem("shots.as") === "jen";
+if (jen) Client.prototype.ownsMachine = () => false;
+/** Priya's agent's state, for the recording: #14 holds its block. */
+const mine = () => sessionStorage.getItem("shots.mine") ?? undefined;
 /** The chief of staff's proposal (#1278), for its pictures: "open", or "approved" once Approve is pressed. */
 const proposal = () => sessionStorage.getItem("shots.proposal");
 
@@ -51,7 +58,7 @@ window.fetch = async (input, init) => {
   let m: RegExpExecArray | null;
   if (path === "/api/projects")
     return json({
-      me: { account: ME, login: "priya", name: "Priya" },
+      me: jen ? { account: "acct_jen", login: "jen", name: "Jen" } : { account: ME, login: "priya", name: "Priya" },
       projects: [
         { id: PERSONAL, name: "Priya", owner: { kind: "personal" }, team: null },
         { id: P, name: "Game night", owner: { kind: "team", id: TEAM, name: "Dice & Co" }, team: { id: TEAM, name: "Dice & Co", role: "owner", members: PEOPLE } },
@@ -66,7 +73,7 @@ window.fetch = async (input, init) => {
     return json({ item: PROPOSAL.id, marked: 1 });
   }
   if (path === "/api/inbox") {
-    const entry = (n: number, kind: string, reason: string, title: string) => ({ item: kind === "pr" ? `gamenight/app#${n}` : `iss_${n}`, reason, repo: "gamenight/app", number: n, kind, state: "open", title, author: "jen", url: "", project: P, seen_at: null });
+    const entry = (n: number, kind: string, reason: string, title: string) => ({ item: kind === "pr" ? `gamenight/app#${n}` : issueId(n), reason, repo: "gamenight/app", number: n, kind, state: "open", title, author: "jen", url: "", project: P, seen_at: null });
     const approval = { id: PROPOSAL.id, kind: "approval", group: "decide", counts: true, title: `Start an agent on #${PROPOSAL.issue.number}?`, lines: [`${PROPOSAL.issue.title} · in ${PROPOSAL.repo}`, `Why: ${PROPOSAL.why}`], from: { name: "Chief of staff · Game night" }, subject: { type: "proposal", id: PROPOSAL.id, url: `/p/${P}`, project: P, room: STAFF, seq: 2 }, answer: { via: "card", options: ["Approve", "Deny"] }, since: now - 6 * 60_000 };
     const items = proposal() === "open" ? [approval] : [];
     return json({ entries: [entry(41, "pr", "review_requested", "Vote on which games to play"), entry(14, "issue", "assigned", "Fix the flaky session expiry test")], items, count: items.length, by_project: items.length ? { [P]: items.length } : {}, handled: 0 });
@@ -86,11 +93,11 @@ window.fetch = async (input, init) => {
 
   // Boards.
   if (path === `/api/projects/${P}/boards`) return json({ project: P, boards: boards(now, lead) });
-  if (path === `/api/projects/${P}/boards/views`) return json(boards(now, lead).map((b) => view(b.id, now, lead)));
-  if ((m = /^\/api\/boards\/(brd_[0-9a-f]+)$/.exec(path))) return json(view(m[1], now, lead));
+  if (path === `/api/projects/${P}/boards/views`) return json(boards(now, lead).map((b) => view(b.id, now, lead, mine())));
+  if ((m = /^\/api\/boards\/(brd_[0-9a-f]+)$/.exec(path))) return json(view(m[1], now, lead, mine()));
   // Who works on each card, on a board's page: the Overview counts the
   // fleet's panes itself, and its pictures stay as they were.
-  if (path === `/api/projects/${P}/sessions/by-card`) return json({ project: P, groups: location.pathname.includes("/boards/") ? byCard(now) : [] });
+  if (path === `/api/projects/${P}/sessions/by-card`) return json({ project: P, groups: location.pathname.includes("/boards/") ? byCard(now, { pane: lead?.pane, state: mine() }) : [] });
   if (path === `/api/projects/${P}/trackers`) return json({ connections: [] });
   if (path === `/api/projects/${P}/work`) return json({ project: P, items: [], next: null, total: 0, labels: [] });
 
@@ -115,7 +122,8 @@ window.fetch = async (input, init) => {
 
   // A board's thread (its lead's): `chat.openObject`, then its room.
   if (path === "/api/chat/targets" && method === "POST") return json(room(LEAD_ROOM));
-  if (path === `/api/chat/rooms/${LEAD_ROOM.id}/messages`) return json({ room: room(LEAD_ROOM), messages: messages(LEAD_ROOM, now), more: false });
+  // In the recording, #14 isn't done yet: no "passes 50 runs" from its agent.
+  if (path === `/api/chat/rooms/${LEAD_ROOM.id}/messages`) return json({ room: room(LEAD_ROOM), messages: messages(LEAD_ROOM, now).slice(0, mine() ? -1 : undefined), more: false });
   if (path === `/api/chat/rooms/${LEAD_ROOM.id}/read`) return json({});
 
   // Chat.
