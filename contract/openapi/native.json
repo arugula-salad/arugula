@@ -9855,6 +9855,17 @@
             "format": "int64",
             "type": "integer"
           },
+          "staff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatStaffReach"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "In a staff room (Arugula #1784): whom its words named there."
+          },
           "tags": {
             "description": "Its tags as kept, by id: an agent's, read from its text.",
             "items": {
@@ -10679,6 +10690,33 @@
             "type": "string"
           }
         ]
+      },
+      "ChatStaffReach": {
+        "description": "What a post in a staff room (Arugula #1784) did with the people it\nnamed: only the room's person and their agents read it.",
+        "properties": {
+          "notified": {
+            "description": "The `@word` that named the room's person, when the post pushed them.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outside": {
+            "description": "The `@words` of `unreached` that named another person of the\nproject: they can't read the room, so they weren't told.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "person": {
+            "description": "The room's person, by their login.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "person"
+        ],
+        "type": "object"
       },
       "ChatSystem": {
         "description": "What a system line tells of (#119).",

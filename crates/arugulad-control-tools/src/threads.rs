@@ -25,9 +25,9 @@
 use std::time::Duration;
 
 use arugula_control_wire::chat::{
-    AGENT_REPLIES, AGENT_ROOMS, AGENT_SEARCH, ChatPin, ChatReached, ChatReaction, ChatSystem, LeadRoom, MAX_FILE_BYTES,
-    MAX_FILES, SYSTEM_VIA, agent_files, agent_held, agent_machine_sessions, agent_messages, agent_pin, agent_reactions,
-    agent_room_lead, agent_staff_room, agent_thread_agents, pins_line, reactions_line, system_text,
+    AGENT_REPLIES, AGENT_ROOMS, AGENT_SEARCH, ChatPin, ChatReached, ChatReaction, ChatStaffReach, ChatSystem, LeadRoom,
+    MAX_FILE_BYTES, MAX_FILES, SYSTEM_VIA, agent_files, agent_held, agent_machine_sessions, agent_messages, agent_pin,
+    agent_reactions, agent_room_lead, agent_staff_room, agent_thread_agents, pins_line, reactions_line, system_text,
 };
 use reqwest::Method;
 use rmcp::handler::server::common::schema_for_type;
@@ -999,26 +999,7 @@ pub(crate) async fn post_thread(c: &Call<'_>, a: PostThreadArgs) -> Out {
     if !ids.is_empty() {
         summary += &format!(", with {} file(s)", ids.len());
     }
-    if let Some(u) = v["unreached"].as_array().filter(|u| !u.is_empty()) {
-        // A word with a reason says it; the rest only that nobody was there.
-        let whys = v["unreached_why"].as_array().map_or(&[][..], Vec::as_slice);
-        let why_of = |w: &str| whys.iter().find(|y| y["word"].as_str() == Some(w));
-        let words: Vec<&str> = u.iter().filter_map(Value::as_str).filter(|w| why_of(w).is_none()).collect();
-        if !words.is_empty() {
-            summary += &format!(" (@{} reached nobody there)", words.join(", @"));
-        }
-        // Why, for a word that named a machine of the team (#572).
-        for w in whys {
-            let (name, word) = (w["machine_name"].as_str().unwrap_or_default(), w["word"].as_str().unwrap_or_default());
-            let reads: Vec<&str> = w["reads"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-            let they = match reads.as_slice() {
-                [] => "can't read any room here".to_owned(),
-                [one] => format!("can't read this room. They read {one}"),
-                [init @ .., last] => format!("can't read this room. They read {} and {last}", init.join(", ")),
-            };
-            summary += &format!(" (@{word} reached nobody: {name}'s agents {they}.)");
-        }
-    }
+    summary += &reach_note(&v);
     // A post that reached nobody says so, in control's words (#1530).
     if let Some(n) = v["nobody"].as_str().filter(|n| !n.is_empty()) {
         summary += &format!("\n{n}");
@@ -1037,6 +1018,48 @@ pub(crate) async fn post_thread(c: &Call<'_>, a: PostThreadArgs) -> Out {
         );
     }
     done(summary, v)
+}
+
+/// What became of a post's `@words`, for its answer: those that reached
+/// nobody, and why when control says (#572, Arugula #1784).
+fn reach_note(v: &Value) -> String {
+    let mut s = String::new();
+    let staff: Option<ChatStaffReach> = serde_json::from_value(v["staff"].clone()).ok().flatten();
+    // A staff room's person, named and pushed (Arugula #1784).
+    if let Some(word) = staff.as_ref().and_then(|r| r.notified.as_deref()) {
+        s += &format!(" (@{word}: notified)");
+    }
+    let Some(u) = v["unreached"].as_array().filter(|u| !u.is_empty()) else { return s };
+    // A word with a reason says it; the rest only that nobody was there.
+    let whys = v["unreached_why"].as_array().map_or(&[][..], Vec::as_slice);
+    let why_of = |w: &str| whys.iter().any(|y| y["word"].as_str() == Some(w));
+    let outside = staff.as_ref().map_or(&[][..], |r| r.outside.as_slice());
+    let words: Vec<&str> =
+        u.iter().filter_map(Value::as_str).filter(|w| !why_of(w) && !outside.iter().any(|o| o == w)).collect();
+    if !words.is_empty() {
+        s += &format!(" (@{} reached nobody there)", words.join(", @"));
+    }
+    // Why, for a word that named a machine of the team (#572).
+    for w in whys {
+        let (name, word) = (w["machine_name"].as_str().unwrap_or_default(), w["word"].as_str().unwrap_or_default());
+        let reads: Vec<&str> = w["reads"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let they = match reads.as_slice() {
+            [] => "can't read any room here".to_owned(),
+            [one] => format!("can't read this room. They read {one}"),
+            [init @ .., last] => format!("can't read this room. They read {} and {last}", init.join(", ")),
+        };
+        s += &format!(" (@{word} reached nobody: {name}'s agents {they}.)");
+    }
+    // A person of the project named in a staff room, which only its person
+    // and their agents read (Arugula #1784).
+    if let Some(r) = staff.as_ref().filter(|r| !r.outside.is_empty()) {
+        s += &format!(
+            " (@{} reached nobody: this staff room is only {}'s and their agents'. To reach them, post where they read, like a board's channel, an issue's thread or a DM.)",
+            r.outside.join(", @"),
+            r.person
+        );
+    }
+    s
 }
 
 /// One file from this machine, read as `read_file` reads (a path the
@@ -1151,7 +1174,7 @@ pub(super) async fn threads_reach(app: &crate::server::App) -> ThreadsReach {
 mod tests {
     use serde_json::json;
 
-    use super::{PostThreadArgs, ago, file_id, post_body, saved_ext, sessions_text};
+    use super::{PostThreadArgs, ago, file_id, post_body, reach_note, saved_ext, sessions_text};
     use arugula_control_wire::chat::signal_check;
 
     fn post(v: serde_json::Value) -> PostThreadArgs {
@@ -1272,6 +1295,34 @@ mod tests {
             "group DM with Sam, Alex"
         );
         assert_eq!(super::room_name(&json!({ "kind": "dm", "with": sam, "others": [sam] })), "DM with Sam");
+    }
+
+    /// A post's answer says which `@words` reached nobody and why: a
+    /// machine that can't read the room (#572), and in a staff room a
+    /// person who isn't its own (Arugula #1784), who is said once, not also
+    /// as "reached nobody there". Its own person is said only when pushed.
+    #[test]
+    fn a_post_says_whom_its_words_reached() {
+        assert_eq!(reach_note(&json!({ "unreached": [] })), "");
+        assert_eq!(reach_note(&json!({ "unreached": ["zed"] })), " (@zed reached nobody there)");
+        let staff = json!({
+            "unreached": ["jake", "zed"],
+            "staff": { "person": "aaron", "outside": ["jake"], "notified": "aaron" },
+        });
+        assert_eq!(
+            reach_note(&staff),
+            " (@aaron: notified) (@zed reached nobody there) (@jake reached nobody: this staff room is only aaron's and their agents'. To reach them, post where they read, like a board's channel, an issue's thread or a DM.)"
+        );
+        // Not pushed (the room open, or pushed a minute ago): not said.
+        assert_eq!(reach_note(&json!({ "unreached": [], "staff": { "person": "aaron" } })), "");
+        let machine = json!({
+            "unreached": ["geek-box"],
+            "unreached_why": [{ "word": "geek-box", "machine_name": "geek-box", "reads": ["#general"] }],
+        });
+        assert_eq!(
+            reach_note(&machine),
+            " (@geek-box reached nobody: geek-box's agents can't read this room. They read #general.)"
+        );
     }
 
     /// A message carries what became of its mentions (#571): a short list
