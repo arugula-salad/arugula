@@ -110,13 +110,7 @@ final class MachineSession: ObservableObject {
         }
         if flags & 2 != 0, let s = takeString(aru_link_panes(l)),
             let list = try? JSONDecoder().decode(PaneList.self, from: Data(s.utf8)) {
-            summary = s
-            panes = list.panes
-            tabs = list.tabs ?? []
-            sessions = list.sessions ?? []
-            agents = list.agents ?? []
-            blocks = list.blocks ?? []
-            roles = list.roles.map { Dictionary($0.map { ($0.session, $0.role) }, uniquingKeysWith: { a, _ in a }) }
+            took(s, list)
             // A pane's conversation changes rarely: look again at most every 20 seconds.
             if Date().timeIntervalSince(conversationsAt) > 20 {
                 conversationsAt = Date()
@@ -279,6 +273,17 @@ final class MachineSession: ObservableObject {
     func cards(in shown: Shown?) -> [Sections.Card] {
         let host = HostIn(id: machine.id, name: machine.name, online: true, owner: machine.owner, panes: summary)
         return Sections.of([host], shown: shown, recent: nil)?.machines.first?.sessions ?? []
+    }
+
+    /// The machine's panes as the core summed them up.
+    func took(_ s: String, _ list: PaneList) {
+        summary = s
+        panes = list.panes
+        tabs = list.tabs ?? []
+        sessions = list.sessions ?? []
+        agents = list.agents ?? []
+        blocks = list.blocks ?? []
+        roles = list.roles.map { Dictionary($0.map { ($0.session, $0.role) }, uniquingKeysWith: { a, _ in a }) }
     }
 
     /// Its terminals, agent blocks and other blocks.

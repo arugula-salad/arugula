@@ -266,7 +266,7 @@ extension Peeked {
         // name (a lead's, as its chip names it), else what the pane shows.
         case .pane(let m, let p):
             m.conversations[p.id] ?? ZoomCenter.shared.names[key]
-                ?? (p.isAgent ? nil : m.sessions.first { $0.tabs.contains(p.tab) }?.name) ?? p.name
+                ?? (p.isAgent || p.isBlock ? nil : m.sessions.first { $0.tabs.contains(p.tab) }?.name) ?? p.name
         case .hosted(let s): s.issue.map { "#\($0.number) \($0.title)" } ?? "Arugula cloud"
         }
     }
