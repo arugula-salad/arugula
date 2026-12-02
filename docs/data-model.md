@@ -125,6 +125,7 @@ over a repo directory, and the **shell's workspace** is its layout.
 | **Conversation** | A Claude Code conversation on a machine | Claude Code's files in `~/.claude/` | Claude Code's |
 | **Run** | A project's run on a hosted machine. Not the same as running a command in a pane | Platform `runs`; the machine keeps a ledger | `run_` |
 | **Deploy** | A plan, its approval and its apply | Platform `deploys` | `dep_` |
+| **Live** | What runs in one of a project's environments now, and the board rows whose merged PRs its commit contains (Arugula #1769). Never stored: worked out on every read from the environment's newest applied deploy, or for Arugula's own production from what the running hub says it is. None is unknown, never "not live" | Worked out live | The environment's name |
 
 So "session" alone means the group of tabs. `ses_` is always "agent session",
 Claude Code's own session is a conversation, and a sign-in session is the

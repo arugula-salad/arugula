@@ -71,7 +71,7 @@ import "./bar.css";
 import "./boards.css";
 import { StepsChart } from "./steps-view";
 import { STEPS, groupFold, groupLaneFold, isFolded, laneFold, loadFolds, saveFolds, type Folds } from "./folds";
-import { PICK_DELAY_MS, groupMove, PICK_LIMIT, GOAL_MAX, debounced, epicLine, groupLine, isCard, laneCount, marksOf, waitingOf, needsYou, pointerHref, pointerLabel, pointerText, pointerToSend, sections, sourceLine, sourceLinked, leftOutLine, stepActive, stepsOf, workLabel, rowRef, findLine, openPrs, needsFirst, DONE_SHOWN, tileState, tileMeta, liveSessions, firstLine, progressWords, deskLine, askNeed, type OpenPr, type BoardFilter, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, leadReachWords } from "./text";
+import { PICK_DELAY_MS, groupMove, PICK_LIMIT, GOAL_MAX, debounced, epicLine, groupLine, isCard, laneCount, marksOf, waitingOf, needsYou, pointerHref, pointerLabel, pointerText, pointerToSend, sections, sourceLine, sourceLinked, leftOutLine, stepActive, stepsOf, workLabel, rowRef, findLine, openPrs, needsFirst, DONE_SHOWN, tileState, tileMeta, liveInOf, liveSessions, firstLine, progressWords, deskLine, askNeed, type OpenPr, type BoardFilter, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, leadReachWords } from "./text";
 import { IdChip } from "../kit/avatar";
 import { idStyle } from "../kit/identity";
 
@@ -1426,6 +1426,7 @@ function BoardItemRow({
   const item = useContext(RowItems).get(r.id);
   const st = tileState(r, Date.now(), !!own?.needs || !!other?.needs, item);
   const meta = tileMeta(r, who);
+  const live = liveInOf(r);
   const m = chain === undefined ? null : marksOf(r);
   const waits = m ? [...(m.after ? [m.after.words] : []), ...m.blocked.map((b) => b.words), ...(chain ? ["on the longest chain"] : [])].filter((w) => w !== st.word) : [];
   const more = (e: MouseEvent) =>
@@ -1515,7 +1516,7 @@ function BoardItemRow({
             </span>
           )}
           {meta.length > 0 && (
-            <p class="board-tile-meta m-meta" data-board-tile-meta>
+            <p class="board-tile-meta m-meta" data-board-tile-meta data-board-live={live.length ? live.map((l) => l.environment).join(" ") : undefined} title={live.map((l) => `${l.words}: ${l.title}`).join("\n") || undefined}>
               {meta.join(" · ")}
             </p>
           )}

@@ -144,10 +144,18 @@ pub const AGENT_BOARD_DOC_MOVE: &str = "/api/daemon/boards/{id}/docs/{doc}/move"
 /// `GET`: the projects whose boards this machine's agents reach, and with
 /// which powers, [`BoardReach`].
 pub const AGENT_BOARD_REACH: &str = "/api/daemon/boards/reach";
+/// `GET`: what runs in each of a project's environments ([`LiveView`],
+/// Arugula #1769), under `boards.read`.
+pub const AGENT_PROJECT_LIVE: &str = "/api/daemon/projects/{project}/live";
 
 /// [`AGENT_PROJECT_BOARDS`] for `project`.
 pub fn agent_project_boards(project: &str) -> String {
     format!("/api/daemon/projects/{project}/boards")
+}
+
+/// [`AGENT_PROJECT_LIVE`] for `project`.
+pub fn agent_project_live(project: &str) -> String {
+    format!("/api/daemon/projects/{project}/live")
 }
 
 /// [`AGENT_BOARD`] for `id`.
@@ -736,6 +744,152 @@ pub struct Proof {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub pointer: Option<Pointer>,
+}
+
+/// How an environment's commit is known (Arugula #1769).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "LiveSource"))]
+#[serde(rename_all = "snake_case")]
+pub enum LiveSource {
+    /// The running server said what it runs: Arugula's own production,
+    /// from the hub's build (its release and the commit it was cut from).
+    RunningServer,
+    /// The environment's newest applied deploy (Deploys, #314).
+    Deploy,
+    /// A source a newer platform knows.
+    #[serde(other)]
+    Other,
+}
+
+impl LiveSource {
+    /// `the running server`, `its last deploy`.
+    pub fn words(self) -> &'static str {
+        match self {
+            LiveSource::RunningServer => "the running server",
+            LiveSource::Deploy => "its last deploy",
+            LiveSource::Other => "the platform",
+        }
+    }
+}
+
+/// A commit another commit pins: the open repo at a cloud commit's `open/`
+/// gitlink.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "LivePin"))]
+pub struct LivePin {
+    /// The gitlink's path: `open`.
+    pub path: String,
+    /// `OWNER/NAME`.
+    pub repo: String,
+    /// The full commit id.
+    pub commit: String,
+}
+
+/// What runs in one of a project's environments now, and how that is known
+/// (Arugula #1769): worked out on every read and never stored. Not the
+/// latest successful deploy: the newest apply decides it, and one that
+/// failed or is running leaves it unknown. No environment at all says
+/// nothing, never "not live".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "LiveEnvironment"))]
+pub struct LiveEnvironment {
+    /// Its name: `production`.
+    pub environment: String,
+    pub source: LiveSource,
+    /// The deploy (`dep_…`) it read, for [`LiveSource::Deploy`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub deploy: Option<String>,
+    /// The full commit it runs; absent while it's unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub commit: Option<String>,
+    /// The commit's repo, `OWNER/NAME`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub repo: Option<String>,
+    /// The release's name, when it has one: `server-412`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub release: Option<String>,
+    /// The commits `commit` pins (the open repo at `open/`), when they're
+    /// known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<LivePin>,
+    /// When this was observed, in milliseconds: the server's start, or the
+    /// deploy's end.
+    pub observed_at: u64,
+    /// Why the commit isn't known, when it isn't: `its last deploy failed`,
+    /// `the server's build doesn't say`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub unknown: Option<String>,
+}
+
+impl LiveEnvironment {
+    /// What it runs: `production runs 1a2b3c4d5e6f (server-412), open at
+    /// 9f8e7d6c5b4a`, or `production: unknown (its last deploy failed)`.
+    pub fn what(&self) -> String {
+        let short = |c: &str| c.chars().take(12).collect::<String>();
+        match &self.commit {
+            Some(c) => {
+                let release = self.release.as_deref().map(|r| format!(" ({r})")).unwrap_or_default();
+                let pins: String = self.pins.iter().map(|p| format!(", {} at {}", p.path, short(&p.commit))).collect();
+                format!("{} runs {}{release}{pins}", self.environment, short(c))
+            }
+            None => {
+                let why = self.unknown.as_deref().map(|w| format!(" ({w})")).unwrap_or_default();
+                format!("{}: unknown{why}", self.environment)
+            }
+        }
+    }
+
+    /// How it's known, at `now`: `observed 3m ago by the running server, in
+    /// acme/cloud`, `observed 1h ago by its last deploy (dep_…)`.
+    pub fn how(&self, now: u64) -> String {
+        let deploy = self.deploy.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
+        let repo = self.repo.as_deref().map(|r| format!(", in {r}")).unwrap_or_default();
+        format!("observed {} ago by {}{deploy}{repo}", ago(self.observed_at, now), self.source.words())
+    }
+}
+
+/// A row whose merged work an environment runs (Arugula #1769): its
+/// environment's commit (or the commit that commit pins) contains the
+/// merge of a PR of the row. Worked out on every read; a rollback takes it
+/// away.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "BoardLiveIn"))]
+pub struct LiveIn {
+    pub environment: String,
+    pub source: LiveSource,
+    /// The environment's commit, in full.
+    pub commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub release: Option<String>,
+    /// When the environment's commit was observed, in milliseconds.
+    pub observed_at: u64,
+}
+
+impl LiveIn {
+    /// `live in production`: the mark's words.
+    pub fn words(&self) -> String {
+        format!("live in {}", self.environment)
+    }
+}
+
+/// [`AGENT_PROJECT_LIVE`]'s answer: each environment the project has
+/// evidence for, by name. Empty: nothing is known, which isn't "not live".
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct LiveView {
+    #[serde(default)]
+    pub environments: Vec<LiveEnvironment>,
 }
 
 /// A note on a row that its lane doesn't say, worked out on every read and
@@ -2317,6 +2471,11 @@ pub struct Row {
     /// `cancelled`, `after`, `blocked_by`, then one `earlier` for each closed block.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<Mark>,
+    /// The environments that run a merged PR of the row (Arugula #1769),
+    /// in [`BoardView::environments`]' order. Empty says nothing: no
+    /// evidence isn't "not live".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub live_in: Vec<LiveIn>,
     /// The row's one open question: asked, else raised by the board.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -2447,6 +2606,10 @@ pub struct BoardView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub rooms: Option<BoardRooms>,
+    /// What runs in each of the project's environments (Arugula #1769),
+    /// which the rows' [`Row::live_in`] name. Empty when nothing is known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub environments: Vec<LiveEnvironment>,
 }
 
 /// [`BOARD_ENTRIES`]' body. Without `id` it adds a row, last (`entry` is
@@ -2794,6 +2957,12 @@ fn lane_text<'a>(out: &mut String, title: &str, rows: impl Iterator<Item = &'a R
         *out += format!("{lead}{note}").trim_end();
         out.push('\n');
         let mut marks = marks_line(&r.marks);
+        for l in &r.live_in {
+            if !marks.is_empty() {
+                marks += " · ";
+            }
+            marks += &l.words();
+        }
         if let Some(who) = r.waiting_on() {
             if !marks.is_empty() {
                 marks += " · ";
@@ -2959,6 +3128,10 @@ pub fn render(view: &BoardView) -> String {
     }
     if let Some(g) = &view.grant {
         out += &format!("{}\n", grant_line(g));
+    }
+    for e in &view.environments {
+        out += &format!("{}\n", fit(&format!("Live: {}", e.what()), TEXT_WIDTH));
+        out += &format!("      {}\n", fit(&e.how(now_ms()), TEXT_WIDTH - 6));
     }
     if !view.docs.is_empty() {
         let docs: Vec<&str> = view.docs.iter().map(|d| d.title.as_str()).collect();
@@ -3276,6 +3449,7 @@ mod tests {
             proof: None,
             group: None,
             marks: vec![],
+            live_in: vec![],
             ask: None,
             asked: vec![],
             relations: vec![],
@@ -3354,6 +3528,7 @@ mod tests {
             said: None,
             grant: None,
             rooms: None,
+            environments: vec![],
         }
     }
 
@@ -3993,6 +4168,70 @@ Done: People can sign up.
         assert_eq!(marks_line(&[nf(Some("verify on staging"), true)]), "merged · not finished: verify on staging");
         assert_eq!(marks_line(&[nf(None, true)]), "merged · not finished · no reason given");
         assert_eq!(marks_line(&[nf(Some("second PR"), false)]), "not finished: second PR");
+    }
+
+    /// What runs in each environment heads the board, with how it's known
+    /// (Arugula #1769); a row its commit contains is marked live there, and
+    /// an environment that's unknown says why and marks nothing.
+    #[test]
+    fn what_is_live_heads_the_board_and_marks_its_rows() {
+        let now = now_ms();
+        let prod = LiveEnvironment {
+            environment: "production".into(),
+            source: LiveSource::RunningServer,
+            deploy: None,
+            commit: Some("1a2b3c4d5e6f".repeat(3) + "1a2b"),
+            repo: Some("acme/cloud".into()),
+            release: Some("server-412".into()),
+            pins: vec![LivePin { path: "open".into(), repo: "acme/open".into(), commit: "9f".repeat(20) }],
+            observed_at: now - 3 * 60_000,
+            unknown: None,
+        };
+        let staging = LiveEnvironment {
+            environment: "staging".into(),
+            source: LiveSource::Deploy,
+            deploy: Some("dep_1".into()),
+            commit: None,
+            repo: None,
+            release: None,
+            pins: vec![],
+            observed_at: now - 60 * 60_000,
+            unknown: Some("its last deploy failed".into()),
+        };
+        let mut r = row(Pointer::Issue { id: "iss_1".into() }, Lane::Done, "Android push");
+        r.live_in = vec![LiveIn {
+            environment: "production".into(),
+            source: LiveSource::RunningServer,
+            commit: prod.commit.clone().unwrap(),
+            release: prod.release.clone(),
+            observed_at: prod.observed_at,
+        }];
+        let mut v = view(lanes(vec![(Lane::Done, vec![r])]));
+        v.environments = vec![prod, staging];
+        let text = render(&v);
+        assert!(
+            text.contains(
+                "Live: production runs 1a2b3c4d5e6f (server-412), open at 9f9f9f9f9f9f\n      observed 3m ago by the running server, in acme/cloud\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "Live: staging: unknown (its last deploy failed)\n      observed 1h ago by its last deploy (dep_1)\n"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("] Android push\n      live in production"), "{text}");
+        assert!(!text.contains("live in staging"), "{text}");
+        // None: nothing said, never "not live".
+        let text = render(&view(lanes(vec![(Lane::Done, vec![row(Pointer::None, Lane::Done, "x")])])));
+        assert!(!text.contains("Live") && !text.contains("live in"), "{text}");
+        // A source a newer platform knows still reads.
+        let e: LiveEnvironment =
+            serde_json::from_value(serde_json::json!({ "environment": "edge", "source": "canary", "observed_at": 1 }))
+                .unwrap();
+        assert_eq!(e.source, LiveSource::Other);
+        assert_eq!(e.what(), "edge: unknown");
     }
 
     /// With groups the text is a header for each group (with its progress)

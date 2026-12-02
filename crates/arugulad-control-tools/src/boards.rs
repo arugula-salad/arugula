@@ -52,11 +52,11 @@
 
 use arugula_control_wire::boards::{
     self as wire, AGENT_BOARD_REACH, AddDoc, AttachRole, AttachRow, BoardList, BoardView, CloseBoard, EditBoard,
-    IssueRef, LeadBoard, Live, MoveEntry, NewAsk, NewBoard, Pointer, PutEntry, ResolveItems, Resolved, Row,
+    IssueRef, LeadBoard, Live, LiveView, MoveEntry, NewAsk, NewBoard, Pointer, PutEntry, ResolveItems, Resolved, Row,
     agent_board, agent_board_attachment, agent_board_attachments, agent_board_close, agent_board_doc, agent_board_docs,
     agent_board_entries, agent_board_entry, agent_board_entry_move, agent_board_lead, agent_board_reopen,
     agent_board_resolve, agent_board_row_ask, agent_board_row_hold, agent_board_row_session_hold_release,
-    agent_project_boards,
+    agent_project_boards, agent_project_live,
 };
 use arugula_control_wire::issues::{NewIssue, agent_project_issues};
 use reqwest::Method;
@@ -75,7 +75,7 @@ use crate::{control::CloudRefused, mux::Api};
 pub(crate) const READ_TOOL: &str = "board_read";
 pub(crate) const WRITE_TOOL: &str = "board_write";
 
-pub(crate) const READ_DESCRIPTION: &str = "Read a project's board in Arugula cloud (an epic when it has a goal; with this machine's boards.read grant over its project). One row is one piece of work: an issue (or a PR with no issue), or a note, with a one-line note and what is attached to it (work: PRs, agent blocks, runs; proof: runs, links). The lanes follow the work and nobody sets them. Lane by the row's primary item: Next (Plane triage, backlog or unstarted; a note), Doing (a Plane started state; or an agent block that isn't closed, or a run running), Review (a PR is open; or a Plane started state with 'review' in its name), Done (the issue is completed or canceled, or the PR merged or closed). A canceled item (a Plane project's cancelled state, or a native issue closed as not planned or a duplicate) is Done, marked cancelled and never proven; any other Done row is proven by CI or by evidence, or not proven yet. Groups are the plan's phases or waves. Returns the board as 72-column text, each row by its item (#N, IDENT-N), its Docs (the research and prototypes linked to it, with the ids unlink_doc takes), and its progress; a Steps block after the lanes puts open rows in order by what they wait on (blocks edges, stacked PRs; Doing and Review rows are step 1), with the longest open chain; with verbose: true, also the JSON with ids, revs and each row's step. With board (brd_…): that board, or only its matching rows with q (an item's number #541, a Plane key ARUGU-12, or words in the title or note), lane (next, doing, review or done) and group (its title or zon_…), under a line that says how many of the rows are shown. Without: the project's boards (the current project: the project you pass, else the one your block was started on (start_agent's issue), else your session's, else the one this clone's GitHub repo is linked to, else your person's default project), to pick one from.";
+pub(crate) const READ_DESCRIPTION: &str = "Read a project's board in Arugula cloud (an epic when it has a goal; with this machine's boards.read grant over its project). One row is one piece of work: an issue (or a PR with no issue), or a note, with a one-line note and what is attached to it (work: PRs, agent blocks, runs; proof: runs, links). The lanes follow the work and nobody sets them. Lane by the row's primary item: Next (Plane triage, backlog or unstarted; a note), Doing (a Plane started state; or an agent block that isn't closed, or a run running), Review (a PR is open; or a Plane started state with 'review' in its name), Done (the issue is completed or canceled, or the PR merged or closed). A canceled item (a Plane project's cancelled state, or a native issue closed as not planned or a duplicate) is Done, marked cancelled and never proven; any other Done row is proven by CI or by evidence, or not proven yet. Groups are the plan's phases or waves. Returns the board as 72-column text, each row by its item (#N, IDENT-N), its Docs (the research and prototypes linked to it, with the ids unlink_doc takes), and its progress; a Steps block after the lanes puts open rows in order by what they wait on (blocks edges, stacked PRs; Doing and Review rows are step 1), with the longest open chain; with verbose: true, also the JSON with ids, revs and each row's step. With board (brd_…): that board, or only its matching rows with q (an item's number #541, a Plane key ARUGU-12, or words in the title or note), lane (next, doing, review or done) and group (its title or zon_…), under a line that says how many of the rows are shown. Without: the project's boards (the current project: the project you pass, else the one your block was started on (start_agent's issue), else your session's, else the one this clone's GitHub repo is linked to, else your person's default project), to pick one from. With live: true, what runs in each of the project's environments (commit, release, open pin, when observed; else unknown, never \"not live\"), and the board's rows each runs.";
 
 pub(crate) const WRITE_DESCRIPTION: &str = "Write to a project's board in Arugula cloud, labelled as your person's agent on this machine, never as them. One row is one piece of work, addressed by its item (#N, owner/repo#N, IDENT-N or an iss_/fi_ id: a bare #N is the project's native issue when it has one, else the one linked repo's item, and a repo's PR or issue is owner/repo#N; IDENT-N, such as ALL-2212, is a Plane item, and forge_read items with provider plane gives its fi_ id), never by a row id. Lanes follow the work (board_read says how); you can't set one. Add issues with add. A PR or an agent block is not a row of its own: attach it to the row of its issue. A merged PR closes a native issue it names as Closes #N or Arugula #N, or (#N) in its title; other #Ns only link. hold marks an issue not finished, so a merged PR doesn't close it; release clears it, closing the issue if its PR already merged. When a PR is only part of an issue (part of Arugula #N), hold the issue with what's left. ask puts a decision to a person (who, the question, up to four options, a recommendation, why); their answer wakes you as a follow-up, so never wait. Groups are phases or waves: add_group, rename_group, move_group, delete_group; group puts a row in one. note sets a row's one-line note (rev refuses a stale write), drop removes a row you added, detach takes off an attachment you made. Blockers and order: the `link` tool (kind `blocks`). Link a Doc to a board with link_doc (a pdc_ Doc, or one from doc list): in the board's Docs strip, or with row on one row as its spike or research (no lane, no proof); unlink_doc takes one off. You may also make a board (an epic, with a goal; capabilities has epics_as_boards), set its title and goal, reopen it, or close it with a note on what a person can now do. A named session that makes a board leads it; lead_board takes the lead, release: true lets it go (only the lead's machine or a person can). verbose: true answers with the whole board. One failed item of a batch doesn't stop the rest.";
 
@@ -119,6 +119,11 @@ pub struct ReadBoardArgs {
     /// name, as the board shows it; several, comma-separated, match any.
     #[serde(default)]
     pub person: Option<String>,
+    /// What's live: what runs in each of the project's environments (the
+    /// commit, its release and the open commit it pins, how that's known
+    /// and when) and, with board, which of its rows each one runs.
+    #[serde(default)]
+    pub live: bool,
 }
 
 /// A board's lane, to read only its rows.
@@ -1523,6 +1528,9 @@ fn narrowed(v: &BoardView, a: &ReadBoardArgs) -> Result<Option<(BoardView, Strin
 /// `board_read`.
 pub(crate) async fn board_read(c: &Call<'_>, a: ReadBoardArgs) -> Out {
     owners_boards(c, READ_TOOL).await?;
+    if a.live {
+        return live_read(c, &a).await;
+    }
     if let Some(named) = a.board.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
         let id = board_named(c, named, a.project.as_deref()).await?;
         let view = read_view(c, &id).await?;
@@ -1555,6 +1563,62 @@ pub(crate) async fn board_read(c: &Call<'_>, a: ReadBoardArgs) -> Out {
         true => done(s, list),
         false => done(s, serde_json::json!({})),
     }
+}
+
+/// `board_read` with `live` (Arugula #1769): each of the project's
+/// environments, and with `board` the rows each one runs. No environment
+/// is unknown, never "not live".
+async fn live_read(c: &Call<'_>, a: &ReadBoardArgs) -> Out {
+    let view = match a.board.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+        Some(named) => Some(read_view(c, &board_named(c, named, a.project.as_deref()).await?).await?),
+        None => None,
+    };
+    let project = match &view {
+        Some(v) => v.board.project.clone(),
+        None => c.chosen_project(a.project.as_deref()).await?.id,
+    };
+    let live: LiveView = match c.app().control.cloud(Method::GET, &agent_project_live(&project), None).await {
+        Ok(v) => serde_json::from_value(v).map_err(|e| format!("Arugula cloud sent environments I can't read: {e}"))?,
+        Err(CloudRefused::Said { status: 404 | 405, .. }) | Err(CloudRefused::OldControl) => {
+            return Err("Arugula cloud doesn't say what's live yet: what runs is unknown, not \"not live\"".into());
+        }
+        Err(e) => return Err(said(e)),
+    };
+    let s = live_text(&project, &live, view.as_ref(), now_ms());
+    match a.verbose {
+        true => done(s, live),
+        false => done(s, serde_json::json!({})),
+    }
+}
+
+/// What `live_read` says: each environment's commit and how it's known,
+/// then, with a board, the rows it runs.
+fn live_text(project: &str, live: &LiveView, view: Option<&BoardView>, now: u64) -> String {
+    if live.environments.is_empty() {
+        return format!(
+            "Nothing says what runs in project {project}'s environments, so what's live there is unknown (not \"not live\"). A deploy (plan_deploy) says it for its environment."
+        );
+    }
+    let mut out = format!("What's live in project {project}, by environment:");
+    for e in &live.environments {
+        out += &format!("\n- {}\n  {}", e.what(), e.how(now));
+        let Some(v) = view else { continue };
+        if e.commit.is_none() {
+            out += "\n  No row is marked live here while it's unknown.";
+            continue;
+        }
+        let runs: Vec<String> =
+            rows(v).filter(|r| r.live_in.iter().any(|l| l.environment == e.environment)).map(Row::item_label).collect();
+        out += &match runs.len() {
+            0 => format!("\n  It runs none of {}'s rows yet.", v.board.title),
+            n => format!("\n  It runs {n} of {}'s rows: {}", v.board.title, runs.join(", ")),
+        };
+    }
+    out
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// The board a board-level write ends with: its progress, and what the
@@ -1927,6 +1991,7 @@ mod tests {
             group: group.map(Into::into),
             label: None,
             person: None,
+            live: false,
         }
     }
 
@@ -2025,6 +2090,34 @@ mod tests {
 
     fn native(n: u64) -> Value {
         json!({ "state": "open", "kind": "native", "number": n, "title": "" })
+    }
+
+    /// board_read live says what runs in each environment and how it's
+    /// known, and with a board which rows each runs; no environment is
+    /// unknown, never "not live" (Arugula #1769).
+    #[test]
+    fn live_says_each_environment_and_the_rows_it_runs() {
+        let now = 10 * 60_000;
+        let live: LiveView = serde_json::from_value(json!({ "environments": [
+            { "environment": "production", "source": "running_server", "commit": "1a".repeat(20),
+              "repo": "acme/cloud", "release": "server-412", "observed_at": now - 2 * 60_000,
+              "pins": [{ "path": "open", "repo": "acme/open", "commit": "9f".repeat(20) }] },
+            { "environment": "staging", "source": "deploy", "deploy": "dep_1", "observed_at": now - 60_000,
+              "unknown": "its last deploy failed" }
+        ] }))
+        .unwrap();
+        let mut a = row("row_1", json!({ "kind": "issue", "id": "iss_1" }), native(12), json!([]));
+        a["live_in"] = json!([{ "environment": "production", "source": "running_server",
+                                "commit": "1a".repeat(20), "observed_at": 1 }]);
+        let b = row("row_2", json!({ "kind": "issue", "id": "iss_2" }), native(13), json!([]));
+        let v = board(json!([a, b]));
+        let s = live_text("prj_1", &live, Some(&v), now);
+        assert!(s.contains("- production runs 1a1a1a1a1a1a (server-412), open at 9f9f9f9f9f9f\n  observed 2m ago by the running server, in acme/cloud\n  It runs 1 of "), "{s}");
+        assert!(s.contains("'s rows: #12"), "{s}");
+        assert!(!s.contains("#13"), "{s}");
+        assert!(s.contains("- staging: unknown (its last deploy failed)\n  observed 1m ago by its last deploy (dep_1)\n  No row is marked live here while it's unknown."), "{s}");
+        let none = live_text("prj_1", &LiveView::default(), None, now);
+        assert!(none.contains("unknown (not \"not live\")"), "{none}");
     }
 
     /// board_read names a board's Docs with the ids unlink_doc takes: the
