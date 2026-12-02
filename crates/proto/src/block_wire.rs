@@ -159,6 +159,49 @@ pub enum FileCall {
     Refresh {},
 }
 
+/// The embed block (`embed_block.rs` in the daemon, #1801).
+pub struct Embed;
+
+impl KindWire for Embed {
+    const KIND: BlockType = BlockType::Embed;
+    type Config = EmbedConfig;
+    type State = EmbedState;
+    type Call = EmbedCall;
+}
+
+/// An embed block's config: the document's own URL, which a provider in
+/// [`crate::embed::PROVIDERS`] claims.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct EmbedConfig {
+    /// Its config's version: a page never writes it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub version: u32,
+    pub url: String,
+}
+
+/// An embed block's state: what its frame loads, and whose it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct EmbedState {
+    /// The document's own page: where Open goes.
+    pub url: String,
+    /// What the frame loads: the provider's embed form of `url`.
+    pub src: String,
+    pub provider: crate::embed::EmbedProvider,
+    /// What people call the provider: "Google Docs".
+    pub provider_name: String,
+    /// The host the frame is on, which the block's chrome names.
+    pub domain: String,
+}
+
+/// An embed block has no methods but `state`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "method", rename_all = "snake_case")]
+pub enum EmbedCall {}
+
 /// Every typed block type, for `just proto-ts`'s `BlockWire` and the
 /// tests: `$m!(Wire)` for each.
 #[macro_export]
@@ -166,6 +209,7 @@ macro_rules! every_typed_block {
     ($m:ident) => {
         $m!($crate::block_wire::Board);
         $m!($crate::block_wire::File);
+        $m!($crate::block_wire::Embed);
     };
 }
 

@@ -1631,6 +1631,22 @@ button.att {
   background: #fff; /* lint: literal — a web page is painted for white and sets nothing of its own */
 }
 
+.embed {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Only our chrome: the frame is the provider's page, painted by it. */
+.embed-frame {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: #fff; /* lint: literal — a provider's page is painted for white and sets nothing of its own */
+}
+
 .browser-card {
   flex: 1;
   display: flex;

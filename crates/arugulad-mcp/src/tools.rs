@@ -686,6 +686,15 @@ pub struct ShowBoardArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct ShowEmbedArgs {
+    /// The Google Doc or Sheet: its link (https://docs.google.com/document/d/... or /spreadsheets/d/...).
+    pub url: String,
+    /// Beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in).
+    #[serde(default)]
+    pub beside: Option<PaneArg>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct OpenPrArgs {
     /// The pull request: its link (a Forgejo PR's or a GitLab MR's),
     /// OWNER/REPO#N, GROUP/PROJECT!N (GitLab), or N (in dir's repository).
@@ -907,7 +916,7 @@ static SHOW: &[ShowSpec] = &[
     ShowSpec {
         kind: Kind {
             name: "port",
-            description: "A browser block on a port of the machine a pane runs on (a dev server), beside that pane, so the user sees it next to its terminal.",
+            description: "A browser block on a port of the machine a pane runs on (a dev server), so the user sees it beside its terminal.",
             schema: schema_for_type::<OpenPortArgs>,
             flag: None,
         },
@@ -916,7 +925,7 @@ static SHOW: &[ShowSpec] = &[
     ShowSpec {
         kind: Kind {
             name: "changes",
-            description: "A diff block: what changed in a pane's git repository (the working tree against HEAD, or against rev_a, or rev_a..rev_b), as a file list with +/- the user can open to hunks and files, live while they look. Returns the files; read_output on the block gives the unified diff.",
+            description: "A diff block: what changed in a pane's git repository (the working tree against HEAD, or against rev_a, or rev_a..rev_b), as a file list the user opens to hunks and files, live. Returns the files; read_output on the block gives the unified diff.",
             schema: schema_for_type::<ShowChangesArgs>,
             flag: None,
         },
@@ -925,7 +934,7 @@ static SHOW: &[ShowSpec] = &[
     ShowSpec {
         kind: Kind {
             name: "file",
-            description: "A file block: a file on a pane's machine, read-only, scrolled to a line and followed live, for the user to look at.",
+            description: "A file block: a file on a pane's machine, read-only, scrolled to a line and followed live.",
             schema: schema_for_type::<ShowFileArgs>,
             flag: None,
         },
@@ -961,11 +970,20 @@ static SHOW: &[ShowSpec] = &[
     ShowSpec {
         kind: Kind {
             name: "board",
-            description: "A project's board as a block: its lanes and rows (issues, PRs, runs, agent blocks), live, as the user through Arugula cloud (nothing on a machine that hasn't joined). Read and write it with board_read and board_write.",
+            description: "A project's board as a block: its lanes and rows (issues, PRs, runs, agent blocks), live, as the user through Arugula cloud. Read and write it with board_read and board_write.",
             schema: schema_for_type::<ShowBoardArgs>,
             flag: None,
         },
         open: Open::Block(show_board),
+    },
+    ShowSpec {
+        kind: Kind {
+            name: "embed",
+            description: "A Google Doc or Sheet, read-only, as anyone with its link sees it. Other pages: kind port.",
+            schema: schema_for_type::<ShowEmbedArgs>,
+            flag: None,
+        },
+        open: Open::Block(show_embed),
     },
     ShowSpec {
         kind: Kind {
@@ -1024,6 +1042,17 @@ fn show_board(args: Value) -> Result<Opening, String> {
         kind: BlockType::Board,
         config: json!({ "board": board }),
         said: format!("Showing board {board} in block"),
+    })
+}
+
+/// `show embed`: a provider's page, or the refusal that points to `port`.
+fn show_embed(args: Value) -> Result<Opening, String> {
+    let a: ShowEmbedArgs = parse(args)?;
+    let e = arugula_proto::embed::embeddable(&a.url)?;
+    Ok(Opening {
+        kind: BlockType::Embed,
+        config: json!({ "url": e.url }),
+        said: format!("Showing {} from {} in block", e.url, e.provider.spec().name),
     })
 }
 
@@ -4906,6 +4935,18 @@ mod tests {
         assert_eq!(strip(&raw[skipped..]), tail);
         let (small, used) = head_page(b"hi\r\n", 1000);
         assert_eq!((small.as_str(), used), ("hi\n", 4));
+    }
+
+    /// `show kind embed` opens a Google Doc or Sheet as it was given, and
+    /// points anything else at `show kind port` (#1801).
+    #[test]
+    fn an_embed_is_a_provider_or_a_port() {
+        let doc = "https://docs.google.com/document/d/1AbC_dEf-0123456789xyz/edit";
+        let o = show_embed(json!({ "url": doc })).unwrap();
+        assert_eq!((o.kind, o.config), (BlockType::Embed, json!({ "url": doc })));
+        assert!(o.said.contains("Google Docs"), "{}", o.said);
+        let e = show_embed(json!({ "url": "https://example.com/dash" })).err().unwrap();
+        assert!(e.contains("show kind port"), "{e}");
     }
 
     #[test]

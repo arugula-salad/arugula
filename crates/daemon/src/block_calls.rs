@@ -374,6 +374,7 @@ mod tests {
             (Chat, agent),
             (TeamChat, &[("route", W), ("state", W), ("answer", "yyydn by")]),
             (Board, &[("state", W), ("answer", "yyydn by")]),
+            (Embed, &[("state", W), ("answer", "yyydn by")]),
         ];
         assert_eq!(want.len(), KINDS.len(), "a kind with no row here");
         for (kind, methods) in want {

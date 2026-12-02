@@ -268,6 +268,11 @@ const TEAM_CHAT: &[Method] = &[m("route", Write, false), m("state", Write, false
 
 const BOARD: &[Method] = &[m("state", Write, false)];
 
+/// A frame on a provider's page. `state` is `Write`, as on every kind:
+/// `authz` lets a viewer reach a method by its name alone, and a viewer's
+/// page gets the state pushed anyway.
+const EMBED: &[Method] = &[m("state", Write, false)];
+
 /// Every block type's facts, in [`BlockType`]'s order. `Unknown`, a newer
 /// daemon's type, has no row: [`BlockType::spec`] answers
 /// [`KindSpec::DEFAULT`] for it.
@@ -422,6 +427,7 @@ pub static KINDS: &[KindSpec] = &[
         methods: BOARD,
         ..KindSpec::DEFAULT
     },
+    KindSpec { kind: BlockType::Embed, word: "embed", glyph: "embed", view: true, methods: EMBED, ..KindSpec::DEFAULT },
 ];
 
 impl BlockType {
@@ -441,7 +447,7 @@ mod tests {
         use BlockType::*;
         let all = [
             Terminal, Browser, Agent, Editor, Diff, File, Remote, Workspace, App, Forge, Invite, Agents, Doc, Chat,
-            TeamChat, Board, Unknown,
+            TeamChat, Board, Embed, Unknown,
         ];
         for (i, t) in all.iter().enumerate() {
             let at = match t {
@@ -461,7 +467,8 @@ mod tests {
                 Chat => 13,
                 TeamChat => 14,
                 Board => 15,
-                Unknown => 16,
+                Embed => 16,
+                Unknown => 17,
             };
             assert_eq!(at, i, "{t:?} is out of place in every()");
         }
@@ -528,7 +535,7 @@ mod tests {
             }};
         }
         crate::every_typed_block!(check);
-        assert!(seen >= 2, "board and file are typed");
+        assert!(seen >= 3, "board, file and embed are typed");
         assert_eq!(variants::<crate::block_wire::FileCall>(), ["goto", "open", "refresh"]);
     }
 
