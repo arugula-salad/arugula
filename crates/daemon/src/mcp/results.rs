@@ -22,7 +22,7 @@ pub struct ClosedPane {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worktree: Option<arugula_proto::api::WorktreeOutcome>,
     /// The display blocks it opened that closed with it.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opened: Vec<PaneId>,
 }
 
