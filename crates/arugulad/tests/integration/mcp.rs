@@ -930,6 +930,64 @@ fn a_block_says_which_session_opened_it() {
     assert_eq!(info["started_by"]["session"], "chief", "{info}");
 }
 
+/// Closing an agent block closes the display blocks it opened, however it
+/// is closed, and keeps the terminals and the agents it started
+/// (Arugula #1743).
+#[test]
+fn closing_an_agent_block_closes_the_display_blocks_it_opened() {
+    let d = Daemon::child();
+    let file = d.sessions.join("opened.txt");
+    std::fs::write(&file, "one\n").unwrap();
+    let start = || {
+        let config = json!({ "agent": "acp", "command": ["python3", fake()], "cwd": d.sessions, "prompt": "hello" });
+        let a = d.open_with(json!({ "type": "agent", "config": config }));
+        d.wait(a, "idle");
+        a
+    };
+    let live = |id: u64| d.get("/api/panes").as_array().unwrap().iter().any(|p| p["id"] == id);
+    let opens = |a: u64| {
+        let show = |path: &std::path::Path| {
+            agent_mcp(&d, a, "show", json!({ "kind": "file", "path": path })).unwrap()["block"].as_u64().unwrap()
+        };
+        let shown = (show(&file), show(&file));
+        let shell = agent_mcp(&d, a, "run", json!({ "command": "sleep 300" })).unwrap()["pane"].as_u64().unwrap();
+        let sub = agent_mcp(
+            &d,
+            a,
+            "start_agent",
+            json!({ "agent": "acp", "command": format!("python3 {}", fake()), "prompt": "hello" }),
+        )
+        .unwrap()["block"]
+            .as_u64()
+            .unwrap();
+        d.wait(sub, "idle");
+        // What the sub-agent itself opened is its own, and goes with the first.
+        let deep =
+            agent_mcp(&d, sub, "show", json!({ "kind": "file", "path": &file })).unwrap()["block"].as_u64().unwrap();
+        (shown, shell, sub, deep)
+    };
+
+    // The close tool says how many went with it.
+    let a = start();
+    let (shown, shell, sub, deep) = opens(a);
+    let other = start();
+    let theirs =
+        agent_mcp(&d, other, "show", json!({ "kind": "file", "path": &file })).unwrap()["block"].as_u64().unwrap();
+    let closed = Mcp::bridge(&d, None).call("close", json!({ "pane": a })).unwrap();
+    let closed = closed["summary"].as_str().unwrap().to_owned();
+    assert!(closed.contains(&format!("Closed %{a}")) && closed.contains(", and the 3 blocks it opened"), "{closed}");
+    assert!(!live(a) && !live(shown.0) && !live(shown.1) && !live(deep), "its display blocks closed");
+    assert!(live(shell) && live(sub), "a terminal and an agent it started stay");
+    assert!(live(theirs), "another agent's block stays");
+
+    // `arugula close` over HTTP does the same.
+    let b = start();
+    let (shown, shell, ..) = opens(b);
+    d.post(&format!("/api/panes/{b}/close"), json!({}));
+    assert!(!live(b) && !live(shown.0) && !live(shown.1));
+    assert!(live(shell));
+}
+
 /// M71: an agent attaches a file of its own: to an agent it started, as
 /// that agent's prompt with an image in it; into a shell it started, its
 /// path pasted; not into a program that wouldn't read a path, nor into
