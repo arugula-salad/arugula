@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "commit": "1c2bc564fdb85a971f5892d496d7637a8f42caf2",
+  "branch": "main",
+  "state": "pending",
+  "at": "2026-12-02T15:06:06Z",
+  "phases": {
+    "lint": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "lint",
+          "id": 143563696371,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46910215930/job/143563696371"
+        },
+        {
+          "name": "changes",
+          "id": 143563695517,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46910215930/job/143563695517"
+        },
+        {
+          "name": "suite-changed",
+          "id": 143563279425,
+          "conclusion": "success",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46910215901/job/143563279425"
+        }
+      ]
+    },
+    "build": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": []
+    },
+    "test": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": []
+    },
+    "e2e": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": []
+    },
+    "claims": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": []
+    },
+    "macos": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": []
+    },
+    "windows": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "workspace",
+          "id": 143563753660,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46910215901/job/143563753660"
+        },
+        {
+          "name": "workspace-clippy",
+          "id": 143563753728,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46910215901/job/143563753728"
+        }
+      ]
+    },
+    "windows-desktop": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "desktop",
+          "id": 143563761802,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/46910215903/job/143563761802"
+        }
+      ]
+    }
+  }
+}
