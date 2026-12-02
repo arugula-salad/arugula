@@ -17,9 +17,15 @@ android {
         applicationId = "io.arugula.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
+        // Each upload to Play needs a higher versionCode:
+        // scripts/native-android-release gives the commit count (#1250).
+        versionCode = providers.gradleProperty("arugula.versionCode").orNull?.toInt() ?: 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Only the ABIs the core is built for (gradle.properties): AndroidX's
+        // own libraries come for 32-bit ones too, where the app would start
+        // without its core, so Play offers it to no such phone.
+        ndk { abiFilters += providers.gradleProperty("arugula.abis").get().split(",") }
         // Where control is; a test or a dev build points elsewhere with
         // -Parugula.control=URL.
         buildConfigField(
@@ -39,6 +45,21 @@ android {
         // A Firebase API key names the project to Google's APIs; it isn't a
         // secret (Firebase's docs say as much), so gitleaks lets this line be.
         firebase("FIREBASE_KEY", "AIzaSyD-KFdc-ceAqdm2jVU8mttGTZrLNQIW9gU") // gitleaks:allow
+    }
+
+    // The release build for Play is signed with the upload key (#1250):
+    // scripts/native-android-release puts the keystore in a file only the user
+    // can read and names it, and its passwords and alias, in the environment.
+    // Without ARUGULA_UPLOAD_KEYSTORE the release build is unsigned.
+    val keystore = providers.environmentVariable("ARUGULA_UPLOAD_KEYSTORE").orNull
+    if (keystore != null) {
+        signingConfigs.create("upload") {
+            storeFile = file(keystore)
+            storePassword = providers.environmentVariable("ANDROID_UPLOAD_STORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("ANDROID_UPLOAD_KEY_ALIAS").get()
+            keyPassword = providers.environmentVariable("ANDROID_UPLOAD_KEY_PASSWORD").get()
+        }
+        buildTypes["release"].signingConfig = signingConfigs["upload"]
     }
 
     buildFeatures {
@@ -68,6 +89,9 @@ dependencies {
     // Push (Arugula #1436): FCM's token and its messages.
     implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
     implementation("com.google.firebase:firebase-messaging")
+    // Firebase brings Fragment 1.1, older than the notification permission's
+    // ActivityResult call works with: a release build's lint refuses it.
+    implementation("androidx.fragment:fragment:1.8.9")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     // The read models, on the JVM: Android's org.json is a stub there.
