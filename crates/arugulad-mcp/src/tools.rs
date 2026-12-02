@@ -11,6 +11,8 @@
 
 use std::{ops::Deref, sync::Arc, time::Duration};
 
+use futures_util::future::BoxFuture;
+
 use arugula_control_wire::boards::IssueRef;
 use arugula_proto::{
     Attention, BlockType, PaneId, Policy,
@@ -32,6 +34,7 @@ use crate::{
     history::{self, Filter},
     mcp::{
         Scope,
+        registry::{self, Open, Opening, ShowSpec},
         tools::{
             Args, Call, Def, DelegateArgs, Human, Kind, ListTeamAgentsArgs, Needs, NoArgs, OpenAppArgs, Out, PAGE,
             PAGE_MAX, PaneArg, PaneOnly, Schema, ago, confine, done, entry, line, one_line, output_schema, parse, span,
@@ -882,63 +885,158 @@ pub(crate) fn cloud_only(on: On) -> Vec<String> {
     out
 }
 
-/// `show`'s blocks.
-const SHOW: &[Kind] = &[
-    Kind {
-        name: "port",
-        description: "A browser block on a port of the machine a pane runs on (a dev server), beside that pane, so the user sees it next to its terminal.",
-        schema: schema_for_type::<OpenPortArgs>,
-        flag: None,
+/// `show`'s blocks; a feature crate adds its own with `registry::show`.
+static SHOW: &[ShowSpec] = &[
+    ShowSpec {
+        kind: Kind {
+            name: "port",
+            description: "A browser block on a port of the machine a pane runs on (a dev server), beside that pane, so the user sees it next to its terminal.",
+            schema: schema_for_type::<OpenPortArgs>,
+            flag: None,
+        },
+        open: Open::Run(run_port),
     },
-    Kind {
-        name: "changes",
-        description: "A diff block: what changed in a pane's git repository (the working tree against HEAD, or against rev_a, or rev_a..rev_b), as a file list with +/- the user can open to hunks and files, live while they look. Returns the files; read_output on the block gives the unified diff.",
-        schema: schema_for_type::<ShowChangesArgs>,
-        flag: None,
+    ShowSpec {
+        kind: Kind {
+            name: "changes",
+            description: "A diff block: what changed in a pane's git repository (the working tree against HEAD, or against rev_a, or rev_a..rev_b), as a file list with +/- the user can open to hunks and files, live while they look. Returns the files; read_output on the block gives the unified diff.",
+            schema: schema_for_type::<ShowChangesArgs>,
+            flag: None,
+        },
+        open: Open::Run(run_changes),
     },
-    Kind {
-        name: "file",
-        description: "A file block: a file on a pane's machine, read-only, scrolled to a line and followed live, for the user to look at.",
-        schema: schema_for_type::<ShowFileArgs>,
-        flag: None,
+    ShowSpec {
+        kind: Kind {
+            name: "file",
+            description: "A file block: a file on a pane's machine, read-only, scrolled to a line and followed live, for the user to look at.",
+            schema: schema_for_type::<ShowFileArgs>,
+            flag: None,
+        },
+        open: Open::Block(show_file),
     },
-    Kind {
-        name: "pr",
-        description: "A pull request on the user's Forgejo or GitHub, or a GitLab merge request: its checks, reviews and timeline, read with the user's own tea, gh (or glab) login, and what it waits on them for (a review, red checks) as attention on the phone and the swarm. Returns the PR as text; draft writes to it.",
-        schema: schema_for_type::<OpenPrArgs>,
-        flag: None,
+    ShowSpec {
+        kind: Kind {
+            name: "pr",
+            description: "A pull request on the user's Forgejo or GitHub, or a GitLab merge request: its checks, reviews and timeline, read with the user's own tea, gh (or glab) login, and what it waits on them for (a review, red checks) as attention on the phone and the swarm. Returns the PR as text; draft writes to it.",
+            schema: schema_for_type::<OpenPrArgs>,
+            flag: None,
+        },
+        open: Open::Run(run_pr),
     },
-    Kind {
-        name: "issue",
-        description: "An issue on the user's Forgejo or GitHub: labels, assignees, linked PRs and timeline, read with their own tea or gh login; one assigned to or mentioning them is attention on the phone and the swarm. From the block they can start an agent on it in its own worktree. Returns the issue as text.",
-        schema: schema_for_type::<OpenIssueArgs>,
-        flag: None,
+    ShowSpec {
+        kind: Kind {
+            name: "issue",
+            description: "An issue on the user's Forgejo or GitHub: labels, assignees, linked PRs and timeline, read with their own tea or gh login; one assigned to or mentioning them is attention on the phone and the swarm. From the block they can start an agent on it in its own worktree. Returns the issue as text.",
+            schema: schema_for_type::<OpenIssueArgs>,
+            flag: None,
+        },
+        open: Open::Run(run_issue),
     },
-    Kind {
-        name: "chat",
-        description: "Team chat as a block: the user's channels, DMs, threads and Activity, as the chat page has them; pinned to a room (room, pinned), that room alone. It reads as the user through Arugula cloud (nothing on a machine that hasn't joined). Read and post with read_thread and post_thread.",
-        schema: schema_for_type::<ShowChatArgs>,
-        flag: None,
+    ShowSpec {
+        kind: Kind {
+            name: "chat",
+            description: "Team chat as a block: the user's channels, DMs, threads and Activity, as the chat page has them; pinned to a room (room, pinned), that room alone. It reads as the user through Arugula cloud (nothing on a machine that hasn't joined). Read and post with read_thread and post_thread.",
+            schema: schema_for_type::<ShowChatArgs>,
+            flag: None,
+        },
+        open: Open::Block(show_chat),
     },
-    Kind {
-        name: "board",
-        description: "A project's board as a block: its lanes and rows (issues, PRs, runs, agent blocks), live, as the user through Arugula cloud (nothing on a machine that hasn't joined). Read and write it with board_read and board_write.",
-        schema: schema_for_type::<ShowBoardArgs>,
-        flag: None,
+    ShowSpec {
+        kind: Kind {
+            name: "board",
+            description: "A project's board as a block: its lanes and rows (issues, PRs, runs, agent blocks), live, as the user through Arugula cloud (nothing on a machine that hasn't joined). Read and write it with board_read and board_write.",
+            schema: schema_for_type::<ShowBoardArgs>,
+            flag: None,
+        },
+        open: Open::Block(show_board),
     },
-    Kind {
-        name: "app",
-        description: "One of the user's studio apps (a box with its own agent, hud) as an app block: the app in a frame, and its agent's questions as asks on the block; send_input to the block prompts its agent. Without app: lists the user's apps.",
-        schema: schema_for_type::<OpenAppArgs>,
-        flag: None,
+    ShowSpec {
+        kind: Kind {
+            name: "app",
+            description: "One of the user's studio apps (a box with its own agent, hud) as an app block: the app in a frame, and its agent's questions as asks on the block; send_input to the block prompts its agent. Without app: lists the user's apps.",
+            schema: schema_for_type::<OpenAppArgs>,
+            flag: None,
+        },
+        open: Open::Run(run_app),
     },
-    Kind {
-        name: "workspace",
-        description: "A chant workspace block: its members as cards (open a shell, an agent or the changes in one), its records, and the gates waiting for a person, which the user can approve there and which show as attention on the phone and the swarm. Read through the workspace's own chant. Returns its members and the gates waiting.",
-        schema: schema_for_type::<OpenWorkspaceArgs>,
-        flag: None,
+    ShowSpec {
+        kind: Kind {
+            name: "workspace",
+            description: "A chant workspace block: its members as cards (open a shell, an agent or the changes in one), its records, and the gates waiting for a person, which the user can approve there and which show as attention on the phone and the swarm. Read through the workspace's own chant. Returns its members and the gates waiting.",
+            schema: schema_for_type::<OpenWorkspaceArgs>,
+            flag: None,
+        },
+        open: Open::Run(run_workspace),
     },
 ];
+
+fn show_file(args: Value) -> Result<Opening, String> {
+    let a: ShowFileArgs = parse(args)?;
+    let at = a.line.map(|l| format!(" at line {l}")).unwrap_or_default();
+    Ok(Opening {
+        kind: BlockType::File,
+        config: json!({ "path": a.path, "line": a.line }),
+        said: format!("Showing {}{at} in file block", a.path),
+    })
+}
+
+/// `show chat`: team chat beside the caller's pane, on a room or pinned
+/// to one.
+fn show_chat(args: Value) -> Result<Opening, String> {
+    let a: ShowChatArgs = parse(args)?;
+    let room = a.room.map(|r| r.trim().to_owned()).filter(|r| !r.is_empty());
+    if a.pinned && room.is_none() {
+        return Err("pinned needs the room to pin to".into());
+    }
+    let what = match (&room, a.pinned) {
+        (Some(r), true) => format!("pinned to {r}"),
+        (Some(r), false) => format!("on {r}"),
+        _ => "on the newest unread room".into(),
+    };
+    Ok(Opening {
+        kind: BlockType::TeamChat,
+        config: json!({ "room": room, "pinned": a.pinned }),
+        said: format!("Showing team chat {what} in block"),
+    })
+}
+
+fn show_board(args: Value) -> Result<Opening, String> {
+    let a: ShowBoardArgs = parse(args)?;
+    let board = a.board.trim().to_owned();
+    Ok(Opening {
+        kind: BlockType::Board,
+        config: json!({ "board": board }),
+        said: format!("Showing board {board} in block"),
+    })
+}
+
+fn run_port<'a>(c: &'a Call<'a>, _: Option<&'static str>, args: Value) -> BoxFuture<'a, Out> {
+    Box::pin(async move { ToolCall(c).open_port(parse(args)?).await })
+}
+
+fn run_changes<'a>(c: &'a Call<'a>, _: Option<&'static str>, args: Value) -> BoxFuture<'a, Out> {
+    Box::pin(async move { ToolCall(c).show_changes(parse(args)?).await })
+}
+
+fn run_pr<'a>(c: &'a Call<'a>, _: Option<&'static str>, args: Value) -> BoxFuture<'a, Out> {
+    Box::pin(async move { ToolCall(c).show_pr(parse(args)?).await })
+}
+
+fn run_issue<'a>(c: &'a Call<'a>, _: Option<&'static str>, args: Value) -> BoxFuture<'a, Out> {
+    Box::pin(async move {
+        let a: OpenIssueArgs = parse(args)?;
+        let what = ForgeOpen { issue: Some(a.issue), project: a.project, ..Default::default() };
+        ToolCall(c).open_forge(what, a.dir, a.beside).await
+    })
+}
+
+fn run_app<'a>(c: &'a Call<'a>, _: Option<&'static str>, args: Value) -> BoxFuture<'a, Out> {
+    Box::pin(async move { ToolCall(c).open_app(parse(args)?).await })
+}
+
+fn run_workspace<'a>(c: &'a Call<'a>, _: Option<&'static str>, args: Value) -> BoxFuture<'a, Out> {
+    Box::pin(async move { ToolCall(c).open_workspace(parse(args)?).await })
+}
 
 /// `draft`'s writes to a forge.
 const DRAFT: &[Kind] = &[
@@ -1355,7 +1453,7 @@ fn all_defs() -> Vec<Def> {
             name: "show",
             title: "Show the user a block",
             description: "Show the user something as a block beside a pane (beside; default the caller's own pane), instead of describing it. kind says what.",
-            args: Args::Kinds { kinds: table(SHOW), default: None },
+            args: Args::Kinds { kinds: registry::show_table(SHOW), default: None },
             read_only: false,
             destructive: false,
             idempotent: false,
@@ -1838,45 +1936,7 @@ impl ToolCall<'_, '_> {
                 Err(e) => Err(e),
             },
             // show
-            ("show", Some("port")) => match parse(args) {
-                Ok(a) => self.open_port(a).await,
-                Err(e) => Err(e),
-            },
-            ("show", Some("changes")) => match parse(args) {
-                Ok(a) => self.show_changes(a).await,
-                Err(e) => Err(e),
-            },
-            ("show", Some("file")) => match parse(args) {
-                Ok(a) => self.show_file(a).await,
-                Err(e) => Err(e),
-            },
-            ("show", Some("pr")) => match parse::<OpenPrArgs>(args) {
-                Ok(a) => self.show_pr(a).await,
-                Err(e) => Err(e),
-            },
-            ("show", Some("issue")) => match parse::<OpenIssueArgs>(args) {
-                Ok(a) => {
-                    let what = ForgeOpen { issue: Some(a.issue), project: a.project, ..Default::default() };
-                    self.open_forge(what, a.dir, a.beside).await
-                }
-                Err(e) => Err(e),
-            },
-            ("show", Some("chat")) => match parse(args) {
-                Ok(a) => self.show_chat(a).await,
-                Err(e) => Err(e),
-            },
-            ("show", Some("board")) => match parse(args) {
-                Ok(a) => self.show_board(a).await,
-                Err(e) => Err(e),
-            },
-            ("show", Some("app")) => match parse(args) {
-                Ok(a) => self.open_app(a).await,
-                Err(e) => Err(e),
-            },
-            ("show", Some("workspace")) => match parse(args) {
-                Ok(a) => self.open_workspace(a).await,
-                Err(e) => Err(e),
-            },
+            ("show", Some(k)) => self.show(k, args).await,
             // draft
             ("draft", Some("comment")) => match parse::<CommentArgs>(args) {
                 Ok(a) => self.pr_write(&a.block, Write::Comment { body: a.body }).await,
@@ -3050,12 +3110,25 @@ impl ToolCall<'_, '_> {
             results::DiffOpened { block, repo: state["repo"].clone(), files },
         )
     }
+}
 
-    async fn show_file(&self, a: ShowFileArgs) -> Out {
-        let (beside, host) = self.beside(a.beside.as_ref()).await?;
+impl ToolCall<'_, '_> {
+    /// `show` kind `kind`: the base's, else a crate's (`registry::show`).
+    async fn show(&self, kind: &str, args: Value) -> Out {
+        let Some(spec) = SHOW.iter().find(|s| s.kind.name == kind).or_else(|| registry::show_of(kind)) else {
+            return Err(format!("show kind {kind} isn't wired up"));
+        };
+        let open = match spec.open {
+            Open::Run(run) => return run(self, Some(spec.kind.name), args).await,
+            Open::Block(open) => open,
+        };
+        let beside = args.get("beside").cloned().unwrap_or_default();
+        let o = open(args)?;
+        let beside: Option<PaneArg> = parse(beside)?;
+        let (beside, host) = self.beside(beside.as_ref()).await?;
         let req = OpenRequest {
-            kind: BlockType::File,
-            config: json!({ "path": a.path, "line": a.line }),
+            kind: o.kind,
+            config: o.config,
             session: None,
             split: beside,
             from_pane: beside,
@@ -3067,58 +3140,7 @@ impl ToolCall<'_, '_> {
             issue: None,
         };
         let block = self.open(req).await?;
-        let at = a.line.map(|l| format!(" at line {l}")).unwrap_or_default();
-        done(format!("Showing {}{at} in file block %{block}", a.path), results::BlockOnly { block })
-    }
-
-    /// `show chat`: team chat beside the caller's pane, on a room or pinned
-    /// to one.
-    async fn show_chat(&self, a: ShowChatArgs) -> Out {
-        let room = a.room.map(|r| r.trim().to_owned()).filter(|r| !r.is_empty());
-        if a.pinned && room.is_none() {
-            return Err("pinned needs the room to pin to".into());
-        }
-        let (beside, host) = self.beside(a.beside.as_ref()).await?;
-        let req = OpenRequest {
-            kind: BlockType::TeamChat,
-            config: json!({ "room": room, "pinned": a.pinned }),
-            session: None,
-            split: beside,
-            from_pane: beside,
-            vm: false,
-            image: None,
-            host,
-            local: host.is_none(),
-            project: None,
-            issue: None,
-        };
-        let block = self.open(req).await?;
-        let what = match (&room, a.pinned) {
-            (Some(r), true) => format!("pinned to {r}"),
-            (Some(r), false) => format!("on {r}"),
-            _ => "on the newest unread room".into(),
-        };
-        done(format!("Showing team chat {what} in block %{block}"), results::BlockOnly { block })
-    }
-
-    async fn show_board(&self, a: ShowBoardArgs) -> Out {
-        let board = a.board.trim().to_owned();
-        let (beside, host) = self.beside(a.beside.as_ref()).await?;
-        let req = OpenRequest {
-            kind: BlockType::Board,
-            config: json!({ "board": board }),
-            session: None,
-            split: beside,
-            from_pane: beside,
-            vm: false,
-            image: None,
-            host,
-            local: host.is_none(),
-            project: None,
-            issue: None,
-        };
-        let block = self.open(req).await?;
-        done(format!("Showing board {board} in block %{block}"), results::BlockOnly { block })
+        done(format!("{} %{block}", o.said), results::BlockOnly { block })
     }
 }
 
@@ -4938,10 +4960,10 @@ mod tests {
             }
         }
         // What show's port and file mean by path, both said.
-        let show = grouped_schema(&table(SHOW), None);
+        let show = grouped_schema(&registry::show_table(SHOW), None);
         let path = show["properties"]["path"]["description"].as_str().unwrap();
         assert!(path.starts_with("port: The page's path") && path.contains("file: The file."), "{path}");
-        let text = kinds_text("", &table(SHOW), None);
+        let text = kinds_text("", &registry::show_table(SHOW), None);
         assert!(text.contains("\n- port {port, beside?, path?}: "), "{text}");
         assert!(text.contains("\n- file {path, beside?, line?}: "), "{text}");
         let text = kinds_text("", &table(LIST), Some("panes"));

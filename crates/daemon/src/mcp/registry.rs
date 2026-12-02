@@ -4,6 +4,10 @@
 //! pins it, its lines) whichever crate a tool lives in. A call to one runs
 //! its [`Run`]. Registered before `main`, by the binary.
 //!
+//! `show`'s kinds are [`ShowSpec`]s (Arugula #1797): the base's own table
+//! and a feature crate's [`show`] are the same row, so adding one is one
+//! registration.
+//!
 //! Control's tools (`arugulad-control-tools`) also say what the base asks
 //! of them: whether they reach control from here, and `wait` on a run
 //! or an event ([`ControlTools`]).
@@ -13,6 +17,7 @@ use std::{
     time::Duration,
 };
 
+use arugula_proto::BlockType;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
@@ -249,8 +254,45 @@ pub struct ToolKind {
     pub run: Run,
 }
 
+/// A kind of `show` (Arugula #1797): its row in `show`'s table, and how a
+/// call to it opens its block.
+pub struct ShowSpec {
+    /// Its name, description, arguments and flag, as `show`'s table lists
+    /// them.
+    pub kind: Kind,
+    pub open: Open,
+}
+
+/// How a `show` kind opens its block. A plain kind is [`Open::Block`]: its
+/// one registration is all it needs. [`Open::Run`] is the escape hatch.
+pub enum Open {
+    /// Its arguments as a block: `show` puts it beside the pane `beside`
+    /// names (default the caller's own), on that pane's machine, and
+    /// answers with the block.
+    Block(fn(Value) -> Result<Opening, String>),
+    /// A kind that does more than open a block (reads a forge, waits for a
+    /// diff, answers with more): its own call.
+    Run(Run),
+}
+
+/// What [`Open::Block`] opens.
+pub struct Opening {
+    pub kind: BlockType,
+    pub config: Value,
+    /// The answer, up to the block's number: "Showing board brd_… in block".
+    pub said: String,
+}
+
+/// A `show` kind of a feature crate's.
+struct Show {
+    /// The kind it's listed after, or `None` for first.
+    after: Option<&'static str>,
+    spec: &'static ShowSpec,
+}
+
 static TOOLS: Mutex<Vec<Tool>> = Mutex::new(Vec::new());
 static KINDS: Mutex<Vec<ToolKind>> = Mutex::new(Vec::new());
+static SHOWS: Mutex<Vec<Show>> = Mutex::new(Vec::new());
 
 /// Adds a tool. Its name must be new.
 pub fn tool(t: Tool) {
@@ -262,12 +304,38 @@ pub fn kind(k: ToolKind) {
     KINDS.lock().unwrap().push(k);
 }
 
-/// Puts the registered tools and kinds into the base's table.
-pub fn add(defs: &mut Vec<Def>) {
-    add_these(defs, &TOOLS.lock().unwrap(), &KINDS.lock().unwrap());
+/// Adds a kind to `show`, after the kind `after` (`None`: first). Its name
+/// must be new in `show`. The table is the base's rows, then these in the
+/// order the binary registers its crates (a fixed list, `main.rs`), so the
+/// tool text is the same in every build.
+pub fn show(after: Option<&'static str>, spec: &'static ShowSpec) {
+    SHOWS.lock().unwrap().push(Show { after, spec });
 }
 
-fn add_these(defs: &mut Vec<Def>, tools: &[Tool], kinds: &[ToolKind]) {
+/// `show`'s kind `name` that a crate added.
+pub fn show_of(name: &str) -> Option<&'static ShowSpec> {
+    SHOWS.lock().unwrap().iter().find(|s| s.spec.kind.name == name).map(|s| s.spec)
+}
+
+/// `show`'s table: the base's kinds, as `Args::Kinds` holds them.
+pub fn show_table(specs: &'static [ShowSpec]) -> Vec<&'static Kind> {
+    specs.iter().map(|s| &s.kind).collect()
+}
+
+/// Puts the registered tools and kinds into the base's table.
+pub fn add(defs: &mut Vec<Def>) {
+    let (kinds, shows) = (KINDS.lock().unwrap(), SHOWS.lock().unwrap());
+    let kinds = kinds.iter().map(|k| (k.tool, k.after, k.kind));
+    add_these(defs, &TOOLS.lock().unwrap(), kinds.chain(shows.iter().map(|s| ("show", s.after, &s.spec.kind))));
+}
+
+/// Puts `tools` in, then each of `kinds` (its tool, the kind it follows, the
+/// kind).
+fn add_these(
+    defs: &mut Vec<Def>,
+    tools: &[Tool],
+    kinds: impl IntoIterator<Item = (&'static str, Option<&'static str>, &'static Kind)>,
+) {
     // In the order registered: one may follow another.
     for t in tools {
         let at = match t.after {
@@ -276,15 +344,15 @@ fn add_these(defs: &mut Vec<Def>, tools: &[Tool], kinds: &[ToolKind]) {
         };
         defs.insert(at, (t.def)());
     }
-    for k in kinds {
-        let Some(Def { args: Args::Kinds { kinds, .. }, .. }) = defs.iter_mut().find(|d| d.name == k.tool) else {
+    for (tool, after, kind) in kinds {
+        let Some(Def { args: Args::Kinds { kinds, .. }, .. }) = defs.iter_mut().find(|d| d.name == tool) else {
             continue;
         };
-        let at = match k.after {
+        let at = match after {
             None => 0,
             Some(a) => kinds.iter().position(|x| x.name == a).map_or(kinds.len(), |i| i + 1),
         };
-        kinds.insert(at, k.kind);
+        kinds.insert(at, kind);
     }
 }
 
@@ -343,8 +411,7 @@ mod tests {
             Tool { after: None, def: || def("zero", None), run },
             Tool { after: Some("nowhere"), def: || def("last", None), run },
         ];
-        let kinds = [ToolKind { tool: "group", after: Some("a"), kind: &B, run }];
-        add_these(&mut defs, &tools, &kinds);
+        add_these(&mut defs, &tools, [("group", Some("a"), &B)]);
         let names: Vec<&str> = defs.iter().map(|d| d.name).collect();
         assert_eq!(names, ["zero", "one", "two", "group", "three", "last"]);
         let Args::Kinds { kinds, .. } = &defs[3].args else { panic!("a group") };
