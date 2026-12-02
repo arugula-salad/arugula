@@ -20,6 +20,7 @@ pub mod api;
 pub mod ask;
 pub mod block_kind;
 pub mod block_patch;
+pub mod block_wire;
 pub mod claude_policy;
 pub mod dirs;
 pub mod exe;

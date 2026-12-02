@@ -454,6 +454,11 @@ uncommitted?: number | null, diffstat?: BoardDiffstat | null, };
 export type BoardBlockWord = "working" | "needs_input" | "idle" | "closed";
 
 /**
+ * A board block has no methods but `state`.
+ */
+export type BoardCall = never;
+
+/**
  * Where an item is in its own life, the same words for every source
  * (Arugula #405): Plane's state groups, which a native issue's and a GitHub
  * issue's open and closed map onto. A lane reads it: `completed` and
@@ -467,6 +472,15 @@ export type BoardCategory = "triage" | "backlog" | "unstarted" | "started" | "co
  * passed.
  */
 export type BoardChecks = "running" | "passed" | "failed" | "none";
+
+/**
+ * A board block's config: which board.
+ */
+export type BoardConfig = { 
+/**
+ * The board's id, `brd_…`.
+ */
+board: string, };
 
 /**
  * A `git diff --stat` summary line as numbers: nothing of the files.
@@ -1068,6 +1082,12 @@ started: boolean, };
 export type BoardStaleOrder = { error: string, reason: string, rows: Array<string>, };
 
 /**
+ * A board block's state: which board, which the page reads from Arugula
+ * cloud as the person looking.
+ */
+export type BoardState = { board: string, };
+
+/**
  * Where a row stands. `None` says nothing.
  */
 export type BoardStatus = "none" | "open" | "working" | "needs_input" | "done" | "failed";
@@ -1270,6 +1290,18 @@ export type BoardsOfDoc = { boards: Array<BoardOfDoc>, };
  * commit.
  */
 export type Branch = { repo: string | null, branch: string, sha: string, };
+
+/**
+ * A typed block whose saved config this build can't read (malformed, a
+ * failed check, or a newer version): its state, in place of the type's
+ * own. The block keeps the config as it was saved, so a build that can
+ * read it brings it back.
+ */
+export type Broken = { 
+/**
+ * Why, in a sentence.
+ */
+broken: string, };
 
 /**
  * A person's note asking an agent to change its draft.
@@ -3268,6 +3300,46 @@ export type FeedbackWho = {
  * it has one.
  */
 install: string | null, stamp: FeedbackStamp | null, };
+
+/**
+ * A file block's methods.
+ */
+export type FileCall = { "method": "goto", line?: number, } | { "method": "open", path: string, line?: number, } | { "method": "refresh", };
+
+/**
+ * A file block's config: the file, and its marked line.
+ */
+export type FileConfig = { path: string, line: number | null, };
+
+/**
+ * A file block's state.
+ */
+export type FileState = { 
+/**
+ * As given; `real` once read (symlinks resolved, `~` expanded).
+ */
+path: string, real: string | null, name: string, 
+/**
+ * The marked line (from 1), if any.
+ */
+line: number | null, 
+/**
+ * Bumped when someone moves the mark (`goto`, `open`), so clients
+ * scroll to it; following edits doesn't.
+ */
+jump: number, size: number, mtime_ms: number, text: string, 
+/**
+ * Bumped when the text changes.
+ */
+rev: number, 
+/**
+ * More than [`crate::fs::READ_MAX`]: only the start is shown.
+ */
+truncated: boolean, binary: boolean, loading: boolean, error: string | null, 
+/**
+ * Following the file now (someone draws it).
+ */
+watching: boolean, updated_ms: number, };
 
 /**
  * `GET /api/flags`: one row per flag (the `flags.list` operation).
@@ -8214,3 +8286,10 @@ export const KINDS = {
   "team_chat": { word: "chat", glyph: "team_chat", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: null },
   "board": { word: "board", glyph: "board", work: "shell", view: true, closes_with_agent: false, only_shown: true, flag: null },
 } as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null }>;
+
+/** Each typed block type's config, state and calls (`arugula_proto::block_wire`), by
+ * its wire name. */
+export type BlockWire = {
+  "board": { config: BoardConfig; state: BoardState; call: BoardCall };
+  "file": { config: FileConfig; state: FileState; call: FileCall };
+};

@@ -23,12 +23,17 @@
 
 use std::{
     collections::HashMap,
+    marker::PhantomData,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
-use arugula_proto::{Attention, BlockType, PaneId, Policy};
+use arugula_proto::{
+    Attention, BlockType, PaneId, Policy,
+    block_wire::{Broken, KindWire},
+};
 use futures_util::future::BoxFuture;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::{
@@ -463,6 +468,181 @@ impl BlockKind for Make {
     }
 }
 
+/// A block type said with types (Arugula #1798): its config, state and
+/// calls are its wire's ([`KindWire`], in proto), which `just proto-ts`
+/// gives the web client, so its view is checked against them. Registered
+/// with [`BlockKinds::typed`], it is a [`Block`] and a [`BlockKind`]: the
+/// `state` method, parsing calls, and checking configs, on restore too,
+/// come with it. A type that needs `Block`'s other hooks (an agent, an
+/// editor) implements `Block` itself.
+pub trait TypedBlock: Send + Sync + Sized + 'static {
+    type Wire: KindWire;
+    /// Make one from its config, which [`TypedBlock::check`] passed.
+    fn create(ctx: BlockCtx, config: ConfigOf<Self>) -> Result<Arc<Self>, String>;
+    /// Check a config before the block is placed, and when it's restored:
+    /// a saved config that fails comes back as a [`Broken`] block.
+    fn check(_config: &ConfigOf<Self>) -> Result<(), String> {
+        Ok(())
+    }
+    /// What `layout.json` keeps to make it again.
+    fn config(&self) -> ConfigOf<Self>;
+    /// What its view draws and `describe` returns.
+    fn state(&self) -> StateOf<Self>;
+    /// A plain-text rendering, for `capture --text`, history and search.
+    fn text(&self) -> String;
+    /// One of its methods, on behalf of `by` (someone not the owner) or the
+    /// owner (`None`).
+    fn call(&self, call: CallOf<Self>, by: Option<&str>) -> BoxFuture<'static, Result<Value, String>>;
+    /// Some client draws it now (true), or none does any more (M11).
+    fn drawn(&self, _on: bool) {}
+    /// It's closing: stop whatever it runs.
+    fn close(&self) {}
+    /// What it says about itself in summaries (M23), beyond its type.
+    fn summary(&self) -> Summary {
+        Summary::default()
+    }
+}
+
+pub type ConfigOf<T> = <<T as TypedBlock>::Wire as KindWire>::Config;
+pub type StateOf<T> = <<T as TypedBlock>::Wire as KindWire>::State;
+pub type CallOf<T> = <<T as TypedBlock>::Wire as KindWire>::Call;
+
+/// A [`TypedBlock`] as the mux holds a block.
+struct Typed<T>(Arc<T>);
+
+impl<T: TypedBlock> Block for Typed<T> {
+    fn kind(&self) -> BlockType {
+        <T::Wire as KindWire>::KIND
+    }
+
+    fn config(&self) -> Value {
+        serde_json::to_value(self.0.config()).unwrap_or_default()
+    }
+
+    fn state(&self) -> Value {
+        serde_json::to_value(self.0.state()).unwrap_or_default()
+    }
+
+    fn text(&self) -> String {
+        self.0.text()
+    }
+
+    fn call(&self, method: &str, args: Value) -> BoxFuture<'static, Result<Value, String>> {
+        self.call_by(method, args, None)
+    }
+
+    fn call_by(&self, method: &str, args: Value, by: Option<&str>) -> BoxFuture<'static, Result<Value, String>> {
+        if method == "state" {
+            let s = Block::state(self);
+            return Box::pin(async move { Ok(s) });
+        }
+        match parse_call::<CallOf<T>>(self.kind(), method, args) {
+            Ok(call) => self.0.call(call, by),
+            Err(e) => Box::pin(async move { Err(e) }),
+        }
+    }
+
+    fn drawn(&self, on: bool) {
+        self.0.drawn(on)
+    }
+
+    fn close(&self) {
+        self.0.close()
+    }
+
+    fn summary(&self) -> Summary {
+        self.0.summary()
+    }
+}
+
+/// `method` and its args as the type's call: `{"method": …, ...args}`.
+fn parse_call<C: DeserializeOwned>(kind: BlockType, method: &str, args: Value) -> Result<C, String> {
+    let mut args = match args {
+        Value::Null => serde_json::Map::new(),
+        Value::Object(m) => m,
+        _ => return Err(format!("{method} takes an object of arguments")),
+    };
+    args.insert("method".into(), method.into());
+    serde_json::from_value(Value::Object(args)).map_err(|e| {
+        let e = e.to_string();
+        if e.starts_with("unknown variant") { no_method(kind, method) } else { format!("{method}: {e}") }
+    })
+}
+
+/// A [`TypedBlock`] as the registry holds a type.
+struct TypedKind<T>(PhantomData<fn() -> T>);
+
+impl<T: TypedBlock> TypedKind<T> {
+    fn read(config: &Value) -> Result<ConfigOf<T>, String> {
+        let kind = <T::Wire as KindWire>::KIND;
+        let word = kind.spec().word;
+        let version = config.get("version").and_then(Value::as_u64).unwrap_or(0);
+        if version > u64::from(<T::Wire as KindWire>::VERSION) {
+            return Err(format!("this {word} was saved by a newer Arugula (version {version})"));
+        }
+        let c = serde_json::from_value(config.clone()).map_err(|e| format!("{word} config: {e}"))?;
+        T::check(&c)?;
+        Ok(c)
+    }
+}
+
+impl<T: TypedBlock> BlockKind for TypedKind<T> {
+    fn create(&self, ctx: BlockCtx, config: Value) -> Result<Arc<dyn Block>, String> {
+        match Self::read(&config) {
+            Ok(c) => Ok(Arc::new(Typed(T::create(ctx, c)?))),
+            // A saved block this build can't read stays, saying why, with
+            // its config as it was: never dropped, nor read wrong.
+            Err(why) if ctx.restoring => {
+                tracing::warn!(block = ctx.id, error = %why, "restored a block it can't read as broken");
+                ctx.changed();
+                Ok(Arc::new(BrokenBlock { kind: <T::Wire as KindWire>::KIND, config, why }))
+            }
+            Err(why) => Err(why),
+        }
+    }
+
+    fn check(&self, config: &Value) -> Result<(), String> {
+        Self::read(config).map(drop)
+    }
+}
+
+/// A typed block whose saved config this build can't read: it keeps the
+/// config, says why, and does nothing else until it's closed.
+struct BrokenBlock {
+    kind: BlockType,
+    config: Value,
+    why: String,
+}
+
+impl Block for BrokenBlock {
+    fn kind(&self) -> BlockType {
+        self.kind
+    }
+
+    fn config(&self) -> Value {
+        self.config.clone()
+    }
+
+    fn state(&self) -> Value {
+        serde_json::to_value(Broken { broken: self.why.clone() }).unwrap_or_default()
+    }
+
+    fn text(&self) -> String {
+        format!("A {} block this build can't read: {}\n", self.kind.spec().word, self.why)
+    }
+
+    fn call(&self, method: &str, _args: Value) -> BoxFuture<'static, Result<Value, String>> {
+        let out = if method == "state" { Ok(self.state()) } else { Err(self.why.clone()) };
+        Box::pin(async move { out })
+    }
+
+    fn close(&self) {}
+
+    fn summary(&self) -> Summary {
+        Summary { title: Some(format!("A {} it can't read", self.kind.spec().word)), ..Summary::default() }
+    }
+}
+
 /// The block types this build makes, filled in before the multiplexer
 /// starts.
 #[derive(Default)]
@@ -491,6 +671,11 @@ impl BlockKinds {
             None if kind == BlockType::Terminal => Err("terminals aren't made here".into()),
             None => Err("a block type this build doesn't know".into()),
         }
+    }
+
+    /// Add a [`TypedBlock`] type: its wire names the type.
+    pub fn typed<T: TypedBlock>(&mut self) {
+        self.add(<T::Wire as KindWire>::KIND, TypedKind::<T>(PhantomData));
     }
 
     /// Check a config of `kind` before the block is placed.
