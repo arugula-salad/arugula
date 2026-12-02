@@ -580,7 +580,11 @@ fn typed_blocks_restore_as_saved_and_a_bad_one_says_why() {
     let mut saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     saved["panes"][b.to_string()]["config"] = json!({ "board": "nope" });
     saved["panes"][f.to_string()]["config"]["version"] = json!(99);
+    // A newer build's field this one doesn't know rides along too.
+    saved["panes"][f.to_string()]["config"]["wrap"] = json!(true);
     std::fs::write(&path, saved.to_string()).unwrap();
+    let written = configs(&path);
+    let text = |c: &(Value, Value)| (c.0.to_string(), c.1.to_string());
     d.start();
     d.wait_for("the board", || d.raw("GET", &format!("/api/blocks/{b}"), None).0 == 200);
     assert_eq!(d.state(b), json!({ "broken": "a board block is named by a board's id, brd_…" }));
@@ -588,7 +592,12 @@ fn typed_blocks_restore_as_saved_and_a_bad_one_says_why() {
     let (status, body) = d.raw("POST", &format!("/api/blocks/{f}/call/refresh"), Some(json!({})));
     assert_eq!(status, 400, "{body}");
     d.stop();
-    let (board_cfg, file_cfg) = configs(&path);
-    assert_eq!(board_cfg, json!({ "board": "nope" }), "kept as it was saved");
-    assert_eq!(file_cfg["version"], 99);
+    // Saved back exactly as written, nothing defaulted or dropped, across
+    // more than one restart: a downgrade, then an upgrade, loses nothing.
+    assert_eq!(text(&configs(&path)), text(&written), "kept as it was saved");
+    d.start();
+    d.wait_for("the board", || d.raw("GET", &format!("/api/blocks/{b}"), None).0 == 200);
+    assert!(d.state(b)["broken"].is_string());
+    d.stop();
+    assert_eq!(text(&configs(&path)), text(&written), "and again");
 }
