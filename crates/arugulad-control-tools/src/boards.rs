@@ -55,8 +55,8 @@ use arugula_control_wire::boards::{
     IssueRef, LeadBoard, Live, LiveView, MoveEntry, NewAsk, NewBoard, Pointer, PutEntry, ResolveItems, Resolved, Row,
     agent_board, agent_board_attachment, agent_board_attachments, agent_board_close, agent_board_doc, agent_board_docs,
     agent_board_entries, agent_board_entry, agent_board_entry_move, agent_board_lead, agent_board_reopen,
-    agent_board_resolve, agent_board_row_ask, agent_board_row_ask_withdraw, agent_board_row_hold, agent_board_row_session_hold_release,
-    agent_project_boards, agent_project_live,
+    agent_board_resolve, agent_board_row_ask, agent_board_row_ask_withdraw, agent_board_row_hold,
+    agent_board_row_session_hold_release, agent_project_boards, agent_project_live,
 };
 use arugula_control_wire::issues::{NewIssue, agent_project_issues};
 use reqwest::Method;
