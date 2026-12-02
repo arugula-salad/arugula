@@ -485,6 +485,45 @@ mod tests {
         assert_eq!(BlockType::Board.spec().glyph, "board");
     }
 
+    /// A `Call` enum's variants, as serde names them: from the words it
+    /// refuses a method none of them is with.
+    fn variants<C: serde::de::DeserializeOwned>() -> Vec<String> {
+        let Err(e) = serde_json::from_value::<C>(serde_json::json!({ "method": "\u{1}" })) else {
+            panic!("a call no method is named was taken");
+        };
+        let e = e.to_string();
+        if e.contains("there are no variants") {
+            return Vec::new();
+        }
+        let list = e.split("expected ").nth(1).unwrap_or_else(|| panic!("serde said {e}"));
+        let list = list.split(" at line").next().unwrap_or(list);
+        list.split('`').skip(1).step_by(2).map(str::to_owned).collect()
+    }
+
+    /// A typed block's methods (#1798) are its `KINDS` row's (#1796): each
+    /// `Call` variant is declared, with who may call it, and each declared
+    /// method but `state` (every typed kind's) is a variant.
+    #[test]
+    fn typed_calls_are_its_declared_methods() {
+        use crate::block_wire::KindWire;
+        let mut seen = 0;
+        macro_rules! check {
+            ($w:ty) => {{
+                let kind = <$w as KindWire>::KIND;
+                let mut calls = variants::<<$w as KindWire>::Call>();
+                calls.sort();
+                let mut declared: Vec<String> =
+                    kind.spec().methods.iter().map(|m| m.name.to_owned()).filter(|m| m != "state").collect();
+                declared.sort();
+                assert_eq!(calls, declared, "{kind:?}'s Call variants and its declared methods");
+                seen += 1;
+            }};
+        }
+        crate::every_typed_block!(check);
+        assert!(seen >= 2, "board and file are typed");
+        assert_eq!(variants::<crate::block_wire::FileCall>(), ["goto", "open", "refresh"]);
+    }
+
     #[test]
     fn each_method_is_listed_once_and_cards_come_from_answers() {
         for k in KINDS {
