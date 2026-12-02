@@ -143,4 +143,5 @@ A board runs a project's tickets: rows grouped by phase, each row's lane
 following its work (an agent session on the issue, a PR naming it), and a
 goal that makes it an epic. Agents read and write them with the `board_read`
 and `board_write` MCP tools; a PR that names a native issue (`Arugula #N`,
-`Closes #N`) attaches to its row and closes the issue on merge.
+`Closes #N`) attaches to its row, and closes the issue on merge when it says
+`Closes Arugula #N` or names it in its title.
