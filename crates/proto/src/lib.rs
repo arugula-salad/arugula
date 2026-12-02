@@ -1093,9 +1093,11 @@ impl BlockType {
     }
 
     /// A block whose card only the owner answers, by any route: an agent's
-    /// invites (#234), or a Doc's share (#1067). No agent answers it.
+    /// invites (#234), or a Doc's share (#1067). No agent answers it: its
+    /// `KINDS` row's `answers` says so.
     pub fn owner_answers(self) -> bool {
-        matches!(self, BlockType::Invite | BlockType::Doc)
+        use block_kind::May;
+        matches!(self.spec().answers, May::OwnerNotAgent | May::AccountNotAgent)
     }
 }
 

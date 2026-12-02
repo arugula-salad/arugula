@@ -88,6 +88,8 @@ facts every surface reads about a kind, said once (#1794). Rows are in
 | `only_shown` | its state goes to a page only while the page shows it (`only_shown` in the mux): for heavy state | `false` |
 | `flag` | the Labs flag it needs: the daemon's `Flagged` registration and the web's Labs chunk read it | none |
 | `telemetry` | telemetry's word for it (`BlockKind`, kebab-case): `other` unless telemetry should count it on its own, which is a change to `arugula_control_wire::telemetry` and [telemetry.md](telemetry.md) | `other` |
+| `methods` | who may call each of its methods, and whether it's recorded as theirs: `call` in the daemon (step 5) | none |
+| `answers` | who answers a card on it (step 5) | `Drive` |
 
 `view` and `closes_with_agent` are two sets on purpose: a page or a board is
 Reset's to close, but stays when the agent that opened it closes.
@@ -154,8 +156,9 @@ pub enum NoteCall {
 - **A call's variant name is its method name**: `arugula call %N set
   '{"text":"hi"}'` arrives as `NoteCall::Set`. A method that isn't a variant
   is refused with `no_method`'s words, and arguments that don't fit are
-  refused with serde's words. If your kind lists `methods` in its `KINDS`
-  row (#1796), use the same names.
+  refused with serde's words. Each variant is a method its `KINDS` row
+  declares, with who may call it (step 5), and each declared method but
+  `state` is a variant: `typed_calls_are_its_declared_methods` checks.
 
 ### 3. Implement the block
 
@@ -258,8 +261,8 @@ What to know about the trait:
   the board's special case in `capture` (`crates/arugulad-mcp/src/tools.rs`
   and `crates/daemon/src/api.rs`).
 - **Attention:** `ctx.attention(...)` or `ctx.reason(...)` when the block
-  waits on someone, and `waiting()` for what it waits on. A card only the
-  owner may answer goes in `BlockType::owner_answers`.
+  waits on someone, and `waiting()` for what it waits on. Who may answer
+  its card is its `KINDS` row's `answers` (step 5).
 - **`call`'s `by`** is who called, when it isn't the owner (step 5 says
   which methods are told): the file block's `open` refuses anyone else.
 - **`close`** stops whatever the block runs. Its directory is retired after.
@@ -287,22 +290,60 @@ but `Terminal`, `Unknown` and `Remote` has a kind.
 
 ### 5. Decide who may call its methods
 
-There is no per-kind permission declaration yet. Whether a method may be
-called, and by whom, is decided in `call` in `crates/daemon/src/api.rs`:
+Each method your block answers in `call_by` gets a row in its `KINDS` row's
+`methods` (#1796), with who may call it and whether it's recorded as theirs:
 
-- methods that **write** and should record who called them (`comment`,
-  `review`, `merge`, `send`, …) are in the list that calls `who_is`, and the
-  block gets the name through `call_by`;
-- methods that **drive** an agent (`answer`, `approve`, …) need
-  `may_drive` for anyone but the owner;
-- kinds whose methods are the **owner's only** (invites, a Doc's share, the
-  agents catalog) are refused for anyone else just below.
+```rust
+const NOTE: &[Method] = &[m("set", Write, true), m("state", Write, false)];
 
-Anyone who may see the pane may call any other method. So if your kind has a
-method that writes, publishes or spends anything, add it to the right list,
-and test that a guest is refused (`crates/arugulad/tests/integration/share.rs`
-calls as someone a session is shared with). `set` in the example is harmless, so it needs
-nothing.
+    KindSpec { kind: BlockType::Note, /* … */ methods: NOTE, ..KindSpec::DEFAULT },
+```
+
+| `May` | Who may call it |
+|---|---|
+| `Read` | anyone who may see the pane, a viewer too |
+| `Write` | the owner, and an editor of its session |
+| `Drive` | the owner, and an editor the owner trusts to drive (typing, prompting or answering for an agent, #959) |
+| `Owner` | the owner from any client, an agent on their CLI and a team's other owner too |
+| `OwnerNotAgent` | the owner, not an agent on their CLI |
+| `Account` | this machine's own account, not a team's other owner |
+| `AccountNotAgent` | this machine's own account, and not an agent on its CLI |
+
+The design had five (`Read` to `OwnerNotAgent`). `Account` and
+`AccountNotAgent` are there because today's rules tell two owners apart: a
+team's other owner is the owner to this machine (for `checkout`, or an
+invite), but not for what only this machine's own account may do (the
+agents catalog's tasks, a project's own issue, a Doc's link).
+
+`records_by: true` names whoever called it: the block gets their name
+through `call_by` (the owner's is left out, except for a gate or a forge),
+and a card it closes says who in the pane's history and the audit log.
+
+`call` in `crates/daemon/src/api.rs` reads the row (through
+`crates/daemon/src/block_calls.rs`). Don't add a method name to it. Pick the
+narrowest `May` that works: a method that publishes, spends, reaches the
+owner's files or machines, or signs in as them is `Owner` or narrower.
+
+- **Cards** (`answer`, `decline`, `terminal`, `approve`, `deny`) aren't
+  listed: any block can hold one. `answers` in the row says who answers
+  them (`Drive` by default; a Doc's and an invite's are owner-only, which
+  is what `BlockType::owner_answers` reads).
+- **A guest's role** is also checked by `authz.rs`, by the method's name,
+  before `call`: a guest needs to be an editor for anything but its
+  `Read` rows (`doc_asset`, `image`), and its `Owner` rows refuse every
+  guest. A `Read` method needs a viewer's row there too:
+  `authz_agrees_with_the_table` fails until it has one.
+- **An unlisted method is logged now and will be refused.** For now it
+  goes by the rules `call` had before (`block_calls::today`). When a block
+  answers a method its kind doesn't list, the daemon logs a warning and
+  counts it in telemetry (`would_refuse`). Once those logs show nothing a
+  person needs, unlisted methods are refused. So list every method.
+
+Add your methods to `who_may_call_each_method` in `block_calls.rs`, which
+pins who may call each, and test in an integration test that a guest is
+refused what they may not call
+(`crates/arugulad/tests/integration/share.rs` calls as someone a session
+is shared with).
 
 ### 6. Draw it on the web
 
@@ -451,7 +492,9 @@ Every kind:
 - [ ] `crates/proto/src/lib.rs`: the `BlockType` variant, with its config
   in the doc comment
 - [ ] `crates/proto/src/block_kind.rs`: its `KINDS` row (word, glyph,
-  work, view, closes_with_agent, only_shown, flag, telemetry). This
+  work, view, closes_with_agent, only_shown, flag, telemetry, methods,
+  answers). Declare each method in `methods`, with its `May` and
+  `records_by`: an unlisted method is logged now and will be refused. This
   replaces the old per-surface maps (`PANE_GLYPH`'s lookup, `paneType`,
   `VIEWS`, `kindOf`, the mux's `only_shown` and an agent's views,
   telemetry's `block_kind`)
@@ -471,11 +514,13 @@ Every kind:
 - [ ] `web/src/shell/blocks/<kind>.tsx`: `registerView` (or `registerBlock`
   for a terminal-like renderer)
 - [ ] `web/src/shell/blocks/index.ts`: its import
+- [ ] `crates/daemon/src/block_calls.rs`: its methods in
+  `who_may_call_each_method`
 - [ ] an integration test in `crates/arugulad/tests/integration/`
 
 When it applies:
 
-- [ ] `crates/daemon/src/api.rs` `call`: write, drive and owner-only methods
+- [ ] `crates/daemon/src/authz.rs`: a viewer's row for a `Read` method
 - [ ] `crates/mux/src/mux/blocks.rs`: `open_block` defaults
 - [ ] `web/src/shell/ui/commands.tsx`: a menu entry
 - [ ] MCP `show`: args and a `ShowSpec` row (`Open::Block`), in `SHOW` in

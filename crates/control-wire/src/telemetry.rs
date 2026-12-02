@@ -217,6 +217,26 @@ pub struct Counts {
     /// Errors the web client caught (M102), by where in our bundle.
     #[serde(default)]
     pub web_errors: u32,
+    /// Block methods a block answered that its kind doesn't list (#1796):
+    /// `KIND.METHOD.WHO` (`forge.hold.guest`), each our own code's name,
+    /// at most [`MAX_WOULD_REFUSE`]. Once unlisted methods are refused,
+    /// these calls would be.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub would_refuse: BTreeMap<String, u32>,
+}
+
+/// The most [`Counts::would_refuse`] keys a day keeps.
+pub const MAX_WOULD_REFUSE: usize = 64;
+
+/// Whether `key` is a [`Counts::would_refuse`] key: three words of
+/// lowercase letters, digits, `_` and `-`.
+pub fn would_refuse_key(key: &str) -> bool {
+    let words: Vec<&str> = key.split('.').collect();
+    key.len() <= 96
+        && words.len() == 3
+        && words.iter().all(|w| {
+            !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b))
+        })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -375,6 +395,13 @@ impl Report {
         if self.events.len() > MAX_EVENTS || self.crashes.len() > MAX_CRASHES {
             return Err("too many events or crashes in one report");
         }
+        for e in &self.events {
+            if let Event::Daily(c) = e
+                && (c.would_refuse.len() > MAX_WOULD_REFUSE || !c.would_refuse.keys().all(|k| would_refuse_key(k)))
+            {
+                return Err("would_refuse: at most 64 keys, each KIND.METHOD.WHO");
+            }
+        }
         for c in &self.crashes {
             if !version(&c.version)
                 || !ours(&c.location, "crates/")
@@ -455,6 +482,14 @@ mod tests {
         r.crashes[0].frames.push("serde_json::de::from_str".into());
         assert!(r.check().is_err(), "a frame outside our crates isn't kept");
         r.crashes.clear();
+        let mut c = Counts::default();
+        c.would_refuse.insert("forge.hold.guest".into(), 2);
+        r.events.push(Event::Daily(c.clone()));
+        assert!(r.check().is_ok());
+        c.would_refuse.insert("forge.say /etc/passwd.guest".into(), 1);
+        r.events[0] = Event::Daily(c);
+        assert!(r.check().is_err(), "a key is our own words, not anyone's text");
+        r.events.clear();
         r.install = "not-hex".into();
         assert!(r.check().is_err());
     }

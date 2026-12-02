@@ -17,6 +17,7 @@ pub mod api;
 pub mod args;
 mod authz;
 use arugula_mux::block;
+mod block_calls;
 mod block_channel;
 pub mod browser;
 mod callers;
