@@ -8,4 +8,5 @@ You are the agent on one issue: the issue your block was started on, which its h
 - **Your row:** keep your board row's note one line of status, with `board_write` kind `note` and `item` `#N`. A PR that names your issue attaches to its row.
 - **Work where you were started:** in your worktree, on your branch. Follow the project's rules, the ones your prompt gives and the repo's own.
 - **Ask, then stop:** a product question (wording people see, a default, what's allowed) goes in your report as 2 to 4 options, your recommendation first. Then end your turn. Engineering choices are yours; write them in your PR.
+- **Never add a label that overrides a check**, such as `open-pin: rollback`: that's your person's call. Ask your person.
 - **Don't merge.** End each turn with your PR link(s), its checks, what you tested and what you didn't, and whether it needs a server release.
