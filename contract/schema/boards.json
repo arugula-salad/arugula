@@ -2860,6 +2860,19 @@
       },
       "type": "object"
     },
+    "ReleaseSessionHolds": {
+      "additionalProperties": false,
+      "description": "[`AGENT_SESSION_HOLDS_RELEASE`]'s body: the session that ended, by its\nname, as its machine's daemon matches it (without case, as\n[`SessionHold::is`] does). Only the calling machine's own holds go.",
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
     "Resolution": {
       "description": "One reference, resolved: the `pointer` it names, or `why` it names none\n(nothing by that number, or several linked repos have it and the project\nhas no native issue of it: the answer names them).",
       "properties": {
@@ -3326,6 +3339,20 @@
         "machine",
         "session",
         "at"
+      ],
+      "type": "object"
+    },
+    "SessionHoldsReleased": {
+      "description": "[`AGENT_SESSION_HOLDS_RELEASE`]'s answer: how many holds it let go.",
+      "properties": {
+        "released": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "released"
       ],
       "type": "object"
     },

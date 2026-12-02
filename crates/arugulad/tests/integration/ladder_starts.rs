@@ -113,6 +113,10 @@ struct Fake {
     revoked: Arc<AtomicBool>,
     issued: Arc<Mutex<Vec<Value>>>,
     attached: Arc<Mutex<Vec<Value>>>,
+    /// The claim checks it was asked, and who it says holds the row (a
+    /// session another one's start would refuse for).
+    checked: Arc<Mutex<Vec<Value>>>,
+    held_by: Arc<Mutex<Option<String>>>,
     leads: Arc<Mutex<Vec<Value>>>,
     /// Each block's last state, by (machine, pane), as its machine told it.
     states: Arc<Mutex<HashMap<(String, String), String>>>,
@@ -219,8 +223,11 @@ async fn start_ticket(
     Json(json!({ "ticket": jwt(&claims), "expires": iat + 60 })).into_response()
 }
 
-async fn claim_check() -> Json<Value> {
-    Json(json!({ "held": null }))
+async fn claim_check(State(f): State<Fake>, Json(a): Json<Value>) -> Json<Value> {
+    f.checked.lock().unwrap().push(a);
+    let held =
+        f.held_by.lock().unwrap().as_ref().map(|s| format!("#1 is held by {s}; pass take: true to take it over"));
+    Json(json!({ "held": held }))
 }
 
 async fn attach_block(State(f): State<Fake>, h: HeaderMap, Json(mut a): Json<Value>) -> Json<Value> {
@@ -332,6 +339,12 @@ async fn serve(f: Fake) -> String {
         .route("/api/daemon/boards/{board}", get(board))
         .route("/api/daemon/boards/{board}/start-ticket", post(start_ticket))
         .route("/api/daemon/boards/{board}/lead", post(lead))
+        .route(
+            arugula_control_wire::boards::AGENT_BOARD_REACH,
+            get(|| async {
+                Json(json!({ "projects": [{ "id": PROJECT, "name": "Arugula", "powers": ["boards.write"], "boards": 1 }] }))
+            }),
+        )
         .route("/api/daemon/projects/{p}/claim-check", post(claim_check))
         .route("/api/daemon/projects/{p}/attach-block", post(attach_block))
         .route(arugula_control_wire::boards::AGENT_BLOCK_STATE, axum::routing::put(block_state))
@@ -803,4 +816,42 @@ async fn a_lead_reads_and_closes_the_agents_it_started_in_their_own_tabs() {
     let r = call_tool(&term, "close", json!({ "pane": by_term })).await;
     assert_ne!(r.is_error, Some(true), "{}", text(&r));
     drop(term);
+}
+
+/// A board start for a held row (Arugula #1691, Feedback #44): refused in
+/// control's words, which say `take: true`, and that is true: with it the
+/// start isn't checked against the hold, and the attach says to take it.
+/// Without it the attach doesn't.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_board_start_takes_a_held_row_with_take() {
+    let Pair { a, b: _b, a_id: _, b_id: _, f, url: _ } = pair(3).await;
+    let work = a.state.join("ladder-work");
+    std::fs::create_dir_all(&work).unwrap();
+    let clone_a = clone_in(&work, "alpha-clone");
+    a.post("/api/run", json!({ "cwd": clone_a }));
+    let s = bridge(&a).await;
+    *f.held_by.lock().unwrap() = Some("Rail and Machines on dust".into());
+
+    // Held, and no take: refused, and nothing attached.
+    let r = call(&s, json!({ "prompt": "Fix #1", "board": BOARD, "issue": "#1", "cwd": clone_a })).await;
+    assert_eq!(r.is_error, Some(true), "{}", text(&r));
+    assert!(text(&r).contains("held by Rail and Machines on dust") && text(&r).contains("take: true"), "{}", text(&r));
+    assert!(f.attached.lock().unwrap().is_empty());
+    assert_eq!(f.checked.lock().unwrap().len(), 1, "the hold was checked");
+
+    // With take: started, and the attach says take.
+    let r = call(&s, json!({ "prompt": "Fix #1", "board": BOARD, "issue": "#1", "cwd": clone_a, "take": true })).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    let attached = f.attached.lock().unwrap().clone();
+    assert_eq!(attached.len(), 1, "{attached:?}");
+    assert_eq!(attached[0]["take"], true, "{}", attached[0]);
+    assert_eq!(f.checked.lock().unwrap().len(), 1, "a take isn't refused for the hold");
+
+    // Free: a start without take attaches without it.
+    *f.held_by.lock().unwrap() = None;
+    let r = call(&s, json!({ "prompt": "Fix #2", "board": BOARD, "issue": "#2", "cwd": clone_a })).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    let attached = f.attached.lock().unwrap().clone();
+    assert_eq!(attached.len(), 2, "{attached:?}");
+    assert!(attached[1]["take"] != true, "{}", attached[1]);
 }

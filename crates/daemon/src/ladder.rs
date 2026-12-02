@@ -73,6 +73,8 @@ pub struct Ask {
     pub permission_mode: Option<String>,
     pub allow: Vec<String>,
     pub user_settings: bool,
+    /// Take the issue's row from the session that holds it.
+    pub take: bool,
 }
 
 /// Permission modes that skip every check: an agent never hands one to
@@ -119,6 +121,7 @@ pub async fn start(app: &Arc<App>, ask: Ask) -> Result<LadderStarted, String> {
         permission_mode: ask.permission_mode,
         allow: ask.allow,
         user_settings: ask.user_settings,
+        take: ask.take,
     };
     let Some(m) = target else {
         let claims = app.control.check_start_ticket(&start.ticket).await.map_err(|why| format!("the ticket: {why}"))?;
@@ -228,7 +231,7 @@ pub async fn start_here(
     // hold go by, and the board's or the issue's thread reaches it. Its own,
     // else the session's name.
     let title = blank(&s.title).unwrap_or_else(|| session.clone());
-    if let Some(i) = &issue
+    if let (Some(i), false) = (&issue, s.take)
         && let Some(held) = crate::board_attach::held(app, Some(claims.project.clone()), i, Some(title.clone())).await
     {
         return Err((StatusCode::CONFLICT, format!("{held}; no agent was started")));
@@ -316,7 +319,7 @@ pub async fn start_here(
     crate::approvals::put_in_project(app, &session, &claims.project).await;
     let said = match (&claims.rung, &issue) {
         (Rung::Issue, Some(i)) => {
-            let take = false;
+            let take = s.take;
             match crate::board_attach::keep_as(
                 app,
                 Some(claims.project.clone()),
