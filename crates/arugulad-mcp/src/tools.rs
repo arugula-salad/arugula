@@ -88,6 +88,10 @@ fn chief_session(project: &str) -> String {
     arugula_control_wire::sessions::chief_session(project)
 }
 
+/// How long a new chief of staff is given to start before the one it
+/// replaces is closed all the same (Arugula #1501).
+const CHIEF_START: Duration = Duration::from_secs(60);
+
 /// Who led the staff room before a chief of staff was started (Arugula
 /// #1340), and what becomes of it.
 enum Before {
@@ -96,8 +100,8 @@ enum Before {
     Machine { machine_name: String, session: String },
     /// A hosted agent session (`ses_…`): it's stopped.
     Hosted { session: String },
-    /// A block on this machine, closed before the new one opens: its
-    /// notes file is the new one's.
+    /// A block on this machine, closed once the new one has started
+    /// (Arugula #1501): its notes file is the new one's.
     Here { session: String },
 }
 
@@ -3565,12 +3569,12 @@ impl ToolCall<'_, '_> {
         if staff.as_ref().is_some_and(|p| p.person.is_some()) {
             return Err(PERSONAL_CHIEF.into());
         }
-        let (mut before, mut closed, mut chief_name) = (None, vec![], None);
+        let (mut before, mut olds, mut chief_name) = (None, vec![], None);
         if let Some(p) = &staff {
             let title = a.title.take().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
             let title = title.unwrap_or_else(|| chief_title(&p.name));
             let session = chief_session(&p.id);
-            (before, closed) = self.chief_before(p, &session).await;
+            (before, olds) = self.chief_before(p, &session).await;
             let prompt = match before.as_ref().map(handover) {
                 Some(h) if a.prompt.trim().is_empty() => h,
                 Some(h) => format!("{h}\n\n{}", a.prompt),
@@ -3680,6 +3684,22 @@ impl ToolCall<'_, '_> {
                 return Err(e);
             }
         };
+        // Arugula #1501: the chief of staff it replaces still runs, and is
+        // closed only once this one has started; one that couldn't start is
+        // closed instead, leaving the project its chief of staff.
+        if chief_name.is_some()
+            && let Err(why) = self.chief_started(block).await
+        {
+            let _ = crate::mcp::ops::call::<ClosePane>(self, json!({ "pane": block })).await;
+            let kept = match olds.is_empty() {
+                true => String::new(),
+                false => {
+                    let panes: Vec<String> = olds.iter().map(|p| format!("%{p}")).collect();
+                    format!("; {} still runs and leads", panes.join(", "))
+                }
+            };
+            return Err(format!("the chief of staff in %{block} couldn't start ({why}), so it's closed{kept}"));
+        }
         let mut tail =
             owned.as_ref().map(|w| format!(", in worktree {} (branch {})", w.path, w.branch)).unwrap_or_default();
         let on = match (&issue, &inferred) {
@@ -3698,7 +3718,7 @@ impl ToolCall<'_, '_> {
             tail.push_str(&format!(". {}", on.said));
         }
         let chief_of_staff = match (&staff, &chief_name) {
-            (Some(p), Some(name)) => Some(self.lead_staff(block, p, name, before, closed).await),
+            (Some(p), Some(name)) => Some(self.lead_staff(block, p, name, before, olds).await),
             _ => None,
         };
         if let Some(c) = &chief_of_staff {
@@ -3728,14 +3748,15 @@ impl ToolCall<'_, '_> {
     ///
     /// The lead it takes was another's (Arugula #1340): one on another
     /// machine is told first, while it still leads, so control tells it; a
-    /// hosted one is stopped. One on this machine was closed before.
+    /// hosted one is stopped. The blocks here it replaces (`olds`) are
+    /// closed last, once it leads (Arugula #1501).
     async fn lead_staff(
         &self,
         block: arugula_proto::PaneId,
         project: &crate::mcp::issues::Chosen,
         name: &str,
         before: Option<(String, Before)>,
-        closed: Vec<arugula_proto::PaneId>,
+        olds: Vec<arugula_proto::PaneId>,
     ) -> results::StartedChief {
         let session = arugulad_base::agent_mentions::session_name(self.app, block).await.unwrap_or_else(|| name.into());
         let moved_from = match before {
@@ -3763,6 +3784,12 @@ impl ToolCall<'_, '_> {
             Some(m) => format!("{said}. {}", m.said),
             None => said,
         };
+        let mut closed = vec![];
+        for pane in olds.into_iter().filter(|p| *p != block) {
+            if crate::mcp::ops::call::<ClosePane>(self, json!({ "pane": pane })).await.is_ok() {
+                closed.push(pane);
+            }
+        }
         if !closed.is_empty() {
             let panes: Vec<String> = closed.iter().map(|p| format!("%{p}")).collect();
             said.push_str(&format!(". Closed {} here, going by its name", panes.join(", ")));
@@ -3772,13 +3799,14 @@ impl ToolCall<'_, '_> {
 
     /// Who leads the person's staff room in `project` now (Arugula #1340),
     /// with the room's id: None when nobody does, or control can't say.
-    /// The lead's block, when it's on this machine, is closed here, before
-    /// the chief of staff about to start as `session` opens, and so is any
-    /// other agent block here going by `session`: posts reach a lead by its
-    /// session's name, and one name is one session. So is one of this
-    /// project's going by its name-based title, a chief of staff from before
-    /// sessions went by the project's id (Arugula #1457). Another project's
-    /// block is never closed. Answers those closed.
+    /// And the blocks here the chief of staff about to start as `session`
+    /// replaces, left running until it has started (Arugula #1501): the
+    /// lead's block, when it's on this machine, and any other agent block
+    /// here going by `session`, since posts reach a lead by its session's
+    /// name, and one name is one session. So is one of this project's going
+    /// by its name-based title, a chief of staff from before sessions went
+    /// by the project's id (Arugula #1457). Another project's block is never
+    /// one of them.
     async fn chief_before(
         &self,
         project: &crate::mcp::issues::Chosen,
@@ -3792,7 +3820,7 @@ impl ToolCall<'_, '_> {
         let me = self.app.control.enrolled().map(|e| e.keys.id());
         let here = led.is_some() && me.is_some() && lead["machine"].as_str() == me.as_deref();
         let names = [Some(session), led.as_deref().filter(|_| here)];
-        let mut closed = vec![];
+        let mut olds = vec![];
         for (pane, name) in arugulad_base::agent_mentions::session_names(self.app, None).await {
             let by_name = names.iter().flatten().any(|n| n.eq_ignore_ascii_case(&name));
             if Some(pane) == self.own_pane() || !(by_name || name.eq_ignore_ascii_case(&title)) {
@@ -3806,14 +3834,11 @@ impl ToolCall<'_, '_> {
                 Some(p) => p == project,
                 None => by_name,
             };
-            if agent.is_some_and(|b| b.kind() == BlockType::Agent)
-                && ours
-                && crate::mcp::ops::call::<ClosePane>(self, json!({ "pane": pane })).await.is_ok()
-            {
-                closed.push(pane);
+            if agent.is_some_and(|b| b.kind() == BlockType::Agent) && ours {
+                olds.push(pane);
             }
         }
-        let Some(session) = led else { return (None, closed) };
+        let Some(session) = led else { return (None, olds) };
         let before = if here {
             Before::Here { session }
         } else if session.starts_with("ses_") {
@@ -3821,7 +3846,28 @@ impl ToolCall<'_, '_> {
         } else {
             Before::Machine { machine_name: lead["machine_name"].as_str().unwrap_or_default().to_owned(), session }
         };
-        (Some((id, before)), closed)
+        (Some((id, before)), olds)
+    }
+
+    /// Whether the chief of staff just opened in `block` started (Arugula
+    /// #1501): its agent server is up and its session open, or why not. One
+    /// still starting after a minute is taken as started.
+    async fn chief_started(&self, block: PaneId) -> Result<(), String> {
+        let deadline = Instant::now() + CHIEF_START;
+        loop {
+            let Some(b) = self.app.mux.api(|r| Api::Block(block, r)).await.flatten() else {
+                return Err("its block is gone".into());
+            };
+            let state = b.state();
+            match state["status"].as_str() {
+                Some("exited" | "stopped") => {
+                    return Err(state["error"].as_str().unwrap_or("the agent stopped").to_owned());
+                }
+                Some("starting") if Instant::now() < deadline => {}
+                _ => return Ok(()),
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 
     /// The staff room's lead before (Arugula #1340) is told it no longer

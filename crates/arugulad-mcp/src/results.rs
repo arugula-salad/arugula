@@ -251,8 +251,8 @@ pub struct StartedChief {
     /// became of it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moved_from: Option<MovedFrom>,
-    /// Agent blocks on this machine closed first (Arugula #1340): the one
-    /// that led, and any other going by this one's name.
+    /// Agent blocks on this machine closed once it started (Arugula #1340,
+    /// #1501): the one that led, and any other going by this one's name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub closed: Vec<PaneId>,
 }

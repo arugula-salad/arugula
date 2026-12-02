@@ -4531,9 +4531,11 @@ async fn start_agent_starts_a_chief_of_staff_that_leads_the_staff_room() {
 /// where another leads the staff room moves it, leaving one lead. One on
 /// another machine is told in staff while it still leads (so control tells
 /// it) to stand down and hand over its place in the log; a hosted one is
-/// stopped; one on this machine is closed, its notes file carrying on. The
-/// new one's first prompt says which, and so where its cursor comes from.
-/// Two projects' chiefs of staff on one machine go by two names.
+/// stopped; one on this machine is closed once the new one has started,
+/// its notes file carrying on, and one that can't start here closes nothing
+/// (Arugula #1501). The new one's first prompt says which, and so where its
+/// cursor comes from. Two projects' chiefs of staff on one machine go by
+/// two names.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn starting_a_chief_of_staff_where_one_leads_moves_it() {
@@ -4584,8 +4586,21 @@ async fn starting_a_chief_of_staff_where_one_leads_moves_it() {
     assert_eq!(control.lead_of("dm_staff"), mine);
     assert_eq!(control.lead_of("dm_staff2")["session"], "Chief of staff · prj_2");
 
-    // Started again here: the old block closes before the new one opens,
-    // and its notes file is the new one's. Nobody else is told.
+    // Arugula #1501: one that can't start here closes nothing. The block
+    // that leads still runs and still leads, and the failed one is gone.
+    let leads = control.leads.lock().unwrap().len();
+    let r = call_raw(&s, "start_agent", chief_args(json!({ "command": "/nonexistent/arugula-agent" }))).await;
+    assert_eq!(r.is_error, Some(true), "{:?}", r.content);
+    let said = format!("{:?}", r.content);
+    assert!(said.contains("couldn't start") && said.contains(&format!("%{first} still runs and leads")), "{said}");
+    assert_eq!(blocks(title), [first], "the old one runs, the failed one is closed");
+    assert_ne!(d.state(first)["status"], "exited");
+    assert_eq!(control.lead_of("dm_staff"), mine, "still this machine's");
+    assert_eq!(control.leads.lock().unwrap().len(), leads, "nobody else took the lead");
+    assert_eq!(control.posts.lock().unwrap().len(), 1, "nobody told to stand down");
+
+    // Started again here: the old block closes once the new one has
+    // started, and its notes file is the new one's. Nobody else is told.
     let r = start_chief(&s, json!({})).await;
     let again = r["block"].as_u64().unwrap();
     let c = &r["chief_of_staff"];
