@@ -7300,7 +7300,7 @@
           },
           "max_bytes": {
             "default": null,
-            "description": "digest: The most the answer's lines may be, in bytes (default 8000, at most\n24000): cut short, its next reads on from the cut.",
+            "description": "digest: The most the answer's lines may be, in bytes (default 6000, at most\n24000): cut short, its next reads on from the cut.",
             "format": "uint",
             "minimum": 0,
             "type": [
