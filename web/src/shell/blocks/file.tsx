@@ -5,38 +5,18 @@
 // scrolled stays put, and the view scrolls to the line only when someone
 // moves it there.
 
-import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Client } from "../client";
-import type { PaneId } from "../../shared/proto";
 import type { CodeView } from "./code";
-import { registerBlock, type BlockView } from "./view";
+import { registerView, type ViewProps } from "./view";
 import { BlockError, BlockLoading, EmptyState } from "./block-states";
 import { editFile } from "./diff";
 import { Chip } from "../../shared/ui/state-chip";
 import { Bar } from "../../shared/ui/bar";
 
-export interface FileState {
-  path: string;
-  real: string | null;
-  name: string;
-  line: number | null;
-  jump: number;
-  size: number;
-  mtime_ms: number;
-  text: string;
-  rev: number;
-  truncated: boolean;
-  binary: boolean;
-  loading: boolean;
-  error: string | null;
-  watching: boolean;
-  updated_ms: number;
-}
-
 const KB = (n: number) => (n < 1024 ? `${n} B` : `${Math.round(n / 1024)} KB`);
 
-function FileBlock({ client, id, s }: { client: Client; id: PaneId; s: FileState | null }) {
+function FileBlock({ client, id, state: s }: ViewProps<"file"> & { client: Client }) {
   const box = useRef<HTMLDivElement>(null);
   const code = useRef<CodeView | null>(null);
   const shown = useRef({ path: "", rev: -1, jump: -1 });
@@ -105,25 +85,9 @@ function FileBlock({ client, id, s }: { client: Client; id: PaneId; s: FileState
   );
 }
 
-registerBlock("file", (client, id): BlockView => {
-  const host = document.createElement("div");
-  host.className = "block block-file";
-  let state: FileState | null = null;
-  const draw = () => render(<FileBlock client={client} id={id} s={state} />, host);
-  draw();
-  return {
-    host,
-    setVisible: (v) => (host.style.display = v ? "" : "none"),
-    update: (s) => {
-      state = s as FileState;
-      draw();
-    },
-    title: () => (state ? `${state.name}${state.line ? `:${state.line}` : ""}` : "file"),
-    text: () => state?.text ?? "",
-    focus: () => host.querySelector<HTMLElement>(".cm-content")?.focus({ preventScroll: true }),
-    dispose: () => {
-      render(null, host);
-      host.remove();
-    },
-  };
+registerView("file", {
+  Body: FileBlock,
+  title: (s) => `${s.name}${s.line ? `:${s.line}` : ""}`,
+  text: (s) => s.text,
+  focus: (host) => host.querySelector<HTMLElement>(".cm-content")?.focus({ preventScroll: true }),
 });

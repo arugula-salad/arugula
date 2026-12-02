@@ -10,7 +10,6 @@
 // nothing. Without someone signed in on this page (control's, or the app)
 // there is nothing to read it as, and it says so.
 
-import { render } from "preact";
 import type { Client } from "../client";
 import type { PaneId, PlatformProjects } from "../../shared/proto";
 import { BoardPanel } from "../../shared/boards/view";
@@ -23,14 +22,9 @@ import { BlockLoading, EmptyState } from "./block-states";
 import { shellPlatformApi } from "../platform-api";
 import { platformHref } from "../platform-links";
 import { getSignedIn } from "../signed-in";
-import { registerBlock, type BlockView } from "./view";
+import { registerView, type ViewProps } from "./view";
 
-/** The block's state: its layout entry, which the daemon says whole. */
-export interface BoardState {
-  board: string;
-}
-
-function BoardBlock({ client, id, s, shown }: { client: Client; id: PaneId; s: BoardState | null; shown: boolean }) {
+function BoardBlock({ client, id, state: s, shown }: ViewProps<"board"> & { client: Client }) {
   const session = getSignedIn();
   useSubscribe((fn) => session?.subscribe(fn) ?? (() => {}));
   let body;
@@ -111,32 +105,4 @@ export async function pinBoard(client: Client, o: { from: PaneId }) {
   await client.openBlock({ type: "board", config: { board }, local: true, split: o.from, from_pane: o.from }, "couldn't pin that board");
 }
 
-registerBlock("board", (client: Client, id: PaneId): BlockView => {
-  const host = document.createElement("div");
-  host.className = "block block-board";
-  let state: BoardState | null = null;
-  let visible = true;
-  const draw = () => render(<BoardBlock client={client} id={id} s={state} shown={visible} />, host);
-  draw();
-  return {
-    host,
-    setVisible(v) {
-      host.style.display = v ? "" : "none";
-      if (v !== visible) {
-        visible = v;
-        draw();
-      }
-    },
-    update(s) {
-      state = s as BoardState;
-      draw();
-    },
-    title: () => "Board",
-    text: () => host.textContent ?? "",
-    focus: () => host.querySelector<HTMLElement>("button, input")?.focus({ preventScroll: true }),
-    dispose() {
-      render(null, host);
-      host.remove();
-    },
-  };
-});
+registerView("board", { Body: BoardBlock, title: () => "Board" });

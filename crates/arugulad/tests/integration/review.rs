@@ -538,3 +538,57 @@ fn a_member_s_hunks_name_their_decision_and_run() {
     assert_eq!(d.raw("POST", &format!("/api/blocks/{on_main}/call/base"), Some(json!({ "rev": "--output=x" }))).0, 400);
     assert_eq!(d.raw("POST", &format!("/api/blocks/{plain}/call/base"), Some(json!({ "rev": "HEAD~1" }))).0, 400);
 }
+
+/// Typed blocks (Arugula #1798): a board's and a file's saved configs come
+/// back as they were saved, and are saved again the same. One this build
+/// can't read (a failed check, a newer version) comes back saying why,
+/// with its config kept for a build that can, rather than dropped.
+#[test]
+fn typed_blocks_restore_as_saved_and_a_bad_one_says_why() {
+    let mut d = Daemon::child();
+    let r = repo(&d);
+    let board = "brd_0123456789abcdef0123456789abcdef";
+    let b = d.open_with(json!({ "type": "board", "config": { "board": board } }));
+    let f = d.open_with(json!({ "type": "file", "config": { "path": r.join("src/a.rs"), "line": 2 } }));
+    loaded(&d, f);
+    let (status, body) = d.raw("POST", &format!("/api/blocks/{b}/call/fly"), Some(json!({})));
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("board blocks have no method \\\"fly\\\""), "{body}");
+    let (status, body) = d.raw("POST", &format!("/api/blocks/{f}/call/goto"), Some(json!({ "line": "two" })));
+    assert_eq!(status, 400, "a call's arguments are its type's: {body}");
+    let (status, body) = d.raw("POST", "/api/blocks", Some(json!({ "type": "board", "config": { "board": "nope" } })));
+    assert_eq!(status, 400, "a bad config isn't placed: {body}");
+
+    // What was saved is read and saved again unchanged.
+    let path = d.state.join("layout.json");
+    let configs = |path: &Path| -> (Value, Value) {
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        (saved["panes"][b.to_string()]["config"].clone(), saved["panes"][f.to_string()]["config"].clone())
+    };
+    d.stop();
+    let before = configs(&path);
+    assert_eq!(before.0, json!({ "board": board }));
+    assert_eq!(before.1, json!({ "path": r.join("src/a.rs"), "line": 2 }));
+    d.start();
+    d.wait_for("the board", || d.raw("GET", &format!("/api/blocks/{b}"), None).0 == 200);
+    assert_eq!(d.state(b), json!({ "board": board }));
+    assert_eq!(d.state(f)["line"], 2);
+    d.stop();
+    assert_eq!(configs(&path), before, "saved again as it was");
+
+    // A malformed board and a file from a newer Arugula: kept, saying why.
+    let mut saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    saved["panes"][b.to_string()]["config"] = json!({ "board": "nope" });
+    saved["panes"][f.to_string()]["config"]["version"] = json!(99);
+    std::fs::write(&path, saved.to_string()).unwrap();
+    d.start();
+    d.wait_for("the board", || d.raw("GET", &format!("/api/blocks/{b}"), None).0 == 200);
+    assert_eq!(d.state(b), json!({ "broken": "a board block is named by a board's id, brd_…" }));
+    assert!(d.state(f)["broken"].as_str().unwrap().contains("newer Arugula (version 99)"), "{}", d.state(f));
+    let (status, body) = d.raw("POST", &format!("/api/blocks/{f}/call/refresh"), Some(json!({})));
+    assert_eq!(status, 400, "{body}");
+    d.stop();
+    let (board_cfg, file_cfg) = configs(&path);
+    assert_eq!(board_cfg, json!({ "board": "nope" }), "kept as it was saved");
+    assert_eq!(file_cfg["version"], 99);
+}

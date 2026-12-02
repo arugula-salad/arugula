@@ -122,6 +122,16 @@ fn generate() -> String {
     c.visit::<GuestInviteRequest>();
     c.visit::<GuestInvite>();
     c.visit::<ForgeState>();
+    // Typed blocks (Arugula #1798): each one's config, state and calls.
+    c.visit::<crate::block_wire::Broken>();
+    macro_rules! wire_types {
+        ($w:ty) => {
+            c.visit::<<$w as crate::block_wire::KindWire>::Config>();
+            c.visit::<<$w as crate::block_wire::KindWire>::State>();
+            c.visit::<<$w as crate::block_wire::KindWire>::Call>();
+        };
+    }
+    crate::every_typed_block!(wire_types);
     c.visit::<crate::workspace::Record>();
     c.visit::<crate::workspace::MemberWhy>();
     c.visit::<crate::workspace::Lease>();
@@ -316,6 +326,7 @@ fn generate() -> String {
     out.push_str(&ops_table());
     out.push_str(&flags_table());
     out.push_str(&kinds_table());
+    out.push_str(&wire_table(&cfg));
     out
 }
 
@@ -393,6 +404,34 @@ fn kinds_table() -> String {
     out.push_str(
         "} as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null }>;\n",
     );
+    out
+}
+
+/// Each typed block type's config, state and calls
+/// (`arugula_proto::block_wire`, #1798), by its wire name: `registerView`
+/// gives a view's `Body` its type's state and calls from it.
+fn wire_table(cfg: &Config) -> String {
+    use crate::block_wire::KindWire;
+    let mut rows = Vec::new();
+    macro_rules! row {
+        ($w:ty) => {
+            rows.push(format!(
+                "  {}: {{ config: {}; state: {}; call: {} }};\n",
+                wire(&<$w as KindWire>::KIND),
+                <<$w as KindWire>::Config as TS>::ident(cfg),
+                <<$w as KindWire>::State as TS>::ident(cfg),
+                <<$w as KindWire>::Call as TS>::ident(cfg),
+            ));
+        };
+    }
+    crate::every_typed_block!(row);
+    let mut out = String::from(
+        "\n/** Each typed block type's config, state and calls (`arugula_proto::block_wire`), by\n * its wire name. */\nexport type BlockWire = {\n",
+    );
+    for r in rows {
+        out.push_str(&r);
+    }
+    out.push_str("};\n");
     out
 }
 

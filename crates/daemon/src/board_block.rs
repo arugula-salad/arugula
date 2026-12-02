@@ -10,31 +10,15 @@
 use std::sync::Arc;
 
 use arugula_control_wire::boards::{BoardView, agent_board, text as board_text};
-use arugula_proto::BlockType;
+use arugula_proto::block_wire::{Board, BoardCall, BoardConfig, BoardState};
 use futures_util::future::BoxFuture;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::block::{Block, BlockCtx, BlockKind, Summary, no_method};
+use crate::block::{BlockCtx, Summary, TypedBlock};
 use crate::server::App;
 
 /// The longest board id kept: a board's id is `brd_` and 32 hex characters.
 const MAX: usize = 64;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Config {
-    pub board: String,
-}
-
-impl Config {
-    fn checked(self) -> Result<Self, String> {
-        let rest = self.board.strip_prefix("brd_").unwrap_or_default();
-        if self.board.len() > MAX || rest.is_empty() || !rest.chars().all(|c| c.is_ascii_alphanumeric()) {
-            return Err("a board block is named by a board's id, brd_…".into());
-        }
-        Ok(self)
-    }
-}
 
 /// What `capture` of a board block returns: the board's text, as
 /// `board_read` prints it, read from control as this machine's agent (the
@@ -54,56 +38,45 @@ pub async fn captured(app: &App, board: &str, owner: bool) -> String {
     }
 }
 
-pub struct BoardKind;
+pub struct BoardBlock {
+    ctx: BlockCtx,
+    config: BoardConfig,
+}
 
-impl BlockKind for BoardKind {
-    fn create(&self, ctx: BlockCtx, config: Value) -> Result<Arc<dyn Block>, String> {
-        let config: Config = serde_json::from_value(config).map_err(|e| format!("board config: {e}"))?;
-        let b = Arc::new(BoardBlock { ctx, config: config.checked()? });
+impl TypedBlock for BoardBlock {
+    type Wire = Board;
+
+    fn create(ctx: BlockCtx, config: BoardConfig) -> Result<Arc<Self>, String> {
+        let b = Arc::new(BoardBlock { ctx, config });
         // Pages already connected hear of a new block's state only when it
         // changes: say it once.
         b.ctx.changed();
         Ok(b)
     }
 
-    fn check(&self, config: &Value) -> Result<(), String> {
-        serde_json::from_value::<Config>(config.clone()).map_err(|e| format!("board config: {e}"))?.checked().map(drop)
-    }
-}
-
-pub struct BoardBlock {
-    ctx: BlockCtx,
-    config: Config,
-}
-
-impl Block for BoardBlock {
-    fn kind(&self) -> BlockType {
-        BlockType::Board
+    fn check(config: &BoardConfig) -> Result<(), String> {
+        let rest = config.board.strip_prefix("brd_").unwrap_or_default();
+        if config.board.len() > MAX || rest.is_empty() || !rest.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err("a board block is named by a board's id, brd_…".into());
+        }
+        Ok(())
     }
 
-    fn config(&self) -> Value {
-        json!(self.config)
+    fn config(&self) -> BoardConfig {
+        self.config.clone()
     }
 
-    fn state(&self) -> Value {
+    fn state(&self) -> BoardState {
         // The same: there is nothing here the layout entry doesn't say.
-        self.config()
+        BoardState { board: self.config.board.clone() }
     }
 
     fn text(&self) -> String {
         format!("Board {}\n", self.config.board)
     }
 
-    fn call(&self, method: &str, _args: Value) -> BoxFuture<'static, Result<Value, String>> {
-        let out = match method {
-            "state" => Ok(self.state()),
-            m => Err(no_method(BlockType::Board, m)),
-        };
-        Box::pin(async move { out })
-    }
-
-    fn close(&self) {
-        let _ = &self.ctx;
+    fn call(&self, call: BoardCall, _by: Option<&str>) -> BoxFuture<'static, Result<Value, String>> {
+        match call {}
     }
 
     fn summary(&self) -> Summary {
@@ -115,8 +88,11 @@ impl Block for BoardBlock {
 mod tests {
     use super::*;
 
-    fn cfg(v: Value) -> Result<Config, String> {
-        serde_json::from_value::<Config>(v).map_err(|e| e.to_string())?.checked()
+    use serde_json::json;
+
+    fn cfg(v: Value) -> Result<BoardConfig, String> {
+        let c = serde_json::from_value::<BoardConfig>(v).map_err(|e| e.to_string())?;
+        BoardBlock::check(&c).map(|()| c)
     }
 
     #[test]

@@ -868,7 +868,7 @@ fn kinds(
     editors::kinds(&mut kinds);
     forges::kinds(&mut kinds);
     kinds.add(BlockType::TeamChat, Make(team_chat::TeamChat::create));
-    kinds.add(BlockType::Board, board_block::BoardKind);
+    kinds.typed::<board_block::BoardBlock>();
     lab_hooks::labs().kinds(&mut kinds, invite);
     // The feature crates' (#232): the agent and chat blocks, Docs, invites.
     let cx = features::KindsCx { invite: invite.clone(), mcp, secrets, rules };

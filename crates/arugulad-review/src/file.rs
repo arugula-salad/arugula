@@ -21,64 +21,26 @@ use std::{
 };
 
 use arugula_proto::{
-    BlockType,
+    block_wire::{File, FileCall, FileConfig, FileState},
     fs::{FsKind, READ_MAX},
 };
 use futures_util::future::BoxFuture;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::Live;
 use crate::{
-    block::{Block, BlockCtx, Summary, no_method},
+    block::{BlockCtx, Summary, TypedBlock},
     fs::Target,
     store::now_ms,
 };
 
 const POLL: Duration = Duration::from_secs(1);
 
-#[derive(Debug, Clone, Default, Deserialize)]
-struct Config {
-    #[serde(default)]
-    path: String,
-    #[serde(default)]
-    line: Option<u32>,
-    /// F3's file in a Managoat sandbox, removed: only read, to refuse it.
-    #[serde(default, rename = "fountain")]
-    managoat_sandbox: Option<Value>,
-}
-
-#[derive(Debug, Clone, Default, Serialize)]
-struct State {
-    /// As given; `real` once read (symlinks resolved, `~` expanded).
-    path: String,
-    real: Option<String>,
-    name: String,
-    /// The marked line (from 1), if any.
-    line: Option<u32>,
-    /// Bumped when someone moves the mark (`goto`, `open`), so clients
-    /// scroll to it; following edits doesn't.
-    jump: u64,
-    size: u64,
-    mtime_ms: u64,
-    text: String,
-    /// Bumped when the text changes.
-    rev: u64,
-    /// More than [`READ_MAX`]: only the start is shown.
-    truncated: bool,
-    binary: bool,
-    loading: bool,
-    error: Option<String>,
-    /// Following the file now (someone draws it).
-    watching: bool,
-    updated_ms: u64,
-}
-
 pub struct FileView {
     ctx: BlockCtx,
     me: Weak<FileView>,
     files: Result<Target, String>,
-    state: Mutex<State>,
+    state: Mutex<FileState>,
     /// The size and time last read, to tell a change.
     seen: Mutex<Option<(u64, u64)>>,
     live: Live,
@@ -86,46 +48,6 @@ pub struct FileView {
 }
 
 impl FileView {
-    pub fn create(ctx: BlockCtx, config: Value) -> Result<Arc<dyn Block>, String> {
-        let config: Config = serde_json::from_value(config).map_err(|e| format!("file config: {e}"))?;
-        if config.managoat_sandbox.as_ref().is_some_and(|f| !f.is_null()) {
-            return Err(super::SANDBOX_GONE.into());
-        }
-        if config.path.is_empty() {
-            return Err("a file block needs a path".into());
-        }
-        let files = ctx.files();
-        if let Ok(Target::Local(scope)) = &files
-            && !ctx.restoring
-        {
-            scope.resolve(&config.path).map_err(|e| e.to_string())?;
-        }
-        let state = State {
-            name: name_of(&config.path),
-            path: config.path.clone(),
-            line: config.line.filter(|l| *l > 0),
-            jump: 1,
-            loading: !ctx.restoring,
-            ..Default::default()
-        };
-        super::log(&ctx, &json!({ "e": "view", "path": config.path, "line": config.line }));
-        let restoring = ctx.restoring;
-        let f = Arc::new_cyclic(|me| Self {
-            ctx,
-            me: me.clone(),
-            files,
-            state: Mutex::new(state),
-            seen: Mutex::new(None),
-            live: Live::default(),
-            reading: tokio::sync::Mutex::new(()),
-        });
-        if !restoring {
-            let me = f.clone();
-            crate::task::spawn_on(&f.ctx.rt, async move { me.load(true).await });
-        }
-        Ok(f)
-    }
-
     /// Look at the file; read it if it changed (or `force`).
     async fn load(&self, force: bool) {
         let _one = self.reading.lock().await;
@@ -216,18 +138,61 @@ impl FileView {
     }
 }
 
-impl Block for FileView {
-    fn kind(&self) -> BlockType {
-        BlockType::File
+impl TypedBlock for FileView {
+    type Wire = File;
+
+    fn create(ctx: BlockCtx, config: FileConfig) -> Result<Arc<Self>, String> {
+        // Refused here, not in `check`: one restored is dropped, not kept.
+        if config.managoat_sandbox.as_ref().is_some_and(|f| !f.is_null()) {
+            return Err(super::SANDBOX_GONE.into());
+        }
+        let files = ctx.files();
+        if let Ok(Target::Local(scope)) = &files
+            && !ctx.restoring
+        {
+            scope.resolve(&config.path).map_err(|e| e.to_string())?;
+        }
+        let state = FileState {
+            name: name_of(&config.path),
+            path: config.path.clone(),
+            line: config.line.filter(|l| *l > 0),
+            jump: 1,
+            loading: !ctx.restoring,
+            ..Default::default()
+        };
+        super::log(&ctx, &json!({ "e": "view", "path": config.path, "line": config.line }));
+        let restoring = ctx.restoring;
+        let f = Arc::new_cyclic(|me| Self {
+            ctx,
+            me: me.clone(),
+            files,
+            state: Mutex::new(state),
+            seen: Mutex::new(None),
+            live: Live::default(),
+            reading: tokio::sync::Mutex::new(()),
+        });
+        if !restoring {
+            let me = f.clone();
+            crate::task::spawn_on(&f.ctx.rt, async move { me.load(true).await });
+        }
+        Ok(f)
     }
 
-    fn config(&self) -> Value {
+    fn check(config: &FileConfig) -> Result<(), String> {
+        // A sandbox's file is `create`'s to refuse.
+        if config.path.is_empty() && config.managoat_sandbox.is_none() {
+            return Err("a file block needs a path".into());
+        }
+        Ok(())
+    }
+
+    fn config(&self) -> FileConfig {
         let st = self.state.lock().unwrap();
-        json!({ "path": st.path, "line": st.line })
+        FileConfig { path: st.path.clone(), line: st.line, ..FileConfig::default() }
     }
 
-    fn state(&self) -> Value {
-        serde_json::to_value(&*self.state.lock().unwrap()).unwrap_or_default()
+    fn state(&self) -> FileState {
+        self.state.lock().unwrap().clone()
     }
 
     fn text(&self) -> String {
@@ -239,30 +204,25 @@ impl Block for FileView {
         }
     }
 
-    fn call(&self, method: &str, args: Value) -> BoxFuture<'static, Result<Value, String>> {
-        self.call_by(method, args, None)
-    }
-
-    fn call_by(&self, method: &str, args: Value, by: Option<&str>) -> BoxFuture<'static, Result<Value, String>> {
+    fn call(&self, call: FileCall, by: Option<&str>) -> BoxFuture<'static, Result<Value, String>> {
         let me = self.me.upgrade();
-        let line = || args["line"].as_u64().map(|l| l.min(u32::MAX as u64) as u32);
-        match method {
-            "goto" => {
-                self.goto(line());
+        match call {
+            FileCall::Goto { line } => {
+                self.goto(line);
                 let at = self.state.lock().unwrap().line;
                 Box::pin(async move { Ok(json!({ "line": at })) })
             }
-            "open" => {
+            FileCall::Open { path, line } => {
                 // Someone else could read anything of the owner's here.
                 let refused = by.map(|who| format!("only the owner can point it at another file ({who} can't)"));
-                let path = args["path"].as_str().filter(|p| !p.is_empty()).map(str::to_owned);
-                let line = line();
                 Box::pin(async move {
                     if let Some(e) = refused {
                         return Err(e);
                     }
                     let me = me.ok_or("closed")?;
-                    let path = path.ok_or("open needs {\"path\": …}")?;
+                    if path.is_empty() {
+                        return Err("open needs {\"path\": …}".into());
+                    }
                     if let Ok(Target::Local(scope)) = &me.files {
                         scope.resolve(&path).map_err(|e| e.to_string())?;
                     }
@@ -282,7 +242,7 @@ impl Block for FileView {
                     }
                 })
             }
-            "refresh" => Box::pin(async move {
+            FileCall::Refresh {} => Box::pin(async move {
                 let me = me.ok_or("closed")?;
                 me.load(true).await;
                 let st = me.state.lock().unwrap();
@@ -291,14 +251,6 @@ impl Block for FileView {
                     None => Ok(json!({ "size": st.size })),
                 }
             }),
-            "state" => {
-                let s = self.state();
-                Box::pin(async move { Ok(s) })
-            }
-            m => {
-                let e = no_method(BlockType::File, m);
-                Box::pin(async move { Err(e) })
-            }
         }
     }
 
