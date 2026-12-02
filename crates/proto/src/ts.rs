@@ -122,6 +122,7 @@ fn generate() -> String {
     c.visit::<GuestInviteRequest>();
     c.visit::<GuestInvite>();
     c.visit::<ForgeState>();
+    c.visit::<crate::forge::PrFiles>();
     // Typed blocks (Arugula #1798): each one's config, state and calls.
     c.visit::<crate::block_wire::Broken>();
     macro_rules! wire_types {

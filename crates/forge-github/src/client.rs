@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use arugula_proto::forge::{RateLimit, ReviewEvent};
+use arugula_proto::forge::{LineComment, PrFiles, RateLimit, ReviewEvent, Side};
 use serde_json::{Value, json};
 
 use crate::{
@@ -53,6 +53,31 @@ fn review_event(event: ReviewEvent) -> &'static str {
         ReviewEvent::Comment => "COMMENT",
     }
 }
+
+/// A review as GitHub's `POST pulls/N/reviews` takes it: each line comment
+/// by its path, its line and side (not the old `position`).
+pub fn review_request(event: ReviewEvent, body: Option<&str>, comments: &[LineComment]) -> Value {
+    let mut req = json!({ "event": review_event(event) });
+    if let Some(b) = body {
+        req["body"] = json!(b);
+    }
+    if !comments.is_empty() {
+        req["comments"] = comments
+            .iter()
+            .map(|c| {
+                let side = match c.side {
+                    Side::Left => "LEFT",
+                    Side::Right => "RIGHT",
+                };
+                json!({ "path": c.path, "line": c.line, "side": side, "body": c.body })
+            })
+            .collect();
+    }
+    req
+}
+
+/// The most files [`Github::pr_files`] reads (GitHub's own limit is 3000).
+pub const FILES_MAX: usize = 300;
 
 /// A merge style as GitHub's `merge_method`.
 fn merge_method(style: Option<&str>) -> Result<&'static str, String> {
@@ -564,12 +589,16 @@ impl<T: TokenSource> Github<T> {
         Ok(Sent { url: v["html_url"].as_str().map(str::to_owned), said: "commented".into() })
     }
 
-    /// Review a pull request.
-    pub async fn review(&self, repo: &str, number: u64, event: ReviewEvent, body: Option<&str>) -> Result<Sent, Error> {
-        let mut req = json!({ "event": review_event(event) });
-        if let Some(b) = body {
-            req["body"] = json!(b);
-        }
+    /// Review a pull request, with comments on lines of its diff (#1800).
+    pub async fn review(
+        &self,
+        repo: &str,
+        number: u64,
+        event: ReviewEvent,
+        body: Option<&str>,
+        comments: &[LineComment],
+    ) -> Result<Sent, Error> {
+        let req = review_request(event, body, comments);
         let path = format!("repos/{repo}/pulls/{number}/reviews");
         let (v, _) = self.send(reqwest::Method::POST, repo, &path, Some(&req)).await?;
         let said = match event {
@@ -578,6 +607,23 @@ impl<T: TokenSource> Github<T> {
             ReviewEvent::Comment => "reviewed",
         };
         Ok(Sent { url: v["html_url"].as_str().map(str::to_owned), said: said.into() })
+    }
+
+    /// What a pull request changes, file by file (#1800): `pulls/N/files`,
+    /// whose patches are at the head, so a line's number is the one a
+    /// review comment names. GitHub lists at most [`FILES_MAX`].
+    pub async fn pr_files(&self, repo: &str, number: u64) -> Result<PrFiles, Error> {
+        let mut files = Vec::new();
+        for page in 1..=FILES_MAX / 100 {
+            let v = self.get(repo, &format!("repos/{repo}/pulls/{number}/files?per_page=100&page={page}")).await?;
+            let list = v.as_array().cloned().unwrap_or_default();
+            let full = list.len() == 100;
+            files.extend(list.iter().map(crate::parse::pr_file));
+            if !full {
+                return Ok(PrFiles { files, truncated: false });
+            }
+        }
+        Ok(PrFiles { files, truncated: true })
     }
 
     /// Merge a pull request: `merge` (the default), `squash` or `rebase`.
@@ -696,6 +742,30 @@ impl<T: TokenSource> Github<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1800: a review's line comments go as path, line and side.
+    #[test]
+    fn a_review_with_line_comments() {
+        let c = |path: &str, line, side| LineComment { path: path.into(), line, side, body: format!("on {line}") };
+        let req = review_request(
+            ReviewEvent::RequestChanges,
+            Some("a few things"),
+            &[c("src/lib.rs", 12, Side::Right), c("README.md", 3, Side::Left)],
+        );
+        assert_eq!(
+            req,
+            json!({
+                "event": "REQUEST_CHANGES",
+                "body": "a few things",
+                "comments": [
+                    { "path": "src/lib.rs", "line": 12, "side": "RIGHT", "body": "on 12" },
+                    { "path": "README.md", "line": 3, "side": "LEFT", "body": "on 3" },
+                ],
+            })
+        );
+        // None: as before, no `comments` at all.
+        assert_eq!(review_request(ReviewEvent::Approve, None, &[]), json!({ "event": "APPROVE" }));
+    }
 
     #[test]
     fn writes_and_pages() {

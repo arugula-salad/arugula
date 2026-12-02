@@ -452,6 +452,38 @@ its methods, and `POST /api/blocks` opens it.
   (`native/core/src/ffi.rs`); other kinds don't show there yet. Nothing to
   do, but say so in the pull request if people will look for it on a phone.
 
+## Adding a method to a kind that has one
+
+Most new behaviour is a method on an existing kind, not a new kind: a PR is
+one block, and reviewing it in place (#1800) is new methods on `forge`. The
+forge block's `line_comment` is the worked example:
+
+1. **Its arguments and answer** are proto types beside the kind's state
+   (`LineComment`, `Pending`, `PendingList` in `crates/proto/src/forge.rs`).
+   A new field on a type the block keeps in `layout.json` or sends to
+   clients is additive: `#[serde(default)]`, and skipped when empty, so an
+   older daemon's saved config still reads and an older client ignores
+   it. Something the renderer reads goes in the kind's state (`ForgeState`
+   gains `pending`); something only the method's caller reads doesn't. Run
+   `just proto-ts` for the web's copy.
+2. **Answer it** in the block's `call_by` (or, for a typed block, as a
+   variant of its `Call`). What has to survive a restart goes in the
+   block's config (the forge's `Config` keeps `pending`), and the block
+   calls `ctx.changed()` after changing it.
+3. **Declare it** in the kind's `KINDS` row, as step 5 says. While unlisted
+   methods are only logged, `each_declared_method_is_as_today` also checks
+   each row against `block_calls::today`, so a method with `records_by:
+   true` is added to `today`'s list too. Write it out in
+   `who_may_call_each_method`.
+4. **Agents:** a method that writes for the person gets its agent path
+   (forge: an agent's write is a draft a person sends, so an agent's line
+   comments go in its review's draft, `draft kind review` with
+   `line_comments`, and its `line_comment` is refused with that pointer).
+   Changing MCP's text means re-blessing `mcp-tool-list.json` (below).
+5. **Text:** the block's `text()` says what the method left, so `capture`,
+   `history` and an agent reading the pane see it ("2 line comments for
+   the next review").
+
 ## Tests
 
 Add, for the behaviour you ship:

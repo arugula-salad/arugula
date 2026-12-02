@@ -2946,7 +2946,11 @@ settled_by?: string, settled_ms?: number, url?: string,
 /**
  * The last send failed: why (it waits again, text kept).
  */
-error?: string, } & ({ "method": "comment", body: string, } | { "method": "review", event: ReviewEvent, body?: string, } | { "method": "merge", style?: string, } | { "method": "rerun_checks" } | { "method": "live", on: boolean, });
+error?: string, } & ({ "method": "comment", body: string, } | { "method": "review", event: ReviewEvent, body?: string, 
+/**
+ * Line comments sent with it (#1800).
+ */
+comments?: Array<LineComment>, } | { "method": "merge", style?: string, } | { "method": "rerun_checks" } | { "method": "live", on: boolean, });
 
 export type DraftSent = { draft: ForgeDraft, 
 /**
@@ -3537,7 +3541,11 @@ new: NewIssue | null, wants: Array<ForgeWant>,
  * Whether *Rerun checks* is possible here, and where the failed run
  * is when it isn't (Forgejo).
  */
-rerun: Rerun | null, drafts: Array<Draft>, updated_ms: number, polls: number, 
+rerun: Rerun | null, drafts: Array<Draft>, 
+/**
+ * Line comments held for the next review (#1800), oldest first.
+ */
+pending?: Array<Pending>, updated_ms: number, polls: number, 
 /**
  * M40: pokes heard (webhooks through control or straight here).
  */
@@ -4748,6 +4756,24 @@ reason: string,
 at: number, };
 
 /**
+ * A comment on one line of a pull request's diff (#1800): its file, the
+ * line's number on that side, and the text. It goes out with a review.
+ */
+export type LineComment = { 
+/**
+ * The file, from the repository's top (`src/lib.rs`).
+ */
+path: string, 
+/**
+ * The line's number in that side's file.
+ */
+line: number, 
+/**
+ * `right` (the default): the head's line; `left`: a removed line.
+ */
+side: Side, body: string, };
+
+/**
  * `POST /api/projects/{project}/repos`: link `OWNER/NAME`. A project
  * member who is an admin or maintainer of it on GitHub may. When the
  * GitHub App isn't installed where it lives, the answer is a 409 with
@@ -5778,6 +5804,24 @@ worktree?: string | null, };
 export type PaneOp = { "op": "set_policy", policy: Policy, } | { "op": "purge" } | { "op": "set_integration", on: boolean, } | { "op": "attention", state: Attention, } | { "op": "take_control" } | { "op": "request_control" } | { "op": "give_control", to: string, } | { "op": "release_control" } | { "op": "set_pair", on: boolean, } | { "op": "request_trust" } | { "op": "grant_trust", to: string, minutes: number, } | { "op": "revoke_trust", to: string, } | { "op": "set_private", on: boolean, };
 
 /**
+ * A line comment held on the block until the next review sends it
+ * (`line_comment`), with who wrote it.
+ */
+export type Pending = { id: string, by?: string, at_ms: number, 
+/**
+ * The file, from the repository's top (`src/lib.rs`).
+ */
+path: string, 
+/**
+ * The line's number in that side's file.
+ */
+line: number, 
+/**
+ * `right` (the default): the head's line; `left`: a removed line.
+ */
+side: Side, body: string, };
+
+/**
  * A pinned file against the tree read (chant's asset `state`).
  */
 export type PinState = "pinned" | "drifted" | "missing" | "stale";
@@ -5898,6 +5942,31 @@ export type Pr = { item: Item, reviews: Array<Review>, checks: Array<Check>, rol
  * The newest events, oldest first.
  */
 events: Array<Event>, };
+
+/**
+ * One file a pull request changes, as the diff block draws it (#1800,
+ * `files`): its hunks are `[kind, old line, new line, text]` per line.
+ */
+export type PrFile = { path: string, old?: string, 
+/**
+ * `modified`, `added`, `deleted` or `renamed`.
+ */
+status: string, add: number, del: number, 
+/**
+ * The forge sent no patch: binary, or too big.
+ */
+big?: boolean, hunks: Array<PrHunk>, };
+
+/**
+ * `files`: what the pull request changes, at its head.
+ */
+export type PrFiles = { files: Array<PrFile>, 
+/**
+ * The forge lists at most this many files: more weren't shown.
+ */
+truncated: boolean, };
+
+export type PrHunk = { at: string, lines: Array<[string, number, number, string]>, };
 
 /**
  * Someone looking at the daemon (M13): one per connected client.
@@ -7531,6 +7600,13 @@ built?: boolean, };
  * change; one left out stays as it is.
  */
 export type SharingSetRequest = { guest_ssh?: boolean, agent_mentions?: boolean, agent_sessions?: AgentListing, agent_feedback?: boolean, };
+
+/**
+ * Which side of a diff a line comment is on: the base's lines (`left`,
+ * removed) or the head's (`right`, added or unchanged), as GitHub names
+ * them.
+ */
+export type Side = "left" | "right";
 
 /**
  * A split's area and how long each child is along the split's direction,

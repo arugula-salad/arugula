@@ -53,9 +53,13 @@
 //! find a PR's comments beside the work.
 //!
 //! Methods: `refresh`, `login {name}`, `comment {body}`, `review {event:
-//! approve|request_changes|comment, body?}`, `merge {style?}`,
+//! approve|request_changes|comment, body?, comments?}`, `merge {style?}`,
 //! `rerun_checks` (GitLab), `diff {dir?}`, `checkout {dir?}`, `drafts`,
-//! `state`. There's no `approve`: on a block holding an ask that name
+//! `state`; and (#1800) `line_comment {path, line, side?, body}`, which
+//! holds a comment on a line of the diff (kept in config) until a person's
+//! next `review` sends it, `pending`, `unpend {id}`, and `files`, the PR's
+//! changed files as the diff block's hunks. An agent's line comments go in
+//! its review draft (`comments`), never the held ones. There's no `approve`: on a block holding an ask that name
 //! answers the card.
 //!
 //! **GitLab** (M39, [`gitlab`]): `provider: gitlab`, a merge request by its
@@ -99,8 +103,8 @@ use arugula_proto::{
     ask::{Ask, AskKind},
     forge::{
         AgentLink, AgentStarted, ChangesAsked, CheckedOut, Diffed, Draft, DraftStatus, Drafted, Drafts, ForgeLive,
-        ForgePin, ForgeState, ForgeWant, ForgeWantKind, Hold, NewIssue, RateLimit, Refreshed, Rerun, ReviewEvent,
-        Write, Written,
+        ForgePin, ForgeState, ForgeWant, ForgeWantKind, Hold, LineComment, NewIssue, Pending, PendingList, PrFiles,
+        RateLimit, Refreshed, Rerun, ReviewEvent, Side, Write, Written,
     },
 };
 use futures_util::future::BoxFuture;
@@ -231,10 +235,23 @@ impl WriteExt for Write {
                 let event = serde_json::from_value(args["event"].clone()).map_err(
                     |_| "review needs {\"event\": \"approve\" | \"request_changes\" | \"comment\", \"body\"?}",
                 )?;
-                if event != ReviewEvent::Approve && body.as_deref().is_none_or(|b| b.trim().is_empty()) {
+                // An agent's draft names its line comments (#1800); a
+                // person's review takes the block's pending ones.
+                let comments: Vec<LineComment> = match &args["comments"] {
+                    Value::Null => Vec::new(),
+                    c => serde_json::from_value(c.clone())
+                        .map_err(|e| format!("review's comments: [{{path, line, side?, body}}]: {e}"))?,
+                };
+                for c in &comments {
+                    line_ok(c)?;
+                }
+                if event != ReviewEvent::Approve
+                    && comments.is_empty()
+                    && body.as_deref().is_none_or(|b| b.trim().is_empty())
+                {
                     return Err("that review needs a body".into());
                 }
-                Ok(Write::Review { event, body: body.filter(|b| !b.trim().is_empty()) })
+                Ok(Write::Review { event, body: body.filter(|b| !b.trim().is_empty()), comments })
             }
             "merge" => {
                 let style = args["style"].as_str().map(str::to_owned);
@@ -271,6 +288,28 @@ impl WriteExt for Write {
             Write::Merge { .. } | Write::Rerun | Write::Live { .. } => None,
         }
     }
+}
+
+/// An agent's call: MCP's `mcp:<client>`, or the CLI under one
+/// (`agent: true`).
+fn is_agent(args: &Value, by: Option<&str>) -> bool {
+    args["agent"] == true || by.is_some_and(|b| b.starts_with("mcp:"))
+}
+
+/// "1 line comment", "3 line comments".
+fn line_comments(n: usize) -> String {
+    if n == 1 { "1 line comment".into() } else { format!("{n} line comments") }
+}
+
+/// A line comment worth holding: a file, a line, some text (#1800).
+fn line_ok(c: &LineComment) -> Result<(), String> {
+    if c.path.trim().is_empty() || c.line == 0 {
+        return Err("a line comment needs a file (path) and a line (from 1)".into());
+    }
+    if c.body.trim().is_empty() {
+        return Err("a line comment needs a body".into());
+    }
+    Ok(())
 }
 
 /// A forge, through one login (M38 and M39 add GitHub's and GitLab's).
@@ -341,6 +380,11 @@ pub trait Adapter: Send + Sync {
     fn merge_queued<'a>(&'a self, repo: &'a str, number: u64) -> BoxFuture<'a, Result<Option<bool>, Error>> {
         let _ = (repo, number);
         Box::pin(async { Ok(None) })
+    }
+    /// What a pull request changes, file by file (#1800: the Files tab).
+    fn files<'a>(&'a self, repo: &'a str, number: u64) -> BoxFuture<'a, Result<PrFiles, Error>> {
+        let _ = (repo, number);
+        Box::pin(async { Err(Error::Http("this forge's changed files aren't read here yet".into())) })
     }
     /// Why it can only read (GitLab with no glab login), if it can't write.
     fn read_only(&self) -> Option<String> {
@@ -416,6 +460,9 @@ struct Config {
     log_mark: i64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     drafts: Vec<Draft>,
+    /// #1800: line comments held for the next review.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pending: Vec<Pending>,
     /// M170: drafts that went up to the platform (a linked repo's), and
     /// the platform's id for each: the newest [`UPLOADED`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -548,6 +595,7 @@ impl ForgeBlock {
                 && (config.number != 0
                     || config.new.as_ref().is_some_and(|n| !n.agent && n.status == DraftStatus::Waiting)),
             error: allowed.err(),
+            pending: config.pending.clone(),
             ..ForgeState::default()
         };
         crate::review::log(
@@ -1146,12 +1194,25 @@ impl ForgeBlock {
     // ------------------------------------------------------------ writes
 
     /// A write: an agent's becomes a draft; a person's goes out now.
-    async fn write(&self, method: &str, args: Value, by: Option<String>) -> Result<Value, String> {
+    async fn write(&self, method: &str, mut args: Value, by: Option<String>) -> Result<Value, String> {
+        let agent = is_agent(&args, by.as_deref());
+        // #1800: a person's review sends the line comments held for it, and
+        // they're let go once it's out.
+        let held: Vec<Pending> = if method == "review" && !agent && args["comments"].is_null() {
+            self.config.lock().unwrap().pending.clone()
+        } else {
+            Vec::new()
+        };
+        if !held.is_empty() {
+            if !args.is_object() {
+                args = json!({});
+            }
+            args["comments"] = json!(held.iter().map(|p| &p.comment).collect::<Vec<_>>());
+        }
         let w = Write::from_call(method, &args)?;
         if let Some(why) = self.adapter.lock().unwrap().as_ref().and_then(|a| a.read_only()) {
             return Err(why);
         }
-        let agent = args["agent"] == true || by.as_deref().is_some_and(|b| b.starts_with("mcp:"));
         if agent {
             let id = format!("d{}", self.next_draft.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
             // MCP names its client; the CLI under an agent runs as the
@@ -1200,7 +1261,59 @@ impl ForgeBlock {
         // closes saying who.
         let gate = args["key"].as_str().and_then(|k| self.gate.lock().unwrap().clone().filter(|g| g.key() == k));
         let sent = self.send(&w, by.as_deref(), None).await?;
+        if !held.is_empty() {
+            self.set_pending(|p| p.retain(|c| !held.iter().any(|h| h.id == c.id)));
+        }
         to_value(Written { sent: w.what().into(), url: sent.url, said: sent.said, by, gate })
+    }
+
+    // ------------------------------------------------------------ line comments
+
+    /// `line_comment {path, line, side?, body}`: held on the block until the
+    /// next review sends it (#1800). An agent's go in its review's draft.
+    fn line_comment(&self, args: Value, by: Option<String>) -> Result<Value, String> {
+        if is_agent(&args, by.as_deref()) {
+            return Err(
+                "an agent's line comments go in its review: draft kind review with line_comments, which a person sends"
+                    .into(),
+            );
+        }
+        let c: LineComment = serde_json::from_value(args).map_err(|e| {
+            format!("line_comment needs {{\"path\", \"line\", \"side\"?: \"left\" | \"right\", \"body\"}}: {e}")
+        })?;
+        line_ok(&c)?;
+        let id = format!("c{}", self.next_draft.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
+        crate::review::log(&self.ctx, &json!({ "e": "line_comment", "id": id, "by": by, "comment": c }));
+        let p = Pending { id, comment: c, by, at_ms: now_ms() };
+        Ok(self.set_pending(|all| all.push(p)))
+    }
+
+    /// `unpend {id}`: drop a held line comment.
+    fn unpend(&self, args: Value) -> Result<Value, String> {
+        let id = args["id"].as_str().ok_or("unpend needs {\"id\": ID} (pending lists them)")?.to_owned();
+        if !self.config.lock().unwrap().pending.iter().any(|p| p.id == id) {
+            return Err(format!("no line comment {id} is waiting"));
+        }
+        Ok(self.set_pending(|all| all.retain(|p| p.id != id)))
+    }
+
+    /// Change the held line comments, keep them, and say what's held.
+    fn set_pending(&self, f: impl FnOnce(&mut Vec<Pending>)) -> Value {
+        let now = {
+            let mut c = self.config.lock().unwrap();
+            f(&mut c.pending);
+            c.pending.clone()
+        };
+        self.state.lock().unwrap().pending = now.clone();
+        self.ctx.changed();
+        json!(PendingList { pending: now })
+    }
+
+    /// `files`: what the PR changes, read from the forge.
+    async fn files(&self) -> Result<Value, String> {
+        let a = self.connect().await?;
+        let (repo, number) = self.repo();
+        to_value(a.files(&repo, number).await.map_err(|e| e.to_string())?)
     }
 
     /// Send a write as the owner's login, saying who sent it (and who
@@ -2010,6 +2123,11 @@ fn draft_ask(d: &Draft, repo: &str, number: u64) -> Ask {
     if let Write::Merge { style } = &d.write {
         message.push_str(&format!(" ({})", style.as_deref().unwrap_or("merge")));
     }
+    if let Write::Review { comments, .. } = &d.write
+        && !comments.is_empty()
+    {
+        message.push_str(&format!(", with {}", line_comments(comments.len())));
+    }
     if let Some(e) = &d.error {
         message.push_str(&format!(". Sending it failed: {e}"));
     }
@@ -2039,13 +2157,14 @@ fn edited(w: &Write, content: &Value) -> Write {
         Write::Comment { body: b } => {
             Write::Comment { body: body.filter(|x| !x.trim().is_empty()).unwrap_or_else(|| b.clone()) }
         }
-        Write::Review { event, body: b } => Write::Review {
+        Write::Review { event, body: b, comments } => Write::Review {
             event: serde_json::from_value(content["event"].clone()).unwrap_or(*event),
             body: match body {
                 Some(x) if x.trim().is_empty() => None,
                 Some(x) => Some(x),
                 None => b.clone(),
             },
+            comments: comments.clone(),
         },
         Write::Merge { style } => Write::Merge { style: style.clone() },
         Write::Rerun => Write::Rerun,
@@ -2214,6 +2333,20 @@ impl Block for ForgeBlock {
                 out.push_str(&format!("  {} {} by {}{b}\n", d.id, d.write.what(), d.by));
             }
         }
+        if !st.pending.is_empty() {
+            out.push_str(&format!("{} for the next review:\n", line_comments(st.pending.len())));
+            for p in &st.pending {
+                let c = &p.comment;
+                let side = if c.side == Side::Left { " (old)" } else { "" };
+                out.push_str(&format!(
+                    "  {} {}:{}{side}: {}\n",
+                    p.id,
+                    c.path,
+                    c.line,
+                    c.body.lines().next().unwrap_or("")
+                ));
+            }
+        }
         out
     }
 
@@ -2251,6 +2384,10 @@ impl Block for ForgeBlock {
                 let e = format!("an issue has no {method}: comment on it, or open its pull request");
                 Box::pin(async move { Err(e) })
             }
+            "line_comment" | "files" if self.config.lock().unwrap().kind == ItemKind::Issue => {
+                let e = format!("an issue has no {method}: open its pull request");
+                Box::pin(async move { Err(e) })
+            }
             "comment" | "review" | "merge" | "rerun_checks" if self.config.lock().unwrap().number == 0 => {
                 Box::pin(async move { Err("this issue isn't on the forge yet".into()) })
             }
@@ -2267,6 +2404,13 @@ impl Block for ForgeBlock {
             "revise" => Box::pin(async move { me.ok_or("closed")?.revise(args, by).await }),
             "redraft" => Box::pin(async move { me.ok_or("closed")?.redraft(args).await }),
             "drop" => Box::pin(async move { me.ok_or("closed")?.drop_new(by).await }),
+            "line_comment" => Box::pin(async move { me.ok_or("closed")?.line_comment(args, by) }),
+            "unpend" => Box::pin(async move { me.ok_or("closed")?.unpend(args) }),
+            "pending" => {
+                let pending = self.config.lock().unwrap().pending.clone();
+                Box::pin(async move { to_value(PendingList { pending }) })
+            }
+            "files" => Box::pin(async move { me.ok_or("closed")?.files().await }),
             "diff" => Box::pin(async move { me.ok_or("closed")?.diff(args).await }),
             "checkout" => Box::pin(async move { me.ok_or("closed")?.checkout(args).await }),
             "drafts" => {
@@ -2711,7 +2855,10 @@ mod tests {
         assert_eq!(c.kind, ItemKind::Pr);
         assert_eq!((c.seen_ms, c.log_mark), (0, 0));
         assert_eq!(c.drafts[0].status, DraftStatus::Waiting);
-        assert_eq!(c.drafts[1].write, Write::Review { event: ReviewEvent::RequestChanges, body: Some("no".into()) });
+        assert_eq!(
+            c.drafts[1].write,
+            Write::Review { event: ReviewEvent::RequestChanges, body: Some("no".into()), comments: vec![] }
+        );
         assert!(c.link.is_none() && c.new.is_none());
         // M37's: a new issue and a link with nothing but what they began with.
         let c: Config = serde_json::from_value(json!({
@@ -2886,10 +3033,10 @@ mod tests {
             edited(&d.write, &json!({ "body": "LGTM, thanks" })),
             Write::Comment { body: "LGTM, thanks".into() }
         );
-        let r = Write::Review { event: ReviewEvent::Comment, body: Some("hm".into()) };
+        let r = Write::Review { event: ReviewEvent::Comment, body: Some("hm".into()), comments: vec![] };
         assert_eq!(
             edited(&r, &json!({ "event": "request_changes" })),
-            Write::Review { event: ReviewEvent::RequestChanges, body: Some("hm".into()) }
+            Write::Review { event: ReviewEvent::RequestChanges, body: Some("hm".into()), comments: vec![] }
         );
         let v = serde_json::to_value(&d).unwrap();
         assert_eq!((v["method"].as_str(), v["body"].as_str()), (Some("comment"), Some("LGTM")));
@@ -2900,7 +3047,7 @@ mod tests {
         assert!(Write::from_call("comment", &json!({})).is_err());
         assert_eq!(
             Write::from_call("review", &json!({ "event": "approve" })).unwrap(),
-            Write::Review { event: ReviewEvent::Approve, body: None }
+            Write::Review { event: ReviewEvent::Approve, body: None, comments: vec![] }
         );
         assert!(Write::from_call("review", &json!({ "event": "request_changes" })).is_err());
         assert!(Write::from_call("review", &json!({ "event": "yes" })).is_err());

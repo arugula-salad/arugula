@@ -18,7 +18,7 @@ use arugula_proto::{
     Attention, BlockType, PaneId, Policy,
     api::{ActRequest, HistoryEntry, HistoryKind, OpenRequest, RunRequest, WaitResult},
     flags::{self, On},
-    forge::{ForgeState, ItemKind, ReviewEvent, Write},
+    forge::{ForgeState, ItemKind, LineComment, ReviewEvent, Side, Write},
     op::ops::{ClosePane, FeedbackSend, ListPanes},
 };
 use rmcp::{
@@ -779,9 +779,26 @@ pub struct PrReviewArgs {
     /// The PR block (from show).
     pub block: PaneArg,
     pub event: PrReviewEvent,
-    /// The review's text (needed unless it approves).
+    /// The review's text (needed unless it approves or has line comments).
     #[serde(default)]
     pub body: Option<String>,
+    /// Comments on lines of the PR's diff, sent with the review.
+    #[serde(default)]
+    pub line_comments: Vec<PrLineComment>,
+}
+
+/// A comment on one line of a PR's diff.
+#[derive(Deserialize, JsonSchema)]
+pub struct PrLineComment {
+    /// The file, from the repository's top.
+    pub path: String,
+    /// The line's number in the file: the PR's version (right), or the
+    /// base's for a removed line (left).
+    pub line: u32,
+    /// right (the default) or left.
+    #[serde(default)]
+    pub side: Option<String>,
+    pub body: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1048,7 +1065,7 @@ const DRAFT: &[Kind] = &[
     },
     Kind {
         name: "review",
-        description: "A review (approve, request_changes or comment) of a PR block's pull request.",
+        description: "A review (approve, request_changes or comment) of a PR block's pull request, with comments on lines of its diff if you give them.",
         schema: schema_for_type::<PrReviewArgs>,
         flag: None,
     },
@@ -1949,7 +1966,10 @@ impl ToolCall<'_, '_> {
                         PrReviewEvent::RequestChanges => ReviewEvent::RequestChanges,
                         PrReviewEvent::Comment => ReviewEvent::Comment,
                     };
-                    self.pr_write(&a.block, Write::Review { event, body: a.body }).await
+                    match line_comments(a.line_comments) {
+                        Ok(comments) => self.pr_write(&a.block, Write::Review { event, body: a.body, comments }).await,
+                        Err(e) => Err(e),
+                    }
                 }
                 Err(e) => Err(e),
             },
@@ -4454,6 +4474,21 @@ impl ToolCall<'_, '_> {
     }
 }
 
+/// A review draft's line comments, as the forge block takes them.
+fn line_comments(given: Vec<PrLineComment>) -> Result<Vec<LineComment>, String> {
+    given
+        .into_iter()
+        .map(|c| {
+            let side = match c.side.as_deref() {
+                None | Some("right") => Side::Right,
+                Some("left") => Side::Left,
+                Some(s) => return Err(format!("a line comment's side is left or right, not {s}")),
+            };
+            Ok(LineComment { path: c.path, line: c.line, side, body: c.body })
+        })
+        .collect()
+}
+
 /// A write as the forge block's `call_by` takes it: the method, and its
 /// arguments (the write without its `method` tag).
 fn write_call(write: &Write) -> (String, Value) {
@@ -4839,11 +4874,11 @@ mod tests {
         let call = |w: Write| write_call(&w);
         assert_eq!(call(Write::Comment { body: "hi".into() }), ("comment".into(), json!({ "body": "hi" })));
         assert_eq!(
-            call(Write::Review { event: ReviewEvent::RequestChanges, body: Some("no".into()) }),
+            call(Write::Review { event: ReviewEvent::RequestChanges, body: Some("no".into()), comments: vec![] }),
             ("review".into(), json!({ "event": "request_changes", "body": "no" }))
         );
         assert_eq!(
-            call(Write::Review { event: ReviewEvent::Approve, body: None }),
+            call(Write::Review { event: ReviewEvent::Approve, body: None, comments: vec![] }),
             ("review".into(), json!({ "event": "approve" }))
         );
         assert_eq!(call(Write::Merge { style: None }), ("merge".into(), json!({})));

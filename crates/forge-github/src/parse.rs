@@ -19,6 +19,7 @@
 //! - **A `mentioned` event's actor is who was mentioned,** so it's kept as
 //!   the event's target, with no actor.
 
+use arugula_proto::forge::{PrFile, PrHunk};
 use serde_json::{Value, json};
 
 use crate::{
@@ -423,6 +424,74 @@ pub fn me(user: &Value, teams: &Value) -> Me {
     Me { login: login(user).unwrap_or_default(), teams: t }
 }
 
+/// One of `GET pulls/N/files`: its patch as the diff block's hunks
+/// (#1800). No `patch` is a binary file or one too big for GitHub to send.
+pub fn pr_file(v: &Value) -> PrFile {
+    let status = match v["status"].as_str().unwrap_or_default() {
+        "added" => "added",
+        "removed" => "deleted",
+        "renamed" | "copied" => "renamed",
+        _ => "modified",
+    };
+    let patch = v["patch"].as_str();
+    PrFile {
+        path: s(&v["filename"]),
+        old: v["previous_filename"].as_str().map(str::to_owned),
+        status: status.into(),
+        add: v["additions"].as_u64().unwrap_or_default() as u32,
+        del: v["deletions"].as_u64().unwrap_or_default() as u32,
+        big: patch.is_none() && v["changes"].as_u64().unwrap_or_default() > 0,
+        hunks: patch.map(hunks).unwrap_or_default(),
+    }
+}
+
+/// A unified patch's hunks: per line its kind (` `, `+`, `-`, `\`), its
+/// old and new line numbers (the other side's is where it falls there),
+/// and its text. An empty line is a context line whose space was dropped.
+pub fn hunks(patch: &str) -> Vec<PrHunk> {
+    let mut out: Vec<PrHunk> = Vec::new();
+    let (mut old, mut new) = (0u32, 0u32);
+    for l in patch.lines() {
+        if l.starts_with("@@") {
+            (old, new) = hunk_starts(l).unwrap_or((1, 1));
+            out.push(PrHunk { at: l.to_owned(), lines: Vec::new() });
+            continue;
+        }
+        let Some(h) = out.last_mut() else { continue };
+        let kind = l.chars().next().unwrap_or(' ');
+        let body = l.get(kind.len_utf8()..).unwrap_or_default().to_owned();
+        match kind {
+            '+' => {
+                h.lines.push(('+', old, new, body));
+                new += 1;
+            }
+            '-' => {
+                h.lines.push(('-', old, new, body));
+                old += 1;
+            }
+            '\\' => h.lines.push(('\\', old, new, body)),
+            _ => {
+                h.lines.push((' ', old, new, body));
+                old += 1;
+                new += 1;
+            }
+        }
+    }
+    out
+}
+
+/// `@@ -12,7 +12,8 @@`: where each side starts (a side with no lines
+/// starts after the line given).
+fn hunk_starts(l: &str) -> Option<(u32, u32)> {
+    let mut parts = l.split_whitespace().skip(1);
+    let side = |p: &str| -> Option<u32> {
+        let (start, len) = p.get(1..)?.split_once(',').unwrap_or((p.get(1..)?, "1"));
+        let start: u32 = start.parse().ok()?;
+        Some(if len == "0" { start + 1 } else { start })
+    };
+    Some((side(parts.next()?)?, side(parts.next()?)?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,6 +502,22 @@ mod tests {
     fn fixture(dir: &str, f: &str) -> Value {
         let p = format!("{}/../daemon/tests/fixtures/github/{dir}/{f}", env!("CARGO_MANIFEST_DIR"));
         std::fs::read_to_string(&p).map(|s| serde_json::from_str(&s).unwrap()).unwrap_or(Value::Null)
+    }
+
+    /// #1800: a file's patch numbers both sides, as a review comment
+    /// names a line; no patch is a big (or binary) file.
+    #[test]
+    fn a_pr_files_patch() {
+        let f = pr_file(&json!({
+            "filename": "src/a.rs", "status": "modified", "additions": 2, "deletions": 1, "changes": 3,
+            "patch": "@@ -10,3 +10,4 @@ fn a()\n one\n-two\n+deux\n+trois\n\n\\ No newline at end of file",
+        }));
+        assert_eq!((f.path.as_str(), f.status.as_str(), f.add, f.del, f.big), ("src/a.rs", "modified", 2, 1, false));
+        let lines = &f.hunks[0].lines;
+        let at: Vec<(char, u32, u32)> = lines.iter().map(|l| (l.0, l.1, l.2)).collect();
+        assert_eq!(at, [(' ', 10, 10), ('-', 11, 11), ('+', 12, 11), ('+', 12, 12), (' ', 12, 13), ('\\', 13, 14)]);
+        let gone = pr_file(&json!({ "filename": "x.png", "status": "removed", "changes": 1 }));
+        assert_eq!((gone.status.as_str(), gone.big, gone.hunks.len()), ("deleted", true, 0));
     }
 
     /// A fixture read as a poll and the rest read it.

@@ -202,6 +202,12 @@ const FORGE: &[Method] = &[
     m("login", Owner, false),
     m("comment", Write, true),
     m("review", Write, true),
+    // A comment on a line of the diff, held until the next review (#1800).
+    m("line_comment", Write, true),
+    m("unpend", Write, true),
+    m("pending", Write, false),
+    // The PR's changed files, from the forge.
+    m("files", Write, false),
     m("merge", Write, true),
     m("rerun_checks", Write, true),
     // A webhook on the repository.
@@ -539,7 +545,11 @@ mod tests {
         assert_eq!(forge.method("merge"), Some(Method { name: "merge", may: May::Write, records_by: true }));
         assert_eq!(forge.method("approve"), Some(Method { name: "approve", may: May::Write, records_by: true }));
         assert_eq!(BlockType::Agent.spec().method("approve").map(|m| m.may), Some(May::Drive));
-        assert_eq!(forge.method("line_comment"), None);
+        assert_eq!(
+            forge.method("line_comment"),
+            Some(Method { name: "line_comment", may: May::Write, records_by: true })
+        );
+        assert_eq!(forge.method("octopus"), None);
         assert_eq!(BlockType::Unknown.spec().method("state"), None);
         // Only the owner answers an invite's or a Doc's card.
         let owners: Vec<BlockType> = every().into_iter().filter(|t| t.owner_answers()).collect();

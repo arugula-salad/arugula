@@ -2177,7 +2177,7 @@
         "readOnlyHint": false,
         "title": "Draft a forge write"
       },
-      "description": "Draft a write to a pull request or issue on a forge (GitHub, Forgejo, GitLab), by kind. Nothing reaches the forge in an agent's name: the draft waits on its block as a card the user (or an editor) edits and sends, or drops. Returns its draft id (a new issue: its block) at once; read_forge shows what became of it. Native issues in Arugula cloud aren't drafted: issue_write writes to them at once.\n- comment {block, body}: A comment on a PR or issue block's pull request or issue, on GitHub, Forgejo or GitLab.\n- review {block, event, body?}: A review (approve, request_changes or comment) of a PR block's pull request.\n- merge {block, style?}: Merging a PR block's pull request. It also lets go of your hold on it.\n- hold {block, reason}: Hold a PR block's merge until you say it's ready (you're mid-turn, or waiting on other CI): the block shows \"Held by you: reason\" in place of its Merge button, on the user's screen only; nothing goes to the forge. The user can still choose Merge anyway. It ends when you draft the merge or release, your pane closes, 24 hours pass, or the PR is merged or closed.\n- release {block}: Let go of your hold on a PR block's merge. Drafting the merge does this too.\n- issue {title, beside?, block?, body?, dir?, repo?}: A new issue on GitHub or the user's Forgejo (repo as a link says which; a clone's remote does too): a block beside you holding the draft, for the user to send, edit, drop or ask you to change; it shows the issue once sent. Asked for changes, draft again with block set to that block. Returns the block.",
+      "description": "Draft a write to a pull request or issue on a forge (GitHub, Forgejo, GitLab), by kind. Nothing reaches the forge in an agent's name: the draft waits on its block as a card the user (or an editor) edits and sends, or drops. Returns its draft id (a new issue: its block) at once; read_forge shows what became of it. Native issues in Arugula cloud aren't drafted: issue_write writes to them at once.\n- comment {block, body}: A comment on a PR or issue block's pull request or issue, on GitHub, Forgejo or GitLab.\n- review {block, event, body?, line_comments?}: A review (approve, request_changes or comment) of a PR block's pull request, with comments on lines of its diff if you give them.\n- merge {block, style?}: Merging a PR block's pull request. It also lets go of your hold on it.\n- hold {block, reason}: Hold a PR block's merge until you say it's ready (you're mid-turn, or waiting on other CI): the block shows \"Held by you: reason\" in place of its Merge button, on the user's screen only; nothing goes to the forge. The user can still choose Merge anyway. It ends when you draft the merge or release, your pane closes, 24 hours pass, or the PR is merged or closed.\n- release {block}: Let go of your hold on a PR block's merge. Drafting the merge does this too.\n- issue {title, beside?, block?, body?, dir?, repo?}: A new issue on GitHub or the user's Forgejo (repo as a link says which; a clone's remote does too): a block beside you holding the draft, for the user to send, edit, drop or ask you to change; it shows the issue once sent. Asked for changes, draft again with block set to that block. Returns the block.",
       "inputSchema": {
         "$defs": {
           "PaneArg": {
@@ -2192,6 +2192,38 @@
               }
             ],
             "description": "A pane or block: `7` or `\"%7\"`."
+          },
+          "PrLineComment": {
+            "description": "A comment on one line of a PR's diff.",
+            "properties": {
+              "body": {
+                "type": "string"
+              },
+              "line": {
+                "description": "The line's number in the file: the PR's version (right), or the\nbase's for a removed line (left).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "path": {
+                "description": "The file, from the repository's top.",
+                "type": "string"
+              },
+              "side": {
+                "default": null,
+                "description": "right (the default) or left.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "path",
+              "line",
+              "body"
+            ],
+            "type": "object"
           },
           "PrReviewEvent": {
             "enum": [
@@ -2228,7 +2260,7 @@
           },
           "body": {
             "default": null,
-            "description": "comment: The comment, in markdown. review: The review's text (needed unless it approves). issue: The issue's text, in markdown.",
+            "description": "comment: The comment, in markdown. review: The review's text (needed unless it approves or has line comments). issue: The issue's text, in markdown.",
             "type": [
               "string",
               "null"
@@ -2256,6 +2288,13 @@
               "issue"
             ],
             "type": "string"
+          },
+          "line_comments": {
+            "description": "review: Comments on lines of the PR's diff, sent with the review.",
+            "items": {
+              "$ref": "#/$defs/PrLineComment"
+            },
+            "type": "array"
           },
           "reason": {
             "description": "hold: Why the merge waits, in a few words: the user reads it where the Merge button was.",
@@ -3979,6 +4018,13 @@
                       "null"
                     ]
                   },
+                  "comments": {
+                    "description": "Line comments sent with it (#1800).",
+                    "items": {
+                      "$ref": "#/$defs/LineComment"
+                    },
+                    "type": "array"
+                  },
                   "event": {
                     "$ref": "#/$defs/ReviewEvent"
                   },
@@ -4129,11 +4175,47 @@
             ],
             "type": "string"
           },
+          "LineComment": {
+            "description": "A comment on one line of a pull request's diff (#1800): its file, the\nline's number on that side, and the text. It goes out with a review.",
+            "properties": {
+              "body": {
+                "type": "string"
+              },
+              "line": {
+                "description": "The line's number in that side's file.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "path": {
+                "description": "The file, from the repository's top (`src/lib.rs`).",
+                "type": "string"
+              },
+              "side": {
+                "$ref": "#/$defs/Side",
+                "default": "right",
+                "description": "`right` (the default): the head's line; `left`: a removed line."
+              }
+            },
+            "required": [
+              "path",
+              "line",
+              "body"
+            ],
+            "type": "object"
+          },
           "ReviewEvent": {
             "enum": [
               "approve",
               "request_changes",
               "comment"
+            ],
+            "type": "string"
+          },
+          "Side": {
+            "description": "Which side of a diff a line comment is on: the base's lines (`left`,\nremoved) or the head's (`right`, added or unchanged), as GitHub names\nthem.",
+            "enum": [
+              "left",
+              "right"
             ],
             "type": "string"
           }
