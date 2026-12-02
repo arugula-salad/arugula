@@ -163,6 +163,63 @@ board** card only when you say yes (see "Run this board" below). It changes a bo
 made while that board has no lead, when you ask, and never changes a board
 another lead runs, except to add a row you asked it to add.
 
+### On a machine: what wakes it
+
+It builds nothing Arugula already has (Arugula #1761): no watch it re-arms by
+hand, no gate kept in its notes, no question asked in prose that a card could
+ask, no clock.
+
+- **Standing watches** (Arugula #1280). Its doorbells stay live after they
+  fire, for 7 days, and ring at most every 5 minutes with all that matched
+  since: `github.check.failed` on `main`, `github.pr.ready`, `board.closed`,
+  `session.needs_input` for your sessions, `deploy.ended` (a release is an
+  `arugula-release` deploy), and `board.wait.changed` on its milestones
+  board once it has one. It makes them when its conversation starts (a watch
+  belongs to the session that made it) or when one says it expired, never
+  after one fires. `exclude_self` keeps its own block's asks and idles out;
+  it's written for the per-session behaviour of Arugula #1762.
+- **One thread, not a room.** A question it asks a board's lead gets a
+  standing `chat.reply` watch on that thread alone (`room` and `thread`),
+  cancelled once the lead answers. It never watches `chat.posted` or a whole
+  room: a post for it in #agents or a board channel tags `@cos`, and reaches
+  it as a prompt already.
+- **No watch for an answer.** Your answer to its approval card or to a board
+  ask comes back to it as a follow-up (Arugula #1465).
+- **Clock work, on an alarm.** Its stand-ups, digests, pickup checks and
+  sweeps run on a clock, and nothing in Arugula wakes it on one yet (timed
+  wakes: Arugula #1768; rituals: #1773). Until then its alarm is one watch
+  that can't fire (`machine.updated` for its own machine at a version no
+  daemon runs), with `expires` set to the next job's time: a watch that
+  expires tells its session so, within about a minute (control's sweep), and
+  that message wakes it. It does the job and sets the alarm for the next.
+  An expiry doesn't start a paused Cloud workspace's box, so a job there can
+  be late. A watch's `every` is the least gap between a standing watch's
+  fires, not a schedule, and it never makes a board, a room or an issue to
+  watch it.
+
+That's 5 standing watches, 6 with milestones, one alarm, and one more for each question
+a lead hasn't answered, of the 20 a session may hold
+(`control-wire::watch::PER_SESSION`).
+
+**Decisions** come to you as a board ask on the row they're about
+(`board_write` kind `ask`): two to four options and its recommendation, as
+buttons on the board, in your Inbox and on your phone. A decision that is no
+row's comes in staff as numbered options, its pick first. Starting, closing
+and running boards stay approval cards.
+
+**Gates.** A milestone is an issue on the project's milestones board, and
+what it waits on is `blocks` links from each gating issue, wherever its row
+is. The project has one such board ("Milestones", with no lead), shared by
+everyone and by every person's chief of staff: the first chief of staff
+that needs it makes it, and the others find it by its title. It's a board
+like any other, in the boards list, so people edit, group and watch it too:
+the start of the project's plan. The board's Ready line
+shows the milestones whose blockers are all closed. A gating issue's PR
+merging, going red or leaving the queue wakes it through
+`board.wait.changed`, which Arugula emits only for a wait across boards:
+that's why milestones get their own board. It closes a milestone when you
+say it's done.
+
 ## Hosted: starting it
 
 Ask one of your agents to call `session_start` with `recipe: chief-of-staff`.
@@ -226,7 +283,8 @@ A briefing gives counts since the last briefing, with links, not prose.
 |---|---|
 | Read the project's events, issues, Docs and rooms, as you may | Read terminals, or anything you can't |
 | Post in your staff room and in the project's rooms, as your agent | Post outside the project, except your staff room |
-| Open an issue, assigned to nobody | Edit, close or assign issues |
+| Open an issue, assigned to nobody, and close a milestone it filed when you say it's done (on a machine) | Edit, close or assign other issues |
+| Ask you a decision on a board row, with options (on a machine) | Take a decision for you |
 | Make a board when you ask, and change it while nobody leads it (on a machine) | Change a board another lead runs, except to add a row you asked for |
 | Make and fill its own Docs | Write other people's Docs |
 | Ask you to approve starting an agent on an issue, or stopping agents, on a card | Start, stop or close one itself. Chat approves nothing: only the card's Approve does |
