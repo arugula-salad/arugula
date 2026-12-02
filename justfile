@@ -426,6 +426,14 @@ native-phone device:
 native-testflight mode="upload" rev="origin/main" host="jake-mini":
     scripts/native-testflight {{mode}} {{rev}} {{host}}
 
+# The Android app to Play's internal testing track (#1250): a release AAB of
+# this checkout, signed with the upload key and uploaded with the Play service
+# account, both from Infisical or the environment. `--dry-run` signs it with a
+# throwaway key and doesn't upload; `--no-upload` signs it with the upload key
+# and prints its path, for the first upload by hand (native/android/README.md#play).
+native-android-release *args:
+    scripts/native-android-release {{args}}
+
 # The native clients' shared core (native/core, a workspace of its own):
 # rustfmt, clippy, its tests and its smoke test, on this machine. Its Kotlin
 # side (the jni feature) too, built for this machine: the Android build is

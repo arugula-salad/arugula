@@ -97,3 +97,81 @@ ARUGULA_BOARD=TITLE ARUGULA_ASK=QUESTION \
 ```
 
 Its screenshots land in the handoff directory.
+
+## Play
+
+`just native-android-release` ships this checkout to Play's internal testing
+track (#1250), as `just native-testflight` ships the iPhone app. It builds a
+release AAB (`:app:bundleRelease`), checks that it is signed with the upload
+key and nothing else, and uploads it through the Play Developer API
+(`scripts/native-android-play.py`: an edit, the bundle, the track, the commit).
+It needs the JDK on PATH (`mise exec java@temurin-21 -- just …`) and
+`ANDROID_HOME`, as `just native-android` does, and PyJWT, as the TestFlight
+script does.
+
+- **The secrets:** in Infisical (project arugula, env prod,
+  `/illogical/release`), or the environment under the same names, which win:
+
+  | Name | What |
+  |---|---|
+  | `ANDROID_UPLOAD_KEYSTORE_B64` | The upload keystore (PKCS12), base64 |
+  | `ANDROID_UPLOAD_STORE_PASSWORD` | Its password |
+  | `ANDROID_UPLOAD_KEY_PASSWORD` | The key's password (the same, in PKCS12) |
+  | `ANDROID_UPLOAD_KEY_ALIAS` | The key's alias (`upload`) |
+  | `ANDROID_PLAY_SERVICE_ACCOUNT_JSON` | The Play service account's JSON key |
+
+  The keystore goes to a file only you can read while the build runs. No
+  secret goes on a command line or into a log. Without one it stops, naming
+  what's missing. `ANDROID_SECRETS_PATH` reads another Infisical path.
+- **The upload key:** `scripts/native-android-upload-key` makes it once
+  (keytool, RSA 4096) and puts the first four in Infisical. It prints only the
+  certificate's fingerprints. It refuses when Infisical already has a
+  keystore: Play knows the upload key, and replacing a lost one is a request
+  in the Play Console (App integrity > Request upload key reset).
+- **versionCode** is HEAD's commit count, so each commit on main uploads above
+  the last (`ARUGULA_VERSION_CODE=N` overrides it). Play refuses a versionCode
+  it has had, so the same commit doesn't upload twice. The version name is
+  `versionName` in `app/build.gradle.kts`.
+- **`--dry-run`** signs with a throwaway key made for the run and doesn't
+  upload: it needs no secrets. **`--no-upload`** signs with the upload key
+  and prints the AAB's path, for an upload by hand.
+- The build has the core's ABIs only (`arugula.abis`: arm64-v8a and x86_64),
+  so Play doesn't offer it to 32-bit phones.
+
+No CI job runs this yet.
+
+### What Aaron does in the Play Console
+
+1. **The app:** Play Console > Create app: "Arugula", app, free. Its package
+   is set by its first upload: `io.arugula.app`.
+2. **The upload key:** with Infisical access, run
+   `scripts/native-android-upload-key` once (it fills `/illogical/release`).
+3. **Testers:** Test and release > Testing > Internal testing > Testers:
+   create an email list (Jake and the tester), save, and copy the opt-in link
+   for them.
+4. **The first upload, by hand** (Play takes an app's first AAB only in its
+   Console): `just native-android-release --no-upload`, then Internal testing
+   > Create new release, and upload the AAB at the path it prints. Play asks
+   about **Play App Signing**: keep "Google-generated key". The upload key is
+   then the one that signed this AAB. Roll the release out.
+5. **App content**, which Play asks for before that rollout (Policy > App
+   content): the privacy policy (`https://arugula.io/privacy`), ads (none),
+   app access (sign-in required: testers sign in with their own account),
+   content rating, target audience (18+) and data safety (what the app sends:
+   `docs/what-leaves-your-machine.md`). Internal testing needs no store
+   listing.
+6. **The API's service account:** in Google Cloud (project `arugula-2bd0f` will
+   do), enable the Google Play Android Developer API, create a service account
+   and a JSON key for it, and save the key in Infisical `/illogical/release`
+   as `ANDROID_PLAY_SERVICE_ACCOUNT_JSON`. Then Play Console > Users and
+   permissions > Invite new users: its email, with access to Arugula and
+   "Release apps to testing tracks". From then on, `just
+   native-android-release` is the whole release.
+7. **Firebase:** Test and release > App integrity > App signing: copy the
+   **app signing key's** SHA-1 and SHA-256 (and the upload key's), and add
+   them in Firebase (`arugula-2bd0f`) > Project settings > the Android app
+   `io.arugula.app` > Add fingerprint (#1436).
+
+A personal developer account (not an organization's) must run a closed test
+with 12 testers for 14 days before production. Internal testing doesn't need
+it.
