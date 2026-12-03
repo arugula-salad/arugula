@@ -535,6 +535,9 @@ struct Inner {
     /// #379: which login its Claude Code uses and how to log in to it,
     /// said when a turn fails on authentication.
     login: Option<String>,
+    /// #1821: the credential its Claude Code signs in with, "Claude login"
+    /// or "API key", said where it starts.
+    credential: Option<String>,
     /// #304: the chant run ledger's writer, for an agent started from a
     /// workspace member.
     runs: Option<mpsc::UnboundedSender<chant::Write>>,
@@ -826,6 +829,7 @@ impl Inner {
             awaiting_shell: false,
             token: None,
             login: None,
+            credential: None,
             runs: None,
             carry_run: None,
             next_run: None,
@@ -1055,6 +1059,18 @@ impl Inner {
                 self.t.note("The turn ended without Claude Code saying so; Arugula closed it", at);
             }
             "login" => self.login = e["login"].as_str().map(str::to_owned),
+            // #1821: said once, and again only when it changes.
+            "credential" => {
+                let c = e["credential"].as_str().map(str::to_owned);
+                if c.is_some() && c != self.credential {
+                    let how = match c.as_deref() {
+                        Some("API key") => "an API key (ANTHROPIC_API_KEY), billed to its API account",
+                        _ => "your Claude login",
+                    };
+                    self.t.note(format!("Claude Code signs in with {how}"), at);
+                }
+                self.credential = c;
+            }
             // #1584: a mode this agent hasn't, said and not sent.
             "mode_unavailable" => {
                 let text = format!(
@@ -1951,6 +1967,8 @@ impl Inner {
         state["models"] = models;
         // #1584: why the permission mode asked for isn't the one it's in.
         state["permission_mode_warning"] = json!(self.mode_warning);
+        // #1821: "Claude login" or "API key".
+        state["credential"] = json!(self.credential);
         state["model"] = model;
         // #397: the model, the window's fill and the compactions, from the
         // transcript.
@@ -2262,6 +2280,11 @@ impl Agent {
         }
         // #161: a local agent runs with the user's shell environment, which
         // is still being resolved just after the daemon starts.
+        // #1821: an rc file changed since it was read (an export taken out
+        // of `.zshrc`): read it again, as a new pane would.
+        if self.ctx.sprite.is_none() {
+            self.ctx.shell_env.refresh_if_changed();
+        }
         if self.ctx.sprite.is_none() && self.ctx.shell_env.local_now().is_none() {
             self.await_shell_env(inner);
             return;
@@ -2341,6 +2364,11 @@ impl Agent {
                 }
                 adapters::with_node_on_path(&mut env, &self.ctx.home);
                 if says_login(&inner.cfg.def) {
+                    // #1821: a hosted box's credential is the placeholder's.
+                    if hosted::gate().is_none() {
+                        let c = pick_credential(&mut env, &mut remove, &self.ctx.home);
+                        inner.note(json!({ "e": "credential", "credential": c.as_str() }));
+                    }
                     inner.note(json!({ "e": "login", "login": local_login(&env, &remove) }));
                 }
                 // M255: a hosted session's agent, as its session user, with
@@ -2540,6 +2568,32 @@ fn local_login(env: &[(String, String)], remove: &[String]) -> String {
         .collect();
     seen.extend(env.iter().filter(|(k, _)| KEYS.contains(&k.as_str())).cloned());
     defs::login_hint(&seen)
+}
+
+/// #1821: the credential a local Claude Code uses, as interactive Claude
+/// Code would pick it ([`defs::claude_credential`]): an `ANTHROPIC_API_KEY`
+/// it would get (from the shell's rc files or the daemon's own environment)
+/// is taken out where there's a Claude login.
+fn pick_credential(env: &mut Vec<(String, String)>, remove: &mut Vec<String>, home: &Path) -> defs::Credential {
+    const KEY: &str = "ANTHROPIC_API_KEY";
+    let get = |env: &[(String, String)], k: &str| {
+        let given = env.iter().rev().find(|(e, _)| e == k).map(|(_, v)| v.clone());
+        given
+            .or_else(|| (!remove.iter().any(|r| r == k)).then(|| std::env::var(k).ok()).flatten())
+            .filter(|v| !v.is_empty())
+    };
+    let login = defs::ClaudeLogin::read(
+        home,
+        get(env, defs::CLAUDE_CONFIG_DIR).as_deref(),
+        get(env, "CLAUDE_CODE_OAUTH_TOKEN").is_some(),
+    );
+    let (c, drop) =
+        defs::claude_credential(get(env, KEY).as_deref(), get(env, "ANTHROPIC_AUTH_TOKEN").is_some(), &login);
+    if drop {
+        env.retain(|(k, _)| k != KEY);
+        remove.push(KEY.to_owned());
+    }
+    c
 }
 
 /// #379: the login an agent in a VM uses (see [`secret_env`]).

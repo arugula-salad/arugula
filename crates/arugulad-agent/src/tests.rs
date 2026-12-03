@@ -958,3 +958,26 @@ fn a_codex_turn_with_no_mode_asked_for_ends_done() {
     turn(&mut g);
     assert_eq!(g.attention().0, Attention::Done);
 }
+
+#[test]
+fn the_credential_is_said_where_the_agent_starts_and_again_when_it_changes() {
+    // #1821: which one Claude Code signs in with, in the transcript and the
+    // state, once per change (an adapter restarted on the same one is quiet).
+    let mut g = Inner::new(Config::default(), None);
+    let notes = |g: &Inner| {
+        g.t.entries
+            .iter()
+            .filter_map(|e| if let Entry::Note { text, .. } = e { Some(text.clone()) } else { None })
+            .collect::<Vec<_>>()
+    };
+    g.on_note(&json!({ "e": "credential", "credential": "Claude login" }), 1);
+    g.on_note(&json!({ "e": "credential", "credential": "Claude login" }), 2);
+    assert_eq!(notes(&g), ["Claude Code signs in with your Claude login"]);
+    assert_eq!(g.credential.as_deref(), Some("Claude login"));
+    g.on_note(&json!({ "e": "credential", "credential": "API key" }), 3);
+    assert_eq!(
+        notes(&g).last().map(String::as_str),
+        Some("Claude Code signs in with an API key (ANTHROPIC_API_KEY), billed to its API account")
+    );
+    assert_eq!(notes(&g).len(), 2);
+}
