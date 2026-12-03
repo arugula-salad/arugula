@@ -38,6 +38,8 @@ evidence:
     url: "https://github.com/arugula-salad/arugula/issues/1271"
   - title: "#1276"
     url: "https://github.com/arugula-salad/arugula/issues/1276"
+  - title: "Arugula #1869"
+    url: "https://app.arugula.io/issues/iss_3d0c60b25c5492027f44aceaa2446f7f"
 decided_by: "jhgaylor"
 decided_on: "2026-10-06"
 reviews: []
@@ -83,5 +85,17 @@ minted for each push and never written to disk. That's the one push a
 machine makes. The PR stays a draft the session's asker sends, with their
 one-use user token: machines never send, merge or approve ("A thread's agent
 session runs on the project's hosted box").
+**A board's Cloud workspace agents send their own PRs** (amended,
+alecraso, 2026-12-03, Arugula #1869, on #1804's ask). A person who approves
+a "Lead this board" card that names a Cloud workspace among its machines
+approves, on the card's own line, that its issue agents there open their
+PRs as them. Once such a session pushes its branch, the platform sends its
+prefilled PR through one of the person's own machines, with their `gh`, as
+a send from its card would: never the box, never the App. Only for a
+session tied to that board's start, while the grant it started under is the
+board's live one and its giver is the session's asker. Once only, and never
+over a draft the person kept. The grant is the person's action, so a send is
+still theirs. No grant makes a machine a sender of anything else, and
+merging, approving and every other write stay drafts.
 Where: `crates/arugulad-forge/src/`.
 From: [Forge track](docs/plan-archive.md#forge-track-s23-m36m40-added-2026-10-02), [M36](docs/plan-archive.md#m36-forgejo-pull-request-blocks-88), #457, #1204 (step 4), M159 (#1205), M168 (#1214), #1263 (step 6), M193 (#1264), M200 (#1271), M205 (#1276).
