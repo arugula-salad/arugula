@@ -225,10 +225,10 @@ test("Just you in no team: Teams says a machine's team isn't your account's, and
 
 test("Teams is on every team's page, with Make a team…: a second team opens its settings (Arugula #1709)", async ({ page }) => {
   const made: unknown[] = [];
-  await open(page, "/settings/team/tm_1/teams", {
+  await open(page, "/settings/team/tm_1", {
     hub: (p) =>
       p.route(/\/api\/teams$/, (r) => {
-        if (r.request().method() !== "POST") return json(r, { teams: [{ team: "tm_1" }], asked: [] });
+        if (r.request().method() !== "POST") return json(r, { teams: [acme()], asked: [] });
         made.push(r.request().postDataJSON());
         // The platform lists the new team with its default project, made as it's read.
         void p.route(/\/api\/projects$/, (q) =>
@@ -242,6 +242,7 @@ test("Teams is on every team's page, with Make a team…: a second team opens it
       }),
   });
   await expect(row(page, "teams")).toHaveAttribute("data-settings-summary", "1 team");
+  await line(page, "teams").click();
   const teams = section(page, "teams");
   await expect(teams).not.toContainText("arugulad join");
   await teams.locator("[data-teams-new]").click();

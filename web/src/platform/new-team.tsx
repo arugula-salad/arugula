@@ -4,7 +4,8 @@
 // Opened for a personal project (the chief of staff's tab, Chat off), it
 // offers to move that project into the new team in the same step, as
 // Settings' General's Move… does. A hub that doesn't take it from the app's
-// host yet (before cloud#… ships) opens control's Teams panel instead.
+// host yet (its route is marked for it in the cloud, for this ticket) opens
+// control's Teams panel instead.
 
 import { useState } from "preact/hooks";
 import { Button } from "../shared/kit/button";
