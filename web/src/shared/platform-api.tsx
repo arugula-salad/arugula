@@ -8,6 +8,7 @@
 import { createContext, type ComponentChildren, type ComponentType } from "preact";
 import { useContext } from "preact/hooks";
 import type { PaneQuote } from "./chat-store";
+import type { ChiefLive } from "./chief-of-staff";
 import type { MachineAt } from "./machine-paths";
 import type { AgentPanelProps } from "./kit/panel";
 import type { Inbox, InboxItem } from "./proto";
@@ -252,6 +253,12 @@ export interface PlatformApi {
    * `usePanel`). Where the page reaches machines itself (the app); a page
    * without it has no panel. */
   AgentPanel?: ComponentType<AgentPanelProps>;
+  /** How a project's chief of staff stands (Arugula #1880), as the
+   * panel's head says it, for the staff room's head and its row in chat:
+   * `watch` reads the machines, calling `fn` as they change, until its
+   * answer is called; `of` is undefined until they're read. Where the page
+   * reaches machines itself (the app); a page without it shows no state. */
+  chiefLive?: { watch(fn: () => void): () => void; of(project: string, projectName?: (id: string) => string | undefined): ChiefLive | undefined };
   /** Needs you (Arugula #1654), its prompts answered on their machines,
    * where the page reaches machines itself (the app). */
   NeedsYou?: ComponentType<NeedsYouProps>;

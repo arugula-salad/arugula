@@ -23,6 +23,7 @@ import { localBackend, setSeenBackend } from "../src/shared/seen";
 import type { ChatMentionStatus, ChatMessage, ChatReached, ChatRoom, LayoutChange, PlaceLayout, ProjectBoard } from "../src/shared/proto.gen";
 import { applyHere, blank } from "../src/shared/place-layout";
 import type { ChatTag } from "../src/shared/chat/tags";
+import type { ChiefLive } from "../src/shared/chief-of-staff";
 
 const P = "prj_aaaa0002";
 const TEAM = "tm_1";
@@ -188,6 +189,8 @@ const messages: Record<string, ChatMessage[]> = {
     msg(1, "Sam", "What's left before the cut?", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: COS.session, state: "working" }] }),
     msg(2, "Sam", "@dust/lab rerun the lab too.", { mentions: ["machine:m_dust"], mention_status: [{ machine: "m_dust", machine_name: "dust", for_session: "lab", session: "lab", state: "delivered" }] }),
     msg(3, "Sam", "Thanks.", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: COS.session, state: "read" }] }),
+    // Its answer, under its ✦ (Arugula #1880).
+    msg(4, "Sam", "Two cards left: #2920 goes first, then #2929.", { agent: COS }),
   ],
   ob_00000009: [
     msg(1, "Sam", "Is the copy final?", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: "1412", state: "delivered" }] }),
@@ -340,6 +343,8 @@ declare global {
       posted: { text: string; tags?: ChatTag[] }[];
       layouts: Record<string, PlaceLayout>;
       layoutsPosted: { place: string; change: LayoutChange }[];
+      /** How the chief of staff stands, as the app's machines would say (Arugula #1880). */
+      chief: (live: ChiefLive | undefined) => void;
     };
   }
 }
@@ -352,14 +357,19 @@ const replies: Record<string, ChatMessage[]> = {
     msg(9, "Jake", "Thanks both.", { parent: 2 }),
   ],
 };
-window.__fx = { chat, rooms, boards: boardList, replies, posted: [], layouts: {}, layoutsPosted: [] };
+// The chief of staff's state: none until the spec says, as a page with no machines.
+let chief: ChiefLive | undefined;
+const chiefHeard = new Set<() => void>();
+const api = { ...platformApi, chiefLive: { watch: (fn: () => void) => (chiefHeard.add(fn), () => void chiefHeard.delete(fn)), of: () => chief } };
+const setChief = (live: ChiefLive | undefined) => ((chief = live), chiefHeard.forEach((fn) => fn()));
+window.__fx = { chat, rooms, boards: boardList, replies, posted: [], layouts: {}, layoutsPosted: [], chief: setChief };
 
 setSeenBackend(localBackend());
 applyAppearance();
 const root = document.getElementById("root")!;
 root.classList.add("frame");
 render(
-  <PlatformApiContext.Provider value={platformApi}>
+  <PlatformApiContext.Provider value={api}>
     <PlatformPage />
     <MenuLayer />
     <PromptLayer />
