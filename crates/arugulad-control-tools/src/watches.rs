@@ -591,7 +591,7 @@ async fn make_cloud(c: &Call<'_>, a: CreateArgs) -> Result<(WatchMade, Option<u6
 }
 
 /// What a board's lead is woken by (Arugula #1530): work the board waits on,
-/// held by another board, moved.
+/// held by another board, moved, or a row's last open blocker closed (#1775).
 const LEAD_EVENT: &str = "board.wait.changed";
 
 /// The standing watch a session gets on becoming a board's lead, or loses on

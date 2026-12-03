@@ -215,9 +215,10 @@ like any other, in the boards list, so people edit, group and watch it too:
 the start of the project's plan. The board's Ready line
 shows the milestones whose blockers are all closed. A gating issue's PR
 merging, going red or leaving the queue wakes it through
-`board.wait.changed`, which Arugula emits only for a wait across boards:
-that's why milestones get their own board. It closes a milestone when you
-say it's done.
+`board.wait.changed`, and so does a milestone's last gate closing by hand
+(`what` `closed`). Arugula emits that for a wait on the same board too
+(Arugula #1775), so the milestones board is where milestones live, not what
+makes them wake it. It closes a milestone when you say it's done.
 
 ## Hosted: starting it
 
