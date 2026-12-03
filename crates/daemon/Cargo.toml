@@ -31,6 +31,8 @@ instant-acme = { version = "0.8.5", features = ["rcgen"] }
 p256 = { workspace = true, features = ["ecdh", "ecdsa"] }
 # Path segments decoded as the router decodes them, for the access checks.
 percent-encoding = "2.3.2"
+# Schedules' time zones (Arugula #1768).
+jiff = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true, features = ["rustls", "http2", "json"] }
 rustls-platform-verifier = { workspace = true }

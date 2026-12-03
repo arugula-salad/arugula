@@ -66,6 +66,7 @@ mod machine_sessions;
 mod machine_token;
 pub mod mcp;
 mod remote_log;
+pub mod schedules;
 use arugula_mux::mux;
 pub mod ops;
 use arugula_mux::osc;
@@ -1265,6 +1266,8 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
     crate::task::spawn(agent_mentions::keep_telling(app.clone(), turns_rx));
     // The watches it holds itself, on its own panes and blocks.
     crate::task::spawn(local_watches::keep(app.clone()));
+    // Its schedules, on a clock (Arugula #1768).
+    crate::task::spawn(schedules::keep(app.clone()));
     // What the inbox still holds from before a restart is a card again (#551).
     let reraised = app.clone();
     crate::task::spawn(async move { agent_mentions::reraise(&reraised).await });

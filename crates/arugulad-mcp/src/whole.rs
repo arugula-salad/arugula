@@ -213,7 +213,7 @@ pub fn unlisted_tools_are_not_listed_without_labs_but_are_there() {
 /// `update`) says which kinds the tool has, in one line (#1554).
 pub fn a_wrong_kind_lists_the_valid_ones() {
     let e = route("watch", json!({ "kind": "pr", "pr": "o/r#1" }), fl(true)).err().unwrap();
-    assert!(e.contains("no kind \"pr\"") && e.contains("create, list, cancel, types, events"), "{e}");
+    assert!(e.contains("no kind \"pr\"") && e.contains("create, schedule, list, cancel, types, events"), "{e}");
     let e = route("issue_write", json!({ "kind": "update" }), fl(true)).err().unwrap();
     assert!(e.contains("create, comment, edit, label, assign, close, reopen"), "{e}");
     assert!(!e.contains('\n'), "{e}");

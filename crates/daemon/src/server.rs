@@ -77,6 +77,9 @@ pub struct App {
     /// The watches this daemon holds itself, on its own panes and blocks
     /// (`local_watches`).
     pub local_watches: crate::local_watches::Store,
+    /// The schedules this daemon keeps, kept to sessions' names
+    /// (`schedules`, Arugula #1768).
+    pub schedules: crate::schedules::Store,
 }
 
 impl App {
@@ -97,6 +100,7 @@ impl App {
     ) -> Arc<Self> {
         let agent_mentions = crate::agent_mentions::State::open(control.state_dir());
         let local_watches = crate::local_watches::Store::open(control.state_dir());
+        let schedules = crate::schedules::Store::open(control.state_dir());
         Arc::new(Self {
             access,
             identify,
@@ -115,6 +119,7 @@ impl App {
             hooks_heard: Default::default(),
             agent_mentions,
             local_watches,
+            schedules,
         })
     }
 

@@ -58,6 +58,8 @@ futures-util = "0.3.34"
 getrandom = "0.4.3"
 hex = "0.4.3"
 hkdf = "0.13.0"
+# Time zones and their daylight saving time, for schedules (Arugula #1768).
+jiff = "0.2.46"
 hmac = "0.13.0"
 nix = "0.31.3"
 p256 = "0.14.0"
