@@ -2614,10 +2614,12 @@ async fn an_agent_files_comments_on_and_closes_a_native_issue() {
     assert!(refused(&s, "issue_write", close).await.contains("issues.write"));
     assert_eq!(fake.comments.lock().unwrap().len(), 1, "no stray comment");
     fake.granted.store(true, Ordering::SeqCst);
-    let closed =
-        call(&s, "issue_write", json!({ "kind": "close", "issue": id, "reason": "completed", "comment": "fixed" }))
-            .await;
+    let close = json!({ "kind": "close", "issue": id, "reason": "completed", "comment": "fixed", "picked": "Keep both" });
+    let closed = call(&s, "issue_write", close).await;
     assert_eq!((&closed["issue"]["state"], &closed["comment"]["seq"]), (&json!("closed"), &json!(2)), "{closed}");
+    // What it went with for the issue's open ask goes with the close.
+    let sent = fake.calls.lock().unwrap().iter().rev().find(|(at, _, _)| at.starts_with("PATCH ")).cloned().unwrap();
+    assert_eq!(sent.2, json!({ "state": "closed", "reason": "completed", "picked": "Keep both" }), "{sent:?}");
 
     // Read back: read_forge and forge_read take its number or id.
     let read = call(&s, "read_forge", json!({ "block": "#1" })).await;
@@ -3785,13 +3787,15 @@ async fn an_agent_reads_and_writes_a_board() {
     )
     .await;
     assert!(made["summary"].as_str().unwrap().contains("Made a board"), "{made}");
-    let closed =
-        call(&s, "board_write", json!({ "kind": "close_board", "board": "brd_1", "done_note": "Log in." })).await;
+    let close = json!({ "kind": "close_board", "board": "brd_1", "done_note": "Log in.", "picked": "Keep both" });
+    let closed = call(&s, "board_write", close).await;
     assert!(closed["summary"].as_str().unwrap().contains("Closed a board"), "{closed}");
     let empty = refused(&s, "board_write", json!({ "kind": "edit_board", "board": "brd_1" })).await;
     assert!(empty.contains("title or a goal"), "{empty}");
 
     let calls = fake.calls.lock().unwrap().clone();
+    let close = calls.iter().find(|(a, _)| a.ends_with("/close")).unwrap();
+    assert_eq!(close.1, json!({ "done_note": "Log in.", "picked": "Keep both" }), "{close:?}");
     let resolve = calls.iter().find(|(a, _)| a.ends_with("/resolve")).unwrap();
     assert_eq!(resolve.1, json!({ "items": ["#30", "#99", "#31", "#12"] }), "one call resolves the batch: {resolve:?}");
     let puts: Vec<_> = calls.iter().filter(|(a, b)| a.starts_with("PUT ") && b["entry"] == "row").collect();

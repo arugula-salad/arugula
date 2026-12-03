@@ -229,6 +229,10 @@ pub struct CloseBoardArgs {
     pub board: String,
     /// What a person can now do, not empty.
     pub done_note: String,
+    /// If it has open asks: the option you went with (or your own words).
+    /// Their people are told this pick instead of the recommendation.
+    #[serde(default)]
+    pub picked: Option<String>,
     #[serde(default)]
     pub verbose: bool,
 }
@@ -718,6 +722,12 @@ fn given(v: impl serde::Serialize) -> Result<Value, String> {
         o.retain(|_, v| !v.is_null());
     }
     Ok(body)
+}
+
+/// close_board's body: `picked` only when given, so an older control never sees it.
+fn close_body(a: &CloseBoardArgs) -> Result<Value, String> {
+    let picked = a.picked.clone().filter(|p| !p.trim().is_empty());
+    given(CloseBoard { done_note: a.done_note.clone(), picked })
 }
 
 /// They act as this machine's owner: only the owner's own agents may.
@@ -1855,8 +1865,7 @@ pub(crate) async fn board_write(c: &Call<'_>, kind: &str, a: Value) -> Out {
         }
         "close_board" => {
             let a: CloseBoardArgs = args(a)?;
-            let body = given(CloseBoard { done_note: a.done_note })?;
-            let v = boards_call(c, Method::POST, &agent_board_close(&a.board), Some(body)).await?;
+            let v = boards_call(c, Method::POST, &agent_board_close(&a.board), Some(close_body(&a)?)).await?;
             board_done("Closed a board", v, a.verbose)
         }
         "reopen_board" => {
@@ -2499,6 +2508,22 @@ mod tests {
             agent_board_row_session_hold_release("brd_1", "row_2"),
             "/api/daemon/boards/brd_1/rows/row_2/session-hold/release"
         );
+    }
+
+    /// close_board passes on what its closer picked, for its asks' line.
+    #[test]
+    fn close_board_says_what_it_picked_only_when_given() {
+        let close = |a: Value| close_body(&serde_json::from_value(a).unwrap()).unwrap();
+        assert_eq!(
+            close(json!({ "board": "b", "done_note": "Log in.", "picked": "Keep both" })),
+            json!({ "done_note": "Log in.", "picked": "Keep both" })
+        );
+        for a in [
+            json!({ "board": "b", "done_note": "Log in." }),
+            json!({ "board": "b", "done_note": "Log in.", "picked": "" }),
+        ] {
+            assert_eq!(close(a), json!({ "done_note": "Log in." }));
+        }
     }
 
     /// hold takes what is left, and release only the row (#841).

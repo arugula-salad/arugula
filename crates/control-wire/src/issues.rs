@@ -232,6 +232,13 @@ pub struct IssuePatch {
     /// given), `not_planned` or `duplicate`.
     #[serde(default)]
     pub reason: Option<String>,
+    /// What the closer went with for the issue's open ask (with `state:
+    /// closed`): one of its options, or words of its own. Stored on the ask
+    /// as it clears, and the line telling its person says it instead of the
+    /// recommendation (Arugula #1871).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub picked: Option<String>,
     #[serde(default)]
     pub labels: Option<IssueListEdit>,
     #[serde(default)]

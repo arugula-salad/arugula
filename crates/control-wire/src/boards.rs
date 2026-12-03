@@ -1330,6 +1330,13 @@ pub struct EditBoard {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CloseBoard {
     pub done_note: String,
+    /// What the closer went with for the asks the close clears: one of an
+    /// ask's options, or words of its own. Stored on each as it clears, and
+    /// the line telling its person says it instead of the recommendation
+    /// (Arugula #1871).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub picked: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
