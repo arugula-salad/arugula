@@ -593,8 +593,9 @@ pub enum Proposal {
     /// pass. Approve writes the board's grant (replacing any it had) and
     /// makes the lead there, in one step, whether or not the board has one
     /// already. A machine's agent's only: `machine` is a machine of its
-    /// person's, by name or id (none: the asking machine, or the board's
-    /// lead's).
+    /// person's, by name or id. A machine's agent names its own when it was
+    /// asked for none (Arugula #1855); none from an older one: the asking
+    /// machine, or the board's lead's.
     RunBoard {
         /// `brd_…`.
         board: String,
