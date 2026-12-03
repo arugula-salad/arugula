@@ -1,0 +1,161 @@
+// A phone's Home and its places (navigation option B, Arugula #1813), at
+// 390×844 and 844×390: Home is the Overview's first phone pane, in
+// iPhone's order (the chief of staff, Needs you, Boards, the tabs placed
+// here, people), each row one tap to its pane or page; the places are
+// Home · Boards · Chat · More along the bottom (a slim rail on its side),
+// More a sheet of Docs, Machines, Running, Look and Settings that Back
+// closes. The #1550 audit's gaps this answers: Look, Running and Settings
+// each have a way in, the chief of staff and the placed tabs stay one tap
+// away, and Chat's rooms are its own page, with no ×. On the Overview's
+// fixture (./overview-fixture.ts). Run in Chrome (home-phone.spec.ts) and
+// WebKit (home-phone.webkit.spec.ts).
+
+import { expect, type Page, type TestInfo } from "@playwright/test";
+import { B, chatOn, overview, OV_FIRST, ovView, P, say } from "./overview-fixture";
+import { fakeLayouts } from "./place-layout-fake";
+
+export const SIZES = [
+  { name: "portrait", width: 390, height: 844 },
+  { name: "landscape", width: 844, height: 390 },
+] as const;
+export type Size = (typeof SIZES)[number];
+
+const landscape = (size: Size) => size.width > size.height;
+/** A place of the phone's: the bar's tab upright, the slim rail's on its side. */
+const place = (page: Page, size: Size, key: string) => page.locator(landscape(size) ? `[data-phone-rail] [data-open-${key}]` : `[data-phone-tabs] [data-tab-${key}]`);
+const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+/** The team's rooms, as chat's stream says them: a channel read, one with news, a DM, and the chief of staff's (never a person's). */
+async function people(page: Page) {
+  await chatOn(page);
+  await page.evaluate((project) => {
+    const c = (window as unknown as { __chat: { rooms: unknown[]; emit(): void } }).__chat;
+    const room = (id: string, kind: string, name: string, last: number, unread: number, staff = false) => ({ id, kind, team: "tm_1", name, machine: null, machine_name: null, target: null, project, with: null, others: [], private: false, last, read: last - unread, unread, mentions: 0, wants: unread, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff });
+    c.rooms = [room("room_general", "channel", "general", 9, 0), room("room_news", "channel", "launch", 5, 2), room("dm_jo", "dm", "Jo", 7, 0), room("dm_cos", "dm", "Chief of staff · Arugula", 9, 1, true)];
+    c.emit();
+  }, P);
+}
+
+/** The Overview on a phone, with a tab placed by the chief of staff, one ask, and the team's rooms; then Home. */
+async function openHome(page: Page) {
+  await page.route(`**/api/projects/${P}/docs/*`, (r) => {
+    const id = new URL(r.request().url()).pathname.split("/").pop()!;
+    const d = { id, project: P, title: id, author: "acct_a", agent: null, sections: 1, written: 1, rev: 1, created_at: 1, updated_at: 1 };
+    return r.fulfill({ json: { doc: d, sections: [{ id: "s1", heading: `The ${id}`, intent: "", body: "What the chief of staff put here.", rev: 1 }], assets: [], writer: true, deleter: true, link: null } });
+  });
+  const l = await fakeLayouts(page, `overview:${P}`);
+  await overview(page);
+  const { tab } = await l.lead({ kind: "doc", ref: "pdc_0", title: "Stand-up" }, "for_you");
+  await say(page, [{ id: "fy_standup", kind: "for_you", group: "decide", counts: true, title: "Read the stand-up", lines: [], from: { agent: "claude@dust", machine: "mch_dust" }, subject: { type: "tab", id: tab, url: `/p/${P}`, project: P, place: `overview:${P}`, tab }, since: Date.now() }]);
+  await people(page);
+  await expect(page.locator("[data-ov-pager]")).toHaveAttribute("data-ov-pager", OV_FIRST);
+  await ovView(page, "Home");
+  return tab;
+}
+
+export async function homeRows(page: Page, size: Size, info: TestInfo) {
+  await page.setViewportSize(size);
+  const tab = await openHome(page);
+  const home = page.locator("[data-home]");
+  await expect(home).toBeVisible();
+  await expect(page.locator("[data-ov-pager-name]")).toContainText("Home");
+  // iPhone's order: the chief of staff, Needs you, Boards, what's placed here, people.
+  const order = await home.locator(":scope > *").evaluateAll((els) => els.map((e) => (e.hasAttribute("data-needs-list") ? "needs" : ([...e.attributes].find((a) => a.name.startsWith("data-home-"))?.name.slice(10) ?? ""))));
+  expect(order).toEqual(["chief", "needs", "boards", "placed", "people"]);
+  // Needs you is the Overview's own list, its ask answered in its row.
+  await expect(home.locator('[data-need-item="fy_standup"]')).toBeVisible();
+  // Each board its tile, with who leads it.
+  const launch = home.locator(`[data-home-boards] [data-ov-board="${B}"]`);
+  await expect(launch).toBeVisible();
+  await expect(launch.locator("[data-ov-board-lead]")).toHaveText("No lead");
+  // People: the team's channels and DMs, news first, never the chief of staff's room.
+  expect(await home.locator("[data-home-room]").evaluateAll((els) => els.map((e) => e.getAttribute("data-home-room")))).toEqual(["room_news", "room_general", "dm_jo"]);
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: info.outputPath(`home-${size.name}.png`), fullPage: true });
+
+  // The chief of staff: one tap, its pane whole.
+  await home.locator("[data-home-chief-open]").click();
+  await expect(page.locator("[data-ov-pager]")).toHaveAttribute("data-ov-pager", "ov:chief");
+  await expect(page.locator("[data-kit=panel]")).toBeVisible();
+  await ovView(page, "Home");
+  // A placed tab: one tap, its pane whole.
+  await home.locator(`[data-home-placed="${tab}"]`).click();
+  await expect(page.locator("[data-ov-pager]")).toHaveAttribute("data-ov-pager", tab);
+  await expect(page.locator(".k-pane-body", { hasText: "The pdc_0" })).toBeVisible();
+  await ovView(page, "Home");
+  // A board: its page.
+  await launch.locator("[data-ov-board-title]").click();
+  await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/boards/`));
+  await page.goBack();
+  await ovView(page, "Home");
+  // A person's room: Chat, the room open.
+  await home.locator('[data-home-room="dm_jo"]').click();
+  await expect(page).toHaveURL(/\/dm\/dm_jo|\/chat/);
+}
+
+export async function places(page: Page, size: Size, info: TestInfo) {
+  await page.setViewportSize(size);
+  await openHome(page);
+  const keys = ["overview", "boards", "chat", "more"];
+  const sel = landscape(size) ? "[data-phone-rail] > *" : "[data-phone-tabs] > *";
+  const prefix = landscape(size) ? "data-open-" : "data-tab-";
+  expect(await page.locator(sel).evaluateAll((els, pre) => els.map((e) => [...e.attributes].find((a) => a.name.startsWith(pre))?.name.slice(pre.length) ?? "").filter(Boolean), prefix)).toEqual(keys);
+  await expect(page.locator(landscape(size) ? "[data-phone-tabs]" : "[data-phone-rail]")).toHaveCount(0);
+  // Home is the Overview's tab, called Home, with what's for you in the project.
+  await expect(place(page, size, "overview")).toHaveAttribute("aria-current", "page");
+  await expect(place(page, size, "overview")).toContainText("Home");
+  // Each place on the screen, nothing cut off.
+  for (const k of keys) {
+    const box = (await place(page, size, k).boundingBox())!;
+    expect(box.x + box.width, k).toBeLessThanOrEqual(size.width + 1);
+    expect(box.y + box.height, k).toBeLessThanOrEqual(size.height + 1);
+  }
+  await page.screenshot({ path: info.outputPath(`places-${size.name}.png`) });
+
+  // More: a sheet of Docs, Machines, Running, Look and Settings; Back closes it and stays.
+  const at = page.url();
+  await place(page, size, "more").click();
+  const sheet = page.locator(".menu.sheet");
+  await expect(sheet).toBeVisible();
+  expect(await sheet.locator("[data-more-docs], [data-more-machines], [data-more-running], [data-more-look], [data-more-settings]").evaluateAll((els) => els.map((e) => [...e.attributes].find((a) => a.name.startsWith("data-more-"))!.name.slice(10)))).toEqual(["docs", "machines", "running", "look", "settings"]);
+  await page.screenshot({ path: info.outputPath(`more-${size.name}.png`) });
+  await page.goBack();
+  await expect(sheet).toHaveCount(0);
+  expect(page.url()).toBe(at);
+
+  const more = async (item: string) => {
+    await place(page, size, "more").click();
+    await page.locator(`.menu.sheet [data-more-${item}]`).click();
+  };
+  // Docs, and More is lit there.
+  await more("docs");
+  await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/docs$`));
+  await expect(place(page, size, "more")).toHaveAttribute("aria-current", "page");
+  // Running (the audit's M4/N5): the drawer, over Machines.
+  await more("running");
+  await expect(page).toHaveURL(/\/machines\?running/);
+  await expect(page.getByRole("dialog", { name: "Running" }).locator("[data-kit=sheet]")).toBeVisible();
+  // Look (N4): the appearance sheet.
+  await page.goBack();
+  await more("look");
+  await expect(page.locator("[data-appearance], .appearance").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  // Settings (N6): the project's.
+  await more("settings");
+  await expect(page).toHaveURL(/\/settings/);
+  await expect(place(page, size, "more")).toHaveAttribute("aria-current", "page");
+  // Machines.
+  await more("machines");
+  await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/machines$`));
+  // Boards and Chat; Chat's rooms are its own page, with no × (C5, N8).
+  await place(page, size, "boards").click();
+  await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/boards$`));
+  await expect(place(page, size, "boards")).toHaveAttribute("aria-current", "page");
+  await place(page, size, "chat").click();
+  await expect(page).toHaveURL(/\/chat/);
+  await expect(place(page, size, "chat")).toHaveAttribute("aria-current", "page");
+  await expect(page.locator(".chat-head .thread-close")).toHaveCount(0);
+  // Home, back where it opens.
+  await place(page, size, "overview").click();
+  await expect(page.locator("[data-ov-pager]")).toHaveAttribute("data-ov-pager", OV_FIRST);
+}

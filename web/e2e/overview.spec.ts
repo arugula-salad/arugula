@@ -13,7 +13,7 @@
 // #1500).
 // And on a phone, one column with Needs you on top.
 import { devices, expect, test } from "@playwright/test";
-import { B, chatOn, cli, hookInput, LATER, overview, ovView, P, proposing, spyOpened, opened, staffRoomOn, startsOnLaptop, START, suiteHost } from "./overview-fixture";
+import { B, chatOn, cli, hookInput, LATER, overview, OV_FIRST, ovView, P, proposing, spyOpened, opened, staffRoomOn, startsOnLaptop, START, suiteHost } from "./overview-fixture";
 
 // A page a route fulfils has no address of its own, so Chrome counts it as
 // public and won't let it reach the daemon on loopback without this.
@@ -540,12 +540,13 @@ test.describe("on a phone", () => {
   const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices["Pixel 7"];
   test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });
 
-  // One pane at a time, as a machine's (Arugula #1714): the chief of staff first, Boards a swipe or two on.
-  test("the Overview is one column, the chief of staff first", async ({ page }, info) => {
+  // One pane at a time, as a machine's (Arugula #1714): Home first (Arugula #1813), then the chief of staff, Boards a swipe or two on.
+  test("the Overview is one column, its first pane first", async ({ page }, info) => {
     await overview(page);
     const ov = page.locator("[data-overview]");
     await expect(ov).toHaveClass(/phone/);
-    await expect(page.locator("[data-ov-pager]")).toHaveAttribute("data-ov-pager", "ov:chief");
+    await expect(page.locator("[data-ov-pager]")).toHaveAttribute("data-ov-pager", OV_FIRST);
+    await ovView(page, "Chief of staff");
     await expect(page.locator("[data-kit=panel]")).toBeVisible();
     await ovView(page, "Boards");
     await expect(page.locator(`[data-ov-board="${B}"]`)).toBeVisible();

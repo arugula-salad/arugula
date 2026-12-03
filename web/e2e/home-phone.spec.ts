@@ -1,0 +1,35 @@
+// A phone's Home and its places in Chrome (Arugula #1813): the checks are
+// home-phone-steps.ts's, shared with home-phone.webkit.spec.ts. At a
+// desktop's width nothing of it shows.
+
+import { expect, test } from "@playwright/test";
+import { homeRows, places, SIZES } from "./home-phone-steps";
+import { overview } from "./overview-fixture";
+
+test.use({ permissions: ["local-network-access"], isMobile: true, hasTouch: true });
+
+for (const size of SIZES)
+  test.describe(size.name, () => {
+    test.use({ viewport: { width: size.width, height: size.height } });
+
+    test("Home lists the chief of staff, Needs you, Boards, what's placed and people, each one tap away", async ({ page }, info) => {
+      test.setTimeout(90_000);
+      await homeRows(page, size, info);
+    });
+
+    test("the places are Home, Boards, Chat and More; More's sheet has Docs, Machines, Running, Look and Settings, and Back closes it", async ({ page }, info) => {
+      test.setTimeout(90_000);
+      await places(page, size, info);
+    });
+  });
+
+test.describe("a desktop at 1440×900", () => {
+  test.use({ viewport: { width: 1440, height: 900 }, isMobile: false, hasTouch: false });
+
+  test("no Home, no phone places: the rail as it was", async ({ page }) => {
+    await overview(page);
+    await expect(page.locator("[data-home], [data-phone-tabs], [data-phone-rail]")).toHaveCount(0);
+    await expect(page.locator("[data-rail] [data-open-docs]")).toBeVisible();
+    await expect(page.locator("[data-rail] [data-open-more]")).toHaveCount(0);
+  });
+});

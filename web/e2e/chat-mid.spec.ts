@@ -17,6 +17,8 @@ async function open(page: Page, path: string) {
 }
 
 const width = async (page: Page, sel: string) => (await page.locator(sel).first().boundingBox())!.width;
+/** The screen's width a room has: all of it upright; on its side, beside the slim rail, which stays (Arugula #1813). */
+const screen = async (page: Page, w: number) => w - (await page.locator("[data-phone-rail]").evaluateAll((els) => els[0]?.getBoundingClientRect().width ?? 0));
 
 const PHONES = [
   { name: "390×844", viewport: { width: 390, height: 844 } },
@@ -27,11 +29,11 @@ for (const phone of PHONES)
   test.describe(`a phone at ${phone.name}`, () => {
     test.use({ viewport: phone.viewport, hasTouch: true, isMobile: true });
 
-    test("a room is the whole screen, its head one ⋯ and ‹, no ×", async ({ page }) => {
+    test("a room is the whole screen (on its side, beside the places), its head one ⋯ and ‹, no ×", async ({ page }) => {
       await open(page, `/p/${P}/chat/${GENERAL}`);
       const view = page.locator(`[data-room-view="${GENERAL}"]`);
       await expect(view.getByRole("textbox", { name: "Message #general" })).toBeVisible();
-      expect(await width(page, `[data-room-view="${GENERAL}"]`)).toBeGreaterThan(phone.viewport.width - 2);
+      expect(await width(page, `[data-room-view="${GENERAL}"]`)).toBeGreaterThan((await screen(page, phone.viewport.width)) - 2);
       await expect(view.locator('[data-kit="composer"]')).toBeVisible();
       // One ⋯ (the room's own), with what the head would fold as its rows.
       await expect(view.locator("[data-hbar-more]")).toHaveCount(0);
@@ -47,7 +49,7 @@ for (const phone of PHONES)
       await open(page, `/p/${P}/chat/${GENERAL}?thread=1`);
       const thread = page.locator('[data-thread-panel="1"]');
       await expect(thread.locator("[data-msg]")).toHaveCount(2);
-      expect(await width(page, '[data-thread-panel="1"]')).toBeGreaterThan(phone.viewport.width - 2);
+      expect(await width(page, '[data-thread-panel="1"]')).toBeGreaterThan((await screen(page, phone.viewport.width)) - 2);
       await expect(thread.locator('[data-kit="composer"]')).toBeVisible();
       const box = (await thread.getByRole("textbox", { name: "Reply in thread" }).boundingBox())!;
       expect(box.width).toBeGreaterThan(phone.viewport.width / 2);
