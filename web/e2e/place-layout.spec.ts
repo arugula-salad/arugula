@@ -580,12 +580,14 @@ test("for_you: a terminal's tab shows the terminal's body, as the same pane besi
   expect((await p.locator(".k-pane-body").boundingBox())!.height).toBeGreaterThan(tree.height * 0.8);
 });
 
-test("a machine's board and file blocks placed as blocks draw their own views, as on the machine (Arugula #1799)", async ({ page }) => {
+test("a machine's board, file and embed blocks placed as blocks draw their own views, as on the machine (Arugula #1799)", async ({ page }) => {
+  // Google, made up: CI can't count on reaching it (embed.spec.ts).
+  await page.route("https://docs.google.com/**", (r) => r.fulfill({ contentType: "text/html", body: `<title>Fixture</title><h1 id="h">google doc</h1>` }));
   const file = join(mkdtempSync(join(tmpdir(), "arugula-place-")), "notes.md");
   writeFileSync(file, "# Notes\nplaced in the board, drawn as on its machine\n");
   const made: Record<string, number> = {};
   const l = await openBoard(page, undefined, async (term) => {
-    for (const [type, config] of [["board", { board: B }], ["file", { path: file, line: 2 }]] as const) {
+    for (const [type, config] of [["board", { board: B }], ["file", { path: file, line: 2 }], ["embed", { url: "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit" }]] as const) {
       made[type] = await page.evaluate(
         async ([type, config, term]) => {
           const r = await window.__arugula.client.request("POST", "/api/blocks", { type, config, local: true, split: term, from_pane: term });
@@ -597,6 +599,7 @@ test("a machine's board and file blocks placed as blocks draw their own views, a
   });
   await l.lead({ kind: "block", ref: `%${made.board}`, title: "Board on dust", machine: "m_suite" });
   await l.lead({ kind: "block", ref: `%${made.file}`, title: "notes.md on dust", machine: "m_suite" });
+  await l.lead({ kind: "block", ref: `%${made.embed}`, title: "Launch doc on dust", machine: "m_suite" });
   // The board block's own view (board.tsx's), not the board place pane's.
   const board = pane(page, "Board on dust");
   await expect(board).toHaveAttribute("data-pane-kind", "block");
@@ -604,6 +607,10 @@ test("a machine's board and file blocks placed as blocks draw their own views, a
   // The file block's own view, at its line.
   const shown = pane(page, "notes.md on dust").locator(`[data-file-block="${made.file}"]`);
   await expect(shown.locator(".cm-content")).toContainText("placed in the board, drawn as on its machine");
+  // The embed block's own view: its provider's page, in its frame.
+  const embed = pane(page, "Launch doc on dust");
+  await expect(embed.locator("[data-embed]")).toBeVisible();
+  await expect(embed.frameLocator("iframe").locator("#h")).toHaveText("google doc");
 });
 
 test("for_you: a PR's tab shows the PR", async ({ page }) => {
