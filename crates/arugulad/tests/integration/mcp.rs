@@ -2618,9 +2618,6 @@ async fn an_agent_files_comments_on_and_closes_a_native_issue() {
         json!({ "kind": "close", "issue": id, "reason": "completed", "comment": "fixed", "picked": "Keep both" });
     let closed = call(&s, "issue_write", close).await;
     assert_eq!((&closed["issue"]["state"], &closed["comment"]["seq"]), (&json!("closed"), &json!(2)), "{closed}");
-    // What it went with for the issue's open ask goes with the close.
-    let sent = fake.calls.lock().unwrap().iter().rev().find(|(at, _, _)| at.starts_with("PATCH ")).cloned().unwrap();
-    assert_eq!(sent.2, json!({ "state": "closed", "reason": "completed", "picked": "Keep both" }), "{sent:?}");
 
     // Read back: read_forge and forge_read take its number or id.
     let read = call(&s, "read_forge", json!({ "block": "#1" })).await;
@@ -2673,7 +2670,9 @@ async fn an_agent_files_comments_on_and_closes_a_native_issue() {
     assert!(at.contains(&"GET /api/daemon/projects/prj_1/issues/1"), "{at:?}");
     assert!(at.contains(&format!("POST /api/daemon/chat/rooms/{id}/messages").as_str()), "{at:?}");
     let close = calls.iter().rposition(|(a, _, _)| a.starts_with("PATCH ")).unwrap();
-    assert_eq!(calls[close].2, json!({ "state": "closed", "reason": "completed" }), "{:?}", calls[close]);
+    // What it went with for the issue's open ask goes with the close.
+    let closed = json!({ "state": "closed", "reason": "completed", "picked": "Keep both" });
+    assert_eq!(calls[close].2, closed, "{:?}", calls[close]);
     let comment = calls.iter().rposition(|(a, _, _)| a.ends_with("/messages") && a.starts_with("POST ")).unwrap();
     assert!(close < comment, "closed, then commented: {at:?}");
     let ops: Vec<&Value> =
@@ -3795,8 +3794,6 @@ async fn an_agent_reads_and_writes_a_board() {
     assert!(empty.contains("title or a goal"), "{empty}");
 
     let calls = fake.calls.lock().unwrap().clone();
-    let close = calls.iter().find(|(a, _)| a.ends_with("/close")).unwrap();
-    assert_eq!(close.1, json!({ "done_note": "Log in.", "picked": "Keep both" }), "{close:?}");
     let resolve = calls.iter().find(|(a, _)| a.ends_with("/resolve")).unwrap();
     assert_eq!(resolve.1, json!({ "items": ["#30", "#99", "#31", "#12"] }), "one call resolves the batch: {resolve:?}");
     let puts: Vec<_> = calls.iter().filter(|(a, b)| a.starts_with("PUT ") && b["entry"] == "row").collect();
@@ -3833,7 +3830,7 @@ async fn an_agent_reads_and_writes_a_board() {
     let make = calls.iter().find(|(a, _)| a.starts_with("POST /api/daemon/projects/prj_1/boards")).unwrap();
     assert_eq!(make.1, json!({ "title": "Epic", "goal": "Ship it" }), "{make:?}");
     let close = calls.iter().find(|(a, _)| a.starts_with("POST /api/daemon/boards/brd_1/close")).unwrap();
-    assert_eq!(close.1, json!({ "done_note": "Log in." }), "{close:?}");
+    assert_eq!(close.1, json!({ "done_note": "Log in.", "picked": "Keep both" }), "{close:?}");
     let attaches: Vec<_> =
         calls.iter().filter(|(a, _)| a.starts_with("POST /api/daemon/boards/brd_1/attachments")).collect();
     assert_eq!(
