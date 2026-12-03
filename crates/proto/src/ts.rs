@@ -382,16 +382,17 @@ fn flags_table() -> String {
 
 /// What each block type is (`arugula_proto::block_kind::KINDS`, #1794),
 /// by its wire name: the pane header's word and glyph, the fleet's work
-/// kind, Reset's views and the Labs blocks read it. `satisfies` makes a
-/// type without a row fail the web's typecheck.
+/// kind, Reset's views, the Labs blocks and a place's panes read it.
+/// `satisfies` makes a type without a row fail the web's typecheck; a
+/// `place` that isn't a `PaneKind` fails here.
 fn kinds_table() -> String {
     let s = |v: &str| serde_json::to_string(v).expect("a string serializes");
     let mut out = String::from(
-        "\n/** What each block type is (`arugula_proto::block_kind::KINDS`): its word, its glyph,\n * how the fleet groups it, and its Labs flag. */\nexport const KINDS = {\n",
+        "\n/** What each block type is (`arugula_proto::block_kind::KINDS`): its word, its glyph,\n * how the fleet groups it, its Labs flag, and the pane a place shows it in. */\nexport const KINDS = {\n",
     );
     for k in crate::block_kind::KINDS {
         out.push_str(&format!(
-            "  {}: {{ word: {}, glyph: {}, work: {}, view: {}, closes_with_agent: {}, only_shown: {}, flag: {} }},\n",
+            "  {}: {{ word: {}, glyph: {}, work: {}, view: {}, closes_with_agent: {}, only_shown: {}, flag: {}, place: {} }},\n",
             wire(&k.kind),
             s(k.word),
             s(k.glyph),
@@ -400,10 +401,16 @@ fn kinds_table() -> String {
             k.closes_with_agent,
             k.only_shown,
             k.flag.map_or("null".into(), s),
+            k.place.map_or("null".into(), |p| {
+                let kind: arugula_control_wire::layout::PaneKind =
+                    serde_json::from_value(serde_json::json!(p)).expect("a pane kind reads");
+                assert_ne!(kind, arugula_control_wire::layout::PaneKind::Other, "{:?}'s place {p} isn't a PaneKind", k.kind);
+                s(p)
+            }),
         ));
     }
     out.push_str(
-        "} as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null }>;\n",
+        "} as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null; place: LayoutPaneKind | null }>;\n",
     );
     out
 }

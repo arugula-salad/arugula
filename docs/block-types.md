@@ -468,7 +468,7 @@ ARUGULA_BLESS=1 cargo test -p arugulad --bin arugulad whole_tests
 ```
 
 Also tell `block_is` in `crates/arugulad-control-tools/src/places.rs` what
-to call it in an agent's words.
+to call it in an agent's words (what to show it as comes from `place`).
 
 A CLI verb is optional: `crates/cli/src/cmd/chat.rs` or `diff.rs` are short
 ones that post an `OpenRequest`. Without one, `arugula call` still reaches
@@ -476,12 +476,17 @@ its methods, and `POST /api/blocks` opens it.
 
 ### 8. Places, native and the phone app
 
-- **Overview and board places** show panes of their own kinds
-  (`PaneKind` in `crates/control-wire/src/layout.rs`, drawn by `PaneBody` in
-  `web/src/shared/boards/arranged.tsx`), not block types. A kind that
-  should be placed there needs a `PaneKind` (then `just contract-schema`),
-  a branch in `PaneBody`, and a pin of the new commit in the cloud
-  repository. Most kinds don't; a Doc, a PR and a board do.
+- **Overview and board places** read your `KINDS` row's `place`: the
+  place pane kind (`PaneKind` in `crates/control-wire/src/layout.rs`) that
+  shows one. `Some("block")` places it by its `%N` as a `block` pane, which
+  `PaneBody` (`web/src/shared/boards/arranged.tsx`) draws with your own web
+  view, the one its machine draws, over the place's live connection to
+  that machine: no second renderer, no new `PaneKind` and no cloud change.
+  `block_is` and `show kind place` refuse a `block` pane of a kind whose
+  `place` isn't `block`. Leave it `None` for a kind a place shouldn't draw
+  (an editor's or app's frame, the owner's own panels). Only a kind that
+  places as something other than itself (a Doc by its id, a room) needs
+  a `PaneKind` of its own, `just contract-schema`, and a cloud pin.
 - **A frame on another site** needs the page that draws it to allow it:
   `frame-src` in its CSP. The daemon's own page sets none (a browser block
   frames any web page), but Arugula cloud's app page names each origin it
@@ -620,8 +625,7 @@ When it applies:
   `mcp-tool-list.json`
 - [ ] `capture`'s special case, if its text lives elsewhere
 - [ ] a CLI verb in `crates/cli/src/cmd/`
-- [ ] a place pane: `PaneKind`, `just contract-schema`, `PaneBody`, the
-  cloud pin
+- [ ] a place: its `KINDS` row's `place` (`block` draws your view there)
 - [ ] a frame on another site: its origins in a proto table the CSP reads,
   and the cloud pin (step 8)
 - [ ] `native/ios/Arugula/WorkLevel.swift`: an SF Symbol for a new glyph

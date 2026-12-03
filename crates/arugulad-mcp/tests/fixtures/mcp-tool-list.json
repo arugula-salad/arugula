@@ -5622,14 +5622,14 @@
           },
           "machine": {
             "default": null,
-            "description": "place: The machine its source is on, for terminal, preview and prompt. Default: this one.",
+            "description": "place: The machine its source is on, for terminal, preview, prompt and block. Default: this one.",
             "type": [
               "string",
               "null"
             ]
           },
           "pane": {
-            "description": "place: What the pane shows: doc, pr, preview, run, terminal, card, prompt (a blocked agent's permission or question, answered there), room, board, issue or inbox (their Inbox, filtered).",
+            "description": "place: What the pane shows: doc, pr, preview, run, terminal, card, prompt (a blocked agent's permission or question, answered there), room, board, issue, inbox (their Inbox, filtered) or block (a board, file, Changes, PR or embed block here, drawn as it is here).",
             "type": "string"
           },
           "path": {
@@ -5678,7 +5678,7 @@
           },
           "ref": {
             "default": "",
-            "description": "place: What it is, by pane: a Doc's id (a team's pdc_…, or one kept on this machine), OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_... (a card), a room's id, brd_..., an Inbox filter, or the waiting pane's %N. An inbox's ref is space-separated words, or all (alone) for all of it: review_requested, checks_failed, changes_requested, mentioned, assigned, done, project:prj_..., repo:OWNER/NAME; words of a kind are alternatives, kinds all apply (review_requested repo:acme/web: reviews waiting on them, in that repo). Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.",
+            "description": "place: What it is, by pane: a Doc's id (a team's pdc_…, or one kept on this machine), OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane, agent or block: checked), iss_... (a card), a room's id, brd_..., an Inbox filter, or the waiting pane's %N. An inbox's ref is space-separated words, or all (alone) for all of it: review_requested, checks_failed, changes_requested, mentioned, assigned, done, project:prj_..., repo:OWNER/NAME; words of a kind are alternatives, kinds all apply (review_requested repo:acme/web: reviews waiting on them, in that repo). Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.",
             "type": "string"
           },
           "repo": {
@@ -5878,14 +5878,14 @@
           },
           "machine": {
             "default": null,
-            "description": "place: The machine its source is on, for terminal, preview and prompt. Default: this one.",
+            "description": "place: The machine its source is on, for terminal, preview, prompt and block. Default: this one.",
             "type": [
               "string",
               "null"
             ]
           },
           "pane": {
-            "description": "place: What the pane shows: doc, pr, preview, run, terminal, card, prompt (a blocked agent's permission or question, answered there), room, board, issue or inbox (their Inbox, filtered).",
+            "description": "place: What the pane shows: doc, pr, preview, run, terminal, card, prompt (a blocked agent's permission or question, answered there), room, board, issue, inbox (their Inbox, filtered) or block (a board, file, Changes, PR or embed block here, drawn as it is here).",
             "type": "string"
           },
           "path": {
@@ -5926,7 +5926,7 @@
           },
           "ref": {
             "default": "",
-            "description": "place: What it is, by pane: a Doc's id (a team's pdc_…, or one kept on this machine), OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_... (a card), a room's id, brd_..., an Inbox filter, or the waiting pane's %N. An inbox's ref is space-separated words, or all (alone) for all of it: review_requested, checks_failed, changes_requested, mentioned, assigned, done, project:prj_..., repo:OWNER/NAME; words of a kind are alternatives, kinds all apply (review_requested repo:acme/web: reviews waiting on them, in that repo). Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.",
+            "description": "place: What it is, by pane: a Doc's id (a team's pdc_…, or one kept on this machine), OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane, agent or block: checked), iss_... (a card), a room's id, brd_..., an Inbox filter, or the waiting pane's %N. An inbox's ref is space-separated words, or all (alone) for all of it: review_requested, checks_failed, changes_requested, mentioned, assigned, done, project:prj_..., repo:OWNER/NAME; words of a kind are alternatives, kinds all apply (review_requested repo:acme/web: reviews waiting on them, in that repo). Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.",
             "type": "string"
           },
           "repo": {
