@@ -3,9 +3,11 @@
 // Machines, Chat, #1345), the path and the place's views in the bar, the
 // machines inside the frame (a real pane of the suite's daemon, the
 // Machines page (#1346), Swarm under the bar beside the rail, #1348), the shell's keys only on a
-// machine's page, and on a phone the places in a bar along the bottom and
-// the Inbox a bell in the top bar, with nothing wider than the phone (on
-// its side, the places in a slim rail down the left, #1608); the
+// machine's page, and on a phone the places in a bar along the bottom
+// (Home, Boards, Chat and More, whose sheet has Docs, Machines, Running,
+// Look and Settings, #1813) and the Inbox a bell in the top bar, with
+// nothing wider than the phone (on its side, the places in a slim rail
+// down the left, #1608); the
 // Sessions page folded away (#1082), its old address on to Boards, and the
 // Runs list's on to Running over Machines (Lift 6a). On a fixture
 // page (app-frame-page.tsx) served on the daemon's origin; the hub's leg
@@ -54,6 +56,12 @@ const view = (page: Page, key: string) => page.locator(`[data-platform-bar] [dat
 /** The keys of the `data-<prefix>-…` hooks of `sel`'s children, in order. */
 const hooks = (page: Page, sel: string, prefix: string) =>
   page.locator(sel).evaluateAll((els, pre) => els.map((e) => [...e.attributes].find((a) => a.name.startsWith(pre))?.name.slice(pre.length) ?? "").filter(Boolean), `data-${prefix}-`);
+/** A place of More's sheet (Arugula #1813), from the phone's bar or its slim rail. */
+async function fromMore(page: Page, item: "docs" | "machines" | "running" | "look" | "settings") {
+  await page.locator("[data-phone-tabs] [data-tab-more], [data-phone-rail] [data-open-more]").first().click();
+  await expect(page.locator(".menu.sheet")).toBeVisible();
+  await page.locator(`.menu.sheet [data-more-${item}]`).click();
+}
 /** Which of the rail's places is lit: one at a time. */
 async function onlyLit(page: Page, key: string) {
   await lit(page, key);
@@ -379,12 +387,13 @@ test.describe("on a phone", () => {
   const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices["Pixel 7"];
   test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });
 
-  test("the rail's five places are a bar along the bottom; the top bar has the project, the place's views, the Inbox's bell and you", async ({ page }, info) => {
+  test("the places are a bar along the bottom, Home · Boards · Chat · More; the top bar has the project, the place's views, the Inbox's bell and you", async ({ page }, info) => {
     await openApp(page, () => `/p/${P}/boards`);
     await expect(page.locator("[data-rail]")).toHaveCount(0);
     const tabs = page.locator("[data-phone-tabs]");
     await expect(tabs).toBeVisible();
-    expect(await hooks(page, "[data-phone-tabs] > *", "tab")).toEqual(["overview", "boards", "docs", "machines", "chat"]);
+    expect(await hooks(page, "[data-phone-tabs] > *", "tab")).toEqual(["overview", "boards", "chat", "more"]);
+    await expect(tabs.locator("[data-tab-overview]")).toHaveText(/Home/);
     await expect(tabs.locator("[data-tab-boards]")).toHaveAttribute("aria-current", "page");
     await expect(tabs.locator("[aria-current=page]")).toHaveCount(1);
     await expect(page.locator("[data-platform-bar] [data-project-switcher]")).toContainText("Arugula");
@@ -412,16 +421,17 @@ test.describe("on a phone", () => {
     await expect(tabs.locator("[data-tab-overview]")).toHaveAttribute("aria-current", "page");
     await expect(page.locator("[data-place-views]")).toHaveCount(0);
     await expect(view(page, "swarm")).toHaveCount(0);
-    await tabs.locator("[data-tab-docs]").click();
+    // Docs is More's, and More is lit there.
+    await fromMore(page, "docs");
     await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/docs$`));
-    await expect(tabs.locator("[data-tab-docs]")).toHaveAttribute("aria-current", "page");
+    await expect(tabs.locator("[data-tab-more]")).toHaveAttribute("aria-current", "page");
     await tabs.locator("[data-tab-chat]").click();
     await expect(page).toHaveURL(/\/chat/);
     await expect(tabs.locator("[data-tab-chat]")).toHaveAttribute("aria-current", "page");
     // Machines' views would be the top bar's, but its one view would only repeat the tab (Arugula #1620).
-    await tabs.locator("[data-tab-machines]").click();
+    await fromMore(page, "machines");
     await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/machines$`));
-    await expect(tabs.locator("[data-tab-machines]")).toHaveAttribute("aria-current", "page");
+    await expect(tabs.locator("[data-tab-more]")).toHaveAttribute("aria-current", "page");
     await expect(page.locator("[data-place-views]")).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("frame-phone-machines.png") });
     // The Inbox, by its bell: no tab lit.
@@ -431,18 +441,18 @@ test.describe("on a phone", () => {
     await expect(tabs.locator("[aria-current=page]")).toHaveCount(0);
   });
 
-  test("what's new in the issues' threads is a count on the Boards tab, none on Machines; chat's, on Chat", async ({ page }) => {
+  test("what's new in the issues' threads is a count on the Boards tab, none on More; chat's, on Chat; what's for you here, on Home", async ({ page }) => {
     await openApp(page, () => `/p/${P}`);
     await seedThreads(page);
     await expect(page.locator("[data-tab-boards] [data-count]")).toHaveText("3");
-    await expect(page.locator("[data-tab-machines] [data-count]")).toHaveCount(0);
+    await expect(page.locator("[data-tab-more] [data-count]")).toHaveCount(0);
     await expect(page.locator("[data-tab-chat] [data-count]")).toHaveText("2");
-    await expect(page.locator("[data-tab-overview] [data-count]")).toHaveCount(0);
+    await expect(page.locator("[data-tab-overview] [data-count]")).toHaveText("3");
   });
 
-  test("Machines' tab opens the Machines page; a row opens its pane", async ({ page }, info) => {
+  test("More's Machines opens the Machines page; a row opens its pane", async ({ page }, info) => {
     const pane = await openApp(page, () => `/p/${P}/boards`);
-    await page.locator("[data-phone-tabs] [data-tab-machines]").click();
+    await fromMore(page, "machines");
     await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/machines$`));
     const row = page.locator("[data-machines-list] [data-machines-session-link]").first();
     await expect(row).toBeVisible();
@@ -506,7 +516,7 @@ test.describe("at 390px", () => {
     await openApp(page, () => `/p/${P}/boards`);
     await expect(page.locator("[data-rail], [data-phone-rail]")).toHaveCount(0);
     const tabs = page.locator("[data-phone-tabs]");
-    expect(await hooks(page, "[data-phone-tabs] > *", "tab")).toEqual(["overview", "boards", "docs", "machines", "chat"]);
+    expect(await hooks(page, "[data-phone-tabs] > *", "tab")).toEqual(["overview", "boards", "chat", "more"]);
     const box = (await tabs.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(844);
     expect(box.width).toBeLessThanOrEqual(390);
@@ -537,7 +547,7 @@ test.describe("a phone on its side, at 844×390", () => {
     await expect(page.locator("[data-phone-tabs]")).toHaveCount(0);
     const rail = page.locator("[data-phone-rail]");
     await expect(rail).toBeVisible();
-    expect(await hooks(page, "[data-phone-rail] > *", "open")).toEqual(["overview", "boards", "docs", "machines", "chat"]);
+    expect(await hooks(page, "[data-phone-rail] > *", "open")).toEqual(["overview", "boards", "chat", "more"]);
     const box = (await rail.boundingBox())!;
     expect(box.x).toBe(0);
     expect(box.width).toBeLessThanOrEqual(80);
@@ -569,9 +579,12 @@ test.describe("a phone on its side, at 844×390", () => {
       ["machines", new RegExp(`/p/${P}[^/]*/machines$`)],
       ["boards", new RegExp(`/p/${P}[^/]*/boards$`)],
     ] as const) {
-      await rail.locator(`[data-open-${key}]`).tap();
+      // Docs and Machines are More's (Arugula #1813), and More is lit on them.
+      const more = key === "docs" || key === "machines";
+      if (more) await fromMore(page, key);
+      else await rail.locator(`[data-open-${key}]`).tap();
       await expect(page).toHaveURL(url);
-      await expect(rail.locator(`[data-open-${key}]`)).toHaveAttribute("aria-current", "page");
+      await expect(rail.locator(`[data-open-${more ? "more" : key}]`)).toHaveAttribute("aria-current", "page");
       await onScreen(page, "[data-phone-rail] .k-rail-place");
       expect(await sideways(), key).toBeLessThanOrEqual(0);
     }

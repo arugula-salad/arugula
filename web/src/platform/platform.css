@@ -176,14 +176,15 @@ html[data-native-tabs] .platform {
    the bar, then three columns on the canvas. The rooms and the stream are
    one section, a hairline between them; the thread or Details beside it is
    a section of its own. The room view's own wrapper (.chat-main) gives way
-   so its two parts are the grid's columns. A phone's chat keeps the whole
-   screen. */
-.platform-chat > .platform-body > .chat:not(.phone) {
+   so its two parts are the grid's columns. A phone's keeps the page's body,
+   its places beside it, not drawn over them (Arugula #1813). */
+.platform-chat > .platform-body > .chat {
   position: relative;
-  inset: auto;
   z-index: auto;
   flex: 1;
   min-height: 0;
+}
+.platform-chat > .platform-body > .chat:not(.phone) {
   background: none;
 }
 
