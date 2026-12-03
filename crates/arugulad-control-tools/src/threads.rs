@@ -529,12 +529,16 @@ fn reached_line(r: &ChatReached) -> String {
     if let Some(n) = r.workers.filter(|n| *n > 0) {
         who.push(format!("{n} worker{}", if n == 1 { "" } else { "s" }));
     }
-    if r.cos == Some(true) {
-        who.push("the chief of staff".into());
+    match r.chiefs {
+        Some(n) if n > 1 => who.push(format!("{n} chiefs of staff")),
+        _ if r.cos == Some(true) || r.chiefs.is_some_and(|n| n > 0) => who.push("the chief of staff".into()),
+        _ => {}
     }
-    match who.is_empty() {
-        true => "It goes to no lead: it tagged none.".into(),
-        false => format!("It goes to {}.", who.join(", ")),
+    match (who.is_empty(), r.active == Some(true)) {
+        // `@here` with nobody live (Arugula #1858): it tagged someone.
+        (true, true) => "It goes to no one: no lead or chief of staff is active here now.".into(),
+        (true, false) => "It goes to no lead: it tagged none.".into(),
+        (false, _) => format!("It goes to {}.", who.join(", ")),
     }
 }
 
@@ -1261,6 +1265,20 @@ mod tests {
         );
         assert_eq!(r(serde_json::json!({ "leads": ["b1"], "workers": 1 })), "It goes to the leads of b1, 1 worker.");
         assert_eq!(r(serde_json::json!({ "leads": [] })), "It goes to no lead: it tagged none.");
+        // `@here` in #agents (Arugula #1858): its live leads and chiefs of
+        // staff, and nobody said as nobody active, not as no tag.
+        assert_eq!(
+            r(serde_json::json!({ "leads": ["b1"], "active": true, "cos": true, "chiefs": 2 })),
+            "It goes to the active leads (1: b1), 2 chiefs of staff."
+        );
+        assert_eq!(
+            r(serde_json::json!({ "leads": [], "active": true, "cos": true, "chiefs": 1 })),
+            "It goes to the chief of staff."
+        );
+        assert_eq!(
+            r(serde_json::json!({ "leads": [], "active": true })),
+            "It goes to no one: no lead or chief of staff is active here now."
+        );
     }
 
     /// The sessions a machine shows, said in the owner's words (#577).

@@ -10182,7 +10182,7 @@
         "description": "Who a post in #agents or a board's channel reached (Arugula #1536), as\nthe bus delivered it: the leads by their boards' ids (one wake for a\nlead of several, named under each), and the rest.",
         "properties": {
           "active": {
-            "description": "Only the active ones (`@here`).",
+            "description": "Only the active ones (`@here`), whether or not any were (Arugula\n#1858: an `@here` that found none says so).",
             "type": [
               "boolean",
               "null"
@@ -10192,6 +10192,15 @@
             "description": "Every lead: a person's or the chief of staff's post in #agents.",
             "type": [
               "boolean",
+              "null"
+            ]
+          },
+          "chiefs": {
+            "description": "How many chiefs of staff it reached, when more than `@cos`'s one can\nbe: `@here` in #agents reaches every live one (Arugula #1858).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           },

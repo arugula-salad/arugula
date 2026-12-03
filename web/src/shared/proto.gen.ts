@@ -1949,13 +1949,19 @@ leads: Array<string>,
  */
 all?: boolean, 
 /**
- * Only the active ones (`@here`).
+ * Only the active ones (`@here`), whether or not any were (Arugula
+ * #1858: an `@here` that found none says so).
  */
 active?: boolean, 
 /**
  * The chief of staff (`@cos`).
  */
 cos?: boolean, 
+/**
+ * How many chiefs of staff it reached, when more than `@cos`'s one can
+ * be: `@here` in #agents reaches every live one (Arugula #1858).
+ */
+chiefs?: number, 
 /**
  * A board channel's workers it reached.
  */
