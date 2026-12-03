@@ -85,6 +85,7 @@ use arugula_mux::provider;
 pub mod board_attach;
 pub mod board_block;
 mod board_state;
+pub mod embed_block;
 pub mod push;
 pub mod relay_ws;
 pub mod review;
@@ -870,6 +871,7 @@ fn kinds(
     forges::kinds(&mut kinds);
     kinds.add(BlockType::TeamChat, Make(team_chat::TeamChat::create));
     kinds.typed::<board_block::BoardBlock>();
+    kinds.typed::<embed_block::EmbedBlock>();
     lab_hooks::labs().kinds(&mut kinds, invite);
     // The feature crates' (#232): the agent and chat blocks, Docs, invites.
     let cx = features::KindsCx { invite: invite.clone(), mcp, secrets, rules };
@@ -1433,6 +1435,7 @@ pub mod whole {
             BlockType::Chat,
             BlockType::TeamChat,
             BlockType::Board,
+            BlockType::Embed,
             BlockType::Unknown,
         ];
         // A new type is a compile error here until it is listed above.
@@ -1454,6 +1457,7 @@ pub mod whole {
                 | BlockType::Chat
                 | BlockType::TeamChat
                 | BlockType::Board
+                | BlockType::Embed
                 | BlockType::Unknown => {}
             }
             let made = !matches!(kind, BlockType::Terminal | BlockType::Unknown | BlockType::Remote);

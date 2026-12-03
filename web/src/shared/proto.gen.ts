@@ -305,7 +305,7 @@ export type Attention = "idle" | "working" | "needs_input" | "done";
  * What a block is; where one runs is its `host`, not its type. All types
  * share one id space (`%N`) and one place in the layout tree.
  */
-export type BlockType = "terminal" | "browser" | "agent" | "editor" | "diff" | "file" | "remote" | "workspace" | "app" | "forge" | "invite" | "agents" | "doc" | "chat" | "team_chat" | "board";
+export type BlockType = "terminal" | "browser" | "agent" | "editor" | "diff" | "file" | "remote" | "workspace" | "app" | "forge" | "invite" | "agents" | "doc" | "chat" | "team_chat" | "board" | "embed";
 
 /**
  * [`BOARD_ENTRIES_MANY`]' body: exactly one of `pointers` (those items) or
@@ -3067,6 +3067,43 @@ pid?: number | null,
  * need a newer nvim aren't shown to an older one (#1735).
  */
 version?: string | null, };
+
+/**
+ * An embed block has no methods but `state`.
+ */
+export type EmbedCall = never;
+
+/**
+ * An embed block's config: the document's own URL, which a provider in
+ * [`crate::embed::PROVIDERS`] claims.
+ */
+export type EmbedConfig = { url: string, };
+
+/**
+ * Who made a page an embed block frames.
+ */
+export type EmbedProvider = "google_docs" | "google_sheets";
+
+/**
+ * An embed block's state: what its frame loads, and whose it is.
+ */
+export type EmbedState = { 
+/**
+ * The document's own page: where Open goes.
+ */
+url: string, 
+/**
+ * What the frame loads: the provider's embed form of `url`.
+ */
+src: string, provider: EmbedProvider, 
+/**
+ * What people call the provider: "Google Docs".
+ */
+provider_name: string, 
+/**
+ * The host the frame is on, which the block's chrome names.
+ */
+domain: string, };
 
 export type Event = { 
 /**
@@ -8404,6 +8441,7 @@ export const KINDS = {
   "chat": { word: "chat", glyph: "chat", work: "shell", view: false, closes_with_agent: false, only_shown: true, flag: null },
   "team_chat": { word: "chat", glyph: "team_chat", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: null },
   "board": { word: "board", glyph: "board", work: "shell", view: true, closes_with_agent: false, only_shown: true, flag: null },
+  "embed": { word: "embed", glyph: "embed", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: null },
 } as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null }>;
 
 /** Each typed block type's config, state and calls (`arugula_proto::block_wire`), by
@@ -8411,4 +8449,5 @@ export const KINDS = {
 export type BlockWire = {
   "board": { config: BoardConfig; state: BoardState; call: BoardCall };
   "file": { config: FileConfig; state: FileState; call: FileCall };
+  "embed": { config: EmbedConfig; state: EmbedState; call: EmbedCall };
 };

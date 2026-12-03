@@ -23,6 +23,7 @@ pub mod block_patch;
 pub mod block_wire;
 pub mod claude_policy;
 pub mod dirs;
+pub mod embed;
 pub mod exe;
 pub mod feedback;
 #[cfg(feature = "fixtures")]
@@ -1076,6 +1077,9 @@ pub enum BlockType {
     /// and zones, read through Arugula control as the person looking, and
     /// drawn only while shown. Config `{board}`; the daemon keeps no row.
     Board,
+    /// A Google Doc or Sheet in a sandboxed frame, on Google's own origin
+    /// (#1801): only the providers in `embed::PROVIDERS`. Config `{url}`.
+    Embed,
     /// A type a newer daemon has and this build doesn't know: its state
     /// still parses. Nothing opens one, and the web client's types leave
     /// it out.

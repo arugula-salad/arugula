@@ -656,6 +656,8 @@ const PANE_GLYPH: Record<KindGlyph | "nvim" | "issue" | "native-issue", string> 
   agents: "M3 10h8v8H3zM13 10h8v8h-8zM7 10V6M17 10V6M6 14h.5M8.5 14h.5M16 14h.5M18.5 14h.5",
   // A board's lanes: three columns of cards.
   board: "M3 4h18v16H3zM9 4v16M15 4v16M5 7h2M11 7h2M17 7h2M5 10h2M11 10h2",
+  // Someone else's page in ours: a frame inside a frame.
+  embed: "M3 4h18v16H3zM7 8h10v8H7z",
 };
 
 export const PaneTypeIcon = ({ type }: { type: string }) => (

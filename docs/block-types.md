@@ -43,10 +43,12 @@ transcript patches, an editor's link), and `registerBlock` only for a
 terminal-like renderer that owns its element.
 
 The smallest real kinds to copy from are the board block
-(`crates/daemon/src/board_block.rs` and `web/src/shell/blocks/board.tsx`)
-and the file block (`crates/arugulad-review/src/file.rs` and
-`web/src/shell/blocks/file.tsx`), a kind registered by a feature crate with
-methods of its own.
+(`crates/daemon/src/board_block.rs` and `web/src/shell/blocks/board.tsx`),
+the embed block (`crates/daemon/src/embed_block.rs` and
+`web/src/shell/blocks/embed.tsx`, the first kind built on this guide alone,
+whose view takes no `client`), and the file block
+(`crates/arugulad-review/src/file.rs` and `web/src/shell/blocks/file.tsx`),
+a kind registered by a feature crate with methods of its own.
 
 ## A worked example: a note block
 
@@ -94,8 +96,9 @@ facts every surface reads about a kind, said once (#1794). Rows are in
 `view` and `closes_with_agent` are two sets on purpose: a page or a board is
 Reset's to close, but stays when the agent that opened it closes.
 
-Nothing fails quietly now. Without a row,
-`every_block_type_has_exactly_one_row` (proto) fails, and so does the web's
+Nothing fails quietly now. The test's list of every type (`every()` in
+`block_kind.rs`'s tests) doesn't compile until it names the new one, at
+its place. Without a row, `every_block_type_has_exactly_one_row` (proto) fails, and so does the web's
 typecheck: `just proto-ts` writes `KINDS` into `proto.gen.ts` as a
 `Record<BlockType, …>`, and `PANE_GLYPH` must draw every glyph a row names.
 Two more checks make you list the type: `every_type_the_daemon_makes_has_a_kind`
@@ -242,6 +245,11 @@ impl TypedBlock for NoteBlock {
 
 What to know about the trait:
 
+- **`check` only says yes or no.** It gets `&Config`, so it can't
+  change what's saved. A kind that takes a value in more than one form (an
+  embed takes a document's link and frames its read-only form) keeps the
+  config as given and works out the rest in `create` and `state`, with the
+  same function `check` calls, so the two can't disagree.
 - **`config` is what comes back after a restart.** Restore checks it with
   your `check`, then calls your `create` with it (`crates/mux/src/mux/mod.rs`,
   `restore`). A saved config that doesn't parse, fails `check`, or has a
@@ -339,6 +347,17 @@ owner's files or machines, or signs in as them is `Owner` or narrower.
   counts it in telemetry (`would_refuse`). Once those logs show nothing a
   person needs, unlisted methods are refused. So list every method.
 
+- **`state` is `Write` on every kind**, even one a viewer may see: `authz`
+  checks a guest's role by the method's name alone, before it knows the
+  kind, so a `Read` `state` on one kind would be one on all of them
+  (`authz_agrees_with_the_table` fails). A viewer's page gets the state
+  pushed anyway, and `GET /api/blocks/N` gives it.
+- **A new kind's rows start as `today` says.** `each_declared_method_is_as_today`
+  checks every row against `block_calls::today`, the rules from before methods
+  were declared, until unlisted methods are refused. A row that needs
+  something narrower than `today` gives it a line there too, as `File`'s
+  `open` has.
+
 Add your methods to `who_may_call_each_method` in `block_calls.rs`, which
 pins who may call each, and test in an integration test that a guest is
 refused what they may not call
@@ -384,6 +403,19 @@ draw in a sandboxed frame later (an embed, #1801). Take
 page can (opens a block beside itself, reads Arugula cloud as the person
 looking): the board and file views do.
 
+**A view of someone else's page** (the embed block, #1801) is a plain view
+whose `Body` is an `<iframe>` on that site's own origin, never the app's:
+`sandbox="allow-scripts allow-same-origin allow-popups allow-forms"`,
+`referrerpolicy="no-referrer"` and `credentialless` (Preact's types don't
+know it yet: spread it, `{...{ credentialless: true }}`, never `""`,
+which Chromium's boolean property reads as off; the e2e spec checks the
+frame's request carries no cookie). Check in the view
+that the URL the state names is on the domain the state says, so a bad state
+can't frame anywhere else. Its chrome (a kit `Row` naming the domain, an
+Open `Button`) is ours; nothing inside the frame is. The sites it may frame
+are a table in proto (`arugula_proto::embed::PROVIDERS`), and the pages'
+CSP names them from it (`embed::frame_src()`): see step 8.
+
 A kind whose renderer owns its element (a terminal-like one) uses
 `registerBlock` and a `BlockView` instead; the agent and browser blocks do.
 
@@ -405,7 +437,9 @@ the typecheck fails. Two places still know types by name:
 
 Styling: use the kit's parts and role tokens (`web/src/shared/kit/`,
 [design/language.md](design/language.md)); no new colour, size or shape
-without a token. The phone's web layout draws the same view, so make it
+without a token. Reuse a block's layout classes before adding CSS (the embed block draws in
+the browser block's `.browser` and `.browser-frame`): `check-budget` caps the
+web's CSS lines, and the cap only goes down. The phone's web layout draws the same view, so make it
 work at a phone's width.
 
 ### 7. Let agents and the CLI open it
@@ -448,6 +482,14 @@ its methods, and `POST /api/blocks` opens it.
   should be placed there needs a `PaneKind` (then `just contract-schema`),
   a branch in `PaneBody`, and a pin of the new commit in the cloud
   repository. Most kinds don't; a Doc, a PR and a board do.
+- **A frame on another site** needs the page that draws it to allow it:
+  `frame-src` in its CSP. The daemon's own page sets none (a browser block
+  frames any web page), but Arugula cloud's app page names each origin it
+  frames (`csp` in the cloud's `platform-api/src/page.rs`). A kind that
+  frames a third party's site puts its origins in a table in proto
+  (`arugula_proto::embed::PROVIDERS` for embeds), the cloud's CSP reads it
+  (`embed::frame_src()`), and a pin of the new commit in the cloud repository
+  carries it there. Until that pin, the frame is blocked on app.arugula.io.
 - **The phone apps** are free: a card from your `KINDS` row. The native
   core (`summary` in `native/core/src/ffi.rs`) sends every block that isn't
   a terminal or an agent in `blocks`, with its row's `word` and `glyph`, the
@@ -457,6 +499,8 @@ its methods, and `POST /api/blocks` opens it.
   **Open on the web**, and a question raised on it is answered like any
   pane's. If your glyph is new, give it an SF Symbol in `BlockCard.symbol`
   (`native/ios/Arugula/WorkLevel.swift`); without one it gets a plain square.
+  The card's Open goes to the block on the web: it has no field for a
+  link of the kind's own (an embed's Google page) yet.
 
 ## Adding a method to a kind that has one
 
@@ -526,7 +570,11 @@ cargo test -p arugulad-mcp                          # MCP instructions
 cd web && npm run paths                             # only if you added a web path or title
 ```
 
-and grep `web/e2e` for any menu label or key you changed.
+and grep `web/e2e` for any menu label or key you changed. Grep the tests
+for the new type's name too, `native/` among them: a test may use it as
+its example of a type no build knows (`native-check` runs only in the merge
+queue and on main, so a pull request's checks won't catch it; `just
+native-check` will).
 
 ## Checklist
 
@@ -534,7 +582,7 @@ Every kind:
 
 - [ ] `crates/proto/src/lib.rs`: the `BlockType` variant, with its config
   in the doc comment
-- [ ] `crates/proto/src/block_kind.rs`: its `KINDS` row (word, glyph,
+- [ ] `crates/proto/src/block_kind.rs`: `every()` in its tests, and its `KINDS` row (word, glyph,
   work, view, closes_with_agent, only_shown, flag, telemetry, methods,
   answers). Declare each method in `methods`, with its `May` and
   `records_by`: an unlisted method is logged now and will be refused. This
@@ -574,6 +622,9 @@ When it applies:
 - [ ] a CLI verb in `crates/cli/src/cmd/`
 - [ ] a place pane: `PaneKind`, `just contract-schema`, `PaneBody`, the
   cloud pin
+- [ ] a frame on another site: its origins in a proto table the CSP reads,
+  and the cloud pin (step 8)
+- [ ] `native/ios/Arugula/WorkLevel.swift`: an SF Symbol for a new glyph
 - [ ] a Labs flag: its `KINDS` row's `flag`, its `Flagged` registration
   in `crates/arugulad-labs/src/lib.rs`, and its chunk in
   `web/src/shell/blocks/lazy.ts`

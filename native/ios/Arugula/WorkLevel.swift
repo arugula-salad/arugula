@@ -547,6 +547,7 @@ struct BlockCard: View {
         case "doc": return "doc.richtext"
         case "chat", "team_chat": return "bubble.left.and.bubble.right"
         case "board": return "rectangle.split.3x1"
+        case "embed": return "rectangle.inset.filled"
         default: return "square.dashed"
         }
     }

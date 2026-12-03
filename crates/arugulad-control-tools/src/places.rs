@@ -121,6 +121,7 @@ fn block_is(t: BlockType) -> (&'static str, Option<&'static str>) {
         BlockType::Doc => ("a Doc", Some("doc")),
         BlockType::Board => ("a board block", None),
         BlockType::TeamChat => ("a team chat block", None),
+        BlockType::Embed => ("an embed block", None),
         _ => ("another kind of block", None),
     }
 }
