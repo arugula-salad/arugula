@@ -639,6 +639,7 @@ async fn a_lead_starts_agents_on_another_machine_within_the_grant() {
     let (status, said) = start(ticket(&url, &b_id, &b_id, |_| {}), None);
     assert_eq!(status, 403);
     assert!(said.contains("remote input is off"), "{said}");
+    assert!(said.contains("arugulad sharing remote-input on"), "{said}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

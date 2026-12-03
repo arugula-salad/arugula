@@ -120,7 +120,10 @@ impl Daemon {
             };
             match got {
                 Some(r) if r >= role => {}
-                Some(_) => return Some("you're watching this session; you can't type or change it".into()),
+                Some(_) => {
+                    let why = "you're watching this session; you can't type or change it";
+                    return Some(arugula_proto::sharing::watching(why, self.config.acl.input_off_holds(who)));
+                }
                 None => return Some(format!("no pane %{p}")),
             }
         }

@@ -169,7 +169,7 @@ pub async fn check(State(app): State<Arc<App>>, req: Request, next: Next) -> Res
     match policy(req.method(), req.uri().path()) {
         Policy::Anyone | Policy::Handler => next.run(req).await,
         Policy::Owner => refuse(StatusCode::FORBIDDEN, "only the owner can do that"),
-        Policy::On(pane, need) => match app.mux.api(|r| Api::RoleOn(who, pane, r)).await.flatten() {
+        Policy::On(pane, need) => match app.mux.api(|r| Api::RoleOn(who.clone(), pane, r)).await.flatten() {
             Some((r, floor)) if r >= need => {
                 if let Some(f) = floor
                     && let Err(why) = from_now(req.uri().path(), req.uri().query().unwrap_or(""), f)
@@ -186,7 +186,12 @@ pub async fn check(State(app): State<Arc<App>>, req: Request, next: Next) -> Res
                 }
                 next.run(req).await
             }
-            Some(_) => refuse(StatusCode::FORBIDDEN, "you're watching this session; you can't change it"),
+            Some(_) => {
+                let input_off = app.acl.input_off_holds(&who);
+                let why =
+                    arugula_proto::sharing::watching("you're watching this session; you can't change it", input_off);
+                refuse(StatusCode::FORBIDDEN, &why)
+            }
             None => refuse(StatusCode::NOT_FOUND, "no such pane"),
         },
     }

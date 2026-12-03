@@ -213,7 +213,7 @@ pub async fn start_here(
         return Err(forbid("this start isn't the one its ticket names (board, rung, issue and recipe)"));
     }
     if !arugula_proto::sharing::remote_input(app.control.state_dir()) {
-        return Err(forbid("remote input is off on this machine, so nobody starts agents here through control"));
+        return Err(forbid(&arugula_proto::sharing::remote_input_off("nobody starts agents here through control")));
     }
     if s.prompt.trim().is_empty() {
         return Err((StatusCode::BAD_REQUEST, "give the agent a prompt".into()));
