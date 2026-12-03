@@ -1,7 +1,7 @@
 // The Overview's Needs you (Lift 4, #1480), this project's slice of the
 // Inbox, as kit NeedRows in the right third: a row expands in place and
 // answers there (a pane's permission or gate on its machine, an approval and a
-// to-do through the Inbox), then stays as a receipt; a teammate's asks fold
+// to-do through the Inbox), then shows a receipt for a few seconds and leaves (#1827); a teammate's asks fold
 // into "N asks for Jo"; To do follows the asks, its how in a well and a note;
 // alerts aren't here; the keys j k e y x D n ↵ move, expand, answer and
 // open; moving to a pane's ask peeks its session in the panel.
@@ -122,7 +122,7 @@ async function permission(page: Page, term: number): Promise<string> {
 test.describe("on a computer", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("a pane's permission expands in place and is allowed in the row, on its machine; it stays as a receipt", async ({ page }, info) => {
+  test("a pane's permission expands in place and is allowed in the row, on its machine; it shows a receipt", async ({ page }, info) => {
     const { term } = await overview(page);
     const dir = await permission(page, term);
     try {
@@ -145,7 +145,7 @@ test.describe("on a computer", () => {
       await allow.click();
       // Answered on its machine: the hook returned and the shell went on.
       await expect.poll(() => page.evaluate(async (p) => (await fetch(`/api/panes/${p}/capture?format=text`)).text(), term), { timeout: 15_000 }).toContain("hook-done-42");
-      // A receipt where it was, though the Inbox drops it.
+      // A receipt where it was for a few seconds, though the Inbox drops it.
       await say(page, []);
       await expect(r).toContainText(/Allow by you/);
       await expect(r.getByRole("button", { name: /^Allow/ })).toHaveCount(0);
@@ -211,6 +211,23 @@ test.describe("on a computer", () => {
     await r.getByRole("button", { name: /^Start/ }).click();
     await expect.poll(() => posted(page)).toEqual([{ id: APPROVAL.id, choice: "Start" }]);
     await expect(r).toContainText(/Start by you/);
+  });
+
+  test("an answered ask shows its ✓ for a few seconds, then leaves on its own, with no reload; one answered elsewhere leaves too (Arugula #1827)", async ({ page }) => {
+    await overview(page);
+    const other = item("prp_other", "approval", "Close the stale sessions?", { answer: { via: "card", options: ["Close", "Not now"] } });
+    await say(page, [APPROVAL, other]);
+    const r = row(page, APPROVAL.id);
+    await r.locator("button[aria-expanded]").first().click();
+    await r.getByRole("button", { name: /^Start/ }).click();
+    await expect.poll(() => posted(page)).toEqual([{ id: APPROVAL.id, choice: "Start" }]);
+    await expect(r).toContainText(/Start by you/);
+    // Gone within about 5 s, though the Inbox still lists it.
+    await expect(r).toHaveCount(0, { timeout: 5_000 });
+    await expect(row(page, other.id)).toBeVisible();
+    // Answered on another device, or withdrawn by its agent: the Inbox drops it, and so does the list.
+    await say(page, []);
+    await expect(row(page, other.id)).toHaveCount(0, { timeout: 5_000 });
   });
 
   test("one count for asks, to-dos and the reviews asked of you; a review is a row with Open to its PR (Arugula #1654)", async ({ page }) => {

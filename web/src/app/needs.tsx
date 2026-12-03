@@ -310,23 +310,44 @@ export interface Tabbed {
   go: () => void;
 }
 
+/** How long an answered row shows its ✓ before it leaves the list. */
+const RECEIPT_MS = 3000;
+
 /** A list of the Inbox's rows, answered in place, and its keys. `peek` is
  * told of the row the keys move to; `goes`, the footer shows `↵`'s chip
  * (where going there is the point: the Inbox). Give `order` the rows as
  * they're drawn, every render. */
 export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, refOf }: { me: string | null | undefined; fleet: Fleet | null; toast: (text: string) => void; peek?: (i: InboxItem) => void; goes?: boolean; tabOf?: (i: InboxItem) => Tabbed | null; keyed?: boolean; refOf?: (i: InboxItem) => string | undefined }) {
-  // Answered rows stay where they were, as receipts, while the page is up.
+  // Answered rows stay where they were, as receipts, for a few seconds, then leave (Arugula #1827).
   const [receipts, setReceipts] = useState<ReadonlyMap<string, { item: InboxItem; receipt: Receipt }>>(new Map());
   const [open, setOpen] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  // What was dismissed or answered here, by its id and when it was asked: a later ask with the same id still shows.
+  const [gone, setGone] = useState<ReadonlyMap<string, number>>(new Map());
   // A board ask's row, as its board reads it (by the ask's id): its why and recommendation (#1580).
   const [asked, setAsked] = useState<ReadonlyMap<string, BoardRow>>(new Map());
   const reading = useRef(new Set<string>());
+  const leaving = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => () => leaving.current.forEach(clearTimeout), []);
+
+  /** An answered row, as its receipt, until it leaves on its own. */
+  const answered = (i: InboxItem, receipt: Receipt) => {
+    setReceipts((m) => new Map(m).set(i.id, { item: i, receipt }));
+    const t = setTimeout(() => {
+      leaving.current.delete(t);
+      setGone((g) => new Map(g).set(i.id, i.since));
+      setReceipts((m) => {
+        const next = new Map(m);
+        next.delete(i.id);
+        return next;
+      });
+    }, RECEIPT_MS);
+    leaving.current.add(t);
+  };
 
   /** The server's list without what was dismissed, with the answered ones kept in their place. */
-  const kept = (live: InboxItem[]) => [...live.filter((i) => !receipts.has(i.id) && !gone.has(i.id)), ...[...receipts.values()].map((r) => r.item)].sort((a, b) => a.since - b.since);
+  const kept = (live: InboxItem[]) => [...live.filter((i) => !receipts.has(i.id) && gone.get(i.id) !== i.since), ...[...receipts.values()].map((r) => r.item)].sort((a, b) => a.since - b.since);
 
   const pick = (i: InboxItem | undefined, expand = true) => {
     if (!i) return;
@@ -354,7 +375,7 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
       // Gone from every page's list at once, not only this one's.
       reloadInbox();
       const receipt = await receiptOf(i, i.kind === "board_ask" ? o.id || o.label : o.label);
-      setReceipts((m) => new Map(m).set(i.id, { item: i, receipt }));
+      answered(i, receipt);
       setOpen(null);
     } catch (e) {
       toast(`Couldn't answer it: ${(e as Error).message}`);
@@ -372,7 +393,7 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
       if (err) throw new Error(err);
       reloadInbox();
       const receipt = await receiptOf(i, action === "answer" ? "answered" : "skipped");
-      setReceipts((m) => new Map(m).set(i.id, { item: i, receipt }));
+      answered(i, receipt);
       setOpen(null);
     } catch (e) {
       toast(`Couldn't answer it: ${(e as Error).message}`);
@@ -386,7 +407,7 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     setBusy(i.id);
     try {
       await markItem(i.id, { done: true });
-      setGone((s) => new Set([...s, i.id]));
+      setGone((g) => new Map(g).set(i.id, i.since));
     } catch (e) {
       toast(`Couldn't dismiss it: ${(e as Error).message}`);
     } finally {

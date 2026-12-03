@@ -144,7 +144,7 @@ for (const [name, viewport] of [
   test.describe(name, () => {
     test.use({ viewport });
 
-    test("a to-do is answered in its row with a note, and stays as a dim receipt read from its record, as does its card in the panel", async ({ page }, info) => {
+    test("a to-do is answered in its row with a note, and shows a dim receipt read from its record, as does its card in the panel", async ({ page }, info) => {
       await overview(page);
       await staffTodo(page);
       const r = await open(page);
