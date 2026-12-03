@@ -169,7 +169,7 @@ pub enum SharingSetting {
     /// Whether this machine's agents may send feedback to Arugula. On by
     /// default; `ARUGULA_FEEDBACK=off` turns it off too.
     AgentFeedback,
-    /// Whether the chief of staff acts alone here (Arugula #1771): closes
+    /// Whether the chief of staff acts alone here: closes
     /// the agents its own cards started, reads any pane and reruns failed
     /// checks with no card. On by default; off pauses it.
     ChiefAlone,
