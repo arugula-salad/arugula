@@ -43,7 +43,7 @@ import { permissionTarget } from "../shell/ui/answer-card";
 import { answerItem, forTeammate, markItem, memberName, reloadInbox } from "../platform/inbox";
 import { names } from "../platform/links";
 import { go, pathOf } from "../platform/router";
-import { seenTab } from "../shared/place-layout";
+import { atTab, seenTab } from "../shared/place-layout";
 
 /** Kinds that are alerts, not asks (#1393): the Inbox lists them, uncounted; Needs you doesn't. */
 export const ALERTS = new Set(["checks_failed", "run_failed", "agent_failed"]);
@@ -304,7 +304,8 @@ function looked(i: InboxItem) {
 }
 
 /** Where Open goes, its source (Arugula #1654): a board's ask, its row on
- * its board, where its Needs you shows it open (#1580); a pane's prompt or a
+ * its board, where its Needs you shows it open (#1580); what an agent put
+ * in a tab for you, its place's page at that tab (#1882); a pane's prompt or a
  * to-do, its agent on its machine; an approval, the staff room at its card;
  * anything else (a PR, an issue, a deploy, a Doc), its address. A teammate's
  * card has no address (Arugula #1469), and goes nowhere. */
@@ -312,6 +313,7 @@ export function whereOf(i: InboxItem): string {
   const { board, project, id, machine, pane, room, seq, url } = i.subject;
   if (!url) return "";
   if (i.kind === "board_ask" && board && project) return `${pathOf({ page: "board", project, board }, names)}#row=${encodeURIComponent(id)}`;
+  if (i.kind === "for_you" && i.subject.tab && url.startsWith("/")) return atTab(url, i.subject.tab);
   const n = Number(String(pane ?? "").replace(/^%/, ""));
   if ((i.subject.type === "pane" || i.kind === "todo") && machine && pane && Number.isInteger(n)) return pathOf({ page: "find", what: "machines", at: { at: "machine", machine, pane: n } }, names);
   if ((i.kind === "approval" || i.kind === "todo") && project && room && seq !== undefined) return pathOf({ page: "chat", project, room, msg: seq }, names);

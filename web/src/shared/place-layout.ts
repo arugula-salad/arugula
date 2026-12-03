@@ -8,6 +8,13 @@
 // - Busy: if the person typed, scrolled, clicked or switched a tab in the
 //   last 4 seconds, a pane an agent opens arrives without motion and with a
 //   dot (`quiet`), until they look at it.
+// - Else a pane or tab an agent opens plays the kit's news once (`arrive`,
+//   Arugula #1882): the pane, where it's drawn, and the new tab's chip, or
+//   the chip of the tab it went into if that tab isn't the one shown. Never
+//   one the person opened, and not with Motion off (./kit/news.ts).
+// - A link names a tab with `#tab=` (a Needs you row's for its `for_you`
+//   tab): the page shows it once the record is read, its first pane
+//   focused (`useNamedTab`).
 // - A terminal pane and its shell go together (Arugula #1863), as a tab
 //   and its panes do in Machines: the shell gone from its machine closes
 //   its pane, and closing the pane (or its tab) ends a shell the place
@@ -15,12 +22,13 @@
 //   (one picked from your machines, open in Machines or another place)
 //   only loses this view of it.
 
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { LayoutChange, LayoutChanged, LayoutPane, PlaceLayout } from "./proto";
 import { chat } from "./chat-store";
 import { platformFetch, refusalOf } from "./maintenance";
 import { usePlatformApi } from "./platform-api";
 import { arrangeNew, placeIn, settle, withWeights } from "./place-tree";
+import { play } from "./kit/news";
 
 /** The place's own tab, always first (`HOME_TAB`). */
 export const HOME = "home";
@@ -214,8 +222,6 @@ export interface Arranged {
   read: boolean;
   /** Panes an agent opened since the page read the record while the person was busy: their dot, until looked at. */
   quiet: ReadonlySet<string>;
-  /** Panes an agent opened since the page first read it (they slide in). */
-  arrived: ReadonlySet<string>;
   /** Look at a pane: its dot goes. */
   seen: (pane: string) => void;
   /** Send a change; the record it answers replaces this one. Null on a refusal, said by `refused`. */
@@ -226,8 +232,9 @@ export interface Arranged {
 export function usePlaceLayout(place: string | null, refused: (why: string) => void): Arranged {
   const [layout, setLayout] = useState<PlaceLayout | null>(null);
   const [quiet, setQuiet] = useState<ReadonlySet<string>>(new Set());
-  const [arrived, setArrived] = useState<ReadonlySet<string>>(new Set());
-  const known = useRef<Set<string> | null>(null);
+  const known = useRef<{ panes: Set<string>; tabs: Set<string> } | null>(null);
+  /** What an agent opened in the record just taken, to play once it's drawn. */
+  const news = useRef<{ panes: { id: string; tab: string }[]; tabs: string[] }>({ panes: [], tabs: [] });
   const rev = useRef(-1);
   /** The platform has no layouts yet (404): changes are this page's alone. */
   const here = useRef(false);
@@ -237,17 +244,16 @@ export function usePlaceLayout(place: string | null, refused: (why: string) => v
   const take = (l: PlaceLayout, mine = false) => {
     if (l.rev < rev.current) return;
     rev.current = l.rev;
-    const ids = panesOf(l).map((p) => p.pane);
-    // New panes an agent opened (not this page's own change): quiet if the person is busy.
+    const all = panesOf(l);
+    // New panes and tabs an agent opened (not this page's own change): quiet if the person is busy, else they play.
     if (known.current && !mine) {
-      const fresh = ids.filter((p) => !known.current!.has(p.id) && p.opened_by.machine);
-      if (fresh.length) {
-        const ids = fresh.map((p) => p.id);
-        setArrived((s) => new Set([...s, ...ids]));
-        if (busy()) setQuiet((s) => new Set([...s, ...ids]));
-      }
+      const was = known.current;
+      const fresh = all.filter((p) => !was.panes.has(p.pane.id) && p.pane.opened_by.machine);
+      const tabs = l.tabs.filter((t) => !was.tabs.has(t.id) && t.opened_by.machine).map((t) => t.id);
+      if (busy()) fresh.length && setQuiet((s) => new Set([...s, ...fresh.map((p) => p.pane.id)]));
+      else news.current = { panes: [...news.current.panes, ...fresh.map((p) => ({ id: p.pane.id, tab: p.tab }))], tabs: [...news.current.tabs, ...tabs] };
     }
-    known.current = new Set(ids.map((p) => p.id));
+    known.current = { panes: new Set(all.map((p) => p.pane.id)), tabs: new Set(l.tabs.map((t) => t.id)) };
     now.current = l;
     setLayout(l);
   };
@@ -318,12 +324,24 @@ export function usePlaceLayout(place: string | null, refused: (why: string) => v
     }
   };
   useEffect(() => machines?.watch(() => look.current()), [machines]);
+  // What an agent opened, drawn now: its news, once.
+  useLayoutEffect(() => {
+    const { panes, tabs } = news.current;
+    if (!panes.length && !tabs.length) return;
+    news.current = { panes: [], tabs: [] };
+    const chips = new Set(tabs);
+    for (const p of panes) {
+      const el = document.querySelector(`[data-place-pane="${CSS.escape(p.id)}"]`);
+      if (el) play(el, "arrive");
+      else chips.add(p.tab);
+    }
+    for (const t of chips) play(document.querySelector(`[data-place-tabs] [data-tab="${CSS.escape(t)}"]`), "arrive");
+  }, [layout]);
   useEffect(() => look.current(), [layout]);
   return {
     layout: layout ?? blank(place ?? ""),
     read: layout !== null,
     quiet,
-    arrived,
     seen: (pane) => quiet.has(pane) && setQuiet((s) => new Set([...s].filter((p) => p !== pane))),
     change: async (c) => {
       const was = now.current;
@@ -333,4 +351,28 @@ export function usePlaceLayout(place: string | null, refused: (why: string) => v
       return r;
     },
   };
+}
+
+/** The tab a link names (`#tab=tab_…`, a Needs you row's), or null. */
+export const tabInHash = (hash: string): string | null => hash.match(/^#tab=([A-Za-z0-9_-]+)/)?.[1] ?? null;
+
+/** `url` (a place's page) at its tab `tab`. */
+export const atTab = (url: string, tab: string) => `${url.split("#")[0]}#tab=${encodeURIComponent(tab)}`;
+
+/** The tab this page's link named (`#tab=`, Arugula #1882), shown once
+ * the record is read and has it: `show` is given it and its first pane,
+ * to focus. Read as the page opens, and taken off the address after. */
+export function useNamedTab(arranged: Arranged, show: (tab: string, pane: string | null) => void) {
+  const [named] = useState(() => (typeof location === "undefined" ? null : tabInHash(location.hash)));
+  const done = useRef(false);
+  useEffect(() => {
+    if (!named || done.current || !arranged.read) return;
+    done.current = true;
+    if (tabInHash(location.hash) === named) history.replaceState(history.state, "", location.pathname + location.search);
+    const t = arranged.layout.tabs.find((x) => x.id === named);
+    if (!t) return;
+    const pane = t.panes[0]?.id ?? null;
+    show(t.id, pane);
+    if (pane) requestAnimationFrame(() => document.querySelector(`[data-place-pane="${CSS.escape(pane)}"]`)?.scrollIntoView({ block: "nearest" }));
+  }, [arranged.read, arranged.layout]);
 }

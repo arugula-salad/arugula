@@ -208,7 +208,7 @@ export function forYou(items: InboxItem[], place: string): InboxItem[] {
 }
 
 /** A pane as the kit draws it, from the record. */
-export function paneItem(p: LayoutPane, o: { body: ComponentChildren; above?: ComponentChildren; meta: string; dot: boolean; arriving: boolean; mine: boolean; agent?: string; move?: () => void; max: () => void; close: () => void; restore?: { name: string; run: () => void } }): PaneItem {
+export function paneItem(p: LayoutPane, o: { body: ComponentChildren; above?: ComponentChildren; meta: string; dot: boolean; mine: boolean; agent?: string; move?: () => void; max: () => void; close: () => void; restore?: { name: string; run: () => void } }): PaneItem {
   return {
     id: p.id,
     title: p.title,
@@ -216,7 +216,6 @@ export function paneItem(p: LayoutPane, o: { body: ComponentChildren; above?: Co
     meta: o.meta,
     state: p.kind === "prompt" && !p.offline ? { state: "asks", word: "asks you" } : undefined,
     dot: o.dot,
-    arriving: o.arriving,
     dim: p.offline,
     size: p.size ?? undefined,
     move: o.move,
