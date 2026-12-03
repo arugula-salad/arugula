@@ -25,7 +25,7 @@ import { DocComments } from "../shared/docs/doc-comments";
 import { reachOf } from "../shared/docs/doc-reach";
 import { DocError, projectDocs } from "../shared/docs/store";
 import { stateOf, useProjectImages } from "../shared/docs/project-docs";
-import { whoLabel } from "../shared/issues/text";
+import { makerLabel } from "../shared/issues/text";
 import { setProtoOrigin } from "../shared/ui/prototype-frame";
 
 /** What the page tells the app: a link to open natively, or that it can't
@@ -160,7 +160,7 @@ function Page({ project, doc }: { project: string; doc: string }) {
           load={images.load}
           cached={images.cached}
           link="page"
-          byline={<span data-doc-maker>{whoLabel(shown.view.doc.author, shown.view.doc.agent, (a) => names.get(a))}</span>}
+          byline={<span data-doc-maker>{makerLabel(shown.view.doc.author, shown.view.doc.agent, (a) => names.get(a))}</span>}
         />
       </DocComments>
     </main>
