@@ -236,6 +236,20 @@ pub async fn start_session(app: &Arc<App>, ask: Ask, workspace: &str) -> Result<
     Ok(SessionStarted { workspace: s.workspace.unwrap_or(w.name), session: s.session, room: s.room, said })
 }
 
+/// The Cloud workspace a board start's `to` names, by name or `hw_…` id
+/// (Arugula #1876): a board's issue agent there is an agent session, so
+/// the start takes [`start_session`]'s path, not a block on its box, which
+/// refuses another account's ticket. `None`: `to` is this machine, or no
+/// workspace of the person's (or control didn't answer).
+pub async fn workspace_named(app: &Arc<App>, to: &str) -> Option<String> {
+    let e = app.control.enrolled()?;
+    let to = to.trim();
+    if to.is_empty() || to == e.keys.id() || to == app.hosts.name() {
+        return None;
+    }
+    crate::mcp::hosted::find_workspace(&app.control, to).await.ok().map(|w| w.id)
+}
+
 /// Tell control the start with ticket `jti` for `board` opened no agent
 /// block: its slot under the grant is free. Best effort: a control from
 /// before it (404) frees it when the ticket runs out.

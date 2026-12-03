@@ -536,6 +536,8 @@ pub struct StartAgentArgs {
     /// that Cloud workspace if the grant names it (woken if it's paused):
     /// it works in the issue's thread, where your posts are its prompts,
     /// and its PR is sent from its card. Only prompt, issue and take apply.
+    /// The answer has no block then: agent_session has its ses_…, and you
+    /// follow it in the issue's thread or with wait {agent_session}.
     #[serde(default)]
     pub board: Option<String>,
     /// With board and issue: the Cloud workspace to run the issue's agent
@@ -545,7 +547,7 @@ pub struct StartAgentArgs {
     pub cloud_workspace: Option<String>,
     /// With board: another of your machines to start it on, by name or id.
     /// Default: this one. One that's offline is refused, naming the grant's
-    /// machines that are online.
+    /// machines that are online. A Cloud workspace is as cloud_workspace.
     #[serde(default)]
     pub to: Option<String>,
     /// With issue (also with board): take the row over when another machine's agent works it, or another session holds it (the one that last started an agent on it, until the issue closes or it lets go with board_write release_row). Without it, the start is refused, naming who holds it; with it, that agent is folded under "earlier agents", this session holds the row, and the session that held it is told.
@@ -3869,7 +3871,13 @@ impl ToolCall<'_, '_> {
             format!(
                 "Started an agent in %{block}{tail}; wait on it (until needs_input or idle): the answer has its last message and the work it left; read_output for its transcript"
             ),
-            results::StartedAgent { block, issue: on, chief_of_staff, mcp: Some(self.started_mcp(block).await) },
+            results::StartedAgent {
+                block: Some(block),
+                issue: on,
+                chief_of_staff,
+                mcp: Some(self.started_mcp(block).await),
+                agent_session: None,
+            },
         )
     }
 
@@ -4115,9 +4123,17 @@ impl ToolCall<'_, '_> {
         let blank = |o: Option<String>| o.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
         let ask_board = a.board.clone().unwrap_or_default().trim().to_owned();
         let ask_issue = blank(a.issue.clone());
-        let workspace = blank(a.cloud_workspace.clone());
+        let mut to = blank(a.to);
+        let mut workspace = blank(a.cloud_workspace.clone());
+        // `to` a Cloud workspace is a start on it (Arugula #1876).
+        if workspace.is_none()
+            && let Some(t) = &to
+            && let Some(w) = arugulad_base::ladder::workspace_named(self.app, t).await
+        {
+            (workspace, to) = (Some(w), None);
+        }
         let ask = arugulad_base::ladder::Ask {
-            machine: blank(a.to),
+            machine: to,
             board: ask_board.clone(),
             rung: None,
             issue: blank(a.issue),
@@ -4135,15 +4151,8 @@ impl ToolCall<'_, '_> {
         };
         if let Some(w) = workspace {
             let s = arugulad_base::ladder::start_session(self.app, ask, &w).await?;
-            let text = match &s.session {
-                Some(ses) => format!(
-                    "Started {ses}, the issue's agent session on Cloud workspace {}, under the board's grant: it works in the issue's thread, where your posts are its prompts, and its PR is sent from its card. {}",
-                    s.workspace,
-                    s.said.join(" ")
-                ),
-                None => format!("No agent session started on {}: {}", s.workspace, s.said.join(" ")),
-            };
-            return done(text, s);
+            let (text, started) = session_started(s, &ask_board, ask_issue.as_deref().unwrap_or_default());
+            return done(text, started);
         }
         let started = arugulad_base::ladder::start(self.app, ask).await?;
         // Opened here, it's this caller's: it reads and closes what it
@@ -4404,10 +4413,11 @@ impl ToolCall<'_, '_> {
         done(
             format!("Started a chat in %{block}; wait on it (until idle), then read_output for its answer"),
             results::StartedAgent {
-                block,
+                block: Some(block),
                 issue: None,
                 chief_of_staff: None,
                 mcp: Some(self.started_mcp(block).await),
+                agent_session: None,
             },
         )
     }
@@ -4783,6 +4793,48 @@ fn started_on(issue: &str, how: &str, boards: Vec<arugulad_base::board_attach::W
     results::StartedOn { issue: issue.to_owned(), boards, said }
 }
 
+/// What a board's start on a Cloud workspace answers (Arugula #1878): the
+/// agent session it started, on the row of `issue` on `board`, and how the
+/// lead follows it.
+fn session_started(
+    s: arugulad_base::ladder::SessionStarted,
+    board: &str,
+    issue: &str,
+) -> (String, results::StartedAgent) {
+    let said = s.said.join(" ");
+    let (text, follow) = match &s.session {
+        Some(ses) => {
+            let follow = format!(
+                "Follow it in {issue}'s thread (read_thread room {}): your posts there are its prompts. wait {{agent_session: [\"{ses}\"]}} until it finishes a turn",
+                s.room
+            );
+            let text = format!(
+                "Started {ses}, {issue}'s agent session on Cloud workspace {}, on its row of board {board}, under the board's grant; its PR is sent from its card. {follow}. {said}",
+                s.workspace
+            );
+            (text, Some(follow))
+        }
+        None => (format!("No agent session started on {}: {said}", s.workspace), None),
+    };
+    let agent_session = results::StartedSession {
+        session: s.session,
+        cloud_workspace: s.workspace,
+        board: board.to_owned(),
+        issue: issue.to_owned(),
+        room: s.room,
+        said: s.said,
+        follow,
+    };
+    let started = results::StartedAgent {
+        block: None,
+        issue: None,
+        chief_of_staff: None,
+        mcp: None,
+        agent_session: Some(agent_session),
+    };
+    (text.trim_end().to_owned(), started)
+}
+
 /// The branch a worktree is made on when `start_agent` is given an issue and
 /// no branch: `feat/357-` and up to six words of `text` (the title, else the
 /// prompt).
@@ -4957,6 +5009,52 @@ mod tests {
         assert_eq!(suggest_branch(357, "Plane: the connect form's fields"), "feat/357-plane-the-connect-form-s-fields");
         assert_eq!(suggest_branch(12, "  Fix it!! "), "feat/12-fix-it");
         assert_eq!(suggest_branch(5, "???"), "feat/5");
+    }
+
+    /// Arugula #1878: a board's start on a Cloud workspace answers with the
+    /// agent session it started, no block, and fits start_agent's
+    /// `outputSchema`; it says how to follow the session. One that didn't
+    /// start fits too.
+    #[test]
+    fn a_session_start_fits_start_agents_schema() {
+        let schema = Value::Object((*output_schema::<results::StartedAgent>()).clone());
+        let fits = |text: String, started: results::StartedAgent| {
+            let sent = done(text, started).unwrap();
+            if let Err(e) = arugula_testkit::schema::conforms(&sent, &schema) {
+                panic!("{sent} doesn't fit start_agent's schema: {e}\n{schema:#}");
+            }
+            sent
+        };
+        let s = arugulad_base::ladder::SessionStarted {
+            workspace: "arugula-dev-2".into(),
+            session: Some("ses_f0864bb4".into()),
+            room: "iss_1871".into(),
+            said: vec![],
+        };
+        let (text, started) = session_started(s, "brd_1", "#1871");
+        let sent = fits(text, started);
+        assert!(sent.get("block").is_none(), "{sent}");
+        let ses = &sent["agent_session"];
+        assert_eq!(
+            (&ses["session"], &ses["cloud_workspace"], &ses["board"], &ses["issue"], &ses["room"]),
+            (&json!("ses_f0864bb4"), &json!("arugula-dev-2"), &json!("brd_1"), &json!("#1871"), &json!("iss_1871"))
+        );
+        let follow = ses["follow"].as_str().unwrap();
+        assert!(
+            follow.contains("read_thread room iss_1871") && follow.contains("wait {agent_session: [\"ses_f0864bb4\"]}")
+        );
+        assert!(sent["summary"].as_str().unwrap().contains(follow), "{sent}");
+
+        let s = arugulad_base::ladder::SessionStarted {
+            workspace: "arugula-dev-2".into(),
+            session: None,
+            room: "iss_1871".into(),
+            said: vec!["It asks the owner which repo.".into()],
+        };
+        let (text, started) = session_started(s, "brd_1", "#1871");
+        let sent = fits(text, started);
+        assert_eq!(sent["summary"], "No agent session started on arugula-dev-2: It asks the owner which repo.");
+        assert!(sent["agent_session"].get("follow").is_none());
     }
 
     /// #580: an `outputSchema` is an object at the root (MCP's rule) that
