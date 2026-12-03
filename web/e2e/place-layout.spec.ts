@@ -546,6 +546,57 @@ test("New shell on a machine starts a shell there and places it; one the machine
   await expect(sheet).toHaveCount(0);
 });
 
+/** A shell on the suite's daemon, started there as Machines starts one, shown beside the board: its pane there, and its pane in the layout. */
+async function shellBeside(page: Page, l: FakeLayouts): Promise<{ pane: number; shown: string }> {
+  const pane = await page.evaluate(async () => (await (await fetch("/api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()).pane as number);
+  const shown = await l.lead({ kind: "terminal", ref: `%${pane}`, title: "dust shell", machine: "m_suite" });
+  return { pane, shown: shown.pane };
+}
+/** A new shell started in the board with Open anything: its pane on the daemon, and its pane in the layout. */
+async function newShellHere(page: Page, l: FakeLayouts): Promise<{ pane: number; shown: string }> {
+  await page.locator("[data-place-add]").click();
+  await page.locator('[data-add-pane-sheet] [data-open-anything-row="new:m_suite"] .k-row-line').click();
+  await expect.poll(() => panesOfFake(l).find((p) => p.kind === "terminal")).toBeTruthy();
+  const p = panesOfFake(l).find((p) => p.kind === "terminal")!;
+  return { pane: Number(p.ref.slice(1)), shown: p.id };
+}
+const panesOfFake = (l: FakeLayouts) => l.layout.tabs.flatMap((t) => t.panes);
+const onDaemon = async (page: Page) => ((await (await page.request.get("/api/panes")).json()) as { id: number }[]).map((p) => p.id);
+const suiteMachine = (page: Page) => page.addInitScript(() => void ((window as unknown as { __machines: unknown }).__machines = [{ machine: "m_suite", name: "dust" }]));
+
+test("a terminal's shell exiting closes its pane in the board, as on Machines (Arugula #1863)", async ({ page }) => {
+  await suiteMachine(page);
+  const l = await openBoard(page);
+  const { shown } = await shellBeside(page, l);
+  const term = page.locator(`[data-layout-pane="${shown}"] [data-live-slot] .xterm`);
+  await expect(term).toBeVisible();
+  await term.click();
+  await page.keyboard.type("exit\n");
+  await expect.poll(() => l.posted).toContainEqual({ op: "close", pane: shown });
+  await expect(page.locator(`[data-layout-pane="${shown}"]`)).toHaveCount(0);
+});
+
+test("closing the pane of a shell the board started ends the shell, as on Machines (Arugula #1863)", async ({ page }) => {
+  await suiteMachine(page);
+  const l = await openBoard(page);
+  const { pane: shell, shown } = await newShellHere(page, l);
+  await expect(page.locator(`[data-layout-pane="${shown}"] [data-live-slot] .xterm`)).toBeVisible();
+  await expect.poll(() => onDaemon(page)).toContain(shell);
+  await page.locator(`[data-layout-pane="${shown}"] [data-pane-close]`).click();
+  await expect.poll(() => onDaemon(page)).not.toContain(shell);
+});
+
+test("closing the pane of a shell the board didn't start (one from Machines) leaves the shell running (Arugula #1863)", async ({ page }) => {
+  await suiteMachine(page);
+  const l = await openBoard(page);
+  const { pane: shell, shown } = await shellBeside(page, l);
+  await expect(page.locator(`[data-layout-pane="${shown}"] [data-live-slot] .xterm`)).toBeVisible();
+  await page.locator(`[data-layout-pane="${shown}"] [data-pane-close]`).click();
+  await expect.poll(() => l.posted).toContainEqual({ op: "close", pane: shown });
+  await page.waitForTimeout(1_500);
+  expect(await onDaemon(page)).toContain(shell);
+});
+
 test("adding a pane is the layout's, as on Machines: no + pane in the board's header; a pane's + adds beside it, an empty tab offers one (#1589)", async ({ page }) => {
   const l = await openBoard(page);
   await expect(page.locator("[data-board-head] [data-place-add], .board-desk-head [data-place-add]")).toHaveCount(0);

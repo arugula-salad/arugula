@@ -241,12 +241,42 @@ export function machinePanes(): MachinePanes[] {
   );
 }
 
-/** A new shell on the reader's own machine `id`: its pane. */
-export async function newShell(id: string, session: AppSession | null): Promise<number> {
+/** A new shell on the reader's own machine `id`: its pane, marked as
+ * `place`'s when it's started for one. */
+export async function newShell(id: string, session: AppSession | null, place?: string): Promise<number> {
   const h = hostById(id, session);
   if (!h || !up || h.owner || h.state !== "connected") throw new Error("its machine is offline");
   const fleet = up.machines.fleet;
-  return startShell(h.name, (method, path, body) => fleet.request(h.name, method, path, body));
+  const pane = await startShell(h.name, (method, path, body) => fleet.request(h.name, method, path, body));
+  if (place) fleet.clientOf(h.name)?.intent({ op: "set_option", scope: { kind: "pane", id: pane }, name: PLACE_OPTION, value: place });
+  return pane;
+}
+
+/** Whether machine `id` still has pane `pane` (a place's terminal pane,
+ * Arugula #1863): null while the page doesn't hear from that machine. */
+export function shellHere(id: string, pane: number, session: AppSession | null): boolean | null {
+  const fleet = up?.machines.fleet;
+  const h = hostById(id, session);
+  if (!fleet || !h || h.state !== "connected") return null;
+  return fleet.panes.some((p) => p.host === h.name && p.id === pane && !p.stale);
+}
+
+/** The pane option that marks a shell as started for a place, its value
+ * the place (Arugula #1863): only such a shell ends with its pane there. */
+const PLACE_OPTION = "@place";
+
+/** End pane `pane` on machine `id` as Machines' close does, when it's a
+ * shell `place` started on the reader's own machine (Arugula #1863). A
+ * shell started anywhere else (in Machines, by an agent, for another
+ * place) only loses this view of it, as does one on a teammate's machine. */
+export async function endShell(id: string, pane: number, place: string, session: AppSession | null): Promise<void> {
+  const fleet = up?.machines.fleet;
+  const h = hostById(id, session);
+  const p = h && fleet?.panes.find((x) => x.host === h.name && x.id === pane && !x.stale);
+  if (!p || h.owner || h.state !== "connected" || p.person.kind !== "me" || kindOf(p) === "agent") return;
+  const marks = fleet!.clientOf(h.name)?.state?.options.panes?.find(([id]) => id === pane)?.[1];
+  if (marks?.[PLACE_OPTION] !== place) return;
+  await fleet!.request(h.name, OPS["pane.close"].method, opPath("pane.close", { id: pane }));
 }
 
 /** A pull request (`owner/repo#N`) as a forge block on the reader's first

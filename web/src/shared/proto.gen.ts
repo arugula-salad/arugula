@@ -5605,7 +5605,9 @@ export type OptionScope = { "kind": "global" } | { "kind": "session", "id": numb
  * with the layout; an entry goes when what it belongs to does. Only the
  * tmux front end set them, and it was removed (DECISIONS.md "The TUI and
  * tmux -CC are removed"); they stay in the protocol and the saved layout so
- * a layout and an older client still load, and nothing reads them.
+ * a layout and an older client still load. The web's places mark a shell
+ * they started with the pane option `@place` (Arugula #1863): closing its
+ * pane there ends it.
  */
 export type Options = { global?: { [key in string]: string }, sessions?: Array<[number, { [key in string]: string }]>, tabs?: Array<[number, { [key in string]: string }]>, panes?: Array<[number, { [key in string]: string }]>, };
 
@@ -7762,8 +7764,9 @@ export type State = { rev: number, sessions: Array<Session>, tabs: Array<TabView
  */
 machines: Array<Machine>, 
 /**
- * Clients' named options (tmux `@` options), per scope: unused since
- * the tmux front end was removed, kept for older clients.
+ * Clients' named options (tmux `@` options), per scope. Kept for older
+ * clients since the tmux front end was removed; the web's places mark
+ * the shells they start with the pane option `@place` (Arugula #1863).
  */
 options: Options, 
 /**
