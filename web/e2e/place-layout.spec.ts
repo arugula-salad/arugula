@@ -717,8 +717,10 @@ test("a Needs you row for a Doc put up for you lands on its board with its tab s
   const r = await l.lead(LOOK, "for_you");
   await page.addInitScript((item) => ((window as unknown as { __inbox: unknown[] }).__inbox = [item]), lookItem(r.tab));
   // Away from the board: another Doc's page, with Needs you beside it.
-  await page.goto(`/p/${P}/docs/pdc_design`);
-  await expect(page.locator('[data-doc-page="pdc_design"]')).toBeVisible();
+  await page.goto(`/p/${P}/docs/pdc_0d0e`);
+  await expect(page.locator('[data-doc-page="pdc_0d0e"]')).toBeVisible();
+  // Folded to its line there: opened.
+  await page.locator("[data-needs-list] [data-needs-unfold]").click();
   const row = page.locator(`[data-needs-list] [data-need-item="tab:${PLACE}:${r.tab}"]`);
   await row.locator("button[aria-expanded]").first().click();
   await row.getByRole("button", { name: /^Open/ }).click();
