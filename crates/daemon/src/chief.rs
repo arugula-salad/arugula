@@ -225,17 +225,33 @@ pub fn card_started(kind: BlockType, by: Option<&StartedBy>, chief: &Chief) -> b
 /// `close` from `me`, refused as another tab's (Arugula #1771): `Ok(None)`
 /// when `me` isn't a chief of staff or `id` isn't a block its card started
 /// (the refusal stands), `Err` when it is but it may not now (paused, or
-/// the day's budget spent), else the chief and the block's name, to
-/// [`record`] once it's closed.
+/// the day's budget spent), else the chief and what it did, to [`record`]
+/// once it's closed. A display block one of those agents opened counts too.
 pub async fn closes(app: &App, me: PaneId, id: PaneId) -> Result<Option<(Chief, String)>, String> {
     let Some(chief) = of(app, me).await else { return Ok(None) };
     let panes = app.mux.api(Api::Panes).await.unwrap_or_default();
     let Some(p) = panes.iter().find(|p| p.info.id == id) else { return Ok(None) };
-    if id == me || !card_started(p.info.kind, p.info.started_by.as_ref(), &chief) {
+    if id == me {
         return Ok(None);
     }
+    let did = if card_started(p.info.kind, p.info.started_by.as_ref(), &chief) {
+        format!("closed {}, an agent your card started", named(p))
+    } else {
+        // A PR or Doc block such an agent opened goes as it would with
+        // that agent (Arugula #1853).
+        let started = |a: &PaneId| {
+            panes
+                .iter()
+                .find(|q| q.info.id == *a)
+                .is_some_and(|q| card_started(q.info.kind, q.info.started_by.as_ref(), &chief))
+        };
+        match crate::ops::close::openers(&panes, id).iter().find(|a| started(a)) {
+            Some(a) => format!("closed {}, which %{a}, an agent your card started, opened", named(p)),
+            None => return Ok(None),
+        }
+    };
     allow(app.control.state_dir(), Alone::Close, &format!("close:%{id}"))?;
-    Ok(Some((chief, named(p))))
+    Ok(Some((chief, did)))
 }
 
 #[cfg(test)]
