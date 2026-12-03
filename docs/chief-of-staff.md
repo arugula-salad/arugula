@@ -192,7 +192,9 @@ ask, no clock.
   them to its session's name, so they outlive a restart and a new
   conversation, and a fire missed while it's down comes once when it's back.
   It never makes them again on a fresh conversation, and cancels them by id
-  when it's moved. A watch's `every` is the least gap between a standing
+  when it's moved. What no event says, like the machine's free disk, is a
+  schedule with a `check`: a shell command the daemon runs with no model,
+  waking the chief of staff only when its result changes. A watch's `every` is the least gap between a standing
   watch's fires, not a schedule, and it never makes a board, a room or an
   issue to watch it.
 

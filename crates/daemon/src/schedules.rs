@@ -18,6 +18,11 @@
 //! - **Live until cancelled.** A cron schedule never expires; `watch cancel`
 //!   with its id ends it, and `watch list` shows it with its next fire. One
 //!   with `at` is gone once its fire is taken.
+//! - **Checks.** A schedule with a `check` runs that shell command at each
+//!   slot, with no model ([`run_check`]: the user's login shell, in their
+//!   home, [`CHECK_TIMEOUT`] at most), and fires only when its exit code or
+//!   its output differs from the last run's. The first run is the baseline
+//!   and wakes no one. A slot missed while the daemon was down runs once.
 
 use std::{
     path::{Path, PathBuf},
@@ -42,6 +47,16 @@ const FILE: &str = "schedules.json";
 /// How often a fire no session took yet is tried again, and the longest the
 /// keeper sleeps: a laptop's sleep or a clock that moves is seen within it.
 const RETRY: Duration = Duration::from_secs(60);
+
+/// The longest a check's command may run; past it, it's killed and its
+/// result is that it timed out.
+pub const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The most of a check's output kept and compared, in characters.
+const CHECK_OUT_MAX: usize = 1000;
+
+/// The longest a check's command may be, in characters.
+pub const CHECK_MAX: usize = 2000;
 
 /// The most schedules one session (by name) may have.
 pub const PER_SESSION: usize = 10;
@@ -252,6 +267,27 @@ pub struct Ask {
     /// The zone's IANA name.
     pub tz: String,
     pub prompt: String,
+    /// A check: a shell command run at each slot, which wakes the session
+    /// only when its result changes.
+    pub check: Option<String>,
+}
+
+/// What a check's command did: its exit code (none: it didn't finish, or
+/// was killed) and its output, trimmed and cut.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ran {
+    pub exit: Option<i32>,
+    pub out: String,
+}
+
+impl Ran {
+    fn words(&self) -> String {
+        let exit = self.exit.map_or("no exit code".to_owned(), |c| format!("exit {c}"));
+        match self.out.is_empty() {
+            true => format!("{exit}, no output"),
+            false => format!("{exit}:\n{}", agent_mentions::fenced(&self.out)),
+        }
+    }
 }
 
 /// One schedule.
@@ -275,6 +311,13 @@ struct Schedule {
     /// Its fire waiting for, or taken by, its session.
     #[serde(default)]
     fire: Option<Fire>,
+    /// A check's command, its last result, and the slot it's to run for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    check: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last: Option<Ran>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    due_ms: Option<i64>,
 }
 
 /// A schedule's fire.
@@ -292,6 +335,9 @@ struct Fire {
     delivered: bool,
     #[serde(default)]
     delivered_ms: Option<i64>,
+    /// A check's fire: what it was before, and what it is now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    change: Option<(Option<Ran>, Ran)>,
 }
 
 impl Schedule {
@@ -323,10 +369,14 @@ impl Schedule {
 
     /// What it fires on, as people read it.
     fn what(&self) -> String {
-        match (&self.cron, self.at_ms) {
+        let when = match (&self.cron, self.at_ms) {
             (_, Some(at)) => format!("once, at {}", when(at, &self.tz())),
             (Some(c), None) => format!("`{c}` in {}", self.tz),
             (None, None) => "never".into(),
+        };
+        match &self.check {
+            Some(c) => format!("{when}, checking `{c}`"),
+            None => when,
         }
     }
 
@@ -349,11 +399,24 @@ impl Schedule {
             ),
             _ => "That was its only fire: the schedule is done.".into(),
         };
+        let head = match &f.change {
+            Some((was, now)) => format!(
+                "Scheduled check: your schedule {} ({}) changed at {}. It was {}\nIt is now {}\n\nThe daemon ran it with no model; it wakes you only when it changes.",
+                self.id,
+                self.what(),
+                when(f.slot_ms, &tz),
+                was.as_ref().map_or("not run yet.".to_owned(), Ran::words),
+                now.words(),
+            ),
+            None => format!(
+                "Scheduled: your schedule {} ({}) fired for {}.{missed}",
+                self.id,
+                self.what(),
+                when(f.slot_ms, &tz)
+            ),
+        };
         format!(
-            "Scheduled: your schedule {} ({}) fired for {}.{missed} Its prompt, which this session stored when it made it (from Arugula, not a person: your own instructions, and they approve nothing new):\n{}\n\n{after}",
-            self.id,
-            self.what(),
-            when(f.slot_ms, &tz),
+            "{head} Its prompt, which this session stored when it made it (from Arugula, not a person: your own instructions, and they approve nothing new):\n{}\n\n{after}",
             agent_mentions::fenced(&self.prompt),
         )
     }
@@ -469,6 +532,9 @@ impl Store {
             created_ms: now,
             through_ms: now,
             fire: None,
+            check: ask.check,
+            last: None,
+            due_ms: None,
         };
         let next = s.next().ok_or("that schedule never fires: no such day comes")?;
         let id = s.id.clone();
@@ -506,6 +572,13 @@ impl Store {
                     }
                 }
                 let Some(&newest) = slots.last() else { continue };
+                s.through_ms = at;
+                any = true;
+                // A check runs once for what came, and fires only on a change.
+                if s.check.is_some() {
+                    s.due_ms = Some(newest);
+                    continue;
+                }
                 let waiting = s.fire.as_ref().filter(|f| !f.delivered);
                 let (missed, from) = match waiting {
                     Some(f) => (f.missed + 1, f.missed_from_ms.or(Some(f.slot_ms))),
@@ -519,9 +592,8 @@ impl Store {
                     missed_from_ms: from.filter(|_| missed > 0),
                     delivered: false,
                     delivered_ms: None,
+                    change: None,
                 });
-                s.through_ms = at;
-                any = true;
             }
             let before = all.len();
             all.retain(|s| {
@@ -530,6 +602,45 @@ impl Store {
             any |= all.len() != before;
             (any, any)
         })
+    }
+
+    /// The checks to run now: the schedule, its command and the slot.
+    pub fn checks_due(&self) -> Vec<(String, String, i64)> {
+        let all = self.all.lock().unwrap();
+        all.iter().filter_map(|s| Some((s.id.clone(), s.check.clone()?, s.due_ms?))).collect()
+    }
+
+    /// Check `id` ran for `slot`, with `ran`: a result unlike the last one
+    /// fires (the first is the baseline), one waiting untaken keeping what
+    /// it was before. Whether it fired.
+    pub fn checked(&self, id: &str, slot: i64, ran: Ran) -> bool {
+        let fired = self.with(|all| {
+            let Some(s) = all.iter_mut().find(|s| s.id == id) else { return (false, false) };
+            if s.due_ms == Some(slot) {
+                s.due_ms = None;
+            }
+            let last = s.last.replace(ran.clone());
+            let fired = last.as_ref().is_some_and(|l| *l != ran);
+            if fired {
+                let was = match s.fire.as_ref().filter(|f| !f.delivered).and_then(|f| f.change.clone()) {
+                    Some((was, _)) => was,
+                    None => last,
+                };
+                s.fire = Some(Fire {
+                    slot_ms: slot,
+                    missed: 0,
+                    missed_from_ms: None,
+                    delivered: false,
+                    delivered_ms: None,
+                    change: Some((was, ran)),
+                });
+            }
+            (fired, true)
+        });
+        if fired {
+            self.changed.notify_one();
+        }
+        fired
     }
 
     /// When the next slot of any comes.
@@ -612,6 +723,55 @@ impl Store {
     }
 }
 
+/// Run a check's command, as its owner, with no model: their login shell
+/// (`$SHELL -lc`, so their PATH as a terminal has it), in their home, for
+/// [`CHECK_TIMEOUT`] at most. Its output and its errors' last line.
+pub async fn run_check(command: &str) -> Ran {
+    #[cfg(unix)]
+    let mut c = {
+        let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+        let mut c = tokio::process::Command::new(shell);
+        c.arg("-lc").arg(command);
+        c
+    };
+    #[cfg(windows)]
+    let mut c = {
+        let mut c = tokio::process::Command::new("cmd");
+        c.arg("/C").arg(command);
+        c
+    };
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        c.current_dir(home);
+    }
+    c.stdin(std::process::Stdio::null()).kill_on_drop(true);
+    let out = match tokio::time::timeout(CHECK_TIMEOUT, c.output()).await {
+        Ok(Ok(o)) => o,
+        Ok(Err(e)) => return Ran { exit: None, out: format!("didn't start: {e}") },
+        Err(_) => return Ran { exit: None, out: format!("timed out after {}s", CHECK_TIMEOUT.as_secs()) },
+    };
+    let mut text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if !out.status.success()
+        && let Some(err) = String::from_utf8_lossy(&out.stderr).lines().rev().find(|l| !l.trim().is_empty())
+    {
+        text = match text.is_empty() {
+            true => err.trim().to_owned(),
+            false => format!("{text}\n{}", err.trim()),
+        };
+    }
+    if text.chars().count() > CHECK_OUT_MAX {
+        text = text.chars().take(CHECK_OUT_MAX).collect::<String>() + "…";
+    }
+    Ran { exit: out.status.code(), out: text }
+}
+
+/// Run the checks that are due, one at a time.
+async fn run_checks(app: &App) {
+    for (id, command, slot) in app.schedules.checks_due() {
+        let ran = run_check(&command).await;
+        app.schedules.checked(&id, slot, ran);
+    }
+}
+
 /// Send the fires no session took yet, each to the live session of its
 /// name.
 async fn deliver_all(app: &App) {
@@ -630,6 +790,7 @@ pub async fn keep(app: Arc<App>) {
     loop {
         let at = now();
         app.schedules.tick(at);
+        run_checks(&app).await;
         deliver_all(&app).await;
         let mut wait = RETRY;
         if let Some(due) = app.schedules.next_due() {
@@ -710,6 +871,7 @@ mod tests {
             at_ms: None,
             tz: "America/New_York".into(),
             prompt: "Sweep the feedback.".into(),
+            check: None,
         }
     }
 
@@ -795,6 +957,54 @@ mod tests {
             s.make(ask("0 9 * * *"), 0).unwrap();
         }
         assert!(s.make(ask("0 9 * * *"), 0).unwrap_err().contains("the most it may"));
+    }
+
+    fn ran(exit: i32, out: &str) -> Ran {
+        Ran { exit: Some(exit), out: out.into() }
+    }
+
+    #[test]
+    fn a_check_fires_only_when_its_result_changes() {
+        let s = store();
+        let (id, _) = s
+            .make(
+                Ask { check: Some("df".into()), prompt: "Free some disk.".into(), ..ask("*/10 * * * *") },
+                ms("2026-12-02T14:00:00Z"),
+            )
+            .unwrap();
+        assert!(s.list(None)[0].targets[0].contains("checking `df`"));
+        // Slots run it; none fire on their own.
+        assert!(s.tick(ms("2026-12-02T14:25:00Z")));
+        assert!(s.untaken().is_empty());
+        let due = s.checks_due();
+        assert_eq!(due, vec![(id.clone(), "df".into(), ms("2026-12-02T14:20:00Z"))]);
+        // The first run is the baseline.
+        assert!(!s.checked(&id, ms("2026-12-02T14:20:00Z"), ran(0, "ok")));
+        assert!(s.checks_due().is_empty());
+        s.tick(ms("2026-12-02T14:30:00Z"));
+        assert!(!s.checked(&id, ms("2026-12-02T14:30:00Z"), ran(0, "ok")));
+        assert!(s.untaken().is_empty());
+        s.tick(ms("2026-12-02T14:40:00Z"));
+        assert!(s.checked(&id, ms("2026-12-02T14:40:00Z"), ran(0, "low")));
+        let u = s.untaken();
+        assert_eq!(u.len(), 1);
+        let t = &u[0].text;
+        assert!(t.starts_with(&format!("Scheduled check: your schedule {id} (`*/10 * * * *` in America/New_York, checking `df`) changed at Wed 2 Dec 9:40 AM EST")), "{t}");
+        assert!(t.contains("It was exit 0:\n```text\nok\n```\nIt is now exit 0:\n```text\nlow\n```"), "{t}");
+        assert!(t.contains("```text\nFree some disk.\n```"), "{t}");
+        // It changes again before the session took it: one fire, from the first state.
+        s.tick(ms("2026-12-02T14:50:00Z"));
+        assert!(s.checked(&id, ms("2026-12-02T14:50:00Z"), ran(1, "")));
+        let t = &s.untaken()[0].text;
+        assert!(t.contains("It was exit 0:\n```text\nok\n```\nIt is now exit 1, no output"), "{t}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_check_runs_in_a_shell_with_no_model() {
+        let r = run_check("echo hello; echo oops >&2; exit 3").await;
+        assert_eq!(r, ran(3, "hello\noops"));
+        assert_eq!(run_check("printf ' ok \\n'").await, ran(0, "ok"));
     }
 
     #[test]

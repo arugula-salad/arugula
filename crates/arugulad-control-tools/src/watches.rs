@@ -81,13 +81,13 @@ pub(crate) const KINDS: &[Kind] = &[
     },
     Kind {
         name: "schedule",
-        description: "Wake this session on a clock with a stored prompt: cron (\"47 8 * * *\") or at (\"in 1h\") in tz, kept by session name over restarts.",
+        description: "Wake this session on a clock with a stored prompt: cron (\"47 8 * * *\") or at (\"in 1h\") in tz, kept by session name over restarts; check: a model-free command; wakes on a change.",
         schema: schema_for_type::<ScheduleArgs>,
         flag: None,
     },
     Kind {
         name: "list",
-        description: "Live watches and schedules: this session's, or all of this machine's.",
+        description: "Live watches and schedules: this session's, or (all) this machine's.",
         schema: schema_for_type::<ListArgs>,
         flag: None,
     },
@@ -105,7 +105,7 @@ pub(crate) const KINDS: &[Kind] = &[
     },
     Kind {
         name: "events",
-        description: "A project's event log after a number, a line each (whole with types), cut at 24 KB.",
+        description: "A project's event log after a number, cut at 24 KB.",
         schema: schema_for_type::<EventsArgs>,
         flag: None,
     },
@@ -204,6 +204,12 @@ pub struct ScheduleArgs {
     /// to 8000 characters.
     #[serde(default)]
     pub prompt: String,
+    /// With cron: a shell command this machine runs at each slot instead,
+    /// with no model (your login shell, in your home, 60s at most), waking
+    /// you only when its exit code or output differs from the last run.
+    /// Put the threshold in it: df -g / | awk 'NR==2{print ($4<20)?"low":"ok"}'.
+    #[serde(default)]
+    pub check: Option<String>,
 }
 
 /// One id, or several. Whichever target happens first fires the watch.
@@ -535,6 +541,15 @@ async fn schedule(c: &Call<'_>, a: ScheduleArgs) -> Out {
         }
         (None, Some(w)) => (None, Some(schedules::at(w, &tz, now)?)),
     };
+    let check = a.check.map(|c| c.trim().to_owned()).filter(|c| !c.is_empty());
+    if let Some(c) = &check {
+        if at_ms.is_some() {
+            return Err("check goes with cron: it runs at each slot, and wakes you when its result changes".into());
+        }
+        if c.chars().count() > schedules::CHECK_MAX {
+            return Err(format!("check: {} characters, at most {}", c.chars().count(), schedules::CHECK_MAX));
+        }
+    }
     let prompt = a.prompt.trim().to_owned();
     if prompt.is_empty() {
         return Err("schedule needs prompt: what this session is told when it fires".into());
@@ -542,12 +557,22 @@ async fn schedule(c: &Call<'_>, a: ScheduleArgs) -> Out {
     if prompt.chars().count() > schedules::PROMPT_MAX {
         return Err(format!("prompt: {} characters, at most {}", prompt.chars().count(), schedules::PROMPT_MAX));
     }
+    // A pane of this machine's, its session's name from here: a check runs
+    // only for a session this machine has, never one named from elsewhere.
     let (session, name) = session(c).await?;
     let Some(session_name) = name else {
         return Err("a schedule finds its session by name, and this one has none: name it (/rename in Claude Code, or an agent block's session) and schedule again".into());
     };
-    let ask = schedules::Ask { session, session_name: session_name.clone(), cron, at_ms, tz: tz_name, prompt };
+    let checks = check.is_some();
+    let ask = schedules::Ask { session, session_name: session_name.clone(), cron, at_ms, tz: tz_name, prompt, check };
     let (id, next) = c.app().schedules.make(ask, now)?;
+    if checks {
+        let text = format!(
+            "Schedule {id} is live: its check first runs {}, with no model, and that run is the baseline. After that it wakes the session named {session_name:?} on this machine, with your prompt, only when the check's exit code or output changes. End your turn; don't make it again. watch list shows it, watch cancel with its id ends it.",
+            schedules::when(next, &tz)
+        );
+        return done(text, json!({ "id": id, "next_ms": next, "session_name": session_name }));
+    }
     let text = format!(
         "Schedule {id} is live: its next fire is {}. Each fire comes to the session named {session_name:?} on this machine as a follow-up with your prompt, across restarts and new conversations of that name; one missed while it's away comes once when it's back. End your turn; don't make it again. watch list shows it, watch cancel with its id ends it.",
         schedules::when(next, &tz)
