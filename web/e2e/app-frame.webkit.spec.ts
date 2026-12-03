@@ -38,7 +38,7 @@ test.describe("on a computer", () => {
 
   test("the rail is a button per place, one lit on each page; the bar has the place's views", async ({ page }) => {
     await openApp(page, () => `/p/${P}/boards`);
-    expect(await hooks(page, "[data-rail] > *", "open")).toEqual(["overview", "boards", "docs", "machines", "chat", "inbox", "settings"]);
+    await expect.poll(() => hooks(page, "[data-rail] > *", "open")).toEqual(["overview", "boards", "docs", "machines", "chat", "inbox", "settings"]);
     const lit = page.locator("[data-rail] [aria-current=page]");
     // By the rail's buttons: the app's own moves, no page load. A place
     // with one view shows none (Arugula #1718).
