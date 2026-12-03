@@ -2,7 +2,8 @@
 //! history. Over HTTP (`arugula close`, the web) and as MCP's `close`.
 
 use arugula_proto::{
-    api::{Closed, Empty},
+    BlockType, PaneId,
+    api::{Closed, Empty, PaneSummary},
     op::ops::ClosePane,
 };
 
@@ -30,6 +31,9 @@ impl Handle for ClosePane {
             };
             match me {
                 Some(me) if crate::ladder::lead_closes(cx.app, me, id).await => {}
+                // A PR or Doc block an agent this caller may close opened
+                // goes as it would with that agent (Arugula #1853).
+                Some(me) if opener_closes(cx.app, me, id).await => {}
                 // A chief of staff closes the agents its own cards started,
                 // alone (Arugula #1771).
                 Some(me) => match crate::chief::closes(cx.app, me, id).await {
@@ -45,12 +49,45 @@ impl Handle for ClosePane {
             return Err(OpError::Forbidden(crate::invite::CLOSE_OWNER_ONLY.into()));
         }
         let closed = close(cx.app, id).await.map(|(closed, _)| closed).ok_or(OpError::NoPane(id))?;
-        if let Some((chief, name)) = alone {
-            let did = format!("closed {name}, an agent your card started");
+        if let Some((chief, did)) = alone {
             crate::chief::record(cx.app, &chief, crate::chief::Alone::Close, &format!("close:%{id}"), &did).await;
         }
         Ok(closed)
     }
+}
+
+/// The agents whose close takes display block `id` with it (Arugula #1743):
+/// its opener and theirs in turn, nearest first, while they're open.
+/// Empty for a block that stays when its agent closes.
+pub(crate) fn openers(panes: &[PaneSummary], id: PaneId) -> Vec<PaneId> {
+    let of = |p: PaneId| panes.iter().find(|s| s.info.id == p);
+    if !of(id).is_some_and(|p| p.info.kind.spec().closes_with_agent) {
+        return vec![];
+    }
+    let (mut out, mut seen, mut at) = (vec![], vec![id], id);
+    while let Some(up) = of(at).and_then(|p| p.info.started_by.as_ref()).and_then(|s| s.block) {
+        let Some(p) = of(up).filter(|_| !seen.contains(&up)) else { break };
+        seen.push(up);
+        if p.info.kind == BlockType::Agent {
+            out.push(up);
+        }
+        at = up;
+    }
+    out
+}
+
+/// Whether agent block `me` may close display block `id` because it may
+/// close an agent that opened it: one it is, or started, or leads on a
+/// board.
+async fn opener_closes(app: &App, me: PaneId, id: PaneId) -> bool {
+    let panes = app.mux.api(Api::Panes).await.unwrap_or_default();
+    for a in openers(&panes, id) {
+        let by = panes.iter().find(|p| p.info.id == a).and_then(|p| p.info.started_by.as_ref()).and_then(|s| s.block);
+        if a == me || by == Some(me) || crate::ladder::lead_closes(app, me, a).await {
+            return true;
+        }
+    }
+    false
 }
 
 /// Close block `id`, as `close` does once it's let: its worktree removed
@@ -100,7 +137,7 @@ impl McpOp for ClosePane {
     const SURFACE: Surface = Surface::Tool {
         name: "close",
         title: "Close a pane",
-        description: "Close a pane or block, ending what runs in it. A block that owns a git worktree (start_agent with worktree, or an agent on an issue) has it removed, with its local branch, only if nothing is uncommitted or unpushed and the branch is merged into its base (or its squash-merged PR's head is exactly HEAD, which gh says); otherwise worktree says kept and why. Never forced. With to: an agent a board's start opened on another of your machines (start_agent with board and to), freeing its slot under the board's grant. A board's lead also closes the agents its board's starts opened on its own machine, in their own tabs, and a chief of staff the agents its own approved cards started (logged in its staff room, within its daily budget).",
+        description: "Close a pane or block, ending what runs in it. A block that owns a git worktree (start_agent with worktree, or an agent on an issue) has it removed, with its local branch, only if nothing is uncommitted or unpushed and the branch is merged into its base (or its squash-merged PR's head is exactly HEAD, which gh says); otherwise worktree says kept and why. Never forced. With to: an agent a board's start opened on another of your machines (start_agent with board and to), freeing its slot under the board's grant. A board's lead also closes the agents its board's starts opened on its own machine, in their own tabs, and a chief of staff the agents its own approved cards started (logged in its staff room, within its daily budget). An agent may also close a PR, issue, diff, Doc or file block that an agent it may close opened.",
         destructive: true,
         idempotent: false,
         open_world: false,
@@ -126,5 +163,44 @@ impl McpOp for ClosePane {
             None => format!("Closed %{pane}{with}"),
         };
         done(summary, crate::mcp::results::ClosedPane { pane, worktree: closed.worktree, opened: closed.opened })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arugula_proto::{PaneInfo, StartedBy};
+
+    fn pane(id: PaneId, kind: BlockType, by: Option<PaneId>) -> PaneSummary {
+        let mut info: PaneInfo = serde_json::from_value(serde_json::json!({
+            "id": id, "epoch": 1, "cwd": null, "command": null, "running": true, "policy": { "kind": "shell" },
+        }))
+        .unwrap();
+        info.kind = kind;
+        info.started_by = by.map(|b| StartedBy { by: "mcp:claude".into(), block: Some(b), ..Default::default() });
+        PaneSummary { session: 1, session_name: "s".into(), tab: 1, tab_name: None, info }
+    }
+
+    /// Arugula #1853: a lead (1) started an agent (2), whose shell (3)
+    /// started another agent (4), which opened a PR (5) and a Doc (6). Each
+    /// goes with 4, then 2: either's closer may close it alone.
+    #[test]
+    fn a_display_block_goes_with_each_agent_above_it() {
+        let panes = [
+            pane(1, BlockType::Agent, None),
+            pane(2, BlockType::Agent, Some(1)),
+            pane(3, BlockType::Terminal, Some(2)),
+            pane(4, BlockType::Agent, Some(3)),
+            pane(5, BlockType::Forge, Some(4)),
+            pane(6, BlockType::Doc, Some(4)),
+            pane(7, BlockType::Doc, Some(9)),
+        ];
+        assert_eq!(openers(&panes, 5), vec![4, 2, 1]);
+        assert_eq!(openers(&panes, 6), vec![4, 2, 1]);
+        // A terminal or an agent stays when its agent closes: none.
+        assert_eq!(openers(&panes, 3), Vec::<PaneId>::new());
+        assert_eq!(openers(&panes, 4), Vec::<PaneId>::new());
+        // Its agent closed already: nobody's to close but the person's.
+        assert_eq!(openers(&panes, 7), Vec::<PaneId>::new());
     }
 }

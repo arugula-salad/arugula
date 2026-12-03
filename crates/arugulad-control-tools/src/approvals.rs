@@ -1,7 +1,7 @@
 //! `ask_approval` for an agent on a machine (Arugula #1417): the chief of
 //! staff, an agent block on one of its person's machines, asks them to
 //! approve what only they may do: start an agent on one of the project's
-//! issues, or close agent blocks, here. It's the hosted session's card
+//! issues, or close blocks or terminal panes, here. It's the hosted session's card
 //! (Arugula #1278): control posts it in their staff room (`via`
 //! `ask:prp_…`), under Needs you and on their phone, checked as this
 //! agent's posts there are (`threads.post`). **Approve** sends this machine
@@ -35,7 +35,10 @@ use arugula_control_wire::{
         RUN_BOARD_LAPSE_DAYS_MAX, RUN_BOARD_MACHINES_MAX, RUN_BOARD_NEW, agent_proposal_cancel, agent_proposals,
     },
 };
-use arugula_proto::{BlockType, PaneId, api::AcpAgent};
+use arugula_proto::{
+    BlockType, PaneId,
+    api::{AcpAgent, PaneSummary},
+};
 use reqwest::Method;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -49,7 +52,7 @@ use crate::{
 
 pub(crate) const TOOL: &str = "ask_approval";
 
-pub(crate) const DESCRIPTION: &str = "Ask your person to approve something only they may do: start an agent on one of the project's issues here, in auto mode (action start: issue #N, prompt, agent claude (default), codex, or an ACP agent's name from this machine's Settings), run a prompt-only task here with no issue, in a worktree of its own (action task: prompt, agent claude or codex, optional board or doc it is for; research, a second model's take; no other agents), close agent blocks here (action close: blocks, by pane), or lead a board (action run_board, the Lead this board card: one approval makes a session the board's lead and gives it the grant to start issue agents, in auto mode, whether or not the board has a lead: board, session that leads (me: you; another running session's name; new: a new session, which takes over the old lead's schedules; default: the board's lead stays, else a new one), machine for its lead (default this one), machines its issue agents may also use, cap at once (default 3), lapse_days (default: until the board closes), prompt for a new lead), or dismiss your person's Needs you items that no longer matter (action dismiss_asks: asks, each {ask: ask_… or a card's prp_…, why}, at most 30; board_read asks lists them; Approve takes each back as them, with its why, never as their answer). Say why. It puts a card with Approve and Deny in their staff room, under Needs you and on their phone; Approve does it as them (run_board: writes the board's grant and makes its lead on its machine), and Deny drops it. You never do it yourself, and nothing said in chat approves it. Call it from your agent block. Returns the card's id (prp_…) and the link to answer it: when they say approve in chat, give them the link. A newer card for the same ask: supersedes the old one's id, so two never stand. action withdraw (ask: the id) takes a card back that is no longer wanted; Their answer wakes you here with what they chose, no watch needed: end your turn or go on with other work.";
+pub(crate) const DESCRIPTION: &str = "Ask your person to approve something only they may do: start an agent on one of the project's issues here, in auto mode (action start: issue #N, prompt, agent claude (default), codex, or an ACP agent's name from this machine's Settings), run a prompt-only task here with no issue, in a worktree of its own (action task: prompt, agent claude or codex, optional board or doc it is for; research, a second model's take; no other agents), close any blocks or terminal panes here, one running claude too (action close: blocks, by pane), or lead a board (action run_board, the Lead this board card: one approval makes a session the board's lead and gives it the grant to start issue agents, in auto mode, whether or not the board has a lead: board, session that leads (me: you; another running session's name; new: a new session, which takes over the old lead's schedules; default: the board's lead stays, else a new one), machine for its lead (default this one), machines its issue agents may also use, cap at once (default 3), lapse_days (default: until the board closes), prompt for a new lead), or dismiss your person's Needs you items that no longer matter (action dismiss_asks: asks, each {ask: ask_… or a card's prp_…, why}, at most 30; board_read asks lists them; Approve takes each back as them, with its why, never as their answer). Say why. It puts a card with Approve and Deny in their staff room, under Needs you and on their phone; Approve does it as them (run_board: writes the board's grant and makes its lead on its machine), and Deny drops it. You never do it yourself, and nothing said in chat approves it. Call it from your agent block. Returns the card's id (prp_…) and the link to answer it: when they say approve in chat, give them the link. A newer card for the same ask: supersedes the old one's id, so two never stand. action withdraw (ask: the id) takes a card back that is no longer wanted; Their answer wakes you here with what they chose, no watch needed: end your turn or go on with other work.";
 
 /// What a control from before `dismiss_asks` means for the agent.
 const NO_DISMISS: &str = "Arugula cloud can't dismiss asks on a card yet: it needs a newer control";
@@ -61,7 +64,7 @@ const NOT_YET: &str =
 #[derive(Deserialize, JsonSchema)]
 pub struct AskApprovalArgs {
     /// start (an agent on an issue, on this machine), task (a prompt-only
-    /// job here, no issue), close (agent blocks
+    /// job here, no issue), close (blocks or terminal panes
     /// on this machine), run_board ("Lead this board": a board's lead, and
     /// a grant for its issue agents) or withdraw (one of your open cards, by
     /// `ask`).
@@ -112,7 +115,8 @@ pub struct AskApprovalArgs {
     /// the board closes.
     #[serde(default)]
     pub lapse_days: Option<u32>,
-    /// close: the agent blocks to close, by pane (7 or "%7"), at most 10.
+    /// close: the blocks or terminal panes to close, by pane (7 or "%7"),
+    /// at most 10.
     #[serde(default)]
     pub blocks: Vec<PaneArg>,
     /// dismiss_asks: your person's Needs you items to dismiss (board_read
@@ -244,7 +248,7 @@ fn proposal(
                 return Err("issue and prompt go with start".into());
             }
             match blocks.len() {
-                0 => Err("close needs blocks: the agent blocks to close, by pane".into()),
+                0 => Err("close needs blocks: the blocks or panes to close, by pane".into()),
                 n if n > PROPOSAL_CLOSE_MAX => Err(format!("at most {PROPOSAL_CLOSE_MAX} blocks on one card")),
                 _ => Ok(Proposal::Close { sessions: vec![], blocks, why }),
             }
@@ -324,8 +328,9 @@ fn dismissed(asks: &[DismissAskArg]) -> Result<Vec<DismissAsk>, String> {
     Ok(out)
 }
 
-/// Each of `blocks` as the card shows it, once it's checked to be an agent
-/// block here that isn't the caller's own.
+/// Each of `blocks` as the card shows it, once it's checked to be a block
+/// or terminal pane here (Arugula #1853: a terminal running `claude` too)
+/// that isn't the caller's own.
 async fn cards_of(c: &Call<'_>, me: PaneId, blocks: &[PaneId]) -> Result<Vec<ProposalSession>, String> {
     let panes = c.app().mux.api(Api::Panes).await.unwrap_or_default();
     let mut out = vec![];
@@ -334,24 +339,58 @@ async fn cards_of(c: &Call<'_>, me: PaneId, blocks: &[PaneId]) -> Result<Vec<Pro
             return Err(format!("%{id} is your own block: your person closes it themselves"));
         }
         let p = panes.iter().find(|p| p.info.id == id).ok_or_else(|| format!("no block %{id} on this machine"))?;
-        if p.info.kind != BlockType::Agent || p.info.host.is_some() {
-            return Err(format!("%{id} isn't an agent block on this machine"));
+        if p.info.host.is_some() {
+            return Err(format!("%{id} runs on another machine, not this one"));
         }
-        let state = match c.app().mux.api(|r| Api::Block(id, r)).await.flatten() {
-            Some(b) => b.state(),
-            None => serde_json::Value::Null,
-        };
-        let title = match arugulad_base::agent_mentions::session_name(c.app(), id).await {
-            Some(name) => name,
-            None => p.tab_name.clone().unwrap_or_else(|| p.session_name.clone()),
-        };
         out.push(ProposalSession {
             id: format!("%{id}"),
-            title,
-            state: state["state"].as_str().unwrap_or_default().to_owned(),
+            title: card_title(c, p).await,
+            state: card_state(c, p).await,
         });
     }
     Ok(out)
+}
+
+/// What a close card calls a pane: an agent block's session name; another
+/// block's or a terminal's title, else what runs in it, with its kind.
+async fn card_title(c: &Call<'_>, p: &PaneSummary) -> String {
+    let id = p.info.id;
+    if p.info.kind == BlockType::Agent
+        && let Some(name) = arugulad_base::agent_mentions::session_name(c.app(), id).await
+    {
+        return name;
+    }
+    let named = [p.info.title.as_deref(), p.info.command.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|t| !t.is_empty())
+        .map(|t| one_line(t, 60));
+    let named = named.unwrap_or_else(|| p.tab_name.clone().unwrap_or_else(|| p.session_name.clone()));
+    match p.info.kind {
+        BlockType::Agent => named,
+        k => format!("{}: {named}", k.spec().word),
+    }
+}
+
+/// An agent block's state, else the pane's attention (`idle`, `working`).
+async fn card_state(c: &Call<'_>, p: &PaneSummary) -> String {
+    let id = p.info.id;
+    if p.info.kind == BlockType::Agent
+        && let Some(b) = c.app().mux.api(|r| Api::Block(id, r)).await.flatten()
+    {
+        return b.state()["state"].as_str().unwrap_or_default().to_owned();
+    }
+    serde_json::to_value(p.info.attention).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
+}
+
+/// `t` on one line, at most `max` characters.
+fn one_line(t: &str, max: usize) -> String {
+    let t = t.lines().next().unwrap_or_default();
+    match t.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", &t[..i]),
+        None => t.to_owned(),
+    }
 }
 
 /// The card as its block's attention says it waits (Arugula #1464).

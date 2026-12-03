@@ -342,14 +342,23 @@ fn the_chief_of_staff_asks_the_person_approves_and_an_agent_starts_on_the_issue(
     assert!(a["said"].as_str().unwrap().starts_with(&format!("closed %{block}")), "{a}");
     assert!(pane(&d, block).is_none(), "closed");
 
-    // Not an agent block: nothing is closed.
-    let shell = d.post("/api/run", json!({}))["pane"].as_u64().unwrap();
+    // Arugula #1853: a terminal pane (an old `claude` setup, say) goes on
+    // a card by what runs in it, and closes too.
+    let shell = d.post("/api/run", json!({ "command": "sleep 300" }))["pane"].as_u64().unwrap();
+    let asked = mcp
+        .call("ask_approval", json!({ "action": "close", "blocks": [shell], "why": "retired", "project": "prj_1" }))
+        .unwrap();
+    assert_eq!(asked["ask"], "prp_2", "{asked}");
+    let card = &f.asked("POST /api/daemon/projects/prj_1/proposals")[2];
+    assert_eq!(card["blocks"][0]["id"], format!("%{shell}"), "{card}");
+    assert!(card["blocks"][0]["title"].as_str().unwrap().starts_with("shell: "), "{card}");
     f.send(json!({ "t": "op", "id": "approve-3", "op": { "op": "agents.approved", "ask": "prp_2",
         "project": "prj_1", "action": "close", "session": "Chief of staff", "pane": chief, "blocks": [shell] } }));
     d.wait_for("its answer", || f.answer("approve-3").is_some());
     let a = f.answer("approve-3").unwrap();
-    assert_eq!(a["answer"], "failed", "{a}");
-    assert!(pane(&d, shell).is_some());
+    assert_eq!(a["answer"], "approved", "{a}");
+    assert!(a["said"].as_str().unwrap().starts_with(&format!("closed %{shell}")), "{a}");
+    assert!(pane(&d, shell).is_none(), "closed");
 
     // Arugula #1518: a card in another project than the owner's default
     // (prj_1, here) puts its tab in its own.
@@ -1352,19 +1361,32 @@ fn a_chief_of_staff_closes_what_its_card_started_and_reads_any_pane_alone_until_
     let e = super::mcp::agent_mcp(d, theirs, "read_output", json!({ "pane": other })).unwrap_err();
     assert!(e.contains("another tab"), "only a chief of staff reads alone: {e}");
 
+    // Arugula #1853: a block its card's agent opened is the chief's to
+    // close alone too, and no other agent's.
+    let file = w.work.join("opened.txt");
+    std::fs::write(&file, "one\n").unwrap();
+    let shown = super::mcp::agent_mcp(d, mine, "show", json!({ "kind": "file", "path": file })).unwrap();
+    let shown = shown["block"].as_u64().unwrap();
+    let e = super::mcp::agent_mcp(d, w.chief, "close", json!({ "pane": shown })).unwrap_err();
+    assert!(e.contains("another tab"), "{e}");
+    as_chief("close", json!({ "pane": shown })).unwrap();
+    assert!(pane(d, shown).is_none() && pane(d, mine).is_some(), "the block alone");
+
     let closed = as_chief("close", json!({ "pane": mine })).unwrap();
     assert!(closed["summary"].as_str().unwrap().starts_with(&format!("Closed %{mine}")), "{closed}");
     assert!(pane(d, mine).is_none(), "closed");
 
     let posted = f.asked("POST /api/daemon/chat/rooms/dm_staff/messages");
     let lines: Vec<&str> = posted.iter().map(|b| b["text"].as_str().unwrap()).collect();
-    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines.len(), 3, "{lines:?}");
     assert!(lines[0].starts_with(&format!("Done alone (1 of 50 today): read %{other}")), "{lines:?}");
-    assert!(lines[1].starts_with(&format!("Done alone (2 of 50 today): closed %{mine} ")), "{lines:?}");
-    assert!(lines[1].ends_with(", an agent your card started"), "{lines:?}");
+    assert!(lines[1].starts_with(&format!("Done alone (2 of 50 today): closed %{shown} ")), "{lines:?}");
+    assert!(lines[1].ends_with(&format!(", which %{mine}, an agent your card started, opened")), "{lines:?}");
+    assert!(lines[2].starts_with(&format!("Done alone (3 of 50 today): closed %{mine} ")), "{lines:?}");
+    assert!(lines[2].ends_with(", an agent your card started"), "{lines:?}");
     assert!(posted.iter().all(|b| b["session"] == session), "as the chief of staff's own session: {posted:?}");
     let log = std::fs::read_to_string(d.state.join("chief-alone.jsonl")).unwrap();
-    assert_eq!(log.lines().count(), 2, "{log}");
+    assert_eq!(log.lines().count(), 3, "{log}");
 
     // Its person pauses it: a read in another tab is refused again.
     let s = d.put("/api/sharing", json!({ "chief_alone": false }));

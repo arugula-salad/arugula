@@ -26,9 +26,11 @@
 //!   (`task-<card>`). `close` removes the worktree if nothing is in it. It's
 //!   told its board or Doc, then the card's prompt, then to post its
 //!   result where its asker sees it.
-//! - **`close`:** each agent block named, as its `close` does (a worktree
-//!   is removed only if nothing would be lost). One that's gone is said
-//!   so; a pane that isn't an agent block is refused.
+//! - **`close`:** each block or terminal pane named, as its `close` does
+//!   (an agent block takes the display blocks it opened; a worktree is
+//!   removed only if nothing would be lost). A terminal running an agent
+//!   is closed too (Arugula #1853). One that's gone is said so; one on
+//!   another machine is refused.
 //! - **`run_board`** (Arugula #1416): the board's lead, here. Control wrote
 //!   the board's grant on Approve and sends this to the grant's lead
 //!   machine, whichever asked; the lead starts as a ladder start does
@@ -773,7 +775,8 @@ async fn is_repo(dir: &str) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-/// Close each of `blocks`, an agent block here, as its `close` does.
+/// Close each of `blocks`, a block or terminal pane here, as its `close`
+/// does.
 async fn close(app: &Arc<App>, blocks: &[PaneId]) -> Result<String, String> {
     if blocks.is_empty() {
         return Err("a close names its agent blocks".into());
@@ -783,8 +786,8 @@ async fn close(app: &Arc<App>, blocks: &[PaneId]) -> Result<String, String> {
     for &id in blocks {
         match panes.iter().find(|p| p.info.id == id) {
             None => gone.push(format!("%{id}")),
-            Some(p) if p.info.kind != BlockType::Agent || p.info.host.is_some() => {
-                return Err(format!("%{id} isn't an agent block on this machine: nothing was closed"));
+            Some(p) if p.info.host.is_some() => {
+                return Err(format!("%{id} runs on another machine: nothing was closed"));
             }
             Some(_) => live.push(id),
         }
