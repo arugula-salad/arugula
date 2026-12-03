@@ -3,7 +3,7 @@
   "commit": "d098d40c789e9a9fc50a37ab6d6e4afb74f3730a",
   "branch": "main",
   "state": "pending",
-  "at": "2026-12-03T18:36:38Z",
+  "at": "2026-12-03T18:38:08Z",
   "phases": {
     "lint": {
       "verdict": "pending",
@@ -18,7 +18,7 @@
         {
           "name": "changes",
           "id": 144500491556,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/47175610412/job/144500491556"
         },
         {
@@ -75,6 +75,12 @@
       "verdict": "pass",
       "build": "newest",
       "runs": [
+        {
+          "name": "e2e",
+          "id": 144501763031,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/47175610412/job/144501763031"
+        },
         {
           "name": "e2e (1)",
           "id": 144493244408,
