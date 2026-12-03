@@ -431,6 +431,9 @@ native-testflight mode="upload" rev="origin/main" host="jake-mini":
 # account, both from Infisical or the environment. `--dry-run` signs it with a
 # throwaway key and doesn't upload; `--no-upload` signs it with the upload key
 # and prints its path, for the first upload by hand (native/android/README.md#play).
+# `--firebase` builds a signed APK instead and sends it to the `testers` group
+# in Firebase App Distribution, until there's a Play account
+# (native/android/README.md#firebase).
 native-android-release *args:
     scripts/native-android-release {{args}}
 

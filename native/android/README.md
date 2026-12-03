@@ -100,6 +100,69 @@ ARUGULA_BOARD=TITLE ARUGULA_ASK=QUESTION \
 
 Its screenshots land in the handoff directory.
 
+## Firebase
+
+Until there's a Play developer account (it needs a D-U-N-S number, so the
+business incorporated first), test builds go out through Firebase App
+Distribution, in the project `arugula-2bd0f` that already serves push (#1436).
+`just native-android-release --firebase` builds a release APK
+(`:app:assembleRelease`; App Distribution installs APKs, not AABs), checks with
+`apksigner` that it's signed with the upload key and nothing else, and sends it
+to the tester group `testers` through the App Distribution API
+(`scripts/native-android-firebase.py`: the upload, its operation, the release
+notes, the distribution). Its notes are the commits since the last release tag.
+
+- **The same upload key** as [Play](#play) signs it, so a later move to Play
+  can keep the app's signature, and a tester's install update from Play in
+  place (see the end of this section).
+- **The secrets:** the four upload key ones in the Play table below, and
+  `ANDROID_FIREBASE_SERVICE_ACCOUNT_JSON` (the App Distribution service
+  account's JSON key), from the environment or Infisical `/illogical/release`.
+- **The app** is `ANDROID_FIREBASE_APP` (default the Firebase app id of
+  `io.arugula.app`, as `app/build.gradle.kts` has it), and the groups
+  `ANDROID_FIREBASE_GROUPS` (aliases, comma-separated, default `testers`).
+- **versionCode** is the commit count, as for Play.
+- **`--dry-run`** signs with a throwaway key, prints the release notes and
+  doesn't upload; it needs no secrets. **`--no-upload`** signs with the upload
+  key and prints the APK's path.
+
+### What Aaron does in Firebase
+
+1. **Start App Distribution:** Firebase console (`arugula-2bd0f`) > Release &
+   Monitor > App Distribution > Get started, for the Android app
+   `io.arugula.app`.
+2. **Testers:** App Distribution > Testers & Groups > Add group, named
+   `testers` (its alias must be `testers`), and add the testers' emails.
+3. **The service account:** Google Cloud console (`arugula-2bd0f`) > IAM &
+   Admin > Service accounts > Create: give it the role **Firebase App
+   Distribution Admin**, then Keys > Add key > JSON. Save the key in Infisical
+   `/illogical/release` as `ANDROID_FIREBASE_SERVICE_ACCOUNT_JSON`, and delete
+   the downloaded file.
+4. **The upload key**, if `/illogical/release` doesn't have it yet: run
+   `scripts/native-android-upload-key` once. It prints the key's SHA-1 and
+   SHA-256.
+5. **Fingerprints:** Firebase > Project settings > the Android app
+   `io.arugula.app` > Add fingerprint: the **upload key's** SHA-1 and
+   SHA-256. Without Play App Signing, the upload key is the key the app is
+   signed with.
+
+From then on, `just native-android-release --firebase` is the whole release.
+
+**A tester installs it** from the email invite: accept it on the phone (with
+a Google account), which installs the Firebase App Tester app, or opens it.
+App Tester lists the build: Download, then let App Tester install apps
+("Install unknown apps" in Android's settings, which it asks for), and
+install. Later builds show up in App Tester, with a notification.
+
+The Play lane below stays for when the account exists. Its first upload to
+Play must be signed with this same upload key (`--no-upload`, as it says).
+Once testers have Firebase builds, Play App Signing must keep this key as the
+app signing key: choose to use your own key (export it with Play's PEPK tool
+from the keystore in Infisical) rather than "Google-generated key", which
+would sign Play's builds with a new key that can't update the Firebase
+installs (testers would uninstall first). Then make a new upload key for Play
+(App integrity > Request upload key reset).
+
 ## Play
 
 `just native-android-release` ships this checkout to Play's internal testing
@@ -154,8 +217,10 @@ No CI job runs this yet.
 4. **The first upload, by hand** (Play takes an app's first AAB only in its
    Console): `just native-android-release --no-upload`, then Internal testing
    > Create new release, and upload the AAB at the path it prints. Play asks
-   about **Play App Signing**: keep "Google-generated key". The upload key is
-   then the one that signed this AAB. Roll the release out.
+   about **Play App Signing**: keep "Google-generated key", unless testers
+   already have [Firebase](#firebase) builds, which need this key kept as the
+   app signing key (see there). The upload key is then the one that signed
+   this AAB. Roll the release out.
 5. **App content**, which Play asks for before that rollout (Policy > App
    content): the privacy policy (`https://arugula.io/privacy`), ads (none),
    app access (sign-in required: testers sign in with their own account),
