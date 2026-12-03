@@ -20,8 +20,9 @@
 # the board's thread from its lead on Boards, and peeks at the lead from both.
 # ARUGULA_GRANT_BOARD, the same board, has a grant the person gave: the test
 # revokes it from the lead card. ARUGULA_RUN_BOARD, a board in that project
-# with no lead and no grant: the test presses Run this board on it and writes
-# HANDOFF/run-board (Arugula #1456).
+# with no lead and no grant: the test presses Lead this board on it
+# (Arugula #1456), approves its card under Needs you (#1459) and writes
+# HANDOFF/run-board.
 # ARUGULA_DEPLOY is a deploy waiting on the person (Arugula #604): the test
 # opens it from Needs you and writes the address Approve opens to
 # HANDOFF/approve; something else approves it with the account's passkey and

@@ -252,6 +252,8 @@ data class Need(
     val text: String,
     val mono: Boolean,
     val target: Target,
+    /** An approval card's decision lines, as its staff card says them: a Lead this board card's lead, machines, cap, lapse and why (#1459). */
+    val lines: List<String> = emptyList(),
 ) {
     sealed interface Target {
         data class Pane(val m: MachineSession, val p: PaneRow) : Target
@@ -416,7 +418,7 @@ class HomeState(project: Project?, fleet: HomeFleet, model: HomeModel, inbox: Li
         // Your agents' approval cards, as the Inbox lists them (Arugula #1599).
         for (i in inbox) {
             if (!i.isCard || (i.subject.project ?: project.id) != project.id || i.doneAt != null || i.forTeammate(me)) continue
-            needs += Need("card:${i.id}", i.id, 1, i.since, i.from.name ?: "Your agent", Standing.ASKS, "An approval card", i.title, false, Need.Target.Card(i))
+            needs += Need("card:${i.id}", i.id, 1, i.since, i.from.name ?: "Your agent", Standing.ASKS, "An approval card", i.title, false, Need.Target.Card(i), i.lines)
         }
         needs.sortWith(compareBy({ it.rank }, { it.since }, { it.id }))
 
@@ -662,6 +664,7 @@ internal fun NeedRow(n: Need, modifier: Modifier = Modifier) {
         }
         Text(n.on, style = Face.mono(11.sp), color = Palette.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (n.text.isNotEmpty()) Text(n.text, style = if (n.mono) Face.mono(12.sp) else Face.ui(14.sp), color = Palette.subtle, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        for (l in n.lines) Text(l, style = Face.mono(11.sp), color = Palette.subtle, maxLines = 4, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -882,16 +885,16 @@ private fun BoardThreadHeading(api: Api, board: Board, model: HomeModel, fleet: 
     }
 }
 
-/** What Run this board says once its card is asked for: the web's words (Arugula #1416), on the web until the phone shows the card (#1459). One place, so the phone's wording is one change. */
-const val RUN_BOARD_ASKED = "Run this board: approve its card in Needs you on the web."
-const val RUN_BOARD_AGAIN = "Its Run this board card is waiting in Needs you on the web."
+/** What Lead this board says once its card is asked for: the web's words (Arugula #1416, #1829). The card is in Needs you here too, with its lines and Approve and Deny (#1459). */
+const val RUN_BOARD_ASKED = "Lead this board: approve its card in Needs you."
+const val RUN_BOARD_AGAIN = "Its Lead this board card is waiting in Needs you."
 
 /**
  * The board's grant to start agents, under who leads it (Arugula #1456, the
  * web's #1416): where its lead runs, which machines its issue agents may use,
  * how many at once and until when, with Revoke for the person who gave it.
  * A board with no lead and no grant, in a team's project (a staff room is a
- * team's), offers Run this board, whose card goes in the reader's Needs you on the web (#1459).
+ * team's), offers Lead this board, whose card goes in the reader's Needs you (#1459).
  */
 @Composable
 fun BoardGrantLine(api: Api, board: Board, model: HomeModel, toast: (String) -> Unit) {
@@ -901,7 +904,7 @@ fun BoardGrantLine(api: Api, board: Board, model: HomeModel, toast: (String) -> 
     val g = model.views[board.id]?.grant
     if (g == null) {
         if (board.lead != null || board.closedAt != null || !team) return
-        AnswerButton("Run this board", Modifier.testTag("board-run"), primary = true, enabled = !busy) {
+        AnswerButton("Lead this board", Modifier.testTag("board-run"), primary = true, enabled = !busy) {
             busy = true
             coroutines.launch {
                 try {
