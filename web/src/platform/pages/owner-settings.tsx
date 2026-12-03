@@ -2,7 +2,7 @@
 // (Arugula #1104), a team's at `/settings/team/:team`, Personal's at
 // `/settings/team/personal` (they were `/t/:team/settings` and
 // `/settings/personal`). Its six sections, as every scope's are, in a flat
-// list: Members, Machines (../settings/owner-machines), Chat (the team's
+// list (and Teams on Personal's, for an account in none, #1825): Members, Machines (../settings/owner-machines), Chat (the team's
 // chat on or off, and its owners-only switches), Plan and billing, Project
 // defaults (what every project starts with, its default project first) and
 // Labs. Members
@@ -110,12 +110,34 @@ export function OwnerSettings({ owner }: { owner: string }) {
   return (
     <>
       {team && <Members owner={owner} name={name} role={role} members={team.members} />}
+      {owner === "personal" && <NoTeam />}
       <OwnerMachines owner={owner} name={name} role={role} />
       {team && <TeamChat team={owner} name={name} role={role} />}
       <PlanAndBilling team={team ? owner : undefined} />
       <ProjectDefaults owner={owner} name={name} projects={projects} role={role} />
       <Labs owner={owner} name={name} />
     </>
+  );
+}
+
+/** Teams, on Just you for an account in none (#1825): `arugulad join` on
+ * a machine someone added to their team says it's in already, but that
+ * puts the machine in the team, never the account running it. Only an
+ * owner's invite does, so say so, with any team it waits on. */
+function NoTeam() {
+  const hub = useTeams();
+  if (!hub || "err" in hub || hub.teams.length) return null;
+  return (
+    <Section id="teams" title="Teams" summary={hub.asked.length ? `${hub.asked.length} waiting` : "None"} lede="You aren't in a team." hooks={{ "data-no-team": "" }}>
+      {hub.asked.map((a) => (
+        <p key={a.team} data-teams-asked={a.team}>
+          Waiting for {a.owners.length ? a.owners.join(" or ") : "an owner"} to add you to <b>{a.name}</b>.
+        </p>
+      ))}
+      <p class="dim">
+        If <code>arugulad join</code> says a machine is already in a team, that team has the machine, not your account: ask one of its owners for an invite link, and open it here. Its machines and projects show up once you're in.
+      </p>
+    </Section>
   );
 }
 

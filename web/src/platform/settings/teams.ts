@@ -34,8 +34,16 @@ export async function hubCall<T>(method: string, path: string, body?: unknown): 
   return v as T;
 }
 
-/** What the read said: the teams, or why it failed. */
-type Read = { teams: HubTeam[] } | { err: string };
+/** A team this account asked to join with an Ask me first link, waiting
+ * on an owner (#103). */
+export interface AskedTeam {
+  team: string;
+  name: string;
+  owners: string[];
+}
+
+/** What the read said: the teams, those it waits on, or why it failed. */
+type Read = { teams: HubTeam[]; asked: AskedTeam[] } | { err: string };
 
 let known: Promise<Read> | null = null;
 const listeners = new Set<() => void>();
@@ -43,9 +51,9 @@ const listeners = new Set<() => void>();
 function read(): Promise<Read> {
   known ??= platformFetch("/api/teams", { credentials: "same-origin" }).then(
     async (r): Promise<Read> => {
-      const v = (await r.json().catch(() => ({}))) as { teams?: HubTeam[]; error?: string };
+      const v = (await r.json().catch(() => ({}))) as { teams?: HubTeam[]; asked?: AskedTeam[]; error?: string };
       if (!r.ok) return { err: v.error ?? `Request failed (${r.status})` };
-      return { teams: v.teams ?? [] };
+      return { teams: v.teams ?? [], asked: v.asked ?? [] };
     },
     (e: Error): Read => ({ err: e.message }),
   );
