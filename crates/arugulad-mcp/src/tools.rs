@@ -18,7 +18,7 @@ use arugula_proto::{
     Attention, BlockType, PaneId, Policy,
     api::{ActRequest, HistoryEntry, HistoryKind, OpenRequest, RunRequest, WaitResult},
     flags::{self, On},
-    forge::{ForgeState, ItemKind, ReviewEvent, Write},
+    forge::{ForgeState, ItemKind, LineComment, ReviewEvent, Side, Write},
     op::ops::{ClosePane, FeedbackSend, ListPanes},
 };
 use rmcp::{
@@ -686,6 +686,15 @@ pub struct ShowBoardArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct ShowEmbedArgs {
+    /// The Google Doc or Sheet: its link (https://docs.google.com/document/d/... or /spreadsheets/d/...).
+    pub url: String,
+    /// Beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in).
+    #[serde(default)]
+    pub beside: Option<PaneArg>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct OpenPrArgs {
     /// The pull request: its link (a Forgejo PR's or a GitLab MR's),
     /// OWNER/REPO#N, GROUP/PROJECT!N (GitLab), or N (in dir's repository).
@@ -779,9 +788,26 @@ pub struct PrReviewArgs {
     /// The PR block (from show).
     pub block: PaneArg,
     pub event: PrReviewEvent,
-    /// The review's text (needed unless it approves).
+    /// The review's text (needed unless it approves or has line comments).
     #[serde(default)]
     pub body: Option<String>,
+    /// Comments on lines of the PR's diff, sent with the review.
+    #[serde(default)]
+    pub line_comments: Vec<PrLineComment>,
+}
+
+/// A comment on one line of a PR's diff.
+#[derive(Deserialize, JsonSchema)]
+pub struct PrLineComment {
+    /// The file, from the repository's top.
+    pub path: String,
+    /// The line's number in the file: the PR's version (right), or the
+    /// base's for a removed line (left).
+    pub line: u32,
+    /// right (the default) or left.
+    #[serde(default)]
+    pub side: Option<String>,
+    pub body: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -890,7 +916,7 @@ static SHOW: &[ShowSpec] = &[
     ShowSpec {
         kind: Kind {
             name: "port",
-            description: "A browser block on a port of the machine a pane runs on (a dev server), beside that pane, so the user sees it next to its terminal.",
+            description: "A browser block on a port of the machine a pane runs on (a dev server), so the user sees it beside its terminal.",
             schema: schema_for_type::<OpenPortArgs>,
             flag: None,
         },
@@ -899,7 +925,7 @@ static SHOW: &[ShowSpec] = &[
     ShowSpec {
         kind: Kind {
             name: "changes",
-            description: "A diff block: what changed in a pane's git repository (the working tree against HEAD, or against rev_a, or rev_a..rev_b), as a file list with +/- the user can open to hunks and files, live while they look. Returns the files; read_output on the block gives the unified diff.",
+            description: "A diff block: what changed in a pane's git repository (the working tree against HEAD, or against rev_a, or rev_a..rev_b), as a file list the user opens to hunks and files, live. Returns the files; read_output on the block gives the unified diff.",
             schema: schema_for_type::<ShowChangesArgs>,
             flag: None,
         },
@@ -908,7 +934,7 @@ static SHOW: &[ShowSpec] = &[
     ShowSpec {
         kind: Kind {
             name: "file",
-            description: "A file block: a file on a pane's machine, read-only, scrolled to a line and followed live, for the user to look at.",
+            description: "A file block: a file on a pane's machine, read-only, scrolled to a line and followed live.",
             schema: schema_for_type::<ShowFileArgs>,
             flag: None,
         },
@@ -944,11 +970,20 @@ static SHOW: &[ShowSpec] = &[
     ShowSpec {
         kind: Kind {
             name: "board",
-            description: "A project's board as a block: its lanes and rows (issues, PRs, runs, agent blocks), live, as the user through Arugula cloud (nothing on a machine that hasn't joined). Read and write it with board_read and board_write.",
+            description: "A project's board as a block: its lanes and rows (issues, PRs, runs, agent blocks), live, as the user through Arugula cloud. Read and write it with board_read and board_write.",
             schema: schema_for_type::<ShowBoardArgs>,
             flag: None,
         },
         open: Open::Block(show_board),
+    },
+    ShowSpec {
+        kind: Kind {
+            name: "embed",
+            description: "A Google Doc or Sheet, read-only, as anyone with its link sees it. Other pages: kind port.",
+            schema: schema_for_type::<ShowEmbedArgs>,
+            flag: None,
+        },
+        open: Open::Block(show_embed),
     },
     ShowSpec {
         kind: Kind {
@@ -1010,6 +1045,17 @@ fn show_board(args: Value) -> Result<Opening, String> {
     })
 }
 
+/// `show embed`: a provider's page, or the refusal that points to `port`.
+fn show_embed(args: Value) -> Result<Opening, String> {
+    let a: ShowEmbedArgs = parse(args)?;
+    let e = arugula_proto::embed::embeddable(&a.url)?;
+    Ok(Opening {
+        kind: BlockType::Embed,
+        config: json!({ "url": e.url }),
+        said: format!("Showing {} from {} in block", e.url, e.provider.spec().name),
+    })
+}
+
 fn run_port<'a>(c: &'a Call<'a>, _: Option<&'static str>, args: Value) -> BoxFuture<'a, Out> {
     Box::pin(async move { ToolCall(c).open_port(parse(args)?).await })
 }
@@ -1048,7 +1094,7 @@ const DRAFT: &[Kind] = &[
     },
     Kind {
         name: "review",
-        description: "A review (approve, request_changes or comment) of a PR block's pull request.",
+        description: "A review (approve, request_changes or comment) of a PR block's pull request, with comments on lines of its diff if you give them.",
         schema: schema_for_type::<PrReviewArgs>,
         flag: None,
     },
@@ -1949,7 +1995,12 @@ impl ToolCall<'_, '_> {
                         PrReviewEvent::RequestChanges => ReviewEvent::RequestChanges,
                         PrReviewEvent::Comment => ReviewEvent::Comment,
                     };
-                    self.pr_write(&a.block, Write::Review { event, body: a.body }).await
+                    match line_comments(a.line_comments) {
+                        Ok(comments) => {
+                            self.pr_write(&a.block, Write::Review { event, body: a.body, comments, commit: None }).await
+                        }
+                        Err(e) => Err(e),
+                    }
                 }
                 Err(e) => Err(e),
             },
@@ -4454,6 +4505,21 @@ impl ToolCall<'_, '_> {
     }
 }
 
+/// A review draft's line comments, as the forge block takes them.
+fn line_comments(given: Vec<PrLineComment>) -> Result<Vec<LineComment>, String> {
+    given
+        .into_iter()
+        .map(|c| {
+            let side = match c.side.as_deref() {
+                None | Some("right") => Side::Right,
+                Some("left") => Side::Left,
+                Some(s) => return Err(format!("a line comment's side is left or right, not {s}")),
+            };
+            Ok(LineComment { path: c.path, line: c.line, side, body: c.body })
+        })
+        .collect()
+}
+
 /// A write as the forge block's `call_by` takes it: the method, and its
 /// arguments (the write without its `method` tag).
 fn write_call(write: &Write) -> (String, Value) {
@@ -4839,11 +4905,16 @@ mod tests {
         let call = |w: Write| write_call(&w);
         assert_eq!(call(Write::Comment { body: "hi".into() }), ("comment".into(), json!({ "body": "hi" })));
         assert_eq!(
-            call(Write::Review { event: ReviewEvent::RequestChanges, body: Some("no".into()) }),
+            call(Write::Review {
+                event: ReviewEvent::RequestChanges,
+                body: Some("no".into()),
+                comments: vec![],
+                commit: None
+            }),
             ("review".into(), json!({ "event": "request_changes", "body": "no" }))
         );
         assert_eq!(
-            call(Write::Review { event: ReviewEvent::Approve, body: None }),
+            call(Write::Review { event: ReviewEvent::Approve, body: None, comments: vec![], commit: None }),
             ("review".into(), json!({ "event": "approve" }))
         );
         assert_eq!(call(Write::Merge { style: None }), ("merge".into(), json!({})));
@@ -4864,6 +4935,18 @@ mod tests {
         assert_eq!(strip(&raw[skipped..]), tail);
         let (small, used) = head_page(b"hi\r\n", 1000);
         assert_eq!((small.as_str(), used), ("hi\n", 4));
+    }
+
+    /// `show kind embed` opens a Google Doc or Sheet as it was given, and
+    /// points anything else at `show kind port` (#1801).
+    #[test]
+    fn an_embed_is_a_provider_or_a_port() {
+        let doc = "https://docs.google.com/document/d/1AbC_dEf-0123456789xyz/edit";
+        let o = show_embed(json!({ "url": doc })).unwrap();
+        assert_eq!((o.kind, o.config), (BlockType::Embed, json!({ "url": doc })));
+        assert!(o.said.contains("Google Docs"), "{}", o.said);
+        let e = show_embed(json!({ "url": "https://example.com/dash" })).err().unwrap();
+        assert!(e.contains("show kind port"), "{e}");
     }
 
     #[test]

@@ -358,15 +358,23 @@ fn the_owner_writes_a_doc_and_an_editor_and_a_viewer_cant() {
     let doc = m.call("doc", outline(2)).unwrap()["block"].as_u64().unwrap();
     let path = format!("/api/blocks/{doc}/call/doc_fill");
     let body = || Some(json!({ "section": "s1", "markdown": "Rewritten by someone else." }));
+    let rename = format!("/api/blocks/{doc}/call/doc_rename");
     for who in [FRIEND, EDITOR] {
         let (status, text) = d.raw_as(who, "POST", &path, body());
         assert_eq!(status, 403, "{who}: {text}");
         let (status, text) = d.raw_as(who, "POST", &format!("/api/blocks/{doc}/call/doc_outline"), body());
         assert_eq!(status, 403, "{who}: {text}");
+        // #1796: nor rename it.
+        let (status, text) = d.raw_as(who, "POST", &rename, Some(json!({ "title": "Theirs" })));
+        assert_eq!(status, 403, "{who}: {text}");
     }
     assert_eq!(bodies(&d.state(doc))[0], None, "nothing was written");
+    assert_eq!(d.state(doc)["title"], "Report", "nor renamed");
     let (status, text) = d.raw("POST", &path, body());
     assert_eq!(status, 200, "{text}");
+    let (status, text) = d.raw("POST", &rename, Some(json!({ "title": "Mine" })));
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(d.state(doc)["title"], "Mine");
     assert_eq!(bodies(&d.state(doc))[0].as_deref(), Some("Rewritten by someone else."));
     // Reading is for everyone the session is shared with.
     for who in [FRIEND, EDITOR] {

@@ -45,7 +45,7 @@ pub(crate) fn segments(path: &str) -> Option<Vec<String>> {
         .collect()
 }
 
-fn policy(method: &Method, path: &str) -> Policy {
+pub(crate) fn policy(method: &Method, path: &str) -> Policy {
     // An operation (#451) says what it needs in its declaration; it matches
     // the segments decoded, as below.
     if let Some(p) = crate::ops::policy(method, path) {
@@ -97,7 +97,7 @@ fn policy(method: &Method, path: &str) -> Policy {
             "blocks",
             _,
             "call",
-            "doc_outline" | "doc_fill" | "doc_add_section" | "doc_asset_put" | "doc_share_ask",
+            "doc_outline" | "doc_fill" | "doc_add_section" | "doc_rename" | "doc_asset_put" | "doc_share_ask",
         ] => Policy::Owner,
         // #1066: a Doc's link is the owner's, and the handler refuses an
         // agent on the owner's CLI too: sharing publishes, and reading the
@@ -376,7 +376,7 @@ mod tests {
         // The account list's way in is the same: operations, so the rows are theirs.
         assert_eq!(policy(&g, "/api/doc-links/0123456789abcdef0123456789abcdef"), Policy::Owner);
         assert_eq!(policy(&Method::DELETE, "/api/doc-links/0123456789abcdef0123456789abcdef"), Policy::Owner);
-        for method in ["doc_outline", "doc_fill", "doc_add_section", "doc_asset_put", "doc_share_ask"] {
+        for method in ["doc_outline", "doc_fill", "doc_add_section", "doc_rename", "doc_asset_put", "doc_share_ask"] {
             assert_eq!(policy(&p, &format!("/api/blocks/7/call/{method}")), Policy::Owner, "{method}");
         }
         // #965: ...but its pictures are read by a viewer, whose page shows

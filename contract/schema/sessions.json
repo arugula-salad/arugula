@@ -374,7 +374,7 @@
       "description": "A proposal as its card draws it ([`ChatAsk::proposal`]).",
       "properties": {
         "action": {
-          "description": "`start`, `close`, `run_board` or `todo`.",
+          "description": "`start`, `close`, `run_board`, `todo` or `dismiss_asks`.",
           "type": "string"
         },
         "answered_by_name": {
@@ -383,6 +383,14 @@
             "string",
             "null"
           ]
+        },
+        "asks": {
+          "default": [],
+          "description": "`dismiss_asks` (Arugula #1745): the asks it dismisses, as the card\nsays each.",
+          "items": {
+            "$ref": "#/$defs/ProposalAsk"
+          },
+          "type": "array"
         },
         "by_session": {
           "description": "The session that proposed it, `ses_…`.",
@@ -476,6 +484,26 @@
         "sessions",
         "why",
         "state"
+      ],
+      "type": "object"
+    },
+    "DismissAsk": {
+      "description": "One ask or card a [`Proposal::DismissAsks`] card dismisses, and why\nthat one.",
+      "properties": {
+        "ask": {
+          "description": "A board ask's `ask_…`, or an approval card's or to-do's `prp_…`.",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why it's no longer wanted, on one line, at most\n`boards::ASK_NOTE_MAX` characters: kept as the withdrawn ask's note.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ask"
       ],
       "type": "object"
     },
@@ -841,8 +869,67 @@
             "what"
           ],
           "type": "object"
+        },
+        {
+          "description": "Dismiss these of its person's Needs you items (Arugula #1745), as\nthe chief of staff judged them no longer wanted (answered in chat,\ndecided elsewhere): open board asks, and agents' approval cards and\nto-dos. **Approve** takes each back as the person, with its `why`\nkept: an ask as #1627's withdraw does, a card cancelled; never as an\nanswer. One already closed is left. 1 to [`PROPOSAL_DISMISS_MAX`].",
+          "properties": {
+            "action": {
+              "const": "dismiss_asks",
+              "type": "string"
+            },
+            "asks": {
+              "items": {
+                "$ref": "#/$defs/DismissAsk"
+              },
+              "type": "array"
+            },
+            "why": {
+              "default": "",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "asks"
+          ],
+          "type": "object"
         }
       ]
+    },
+    "ProposalAsk": {
+      "description": "One ask or card a `dismiss_asks` card dismisses ([`ChatProposal::asks`],\nArugula #1745), as it was when the card was raised.",
+      "properties": {
+        "board": {
+          "description": "Its board's title; for a card, who asked (`from Chief of staff`).",
+          "type": "string"
+        },
+        "id": {
+          "description": "`ask_…`, or a card's `prp_…`.",
+          "type": "string"
+        },
+        "item": {
+          "description": "Its row's item, `#811`; a card's issue, or empty.",
+          "type": "string"
+        },
+        "question": {
+          "description": "The ask's question, or the card's title.",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why it's no longer wanted, in the agent's words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "question",
+        "item",
+        "board"
+      ],
+      "type": "object"
     },
     "ProposalCancelled": {
       "description": "A to-do cancelled by its agent: [`agent_proposal_cancel`]'s answer, and\na session's `ProposalCancel`'s.",

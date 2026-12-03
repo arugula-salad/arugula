@@ -7,7 +7,8 @@
 // member (#619), each hunk also says which decision and run made it, and a
 // run's agent pane opens from there while it's open.
 
-import { render } from "preact";
+import { render, type ComponentChildren } from "preact";
+import { Fragment } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { Client } from "../client";
 import type { PaneId } from "../../shared/proto";
@@ -21,7 +22,7 @@ import { Chip } from "../../shared/ui/state-chip";
 import { Bar } from "../../shared/ui/bar";
 import { IconButton, ReloadIcon } from "../../shared/ui/icons";
 
-type Line = [" " | "+" | "-" | "\\", number, number, string];
+export type Line = [" " | "+" | "-" | "\\", number, number, string];
 
 /** What made a hunk's added lines, by chant's `graph --intent` (#619). */
 export interface HunkWhy {
@@ -201,7 +202,24 @@ function Why({ w, show }: { w: HunkWhy; show?: (pane: PaneId) => void }) {
   );
 }
 
-function Hunks({ f, can, open, show }: { f: DiffFile; can: boolean; open?: (line: number) => void; show?: (pane: PaneId) => void }) {
+/** A file's hunks. #1800: `gutter` puts a "+" on each line it answers for
+ * (a PR's Files tab comments on it), and `after` draws under a line (its
+ * comments). */
+export function Hunks({
+  f,
+  can,
+  open,
+  show,
+  gutter,
+  after,
+}: {
+  f: DiffFile;
+  can: boolean;
+  open?: (line: number) => void;
+  show?: (pane: PaneId) => void;
+  gutter?: (l: Line) => (() => void) | undefined;
+  after?: (l: Line) => ComponentChildren;
+}) {
   const code = useCode();
   const lit = useMemo(() => (code && f.hunks ? f.hunks.map((h) => code.highlightLines(f.path, h.lines.map((l) => l[3]))) : null), [code, f.hunks, f.path]);
   if (f.binary) return <div class="diff-note">Binary file</div>;
@@ -222,13 +240,27 @@ function Hunks({ f, can, open, show }: { f: DiffFile; can: boolean; open?: (line
             const kind = k === "+" ? "add" : k === "-" ? "del" : k === "\\" ? "eol" : "ctx";
             const at = k === "\\" ? null : n;
             const go = can && open && !gone && at !== null ? () => open(at) : undefined;
+            const add = gutter?.(l);
+            const below = after?.(l);
             return (
-              <div key={j} class={`dl ${kind}${go ? " go" : ""}`} data-line={at ?? undefined} onClick={go} title={go ? `Open ${f.path} at line ${at}` : undefined}>
-                <span class="ln">{k === "+" || k === "\\" ? "" : o}</span>
-                <span class="ln">{k === "-" || k === "\\" ? "" : n}</span>
-                <span class="mk">{k === "\\" ? "" : k}</span>
-                <span class="code">{spans ? spans.map(([t, c], x) => (c ? <span key={x} class={c}>{t}</span> : t)) : text}</span>
-              </div>
+              <Fragment key={j}>
+                <div class={`dl ${kind}${go ? " go" : ""}`} data-line={at ?? undefined} onClick={go} title={go ? `Open ${f.path} at line ${at}` : undefined}>
+                  {gutter &&
+                    (add ? (
+                      // lint-icons: text — the diff's "+" gutter, as GitHub's
+                      <button type="button" class="dl-add" data-line-add={`${k === "-" ? "L" : "R"}${k === "-" ? o : n}`} aria-label={`Comment on line ${k === "-" ? o : n}`} onClick={add}>
+                        +
+                      </button>
+                    ) : (
+                      <span class="dl-add" />
+                    ))}
+                  <span class="ln">{k === "+" || k === "\\" ? "" : o}</span>
+                  <span class="ln">{k === "-" || k === "\\" ? "" : n}</span>
+                  <span class="mk">{k === "\\" ? "" : k}</span>
+                  <span class="code">{spans ? spans.map(([t, c], x) => (c ? <span key={x} class={c}>{t}</span> : t)) : text}</span>
+                </div>
+                {below}
+              </Fragment>
             );
           })}
         </div>

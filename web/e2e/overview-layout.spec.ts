@@ -335,6 +335,9 @@ test("a PR pane on the Overview is the PR's item block, read from the mirror; Co
   expect(posted).toEqual([{ repo: "arugula-salad/arugula", number: 31, kind: "comment", body: "Rebased." }]);
   const r = await new AxeBuilder({ page }).include("[data-pr-pane]").withRules(["aria-required-children", "aria-allowed-attr", "button-name", "link-name", "list", "listitem", "nested-interactive"]).analyze();
   expect(r.violations).toEqual([]);
+  // Arugula #1800: Review opens it as a forge block on your machine, whose Files tab comments on lines.
+  await p.locator("[data-pr-pane-review]").click();
+  await expect(page).toHaveURL(/machines\?pane=\d+/);
 });
 
 test("a board pane draws the board: its lanes and rows, Lanes | Steps, ⤢ to its page and no lead; an issue pane reads the issue (#1613)", async ({ page }, info) => {

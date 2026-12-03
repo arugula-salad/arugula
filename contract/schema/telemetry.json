@@ -220,6 +220,15 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "would_refuse": {
+          "additionalProperties": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Block methods a block answered that its kind doesn't list (#1796):\n`KIND.METHOD.WHO` (`forge.hold.guest`), each our own code's name,\nat most [`MAX_WOULD_REFUSE`]. Once unlisted methods are refused,\nthese calls would be.",
+          "type": "object"
         }
       },
       "required": [

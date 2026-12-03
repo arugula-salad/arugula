@@ -715,6 +715,171 @@ pub fn page_text(p: &EventsPage) -> String {
     lines.join("\n")
 }
 
+/// `GET` with [`DigestQuery`]: what's new for an agent session since a
+/// cursor, across its project, in one small read (Arugula #1767),
+/// answered [`Digest`]. What was told to the session (its mentions, the
+/// posts the bus sent it, its watches' fires), and from the log the
+/// project's merges, releases, deploys, issues opened and closed, and its
+/// person's asks answered, each as the agent could watch it. Never a
+/// room's topic or pins.
+pub const AGENT_DIGEST: &str = "/api/daemon/digest";
+
+/// The event types a digest reads from the log: what a chief of staff
+/// sorts on a wake. `github.check.failed` only on `main`, and
+/// `session.needs_input` only by the machine's owner.
+pub const DIGEST_TYPES: &[&str] = &[
+    "github.pr.merged",
+    "github.pr.ready",
+    "github.check.failed",
+    "github.release.published",
+    "deploy.ended",
+    "issue.created",
+    "issue.closed",
+    "ask.answered",
+    "board.closed",
+    "board.wait.changed",
+    "session.needs_input",
+];
+
+/// How many items a digest returns when it isn't told.
+pub const DIGEST_LIMIT_DEFAULT: u32 = 100;
+/// The most one digest returns.
+pub const DIGEST_LIMIT_MAX: u32 = 200;
+/// How far back a digest without a cursor reads: an hour.
+pub const DIGEST_FIRST_MS: u64 = 60 * 60 * 1000;
+
+/// `GET /api/daemon/digest`: whose, and since when.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct DigestQuery {
+    /// The project's id, `prj_…`.
+    pub project: String,
+    /// A digest's [`Digest::next`]. None: the last [`DIGEST_FIRST_MS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// The calling session's name on this machine, as `@machine/name`
+    /// spells it: what was told to it, or to the machine and taken by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// The calling session's Claude Code conversation: its watches' fires,
+    /// which are told to it by that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+    /// At most this many items: [`DIGEST_LIMIT_DEFAULT`] when none, at
+    /// most [`DIGEST_LIMIT_MAX`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// Where a digest reads on from: past an event's number in the log, and
+/// past a time for what was told. Written `d1.<event>.<told ms>`; a reader
+/// passes it back as it got it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DigestCursor {
+    /// Events numbered after this.
+    pub event: u64,
+    /// What was told after this, in milliseconds.
+    pub told_ms: u64,
+}
+
+impl DigestCursor {
+    /// Read one as [`std::fmt::Display`] wrote it.
+    pub fn parse(s: &str) -> Option<Self> {
+        let mut parts = s.trim().split('.');
+        if parts.next()? != "d1" {
+            return None;
+        }
+        let event = parts.next()?.parse().ok()?;
+        let told_ms = parts.next()?.parse().ok()?;
+        parts.next().is_none().then_some(Self { event, told_ms })
+    }
+}
+
+impl std::fmt::Display for DigestCursor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "d1.{}.{}", self.event, self.told_ms)
+    }
+}
+
+/// What's new since a cursor: oldest first within each kind.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Digest {
+    /// What was told to the session, by when, oldest first.
+    #[serde(default)]
+    pub told: Vec<DigestTold>,
+    /// The project's events, by number, oldest first.
+    #[serde(default)]
+    pub events: Vec<DigestEvent>,
+    /// What runs in each of the project's environments now (as `board_read
+    /// live` says), when it's known; its pins may be left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub live: Vec<crate::boards::LiveEnvironment>,
+    /// The next read's `after` ([`DigestCursor`]): past everything this one
+    /// looked at.
+    pub next: String,
+    /// There's more after `next`: read again with it.
+    #[serde(default)]
+    pub more: bool,
+    /// The log no longer keeps the events after the cursor numbered below
+    /// this, as [`EventsPage::gone_before`] says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone_before: Option<u64>,
+}
+
+/// A message told to the session: a post that names it, one the bus sent
+/// it, a reply in a thread it's in, or a watch's fire.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct DigestTold {
+    /// The room's id (`room_…`, `brd_…`, `iss_…`), or the watch's
+    /// (`wch_…`) for a fire.
+    pub room: String,
+    /// The room's name, as people see it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub room_name: String,
+    /// The message's number in its room.
+    pub seq: i64,
+    /// Its thread's first message, when it's a reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<i64>,
+    /// The start of that first message, when it's a reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_text: Option<String>,
+    /// Who wrote it: a login, or `login's agent on machine`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub from: String,
+    /// The start of what it says (someone else's words).
+    pub text: String,
+    /// Where telling it got to: `read`, `answered`, `sending`, …
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub state: String,
+    /// When it was told, in milliseconds.
+    pub at_ms: u64,
+}
+
+/// An event from the log, with the title of what it's about.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct DigestEvent {
+    pub seq: u64,
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// What it's about: `#1767`, `owner/repo#3236`, `dep_…`.
+    pub about: String,
+    /// The issue's, PR's or release's title, when there is one (someone
+    /// else's words).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Its state, when the type has one: `succeeded`, `completed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// Who did it: a login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    pub at_ms: u64,
+}
+
 /// The catalog's entry for a type, by its name.
 pub fn lookup(name: &str) -> Option<&'static EventType> {
     CATALOG.iter().find(|t| t.name == name)
@@ -751,6 +916,16 @@ mod tests {
             "data": { "issue": "iss_90dd", "number": 812, "state": "closed", "by": "jdoe" },
             "key": "issue.closed:iss_90dd:3",
         })
+    }
+
+    #[test]
+    fn a_digest_cursor_reads_as_written() {
+        let c = DigestCursor { event: 1200, told_ms: 1_796_178_186_767 };
+        assert_eq!(c.to_string(), "d1.1200.1796178186767");
+        assert_eq!(DigestCursor::parse(&c.to_string()), Some(c));
+        for bad in ["", "1200", "d1.1200", "d2.1.2", "d1.a.2", "d1.1.2.3"] {
+            assert_eq!(DigestCursor::parse(bad), None, "{bad}");
+        }
     }
 
     #[test]

@@ -85,7 +85,7 @@ test("the top bar's ⌕ opens Go to… over the whole screen, and a row goes to 
 
 // Arugula #1610 (navigation option A): a board's views are a row of their
 // own under the top bar, which scrolls sideways; each is a finger's size,
-// and a tap on Steps shows it while Channel goes to the board's channel.
+// and a tap on Steps shows it, and on Channel the board's channel alone (#1813).
 test("a board's Lanes | Steps | Channel sit in a row under the top bar, each reachable, portrait and landscape", async ({ page }, info) => {
   for (const size of SIZES) {
     await page.setViewportSize(size);
@@ -114,8 +114,14 @@ test("a board's Lanes | Steps | Channel sit in a row under the top bar, each rea
     // Only the row's: the board doesn't draw them a second time.
     await expect(page.getByRole("tablist", { name: "View" })).toHaveCount(1);
     await tabs.getByRole("tab", { name: "Lanes" }).tap();
+    // Channel is a view of its own (Arugula #1813): the board's side alone, its panel the screen's, the lanes hidden.
     await channel.tap();
+    await expect(channel).toHaveAttribute("aria-selected", "true");
     await expect(page.locator(".board-desk-side [data-kit=panel]")).toBeInViewport();
+    await expect(page.locator(".board-desk-main")).toBeHidden();
+    await page.screenshot({ path: info.outputPath(`board-channel-${size.name}.png`) });
+    await tabs.getByRole("tab", { name: "Lanes" }).tap();
+    await expect(page.locator(".board-desk-main")).toBeVisible();
   }
 });
 
@@ -191,5 +197,34 @@ test("a card on a phone: sentence-case labels, its state as a mark and a word, R
       expect(b.x + b.width, `${size.name} ${sel}`).toBeLessThanOrEqual(size.width + 1);
     }
     await page.screenshot({ path: info.outputPath(`card-${size.name}.png`) });
+  }
+});
+
+// Arugula #1813: opened from Home's board row, a board opens on its Channel
+// view; from New's Tell a board too (with its box to write in, where chat is on).
+test("from Home a board opens on its channel; from ＋ New's Tell a board too", async ({ page }, info) => {
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await page.route(`**/api/projects/${P}/boards/views`, (r) => r.fulfill({ json: [VIEW] }));
+    await openDesk(page, `/p/${P}`);
+    await expect(page.locator("[data-home]")).toBeVisible();
+    await page.locator(`[data-home] [data-ov-board="${B}"] [data-ov-board-title]`).tap();
+    await expect(page.locator(`[data-board-desk="${B}"]`)).toBeVisible();
+    await expect(page.locator("[data-board-channel-view]")).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".board-desk-main")).toBeHidden();
+    await expect(page.locator(".board-desk-side [data-kit=panel]")).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`home-board-channel-${size.name}.png`) });
+    // Lanes, one tap over.
+    await page.locator("[data-phone-views]").getByRole("tab", { name: "Lanes" }).tap();
+    await expect(page.locator(".board-desk-main")).toBeVisible();
+
+    await openDesk(page, `/p/${P}/docs`);
+    await page.locator("[data-tab-new], [data-phone-rail] [data-open-new]").first().tap();
+    await page.locator("[data-new-board]").tap();
+    await page.locator(`[data-new-tell="${B}"]`).tap();
+    // On its channel (this fixture's chat is off, so there's no box to be in).
+    await expect(page.locator("[data-board-channel-view]")).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".board-desk-main")).toBeHidden();
+    await page.screenshot({ path: info.outputPath(`tell-a-board-${size.name}.png`) });
   }
 });

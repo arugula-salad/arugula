@@ -5,7 +5,8 @@
 // clear, control sends a quiet update (`inbox-clear`, Arugula #1432) that
 // names them, and their notifications go. A turn that finished is lighter: a
 // channel of its own, with no sound. A tap opens what it's about through the
-// app's links (`arugula://inbox/<item>`, which marks it seen). Each
+// app's links (`arugula://inbox/<item>`, which marks it seen; a
+// pane's `arugula://pane/<machine>/<pane>`, Arugula #1693). Each
 // notification carries the Inbox's count, for a launcher that shows one.
 
 package io.arugula.app

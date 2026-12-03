@@ -37,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -226,7 +227,7 @@ fun SessionPeek(api: Api, peeked: Peeked, onDismiss: () -> Unit, toast: (String)
         try {
             when (peeked) {
                 is Peeked.Pane -> {
-                    may = peeked.m.role(peeked.p) != "viewer"
+                    may = peeked.m.role(peeked.p) != "viewer" && !peeked.p.isBlock
                     silenced = peeked.m.panes.firstOrNull { it.id == peeked.p.id }?.mentionsOff ?: peeked.p.mentionsOff
                     lines = last(peeked.m.request("GET", "/api/panes/${peeked.p.id}/capture") as? String ?: "", 24)
                 }
@@ -315,7 +316,11 @@ fun SessionPeek(api: Api, peeked: Peeked, onDismiss: () -> Unit, toast: (String)
                 }
                 if (may) AnswerButton("Stop", Modifier.testTag("peek-stop"), danger = true) { confirmStop = true }
                 when (peeked) {
-                    is Peeked.Pane -> if (peeked.p.type != "agent") {
+                    is Peeked.Pane -> if (peeked.p.isBlock) {
+                        val context = LocalContext.current
+                        val base = LocalHeading.current?.model?.url
+                        if (base != null) AnswerButton("Open on the web", Modifier.testTag("peek-web")) { scope.launch { openOnPlatform(context, base, blockPath(peeked.m, peeked.p)) } }
+                    } else if (peeked.p.type != "agent") {
                         AnswerButton("Open terminal", Modifier.testTag("peek-terminal")) {
                             onDismiss()
                             nav.open(AppTab.MACHINES, Dest.Terminal(peeked.m.machine.id, peeked.p.id, peeked.p.tab))

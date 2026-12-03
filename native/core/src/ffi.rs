@@ -257,8 +257,11 @@ pub(crate) struct LinkState {
 /// Each pane also says what home answers (Arugula #1256): its reason whole
 /// (with what it asks), its own ask card, its block type, the project and
 /// card it works on, and whether teammates' agents may mention it; `agents`
-/// are the agent blocks, the same way; `roles` is this person's role in each
-/// session (none: the owner).
+/// are the agent blocks, the same way; `blocks` every other block (a Doc, a
+/// PR, a board, changes: Arugula #1795), the same way again, with what its
+/// [`KINDS`](arugula_proto::KINDS) row calls it (`word`) and draws it with
+/// (`glyph`) and a `line` of where it is, for the app's card; `roles` is this
+/// person's role in each session (none: the owner).
 fn summary(s: &State) -> String {
     let pane = |info: &PaneInfo, tab: &TabView| {
         json!({
@@ -285,18 +288,29 @@ fn summary(s: &State) -> String {
             "last_ms": info.activity.as_ref().map(|a| a.last_ms),
         })
     };
-    // Terminals, and agent blocks apart: a browser or a diff block is a web
-    // page, for later (web views).
-    let of = |kind: BlockType| -> Vec<Value> {
+    // Terminals, agent blocks and the other blocks apart: an app that knows
+    // only `panes` and `agents` never sees the rest.
+    let of = |want: &dyn Fn(BlockType) -> bool, row: &dyn Fn(&PaneInfo, &TabView) -> Value| -> Vec<Value> {
         s.tabs
             .iter()
             .flat_map(|t| {
                 t.layout.panes.iter().filter_map(move |(p, _)| {
-                    let info = s.panes.iter().find(|i| i.id == *p && i.kind == kind)?;
-                    Some(pane(info, t))
+                    let info = s.panes.iter().find(|i| i.id == *p && want(i.kind))?;
+                    Some(row(info, t))
                 })
             })
             .collect()
+    };
+    // A block's card: its pane's facts (never its state, which an
+    // `only_shown` kind sends only to a page drawing it), its KINDS row, and
+    // a line of where it is.
+    let card = |info: &PaneInfo, tab: &TabView| {
+        let spec = info.kind.spec();
+        let mut v = pane(info, tab);
+        v["word"] = json!(spec.word);
+        v["glyph"] = json!(spec.glyph);
+        v["line"] = json!(line(info));
+        v
     };
     let tabs: Vec<Value> = s
         .tabs
@@ -325,13 +339,29 @@ fn summary(s: &State) -> String {
         })
         .collect();
     json!({
-        "panes": of(BlockType::Terminal),
-        "agents": of(BlockType::Agent),
+        "panes": of(&|k| k == BlockType::Terminal, &pane),
+        "agents": of(&|k| k == BlockType::Agent, &pane),
+        "blocks": of(&|k| !matches!(k, BlockType::Terminal | BlockType::Agent), &card),
         "tabs": tabs,
         "sessions": sessions,
         "roles": s.roles,
     })
     .to_string()
+}
+
+/// A block card's line under its title: the file it shows, else its
+/// repository and branch, else its folder.
+fn line(info: &PaneInfo) -> Option<String> {
+    if let Some(f) = &info.file {
+        return Some(f.clone());
+    }
+    if let Some(p) = &info.project {
+        return Some(match &info.branch {
+            Some(b) => format!("{} · {b}", p.name),
+            None => p.name.clone(),
+        });
+    }
+    info.cwd.clone()
 }
 
 /// Apply a delta to the last state, as the web's client does: each pane's
@@ -1037,5 +1067,93 @@ mod tests {
         let at = |id: &str| At { id: id.into(), personal: false };
         assert_eq!(sessions_of(&v, true, Some(&at("prj_a"))).len(), 1);
         assert!(sessions_of(&v, true, Some(&at("prj_b"))).is_empty(), "another project of the same name");
+    }
+
+    /// A tab of the terminal, an agent block, a Doc, a PR and changes.
+    #[test]
+    fn every_other_block_goes_to_blocks_with_its_kinds_row_and_no_state() {
+        let mut s = state();
+        let block = |id: u32, kind: &str, more: serde_json::Value| {
+            let mut p = serde_json::to_value(&s.panes[0]).unwrap();
+            p["id"] = json!(id);
+            p["type"] = json!(kind);
+            p["command"] = json!(null);
+            for (k, v) in more.as_object().unwrap() {
+                p[k] = v.clone();
+            }
+            serde_json::from_value::<arugula_proto::PaneInfo>(p).expect("a pane")
+        };
+        let agent = block(3, "agent", json!({}));
+        let doc = block(4, "doc", json!({ "title": "Plan", "attention": "needs_input" }));
+        let pr = block(
+            5,
+            "forge",
+            json!({ "title": "o/r#7 Fix", "project": { "root": "/r", "name": "r" }, "branch": "main" }),
+        );
+        let diff = block(6, "diff", json!({ "title": "Changes in r", "cwd": "/r" }));
+        s.panes.extend([agent, doc, pr, diff]);
+        let cells: Vec<_> =
+            [2, 3, 4, 5, 6].iter().map(|p| json!([p, { "x": 0, "y": 0, "cols": 80, "rows": 24 }])).collect();
+        s.tabs = vec![
+            serde_json::from_value(json!({
+                "id": 7, "name": "main", "cols": 80, "rows": 24, "owner": null, "zoom": null,
+                "root": { "type": "pane", "pane": 2 }, "layout": { "panes": cells, "splits": [] },
+            }))
+            .expect("a tab"),
+        ];
+        let v: serde_json::Value = serde_json::from_str(&summary(&s)).unwrap();
+        let ids = |k: &str| v[k].as_array().unwrap().iter().map(|p| p["id"].as_u64().unwrap()).collect::<Vec<_>>();
+        assert_eq!((ids("panes"), ids("agents"), ids("blocks")), (vec![2], vec![3], vec![4, 5, 6]));
+        let b = &v["blocks"];
+        assert_eq!((&b[0]["word"], &b[0]["glyph"], &b[0]["title"]), (&json!("doc"), &json!("doc"), &json!("Plan")));
+        assert_eq!(b[0]["attention"], "needs_input", "its ask is the pane's, as a terminal's");
+        assert_eq!((&b[1]["word"], &b[1]["glyph"], &b[1]["line"]), (&json!("forge"), &json!("pr"), &json!("r · main")));
+        assert_eq!((&b[2]["word"], &b[2]["line"]), (&json!("changes"), &json!("/r")));
+        assert!(b[0].get("state").is_none(), "never a block's state");
+    }
+
+    /// A pane like the terminal's, of another kind.
+    fn pane_of(s: &State, id: u32, kind: &str) -> arugula_proto::PaneInfo {
+        let mut p = serde_json::to_value(&s.panes[0]).unwrap();
+        p["id"] = json!(id);
+        p["type"] = json!(kind);
+        serde_json::from_value(p).expect("a pane")
+    }
+
+    /// A tab of `panes`.
+    fn tab_of(id: u32, panes: &[u32]) -> arugula_proto::TabView {
+        let cells: Vec<_> = panes.iter().map(|p| json!([p, { "x": 0, "y": 0, "cols": 80, "rows": 24 }])).collect();
+        serde_json::from_value(json!({
+            "id": id, "name": null, "cols": 80, "rows": 24, "owner": null, "zoom": null,
+            "root": { "type": "pane", "pane": panes[0] }, "layout": { "panes": cells, "splits": [] },
+        }))
+        .expect("a tab")
+    }
+
+    /// A guest is sent only the sessions it may read, their tabs and those
+    /// tabs' panes (the daemon's `state_for`): a block it was sent outside
+    /// any tab it was sent (an editor in the swarm, say) isn't a card, as a
+    /// terminal there isn't in `panes`.
+    #[test]
+    fn a_guest_gets_only_the_blocks_in_the_tabs_it_was_sent() {
+        let mut s = state();
+        s.panes.extend([pane_of(&s, 4, "doc"), pane_of(&s, 9, "board"), pane_of(&s, 10, "terminal")]);
+        s.tabs = vec![tab_of(7, &[2, 4])];
+        let v: serde_json::Value = serde_json::from_str(&summary(&s)).unwrap();
+        let ids = |k: &str| v[k].as_array().unwrap().iter().map(|p| p["id"].as_u64().unwrap()).collect::<Vec<_>>();
+        assert_eq!((ids("panes"), ids("blocks")), (vec![2], vec![4]));
+    }
+
+    /// A newer daemon's kind this build doesn't know is still a card, with
+    /// the default row's word and glyph.
+    #[test]
+    fn a_kind_this_build_doesnt_know_is_a_card_with_the_default_row() {
+        let mut s = state();
+        // A name no kind will take: "embed" was this once, until it was one.
+        s.panes.push(pane_of(&s, 4, "some_future_kind"));
+        s.tabs = vec![tab_of(7, &[2, 4])];
+        let v: serde_json::Value = serde_json::from_str(&summary(&s)).unwrap();
+        let b = &v["blocks"][0];
+        assert_eq!((&b["id"], &b["word"], &b["glyph"]), (&json!(4), &json!("block"), &json!("terminal")));
     }
 }

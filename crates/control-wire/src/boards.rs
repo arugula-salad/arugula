@@ -198,6 +198,14 @@ pub const AGENT_BOARD_ROW_ASK: &str = "/api/daemon/boards/{id}/rows/{row}/ask";
 /// open ask.
 pub const AGENT_BOARD_ROW_ASK_WITHDRAW: &str = "/api/daemon/boards/{id}/rows/{row}/ask/withdraw";
 
+/// `GET` [`PersonAsks`]: what waits on this machine's person in their Needs
+/// you, in the projects it reaches with `boards.read`, oldest first
+/// (Arugula #1745): the open board asks that name them, with each row's
+/// item and whether it or its board closed, and the agents' approval cards
+/// and to-dos waiting on them. For their chief of staff to go through.
+/// `?project=prj_…` narrows it to one project.
+pub const AGENT_PERSON_ASKS: &str = "/api/daemon/boards/asks";
+
 /// `PUT` [`HoldRow`] and `DELETE`, as [`BOARD_ROW_HOLD`] for an agent
 /// (`boards.write`); the mark says an agent made it.
 pub const AGENT_BOARD_ROW_HOLD: &str = "/api/daemon/boards/{id}/rows/{row}/hold";
@@ -346,6 +354,14 @@ pub fn board_row_ask_withdraw(id: &str, row: &str) -> String {
 /// [`AGENT_BOARD_ROW_ASK_WITHDRAW`] for `row` of `id`.
 pub fn agent_board_row_ask_withdraw(id: &str, row: &str) -> String {
     format!("/api/daemon/boards/{id}/rows/{row}/ask/withdraw")
+}
+
+/// [`AGENT_PERSON_ASKS`], narrowed to `project` when given.
+pub fn agent_person_asks(project: Option<&str>) -> String {
+    match project {
+        Some(p) => format!("{AGENT_PERSON_ASKS}?project={p}"),
+        None => AGENT_PERSON_ASKS.to_owned(),
+    }
 }
 
 /// [`AGENT_BOARD_ROW_HOLD`] for `row` of `id`.
@@ -1971,6 +1987,75 @@ pub struct Ask {
     pub link: Option<String>,
 }
 
+/// [`AGENT_PERSON_ASKS`]'s answer (Arugula #1745).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PersonAsks {
+    #[serde(default)]
+    pub asks: Vec<PersonAsk>,
+    /// The agents' approval cards and to-dos waiting on the person.
+    #[serde(default)]
+    pub cards: Vec<PersonCard>,
+}
+
+/// An agent's approval card or to-do waiting on a person, as their Needs
+/// you says it (Arugula #1745).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PersonCard {
+    /// `prp_…`.
+    pub id: String,
+    pub project: String,
+    /// `approval` or `todo`.
+    pub kind: String,
+    /// What it asks, as its Needs you item's title says it.
+    pub title: String,
+    /// Its lines there: its terms, then `Why: …`.
+    #[serde(default)]
+    pub lines: Vec<String>,
+    /// The agent that asked, as Needs you names it.
+    pub from: String,
+    pub created_at: u64,
+    /// The native issue it is on, `#N`, and whether that is `open` or
+    /// `closed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub issue: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub issue_state: Option<String>,
+}
+
+/// One open ask naming a person, where it is and how its work stands
+/// (Arugula #1745). Whether it was answered in chat is not known here: its
+/// reader judges that.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PersonAsk {
+    /// The ask, as its row shows it to its person.
+    pub ask: Ask,
+    pub project: String,
+    /// `brd_…`.
+    pub board: String,
+    pub board_title: String,
+    /// The board is closed.
+    #[serde(default)]
+    pub board_closed: bool,
+    /// `row_…`.
+    pub row: String,
+    /// The row's item: `#N`, `owner/repo#N` or a Plane key.
+    pub item: String,
+    #[serde(default)]
+    pub item_title: String,
+    /// `open`, `closed` or `merged`; none: not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub item_state: Option<String>,
+}
+
 /// An ask that was answered, or withdrawn, kept in the row's history.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -3156,6 +3241,38 @@ fn ymd_utc(at: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// How old an environment's evidence may be before the board's header folds
+/// it (Arugula #1802): a week.
+const LIVE_STALE_MS: u64 = 7 * 86_400_000;
+
+/// The board header's `Live:` lines, at `now` (Arugula #1802): production,
+/// and each environment observed in the last week that runs a known commit,
+/// in full; the rest folded into one line, `+2 stale: beds-smoke 40d,
+/// deploy-smoke unknown`. The `live` read gives them all in full.
+fn live_lines(environments: &[LiveEnvironment], now: u64) -> String {
+    let (full, stale): (Vec<&LiveEnvironment>, Vec<&LiveEnvironment>) = environments.iter().partition(|e| {
+        e.environment == "production" || (e.commit.is_some() && now.saturating_sub(e.observed_at) <= LIVE_STALE_MS)
+    });
+    let mut out = String::new();
+    for e in &full {
+        out += &format!("{}\n", fit(&format!("Live: {}", e.what()), TEXT_WIDTH));
+        out += &format!("      {}\n", fit(&e.how(now), TEXT_WIDTH - 6));
+    }
+    if !stale.is_empty() {
+        let each: Vec<String> = stale
+            .iter()
+            .map(|e| match e.commit {
+                Some(_) => format!("{} {}", e.environment, ago(e.observed_at, now)),
+                None => format!("{} unknown", e.environment),
+            })
+            .collect();
+        let head = if full.is_empty() { "Live:" } else { "     " };
+        // Not cut to the width: a cut name says nothing.
+        out += &format!("{head} +{} stale: {}\n", stale.len(), each.join(", "));
+    }
+    out
+}
+
 pub fn render(view: &BoardView) -> String {
     let mut out = String::new();
     let first = |s: &str| s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_owned();
@@ -3180,10 +3297,7 @@ pub fn render(view: &BoardView) -> String {
     if let Some(g) = &view.grant {
         out += &format!("{}\n", grant_line(g));
     }
-    for e in &view.environments {
-        out += &format!("{}\n", fit(&format!("Live: {}", e.what()), TEXT_WIDTH));
-        out += &format!("      {}\n", fit(&e.how(now_ms()), TEXT_WIDTH - 6));
-    }
+    out += &live_lines(&view.environments, now_ms());
     if !view.docs.is_empty() {
         let docs: Vec<&str> = view.docs.iter().map(|d| d.title.as_str()).collect();
         out += &format!("{}\n", fit(&format!("Docs: {}", docs.join(", ")), TEXT_WIDTH));
@@ -4273,12 +4387,8 @@ Done: People can sign up.
             ),
             "{text}"
         );
-        assert!(
-            text.contains(
-                "Live: staging: unknown (its last deploy failed)\n      observed 1h ago by its last deploy (dep_1)\n"
-            ),
-            "{text}"
-        );
+        // Unknown, it folds (Arugula #1802).
+        assert!(text.contains("in acme/cloud\n      +1 stale: staging unknown\n"), "{text}");
         assert!(text.contains("] Android push\n      live in production"), "{text}");
         assert!(!text.contains("live in staging"), "{text}");
         // None: nothing said, never "not live".
@@ -4290,6 +4400,48 @@ Done: People can sign up.
                 .unwrap();
         assert_eq!(e.source, LiveSource::Other);
         assert_eq!(e.what(), "edge: unknown");
+    }
+
+    /// Production heads the board in full; environments a week old or
+    /// unknown fold into one line (Arugula #1802). A fresh one stays in
+    /// full, and with nothing in full the folded line says Live itself.
+    #[test]
+    fn stale_environments_fold_into_one_line() {
+        let now = 1_800_000_000_000;
+        let env = |name: &str, commit: Option<&str>, days_ago: u64| LiveEnvironment {
+            environment: name.into(),
+            source: LiveSource::Deploy,
+            deploy: None,
+            commit: commit.map(Into::into),
+            repo: None,
+            release: None,
+            pins: vec![],
+            observed_at: now - days_ago * 86_400_000 - 60_000,
+            unknown: commit.is_none().then(|| "its last deploy failed".into()),
+        };
+        let prod = LiveEnvironment {
+            source: LiveSource::RunningServer,
+            observed_at: now - 3 * 60_000,
+            ..env("production", Some("7752bfb1533e"), 0)
+        };
+        let all = [
+            prod.clone(),
+            env("beds-smoke", Some("aaaa"), 40),
+            env("beds-smoke-planter", Some("bbbb"), 39),
+            env("deploy-smoke", None, 1),
+        ];
+        assert_eq!(
+            live_lines(&all, now),
+            "Live: production runs 7752bfb1533e\n      observed 3m ago by the running server\n      \
+             +3 stale: beds-smoke 40d, beds-smoke-planter 39d, deploy-smoke unknown\n"
+        );
+        // A fresh one with a commit stays in full; none stale, no folded line.
+        let text = live_lines(&[prod, env("staging", Some("cccc"), 2)], now);
+        assert!(text.contains("Live: staging runs cccc\n"), "{text}");
+        assert!(!text.contains("stale"), "{text}");
+        // Nothing in full: the folded line is the Live line.
+        assert_eq!(live_lines(&[env("beds-smoke", Some("aaaa"), 40)], now), "Live: +1 stale: beds-smoke 40d\n");
+        assert_eq!(live_lines(&[], now), "");
     }
 
     /// With groups the text is a header for each group (with its progress)

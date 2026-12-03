@@ -22,7 +22,12 @@ const PANES: u64 = 50;
 const MAX_PER_PANE_KB: u64 = 2600;
 /// Most the daemon may keep, over its one-pane start, once 49 of the 50
 /// panes have closed. Without the malloc fixes it kept about 15 MB.
-const MAX_KEPT_KB: u64 = 8 * 1024;
+/// On CI's pods (Arugula #1809, 2026-12-02) it kept 5.4-8.2 MB alone and
+/// 6.8-8.2 MB beside the suite, 76 runs across 11-26..12-02's main with no
+/// one commit moving it (one run's median from another's: up to 1 MB
+/// apart); test-2 under load saw 8.4-8.9 MB, over the 8 MB this was. 10 MB
+/// leaves 1.3 MB over the worst and still fails the 15 MB.
+const MAX_KEPT_KB: u64 = 10 * 1024;
 
 /// All the daemon keeps of the test's environment. Every pane copies the
 /// daemon's, and CI's job adds kilobytes: with 17 KB of it, the 49 closed

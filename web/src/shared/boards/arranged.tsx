@@ -58,6 +58,9 @@ export function paneIcon(kind: LayoutPane["kind"]): ComponentChildren {
       return <PulseIcon size="sm" />;
     case "preview":
       return <ExternalIcon size="sm" />;
+    // A machine's block (#1799): its kind is its machine's to say; a block's mark until then.
+    case "block":
+      return <PaneTypeIcon type="app" />;
     default:
       return <PaneTypeIcon type="terminal" />;
   }
@@ -92,26 +95,47 @@ function MachineDocPane({ p }: { p: LayoutPane }) {
   );
 }
 
-/** What an opened pane shows, by its kind; the board's own (a Doc, a PR's or a card's drawer) come from `own`. */
+/** A pane whose machine is away: the state it was last shown with. */
+const Away = ({ p }: { p: LayoutPane }) => (
+  <p class="m-meta board-pane-note" data-pane-offline>
+    {p.state || "Nothing to show"} · {p.machine ? `${p.machine} is offline` : "no machine"}
+  </p>
+);
+
+/** The pane kinds whose `ref` is a pane on its machine, `%N`
+ * (`PaneKind::is_machine_pane` in control-wire's layout). */
+const ON_MACHINE: readonly LayoutPane["kind"][] = ["terminal", "prompt", "block"];
+
+/** A pane on a machine (a terminal, a prompt, a block: Arugula #1799),
+ * drawn by its kind's own view from the block registry, the one its
+ * machine draws, over the place's live connection to that machine. A
+ * prompt's question is over it (`PromptAsk`, the pane's `above`). */
+function MachinePane({ p }: { p: LayoutPane }) {
+  const api = usePlatformApi();
+  if (p.offline || !p.machine) return <Away p={p} />;
+  const pane = p.ref.replace(/^%/, "");
+  if (api.LiveWork) return <api.LiveWork machine={p.machine} pane={pane} />;
+  if (p.kind === "prompt" && api.LiveAsk) return <api.LiveAsk machine={p.machine} pane={pane} />;
+  return (
+    <p class="m-meta board-pane-note" data-pane-elsewhere>
+      {p.title} is on {p.machine}: open it there.
+    </p>
+  );
+}
+
+/** What an opened pane shows, by its kind. A pane on a machine is its
+ * block's own view first; the place's own kinds (a Doc's, a PR's or a
+ * card's drawer) come from `own`, and the rest below. */
 export function PaneBody({ p, project, platform, own, retarget }: { p: LayoutPane; project: string; platform: (path: string) => string | undefined; own: (p: LayoutPane) => ComponentChildren | null; /** An Inbox pane's filter changed: its `ref` now (#1648). */ retarget?: (p: LayoutPane, ref: string) => void }) {
   const api = usePlatformApi();
+  if (ON_MACHINE.includes(p.kind)) return <MachinePane p={p} />;
   const mine = own(p);
   if (mine) return <>{mine}</>;
   // #agents or a board's channel (Arugula #1522): Chat's room, pinned.
   if (isRoomPane(p)) return <RoomPane room={p.ref} />;
-  const pane = p.ref.replace(/^%/, "");
-  // Its machine is away: the state it was last shown with.
-  if (p.offline || ((p.kind === "terminal" || p.kind === "prompt") && !p.machine))
-    return (
-      <p class="m-meta board-pane-note" data-pane-offline>
-        {p.state || "Nothing to show"} · {p.machine ? `${p.machine} is offline` : "no machine"}
-      </p>
-    );
+  if (p.offline) return <Away p={p} />;
   // A Doc kept on its machine (Arugula #1649): opened there, as a board's machine_doc pointer is.
   if (p.kind === "doc" && p.machine) return <MachineDocPane p={p} />;
-  // A prompt's pane is its terminal, its question over it (`PromptAsk`, the pane's `above`).
-  if ((p.kind === "terminal" || p.kind === "prompt") && api.LiveWork) return <api.LiveWork machine={p.machine!} pane={pane} />;
-  if (p.kind === "prompt" && api.LiveAsk) return <api.LiveAsk machine={p.machine!} pane={pane} />;
   // The Inbox, filtered (#1648): its rows, the app's; its chips change this pane's `ref`.
   if (p.kind === "inbox" && api.InboxPane) return <api.InboxPane filter={p.ref} setFilter={(ref) => retarget?.(p, ref)} />;
   // A board is drawn in the pane (#1613): its lanes, compact, with ⤢ to its page.

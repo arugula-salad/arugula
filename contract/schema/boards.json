@@ -2601,6 +2601,138 @@
       ],
       "type": "object"
     },
+    "PersonAsk": {
+      "description": "One open ask naming a person, where it is and how its work stands\n(Arugula #1745). Whether it was answered in chat is not known here: its\nreader judges that.",
+      "properties": {
+        "ask": {
+          "$ref": "#/$defs/Ask",
+          "description": "The ask, as its row shows it to its person."
+        },
+        "board": {
+          "description": "`brd_…`.",
+          "type": "string"
+        },
+        "board_closed": {
+          "default": false,
+          "description": "The board is closed.",
+          "type": "boolean"
+        },
+        "board_title": {
+          "type": "string"
+        },
+        "item": {
+          "description": "The row's item: `#N`, `owner/repo#N` or a Plane key.",
+          "type": "string"
+        },
+        "item_state": {
+          "description": "`open`, `closed` or `merged`; none: not known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item_title": {
+          "default": "",
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "row": {
+          "description": "`row_…`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ask",
+        "project",
+        "board",
+        "board_title",
+        "row",
+        "item"
+      ],
+      "type": "object"
+    },
+    "PersonAsks": {
+      "description": "[`AGENT_PERSON_ASKS`]'s answer (Arugula #1745).",
+      "properties": {
+        "asks": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PersonAsk"
+          },
+          "type": "array"
+        },
+        "cards": {
+          "default": [],
+          "description": "The agents' approval cards and to-dos waiting on the person.",
+          "items": {
+            "$ref": "#/$defs/PersonCard"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "PersonCard": {
+      "description": "An agent's approval card or to-do waiting on a person, as their Needs\nyou says it (Arugula #1745).",
+      "properties": {
+        "created_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "description": "The agent that asked, as Needs you names it.",
+          "type": "string"
+        },
+        "id": {
+          "description": "`prp_…`.",
+          "type": "string"
+        },
+        "issue": {
+          "description": "The native issue it is on, `#N`, and whether that is `open` or\n`closed`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "issue_state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "`approval` or `todo`.",
+          "type": "string"
+        },
+        "lines": {
+          "default": [],
+          "description": "Its lines there: its terms, then `Why: …`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "project": {
+          "type": "string"
+        },
+        "title": {
+          "description": "What it asks, as its Needs you item's title says it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "project",
+        "kind",
+        "title",
+        "from",
+        "created_at"
+      ],
+      "type": "object"
+    },
     "Pointer": {
       "description": "What a row points at. `None` is free text. The ids are the platform's:\n`fi_…` (a mirrored PR or issue), `iss_…`, `run_…`, `hw_…`, `pdc_…` (a\nproject Doc).",
       "oneOf": [

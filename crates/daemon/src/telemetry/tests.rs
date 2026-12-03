@@ -302,6 +302,7 @@ fn what_it_names() {
         (BlockType::Chat, "chat"),
         (BlockType::TeamChat, "other"),
         (BlockType::Board, "other"),
+        (BlockType::Embed, "other"),
         (BlockType::Unknown, "other"),
     ];
     assert_eq!(pinned.len(), arugula_proto::block_kind::KINDS.len() + 1, "pin the new type's telemetry here");

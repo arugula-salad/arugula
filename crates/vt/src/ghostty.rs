@@ -9,7 +9,7 @@ use std::{cell::RefCell, rc::Rc, sync::OnceLock};
 use libghostty_vt::{
     Terminal,
     fmt::{Format, Formatter, FormatterOptions},
-    screen::{CellContentTag, Screen},
+    screen::{CellContentTag, CellSemanticContent, Screen},
     selection::Selection,
     snapshot::Decoder,
     style::{RgbColor, StyleColor},
@@ -293,6 +293,55 @@ impl GhosttyEngine {
         (n, paint)
     }
 
+    /// Before the width changes with the cursor at a shell's prompt (OSC
+    /// 133 marks it): blank the line the cursor is on, every row of it, as
+    /// unwrapped rows, and put the cursor at the start of its row (#1732).
+    /// The shell redraws that line for the new width, moving up by the rows
+    /// it took at the old one, as on a terminal that doesn't re-wrap it
+    /// (xterm.js, in the browser). Re-wrapped here, the redraw left the old
+    /// prompt's first row above a narrowed prompt, and wrote a widened one
+    /// over the line of output above it. Ghostty clears a prompt only after
+    /// re-wrapping, and libghostty only when the shell says `redraw=1`.
+    fn clear_prompt_line(&mut self) {
+        if self.alt_screen() || self.dec_mode(6) {
+            return;
+        }
+        let (x, y) = (self.term.cursor_x().unwrap_or(0), self.term.cursor_y().unwrap_or(0));
+        let at = |x: u16, y: u16| self.term.grid_ref(Point::Active(PointCoordinate { x, y: y.into() }));
+        let row = |y: u16| at(0, y).and_then(|g| g.row());
+        let wraps = |y: u16| row(y).and_then(|r| r.is_wrapped()).unwrap_or(false);
+        // What the shell last wrote before the cursor: its prompt or what
+        // was typed at it, not a command's output.
+        let before = match (x, y) {
+            (0, 0) => None,
+            (0, _) if wraps(y - 1) => Some(at(self.size().0 - 1, y - 1)),
+            (0, _) => None,
+            _ => Some(at(x - 1, y)),
+        };
+        let prompt = before
+            .and_then(|g| g.ok())
+            .and_then(|g| g.cell().ok())
+            .and_then(|c| c.semantic_content().ok())
+            .is_some_and(|c| matches!(c, CellSemanticContent::Prompt | CellSemanticContent::Input));
+        if !prompt {
+            return;
+        }
+        let mut top = y;
+        while top > 0 && wraps(top - 1) {
+            top -= 1;
+        }
+        let mut bottom = y;
+        while bottom + 1 < self.size().1 && wraps(bottom) {
+            bottom += 1;
+        }
+        let mut clear = Vec::new();
+        for r in top..=bottom {
+            clear.extend_from_slice(format!("\x1b[{};1H\x1b[2K", r + 1).as_bytes());
+        }
+        clear.extend_from_slice(format!("\x1b[{};1H", y + 1).as_bytes());
+        self.term.vt_write(&clear);
+    }
+
     #[cfg(test)]
     pub(crate) fn terminal(&self) -> &Terminal<'static, 'static> {
         &self.term
@@ -319,6 +368,9 @@ impl VtEngine for GhosttyEngine {
     }
 
     fn resize(&mut self, cols: u16, rows: u16) {
+        if cols != self.size().0 {
+            self.clear_prompt_line();
+        }
         // Pixel size only matters for image protocols and size reports.
         self.term.resize(cols, rows, 8, 16).expect("resize");
     }

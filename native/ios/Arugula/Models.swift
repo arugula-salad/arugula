@@ -310,6 +310,14 @@ struct PaneRow: Decodable, Identifiable, Hashable {
     var on_issue: OnIssue?
     /// Teammates' agents may not mention it (#579).
     var mentions_off: Bool?
+    /// A block other than a terminal or an agent (#1795): what its KINDS row
+    /// calls it and draws it with, and a line of where it is.
+    var word: String?
+    var glyph: String?
+    var line: String?
+
+    /// A Doc, a PR, a board, changes…: drawn as a card.
+    var isBlock: Bool { !["terminal", "agent", nil].contains(type) }
 
     /// The program, without its arguments: "claude", "vim".
     var program: String? {
@@ -320,6 +328,10 @@ struct PaneRow: Decodable, Identifiable, Hashable {
     /// else the conversation it resumes, else its program. A title that's
     /// only an id (a conversation's hash) isn't a name.
     var name: String {
+        if isBlock {
+            let t = (title ?? "").trimmingCharacters(in: .whitespaces)
+            return t.isEmpty ? (word ?? type ?? "block").capitalized : t
+        }
         let cleaned = (title ?? "").drop { !$0.isLetter && !$0.isNumber }.trimmingCharacters(in: .whitespaces)
         // A shell's own "user@host: dir" isn't a name: its folder is.
         let shellTitle = cleaned.range(of: #"^[^\s@]+@[^\s:]+:"#, options: .regularExpression) != nil
@@ -358,12 +370,14 @@ struct PaneList: Decodable {
     var panes: [PaneRow]
     /// Agent blocks, apart from the terminals.
     var agents: [PaneRow]?
+    /// Every other block, as a card (#1795).
+    var blocks: [PaneRow]?
     var tabs: [TabLayout]?
     var sessions: [MuxSession]?
     /// This person's role in each session, `[session, role]`; none: the owner.
     var roles: [RoleOf]?
 
-    enum CodingKeys: String, CodingKey { case panes, agents, tabs, sessions, roles }
+    enum CodingKeys: String, CodingKey { case panes, agents, blocks, tabs, sessions, roles }
 
     /// One at a time: a pane or session this build can't read is left out,
     /// not the machine's whole list.
@@ -371,6 +385,7 @@ struct PaneList: Decodable {
         let c = try d.container(keyedBy: CodingKeys.self)
         panes = try c.decode([Lenient<PaneRow>].self, forKey: .panes).compactMap(\.value)
         agents = try? c.decodeIfPresent([Lenient<PaneRow>].self, forKey: .agents)?.compactMap(\.value)
+        blocks = try? c.decodeIfPresent([Lenient<PaneRow>].self, forKey: .blocks)?.compactMap(\.value)
         tabs = try? c.decodeIfPresent([Lenient<TabLayout>].self, forKey: .tabs)?.compactMap(\.value)
         sessions = try? c.decodeIfPresent([Lenient<MuxSession>].self, forKey: .sessions)?.compactMap(\.value)
         roles = try? c.decodeIfPresent([RoleOf].self, forKey: .roles)

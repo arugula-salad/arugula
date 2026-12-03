@@ -27,7 +27,7 @@ let origin = "";
 let server: Server;
 let item: Record<string, any>;
 let runs: Record<string, any>[] = [];
-const writes: { route: string; auth: string }[] = [];
+const writes: { route: string; auth: string; body?: any }[] = [];
 let notModified = 0;
 
 function answer(res: ServerResponse, inm: string | undefined, v: unknown) {
@@ -51,12 +51,18 @@ test.beforeAll(async () => {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) return res.writeHead(401).end('{"message":"Bad credentials"}');
     const inm = req.headers["if-none-match"] as string | undefined;
     const p = u.pathname.replace(`/repos/${REPO}`, "");
-    req.resume();
+    let sent = "";
+    req.on("data", (c) => (sent += c));
     req.on("end", () => {
       // Each poll of an open PR asks whether it's in a merge queue (#878): no queue here. Not a write.
       if (req.method === "POST" && u.pathname === "/graphql") {
         const pullRequest = { id: "PR_node", isInMergeQueue: false, isMergeQueueEnabled: false };
         return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { repository: { pullRequest } } }));
+      }
+      // #1800: a review, with its line comments.
+      if (req.method === "POST" && p === `/pulls/${N}/reviews`) {
+        writes.push({ route: p, auth: req.headers.authorization!, body: JSON.parse(sent) });
+        return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: 1, html_url: `https://github.com/${REPO}/pull/${N}#pullrequestreview-1` }));
       }
       if (req.method === "POST") {
         writes.push({ route: p, auth: req.headers.authorization! });
@@ -71,6 +77,7 @@ test.beforeAll(async () => {
       if (p.endsWith("/check-runs")) return answer(res, inm, { total_count: runs.length, check_runs: runs });
       if (p.endsWith("/status")) return answer(res, inm, { state: "pending", total_count: 0, statuses: [] });
       if (p === `/pulls/${N}/reviews`) return answer(res, inm, fixture("reviews.json"));
+      if (p === `/pulls/${N}/files`) return answer(res, inm, [{ filename: "internal/url.go", status: "modified", additions: 1, deletions: 1, changes: 2, patch: "@@ -10,3 +10,3 @@ func DisplayURL(u string) string {\n \tp := u.Path\n-\treturn p\n+\treturn u.EscapedPath()\n }" }]);
       if (p === `/issues/${N}/timeline`) return answer(res, inm, fixture("timeline.json"));
       res.writeHead(404).end('{"message":"Not Found"}');
     });
@@ -174,4 +181,55 @@ test("a squash-only repository's Merge… offers only Squash", async ({ page }) 
   await el.locator("[data-item-foot]").getByRole("button", { name: "Merge…", exact: true }).click();
   const choices = page.locator("[data-merge-sheet] [role=radio]");
   await expect(choices).toHaveText(["Squash"]);
+});
+
+// Arugula #1800: a PR reviewed in place. Files shows the patch; a line's "+"
+// opens a box, and what's added waits under its line and counts on Review
+// (one button: Approve, Request changes or Comment); approving sends it,
+// against the head it was written on.
+test("line comments on a PR's Files go out with the review", async ({ page }) => {
+  await reset(page);
+  const block = await page.evaluate(
+    ([api, repo, number]) =>
+      window.__arugula.client
+        .request("POST", "/api/blocks", { type: "forge", config: { provider: "github", api, repo, number }, local: true })
+        .then((r) => r.json<{ block: number }>())
+        .then((r) => r.block),
+    [origin, REPO, N] as const,
+  );
+  const el = page.locator(`[data-forge-block="${block}"]`);
+  await el.locator('[data-item-tab="files"]').click();
+  const file = el.locator('[data-file="internal/url.go"]');
+  await expect(file.locator(".dl")).toHaveCount(4);
+  // The added line (new 11), then the removed one (old 11).
+  for (const [at, text] of [["R11", "escape it once"], ["L11", "this was right"]] as const) {
+    await file.locator(`[data-line-add="${at}"]`).click();
+    await file.locator("[data-line-text]").fill(text);
+    await file.locator("[data-line-save]").click();
+    await expect(file.locator("[data-pending]").filter({ hasText: text })).toBeVisible();
+  }
+  await expect(el.locator('[data-item-tab="files"]')).toHaveAttribute("data-tone", "warn");
+  const review = el.locator("[data-review]");
+  await expect(review.locator("[data-review-count]")).toHaveText("2");
+
+  const before = writes.length;
+  await review.click();
+  const sheet = page.locator("[data-review-sheet]");
+  await expect(sheet.locator("[role=radio]")).toHaveText(["Comment", "Approve", "Request changes"]);
+  await expect(sheet.locator("[data-review-pending]")).toHaveText("Sends 2 line comments with it.");
+  await sheet.getByRole("radio", { name: "Approve" }).click();
+  await sheet.locator("[data-review-send]").click();
+  await expect(sheet).toHaveCount(0);
+  await expect.poll(() => writes.length).toBe(before + 1);
+  expect(writes.at(-1)!.body).toEqual({
+    event: "APPROVE",
+    commit_id: item.head.sha,
+    comments: [
+      { path: "internal/url.go", line: 11, side: "RIGHT", body: "escape it once" },
+      { path: "internal/url.go", line: 11, side: "LEFT", body: "this was right" },
+    ],
+  });
+  // Sent, they're no longer held.
+  await expect(review.locator("[data-review-count]")).toHaveCount(0);
+  await expect(file.locator("[data-pending]")).toHaveCount(0);
 });

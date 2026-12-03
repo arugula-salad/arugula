@@ -305,7 +305,7 @@ export type Attention = "idle" | "working" | "needs_input" | "done";
  * What a block is; where one runs is its `host`, not its type. All types
  * share one id space (`%N`) and one place in the layout tree.
  */
-export type BlockType = "terminal" | "browser" | "agent" | "editor" | "diff" | "file" | "remote" | "workspace" | "app" | "forge" | "invite" | "agents" | "doc" | "chat" | "team_chat" | "board";
+export type BlockType = "terminal" | "browser" | "agent" | "editor" | "diff" | "file" | "remote" | "workspace" | "app" | "forge" | "invite" | "agents" | "doc" | "chat" | "team_chat" | "board" | "embed";
 
 /**
  * [`BOARD_ENTRIES_MANY`]' body: exactly one of `pointers` (those items) or
@@ -1867,7 +1867,7 @@ export type ChatProposal = {
  */
 id: string, 
 /**
- * `start`, `close`, `run_board` or `todo`.
+ * `start`, `close`, `run_board`, `todo` or `dismiss_asks`.
  */
 action: string, 
 /**
@@ -1919,7 +1919,12 @@ run?: ProposalRun,
 /**
  * `todo`: what to do, how, and its receipt.
  */
-todo?: ProposalTodo, };
+todo?: ProposalTodo, 
+/**
+ * `dismiss_asks` (Arugula #1745): the asks it dismisses, as the card
+ * says each.
+ */
+asks: Array<ProposalAsk>, };
 
 /**
  * Why control pushed someone.
@@ -2946,7 +2951,15 @@ settled_by?: string, settled_ms?: number, url?: string,
 /**
  * The last send failed: why (it waits again, text kept).
  */
-error?: string, } & ({ "method": "comment", body: string, } | { "method": "review", event: ReviewEvent, body?: string, } | { "method": "merge", style?: string, } | { "method": "rerun_checks" } | { "method": "live", on: boolean, });
+error?: string, } & ({ "method": "comment", body: string, } | { "method": "review", event: ReviewEvent, body?: string, 
+/**
+ * Line comments sent with it (#1800).
+ */
+comments?: Array<LineComment>, 
+/**
+ * The head its line comments were written on (GitHub's `commit_id`).
+ */
+commit?: string, } | { "method": "merge", style?: string, } | { "method": "rerun_checks" } | { "method": "live", on: boolean, });
 
 export type DraftSent = { draft: ForgeDraft, 
 /**
@@ -3054,6 +3067,43 @@ pid?: number | null,
  * need a newer nvim aren't shown to an older one (#1735).
  */
 version?: string | null, };
+
+/**
+ * An embed block has no methods but `state`.
+ */
+export type EmbedCall = never;
+
+/**
+ * An embed block's config: the document's own URL, which a provider in
+ * [`crate::embed::PROVIDERS`] claims.
+ */
+export type EmbedConfig = { url: string, };
+
+/**
+ * Who made a page an embed block frames.
+ */
+export type EmbedProvider = "google_docs" | "google_sheets";
+
+/**
+ * An embed block's state: what its frame loads, and whose it is.
+ */
+export type EmbedState = { 
+/**
+ * The document's own page: where Open goes.
+ */
+url: string, 
+/**
+ * What the frame loads: the provider's embed form of `url`.
+ */
+src: string, provider: EmbedProvider, 
+/**
+ * What people call the provider: "Google Docs".
+ */
+provider_name: string, 
+/**
+ * The host the frame is on, which the block's chrome names.
+ */
+domain: string, };
 
 export type Event = { 
 /**
@@ -3537,7 +3587,11 @@ new: NewIssue | null, wants: Array<ForgeWant>,
  * Whether *Rerun checks* is possible here, and where the failed run
  * is when it isn't (Forgejo).
  */
-rerun: Rerun | null, drafts: Array<Draft>, updated_ms: number, polls: number, 
+rerun: Rerun | null, drafts: Array<Draft>, 
+/**
+ * Line comments held for the next review (#1800), oldest first.
+ */
+pending?: Array<Pending>, updated_ms: number, polls: number, 
 /**
  * M40: pokes heard (webhooks through control or straight here).
  */
@@ -4624,7 +4678,7 @@ id: string, kind: LayoutPaneKind,
  */
 ref: string, title: string, 
 /**
- * The machine its source is on (a terminal, a preview, a prompt).
+ * The machine its source is on (a terminal, a preview, a prompt, a block).
  */
 machine: string | null, 
 /**
@@ -4659,7 +4713,7 @@ offline: boolean, };
 /**
  * What a pane shows.
  */
-export type LayoutPaneKind = "doc" | "pr" | "preview" | "run" | "terminal" | "card" | "prompt" | "room" | "board" | "issue" | "inbox" | "other";
+export type LayoutPaneKind = "doc" | "pr" | "preview" | "run" | "terminal" | "card" | "prompt" | "room" | "board" | "issue" | "inbox" | "block" | "other";
 
 /**
  * A person's layout prefs: each of [`PREFS`]' keys on or off; a key left
@@ -4746,6 +4800,24 @@ reason: string,
  * When the platform heard it, in milliseconds.
  */
 at: number, };
+
+/**
+ * A comment on one line of a pull request's diff (#1800): its file, the
+ * line's number on that side, and the text. It goes out with a review.
+ */
+export type LineComment = { 
+/**
+ * The file, from the repository's top (`src/lib.rs`).
+ */
+path: string, 
+/**
+ * The line's number in that side's file.
+ */
+line: number, 
+/**
+ * `right` (the default): the head's line; `left`: a removed line.
+ */
+side: Side, body: string, };
 
 /**
  * `POST /api/projects/{project}/repos`: link `OWNER/NAME`. A project
@@ -5778,6 +5850,32 @@ worktree?: string | null, };
 export type PaneOp = { "op": "set_policy", policy: Policy, } | { "op": "purge" } | { "op": "set_integration", on: boolean, } | { "op": "attention", state: Attention, } | { "op": "take_control" } | { "op": "request_control" } | { "op": "give_control", to: string, } | { "op": "release_control" } | { "op": "set_pair", on: boolean, } | { "op": "request_trust" } | { "op": "grant_trust", to: string, minutes: number, } | { "op": "revoke_trust", to: string, } | { "op": "set_private", on: boolean, };
 
 /**
+ * A line comment held on the block until the next review sends it
+ * (`line_comment`), with who wrote it.
+ */
+export type Pending = { id: string, by?: string, at_ms: number, 
+/**
+ * The PR's head when it was written: the review goes against it.
+ */
+head?: string, 
+/**
+ * The last review couldn't send it, and why: it's still held.
+ */
+error?: string, 
+/**
+ * The file, from the repository's top (`src/lib.rs`).
+ */
+path: string, 
+/**
+ * The line's number in that side's file.
+ */
+line: number, 
+/**
+ * `right` (the default): the head's line; `left`: a removed line.
+ */
+side: Side, body: string, };
+
+/**
  * A pinned file against the tree read (chant's asset `state`).
  */
 export type PinState = "pinned" | "drifted" | "missing" | "stale";
@@ -5898,6 +5996,31 @@ export type Pr = { item: Item, reviews: Array<Review>, checks: Array<Check>, rol
  * The newest events, oldest first.
  */
 events: Array<Event>, };
+
+/**
+ * One file a pull request changes, as the diff block draws it (#1800,
+ * `files`): its hunks are `[kind, old line, new line, text]` per line.
+ */
+export type PrFile = { path: string, old?: string, 
+/**
+ * `modified`, `added`, `deleted` or `renamed`.
+ */
+status: string, add: number, del: number, 
+/**
+ * The forge sent no patch: binary, or too big.
+ */
+big?: boolean, hunks: Array<PrHunk>, };
+
+/**
+ * `files`: what the pull request changes, at its head.
+ */
+export type PrFiles = { files: Array<PrFile>, 
+/**
+ * The forge lists at most this many files: more weren't shown.
+ */
+truncated: boolean, };
+
+export type PrHunk = { at: string, lines: Array<[string, number, number, string]>, };
 
 /**
  * Someone looking at the daemon (M13): one per connected client.
@@ -6278,6 +6401,32 @@ export type ProjectTeam = { id: string, name: string,
  * The reader's role in it: `owner`, `editor` or `viewer`.
  */
 role: string, members: Array<ProjectMember>, };
+
+/**
+ * One ask or card a `dismiss_asks` card dismisses ([`ChatProposal::asks`],
+ * Arugula #1745), as it was when the card was raised.
+ */
+export type ProposalAsk = { 
+/**
+ * `ask_…`, or a card's `prp_…`.
+ */
+id: string, 
+/**
+ * The ask's question, or the card's title.
+ */
+question: string, 
+/**
+ * Its row's item, `#811`; a card's issue, or empty.
+ */
+item: string, 
+/**
+ * Its board's title; for a card, who asked (`from Chief of staff`).
+ */
+board: string, 
+/**
+ * Why it's no longer wanted, in the agent's words.
+ */
+why?: string, };
 
 /**
  * [`ChatProposal::issue`].
@@ -7533,6 +7682,13 @@ built?: boolean, };
 export type SharingSetRequest = { guest_ssh?: boolean, agent_mentions?: boolean, agent_sessions?: AgentListing, agent_feedback?: boolean, };
 
 /**
+ * Which side of a diff a line comment is on: the base's lines (`left`,
+ * removed) or the head's (`right`, added or unchanged), as GitHub names
+ * them.
+ */
+export type Side = "left" | "right";
+
+/**
  * A split's area and how long each child is along the split's direction,
  * so a client can turn a divider drag into new weights.
  */
@@ -8267,29 +8423,31 @@ export const FLAG_ALIASES = [
 ] as const;
 
 /** What each block type is (`arugula_proto::block_kind::KINDS`): its word, its glyph,
- * how the fleet groups it, and its Labs flag. */
+ * how the fleet groups it, its Labs flag, and the pane a place shows it in. */
 export const KINDS = {
-  "terminal": { word: "shell", glyph: "terminal", work: "shell", view: false, closes_with_agent: false, only_shown: false, flag: null },
-  "browser": { word: "web", glyph: "browser", work: "server", view: true, closes_with_agent: false, only_shown: false, flag: null },
-  "agent": { word: "agent", glyph: "agent", work: "agent", view: false, closes_with_agent: false, only_shown: true, flag: null },
-  "editor": { word: "editor", glyph: "editor", work: "shell", view: false, closes_with_agent: false, only_shown: false, flag: null },
-  "diff": { word: "changes", glyph: "diff", work: "shell", view: true, closes_with_agent: true, only_shown: false, flag: null },
-  "file": { word: "file", glyph: "file", work: "shell", view: true, closes_with_agent: true, only_shown: false, flag: null },
-  "remote": { word: "remote", glyph: "remote", work: "shell", view: false, closes_with_agent: false, only_shown: false, flag: null },
-  "workspace": { word: "workspace", glyph: "workspace", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: "chant-workspaces" },
-  "app": { word: "app", glyph: "app", work: "app", view: false, closes_with_agent: false, only_shown: false, flag: "studio" },
-  "forge": { word: "forge", glyph: "pr", work: "pr", view: true, closes_with_agent: true, only_shown: false, flag: null },
-  "invite": { word: "invite", glyph: "invite", work: "shell", view: false, closes_with_agent: false, only_shown: false, flag: null },
-  "agents": { word: "agents", glyph: "agents", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: "agent-delegation" },
-  "doc": { word: "doc", glyph: "doc", work: "shell", view: true, closes_with_agent: true, only_shown: true, flag: null },
-  "chat": { word: "chat", glyph: "chat", work: "shell", view: false, closes_with_agent: false, only_shown: true, flag: null },
-  "team_chat": { word: "chat", glyph: "team_chat", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: null },
-  "board": { word: "board", glyph: "board", work: "shell", view: true, closes_with_agent: false, only_shown: true, flag: null },
-} as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null }>;
+  "terminal": { word: "shell", glyph: "terminal", work: "shell", view: false, closes_with_agent: false, only_shown: false, flag: null, place: "terminal" },
+  "browser": { word: "web", glyph: "browser", work: "server", view: true, closes_with_agent: false, only_shown: false, flag: null, place: "preview" },
+  "agent": { word: "agent", glyph: "agent", work: "agent", view: false, closes_with_agent: false, only_shown: true, flag: null, place: "prompt" },
+  "editor": { word: "editor", glyph: "editor", work: "shell", view: false, closes_with_agent: false, only_shown: false, flag: null, place: null },
+  "diff": { word: "changes", glyph: "diff", work: "shell", view: true, closes_with_agent: true, only_shown: false, flag: null, place: "block" },
+  "file": { word: "file", glyph: "file", work: "shell", view: true, closes_with_agent: true, only_shown: false, flag: null, place: "block" },
+  "remote": { word: "remote", glyph: "remote", work: "shell", view: false, closes_with_agent: false, only_shown: false, flag: null, place: null },
+  "workspace": { word: "workspace", glyph: "workspace", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: "chant-workspaces", place: null },
+  "app": { word: "app", glyph: "app", work: "app", view: false, closes_with_agent: false, only_shown: false, flag: "studio", place: null },
+  "forge": { word: "forge", glyph: "pr", work: "pr", view: true, closes_with_agent: true, only_shown: false, flag: null, place: "block" },
+  "invite": { word: "invite", glyph: "invite", work: "shell", view: false, closes_with_agent: false, only_shown: false, flag: null, place: null },
+  "agents": { word: "agents", glyph: "agents", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: "agent-delegation", place: null },
+  "doc": { word: "doc", glyph: "doc", work: "shell", view: true, closes_with_agent: true, only_shown: true, flag: null, place: "doc" },
+  "chat": { word: "chat", glyph: "chat", work: "shell", view: false, closes_with_agent: false, only_shown: true, flag: null, place: "prompt" },
+  "team_chat": { word: "chat", glyph: "team_chat", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: null, place: "room" },
+  "board": { word: "board", glyph: "board", work: "shell", view: true, closes_with_agent: false, only_shown: true, flag: null, place: "block" },
+  "embed": { word: "embed", glyph: "embed", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: null, place: "block" },
+} as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null; place: LayoutPaneKind | null }>;
 
 /** Each typed block type's config, state and calls (`arugula_proto::block_wire`), by
  * its wire name. */
 export type BlockWire = {
   "board": { config: BoardConfig; state: BoardState; call: BoardCall };
   "file": { config: FileConfig; state: FileState; call: FileCall };
+  "embed": { config: EmbedConfig; state: EmbedState; call: EmbedCall };
 };

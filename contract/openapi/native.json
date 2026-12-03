@@ -9977,7 +9977,7 @@
         "description": "A proposal as its card draws it ([`ChatAsk::proposal`]).",
         "properties": {
           "action": {
-            "description": "`start`, `close`, `run_board` or `todo`.",
+            "description": "`start`, `close`, `run_board`, `todo` or `dismiss_asks`.",
             "type": "string"
           },
           "answered_by_name": {
@@ -9986,6 +9986,14 @@
               "string",
               "null"
             ]
+          },
+          "asks": {
+            "default": [],
+            "description": "`dismiss_asks` (Arugula #1745): the asks it dismisses, as the card\nsays each.",
+            "items": {
+              "$ref": "#/components/schemas/ProposalAsk"
+            },
+            "type": "array"
           },
           "by_session": {
             "description": "The session that proposed it, `ses_…`.",
@@ -14359,6 +14367,41 @@
             "type": "string"
           }
         ]
+      },
+      "ProposalAsk": {
+        "description": "One ask or card a `dismiss_asks` card dismisses ([`ChatProposal::asks`],\nArugula #1745), as it was when the card was raised.",
+        "properties": {
+          "board": {
+            "description": "Its board's title; for a card, who asked (`from Chief of staff`).",
+            "type": "string"
+          },
+          "id": {
+            "description": "`ask_…`, or a card's `prp_…`.",
+            "type": "string"
+          },
+          "item": {
+            "description": "Its row's item, `#811`; a card's issue, or empty.",
+            "type": "string"
+          },
+          "question": {
+            "description": "The ask's question, or the card's title.",
+            "type": "string"
+          },
+          "why": {
+            "description": "Why it's no longer wanted, in the agent's words.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "question",
+          "item",
+          "board"
+        ],
+        "type": "object"
       },
       "ProposalIssue": {
         "description": "[`ChatProposal::issue`].",
