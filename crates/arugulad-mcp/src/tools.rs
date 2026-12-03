@@ -3834,6 +3834,11 @@ impl ToolCall<'_, '_> {
             (None, Some((i, branch))) => self.on_inferred(i, branch, block, home).await,
             (None, None) => None,
         };
+        // Arugula #1854: said up front, so a lead doesn't hand it browser
+        // work it can't do.
+        if matches!(a.agent, AgentKind::Claude) {
+            tail.push_str(&format!(", {NO_BROWSER}"));
+        }
         if let Some(on) = &on {
             tail.push_str(&format!(". {}", on.said));
         }
@@ -4126,7 +4131,7 @@ impl ToolCall<'_, '_> {
         }
         done(
             format!(
-                "Started an agent on {} in %{} (session {}, in {}): {}. Its block is that machine's: its board row shows it",
+                "Started an agent on {} in %{} (session {}, in {}), {NO_BROWSER}: {}. Its block is that machine's: its board row shows it",
                 started.machine, started.block, started.session, started.cwd, started.said
             ),
             started,
@@ -4808,6 +4813,12 @@ async fn origin_repo(dir: &str) -> Option<String> {
     let (name, owner) = (parts.next()?, parts.next()?);
     Some(format!("{owner}/{name}"))
 }
+
+/// What a started Claude Code agent can't do (Arugula #1854): Claude Code
+/// started through its SDK, as every agent block is, never turns on Claude
+/// in Chrome, whatever the person's own Claude Code has on by default.
+const NO_BROWSER: &str =
+    "with no browser (no Claude in Chrome: browser steps are for the person, or for an agent they run themselves)";
 
 #[cfg(test)]
 mod tests {
