@@ -32,7 +32,7 @@ use arugula_control_wire::{
     sessions::{
         DismissAsk, MachineCancel, MachinePropose, MachineProposed, PROPOSAL_CLOSE_MAX, PROPOSAL_DISMISS_MAX,
         PROPOSAL_PROMPT_MAX, PROPOSAL_WHY_MAX, Proposal, ProposalCancelled, ProposalSession, RUN_BOARD_CAP_MAX,
-        RUN_BOARD_LAPSE_DAYS_MAX, RUN_BOARD_MACHINES_MAX, agent_proposal_cancel, agent_proposals,
+        RUN_BOARD_LAPSE_DAYS_MAX, RUN_BOARD_MACHINES_MAX, RUN_BOARD_NEW, agent_proposal_cancel, agent_proposals,
     },
 };
 use arugula_proto::{BlockType, PaneId, api::AcpAgent};
@@ -49,7 +49,7 @@ use crate::{
 
 pub(crate) const TOOL: &str = "ask_approval";
 
-pub(crate) const DESCRIPTION: &str = "Ask your person to approve something only they may do: start an agent on one of the project's issues here, in auto mode (action start: issue #N, prompt, agent claude (default), codex, or an ACP agent's name from this machine's Settings), run a prompt-only task here with no issue, in a worktree of its own (action task: prompt, agent claude or codex, optional board or doc it is for; research, a second model's take; no other agents), close agent blocks here (action close: blocks, by pane), or run a board (action run_board, its lead and the agents it starts also in auto mode: board, machine for its lead (default this one), machines its issue agents may also use, cap at once (default 3), lapse_days (default: until the board closes), prompt for the lead), or dismiss your person's Needs you items that no longer matter (action dismiss_asks: asks, each {ask: ask_… or a card's prp_…, why}, at most 30; board_read asks lists them; Approve takes each back as them, with its why, never as their answer). Say why. It puts a card with Approve and Deny in their staff room, under Needs you and on their phone; Approve does it as them (run_board: writes the board's grant and starts its lead on its machine), and Deny drops it. You never do it yourself, and nothing said in chat approves it. Call it from your agent block. Returns the card's id (prp_…) and the link to answer it: when they say approve in chat, give them the link. A newer card for the same ask: supersedes the old one's id, so two never stand. action withdraw (ask: the id) takes a card back that is no longer wanted; Their answer wakes you here with what they chose, no watch needed: end your turn or go on with other work.";
+pub(crate) const DESCRIPTION: &str = "Ask your person to approve something only they may do: start an agent on one of the project's issues here, in auto mode (action start: issue #N, prompt, agent claude (default), codex, or an ACP agent's name from this machine's Settings), run a prompt-only task here with no issue, in a worktree of its own (action task: prompt, agent claude or codex, optional board or doc it is for; research, a second model's take; no other agents), close agent blocks here (action close: blocks, by pane), or lead a board (action run_board, the Lead this board card: one approval makes a session the board's lead and gives it the grant to start issue agents, in auto mode, whether or not the board has a lead: board, session that leads (me: you; another running session's name; new: a new session, which takes over the old lead's schedules; default: the board's lead stays, else a new one), machine for its lead (default this one), machines its issue agents may also use, cap at once (default 3), lapse_days (default: until the board closes), prompt for a new lead), or dismiss your person's Needs you items that no longer matter (action dismiss_asks: asks, each {ask: ask_… or a card's prp_…, why}, at most 30; board_read asks lists them; Approve takes each back as them, with its why, never as their answer). Say why. It puts a card with Approve and Deny in their staff room, under Needs you and on their phone; Approve does it as them (run_board: writes the board's grant and makes its lead on its machine), and Deny drops it. You never do it yourself, and nothing said in chat approves it. Call it from your agent block. Returns the card's id (prp_…) and the link to answer it: when they say approve in chat, give them the link. A newer card for the same ask: supersedes the old one's id, so two never stand. action withdraw (ask: the id) takes a card back that is no longer wanted; Their answer wakes you here with what they chose, no watch needed: end your turn or go on with other work.";
 
 /// What a control from before `dismiss_asks` means for the agent.
 const NO_DISMISS: &str = "Arugula cloud can't dismiss asks on a card yet: it needs a newer control";
@@ -62,8 +62,9 @@ const NOT_YET: &str =
 pub struct AskApprovalArgs {
     /// start (an agent on an issue, on this machine), task (a prompt-only
     /// job here, no issue), close (agent blocks
-    /// on this machine), run_board (a board's lead, and a grant for its
-    /// issue agents) or withdraw (one of your open cards, by `ask`).
+    /// on this machine), run_board ("Lead this board": a board's lead, and
+    /// a grant for its issue agents) or withdraw (one of your open cards, by
+    /// `ask`).
     pub action: String,
     /// start, close, run_board: an open card of yours (prp_…) this one
     /// replaces: it's withdrawn, so two cards for one ask can't both run.
@@ -94,6 +95,12 @@ pub struct AskApprovalArgs {
     /// this one.
     #[serde(default)]
     pub machine: Option<String>,
+    /// run_board: who leads: `me` (you), another session running on its
+    /// machine (its name), or `new` (a new session: a restart, which takes
+    /// the old lead's schedules on that machine). Default: the board's lead
+    /// stays, with the grant; a board with none gets a new one.
+    #[serde(default)]
+    pub session: Option<String>,
     /// run_board: other machines its issue agents may use, by name or id
     /// (the lead's machine always may), at most 10.
     #[serde(default)]
@@ -145,8 +152,27 @@ fn agent_of(a: &AskApprovalArgs, known: &[AcpAgent], machine: &str) -> Result<Op
     }
 }
 
-/// What it proposes, checked here as control checks it again.
-fn proposal(a: &AskApprovalArgs, blocks: Vec<PaneId>, known: &[AcpAgent], machine: &str) -> Result<Proposal, String> {
+/// A run_board's `session` (Arugula #1829): `me` is the asker's own name,
+/// `new` a new session, anything else a running session's name.
+fn lead_session(asked: Option<&str>, me: &str) -> Result<Option<String>, String> {
+    match asked.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(s) if s.eq_ignore_ascii_case("me") => Ok(Some(me.to_owned())),
+        Some(s) if s.eq_ignore_ascii_case(RUN_BOARD_NEW) => Ok(Some(RUN_BOARD_NEW.to_owned())),
+        Some(s) if s.chars().count() > 200 => Err("session: a session's name, me or new".into()),
+        Some(s) => Ok(Some(s.to_owned())),
+    }
+}
+
+/// What it proposes, checked here as control checks it again. `me` is the
+/// asking session's name.
+fn proposal(
+    a: &AskApprovalArgs,
+    blocks: Vec<PaneId>,
+    known: &[AcpAgent],
+    machine: &str,
+    me: &str,
+) -> Result<Proposal, String> {
     let why = a.why.trim().to_owned();
     if why.is_empty() {
         return Err("say why: the card shows it".into());
@@ -158,9 +184,13 @@ fn proposal(a: &AskApprovalArgs, blocks: Vec<PaneId>, known: &[AcpAgent], machin
         return Err("ask goes with withdraw".into());
     }
     let action = a.action.trim();
-    let run_fields = a.machine.is_some() || !a.machines.is_empty() || a.cap.is_some() || a.lapse_days.is_some();
+    let run_fields = a.machine.is_some()
+        || !a.machines.is_empty()
+        || a.cap.is_some()
+        || a.lapse_days.is_some()
+        || a.session.is_some();
     if run_fields && action != "run_board" {
-        return Err("machine, machines, cap and lapse_days go with run_board".into());
+        return Err("session, machine, machines, cap and lapse_days go with run_board".into());
     }
     if a.board.is_some() && !matches!(action, "run_board" | "task") {
         return Err("board goes with run_board or task".into());
@@ -241,7 +271,20 @@ fn proposal(a: &AskApprovalArgs, blocks: Vec<PaneId>, known: &[AcpAgent], machin
             if a.lapse_days.is_some_and(|d| d == 0 || d > RUN_BOARD_LAPSE_DAYS_MAX) {
                 return Err(format!("lapse_days: 1 to {RUN_BOARD_LAPSE_DAYS_MAX}, or none for when the board closes"));
             }
-            Ok(Proposal::RunBoard { board, machine, machines, cap: a.cap, lapse_days: a.lapse_days, prompt, why })
+            let session = lead_session(a.session.as_deref(), me)?;
+            if prompt.is_some() && session.as_deref().is_some_and(|s| s != RUN_BOARD_NEW) {
+                return Err("prompt goes with a new lead (session new): a running session is told it leads".into());
+            }
+            Ok(Proposal::RunBoard {
+                board,
+                machine,
+                session,
+                machines,
+                cap: a.cap,
+                lapse_days: a.lapse_days,
+                prompt,
+                why,
+            })
         }
         "dismiss_asks" => {
             if !blocks.is_empty() || a.issue.is_some() || prompt.is_some() {
@@ -320,7 +363,7 @@ fn waits_line(p: &Proposal, cards: &[ProposalSession]) -> String {
             let ids: Vec<&str> = cards.iter().map(|c| c.id.as_str()).collect();
             format!("approve closing {}", ids.join(", "))
         }
-        Proposal::RunBoard { board, .. } => format!("approve running board {board}"),
+        Proposal::RunBoard { board, .. } => format!("approve leading board {board}"),
         Proposal::Todo { what, .. } => what.clone(),
         Proposal::DismissAsks { asks, .. } => match asks.len() {
             1 => "approve dismissing 1 ask".to_owned(),
@@ -418,10 +461,10 @@ pub(crate) async fn ask_approval(c: &Call<'_>, a: AskApprovalArgs) -> Out {
     }
     let supersedes = card_id(a.supersedes.as_deref(), "supersedes")?;
     let known = arugulad_base::acp_agents::load(c.app().control.state_dir());
-    let proposal = proposal(&a, blocks.clone(), &known, c.app().hosts.name())?;
     let session = arugulad_base::agent_mentions::session_name(c.app(), me)
         .await
         .ok_or("your block has no session name for the card: give its tab a name")?;
+    let proposal = proposal(&a, blocks.clone(), &known, c.app().hosts.name(), &session)?;
     let cards = cards_of(c, me, &blocks).await?;
     let project = c.current_project(a.project.as_deref()).await?;
     // Arugula #1787: a start from an agent in no repo works in this machine's
@@ -491,16 +534,16 @@ mod tests {
     fn a_machines_card_proposes_one_thing_with_a_why() {
         let a = args(json!({ "action": "start", "issue": "#12", "why": "it's next" }));
         assert_eq!(
-            proposal(&a, vec![], &[], "dust").unwrap(),
+            proposal(&a, vec![], &[], "dust", "feedback").unwrap(),
             Proposal::Start { number: 12, prompt: None, repo: None, agent: None, why: "it's next".into() }
         );
         let a = args(json!({ "action": "close", "blocks": [4, "%9"], "why": "done" }));
         let blocks: Vec<PaneId> = a.blocks.iter().map(|b| b.id().unwrap()).collect();
         assert_eq!(
-            proposal(&a, blocks, &[], "dust").unwrap(),
+            proposal(&a, blocks, &[], "dust", "feedback").unwrap(),
             Proposal::Close { sessions: vec![], blocks: vec![4, 9], why: "done".into() }
         );
-        let refused = |v| proposal(&args(v), vec![], &[], "dust").unwrap_err();
+        let refused = |v| proposal(&args(v), vec![], &[], "dust", "feedback").unwrap_err();
         assert!(refused(json!({ "action": "start", "issue": "#12", "why": " " })).contains("say why"));
         assert!(refused(json!({ "action": "start", "why": "x" })).contains("needs issue"));
         assert!(refused(json!({ "action": "close", "why": "x" })).contains("needs blocks"));
@@ -525,10 +568,11 @@ mod tests {
             json!({ "action": "run_board", "board": " brd_1 ", "machines": ["mini", " mini", ""], "why": "ready" }),
         );
         assert_eq!(
-            proposal(&a, vec![], &[], "dust").unwrap(),
+            proposal(&a, vec![], &[], "dust", "feedback").unwrap(),
             Proposal::RunBoard {
                 board: "brd_1".into(),
                 machine: None,
+                session: None,
                 machines: vec!["mini".into()],
                 cap: None,
                 lapse_days: None,
@@ -536,15 +580,38 @@ mod tests {
                 why: "ready".into()
             }
         );
+        // Arugula #1829: who leads. `me` is the asker, `new` a new session.
+        let lead = |v: &str| match proposal(
+            &args(json!({ "action": "run_board", "board": "brd_1", "session": v, "why": "w" })),
+            vec![],
+            &[],
+            "dust",
+            "feedback",
+        )
+        .unwrap()
+        {
+            Proposal::RunBoard { session, .. } => session,
+            p => panic!("{p:?}"),
+        };
+        assert_eq!(lead(" Me "), Some("feedback".into()));
+        assert_eq!(lead("NEW"), Some(RUN_BOARD_NEW.into()));
+        assert_eq!(lead("Lead · Feedback"), Some("Lead · Feedback".into()));
+        assert_eq!(lead(" "), None);
         assert!(
-            proposal(&args(json!({ "action": "start", "issue": "#1", "why": "x" })), vec![3], &[], "dust").is_err()
+            refused(json!({ "action": "run_board", "board": "brd_1", "session": "me", "prompt": "p", "why": "x" }))
+                .contains("prompt goes with a new lead")
+        );
+        assert!(refused(json!({ "action": "start", "issue": "#1", "session": "me", "why": "x" })).contains("session,"));
+        assert!(
+            proposal(&args(json!({ "action": "start", "issue": "#1", "why": "x" })), vec![3], &[], "dust", "feedback")
+                .is_err()
         );
     }
 
     #[test]
     fn a_card_starts_claude_or_codex_and_a_task_needs_its_prompt() {
-        let ok = |v| proposal(&args(v), vec![], &[], "dust").unwrap();
-        let refused = |v| proposal(&args(v), vec![], &[], "dust").unwrap_err();
+        let ok = |v| proposal(&args(v), vec![], &[], "dust", "feedback").unwrap();
+        let refused = |v| proposal(&args(v), vec![], &[], "dust", "feedback").unwrap_err();
         assert_eq!(
             ok(json!({ "action": "start", "issue": "#12", "agent": " Codex ", "why": "w" })),
             Proposal::Start { number: 12, prompt: None, repo: None, agent: Some("codex".into()), why: "w".into() }
@@ -626,6 +693,7 @@ mod tests {
             vec![],
             &[],
             "dust",
+            "feedback",
         )
         .unwrap();
         assert_eq!(
@@ -639,7 +707,7 @@ mod tests {
             }
         );
         assert_eq!(waits_line(&p, &[]), "approve dismissing 2 asks");
-        let refused = |v: serde_json::Value| proposal(&args(v), vec![], &[], "dust").unwrap_err();
+        let refused = |v: serde_json::Value| proposal(&args(v), vec![], &[], "dust", "feedback").unwrap_err();
         assert!(refused(json!({ "action": "dismiss_asks", "why": "w" })).starts_with("dismiss_asks needs asks"));
         assert!(
             refused(json!({ "action": "dismiss_asks", "why": "w", "asks": [{ "ask": "ses_1" }] }))
@@ -673,7 +741,7 @@ mod tests {
             AcpAgent { name: "gemini".into(), command: "gemini --acp".into() },
             AcpAgent { name: "goose".into(), command: "goose acp".into() },
         ];
-        let ok = |v| proposal(&args(v), vec![], &known, "dust");
+        let ok = |v| proposal(&args(v), vec![], &known, "dust", "feedback");
         assert_eq!(
             ok(json!({ "action": "task", "prompt": "p", "agent": " Gemini ", "why": "w" })).unwrap(),
             Proposal::Task {

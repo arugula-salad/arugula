@@ -501,6 +501,11 @@ pub struct SessionCardAsk {
     pub card: Option<String>,
 }
 
+/// How an op's [`OpAnswer::Failed`] begins when its machine didn't answer
+/// in time (Arugula #1829): it may be doing it still, so whoever asked
+/// looks for what it does before saying it didn't.
+pub const OP_LATE: &str = "the machine didn't say whether it did it in time";
+
 /// `agents.approved`'s ask (Arugula #1417): the card's proposal, as the
 /// person approved it. The machine is the one whose agent asked: a start on
 /// another machine is #1415's start ticket's, not this op's. A `run_board`
@@ -541,6 +546,11 @@ pub struct AskApproved {
     /// it is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board: Option<String>,
+    /// `run_board` (Arugula #1829): the session running here that leads
+    /// the board, by name, instead of a new one. None: a new lead, and the
+    /// board's lead before, if it ran here, hands its schedules over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_session: Option<String>,
     /// `run_board`: the board's title, for its lead's block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board_title: Option<String>,

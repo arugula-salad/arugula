@@ -515,45 +515,56 @@ The chief of staff on one of your machines asks the same way (Arugula
 
 A start on another of your machines isn't a card's: it's a ladder start,
 with control's start ticket (aru-143, #1415), under the board's grant. The
-"Run this board" card gives that grant.
+"Lead this board" card gives that grant.
 
-### Run this board
+### Lead this board
 
-One card starts a board's lead and grants it agents (Arugula #1416).
-Approval is at the board, not at every agent. The card comes two ways:
+One card makes a session a board's lead and grants it agents (Arugula
+#1416, #1829), whether or not the board has a lead. Approval is at the
+board, not at every agent. The card comes two ways:
 
-- **Your chief of staff on a machine asks:** `ask_approval` `action`
-  `run_board` with `board`, and optionally `machine` (its lead's machine,
-  by name or id; default the chief of staff's), `machines` (others its
-  issue agents may use), `cap` (issue agents at once; default 3),
-  `lapse_days` (default: until the board closes) and `prompt` (for the
-  lead). Its recipe offers this after it builds a board, and asks only
-  when you say yes.
-- **You press Run this board** on a board with no lead: on the Overview's
+- **An agent on a machine asks** (your chief of staff, a board's lead,
+  any agent of yours): `ask_approval` `action` `run_board` with `board`,
+  and optionally `session` (who leads: a session running on the lead's
+  machine by name, `me` for the asker, or `new` for a new session; none:
+  the board's lead stays, and a board with none gets a new one), `machine`
+  (its lead's machine, by name or id; default the asker's, or the board's
+  lead's), `machines` (others its issue agents may use), `cap` (issue
+  agents at once; default 3), `lapse_days` (default: until the board
+  closes) and `prompt` (for a new lead).
+- **You press Lead this board** on a board with no grant, led or not: on the Overview's
   Board level, or on the board's page under who leads it
   (`POST /api/boards/{id}/run`). The card has the defaults: the lead on the
   machine your chief of staff runs on (else one of yours that's online), 3
   at once there, until the board closes.
 
 The card is in your staff room, under Needs you and on your phone. It
-reads: **Run** the board / **Lead on** a machine / **Issue agents on**
+reads: **Lead** the board / **Lead:** a session (or a new one) on a
+machine / **Instead of** the lead it replaces / **Issue agents on**
 machines **· up to N at once** / **Until the board closes** (or for N days)
 / **Why**. There's one card per board: another is refused while one is open,
-and pressing Run this board again finds it.
+and pressing Lead this board again finds it.
 
 **Approve** writes the board's grant (`board_grants`: its lead's machine,
 the other machines, the cap, the lapse) and sends `agents.approved`
-`run_board` to the lead's machine, whichever asked. That machine starts the
-lead as a ladder start: a start ticket under the grant, then an agent block
+`run_board` to the lead's machine, whichever asked. A card that names a
+running session makes that session the lead there, by its pane, and tells
+it so. Otherwise that machine starts a new lead as a ladder start: a start ticket under the grant, then an agent block
 titled "Lead · <board>", in a worktree of the project's repo when it has a
 clone, which takes the board's lead (`lead_board`, by that title), so the
 board's thread reaches it. The lead starts as the board-lead recipe starts
 its issue agents: `permission_mode` `auto`, your own Claude Code settings,
 and `allow` `Bash`, `Read`, `Edit`, `Write`, `Glob`, `Grep` and `WebFetch`,
 so its commands don't each raise a card. Never a mode that skips every
-check. Started, the grant replaces any the board had;
-not started (offline, remote input off, too old), the grant is revoked and
-the card says why. **Deny** drops it.
+check. A lead before it on that machine hands its schedules to the new
+one and is told it no longer leads; one on another machine is named to the
+new lead, which asks it for what it had running. A card that keeps the
+board's lead only replaces the grant. Made, the grant replaces any the
+board had. A slow machine leaves the card "making the board's lead…" while
+control waits for the lead to show; not made (offline, remote input off,
+too old, or no lead in time), the grant is revoked, the card says there is
+no lead and no grant, and **Try again** on it asks the machine again
+(which never starts a second lead for one card). **Deny** drops it.
 
 The board's page shows the grant under its lead: "Grant: lead on geek ·
 agents on geek, jake-mini · up to 3 · until the board closes", with

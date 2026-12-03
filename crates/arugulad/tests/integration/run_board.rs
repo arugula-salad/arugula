@@ -90,6 +90,8 @@ struct Fake {
     posts: Arc<Mutex<Vec<(String, Value)>>>,
     /// The board's project, as its start tickets name it.
     project: Arc<Mutex<String>>,
+    /// Whether the board says who leads it (Arugula #1829): its last lead.
+    tells_lead: Arc<AtomicBool>,
 }
 
 impl Fake {
@@ -153,6 +155,18 @@ async fn start_ticket(
     Json(json!({ "ticket": jwt(&claims), "expires": iat + 60 })).into_response()
 }
 
+/// The board, as control reads it to a machine: its lead, the last that
+/// took it, once it says (Arugula #1829).
+async fn board_of(State(f): State<Fake>, UrlPath(board): UrlPath<String>) -> Response {
+    let lead = f.leads.lock().unwrap().last().cloned();
+    let Some(l) = lead.filter(|_| f.tells_lead.load(Ordering::SeqCst)) else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such board" }))).into_response();
+    };
+    let lead = json!({ "machine": l["signer"], "machine_name": "here", "session": l["session"], "pane": l["pane"],
+        "at": 1 });
+    Json(json!({ "board": { "id": board, "title": "Launch", "lead": lead } })).into_response()
+}
+
 async fn lead(State(f): State<Fake>, h: HeaderMap, Json(mut a): Json<Value>) -> Json<Value> {
     a["signer"] = json!(signer(&h));
     f.leads.lock().unwrap().push(a);
@@ -212,6 +226,7 @@ fn serve(f: Fake) -> (tokio::runtime::Runtime, String) {
             .route(arugula_control_wire::issues::AGENT_ISSUE_HOME, get(move || async move { Json(home) }))
             .route("/api/daemon/boards/{board}/start-ticket", post(start_ticket))
             .route("/api/daemon/boards/{board}/lead", post(lead))
+            .route("/api/daemon/boards/{board}", get(board_of))
             .route("/api/daemon/chat/rooms/{room}/messages", post(post_message))
             .route("/api/relay/dial", get(dial))
             .fallback(any)
@@ -467,6 +482,112 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
     let a = f.answer("approve-2").unwrap();
     assert_eq!(a["answer"], "failed", "{a}");
     assert_eq!(f.issued.lock().unwrap().len(), 3, "nothing more signed");
+
+    drop(mcp);
+    drop(d);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Arugula #1829, "Lead this board": one card makes a session already
+/// running the board's lead (the asker, by `session` `me`), and asking again
+/// for the same card does nothing more; a session that isn't running is
+/// said so. A restart is the same card with a new session: the old lead's
+/// schedules move to it, and the old lead is told it no longer leads.
+#[test]
+fn lead_this_board_makes_a_running_session_the_lead_and_a_new_one_takes_the_old_leads_schedules() {
+    let f = Fake::default();
+    *f.project.lock().unwrap() = "prj_1".into();
+    f.tells_lead.store(true, Ordering::SeqCst);
+    let (_rt, url) = serve(f.clone());
+    let tmp = std::env::temp_dir().join(format!("arugula-lead-board-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let agents = tmp.join("agents");
+    let bin = agents.join("claude/node_modules/.bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let acp = bin.join("claude-agent-acp");
+    std::fs::write(&acp, format!("#!/bin/sh\nexec {PYTHON} {} \"$@\"\n", fake())).unwrap();
+    std::fs::set_permissions(&acp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let home = tmp.join("home");
+    clone_of_widgets(&tmp.join("git"), &home.join("dev/acme/widgets"));
+
+    let agents_dir = agents.display().to_string();
+    let home_dir = home.display().to_string();
+    let state = Arc::new(Mutex::new(std::path::PathBuf::new()));
+    let kept = state.clone();
+    let env = [("ARUGULA_AGENTS_DIR", agents_dir.as_str()), ("HOME", home_dir.as_str())];
+    let d = Daemon::child_in(&[], &env, move |s| {
+        enroll(s, &url);
+        *kept.lock().unwrap() = s.to_owned();
+    });
+    let state = state.lock().unwrap().clone();
+    d.wait_for("the daemon on the relay", || f.said.lock().unwrap().iter().any(|v| v["t"] == "ops"));
+
+    // The feedback session: an agent block that runs now, with a schedule.
+    let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": tmp, "title": "Feedback",
+        "prompt": "hello" });
+    let feedback = d.open_with(json!({ "type": "agent", "config": config }));
+    d.wait(feedback, "idle");
+    let mcp = Mcp::bridge(&d, Some(feedback));
+    mcp.call("watch", json!({ "kind": "schedule", "cron": "47 8 * * *", "tz": "America/New_York", "prompt": "Triage the new feedback" }))
+        .unwrap();
+
+    // It asks to lead the board itself: one card, naming it.
+    mcp.call(
+        "ask_approval",
+        json!({ "action": "run_board", "board": BOARD, "session": "me", "why": "I triage it", "project": "prj_1" }),
+    )
+    .unwrap();
+    let card = &f.asked("POST /api/daemon/projects/prj_1/proposals")[0];
+    assert_eq!(card["proposal"]["session"], "Feedback", "{card}");
+
+    // Approved: the grant is in, and it leads by its own pane, told so.
+    f.granted.store(true, Ordering::SeqCst);
+    let approve = |id: &str, ask: &str, lead: Option<&str>| {
+        let mut op = json!({ "op": "agents.approved", "ask": ask, "project": "prj_1", "action": "run_board",
+            "session": "Feedback", "pane": feedback, "board": BOARD, "board_title": "Launch",
+            "repos": ["acme/widgets"] });
+        if let Some(l) = lead {
+            op["lead_session"] = json!(l);
+        }
+        f.send(json!({ "t": "op", "id": id, "op": op }));
+        d.wait_for("its answer", || f.answer(id).is_some());
+        f.answer(id).unwrap()
+    };
+    let a = approve("lead-1", "prp_0", Some("Feedback"));
+    assert_eq!(a["answer"], "approved", "{a}");
+    assert_eq!(a["block"], json!(feedback), "{a}");
+    assert!(a["said"].as_str().unwrap().starts_with(&format!("Feedback (%{feedback}) on ")), "{a}");
+    let leads = f.leads.lock().unwrap().clone();
+    assert_eq!(leads.len(), 1, "{leads:?}");
+    assert_eq!((&leads[0]["session"], &leads[0]["pane"]), (&json!("Feedback"), &json!(feedback)), "{leads:?}");
+    assert!(f.issued.lock().unwrap().is_empty(), "no new session, so no start ticket");
+    d.wait_for("it hears it leads", || prompts(&d, feedback).contains("You lead the board Launch (brd_1) now"));
+    d.wait(feedback, "idle");
+
+    // Control asks again for the same card (a retry after a slow answer):
+    // what it did, and no second lead.
+    let again = approve("lead-2", "prp_0", Some("Feedback"));
+    assert_eq!(again, a);
+    assert_eq!(f.leads.lock().unwrap().len(), 1);
+
+    // A session that isn't running here doesn't lead, and says so.
+    let a = approve("lead-3", "prp_1", Some("Nobody"));
+    assert_eq!(a["answer"], "failed", "{a}");
+    assert!(a["error"].as_str().unwrap().contains("Nobody isn't running on"), "{a}");
+
+    // A restart: a new session leads, the old lead's schedule is its, and
+    // the old lead is told.
+    let a = approve("lead-4", "prp_2", Some("new"));
+    assert_eq!(a["answer"], "approved", "{a}");
+    let said = a["said"].as_str().unwrap();
+    assert!(said.starts_with("started the board's lead"), "{a}");
+    assert!(said.contains("Feedback's 1 schedule moved to it"), "{a}");
+    let leads = f.leads.lock().unwrap().clone();
+    assert_eq!(leads.last().unwrap()["session"], "Lead · Launch", "{leads:?}");
+    let kept: Value = serde_json::from_slice(&std::fs::read(state.join("schedules.json")).unwrap()).unwrap();
+    assert_eq!(kept[0]["session_name"], "Lead · Launch", "{kept}");
+    d.wait_for("the old lead hears it", || prompts(&d, feedback).contains("You no longer lead it"));
 
     drop(mcp);
     drop(d);

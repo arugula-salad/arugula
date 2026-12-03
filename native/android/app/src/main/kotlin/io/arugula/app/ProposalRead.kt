@@ -43,7 +43,7 @@ data class ProposalRead(
         val what: String
             get() = when (action) {
                 "close" -> "stop sessions"
-                "run_board" -> "run a board"
+                "run_board" -> "lead a board"
                 "todo" -> "to do"
                 "dismiss_asks" -> "dismiss asks"
                 else -> "start an agent"

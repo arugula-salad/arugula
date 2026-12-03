@@ -112,7 +112,7 @@ export const boards = {
   /** Close the board as an epic, with what a person can now do. */
   close: (id: string, done_note: string) => call<BoardView>("POST", `/api/boards/${enc(id)}/close`, { done_note }),
   reopen: (id: string) => call<BoardView>("POST", `/api/boards/${enc(id)}/reopen`, {}),
-  /** Run this board (Arugula #1416): its card, with the defaults filled in, goes in the reader's staff room, under Needs you. One card per board: an open one comes back `again`. */
+  /** Lead this board (Arugula #1416, #1829): its card, with the defaults filled in, goes in the reader's staff room, under Needs you. One card per board: an open one comes back `again`. */
   run: (id: string) => call<BoardRunAsked>("POST", `/api/boards/${enc(id)}/run`),
   /** Revoke the board's grant: its lead and agents run on, and nothing more starts under it. */
   revokeGrant: (id: string) => call<BoardView>("DELETE", `/api/boards/${enc(id)}/grant`),

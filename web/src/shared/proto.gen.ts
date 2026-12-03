@@ -1896,8 +1896,9 @@ sessions: Array<ProposalSession>,
 why: string, 
 /**
  * `open`, `approved`, `denied` or `failed` (approved, and doing it
- * didn't work: `outcome` says why); a to-do's `open`, `done`, `cant`
- * or `cancelled`.
+ * didn't work: `outcome` says why); `approving` (Arugula #1829) while a
+ * `run_board`'s machine is still making its lead; a to-do's `open`,
+ * `done`, `cant` or `cancelled`.
  */
 state: string, 
 /**
@@ -6438,7 +6439,7 @@ export type ProposalIssue = {
 id: string, number: number, title: string, };
 
 /**
- * A "Run this board" card's lines ([`ChatProposal::run`]).
+ * A "Lead this board" card's lines ([`ChatProposal::run`]).
  */
 export type ProposalRun = { 
 /**
@@ -6449,6 +6450,16 @@ board: string, board_title: string,
  * Where its lead runs.
  */
 lead_machine: GrantMachine, 
+/**
+ * Who leads there (Arugula #1829): a running session, by name; none, a
+ * new session.
+ */
+session?: string, 
+/**
+ * The board's lead now, when this card makes another session its lead:
+ * `name on machine`.
+ */
+replaces?: string, 
 /**
  * Where its issue agents may run: the lead's machine first.
  */

@@ -36,7 +36,12 @@
 //!   in a worktree of this machine's clone of the project's repo (the
 //!   board's own first, Arugula #1458), in mode `auto` with [`LEAD_ALLOW`]
 //!   and the person's own settings. A machine with no clone of any refuses
-//!   it, saying so; a project that links no repo starts it in home.
+//!   it, saying so; a project that links no repo starts it in home. As
+//!   "Lead this board" (Arugula #1829) the card may name a session already
+//!   running here instead (`lead_session`): it takes the lead by its pane
+//!   and is told it leads, with the grant. Either way a lead before it that
+//!   ran here hands its schedules over and is told it no longer leads, and
+//!   control asking again for the same card gets what the first did.
 //!
 //! - **`agents.checkouts`** (Arugula #1458): before the person approves a
 //!   "Run this board" card, control asks each machine it offers which of
@@ -47,8 +52,13 @@
 
 use std::sync::Arc;
 
-use arugula_control_wire::forge::{AskApproved, CheckoutsAsk, OpAnswer};
+use arugula_control_wire::{
+    boards::{BoardLead, LeadBoard, agent_board_lead},
+    forge::{AskApproved, CheckoutsAsk, OpAnswer},
+    sessions::RUN_BOARD_NEW,
+};
 use arugula_proto::{BlockType, PaneId, api::OpenRequest};
+use reqwest::Method;
 use serde_json::json;
 use tracing::{info, warn};
 
@@ -405,7 +415,26 @@ pub(crate) async fn put_in_project(app: &Arc<App>, session: &str, project: &str)
 /// What a board's lead is told when its card gave no prompt.
 pub fn lead_prompt_of(board: &str) -> String {
     format!(
-        "You lead the board {board}: your person approved a card to run it. Read it with board_read {{board: \"{board}\"}}, then run it: start issue agents on its ready rows within its grant, and say what you're doing in the board's thread."
+        "You lead the board {board}: your person approved a card to run it. Read it with board_read {{board: \"{board}\"}}, then run it: start issue agents on its ready rows within its grant, and say what you're doing in the board's thread. {}",
+        arm_watch(board)
+    )
+}
+
+/// How a lead made by a card hears what its board waits on: `lead_board`
+/// again arms the watch, as its own take of the lead does.
+fn arm_watch(board: &str) -> String {
+    format!(
+        "Run board_write {{kind: lead_board, board: \"{board}\"}} once: you lead it already, and that arms your watch on work it waits on."
+    )
+}
+
+/// What a running session is told when a card makes it a board's lead
+/// (Arugula #1829).
+pub fn led_prompt_of(board: &str, title: Option<&str>) -> String {
+    let named = title.map(|t| format!("{t} ({board})")).unwrap_or_else(|| board.to_owned());
+    format!(
+        "You lead the board {named} now, with its grant: your person approved a \"Lead this board\" card. start_agent with board \"{board}\" starts its issue agents, within the grant (board_read shows it). {}",
+        arm_watch(board)
     )
 }
 
@@ -416,10 +445,128 @@ pub fn lead_prompt_of(board: &str) -> String {
 /// (Arugula #1490). Mode `auto` already lets Arugula's own MCP tools through.
 pub const LEAD_ALLOW: &[&str] = &["Bash", "Read", "Edit", "Write", "Glob", "Grep", "WebFetch"];
 
-/// `run_board`: the board's lead here, as a ladder start under the grant
-/// control just wrote.
+/// `run_board` (Arugula #1416, #1829): the board's lead here, under the
+/// grant control just wrote: a session already running here when the card
+/// names one, else a new one, as a ladder start. A lead before it that ran
+/// here hands its schedules over and is told; one elsewhere is named to
+/// the new lead. Once per card: control asking again (a retry after a slow
+/// answer) gets what the first did, never a second lead.
 async fn run_board(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId>), String> {
+    let cell = {
+        let mut runs = RUNS.lock().unwrap();
+        runs.entry(a.ask.clone()).or_default().clone()
+    };
+    let done = cell.get_or_init(|| lead(app, a)).await.clone();
+    if done.is_err() {
+        RUNS.lock().unwrap().remove(&a.ask);
+    }
+    done
+}
+
+type Run = Result<(String, Option<PaneId>), String>;
+
+/// Each `run_board` card's lead, by card: what it did, or is doing.
+static RUNS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::OnceCell<Run>>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+async fn lead(app: &Arc<App>, a: &AskApproved) -> Run {
     let board = a.board.as_deref().map(str::trim).filter(|b| !b.is_empty()).ok_or("a run_board names its board")?;
+    let before = crate::ladder::lead_of(app, board).await;
+    let named = a.lead_session.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != RUN_BOARD_NEW);
+    let (said, block, name) = match named {
+        Some(name) => lead_running(app, a, board, name).await?,
+        None => new_lead(app, a, board, before.as_ref()).await?,
+    };
+    let handed = match before {
+        Some(old) => hand_over(app, board, &old, &name, block).await,
+        None => String::new(),
+    };
+    Ok((format!("{said}{handed}"), Some(block)))
+}
+
+/// A session running here leads (Arugula #1829): it takes the lead by its
+/// pane and conversation, as its own `lead_board` would, and is told.
+async fn lead_running(
+    app: &Arc<App>,
+    a: &AskApproved,
+    board: &str,
+    name: &str,
+) -> Result<(String, PaneId, String), String> {
+    let machine = app.hosts.name();
+    let want = crate::agent_mentions::slug(name);
+    let named: Vec<(PaneId, String)> = crate::agent_mentions::session_names(app, None)
+        .await
+        .into_iter()
+        .filter(|(_, n)| crate::agent_mentions::slug(n) == want)
+        .collect();
+    // One whose agent still runs first, as an asker is found.
+    let mut found = None;
+    for (pane, n) in &named {
+        let block = app.mux.api(|r| Api::Block(*pane, r)).await.flatten();
+        let stopped = block.is_some_and(|b| matches!(b.state()["status"].as_str(), Some("exited" | "stopped")));
+        if !stopped {
+            found = Some((*pane, n.clone()));
+            break;
+        }
+    }
+    let Some((pane, session)) = found else {
+        return Err(format!("{name} isn't running on {machine}, so it doesn't lead the board"));
+    };
+    let conversation = crate::agent_mentions::conversation(app, pane).await;
+    let lead = LeadBoard { session: Some(session.clone()), pane: Some(pane), conversation, release: false };
+    let body = serde_json::to_value(lead).unwrap_or_default();
+    if let Err(why) = app.control.cloud(Method::POST, &agent_board_lead(board), Some(&body)).await {
+        return Err(format!("{session} on {machine} doesn't lead the board: {why}"));
+    }
+    let title = a.board_title.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    let told = crate::agent_mentions::tell(
+        app,
+        pane,
+        format!("You lead {}", title.unwrap_or(board)),
+        led_prompt_of(board, title),
+    )
+    .await;
+    let told = if told { "" } else { " (it wasn't told: tell it)" };
+    Ok((format!("{session} (%{pane}) on {machine} leads the board{told}"), pane, session))
+}
+
+/// A board's lead before this card (Arugula #1829): its schedules here are
+/// the new lead's, and it's told it no longer leads. One on another machine
+/// keeps its schedules: the new lead was told to ask it for them.
+async fn hand_over(app: &Arc<App>, board: &str, old: &BoardLead, name: &str, block: PaneId) -> String {
+    let here = app.control.enrolled().is_some_and(|e| e.keys.id() == old.machine);
+    let same = crate::agent_mentions::slug(&old.session) == crate::agent_mentions::slug(name);
+    if !here || (same && old.pane == Some(block)) {
+        return String::new();
+    }
+    let conversation = crate::agent_mentions::conversation(app, block).await;
+    let moved = app.schedules.hand_over(&old.session, name, conversation.as_deref());
+    if let Some(pane) = old.pane.filter(|&p| p != block) {
+        let text = format!(
+            "{name} leads the board {board} now: your person approved a \"Lead this board\" card for it. You no longer lead it{}. Say so in the board's thread if you were in the middle of something, then stop.",
+            match moved {
+                0 => String::new(),
+                1 => ", and your 1 schedule is its now".into(),
+                n => format!(", and your {n} schedules are its now"),
+            }
+        );
+        crate::agent_mentions::tell(app, pane, format!("You no longer lead {board}"), text).await;
+    }
+    match moved {
+        0 => String::new(),
+        1 => format!("; {}'s 1 schedule moved to it", old.session),
+        n => format!("; {}'s {n} schedules moved to it", old.session),
+    }
+}
+
+/// A new lead here, as a ladder start (#1416). `before`, the lead it
+/// replaces, is named in its prompt when it ran on another machine.
+async fn new_lead(
+    app: &Arc<App>,
+    a: &AskApproved,
+    board: &str,
+    before: Option<&BoardLead>,
+) -> Result<(String, PaneId, String), String> {
     // Arugula #1458: in this machine's clone of the project's repo, the
     // board's own first. A project with no repo: its home.
     let repos = repos_of(a);
@@ -428,10 +575,17 @@ async fn run_board(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<Pa
         None if repos.is_empty() => None,
         None => return Err(no_clone(app.hosts.name(), &repos)),
     };
-    let prompt = match a.prompt.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+    let mut prompt = match a.prompt.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         Some(p) => p.to_owned(),
         None => lead_prompt_of(board),
     };
+    let here = app.control.enrolled().map(|e| e.keys.id().to_owned());
+    if let Some(old) = before.filter(|o| Some(&o.machine) != here.as_ref()) {
+        prompt.push_str(&format!(
+            "\n\nThe board's lead before you was {} on {}: its schedules and watches stayed there. Ask it in the board's thread what it had running, and make again the ones you need.",
+            old.session, old.machine_name
+        ));
+    }
     let ask = crate::ladder::Ask {
         board: board.to_owned(),
         rung: Some(arugula_control_wire::ladder::Rung::Lead),
@@ -447,13 +601,15 @@ async fn run_board(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<Pa
     // Arugula #1788: the name an @mention of the lead reaches it by is its
     // title's slug, not the session name it was started under.
     let mention = crate::agent_mentions::slug(ask.title.as_deref().unwrap_or_default());
+    let ask_title = ask.title.clone();
     let started = crate::ladder::start(app, ask).await?;
+    let session = ask_title.unwrap_or_else(|| started.session.clone());
     let name = if mention.is_empty() { started.session.clone() } else { mention };
     let said = format!(
         "started the board's lead %{} ({name}) on {} in {}: {}",
         started.block, started.machine, started.cwd, started.said
     );
-    Ok((said, Some(started.block)))
+    Ok((said, started.block, session))
 }
 
 /// A `run_board`'s repos, in order: its `repos`, then its `repo` (an older

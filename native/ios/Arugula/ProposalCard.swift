@@ -73,7 +73,7 @@ struct ProposalCardView: View {
 
     private func head(_ p: ProposalRead.Proposal) -> some View {
         HStack(spacing: 8) {
-            Caps("Chief of staff · \(p.action == "close" ? "stop sessions" : p.action == "run_board" ? "run a board" : p.action == "todo" ? "to do" : p.action == "dismiss_asks" ? "dismiss asks" : "start an agent")")
+            Caps("Chief of staff · \(p.action == "close" ? "stop sessions" : p.action == "run_board" ? "lead a board" : p.action == "todo" ? "to do" : p.action == "dismiss_asks" ? "dismiss asks" : "start an agent")")
             Spacer()
             Text(p.word.uppercased()).font(Face.mono(10, "Bold")).tracking(0.8)
                 .foregroundStyle(p.word == "waiting" ? Palette.warn : p.word == "approved" ? Palette.ok : p.word == "denied" || p.word == "failed" ? Palette.danger : Palette.dim)

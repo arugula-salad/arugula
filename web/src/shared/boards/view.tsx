@@ -1089,30 +1089,31 @@ function LeadLine({ lead, id }: { lead: BoardLead; id: string }) {
 /** The board's grant to start agents, under who leads it (Arugula #1416):
  * where its lead runs, which machines its issue agents may use, how many at
  * once and until when, with Revoke for the person who gave it. A board with
- * no lead and no grant offers Run this board, whose card goes in the
- * reader's Needs you. */
+ * no grant offers Lead this board (Arugula #1829), led or not, whose card
+ * goes in the reader's Needs you: Approve gives the grant to its lead, or
+ * starts one. */
 function GrantLine({ view, id, write, act }: { view: BoardView; id: string; write: boolean; act: Act }) {
   const { toast } = usePlatformApi();
   const [busy, setBusy] = useState(false);
   const b = view.board;
   const g = view.grant;
   if (!g) {
-    if (b.lead || b.closed_at != null || !write) return null;
+    if (b.closed_at != null || !write) return null;
     const run = async () => {
       setBusy(true);
       try {
         const r = await boards.run(id);
-        toast(r.again ? "Its Run this board card is waiting in Needs you." : "Run this board: approve its card in Needs you.");
+        toast(r.again ? "Its Lead this board card is waiting in Needs you." : "Lead this board: approve its card in Needs you.");
       } catch (e) {
-        toast(`Couldn't ask to run it: ${(e as Error).message}`);
+        toast(`Couldn't ask to lead it: ${(e as Error).message}`);
       } finally {
         setBusy(false);
       }
     };
     return (
       <p class="doc-meta board-grant" data-board-grant="">
-        <button type="button" class="link" disabled={busy} title="Its card goes in your Needs you: Approve starts its lead and grants it agents" data-board-run onClick={() => void run()}>
-          Run this board
+        <button type="button" class="link" disabled={busy} title={b.lead ? "Its card goes in your Needs you: Approve grants its lead agents" : "Its card goes in your Needs you: Approve starts its lead and grants it agents"} data-board-run onClick={() => void run()}>
+          Lead this board
         </button>
       </p>
     );
