@@ -52,8 +52,22 @@ fake control.
 
 It differs from the hosted one in three ways:
 
-- **Its notes** are in `~/.chief-of-staff/<project>.json` on the machine, one
-  file per project, since the machine's home is every project's.
+- **Its notes** are a team Doc of the project, "Chief of staff notes ·
+  <your name>" (Arugula #1772), not a file on the machine: you read and
+  edit them like any Doc. It makes the Doc on its first wake, pins its post
+  naming the Doc in your staff room (so it finds it on any machine: the
+  room's first read gives its pins), and shows it on your Overview once.
+  Its sections are **Open items**, **Hazards**, **Decisions** (yours, with
+  where you decided), **Watches & schedules** (from `watch list`) and
+  **Place**: one JSON fence with its cursor, `me`, the ids of its
+  schedules, questions to leads and cards, its time zone and the
+  milestones board. It reads the Doc with `doc open` each wake, your edits
+  included, and follows them; it writes with `doc fill`, a section at a
+  time. Place is its own: leave it be. A chief of staff from before keeps
+  `~/.chief-of-staff/<project>.json`: on its first wake with this recipe
+  it moves that file into the Doc and deletes it, and copies what its
+  project memories hold into the Doc, leaving the memories (your standing
+  rules) as they are.
 - **Its own events.** It learns who it is on its first wake: it posts in
   your staff room and reads the post back, whose `agent` gives its machine
   and session name, and `capabilities` gives its pane. It skips an event
@@ -125,9 +139,9 @@ room's lead first, and then:
 
 | The lead was | What happens to it | Where the new one's cursor comes from |
 |---|---|---|
-| a block on another machine | Before taking the lead, `start_agent` posts in staff that it moves, naming it. The old one still leads then, so control tells it. It posts `Standing down … cursor N, briefed M` in staff, cancels its watches, deletes its notes file and closes its own block | that post. If it isn't there yet, the new one starts from the log's head, says so, and reads the events in between when the post reaches it (it leads staff now, so it does). If it never comes, the briefings say events before then weren't read |
+| a block on another machine | Before taking the lead, `start_agent` posts in staff that it moves, naming it. The old one still leads then, so control tells it. It posts `Standing down … cursor N, briefed M` in staff, cancels its watches and schedules, and closes its notes Doc's block and its own, never writing the Doc again | the notes Doc, pinned in staff: the new one carries on from its cursor, makes the watches and schedules again from its Watches & schedules, and skips what the old one's posts show it told already |
 | a hosted session (`ses_…`) | stopped with `session_stop`, its reason saying where it moved. If that's refused (no `sessions.reply` or `sessions.start` grant), the answer says to stop it from its card | nowhere: its notes stayed on its Cloud workspace. The new one starts from the log's head and says so |
-| a block on this machine | closed before the new block opens, as is any agent block here going by the new one's name | its notes file, which is the same file |
+| a block on this machine | closed before the new block opens, as is any agent block here going by the new one's name | the notes Doc, the same one |
 
 The first prompt says which, after the standing instructions, so the new one
 knows where to look. The answer's `chief_of_staff.moved_from` says who led

@@ -4536,7 +4536,7 @@ async fn start_agent_starts_a_chief_of_staff_that_leads_the_staff_room() {
 /// another machine is told in staff while it still leads (so control tells
 /// it) to stand down and hand over its place in the log; a hosted one is
 /// stopped; one on this machine is closed once the new one has started,
-/// its notes file carrying on, and one that can't start here closes nothing
+/// its notes Doc carrying on, and one that can't start here closes nothing
 /// (Arugula #1501). The new one's first prompt says which, and so where its
 /// cursor comes from. Two projects' chiefs of staff on one machine go by
 /// two names.
@@ -4604,7 +4604,7 @@ async fn starting_a_chief_of_staff_where_one_leads_moves_it() {
     assert_eq!(control.posts.lock().unwrap().len(), 1, "nobody told to stand down");
 
     // Started again here: the old block closes once the new one has
-    // started, and its notes file is the new one's. Nobody else is told.
+    // started, and its notes Doc is the new one's. Nobody else is told.
     let r = start_chief(&s, json!({})).await;
     let again = r["block"].as_u64().unwrap();
     let c = &r["chief_of_staff"];
@@ -4612,7 +4612,7 @@ async fn starting_a_chief_of_staff_where_one_leads_moves_it() {
     assert_eq!(blocks(title), [again], "one block for the project");
     assert_eq!(control.lead_of("dm_staff"), mine);
     assert_eq!(control.posts.lock().unwrap().len(), 1, "no post for a move on one machine");
-    assert!(first_prompt(&d, again).contains("its notes file is yours: carry on from its cursor"));
+    assert!(first_prompt(&d, again).contains("its notes Doc, pinned in staff, is yours: carry on from its cursor"));
 
     // Hosted to machine: the session is stopped, saying why; this block
     // leads, and starts from the log's head, saying so. The block here by
