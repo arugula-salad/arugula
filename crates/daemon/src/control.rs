@@ -2248,7 +2248,7 @@ impl Control {
             Ok(got) => got,
             Err(_) => {
                 info!(path, "control didn't answer in time");
-                Err(anyhow::anyhow!("no answer in {}s; try again", AGENT_LIMIT.as_secs()))
+                Err(anyhow::anyhow!(no_answer(AGENT_LIMIT, true)))
             }
         }
     }
@@ -3435,7 +3435,8 @@ impl Control {
         path_and_query: &str,
         body: Option<&serde_json::Value>,
     ) -> Result<serde_json::Value, CloudRefused> {
-        within(AGENT_LIMIT, self.cloud_with(Some(AGENT_PATIENCE), method, path_and_query, body)).await
+        let write = method != reqwest::Method::GET;
+        within(AGENT_LIMIT, write, self.cloud_with(Some(AGENT_PATIENCE), method, path_and_query, body)).await
     }
 
     /// [`cloud`](Self::cloud) for what nobody waits on (a closed
@@ -3481,9 +3482,10 @@ impl Control {
         path_and_query: &str,
         bytes: Vec<u8>,
     ) -> Result<serde_json::Value, CloudRefused> {
+        let write = method != reqwest::Method::GET;
         let sent =
             self.cloud_raw(Some(AGENT_PATIENCE), method, path_and_query, bytes, Some("application/octet-stream"));
-        within(AGENT_LIMIT, sent).await
+        within(AGENT_LIMIT, write, sent).await
     }
 
     /// A file from control (a chat file's, #538), to read a chunk at a
@@ -3492,7 +3494,7 @@ impl Control {
     /// its length, else as it comes. Waits out a maintenance window as an
     /// agent's call does, and starts within [`AGENT_LIMIT`].
     pub async fn cloud_file(&self, path: &str, max: u64) -> Result<(CloudFile, Option<String>), CloudRefused> {
-        within(AGENT_LIMIT, self.cloud_file_now(path, max)).await
+        within(AGENT_LIMIT, false, self.cloud_file_now(path, max)).await
     }
 
     async fn cloud_file_now(&self, path: &str, max: u64) -> Result<(CloudFile, Option<String>), CloudRefused> {
@@ -4000,15 +4002,28 @@ pub const AGENT_LIMIT: Duration = Duration::from_secs(30);
 /// [`AGENT_LIMIT`].
 const AGENT_PATIENCE: Patience = Patience { total: Duration::from_secs(15), ..Patience::AGENT };
 
+/// What a call that outlasted `limit` says. A read may simply be tried
+/// again; a write (any method but GET) may have reached control before
+/// its answer was lost, and sent again it could be made twice.
+fn no_answer(limit: Duration, write: bool) -> String {
+    let secs = limit.as_secs_f64();
+    if write {
+        format!("no answer in {secs}s; it may have gone through: check before trying again")
+    } else {
+        format!("no answer in {secs}s; try again")
+    }
+}
+
 /// `call`, or, if it takes longer than `limit`, [`CloudRefused::Unreachable`]
-/// saying so.
+/// saying so ([`no_answer`]).
 async fn within<T>(
     limit: Duration,
+    write: bool,
     call: impl std::future::Future<Output = Result<T, CloudRefused>>,
 ) -> Result<T, CloudRefused> {
     tokio::time::timeout(limit, call).await.unwrap_or_else(|_| {
-        info!(limit = limit.as_secs_f64(), "control didn't answer in time");
-        Err(CloudRefused::Unreachable(format!("no answer in {}s; try again", limit.as_secs_f64())))
+        info!(limit = limit.as_secs_f64(), write, "control didn't answer in time");
+        Err(CloudRefused::Unreachable(no_answer(limit, write)))
     })
 }
 
@@ -5369,21 +5384,27 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         // Slow: it takes the request and never answers.
-        let slow = Router::new().route(
-            AGENT_WATCHES,
-            post(|| async {
-                tokio::time::sleep(Duration::from_secs(600)).await;
-                "late"
-            }),
-        );
+        let late = || async {
+            tokio::time::sleep(Duration::from_secs(600)).await;
+            "late"
+        };
+        let slow = Router::new().route(AGENT_WATCHES, post(late).get(late));
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
         crate::task::spawn(async move { axum::serve(l, slow).await });
         let c = joined_at(&dir, &url);
         let start = Instant::now();
         let call = c.cloud_with(Some(AGENT_PATIENCE), Method::POST, AGENT_WATCHES, Some(&body));
-        let e = within(Duration::from_millis(300), call).await.unwrap_err();
+        let e = within(Duration::from_millis(300), true, call).await.unwrap_err();
         assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        // A write may have been made: sent again, it could be made twice.
+        assert_eq!(
+            e.to_string(),
+            "can't reach Arugula cloud: no answer in 0.3s; it may have gone through: check before trying again"
+        );
+        // A read may just be asked again.
+        let read = c.cloud_with(Some(AGENT_PATIENCE), Method::GET, AGENT_WATCHES, None);
+        let e = within(Duration::from_millis(300), false, read).await.unwrap_err();
         assert_eq!(e.to_string(), "can't reach Arugula cloud: no answer in 0.3s; try again");
 
         // Unreachable: nothing listens there.
