@@ -472,6 +472,9 @@ pub const PROPOSAL_WHY_MAX: usize = 500;
 pub const PROPOSAL_PROMPT_MAX: usize = 4000;
 /// The most sessions one [`Proposal::Close`] names.
 pub const PROPOSAL_CLOSE_MAX: usize = 10;
+/// The most board asks one [`Proposal::DismissAsks`] card dismisses
+/// (Arugula #1745).
+pub const PROPOSAL_DISMISS_MAX: usize = 30;
 /// The most proposals one session keeps open at once.
 pub const PROPOSALS_OPEN_MAX: usize = 5;
 /// A [`Proposal::RunBoard`]'s cap when it names none: issue agents at once.
@@ -627,6 +630,32 @@ pub enum Proposal {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         conversation: Option<TodoConversation>,
     },
+    /// Dismiss these of its person's Needs you items (Arugula #1745), as
+    /// the chief of staff judged them no longer wanted (answered in chat,
+    /// decided elsewhere): open board asks, and agents' approval cards and
+    /// to-dos. **Approve** takes each back as the person, with its `why`
+    /// kept: an ask as #1627's withdraw does, a card cancelled; never as an
+    /// answer. One already closed is left. 1 to [`PROPOSAL_DISMISS_MAX`].
+    DismissAsks {
+        asks: Vec<DismissAsk>,
+        #[serde(default)]
+        why: String,
+    },
+}
+
+/// One ask or card a [`Proposal::DismissAsks`] card dismisses, and why
+/// that one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DismissAsk {
+    /// A board ask's `ask_…`, or an approval card's or to-do's `prp_…`.
+    pub ask: String,
+    /// Why it's no longer wanted, on one line, at most
+    /// `boards::ASK_NOTE_MAX` characters: kept as the withdrawn ask's note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub why: Option<String>,
 }
 
 impl Proposal {
@@ -637,7 +666,8 @@ impl Proposal {
             | Proposal::Task { why, .. }
             | Proposal::Close { why, .. }
             | Proposal::RunBoard { why, .. }
-            | Proposal::Todo { why, .. } => why,
+            | Proposal::Todo { why, .. }
+            | Proposal::DismissAsks { why, .. } => why,
         }
     }
 }
@@ -743,7 +773,7 @@ pub struct MachineProposed {
 pub struct ChatProposal {
     /// `prp_…`.
     pub id: String,
-    /// `start`, `close`, `run_board` or `todo`.
+    /// `start`, `close`, `run_board`, `todo` or `dismiss_asks`.
     pub action: String,
     /// The session that proposed it, `ses_…`.
     pub by_session: String,
@@ -775,6 +805,30 @@ pub struct ChatProposal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub todo: Option<ProposalTodo>,
+    /// `dismiss_asks` (Arugula #1745): the asks it dismisses, as the card
+    /// says each.
+    #[serde(default)]
+    pub asks: Vec<ProposalAsk>,
+}
+
+/// One ask or card a `dismiss_asks` card dismisses ([`ChatProposal::asks`],
+/// Arugula #1745), as it was when the card was raised.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ProposalAsk {
+    /// `ask_…`, or a card's `prp_…`.
+    pub id: String,
+    /// The ask's question, or the card's title.
+    pub question: String,
+    /// Its row's item, `#811`; a card's issue, or empty.
+    pub item: String,
+    /// Its board's title; for a card, who asked (`from Chief of staff`).
+    pub board: String,
+    /// Why it's no longer wanted, in the agent's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub why: Option<String>,
 }
 
 /// A to-do's lines ([`ChatProposal::todo`], Arugula #1462): plain text, as

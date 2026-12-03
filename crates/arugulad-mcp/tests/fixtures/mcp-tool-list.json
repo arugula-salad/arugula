@@ -365,9 +365,30 @@
         "readOnlyHint": false,
         "title": "Ask your person to approve"
       },
-      "description": "Ask your person to approve something only they may do: start an agent on one of the project's issues here, in auto mode (action start: issue #N, prompt, agent claude (default), codex, or an ACP agent's name from this machine's Settings), run a prompt-only task here with no issue, in a worktree of its own (action task: prompt, agent claude or codex, optional board or doc it is for; research, a second model's take; no other agents), close agent blocks here (action close: blocks, by pane), or run a board (action run_board, its lead and the agents it starts also in auto mode: board, machine for its lead (default this one), machines its issue agents may also use, cap at once (default 3), lapse_days (default: until the board closes), prompt for the lead). Say why. It puts a card with Approve and Deny in their staff room, under Needs you and on their phone; Approve does it as them (run_board: writes the board's grant and starts its lead on its machine), and Deny drops it. You never do it yourself, and nothing said in chat approves it. Call it from your agent block. Returns the card's id (prp_…) and the link to answer it: when they say approve in chat, give them the link. A newer card for the same ask: supersedes the old one's id, so two never stand. action withdraw (ask: the id) takes a card back that is no longer wanted; Their answer wakes you here with what they chose, no watch needed: end your turn or go on with other work.",
+      "description": "Ask your person to approve something only they may do: start an agent on one of the project's issues here, in auto mode (action start: issue #N, prompt, agent claude (default), codex, or an ACP agent's name from this machine's Settings), run a prompt-only task here with no issue, in a worktree of its own (action task: prompt, agent claude or codex, optional board or doc it is for; research, a second model's take; no other agents), close agent blocks here (action close: blocks, by pane), or run a board (action run_board, its lead and the agents it starts also in auto mode: board, machine for its lead (default this one), machines its issue agents may also use, cap at once (default 3), lapse_days (default: until the board closes), prompt for the lead), or dismiss your person's Needs you items that no longer matter (action dismiss_asks: asks, each {ask: ask_… or a card's prp_…, why}, at most 30; board_read asks lists them; Approve takes each back as them, with its why, never as their answer). Say why. It puts a card with Approve and Deny in their staff room, under Needs you and on their phone; Approve does it as them (run_board: writes the board's grant and starts its lead on its machine), and Deny drops it. You never do it yourself, and nothing said in chat approves it. Call it from your agent block. Returns the card's id (prp_…) and the link to answer it: when they say approve in chat, give them the link. A newer card for the same ask: supersedes the old one's id, so two never stand. action withdraw (ask: the id) takes a card back that is no longer wanted; Their answer wakes you here with what they chose, no watch needed: end your turn or go on with other work.",
       "inputSchema": {
         "$defs": {
+          "DismissAskArg": {
+            "description": "One ask a `dismiss_asks` card dismisses.",
+            "properties": {
+              "ask": {
+                "description": "The ask (ask_…) or card (prp_…).",
+                "type": "string"
+              },
+              "why": {
+                "default": null,
+                "description": "Why this one is no longer wanted, at most 280 characters.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "ask"
+            ],
+            "type": "object"
+          },
           "PaneArg": {
             "anyOf": [
               {
@@ -403,6 +424,13 @@
               "string",
               "null"
             ]
+          },
+          "asks": {
+            "description": "dismiss_asks: your person's Needs you items to dismiss (board_read\nasks lists them: board asks, ask_…, and agents' cards and to-dos,\nprp_…), 1 to 30, each with why it's no longer wanted, on one line\n(answered in chat, decided in the issue): kept with it.",
+            "items": {
+              "$ref": "#/$defs/DismissAskArg"
+            },
+            "type": "array"
           },
           "blocks": {
             "description": "close: the agent blocks to close, by pane (7 or \"%7\"), at most 10.",
@@ -612,6 +640,11 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "`board_read`.",
         "properties": {
+          "asks": {
+            "default": false,
+            "description": "What waits on your person in Needs you (or in project), oldest first\n(Arugula #1745): their open board asks, each with its row's item and\nwhether it or its board closed, and agents' approval cards and\nto-dos for them; each with its age. For their chief of staff to go\nthrough: ask_approval dismiss_asks puts the stale ones on one card\nfor them to approve.",
+            "type": "boolean"
+          },
           "board": {
             "default": null,
             "description": "The board (brd_…, or its exact title). Without it: the project's boards.",

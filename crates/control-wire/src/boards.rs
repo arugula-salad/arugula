@@ -198,6 +198,14 @@ pub const AGENT_BOARD_ROW_ASK: &str = "/api/daemon/boards/{id}/rows/{row}/ask";
 /// open ask.
 pub const AGENT_BOARD_ROW_ASK_WITHDRAW: &str = "/api/daemon/boards/{id}/rows/{row}/ask/withdraw";
 
+/// `GET` [`PersonAsks`]: what waits on this machine's person in their Needs
+/// you, in the projects it reaches with `boards.read`, oldest first
+/// (Arugula #1745): the open board asks that name them, with each row's
+/// item and whether it or its board closed, and the agents' approval cards
+/// and to-dos waiting on them. For their chief of staff to go through.
+/// `?project=prj_…` narrows it to one project.
+pub const AGENT_PERSON_ASKS: &str = "/api/daemon/boards/asks";
+
 /// `PUT` [`HoldRow`] and `DELETE`, as [`BOARD_ROW_HOLD`] for an agent
 /// (`boards.write`); the mark says an agent made it.
 pub const AGENT_BOARD_ROW_HOLD: &str = "/api/daemon/boards/{id}/rows/{row}/hold";
@@ -346,6 +354,14 @@ pub fn board_row_ask_withdraw(id: &str, row: &str) -> String {
 /// [`AGENT_BOARD_ROW_ASK_WITHDRAW`] for `row` of `id`.
 pub fn agent_board_row_ask_withdraw(id: &str, row: &str) -> String {
     format!("/api/daemon/boards/{id}/rows/{row}/ask/withdraw")
+}
+
+/// [`AGENT_PERSON_ASKS`], narrowed to `project` when given.
+pub fn agent_person_asks(project: Option<&str>) -> String {
+    match project {
+        Some(p) => format!("{AGENT_PERSON_ASKS}?project={p}"),
+        None => AGENT_PERSON_ASKS.to_owned(),
+    }
 }
 
 /// [`AGENT_BOARD_ROW_HOLD`] for `row` of `id`.
@@ -1969,6 +1985,75 @@ pub struct Ask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub link: Option<String>,
+}
+
+/// [`AGENT_PERSON_ASKS`]'s answer (Arugula #1745).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PersonAsks {
+    #[serde(default)]
+    pub asks: Vec<PersonAsk>,
+    /// The agents' approval cards and to-dos waiting on the person.
+    #[serde(default)]
+    pub cards: Vec<PersonCard>,
+}
+
+/// An agent's approval card or to-do waiting on a person, as their Needs
+/// you says it (Arugula #1745).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PersonCard {
+    /// `prp_…`.
+    pub id: String,
+    pub project: String,
+    /// `approval` or `todo`.
+    pub kind: String,
+    /// What it asks, as its Needs you item's title says it.
+    pub title: String,
+    /// Its lines there: its terms, then `Why: …`.
+    #[serde(default)]
+    pub lines: Vec<String>,
+    /// The agent that asked, as Needs you names it.
+    pub from: String,
+    pub created_at: u64,
+    /// The native issue it is on, `#N`, and whether that is `open` or
+    /// `closed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub issue: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub issue_state: Option<String>,
+}
+
+/// One open ask naming a person, where it is and how its work stands
+/// (Arugula #1745). Whether it was answered in chat is not known here: its
+/// reader judges that.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PersonAsk {
+    /// The ask, as its row shows it to its person.
+    pub ask: Ask,
+    pub project: String,
+    /// `brd_…`.
+    pub board: String,
+    pub board_title: String,
+    /// The board is closed.
+    #[serde(default)]
+    pub board_closed: bool,
+    /// `row_…`.
+    pub row: String,
+    /// The row's item: `#N`, `owner/repo#N` or a Plane key.
+    pub item: String,
+    #[serde(default)]
+    pub item_title: String,
+    /// `open`, `closed` or `merged`; none: not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub item_state: Option<String>,
 }
 
 /// An ask that was answered, or withdrawn, kept in the row's history.
