@@ -674,6 +674,10 @@
       "request": "ProjectPatch",
       "response": "Project"
     },
+    "DELETE /api/projects/{project}": {
+      "handler": "crates/platform/src/projects.rs#delete",
+      "empty": true
+    },
     "GET /api/projects": {
       "handler": "crates/platform/src/projects.rs#list",
       "response": "Projects"
