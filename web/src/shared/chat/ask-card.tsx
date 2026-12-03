@@ -271,7 +271,8 @@ function InputOff({ on, then }: { on: string[]; then?: string }) {
  * grant lapses. With a repo, each machine's clone of it as the machine said
  * when the card was raised (Arugula #1458): a machine with none is said, as
  * is one that couldn't be asked. A machine whose remote input was off is
- * said too, with or without a repo (Arugula #1860). */
+ * said too, with or without a repo (Arugula #1860), and that its issue
+ * agents on Cloud workspaces open their PRs as the person (Arugula #1869). */
 function RunLines({ run, project }: { run: ProposalRun; project: string | null }) {
   const board = project ? `/p/${enc(project)}/boards/${enc(run.board)}` : null;
   const repo = run.repo ?? null;
@@ -313,6 +314,11 @@ function RunLines({ run, project }: { run: ProposalRun; project: string | null }
         </p>
       )}
       <InputOff on={othersOff} then="no issue agent starts there" />
+      {run.sends_prs && (
+        <p class="session-card-line" data-proposal-sends-prs>
+          Issue agents on Cloud workspaces open their PRs as you, through your machines
+        </p>
+      )}
       {unasked.length > 0 && (
         <p class="session-card-line" data-proposal-unasked>
           Couldn't ask {unasked.map((m) => m.name).join(", ")} for a clone of {repo}

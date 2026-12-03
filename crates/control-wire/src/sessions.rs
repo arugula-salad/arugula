@@ -917,6 +917,12 @@ pub struct ProposalRun {
     /// couldn't be asked (offline, or its Arugula is too old).
     #[serde(default)]
     pub checkouts: Vec<RunCheckout>,
+    /// Its issue agents on Cloud workspaces open their pull requests as the
+    /// person, through their machines, with no Send (Arugula #1869): one of
+    /// `machines` is a Cloud workspace. Approving the card grants that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub sends_prs: bool,
 }
 
 /// One machine's clone, for a "Run this board" card (Arugula #1458).

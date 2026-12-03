@@ -1052,6 +1052,10 @@
             "null"
           ]
         },
+        "sends_prs": {
+          "description": "Its issue agents on Cloud workspaces open their pull requests as the\nperson, through their machines, with no Send (Arugula #1869): one of\n`machines` is a Cloud workspace. Approving the card grants that.",
+          "type": "boolean"
+        },
         "session": {
           "description": "Who leads there (Arugula #1829): a running session, by name; none, a\nnew session.",
           "type": [

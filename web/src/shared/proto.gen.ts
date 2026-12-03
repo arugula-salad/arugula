@@ -6504,7 +6504,13 @@ repo?: string,
  * project's repos it has a clone of, or none. A machine that isn't here
  * couldn't be asked (offline, or its Arugula is too old).
  */
-checkouts: Array<RunCheckout>, };
+checkouts: Array<RunCheckout>, 
+/**
+ * Its issue agents on Cloud workspaces open their pull requests as the
+ * person, through their machines, with no Send (Arugula #1869): one of
+ * `machines` is a Cloud workspace. Approving the card grants that.
+ */
+sends_prs?: boolean, };
 
 /**
  * One of [`ChatProposal::sessions`].
