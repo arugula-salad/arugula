@@ -1674,6 +1674,7 @@ fn state_of(saved: Option<&Saved>, link: &Link, no_relay: bool) -> State {
     State {
         state: "joined".into(),
         url: Some(s.url.clone()),
+        id: Some(s.cert.device.clone()),
         kind: Some(kind.into()),
         name: Some(name),
         connected,

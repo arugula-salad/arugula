@@ -90,6 +90,8 @@ struct LocalToken {
     /// The page key: what this daemon's page shows instead of the token
     /// (`localauth::page_key`).
     page_key: String,
+    /// The window key's SHA-256 (`localauth::window_key`).
+    window_digest: [u8; 32],
     /// The page the sign-in link is on (`http://127.0.0.1:PORT`).
     page: String,
     token: String,
@@ -173,6 +175,7 @@ impl Access {
             digest: Sha256::digest(token.as_bytes()).into(),
             page_digest: Sha256::digest(page_key.as_bytes()).into(),
             page_key,
+            window_digest: Sha256::digest(crate::localauth::window_key(&token).as_bytes()).into(),
             page,
             token,
         });
@@ -215,6 +218,14 @@ impl Access {
         self.local
             .as_ref()
             .is_some_and(|l| header_str(headers, PAGE_KEY_HEADER).is_some_and(|k| same(&l.page_digest, k)))
+    }
+
+    /// The request carries the window key (`localauth::window_key`) where a
+    /// page key goes: a WebSocket's URL, moved to the header.
+    pub fn is_window_key(&self, headers: &HeaderMap) -> bool {
+        self.local
+            .as_ref()
+            .is_some_and(|l| header_str(headers, PAGE_KEY_HEADER).is_some_and(|k| same(&l.window_digest, k)))
     }
 
     /// The page key, for the sign-in link to hand the page.

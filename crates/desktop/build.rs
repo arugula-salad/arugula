@@ -20,6 +20,12 @@ fn main() {
         "open_outside",
         // Every page with chat, for its unread on the badge (#498).
         "chat_badge",
+        // Control's page, whose channel to this machine's daemon the app
+        // carries, as one of its own windows (own_daemon.rs, Arugula #1861).
+        "own_daemon",
+        "own_open",
+        "own_send",
+        "own_close",
     ])))
     .expect("tauri-build");
 }

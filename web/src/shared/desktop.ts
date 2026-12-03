@@ -48,6 +48,22 @@ export function tauriInvoke(): (<T>(cmd: string, args?: Record<string, unknown>)
   return desktopApp() && t?.core?.invoke ? t.core.invoke : null;
 }
 
+/** Arugula #1861: this machine's id in control, for control's page in the
+ * app, when the app carries channels to its daemon
+ * (crates/desktop/src/own_daemon.rs, shell/e2e/app-socket.ts): such a
+ * channel is one of the machine's own windows, which remote input off
+ * doesn't hold. Null outside the app, from an app before it, and when the
+ * app can't. */
+export async function ownDaemon(): Promise<{ id: string } | null> {
+  const invoke = tauriInvoke();
+  if (!invoke) return null;
+  try {
+    return (await invoke<{ id: string } | null>("own_daemon")) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Open `url` in the person's browser through the app (#364), and say
  * whether it did: false outside the app and when the app has no such command
  * (it rejects). It never opens the page's own window, and needs no click
