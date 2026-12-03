@@ -16,7 +16,7 @@ import { fingerprint } from "../e2e/cert.ts";
 import type { TeamRole } from "../e2e/team.ts";
 import { machineState } from "../ui/hosts";
 import { ROLE_HELP, roleAs, roleLabel } from "../ui/roles";
-import { TeamJoin } from "./machines";
+import { NotInATeam, TeamJoin } from "./machines";
 
 export function Teams({ s, close }: { s: ControlSession; close: () => void }) {
   const [name, setName] = useState("");
@@ -62,6 +62,12 @@ export function Teams({ s, close }: { s: ControlSession; close: () => void }) {
           More about teams
         </a>
       </p>
+      {s.asked.map((a) => (
+        <p key={a.team} class="control-asked" data-teams-asked={a.team}>
+          Waiting for {a.owners.length ? a.owners.join(" or ") : "an owner"} to add you to <b>{a.name}</b>.
+        </p>
+      ))}
+      <NotInATeam s={s} />
       {s.teams.map((t) => (
         <TeamSection key={t.team} s={s} t={t} act={act} labs={labs?.teams[t.team]} setFlag={setFlag(t.team)} />
       ))}

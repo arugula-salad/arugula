@@ -47,10 +47,24 @@ export function NoMachines({ s }: { s: ControlSession }) {
             Chat
           </button>
         )}
+        <NotInATeam s={s} />
         <h1>{s.asked.length ? "Add your own machine" : "Add a machine"}</h1>
         <AddMachine s={s} />
       </main>
     </div>
+  );
+}
+
+/** For an account in no team (#1825): a machine someone added to their
+ * team is the team's, and `arugulad join` on it says it's in already, but
+ * that never puts the account running it in the team. Only an owner's
+ * invite does. */
+export function NotInATeam({ s }: { s: ControlSession }) {
+  if (!s.teamsLoaded || s.teams.length) return null;
+  return (
+    <p class="dim control-explain" data-not-in-team>
+      You aren't in a team. If <code>arugulad join</code> says a machine is already in one, that team has the machine, not your account: ask one of its owners for an invite link, and open it here. Its machines show up once you're in.
+    </p>
   );
 }
 

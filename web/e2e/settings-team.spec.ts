@@ -212,6 +212,23 @@ test("Just you: your machines in no team, and no roster", async ({ page }) => {
   await expect(machines.locator("[data-settings-control]")).toHaveCount(0);
 });
 
+test("Just you in no team: Teams says a machine's team isn't your account's, and whom you wait on (#1825)", async ({ page }) => {
+  await open(page, "/settings/team/personal", {
+    hub: (p) => p.route(/\/api\/teams$/, (r) => json(r, { teams: [], asked: [{ team: "tm_9", name: "Pluto", owners: ["Sam"] }] })),
+  });
+  await expect(row(page, "teams")).toHaveAttribute("data-settings-summary", "1 waiting");
+  await line(page, "teams").click();
+  const teams = section(page, "teams");
+  await expect(teams.locator('[data-teams-asked="tm_9"]')).toHaveText("Waiting for Sam to add you to Pluto.");
+  await expect(teams).toContainText("that team has the machine, not your account: ask one of its owners for an invite link");
+});
+
+test("Just you in a team: no Teams row", async ({ page }) => {
+  await open(page, "/settings/team/personal", { hub: (p) => p.route(/\/api\/teams$/, (r) => json(r, { teams: [{ team: "tm_1" }], asked: [] })) });
+  await expect(row(page, "machines")).toBeVisible();
+  await expect(row(page, "teams")).toHaveCount(0);
+});
+
 test("a team's viewer reads the roster without the ↗; a directory that fails says so in its row", async ({ page }) => {
   await open(page, "/settings/team/tm_2/members", { dir: false });
   const members = section(page, "members");

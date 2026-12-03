@@ -10,7 +10,9 @@
 //!   the daemon starts, and the first block that needs it waits for it. A
 //!   machine's is resolved through its provider the first time a block
 //!   there needs it, and kept by sprite. Nothing re-reads it on a timer:
-//!   a restart or `POST /api/hosts/self/shell-env/refresh` does.
+//!   a restart or `POST /api/hosts/self/shell-env/refresh` does, and so
+//!   does an agent starting after an rc file changed (#1821: an export
+//!   taken out of `~/.zshrc` stayed in every new agent until a restart).
 //! - **Between sentinels.** The shell prints `env -0` between two marks,
 //!   so whatever the rc files print on stdout is ignored. Its stdin is
 //!   `/dev/null`, and it runs in a session of its own, so an interactive
@@ -73,7 +75,38 @@ pub struct ShellEnv {
     env: Vec<(String, String)>,
     timeout: Duration,
     local: Mutex<Slot>,
+    /// #1821: the rc files as they were when this host's was read.
+    rc: Mutex<Option<Stamp>>,
     machines: Mutex<HashMap<String, Slot>>,
+}
+
+/// Each rc file's modification time (`None`: not there).
+type Stamp = Vec<(PathBuf, Option<std::time::SystemTime>)>;
+
+/// The files a login shell, interactive, reads from `home` (or `zdotdir`):
+/// bash's, zsh's, fish's and sh's.
+fn rc_files(home: &Path, zdotdir: Option<&Path>) -> Vec<PathBuf> {
+    let z = zdotdir.unwrap_or(home);
+    let mut v: Vec<PathBuf> = [".zshenv", ".zprofile", ".zshrc", ".zlogin"].iter().map(|f| z.join(f)).collect();
+    if z != home {
+        v.push(home.join(".zshenv"));
+    }
+    v.extend(
+        [".bash_profile", ".bash_login", ".profile", ".bashrc", ".config/fish/config.fish"]
+            .iter()
+            .map(|f| home.join(f)),
+    );
+    v
+}
+
+fn stamp(files: Vec<PathBuf>) -> Stamp {
+    files
+        .into_iter()
+        .map(|f| {
+            let t = std::fs::metadata(&f).and_then(|m| m.modified()).ok();
+            (f, t)
+        })
+        .collect()
 }
 
 impl std::fmt::Debug for ShellEnv {
@@ -90,7 +123,35 @@ impl ShellEnv {
         env: Vec<(String, String)>,
         timeout: Duration,
     ) -> Arc<Self> {
-        Arc::new(Self { shell, args, home, env, timeout, local: Default::default(), machines: Default::default() })
+        Arc::new(Self {
+            shell,
+            args,
+            home,
+            env,
+            timeout,
+            local: Default::default(),
+            rc: Default::default(),
+            machines: Default::default(),
+        })
+    }
+
+    fn rc_stamp(&self) -> Stamp {
+        let zdotdir = self.env.iter().find(|(k, _)| k == "ZDOTDIR").map(|(_, v)| PathBuf::from(v));
+        stamp(rc_files(&self.home, zdotdir.as_deref()))
+    }
+
+    /// #1821: read this host's again if an rc file changed since it was
+    /// read, as a new pane would see it. Says whether it did.
+    pub fn refresh_if_changed(self: &Arc<Self>) -> bool {
+        let changed = match &*self.rc.lock().unwrap() {
+            Some(then) => *then != self.rc_stamp(),
+            None => false,
+        };
+        if changed {
+            tracing::info!("an rc file changed: reading the shell's environment again");
+            self.refresh();
+        }
+        changed
     }
 
     pub fn shell(&self) -> &str {
@@ -109,6 +170,7 @@ impl ShellEnv {
     /// this host's again.
     pub fn refresh(self: &Arc<Self>) {
         *self.local.lock().unwrap() = Default::default();
+        *self.rc.lock().unwrap() = None;
         self.machines.lock().unwrap().clear();
         self.start();
     }
@@ -123,6 +185,7 @@ impl ShellEnv {
         let slot = self.local.lock().unwrap().clone();
         slot.get_or_init(|| async {
             let t = Instant::now();
+            *self.rc.lock().unwrap() = Some(self.rc_stamp());
             let r = resolve(&self.shell, &self.args, &self.home, &self.env, self.timeout).await;
             done("this host", &self.shell, r, t)
         })
@@ -425,6 +488,31 @@ mod tests {
         let path = &env.iter().find(|(k, _)| k == "PATH").unwrap().1;
         assert!(path.starts_with(&format!("/opt/arugula:{}/tools/bin:", home.0.display())), "{path}");
         assert!(env.contains(&("ARUGULA_PANE".into(), "7".into())));
+    }
+
+    /// #1821: an export taken out of an rc file leaves the next agent's
+    /// environment without a restart; nothing changed, nothing read again.
+    // Unix: runs bash.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_rc_file_that_changed_is_read_again() {
+        let home = Home::new("changed", "export ANTHROPIC_API_KEY=sk-old\n");
+        let s = ShellEnv::new("bash".into(), vec![], home.0.clone(), home.env(), Duration::from_secs(10));
+        assert!(!s.refresh_if_changed(), "not read yet: nothing to compare");
+        assert_eq!(s.local().await.get("ANTHROPIC_API_KEY"), Some("sk-old"));
+        assert!(!s.refresh_if_changed());
+        assert!(s.local_now().is_some(), "kept");
+
+        let rc = home.0.join(".bashrc");
+        std::fs::write(&rc, "export OTHER=1\n").unwrap();
+        // Past the clock's granularity, whatever the filesystem's.
+        let later = std::time::SystemTime::now() + Duration::from_secs(5);
+        std::fs::File::options().write(true).open(&rc).unwrap().set_modified(later).unwrap();
+        assert!(s.refresh_if_changed());
+        let r = s.local().await;
+        assert_eq!(r.get("ANTHROPIC_API_KEY"), None);
+        assert_eq!(r.get("OTHER"), Some("1"));
+        assert!(!s.refresh_if_changed(), "read again once");
     }
 
     // Unix: runs bash.

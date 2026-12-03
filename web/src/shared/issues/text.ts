@@ -5,7 +5,7 @@
 // and its tests (scripts/issues.test.mjs).
 
 import type { ChatAgent, IssueEvent, NativeIssue } from "../proto";
-import { agentLabel, agentShort } from "../agent-label.ts";
+import { agentLabel, agentOf, agentShort, isCi, isSession, isToken } from "../agent-label.ts";
 import { ago as timeAgo } from "../time.ts";
 
 /** An account's name now, or null for someone the page doesn't know. */
@@ -16,6 +16,18 @@ export type NameOf = (account: string) => string | null | undefined;
 export function whoLabel(account: string, agent: ChatAgent | null, nameOf: NameOf): string {
   const name = account ? nameOf(account) || "someone who left" : "a deleted account";
   return agent ? agentLabel(name, agent, "a machine that left") : name;
+}
+
+/** Who made a Doc: as [`whoLabel`], but a machine that's gone made it as
+ * its owner's agent, so it reads "<owner>'s agent". A machine that leaves
+ * and joins again comes back under a new id, and its older Docs are still
+ * its owner's agent's (Arugula #1824); an owner who left the team is
+ * still "someone who left". */
+export function makerLabel(account: string, agent: ChatAgent | null, nameOf: NameOf): string {
+  if (agent && !agent.machine_name && !isToken(agent) && !isSession(agent) && !isCi(agent)) {
+    return agentOf(account ? nameOf(account) || "someone who left" : "a deleted account");
+  }
+  return whoLabel(account, agent, nameOf);
 }
 
 /** Who, short, for a list's row (UI audit #163): a person by name, an

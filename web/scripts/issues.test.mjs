@@ -3,7 +3,7 @@
 // routes' paths. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ago, eventLine, githubNewIssue, labelsOf, queryOf, reasonLabel, rowLine, stateLabel, whoLabel, whoShort } from "../src/shared/issues/text.ts";
+import { ago, eventLine, githubNewIssue, labelsOf, queryOf, makerLabel, reasonLabel, rowLine, stateLabel, whoLabel, whoShort } from "../src/shared/issues/text.ts";
 
 import { parse, pathOf } from "../src/platform/paths.ts";
 
@@ -17,6 +17,22 @@ test("who did it: a person, someone gone, or their agent", () => {
   assert.equal(whoLabel("a9", null, nameOf), "someone who left");
   assert.equal(whoLabel("", null, nameOf), "a deleted account");
   assert.equal(whoLabel("a1", { machine: "d1", machine_name: "geek" }, nameOf), "Jake's agent on geek");
+});
+
+test("a Doc whose machine left and rejoined is still its owner's agent's (Arugula #1824)", () => {
+  // Machine d1 made it; it left and joined again as d2, so d1 has no name now.
+  const before = { machine: "d1", machine_name: "geek" };
+  const gone = { machine: "d1", machine_name: "" };
+  assert.equal(makerLabel("a1", before, nameOf), "Jake's agent on geek");
+  assert.equal(makerLabel("a1", gone, nameOf), "Jake's agent");
+  assert.equal(makerLabel("a1", gone, (a) => (a === "a1" ? "you" : nameOf(a))), "your agent");
+  // An owner who really left the team stays someone who left.
+  assert.equal(makerLabel("a9", gone, nameOf), "someone who left's agent");
+  assert.equal(makerLabel("a9", before, nameOf), "someone who left's agent on geek");
+  // A person's own Doc, a session's and a token's read as before.
+  assert.equal(makerLabel("a1", null, nameOf), "Jake");
+  assert.equal(makerLabel("", { machine: "ses_0123456789abcdef0123456789abcdef", machine_name: "" }, nameOf), "Agent session 01234567");
+  assert.equal(makerLabel("a1", { machine: "agt_0123", machine_name: "" }, nameOf), "Jake's agent token “agt_0123”");
 });
 
 test("the reader's own agent reads as theirs, never \"you's\" (Arugula #1559)", () => {

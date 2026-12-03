@@ -4195,7 +4195,7 @@ fn already_in(s: &Saved, team: Option<&str>) -> String {
     let move_it = "use Team … beside it in Devices and machines… (the account menu)";
     let leave = "`arugulad leave`, then join again, also moves it, but takes it off control until it's approved again";
     match team {
-        Some(t) if s.team_pin().is_some_and(|p| p.team == t) => here,
+        Some(t) if s.team_id().as_deref() == Some(t) => format!("{here}. {}", not_your_account(s)),
         Some(t) => {
             // Its name, if a session here was shared with it; else its id.
             let asked = s
@@ -4206,7 +4206,27 @@ fn already_in(s: &Saved, team: Option<&str>) -> String {
                 "{here}, and a machine is in one team at a time. To work with {asked} and keep this machine where it is, share a session with that team (Share session…, in the session menu). To move it there, {move_it}. {leave}."
             )
         }
-        None => format!("{here}. To move it, {move_it}. {leave}."),
+        None => format!("{here}. {} To move it, {move_it}. {leave}.", not_your_account(s)),
+    }
+}
+
+/// A machine's place isn't its user's (#1825): whoever added it put it in
+/// their account or one of their teams, and nothing at the machine says
+/// whose account runs `arugulad join` here, so control never adds that
+/// one to the team. Say who can let them in.
+fn not_your_account(s: &Saved) -> String {
+    let who = if s.login.is_empty() { None } else { Some(s.login.as_str()) };
+    match s.team_name() {
+        Some(t) => format!(
+            "That puts the machine in {t}, not your account: if {t} isn't in the app when you sign in, ask one of its owners{} for an invite link to it.",
+            who.map_or_else(String::new, |w| format!(" ({w} added this machine)"))
+        ),
+        None => match who {
+            Some(w) => format!(
+                "If you aren't {w}, sign in to the app as {w} to reach it, or ask {w} to share a session with you."
+            ),
+            None => "If it isn't your account, ask whoever added it to share a session with you.".into(),
+        },
     }
 }
 
@@ -5296,8 +5316,12 @@ pub(crate) mod tests {
             login: "sam".into(),
             moved_at: 0,
         };
-        // Into the team it's in: nothing to do.
-        assert_eq!(already_in(&s, Some("t1")), "this machine is already in the team t1 on https://c.example");
+        // Into the team it's in: nothing to do for the machine, but the
+        // account running this may not be in it (#1825).
+        assert_eq!(
+            already_in(&s, Some("t1")),
+            "this machine is already in the team t1 on https://c.example. That puts the machine in t1, not your account: if t1 isn't in the app when you sign in, ask one of its owners (sam added this machine) for an invite link to it."
+        );
         // Another team: it's named (by id, unless a share here names it),
         // sharing a session and Team … come first, and leave last (#551).
         let other = already_in(&s, Some("t2"));
@@ -5308,14 +5332,52 @@ pub(crate) mod tests {
             other.find("arugulad leave").unwrap(),
         );
         assert!(share < move_it && move_it < leave, "{other}");
-        // Its account, not a team: Team … first, then leave.
+        // Its account, not a team: whose it is, then Team …, then leave.
         s.kind = MachineKind::Personal;
         let mine = already_in(&s, None);
         assert!(
-            mine.starts_with("this machine is already in sam's account on https://c.example. To move it, use Team …"),
+            mine.starts_with(
+                "this machine is already in sam's account on https://c.example. If you aren't sam, sign in to the app as sam to reach it, or ask sam to share a session with you. To move it, use Team …"
+            ),
             "{mine}"
         );
         assert!(mine.contains("takes it off control until it's approved again"), "{mine}");
+    }
+
+    /// #1825: a machine an owner added to Pluto with a join token (or one
+    /// click), joined again on it by someone whose account isn't in Pluto.
+    /// The same team is that team, not "another" one, and the answer says
+    /// the account isn't in it and whom to ask.
+    #[test]
+    fn joining_a_team_machine_again_says_the_account_needs_an_invite() {
+        let (_, dcert) = device("a1", Kind::Daemon);
+        let mut s = Saved {
+            url: "https://c.example".into(),
+            root: Root::Control(ByControl {
+                at: 1,
+                team: Some(wire::JoinedTeam { id: "t_pluto".into(), name: "Pluto".into() }),
+            }),
+            cert: dcert,
+            certs: vec![],
+            revocations: vec![],
+            kind: MachineKind::Personal,
+            seen: Default::default(),
+            peers: Default::default(),
+            shared_teams: Default::default(),
+            held_teams: Default::default(),
+            held_peers: Default::default(),
+            login: "sam".into(),
+            moved_at: 0,
+        };
+        let pluto = "this machine is already in the team Pluto on https://c.example. That puts the machine in Pluto, not your account: if Pluto isn't in the app when you sign in, ask one of its owners (sam added this machine) for an invite link to it.";
+        // `arugulad join URL --team t_pluto`, as its owner's command has it.
+        assert_eq!(already_in(&s, Some("t_pluto")), pluto);
+        // Plain `arugulad join URL`: the same, then how to move it.
+        let plain = already_in(&s, None);
+        assert!(plain.starts_with(&format!("{pluto} To move it, use Team …")), "{plain}");
+        // Control didn't say who added it: its owners.
+        s.login.clear();
+        assert!(already_in(&s, Some("t_pluto")).ends_with("ask one of its owners for an invite link to it."));
     }
 
     #[test]
