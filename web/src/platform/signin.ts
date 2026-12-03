@@ -106,8 +106,9 @@ export async function finishSignIn(): Promise<boolean> {
   return true;
 }
 
-/** Sign this page out (the hub's session stays, unless `hub`), and stay
- * out until the visitor signs in again here. Whether the hub answered. */
+/** Sign this page out, and with `hub` the hub's session it came from (the
+ * menu's Sign out, Arugula #1872), and stay out until the visitor signs in
+ * again here. Whether the hub answered. */
 export async function signOut(hub = false): Promise<boolean> {
   forgetLastPage();
   try {

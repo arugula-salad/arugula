@@ -115,7 +115,7 @@ function items(scope: "all" | "projects"): GoItem[] {
     { key: "account/new-team", kind: "command", title: "Make a team…", command: true, run: () => openNewTeam() },
     { key: "account/feedback", kind: "command", title: "Send feedback…", command: true, run: openPlatformFeedback },
     { key: "account/switch", kind: "command", title: "Sign in as someone else", command: true, run: () => void signInAsSomeoneElse(controlOrigin()) },
-    { key: "account/sign-out", kind: "command", title: "Sign out of this page", command: true, danger: true, run: () => void signOut().then(() => location.reload()) },
+    { key: "account/sign-out", kind: "command", title: "Sign out", command: true, danger: true, run: () => void signOut(true).then(() => location.reload()) },
   );
   return out;
 }

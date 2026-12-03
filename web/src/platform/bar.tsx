@@ -195,8 +195,8 @@ export function AccountButton() {
       "separator",
       // Arugula #1872: out of the hub too, and GitHub asks which account.
       { label: "Sign in as someone else", attrs: { "data-switch-account": "" }, run: () => void signInAsSomeoneElse(controlOrigin()) },
-      // This page only: the hub's session, on control's page, stays.
-      { label: "Sign out of this page", run: () => void signOut().then(() => location.reload()) },
+      // Out of the hub too (Arugula #1872): signing in again here asks.
+      { label: "Sign out", run: () => void signOut(true).then(() => location.reload()) },
     ];
     openMenu({ clientX: phone ? at.right : at.right + 4, clientY: phone ? at.bottom + 4 : at.top, preventDefault: () => e.preventDefault() }, items, e.currentTarget as HTMLElement);
   };

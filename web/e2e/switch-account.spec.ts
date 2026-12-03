@@ -5,7 +5,8 @@
 // cloud's app_signin_wire tests that it ends the hub's session) and goes to
 // control's page to sign in, saying `pick`, where Sign in with GitHub asks
 // GitHub which account (`reauth=true`, GitHub's `prompt=select_account`).
-// Plain "Sign out of this page" is as before: this page only. The app is
+// Plain "Sign out" signs out of the hub too, but GitHub isn't asked to
+// pick: the app reloads, signed out, until you sign in again. The app is
 // #971's fixture page (move-to-project-page.tsx) with this spec's answers;
 // control's page is the suite daemon's shell, told it's control.
 import { expect, test, type Page } from "@playwright/test";
@@ -59,10 +60,10 @@ test("Sign in as someone else signs out of the hub too, and goes to control's pa
   expect(q.state).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
 });
 
-test("Sign out of this page is this page's alone, as before", async ({ page }) => {
+test("Sign out signs out of the hub too, and stays on the app, signed out", async ({ page }) => {
   const signouts = await openApp(page);
-  await (await menuItem(page, "Sign out of this page")).click();
-  await expect.poll(() => signouts).toEqual(["POST "]);
+  await (await menuItem(page, "Sign out")).click();
+  await expect.poll(() => signouts).toEqual(["POST ?hub=true"]);
   await page.waitForTimeout(300);
   expect(new URL(page.url()).origin).not.toBe(CONTROL);
 });
