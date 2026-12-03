@@ -49,8 +49,8 @@ use arugula_control_wire::events::{
 };
 use arugula_control_wire::watch::{
     AGENT_WATCHES, AGENT_WATCHES_CANCEL, EVERY_DEFAULT_MS, EventTarget, HEAD_MIN, TARGET_TYPES, TARGETS_MAX,
-    WatchCancel, WatchCancelled, WatchCreate, WatchList, WatchMade, WatchState, WatchTarget, Watcher, event_target,
-    event_types as types, every_ms, every_word, expires_ms as expires, until_word_parse as until,
+    WatchCancel, WatchCancelled, WatchCreate, WatchList, WatchMade, WatchPeak, WatchState, WatchTarget, Watcher,
+    event_target, event_types as types, every_ms, every_word, expires_ms as expires, until_word_parse as until,
 };
 use std::time::Duration;
 
@@ -914,7 +914,9 @@ async fn list(c: &Call<'_>, a: ListArgs) -> Out {
         false => Some(session(c).await?),
     };
     let session = me.as_ref().map(|(s, _)| s.clone());
-    let mut got = WatchList { watches: c.app().local_watches.list(session.as_deref()) };
+    let local = c.app().local_watches.list(session.as_deref());
+    let local_peaks = c.app().local_watches.peaks(session.as_deref(), now_ms());
+    let mut got = WatchList { watches: local, peaks: vec![] };
     got.watches.extend(c.app().schedules.list(me.as_ref().map(|(s, n)| (s.as_str(), n.as_deref()))));
     // The cloud's, when this machine has joined it.
     let mut unread = None;
@@ -929,8 +931,11 @@ async fn list(c: &Call<'_>, a: ListArgs) -> Out {
             Err(e) => Err(said(e)),
         };
         match cloud {
-            Ok(l) => got.watches.extend(l.watches),
-            Err(e) if got.watches.is_empty() => return Err(e),
+            Ok(l) => {
+                got.watches.extend(l.watches);
+                got.peaks = l.peaks;
+            }
+            Err(e) if got.watches.is_empty() && local_peaks.is_empty() => return Err(e),
             Err(e) => unread = Some(e),
         }
     }
@@ -956,10 +961,39 @@ async fn list(c: &Call<'_>, a: ListArgs) -> Out {
         0 => "No live watches".to_owned(),
         n => format!("{n} live watch{}:\n{}", if n == 1 { "" } else { "es" }, lines.join("\n")),
     };
+    let peaks = peak_lines(&got.peaks, &local_peaks, a.all);
+    if !peaks.is_empty() {
+        text.push('\n');
+        text.push_str(&peaks);
+    }
     if let Some(e) = unread {
         text.push_str(&format!("\n(Arugula cloud's watches couldn't be read: {e})"));
     }
-    done(text, got)
+    let mut answer = serde_json::to_value(&got).map_err(|e| e.to_string())?;
+    if !local_peaks.is_empty() {
+        answer["local_peaks"] = serde_json::to_value(&local_peaks).map_err(|e| e.to_string())?;
+    }
+    done(text, answer)
+}
+
+/// How near each session came to its cap today (Arugula #1833), a line
+/// each: Arugula cloud's watches and this machine's pane watches have a cap
+/// each; schedules have none.
+fn peak_lines(cloud: &[WatchPeak], local: &[WatchPeak], all: bool) -> String {
+    let line = |p: &WatchPeak, what: &str| {
+        let whose = if all { format!(", {}", p.session_name.as_deref().unwrap_or(&p.session)) } else { "".into() };
+        format!("{what}{whose}: {} live · peak today {} of {}", p.live, p.peak, p.cap)
+    };
+    let lines: Vec<String> =
+        cloud.iter().map(|p| line(p, "Cloud watches")).chain(local.iter().map(|p| line(p, "Pane watches"))).collect();
+    match lines.is_empty() {
+        true => String::new(),
+        false => format!("{}\n(Today is since 00:00Z. Schedules don't count toward a cap.)", lines.join("\n")),
+    }
+}
+
+fn now_ms() -> i64 {
+    i64::try_from(arugula_e2e::now_ms()).unwrap_or(i64::MAX)
 }
 
 /// `events`: the project's log after `after`, as the cloud lets this
@@ -1286,6 +1320,29 @@ mod tests {
     use serde_json::json;
 
     use super::said as said_of;
+
+    /// Arugula #1833: each session's live count and today's peak against
+    /// its cap, cloud's then this machine's, named with all.
+    #[test]
+    fn list_says_each_sessions_peak_today_and_its_cap() {
+        let peak = |session: &str, live, peak| WatchPeak {
+            session: format!("c-{session}"),
+            session_name: Some(session.into()),
+            live,
+            peak,
+            cap: 20,
+        };
+        assert_eq!(peak_lines(&[], &[], false), "");
+        assert_eq!(
+            peak_lines(&[peak("cos", 9, 16)], &[], false),
+            "Cloud watches: 9 live · peak today 16 of 20\n(Today is since 00:00Z. Schedules don't count toward a cap.)"
+        );
+        assert_eq!(
+            peak_lines(&[peak("cos", 9, 16)], &[peak("lead", 0, 2)], true),
+            "Cloud watches, cos: 9 live · peak today 16 of 20\nPane watches, lead: 0 live · peak today 2 of 20\n\
+             (Today is since 00:00Z. Schedules don't count toward a cap.)"
+        );
+    }
 
     fn told(seq: i64, at_ms: u64) -> DigestTold {
         DigestTold {

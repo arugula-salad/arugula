@@ -6839,6 +6839,13 @@
     "WatchList": {
       "description": "The machine's live watches, the newest first.",
       "properties": {
+        "peaks": {
+          "description": "Each listed session's live count and the most it held at once today\n(from [`day_start_ms`]), against [`PER_SESSION`] (Arugula #1833):\nthose with a watch live today. Old controls send none.",
+          "items": {
+            "$ref": "#/$defs/WatchPeak"
+          },
+          "type": "array"
+        },
         "watches": {
           "items": {
             "$ref": "#/$defs/WatchRow"
@@ -6885,6 +6892,46 @@
       },
       "required": [
         "state"
+      ],
+      "type": "object"
+    },
+    "WatchPeak": {
+      "description": "How near one session came to [`PER_SESSION`] today (Arugula #1833).",
+      "properties": {
+        "cap": {
+          "description": "The most it may hold: [`PER_SESSION`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "live": {
+          "description": "Its live watches now.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "peak": {
+          "description": "The most it held live at once since today began.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "type": "string"
+        },
+        "session_name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "session",
+        "live",
+        "peak",
+        "cap"
       ],
       "type": "object"
     },
