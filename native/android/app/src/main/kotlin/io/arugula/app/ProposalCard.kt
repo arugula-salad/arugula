@@ -5,19 +5,24 @@
 // neither one prominent (an approval starts work, Arugula #1593), sent as
 // `POST /api/chat/rooms/{room}/asks/{seq}` `{choice}`, the route the web uses.
 // Otherwise it says its state at a glance: waiting, approved, denied, failed
-// or withdrawn. A card this app can't read (or a to-do's, answered from Needs
-// you) says so and links to the web page where it can be answered.
+// or withdrawn. A start's prompt comes after its Why, folded until it's asked
+// for, then in a box that scrolls. A card this app can't read (or a to-do's,
+// answered from Needs you) says so and links to the web page where it can be
+// answered.
 
 package io.arugula.app
 
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -120,7 +125,17 @@ fun ProposalCard(api: Api, room: ChatRoom, message: ChatMessage) {
                     },
                 )
             }
-            p.why?.takeIf { it.isNotEmpty() }?.let { Text("Why: $it", style = Face.ui(14.sp), color = Palette.fg) }
+            p.why?.takeIf { it.isNotEmpty() }?.let { Text("Why: $it", Modifier.testTag("proposal-why"), style = Face.ui(14.sp), color = Palette.fg) }
+            // A start's prompt, after its Why and folded until it's asked for (Arugula #1885).
+            p.prompt?.let { prompt ->
+                var fold by remember(p.id) { mutableStateOf(PromptFold.Folded) }
+                if (fold != PromptFold.Folded) {
+                    val box = Modifier.fillMaxWidth().border(1.dp, Palette.raised, RoundedCornerShape(8.dp))
+                    val capped = if (fold == PromptFold.Capped) box.heightIn(max = (PromptFold.LINES * 21 + 16).dp).verticalScroll(rememberScrollState()) else box
+                    Column(capped.padding(8.dp).testTag("proposal-prompt")) { ChatText(prompt) }
+                }
+                AnswerButton(fold.label, Modifier.testTag("proposal-prompt-fold")) { fold = fold.next(prompt) }
+            }
             when {
                 p.word != "waiting" || !r.open -> Text(p.line, Modifier.testTag("proposal-line"), style = Face.ui(14.sp), color = Palette.subtle)
                 p.action == "todo" -> Elsewhere("A to-do is answered from Needs you, or on the web.")

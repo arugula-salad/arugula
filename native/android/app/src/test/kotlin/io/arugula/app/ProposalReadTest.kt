@@ -143,4 +143,37 @@ class ProposalReadTest {
         assertFalse(message(null, "ask:ses_1").isProposal)
         assertFalse(message(null, null).isProposal)
     }
+
+    /** A ~2k-character Markdown prompt, as the chief of staff writes one. */
+    private val longPrompt = "**Goal:** fix the installer.\n\n" + (1..20).joinToString("\n") { "$it. Read `crates/mux/src/pane.rs` and say what the **${it}th** check covers, then move on." }
+
+    @Test
+    fun aStartsPromptDecodesAndAnEmptyOneIsNone() {
+        fun start(prompt: Any) = ProposalRead.proposal(JSONObject().put("id", "prp_1").put("action", "start").put("state", "open").put("why", "w").put("prompt", prompt))
+        assertEquals(longPrompt, start(longPrompt).prompt)
+        assertNull(start(JSONObject.NULL).prompt)
+        assertNull(start(" ").prompt)
+        assertNull(proposal("open").prompt)
+    }
+
+    @Test
+    fun aLongPromptIsFoldedThenCappedThenAll() {
+        assertTrue(longPrompt.length > 1500)
+        assertTrue(PromptFold.lines(longPrompt) > PromptFold.LINES)
+        assertEquals("Show prompt", PromptFold.Folded.label)
+        val opened = PromptFold.Folded.next(longPrompt)
+        assertEquals(PromptFold.Capped, opened)
+        assertEquals("Show all", opened.label)
+        val all = opened.next(longPrompt)
+        assertEquals(PromptFold.All, all)
+        assertEquals("Hide prompt", all.label)
+        assertEquals(PromptFold.Folded, all.next(longPrompt))
+    }
+
+    @Test
+    fun aShortPromptOpensWhole() {
+        assertEquals(PromptFold.All, PromptFold.Folded.next("Fix it with `just fix`."))
+        // A long line counts the lines it wraps to.
+        assertEquals(3, PromptFold.lines("x".repeat(81)))
+    }
 }

@@ -427,3 +427,17 @@ a.session-card-id:hover {
   padding-left: 18px;
   font-size: var(--text-meta);
 }
+
+/* A start's prompt (Arugula #1885, ./ask-card): chat's Markdown in a box
+   of about 12 lines that scrolls until "Show all". */
+.proposal-prompt-box {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  font-size: var(--text-meta);
+}
+
+.proposal-prompt[data-capped] .proposal-prompt-box {
+  max-height: calc(18em + 12px);
+  overflow-y: auto;
+}

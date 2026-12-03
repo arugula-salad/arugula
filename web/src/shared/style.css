@@ -1578,19 +1578,6 @@ button.att {
   opacity: 0.35;
 }
 
-.remote-note {
-  position: absolute;
-  z-index: 4;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px;
-  text-align: center;
-  color: var(--ink);
-  pointer-events: none;
-}
-
 .browser {
   position: relative;
   display: flex;
@@ -8641,10 +8628,6 @@ button.thread-quote:hover {
   color: var(--ink-dim);
   font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
-}
-
-.ws-sep {
-  color: var(--ink-faint);
 }
 
 .ws-session-sub {

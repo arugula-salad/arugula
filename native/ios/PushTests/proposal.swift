@@ -33,6 +33,7 @@ func checkProposals() throws {
         checkProposal(p.word == "withdrawn" && p.line == "Its agent withdrew it.", "\(gone) reads withdrawn, never approved")
     }
     try checkRunBoard()
+    try checkPrompt()
     checkProposal(cardPage(base: "https://c.example", room: "dm_cos", seq: 2, project: "t")?.absoluteString == "https://c.example/p/t/chat/dm_cos?msg=2", "a card links to its page on the web")
     checkProposal(cardPage(base: nil, room: "dm_cos", seq: 2, project: "t") == nil, "no link where control's address isn't known")
 }
@@ -83,4 +84,23 @@ func checkRunBoard() throws {
         "Issue agents on Cloud workspaces open their PRs as you, through your machines",
         "Until the board closes",
     ], "a card with a Cloud workspace says its agents open their PRs as you (Arugula #1869)")
+}
+
+/// A start's prompt (Arugula #1885): decoded, and folded at first, then capped
+/// at about 12 lines when it's longer, then all of it, as Android's PromptFold.
+func checkPrompt() throws {
+    let long = "**Goal:** fix the installer.\n\n" + (1...20).map { "\($0). Read `crates/mux/src/pane.rs` and say what the **\($0)th** check covers, then move on." }.joined(separator: "\n")
+    func start(_ prompt: Any) throws -> ProposalRead.Proposal {
+        let json: [String: Any] = ["id": "prp_1", "action": "start", "state": "open", "why": "w", "prompt": prompt]
+        return try JSONDecoder().decode(ProposalRead.Proposal.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+    let decoded = try start(long), none = try start(NSNull()), blank = try start(" ")
+    checkProposal(long.count > 1500 && decoded.shownPrompt == long, "a start's ~2k-character prompt decodes")
+    checkProposal(none.shownPrompt == nil && blank.shownPrompt == nil, "no prompt, or an empty one, shows none")
+    checkProposal(PromptFold.folded.label == "Show prompt", "a prompt is folded at first")
+    let opened = PromptFold.folded.next(long)
+    checkProposal(opened == .capped && opened.label == "Show all", "a long prompt opens capped, with Show all")
+    checkProposal(opened.next(long) == .all && PromptFold.all.label == "Hide prompt" && PromptFold.all.next(long) == .folded, "Show all shows it all; Hide folds it")
+    checkProposal(PromptFold.folded.next("Fix it with `just fix`.") == .all, "a short prompt opens whole")
+    checkProposal(PromptFold.lines(String(repeating: "x", count: 81)) == 3, "a long line counts the lines it wraps to")
 }
