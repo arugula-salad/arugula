@@ -6139,7 +6139,7 @@
           },
           "board": {
             "default": null,
-            "description": "A board it works for, under the board's grant (aru-143): with issue,\nan issue agent on that issue's row; without, the board's lead. It\nruns Claude Code (with recipe, wearing it), in a new worktree of that\nmachine's clone of cwd's repo (or your pane's), and control checks\nthe board's grant first (its machines, how many agents at once, not\nlapsed or revoked) and that the machine is online. It opens in a tab\nof its own there. A lead runs board-lead's instructions first, an\nissue agent issue-agent's. Only prompt, recipe, issue, take, cwd,\nsession, to, permission_mode, allow and user_settings apply.",
+            "description": "A board it works for, under the board's grant (aru-143): with issue,\nan issue agent on that issue's row; without, the board's lead. It\nruns Claude Code (with recipe, wearing it), in a new worktree of that\nmachine's clone of cwd's repo (or your pane's), and control checks\nthe board's grant first (its machines, how many agents at once, not\nlapsed or revoked) and that the machine is online. It opens in a tab\nof its own there. A lead runs board-lead's instructions first, an\nissue agent issue-agent's. Only prompt, recipe, issue, take, cwd,\nsession, to, permission_mode, allow, user_settings and chrome apply.",
             "type": [
               "string",
               "null"
@@ -6148,6 +6148,11 @@
           "chat": {
             "default": false,
             "description": "A chat block instead: a plain conversation with Claude, with no tools, files, shell or MCP servers, for the user to read and go on with. Only prompt, model, title, beside and session apply.",
+            "type": "boolean"
+          },
+          "chrome": {
+            "default": false,
+            "description": "For claude: Claude in Chrome, its mcp__claude-in-chrome tools\nworking in the person's own Chrome on the machine it runs on (with\nthe extension connected there). Without it the agent has no browser,\nwhatever the person's own Claude Code has on by default.",
             "type": "boolean"
           },
           "cloud_workspace": {
@@ -6564,7 +6569,7 @@
           },
           "board": {
             "default": null,
-            "description": "A board it works for, under the board's grant (aru-143): with issue,\nan issue agent on that issue's row; without, the board's lead. It\nruns Claude Code (with recipe, wearing it), in a new worktree of that\nmachine's clone of cwd's repo (or your pane's), and control checks\nthe board's grant first (its machines, how many agents at once, not\nlapsed or revoked) and that the machine is online. It opens in a tab\nof its own there. A lead runs board-lead's instructions first, an\nissue agent issue-agent's. Only prompt, recipe, issue, take, cwd,\nsession, to, permission_mode, allow and user_settings apply.",
+            "description": "A board it works for, under the board's grant (aru-143): with issue,\nan issue agent on that issue's row; without, the board's lead. It\nruns Claude Code (with recipe, wearing it), in a new worktree of that\nmachine's clone of cwd's repo (or your pane's), and control checks\nthe board's grant first (its machines, how many agents at once, not\nlapsed or revoked) and that the machine is online. It opens in a tab\nof its own there. A lead runs board-lead's instructions first, an\nissue agent issue-agent's. Only prompt, recipe, issue, take, cwd,\nsession, to, permission_mode, allow, user_settings and chrome apply.",
             "type": [
               "string",
               "null"
@@ -6573,6 +6578,11 @@
           "chat": {
             "default": false,
             "description": "A chat block instead: a plain conversation with Claude, with no tools, files, shell or MCP servers, for the user to read and go on with. Only prompt, model, title, beside and session apply.",
+            "type": "boolean"
+          },
+          "chrome": {
+            "default": false,
+            "description": "For claude: Claude in Chrome, its mcp__claude-in-chrome tools\nworking in the person's own Chrome on the machine it runs on (with\nthe extension connected there). Without it the agent has no browser,\nwhatever the person's own Claude Code has on by default.",
             "type": "boolean"
           },
           "cloud_workspace": {

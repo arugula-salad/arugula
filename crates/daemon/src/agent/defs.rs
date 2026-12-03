@@ -187,6 +187,12 @@ pub struct Def {
     /// mode, `CLAUDE.md`) but none of their hooks.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub user_settings: bool,
+    /// Arugula #1854: Claude Code with Claude in Chrome (`--chrome`), its
+    /// `mcp__claude-in-chrome__*` tools working in the person's own Chrome
+    /// here. A session started by the SDK never turns it on by itself,
+    /// whatever the person's "enabled by default" says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chrome: bool,
     /// #379: the `CLAUDE_CONFIG_DIR` of whoever started it (the CLI's, the
     /// MCP bridge's, the pane's), so its Claude Code uses their login, not
     /// the daemon's default one. A path, not a credential: it's kept, and
@@ -282,12 +288,15 @@ impl Def {
             _ if self.user_settings && self.agent != Kind::Claude => {
                 Err("user_settings is Claude Code's (agent: claude)".into())
             }
+            _ if self.chrome && self.agent != Kind::Claude => Err(CHROME_CLAUDE_ONLY.into()),
             // Codex has no switch that turns every tool off: its shell
             // goes with `features.shell_tool`, but apply_patch, code mode's
             // exec and its subagents stay (codex-acp 2.1.0, codex 0.155).
             _ if self.chat && self.agent != Kind::Claude => Err(CHAT_CLAUDE_ONLY.into()),
-            _ if self.chat && (self.recipe.is_some() || self.user_settings || !self.command.is_empty()) => {
-                Err("a chat runs plain Claude Code: no recipe, settings or command".into())
+            _ if self.chat
+                && (self.recipe.is_some() || self.user_settings || self.chrome || !self.command.is_empty()) =>
+            {
+                Err("a chat runs plain Claude Code: no recipe, settings, browser or command".into())
             }
             Kind::Codex if self.claude_config_dir.is_some() => {
                 Err("claude_config_dir is Claude Code's (agent: claude, or acp running its adapter)".into())
@@ -317,6 +326,14 @@ impl Def {
                 } else {
                     json!({ "claudeCode": { "options": { "settingSources": [] } } })
                 };
+                if self.chrome {
+                    if vm {
+                        return Err(CHROME_NOT_IN_VM.into());
+                    }
+                    // A bare `--chrome` (the SDK passes a null value as a
+                    // flag on its own).
+                    l.meta["claudeCode"]["options"]["extraArgs"]["chrome"] = Value::Null;
+                }
                 l.npm = Some(CLAUDE_ACP);
             }
             Kind::Codex => {
@@ -341,6 +358,13 @@ impl Def {
         Ok(l)
     }
 }
+
+/// Why only Claude Code gets a browser (Arugula #1854).
+pub const CHROME_CLAUDE_ONLY: &str = "chrome is Claude Code's Claude in Chrome (agent: claude)";
+
+/// Why an agent on a VM gets no browser: Claude in Chrome drives the Chrome
+/// of the machine it runs on, and a VM has none of the person's.
+pub const CHROME_NOT_IN_VM: &str = "chrome drives this machine's Chrome: an agent on a VM has no browser";
 
 /// Why a chat isn't Codex (or another ACP agent): only Claude Code's
 /// adapter runs a session with every tool off.
@@ -471,6 +495,21 @@ mod tests {
         assert_eq!(mine.meta["claudeCode"]["options"]["settingSources"], json!(["user", "project", "local"]));
         assert_eq!(mine.meta["claudeCode"]["options"]["settings"]["disableAllHooks"], json!(true));
         assert!(Def { agent: Kind::Codex, user_settings: true, ..Default::default() }.launch(home, false).is_err());
+        // Arugula #1854: a browser only when asked, as a bare `--chrome`,
+        // with or without your settings; never on a VM, Codex or a chat.
+        assert!(claude.meta["claudeCode"]["options"].get("extraArgs").is_none());
+        let chrome = Def { chrome: true, ..Default::default() }.launch(home, false).unwrap();
+        assert_eq!(chrome.meta["claudeCode"]["options"]["extraArgs"], json!({ "chrome": null }));
+        assert_eq!(chrome.meta["claudeCode"]["options"]["settingSources"], json!([]));
+        let both = Def { chrome: true, user_settings: true, ..Default::default() }.launch(home, false).unwrap();
+        assert_eq!(both.meta["claudeCode"]["options"]["extraArgs"], json!({ "chrome": null }));
+        assert_eq!(both.meta["claudeCode"]["options"]["settings"]["disableAllHooks"], json!(true));
+        assert_eq!(Def { chrome: true, ..Default::default() }.launch(home, true).unwrap_err(), CHROME_NOT_IN_VM);
+        assert_eq!(
+            Def { agent: Kind::Codex, chrome: true, ..Default::default() }.launch(home, false).unwrap_err(),
+            CHROME_CLAUDE_ONLY
+        );
+        assert!(Def { chat: true, chrome: true, ..Default::default() }.check().is_err());
 
         // Daemon-side Managoat was removed: a Managoat block never starts.
         // Running `managoat acp` by hand is an `acp` block like any other.

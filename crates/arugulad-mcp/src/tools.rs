@@ -502,6 +502,12 @@ pub struct StartAgentArgs {
     /// default mode, CLAUDE.md), without their hooks.
     #[serde(default)]
     pub user_settings: bool,
+    /// For claude: Claude in Chrome, its mcp__claude-in-chrome tools
+    /// working in the person's own Chrome on the machine it runs on (with
+    /// the extension connected there). Without it the agent has no browser,
+    /// whatever the person's own Claude Code has on by default.
+    #[serde(default)]
+    pub chrome: bool,
     /// Open it beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in).
     #[serde(default)]
     pub beside: Option<PaneArg>,
@@ -531,7 +537,7 @@ pub struct StartAgentArgs {
     /// lapsed or revoked) and that the machine is online. It opens in a tab
     /// of its own there. A lead runs board-lead's instructions first, an
     /// issue agent issue-agent's. Only prompt, recipe, issue, take, cwd,
-    /// session, to, permission_mode, allow and user_settings apply.
+    /// session, to, permission_mode, allow, user_settings and chrome apply.
     #[serde(default)]
     pub board: Option<String>,
     /// With board: another of your machines to start it on, by name or id.
@@ -3622,6 +3628,13 @@ impl ToolCall<'_, '_> {
         if (chief || recipe.is_some()) && !matches!(a.agent, AgentKind::Claude) {
             return Err("recipe is for agent claude: Claude Code runs the recipe".into());
         }
+        // Arugula #1854: said at the start, not on its block once it's open.
+        if a.chrome && !matches!(a.agent, AgentKind::Claude) {
+            return Err(crate::agent::defs::CHROME_CLAUDE_ONLY.into());
+        }
+        if a.chrome && a.vm {
+            return Err(crate::agent::defs::CHROME_NOT_IN_VM.into());
+        }
         // Arugula #1338: the staff room's lead is a session of the machine
         // that asks control, so the chief of staff runs here.
         if chief && (a.vm || host.is_some()) {
@@ -3757,6 +3770,9 @@ impl ToolCall<'_, '_> {
         if a.user_settings {
             config["user_settings"] = json!(true);
         }
+        if a.chrome {
+            config["chrome"] = json!(true);
+        }
         // #379: Claude Code's login is the caller's (`arugula mcp` says
         // its client's directory), not the daemon's default one. Without
         // it, a block beside an agent or a pane takes theirs (the mux).
@@ -3834,6 +3850,13 @@ impl ToolCall<'_, '_> {
             (None, Some((i, branch))) => self.on_inferred(i, branch, block, home).await,
             (None, None) => None,
         };
+        // Arugula #1854: whether it has a browser, said up front.
+        if matches!(a.agent, AgentKind::Claude) {
+            tail.push_str(match a.chrome {
+                true => ", with Claude in Chrome (the person's Chrome on its machine, once the extension is connected there)",
+                false => ", with no browser (chrome: true gives it Claude in Chrome)",
+            });
+        }
         if let Some(on) = &on {
             tail.push_str(&format!(". {}", on.said));
         }
@@ -4081,7 +4104,7 @@ impl ToolCall<'_, '_> {
         let given: Vec<&str> = others.iter().filter(|(on, _)| *on).map(|(_, n)| *n).collect();
         if !given.is_empty() {
             return Err(format!(
-                "a start for a board takes prompt, recipe, issue, take, cwd, session, to, permission_mode, allow and user_settings, not {}",
+                "a start for a board takes prompt, recipe, issue, take, cwd, session, to, permission_mode, allow, user_settings and chrome, not {}",
                 given.join(", ")
             ));
         }
@@ -4115,7 +4138,12 @@ impl ToolCall<'_, '_> {
             permission_mode: blank(a.permission_mode),
             allow: a.allow,
             user_settings: a.user_settings,
+            chrome: a.chrome,
             take: a.take,
+        };
+        let browser = match ask.chrome {
+            true => "with Claude in Chrome (the person's Chrome there, once the extension is connected)",
+            false => "with no browser (chrome: true gives it Claude in Chrome)",
         };
         let started = arugulad_base::ladder::start(self.app, ask).await?;
         // Opened here, it's this caller's: it reads and closes what it
@@ -4126,7 +4154,7 @@ impl ToolCall<'_, '_> {
         }
         done(
             format!(
-                "Started an agent on {} in %{} (session {}, in {}): {}. Its block is that machine's: its board row shows it",
+                "Started an agent on {} in %{} (session {}, in {}), {browser}: {}. Its block is that machine's: its board row shows it",
                 started.machine, started.block, started.session, started.cwd, started.said
             ),
             started,
@@ -4337,6 +4365,7 @@ impl ToolCall<'_, '_> {
             (!a.allow.is_empty(), "allow"),
             (a.permission_mode.is_some(), "permission_mode"),
             (a.user_settings, "user_settings"),
+            (a.chrome, "chrome"),
             (a.vm, "vm"),
             (a.worktree.is_some(), "worktree"),
             (a.issue.is_some(), "issue"),

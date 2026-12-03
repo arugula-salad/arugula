@@ -73,6 +73,8 @@ pub struct Ask {
     pub permission_mode: Option<String>,
     pub allow: Vec<String>,
     pub user_settings: bool,
+    /// Claude in Chrome there (Arugula #1854).
+    pub chrome: bool,
     /// Take the issue's row from the session that holds it.
     pub take: bool,
 }
@@ -152,6 +154,7 @@ async fn send(
         permission_mode: ask.permission_mode,
         allow: ask.allow,
         user_settings: ask.user_settings,
+        chrome: ask.chrome,
         take: ask.take,
     };
     let Some(m) = target else {
@@ -346,6 +349,9 @@ pub async fn start_here(
     };
     config["allow"] = allow.iter().map(|t| json!({ "tool": t })).collect();
     config["user_settings"] = json!(true);
+    if s.chrome {
+        config["chrome"] = json!(true);
+    }
     let req = arugula_proto::api::OpenRequest {
         kind: arugula_proto::BlockType::Agent,
         config,

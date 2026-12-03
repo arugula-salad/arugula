@@ -19,6 +19,10 @@
             "machine": ""
           }
         },
+        "chrome": {
+          "description": "Claude Code with Claude in Chrome on the target (Arugula #1854): its\ntools work in the person's Chrome there. Without it, no browser.",
+          "type": "boolean"
+        },
         "issue": {
           "type": [
             "string",
