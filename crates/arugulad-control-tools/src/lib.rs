@@ -269,7 +269,9 @@ one!(run_read_thread, threads::read_thread);
 one!(run_search_threads, threads::search_threads);
 one!(run_post_thread, threads::post_thread);
 grouped!(run_issue_write, issues::WRITE_TOOL, |c, kind, args| issues::issue_write(c, kind, args));
-one!(run_board_read, boards::board_read);
+fn run_board_read<'a>(c: &'a Call<'a>, _: Option<&'static str>, args: Value) -> BoxFuture<'a, Out> {
+    Box::pin(async move { boards::board_read(c, boards::read_args(args)?).await })
+}
 grouped!(run_board_write, boards::WRITE_TOOL, |c, kind, args| boards::board_write(c, kind, args));
 grouped!(run_tracker_write, trackers::WRITE_TOOL, |c, kind, args| trackers::tracker_write(c, kind, args));
 one!(run_link, links::link);
