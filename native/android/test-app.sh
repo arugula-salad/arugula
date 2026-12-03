@@ -15,7 +15,8 @@
 # person signing in. ARUGULA_TEAM names a team's project with
 # ARUGULA_GRANT_BOARD, a board with a grant the person gave, whose Revoke the
 # test presses, and ARUGULA_RUN_BOARD, one with no lead and no grant, whose
-# Run this board it presses (Arugula #1456). ARUGULA_TODO is a stand-in
+# Lead this board it presses (Arugula #1456), then approves its card under
+# Needs you (#1459). ARUGULA_TODO is a stand-in
 # agent's to-do in ARUGULA_TEAM (its prp_ id, Arugula #1470), marked Done under
 # Needs you there with ARUGULA_TODO_NOTE. ARUGULA_CARD=1: the staff room has an
 # agent's start card (an `ask_approval` proposal, Arugula #1599): the test taps

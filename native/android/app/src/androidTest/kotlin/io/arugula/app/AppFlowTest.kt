@@ -35,7 +35,7 @@ import org.junit.runner.RunWith
  * and `ask` (a board in the personal project, and its row's question to the
  * person signing in). `team` names a team's project with `grant_board`, a
  * board with a grant the person gave, and `run_board`, one with no lead and
- * no grant (Arugula #1456). `todo` is a stand-in agent's to-do in `team`
+ * no grant (Arugula #1456), whose card the test approves under Needs you (#1459). `todo` is a stand-in agent's to-do in `team`
  * (its prp_ id, Arugula #1470), marked Done under Needs you with `todo_note`.
  * `card` (any value) says `room` has an agent's start card (Arugula #1599):
  * the test taps Approve on it and sees it read approved. Something else allows the sign-in: the app writes its
@@ -271,6 +271,7 @@ class AppFlowTest {
             shot("2-board-run-asked")
             tap("back")
             wait("home-list")
+            runCard(runBoard)
         }
         // A stand-in's to-do, in this project's staff room (Arugula #1470).
         args.getString("todo")?.takeIf { it.isNotEmpty() }?.let { todo -> todo(todo, args.getString("todo_note") ?: "done from the phone") }
@@ -308,6 +309,17 @@ class AppFlowTest {
         // it as the web does, and the card then reads approved.
         if (!args.getString("card").isNullOrEmpty()) card()
         tap("back")
+    }
+
+    /** Lead this board's card under Needs you (#1459): its title and lines, as the web's; Approve answers it, and its row folds away. */
+    private fun runCard(board: String) {
+        fun row() = rule.onAllNodes(hasText("Lead board $board", substring = true)).fetchSemanticsNodes()
+        until("the Lead this board card under Needs you", 60_000) { row().isNotEmpty() }
+        until("its lead line", 5_000) { rule.onAllNodes(hasText("leads it on", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        shot("2-board-run-card")
+        rule.onAllNodes(hasTestTag("answer-Approve")).onFirst().performClick()
+        until("the card's row to fold away", 30_000) { row().isEmpty() }
+        shot("2-board-run-approved")
     }
 
     /** The room's start card: waiting with its two buttons, tapped Approve, then approved with no buttons. */

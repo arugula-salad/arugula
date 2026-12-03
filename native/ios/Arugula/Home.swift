@@ -487,6 +487,9 @@ struct Need: Identifiable {
     let text: String
     let mono: Bool
     let target: Target
+    /// An approval card's decision lines, as its staff card says them: a
+    /// Lead this board card's lead, machines, cap, lapse and why (#1459).
+    var lines: [String] = []
 }
 
 /// A session working on one of a board's cards, as its thread lists it.
@@ -642,7 +645,7 @@ struct HomeState {
             needs.append(Need(
                 id: "card:\(t.id)", ask: t.id, rank: 1, since: t.since,
                 who: t.from?.name ?? "Your agent", standing: .asks, on: "An approval card",
-                text: t.title, mono: false, target: .card(t)))
+                text: t.title, mono: false, target: .card(t), lines: t.lines ?? []))
         }
         needs.sort { ($0.rank, $0.since, $0.id) < ($1.rank, $1.since, $1.id) }
 
@@ -1299,6 +1302,9 @@ struct NeedRow: View {
                     .foregroundStyle(Palette.subtle)
                     .lineLimit(3)
             }
+            ForEach(Array(need.lines.enumerated()), id: \.offset) { _, l in
+                Text(verbatim: l).font(Face.mono(11)).foregroundStyle(Palette.subtle).lineLimit(4)
+            }
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
@@ -1728,10 +1734,10 @@ extension View {
     }
 }
 
-/// What Run this board says once its card is asked for: the web's words
-/// (Arugula #1416), on the web until the phone shows the card (#1459). One
-/// place, so the phone's wording is one change.
+/// What Lead this board says once its card is asked for: the web's words
+/// (Arugula #1416, #1829). The card is in Needs you here too, with its
+/// lines and Approve and Deny (#1459).
 enum RunBoardSaid {
-    static let asked = "Run this board: approve its card in Needs you on the web."
-    static let again = "Its Run this board card is waiting in Needs you on the web."
+    static let asked = "Lead this board: approve its card in Needs you."
+    static let again = "Its Lead this board card is waiting in Needs you."
 }

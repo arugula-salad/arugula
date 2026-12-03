@@ -586,15 +586,33 @@ final class FlowTests: XCTestCase {
                 }
                 if !run.exists { shot(app, "fail-board-run") }
                 XCTAssertTrue(run.exists, "no Run this board on \(unled): \(app.debugDescription)")
-                XCTAssertEqual(run.label, "Run this board")
+                XCTAssertEqual(run.label, "Lead this board")
                 XCTAssertFalse(app.staticTexts["board-grant-line"].exists, "a board with no grant shows one")
                 shot(app, "5-board-run")
                 run.tap()
                 let asked = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "in Needs you")).firstMatch
-                XCTAssertTrue(asked.shows(within: 10), "Run this board didn't say where its card went: \(app.debugDescription)")
+                XCTAssertTrue(asked.shows(within: 10), "Lead this board didn't say where its card went: \(app.debugDescription)")
                 shot(app, "5-board-run-asked")
-                try "asked".write(to: handoff.appendingPathComponent("run-board"), atomically: true, encoding: .utf8)
                 if app.buttons["zoom-path-overview"].exists { app.buttons["zoom-path-overview"].tap() }
+                // Its card is under Needs you (#1459), with its lines, as the
+                // web's: Approve answers it, and its row folds away.
+                go(app, "Overview")
+                let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'need-card:' AND label CONTAINS %@", "Lead board \(unled)")).firstMatch
+                XCTAssertTrue(card.shows(within: 60), "no Lead this board card under Needs you: \(app.debugDescription)")
+                XCTAssertTrue(card.label.contains("leads it on"), "the card has no lead line: \(card.label)")
+                let cardId = card.identifier
+                shot(app, "5-board-run-card")
+                let approve = app.buttons["answer-Approve"].firstMatch
+                XCTAssertTrue(approve.shows(within: 10), "the card has no Approve: \(app.debugDescription)")
+                clearAlerts()
+                approve.tap()
+                let cardRow = app.buttons[cardId]
+                let goneBy = Date().addingTimeInterval(30)
+                while cardRow.exists && Date() < goneBy { sleep(1) }
+                if cardRow.exists { shot(app, "fail-board-run-card") }
+                XCTAssertFalse(cardRow.exists, "the card's row didn't fold away: \(app.debugDescription)")
+                shot(app, "5-board-run-approved")
+                try "approved".write(to: handoff.appendingPathComponent("run-board"), atomically: true, encoding: .utf8)
             }
             // A stand-in agent's to-do in the team's project, where its
             // person's staff room is (Arugula #1470): it opens in its row under
