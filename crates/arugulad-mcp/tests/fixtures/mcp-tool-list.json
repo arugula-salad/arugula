@@ -6275,7 +6275,7 @@
       "outputSchema": {
         "$defs": {
           "MovedFrom": {
-            "description": "The chief of staff a new one took over from (Arugula #1340): its\nmachine's name (empty for a hosted session or this machine), its session,\nand `how` it stood down: `told` (a block on another machine, to hand over\nits place in the log in staff), `not_told`, `stopped` (a hosted session),\n`not_stopped`, or `here` (this machine's: its block is closed, and its\nnotes file is the new one's); said.",
+            "description": "The chief of staff a new one took over from (Arugula #1340): its\nmachine's name (empty for a hosted session or this machine), its session,\nand `how` it stood down: `told` (a block on another machine, to hand over\nits place in the log in staff), `not_told`, `stopped` (a hosted session),\n`not_stopped`, or `here` (this machine's: its block is closed, and its\nnotes Doc is the new one's); said.",
             "properties": {
               "how": {
                 "type": "string"
@@ -6695,7 +6695,7 @@
       "outputSchema": {
         "$defs": {
           "MovedFrom": {
-            "description": "The chief of staff a new one took over from (Arugula #1340): its\nmachine's name (empty for a hosted session or this machine), its session,\nand `how` it stood down: `told` (a block on another machine, to hand over\nits place in the log in staff), `not_told`, `stopped` (a hosted session),\n`not_stopped`, or `here` (this machine's: its block is closed, and its\nnotes file is the new one's); said.",
+            "description": "The chief of staff a new one took over from (Arugula #1340): its\nmachine's name (empty for a hosted session or this machine), its session,\nand `how` it stood down: `told` (a block on another machine, to hand over\nits place in the log in staff), `not_told`, `stopped` (a hosted session),\n`not_stopped`, or `here` (this machine's: its block is closed, and its\nnotes Doc is the new one's); said.",
             "properties": {
               "how": {
                 "type": "string"

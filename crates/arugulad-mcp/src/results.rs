@@ -262,7 +262,7 @@ pub struct StartedChief {
 /// and `how` it stood down: `told` (a block on another machine, to hand over
 /// its place in the log in staff), `not_told`, `stopped` (a hosted session),
 /// `not_stopped`, or `here` (this machine's: its block is closed, and its
-/// notes file is the new one's); said.
+/// notes Doc is the new one's); said.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct MovedFrom {
     pub machine_name: String,

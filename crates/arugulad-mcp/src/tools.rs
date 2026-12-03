@@ -104,7 +104,7 @@ enum Before {
     /// A hosted agent session (`ses_…`): it's stopped.
     Hosted { session: String },
     /// A block on this machine, closed once the new one has started
-    /// (Arugula #1501): its notes file is the new one's.
+    /// (Arugula #1501): its notes Doc is the new one's.
     Here { session: String },
 }
 
@@ -116,14 +116,14 @@ fn handover(before: &(String, Before)) -> String {
         Before::Machine { machine_name, session } => {
             let on = if machine_name.is_empty() { "another machine" } else { machine_name };
             format!(
-                "You take over from {session} on {on}, which led your person's staff room until now. It's told to stand down and post its place in the log in staff: see \"Taking over\"."
+                "You take over from {session} on {on}, which led your person's staff room until now. It's told to stand down; its notes Doc, pinned in staff, is yours: see \"Taking over\"."
             )
         }
         Before::Hosted { session } => format!(
             "You take over from hosted session {session}, which led your person's staff room until now. It's stopped, and its place in the log stayed on its Cloud workspace: start from the log's head, and tell your person so (see \"Taking over\")."
         ),
         Before::Here { session, .. } => format!(
-            "You take over from {session}, on this machine, which led your person's staff room until now. It's closed, and its notes file is yours: carry on from its cursor."
+            "You take over from {session}, on this machine, which led your person's staff room until now. It's closed, and its notes Doc, pinned in staff, is yours: carry on from its cursor."
         ),
     }
 }
@@ -4030,7 +4030,7 @@ impl ToolCall<'_, '_> {
                 results::MovedFrom { machine_name: String::new(), session, how: how.into(), said }
             }
             Before::Here { session } => {
-                let said = format!("{session} on this machine led it before: its notes file carries on");
+                let said = format!("{session} on this machine led it before: its notes Doc carries on");
                 results::MovedFrom { machine_name: String::new(), session, how: "here".into(), said }
             }
         }

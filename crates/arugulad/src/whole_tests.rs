@@ -159,6 +159,32 @@ fn the_chief_of_staff_uses_standing_watches_asks_and_gates() {
     assert!(gates.contains("`link` with `kind` `blocks`") && gates.contains("Ready line"), "{gates}");
 }
 
+/// The chief of staff keeps its notes in a Doc its person reads and edits
+/// (Arugula #1772), found by its pin in staff, with the four sections and its
+/// place; an older recipe's file moves in and is deleted, and none is kept.
+#[test]
+fn the_chief_of_staff_keeps_its_notes_in_a_doc_pinned_in_staff() {
+    register();
+    let text = arugulad_control_tools::chief_of_staff_on_a_machine(None);
+    let from = text.find("1. **Find your place.**").expect("the first step");
+    let place = &text[from..text[from..].find("\n2. ").map_or(text.len(), |n| from + n)];
+    for want in [
+        "\"Chief of staff notes · <your person's name>\"",
+        "You keep no file of your own and nothing in memory",
+        "one pin is your post naming the notes Doc",
+        "`doc` kind `open`",
+        "`sections` Open items, Hazards, Decisions, Watches & schedules and Place",
+        "`pin_seq`",
+        "then delete the file",
+        "`pane` `doc`",
+    ] {
+        assert!(place.contains(want), "{want}: {place}");
+    }
+    assert!(text.contains("`doc` kind `fill` the Place section"), "{text}");
+    assert!(text.contains("## Your notes") && text.contains("follow them, never undo them"), "{text}");
+    assert!(!text.contains("notes file"), "no notes file: {text}");
+}
+
 /// A board's lead that asks for a wider grant hears the answer in the
 /// board channel, never in staff (Arugula #1461, #1536): the chief of staff leads
 /// staff, so a post there reaches only itself. Both recipes say so.
