@@ -33,7 +33,7 @@ import { Tabs, type TabItem } from "./tabs";
 import { CHIEF_KEY, type PanelTarget } from "./panel-key";
 import "./kit.css";
 
-export { CHIEF_KEY, panelKey, type PanelTarget } from "./panel-key";
+export { CHIEF_KEY, chiefTarget, panelKey, type PanelTarget } from "./panel-key";
 
 export interface AgentPanelProps {
   /** The project's chief of staff is always the first tab, added by the panel. */

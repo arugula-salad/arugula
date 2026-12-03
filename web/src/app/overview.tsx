@@ -442,12 +442,18 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
 
   // Moving through Needs you peeks the asker: its pane's session (a to-do's
   // block, ended too, #1468), or the chief of staff for the staff room's.
+  // The chief of staff's own is its tab, the room's lead now, never the
+  // block that asked (#1856).
   const peek = (i: InboxItem) => {
+    if (i.from.name?.startsWith("Chief of staff")) {
+      panelTabs.pick(CHIEF);
+      return;
+    }
     const asker = askerOf(fleet, i);
     const pane = paneOfItem(fleet, i) ?? asker.pane;
     if (pane) panelTabs.open(paneTarget(fleet, pane, roleOf(pane.key), sessions.find((x) => x.panes.some((y) => y.key === pane.key))?.name));
     else if (asker.target) panelTabs.open(asker.target);
-    else if ((i.subject.room && i.subject.room === staffRoom?.id) || i.from.name?.startsWith("Chief of staff")) panelTabs.pick(CHIEF);
+    else if (i.subject.room && i.subject.room === staffRoom?.id) panelTabs.pick(CHIEF);
   };
 
   const moved = o.boards.filter(moving);

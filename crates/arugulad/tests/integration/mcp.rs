@@ -4635,6 +4635,45 @@ async fn starting_a_chief_of_staff_where_one_leads_moves_it() {
     s.cancel().await.unwrap();
 }
 
+/// A chief of staff started by an agent's token (Arugula #1856) closes the
+/// old one here all the same: another agent's, which didn't start it and
+/// couldn't close it itself, and the old chief of staff's own, starting its
+/// replacement, once the answer has reached it. Two blocks never go on
+/// under one session's name.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chief_of_staff_an_agent_starts_closes_the_old_one() {
+    let control = FakeStaff::default();
+    let url = fake_staff(control.clone()).await;
+    let d = staff_daemon(&control, url);
+    let s = bridge(&d, Client::named("claude-code")).await;
+    let title = "Chief of staff · Launch crew";
+    let blocks = || -> Vec<u64> {
+        let panes = d.get("/api/panes");
+        panes.as_array().unwrap().iter().filter(|p| p["title"] == title).filter_map(|p| p["id"].as_u64()).collect()
+    };
+    let first = start_chief(&s, json!({})).await["block"].as_u64().unwrap();
+    let fake = format!("python3 {}", agentd::fake());
+    let worker = json!({ "agent": "claude", "command": fake, "title": "worker", "prompt": "hi" });
+    let worker = call(&s, "start_agent", worker).await["block"].as_u64().unwrap();
+
+    // Another agent starts it: the old block isn't its own, and closes.
+    let r = tokio::task::block_in_place(|| agent_mcp(&d, worker, "start_agent", chief_args(json!({})))).unwrap();
+    let second = r["block"].as_u64().unwrap();
+    assert_eq!(r["chief_of_staff"]["closed"], json!([first]), "{r}");
+    assert_eq!(blocks(), [second], "one block by its name");
+
+    // The chief of staff starts its own replacement: its block closes too,
+    // once it has the answer.
+    let r = tokio::task::block_in_place(|| agent_mcp(&d, second, "start_agent", chief_args(json!({})))).unwrap();
+    let third = r["block"].as_u64().unwrap();
+    assert_eq!(r["chief_of_staff"]["closed"], json!([second]), "{r}");
+    assert!(r["chief_of_staff"]["said"].as_str().unwrap().contains(&format!("%{second}, yours, in a moment")), "{r}");
+    d.wait_for("the old one closed", || blocks() == [third]);
+    assert_eq!(control.lead_of("dm_staff")["session"], "Chief of staff · prj_1");
+    s.cancel().await.unwrap();
+}
+
 /// Two of a person's projects with one name (Arugula #1457): their chiefs
 /// of staff on one machine go by their projects' ids, so the second start
 /// leaves the first, and each leads its own staff room; started again, each

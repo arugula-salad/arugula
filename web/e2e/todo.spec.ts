@@ -99,18 +99,19 @@ async function staffTodo(page: Page) {
 }
 
 /** The asker's block, on a machine this page doesn't reach: its agent
- * exited 3h ago, and its to-do names it (its subject's machine and pane). */
-async function ended(page: Page) {
+ * exited 3h ago, and its to-do names it (its subject's machine and pane).
+ * Its session is `name`. */
+async function ended(page: Page, name = "printer") {
   const at = Date.now() - 3 * 3600_000 - 60_000;
   await page.evaluate(
-    ({ P, at }) => {
+    ({ P, at, name }) => {
       const fleet = (window as unknown as { __app: { fleet: { inject(p: unknown[]): void } } }).__app.fleet;
       fleet.inject([
         {
           key: "ws-2:1",
           host: "ws-2",
           id: 1,
-          session: { id: 1, name: "printer" },
+          session: { id: 1, name },
           stale: false,
           person: { id: "me", name: "me", kind: "me" },
           driver: null,
@@ -121,7 +122,7 @@ async function ended(page: Page) {
         },
       ]);
     },
-    { P, at },
+    { P, at, name },
   );
   return { ...TODO, subject: { ...TODO.subject, machine: "ws-2", pane: "1" }, since: at };
 }
@@ -271,6 +272,21 @@ for (const [name, viewport] of [
       await expect(panel(page).locator("[data-kit=composer]")).toHaveCount(0);
       await receipt.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath("todo-ended-receipt.png") });
+    });
+
+    test("a to-do from a chief of staff since replaced opens the chief of staff's tab, the staff room's lead now, never its ended block (Arugula #1856)", async ({ page }) => {
+      await overview(page);
+      await staffTodo(page);
+      const todo = await ended(page, `Chief of staff · ${P}`);
+      await say(page, [todo]);
+      await ovView(page, "Needs you");
+      await row(page, todo.id).locator("button[aria-expanded]").first().click();
+      await ovView(page, "Chief of staff");
+      // One tab, the chief of staff's: no second one on the ended block.
+      await expect(panel(page).locator('[data-tab="chief"]')).toHaveAttribute("aria-selected", "true");
+      await expect(panel(page).locator("[data-tab]")).toHaveCount(1);
+      await expect(panel(page).locator("[data-panel-ended]")).toHaveCount(0);
+      await expect(panel(page).locator(`[data-ov-staff="${TODO.subject.room}"]`)).toBeVisible();
     });
   });
 

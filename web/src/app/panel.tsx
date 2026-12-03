@@ -49,7 +49,7 @@ import { pastedName } from "../shared/chat/files";
 import { upload } from "../shared/chat/files-upload";
 import { Composer } from "../shared/kit/composer";
 import { receiptLine, type Receipt } from "../shared/kit/need-row";
-import { CHIEF_KEY, Panel, PanelNote, panelKey, type AgentPanelProps, type PanelHead, type PanelTarget, type PanelView } from "../shared/kit/panel";
+import { CHIEF_KEY, Panel, PanelNote, panelKey, chiefTarget, type AgentPanelProps, type PanelHead, type PanelTarget, type PanelView } from "../shared/kit/panel";
 import type { State } from "../shared/kit/state-mark";
 import type { TabItem } from "../shared/kit/tabs";
 import { Well } from "../shared/kit/well";
@@ -171,9 +171,15 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
   useSubscribe((fn) => chat.subscribe(fn));
   const api = usePlatformApi();
   const place: Place = { fleet, project, hostedIn: (id) => (id ? session?.daemons.find((d) => d.id === id)?.hosted?.project : undefined) };
-  const target = current ? targets.find((t) => panelKey(t) === current) : undefined;
-  const key = target ? panelKey(target) : CHIEF;
   const hostName = (m: string) => (fleet.hostById(m) ?? fleet.host(m))?.name;
+  // This project's chief of staff, by its session or its pane's, is the
+  // chief of staff's tab, the staff room's lead now (Arugula #1856): never
+  // a second tab on a block of its name that has ended.
+  const paneSession = (t: PanelTarget) =>
+    t.kind === "agent" && t.pane !== undefined ? fleet.panes.find((p) => p.id === t.pane && p.host === hostName(t.machine))?.session?.name : undefined;
+  const tabbed = targets.filter((t) => !chiefTarget(t, project, paneSession(t)));
+  const target = current ? tabbed.find((t) => panelKey(t) === current) : undefined;
+  const key = target ? panelKey(target) : CHIEF;
 
   // A room's "N replies" opens its thread here, over the room: by tab, the
   // thread open in it (null: the room), else the target's own.
@@ -205,7 +211,7 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
   const tabs: TabItem[] = [
     // Its ✦ always (#1617); with `chiefIcon`, alone while another tab is in front.
     { id: CHIEF, title: agentName({ role: "chief" }), icon: <span class="k-panel-chief" aria-hidden="true">✦</span>, bare: chiefIcon && key !== CHIEF },
-    ...targets.map((t) => {
+    ...tabbed.map((t) => {
       // The place's own tab (named, or with its switch) stays; a visitor is in italics, with its ×.
       const peek = !(t.kind === "agent" ? t.label : toggle?.key === panelKey(t));
       return {

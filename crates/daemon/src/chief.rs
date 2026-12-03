@@ -254,6 +254,24 @@ pub async fn closes(app: &App, me: PaneId, id: PaneId) -> Result<Option<(Chief, 
     Ok(Some((chief, did)))
 }
 
+/// How long the chief of staff that started its own replacement keeps its
+/// block, so `start_agent`'s answer reaches it first (Arugula #1856).
+pub const REPLACED_SELF_CLOSES: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Close `id`, an agent block here that a chief of staff just started by
+/// `start_agent` `recipe` chief-of-staff replaces (Arugula #1856): the
+/// recipe's handover, whoever called it. Not by the caller's reach, which an
+/// agent's token in another tab hasn't (#1501 asked it, and its refusal
+/// left the old block running under the same session name). Whether it
+/// closed: false when it's no agent block here now.
+pub async fn close_replaced(app: &App, id: PaneId) -> bool {
+    let panes = app.mux.api(Api::Panes).await.unwrap_or_default();
+    if !panes.iter().any(|p| p.info.id == id && p.info.kind == BlockType::Agent && p.info.host.is_none()) {
+        return false;
+    }
+    crate::ops::close::close(app, id).await.is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
