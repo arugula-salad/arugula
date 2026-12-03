@@ -57,6 +57,207 @@
       ],
       "description": "What kind of actor."
     },
+    "Digest": {
+      "description": "What's new since a cursor: oldest first within each kind.",
+      "properties": {
+        "events": {
+          "default": [],
+          "description": "The project's events, by number, oldest first.",
+          "items": {
+            "$ref": "#/$defs/DigestEvent"
+          },
+          "type": "array"
+        },
+        "gone_before": {
+          "description": "The log no longer keeps the events after the cursor numbered below\nthis, as [`EventsPage::gone_before`] says.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "live": {
+          "description": "What runs in each of the project's environments now (as `board_read\nlive` says), when it's known; its pins may be left out.",
+          "items": {
+            "$ref": "#/$defs/LiveEnvironment"
+          },
+          "type": "array"
+        },
+        "more": {
+          "default": false,
+          "description": "There's more after `next`: read again with it.",
+          "type": "boolean"
+        },
+        "next": {
+          "description": "The next read's `after` ([`DigestCursor`]): past everything this one\nlooked at.",
+          "type": "string"
+        },
+        "told": {
+          "default": [],
+          "description": "What was told to the session, by when, oldest first.",
+          "items": {
+            "$ref": "#/$defs/DigestTold"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "next"
+      ],
+      "type": "object"
+    },
+    "DigestEvent": {
+      "description": "An event from the log, with the title of what it's about.",
+      "properties": {
+        "about": {
+          "description": "What it's about: `#1767`, `owner/repo#3236`, `dep_…`.",
+          "type": "string"
+        },
+        "at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "description": "Who did it: a login.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "description": "Its state, when the type has one: `succeeded`, `completed`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "The issue's, PR's or release's title, when there is one (someone\nelse's words).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "seq",
+        "type",
+        "about",
+        "at_ms"
+      ],
+      "type": "object"
+    },
+    "DigestQuery": {
+      "description": "`GET /api/daemon/digest`: whose, and since when.",
+      "properties": {
+        "after": {
+          "description": "A digest's [`Digest::next`]. None: the last [`DIGEST_FIRST_MS`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "conversation": {
+          "description": "The calling session's Claude Code conversation: its watches' fires,\nwhich are told to it by that.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "description": "At most this many items: [`DIGEST_LIMIT_DEFAULT`] when none, at\nmost [`DIGEST_LIMIT_MAX`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project's id, `prj_…`.",
+          "type": "string"
+        },
+        "session": {
+          "description": "The calling session's name on this machine, as `@machine/name`\nspells it: what was told to it, or to the machine and taken by it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "DigestTold": {
+      "description": "A message told to the session: a post that names it, one the bus sent\nit, a reply in a thread it's in, or a watch's fire.",
+      "properties": {
+        "at_ms": {
+          "description": "When it was told, in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "description": "Who wrote it: a login, or `login's agent on machine`.",
+          "type": "string"
+        },
+        "parent": {
+          "description": "Its thread's first message, when it's a reply.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "parent_text": {
+          "description": "The start of that first message, when it's a reply.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "room": {
+          "description": "The room's id (`room_…`, `brd_…`, `iss_…`), or the watch's\n(`wch_…`) for a fire.",
+          "type": "string"
+        },
+        "room_name": {
+          "description": "The room's name, as people see it.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "The message's number in its room.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "state": {
+          "description": "Where telling it got to: `read`, `answered`, `sending`, …",
+          "type": "string"
+        },
+        "text": {
+          "description": "The start of what it says (someone else's words).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "room",
+        "seq",
+        "text",
+        "at_ms"
+      ],
+      "type": "object"
+    },
     "Event": {
       "description": "One event in the log.",
       "properties": {
@@ -230,6 +431,115 @@
         "project"
       ],
       "type": "object"
+    },
+    "LiveEnvironment": {
+      "description": "What runs in one of a project's environments now, and how that is known\n(Arugula #1769): worked out on every read and never stored. Not the\nlatest successful deploy: the newest apply decides it, and one that\nfailed or is running leaves it unknown. No environment at all says\nnothing, never \"not live\".",
+      "properties": {
+        "commit": {
+          "description": "The full commit it runs; absent while it's unknown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deploy": {
+          "description": "The deploy (`dep_…`) it read, for [`LiveSource::Deploy`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "environment": {
+          "description": "Its name: `production`.",
+          "type": "string"
+        },
+        "observed_at": {
+          "description": "When this was observed, in milliseconds: the server's start, or the\ndeploy's end.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pins": {
+          "description": "The commits `commit` pins (the open repo at `open/`), when they're\nknown.",
+          "items": {
+            "$ref": "#/$defs/LivePin"
+          },
+          "type": "array"
+        },
+        "release": {
+          "description": "The release's name, when it has one: `server-412`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repo": {
+          "description": "The commit's repo, `OWNER/NAME`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/LiveSource"
+        },
+        "unknown": {
+          "description": "Why the commit isn't known, when it isn't: `its last deploy failed`,\n`the server's build doesn't say`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "environment",
+        "source",
+        "observed_at"
+      ],
+      "type": "object"
+    },
+    "LivePin": {
+      "description": "A commit another commit pins: the open repo at a cloud commit's `open/`\ngitlink.",
+      "properties": {
+        "commit": {
+          "description": "The full commit id.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The gitlink's path: `open`.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "`OWNER/NAME`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "repo",
+        "commit"
+      ],
+      "type": "object"
+    },
+    "LiveSource": {
+      "description": "How an environment's commit is known (Arugula #1769).",
+      "oneOf": [
+        {
+          "const": "running_server",
+          "description": "The running server said what it runs: Arugula's own production,\nfrom the hub's build (its release and the commit it was cut from).",
+          "type": "string"
+        },
+        {
+          "const": "deploy",
+          "description": "The environment's newest applied deploy (Deploys, #314).",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "A source a newer platform knows.",
+          "type": "string"
+        }
+      ]
     },
     "ProjectEventsQuery": {
       "description": "[`PROJECT_EVENTS`]: which events, as [`EventsQuery`] says, the project\nbeing the path's.",
