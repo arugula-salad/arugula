@@ -48,7 +48,7 @@ async fn post(app: &App, f: &Failed) {
     let text = line(session.as_deref(), &f.why);
     for (room, parent) in rooms(&f.tags) {
         let body = body(&text, &machine, f.pane, session.as_deref(), conversation.as_deref(), parent);
-        match app.control.cloud(reqwest::Method::POST, &agent_messages(&room), Some(&body)).await {
+        match app.control.cloud_patient(reqwest::Method::POST, &agent_messages(&room), Some(&body)).await {
             Ok(_) => info!(pane = f.pane, room, "said in the room that its turn failed"),
             Err(e) => warn!(pane = f.pane, room, error = %e, "can't say in the room that its turn failed"),
         }

@@ -2233,9 +2233,34 @@ impl Control {
         path: &str,
         body: &impl Serialize,
     ) -> anyhow::Result<T> {
+        self.post_signed_with(Patience::AGENT, path, body).await
+    }
+
+    /// [`Control::post_signed`] for an agent's tool call (a hosted
+    /// session's `watch`): it answers within [`AGENT_LIMIT`] all told, as
+    /// [`Control::cloud`] does (Arugula #1850).
+    pub async fn post_signed_for_agent<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+    ) -> anyhow::Result<T> {
+        match tokio::time::timeout(AGENT_LIMIT, self.post_signed_with(AGENT_PATIENCE, path, body)).await {
+            Ok(got) => got,
+            Err(_) => {
+                info!(path, "control didn't answer in time");
+                Err(anyhow::anyhow!("no answer in {}s; try again", AGENT_LIMIT.as_secs()))
+            }
+        }
+    }
+
+    async fn post_signed_with<T: serde::de::DeserializeOwned>(
+        &self,
+        patience: Patience,
+        path: &str,
+        body: &impl Serialize,
+    ) -> anyhow::Result<T> {
         let e = self.enrolled().ok_or_else(|| anyhow::anyhow!("this machine isn't in control"))?;
-        let (status, got) =
-            self.patiently("POST", path, Some(Patience::AGENT), || self.post_json(&e, path, body)).await?;
+        let (status, got) = self.patiently("POST", path, Some(patience), || self.post_json(&e, path, body)).await?;
         if !(200..300).contains(&status) {
             return Err(Answered(status, said(status, &got)).into());
         }
@@ -3401,8 +3426,22 @@ impl Control {
     /// machine (#1094): signed with its key, so control acts as its
     /// account, the machine's owner. The error is control's own words, or
     /// what to do about it, for an agent to read. An agent's call: it waits
-    /// out a maintenance window (M141) for up to five minutes.
+    /// out a short maintenance window (M141), and answers within
+    /// [`AGENT_LIMIT`] all told, so a tool call never hangs on control
+    /// (Arugula #1850).
     pub async fn cloud(
+        &self,
+        method: reqwest::Method,
+        path_and_query: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value, CloudRefused> {
+        within(AGENT_LIMIT, self.cloud_with(Some(AGENT_PATIENCE), method, path_and_query, body)).await
+    }
+
+    /// [`cloud`](Self::cloud) for what nobody waits on (a closed
+    /// session's word to control): it waits out a maintenance window for
+    /// up to five minutes, as [`Patience::AGENT`] does.
+    pub async fn cloud_patient(
         &self,
         method: reqwest::Method,
         path_and_query: &str,
@@ -3442,17 +3481,23 @@ impl Control {
         path_and_query: &str,
         bytes: Vec<u8>,
     ) -> Result<serde_json::Value, CloudRefused> {
-        self.cloud_raw(Some(Patience::AGENT), method, path_and_query, bytes, Some("application/octet-stream")).await
+        let sent =
+            self.cloud_raw(Some(AGENT_PATIENCE), method, path_and_query, bytes, Some("application/octet-stream"));
+        within(AGENT_LIMIT, sent).await
     }
 
     /// A file from control (a chat file's, #538), to read a chunk at a
     /// time, and the name control gave it (`Content-Disposition`'s, plain
     /// ASCII): refused past `max` bytes, before it's read when control says
     /// its length, else as it comes. Waits out a maintenance window as an
-    /// agent's call does.
+    /// agent's call does, and starts within [`AGENT_LIMIT`].
     pub async fn cloud_file(&self, path: &str, max: u64) -> Result<(CloudFile, Option<String>), CloudRefused> {
+        within(AGENT_LIMIT, self.cloud_file_now(path, max)).await
+    }
+
+    async fn cloud_file_now(&self, path: &str, max: u64) -> Result<(CloudFile, Option<String>), CloudRefused> {
         let e = self.enrolled().ok_or(CloudRefused::NotJoined)?;
-        let mut waits = maintenance::Waits::new(Patience::AGENT);
+        let mut waits = maintenance::Waits::new(AGENT_PATIENCE);
         loop {
             let res = self
                 .http
@@ -3941,6 +3986,30 @@ async fn relay_once(
     out.extend(crate::forges::watch_messages());
     let texts = crate::relay_ws::Texts { on_text: &on_text, out, queue: Some(queue) };
     crate::relay_ws::serve_mux(ws, accept, Some(raw), Some(&control.nudge), Some(texts)).await
+}
+
+/// How long an agent's call to control's platform routes takes at most
+/// ([`Control::cloud`]): its tries and any maintenance waits together. A
+/// `watch` create once hung for 15 minutes on a flaky network (Arugula
+/// #1850); past this the agent hears that control didn't answer, and can
+/// try again.
+pub const AGENT_LIMIT: Duration = Duration::from_secs(30);
+
+/// An agent's call waits out this much of a maintenance window, so that
+/// it says so (calmly, [`CloudRefused::Maintenance`]) within
+/// [`AGENT_LIMIT`].
+const AGENT_PATIENCE: Patience = Patience { total: Duration::from_secs(15), ..Patience::AGENT };
+
+/// `call`, or, if it takes longer than `limit`, [`CloudRefused::Unreachable`]
+/// saying so.
+async fn within<T>(
+    limit: Duration,
+    call: impl std::future::Future<Output = Result<T, CloudRefused>>,
+) -> Result<T, CloudRefused> {
+    tokio::time::timeout(limit, call).await.unwrap_or_else(|_| {
+        info!(limit = limit.as_secs_f64(), "control didn't answer in time");
+        Err(CloudRefused::Unreachable(format!("no answer in {}s; try again", limit.as_secs_f64())))
+    })
 }
 
 /// Why a call to control's platform routes didn't happen
@@ -5281,6 +5350,52 @@ pub(crate) mod tests {
             .unwrap_err();
         assert!(matches!(e, CloudRefused::Said { status: 503, .. }), "{e:?}");
         assert_eq!(plain.load(Ordering::SeqCst), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Arugula #1850: an agent's call (a `watch` create) to a control that
+    /// takes it and never answers, or that can't be reached, ends promptly
+    /// with words to try again by, instead of holding the tool call.
+    #[tokio::test]
+    async fn an_agents_call_to_a_slow_or_unreachable_control_ends_promptly() {
+        use arugula_control_wire::watch::AGENT_WATCHES;
+        use axum::{Router, routing::post};
+        use reqwest::Method;
+        use std::time::Instant;
+        assert!(AGENT_PATIENCE.total < AGENT_LIMIT, "a maintenance window is said within the limit");
+        let body = serde_json::json!({ "session": "s1", "targets": [] });
+        let dir = std::env::temp_dir().join(format!("arugula-slow-control-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Slow: it takes the request and never answers.
+        let slow = Router::new().route(
+            AGENT_WATCHES,
+            post(|| async {
+                tokio::time::sleep(Duration::from_secs(600)).await;
+                "late"
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        crate::task::spawn(async move { axum::serve(l, slow).await });
+        let c = joined_at(&dir, &url);
+        let start = Instant::now();
+        let call = c.cloud_with(Some(AGENT_PATIENCE), Method::POST, AGENT_WATCHES, Some(&body));
+        let e = within(Duration::from_millis(300), call).await.unwrap_err();
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        assert_eq!(e.to_string(), "can't reach Arugula cloud: no answer in 0.3s; try again");
+
+        // Unreachable: nothing listens there.
+        let gone = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", gone.local_addr().unwrap());
+        drop(gone);
+        let c = joined_at(&dir, &url);
+        let start = Instant::now();
+        let e = c.cloud(Method::POST, AGENT_WATCHES, Some(&body)).await.unwrap_err();
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        assert!(matches!(e, CloudRefused::Unreachable(_)), "{e:?}");
+        assert!(e.to_string().starts_with("can't reach Arugula cloud: "), "{e}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
