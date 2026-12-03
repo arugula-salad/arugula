@@ -92,6 +92,13 @@ async fn any(State(f): State<Fake>, req: Request) -> Response {
             Json(json!({ "repos": repos })).into_response()
         }
         ("PUT", ["api", "daemon", "chat", "mention-state"]) => Json(json!({})).into_response(),
+        // The chief of staff's log lines (Arugula #1771).
+        ("POST", ["api", "daemon", "chat", "projects", "prj_1", "staff"]) => {
+            Json(json!({ "id": "dm_staff", "name": "staff" })).into_response()
+        }
+        ("POST", ["api", "daemon", "chat", "rooms", "dm_staff", "messages"]) => {
+            Json(json!({ "seq": 90 })).into_response()
+        }
         ("GET", ["api", "daemon", "boards", "brd_1"]) => Json(board_view()).into_response(),
         _ => (StatusCode::NOT_FOUND, Json(json!({ "error": format!("no route {method} {path}") }))).into_response(),
     }
@@ -1286,5 +1293,85 @@ fn a_start_asked_by_a_replacing_chief_of_staff_launches_its_agent() {
     let block = a["block"].as_u64().unwrap();
     w.d.wait(block, "idle");
     assert!(prompts(&w.d, block).contains("Work on #12, Fix the login."), "{}", prompts(&w.d, block));
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
+
+/// Arugula #1771: a chief of staff closes the agent its own approved card
+/// started, with no card, and no other block; reads a pane in another tab,
+/// read-only; each is a line in its staff room and its log, once a day for
+/// a read; and its person's pause in Sharing stops all of it.
+#[test]
+fn a_chief_of_staff_closes_what_its_card_started_and_reads_any_pane_alone_until_paused() {
+    let w = world("alone", true);
+    let (d, f) = (&w.d, &w.f);
+    let session = "Chief of staff · prj_1";
+    let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": w.work, "title": "Chief of staff",
+        "session": session, "prompt": "hello" });
+    let chief = d.open_with(json!({ "type": "agent", "config": config }));
+    d.wait(chief, "idle");
+    let as_chief = |tool: &str, args: Value| super::mcp::agent_mcp(d, chief, tool, args);
+    let mut op = json!({ "op": "agents.approved", "ask": "prp_7", "project": "prj_1", "action": "task",
+        "agent": "codex", "prompt": "Look it over", "session": session, "pane": chief });
+    f.send(json!({ "t": "op", "id": "alone-1", "op": op.clone() }));
+    d.wait_for("its answer", || f.answer("alone-1").is_some());
+    let a = f.answer("alone-1").unwrap();
+    assert_eq!(a["answer"], "approved", "{a}");
+    let mine = a["block"].as_u64().unwrap();
+    d.wait(mine, "idle");
+    let started = &pane(d, mine).unwrap()["started_by"];
+    assert_eq!(started["by"], "an approved card (prp_7)", "{started}");
+    assert_eq!(started["session"], session, "{started}");
+    assert!(started.get("block").is_none(), "the asker may close it, not type into it: {started}");
+    let typed = as_chief("send_input", json!({ "pane": mine, "text": "hi" })).unwrap_err();
+    assert!(typed.contains("another tab") || typed.contains("wasn't started by this agent"), "{typed}");
+
+    // Another session's card, and the old world's chief: not this one's.
+    op["ask"] = json!("prp_8");
+    op["session"] = json!("Chief of staff");
+    op["pane"] = json!(w.chief);
+    f.send(json!({ "t": "op", "id": "alone-2", "op": op }));
+    d.wait_for("its answer", || f.answer("alone-2").is_some());
+    let theirs = f.answer("alone-2").unwrap()["block"].as_u64().unwrap();
+    for other in [theirs, w.chief] {
+        let e = as_chief("close", json!({ "pane": other })).unwrap_err();
+        assert!(e.contains("another tab"), "{e}");
+        assert!(pane(d, other).is_some());
+    }
+    // Nor may any other agent close the chief's card's block.
+    let e = super::mcp::agent_mcp(d, w.chief, "close", json!({ "pane": mine })).unwrap_err();
+    assert!(e.contains("another tab"), "{e}");
+
+    // A pane in another tab, read twice: logged once.
+    let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": w.work, "title": "Stuck",
+        "prompt": "hello" });
+    let other = d.open_with(json!({ "type": "agent", "session": "elsewhere", "config": config }));
+    d.wait(other, "idle");
+    for _ in 0..2 {
+        as_chief("read_output", json!({ "pane": other })).unwrap();
+    }
+    let e = super::mcp::agent_mcp(d, theirs, "read_output", json!({ "pane": other })).unwrap_err();
+    assert!(e.contains("another tab"), "only a chief of staff reads alone: {e}");
+
+    let closed = as_chief("close", json!({ "pane": mine })).unwrap();
+    assert!(closed["summary"].as_str().unwrap().starts_with(&format!("Closed %{mine}")), "{closed}");
+    assert!(pane(d, mine).is_none(), "closed");
+
+    let posted = f.asked("POST /api/daemon/chat/rooms/dm_staff/messages");
+    let lines: Vec<&str> = posted.iter().map(|b| b["text"].as_str().unwrap()).collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].starts_with(&format!("Done alone (1 of 50 today): read %{other}")), "{lines:?}");
+    assert!(lines[1].starts_with(&format!("Done alone (2 of 50 today): closed %{mine} ")), "{lines:?}");
+    assert!(lines[1].ends_with(", an agent your card started"), "{lines:?}");
+    assert!(posted.iter().all(|b| b["session"] == session), "as the chief of staff's own session: {posted:?}");
+    let log = std::fs::read_to_string(d.state.join("chief-alone.jsonl")).unwrap();
+    assert_eq!(log.lines().count(), 2, "{log}");
+
+    // Its person pauses it: a read in another tab is refused again.
+    let s = d.put("/api/sharing", json!({ "chief_alone": false }));
+    assert_eq!(s["chief_alone"], false, "{s}");
+    let e = as_chief("read_output", json!({ "pane": theirs })).unwrap_err();
+    assert!(e.contains("your person paused what you do alone"), "{e}");
+    d.put("/api/sharing", json!({ "chief_alone": true }));
+    as_chief("read_output", json!({ "pane": theirs })).unwrap();
     let _ = std::fs::remove_dir_all(&w.tmp);
 }

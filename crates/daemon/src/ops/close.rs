@@ -20,6 +20,7 @@ use crate::{
 impl Handle for ClosePane {
     async fn handle(cx: &Cx<'_>, id: arugula_proto::PaneId, _: Empty) -> Result<Closed, OpError> {
         use arugula_proto::op::Op;
+        let mut alone = None;
         if let Err(refused) = cx.may(Self::ACCESS, id).await {
             // A board's lead closes the agents its board's starts opened
             // here, in their own tabs (Arugula #1471).
@@ -29,14 +30,26 @@ impl Handle for ClosePane {
             };
             match me {
                 Some(me) if crate::ladder::lead_closes(cx.app, me, id).await => {}
-                _ => return Err(refused),
+                // A chief of staff closes the agents its own cards started,
+                // alone (Arugula #1771).
+                Some(me) => match crate::chief::closes(cx.app, me, id).await {
+                    Ok(Some(chief)) => alone = Some(chief),
+                    Ok(None) => return Err(refused),
+                    Err(why) => return Err(OpError::Forbidden(why)),
+                },
+                None => return Err(refused),
             }
         }
         // An agent's invites (#234) are the owner's to close, not an agent's.
         if cx.agent_or_guest() && crate::api::is_invite(cx.app, id).await {
             return Err(OpError::Forbidden(crate::invite::CLOSE_OWNER_ONLY.into()));
         }
-        close(cx.app, id).await.map(|(closed, _)| closed).ok_or(OpError::NoPane(id))
+        let closed = close(cx.app, id).await.map(|(closed, _)| closed).ok_or(OpError::NoPane(id))?;
+        if let Some((chief, name)) = alone {
+            let did = format!("closed {name}, an agent your card started");
+            crate::chief::record(cx.app, &chief, crate::chief::Alone::Close, &format!("close:%{id}"), &did).await;
+        }
+        Ok(closed)
     }
 }
 
@@ -87,7 +100,7 @@ impl McpOp for ClosePane {
     const SURFACE: Surface = Surface::Tool {
         name: "close",
         title: "Close a pane",
-        description: "Close a pane or block, ending what runs in it. A block that owns a git worktree (start_agent with worktree, or an agent on an issue) has it removed, with its local branch, only if nothing is uncommitted or unpushed and the branch is merged into its base (or its squash-merged PR's head is exactly HEAD, which gh says); otherwise worktree says kept and why. Never forced. With to: an agent a board's start opened on another of your machines (start_agent with board and to), freeing its slot under the board's grant. A board's lead also closes the agents its board's starts opened on its own machine, in their own tabs.",
+        description: "Close a pane or block, ending what runs in it. A block that owns a git worktree (start_agent with worktree, or an agent on an issue) has it removed, with its local branch, only if nothing is uncommitted or unpushed and the branch is merged into its base (or its squash-merged PR's head is exactly HEAD, which gh says); otherwise worktree says kept and why. Never forced. With to: an agent a board's start opened on another of your machines (start_agent with board and to), freeing its slot under the board's grant. A board's lead also closes the agents its board's starts opened on its own machine, in their own tabs, and a chief of staff the agents its own approved cards started (logged in its staff room, within its daily budget).",
         destructive: true,
         idempotent: false,
         open_world: false,

@@ -176,6 +176,7 @@ const ACTING_RULES: &[&str] = &[
     "mcp__arugula__draft",
     "mcp__arugula__forge_draft",
     "mcp__arugula__invite_person",
+    "mcp__arugula__rerun_checks",
     "mcp__arugula__device_call",
     "mcp__arugula__cloud",
     "mcp__arugula__link_repo",

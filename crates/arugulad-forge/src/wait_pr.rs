@@ -46,3 +46,21 @@ async fn one(runner: &Runner, pr: &PrRef) -> PrRead {
     };
     PrRead::Verdict(Box::new(PrVerdict::of(pr, &polled.item, &polled.checks, queue)))
 }
+
+/// Rerun the failed jobs of `pr`'s red workflow runs with the person's own
+/// `gh` login (Arugula #1771, a chief of staff's Alone action). A block open
+/// on it logs it as its own writes are logged.
+pub async fn rerun_failed(app: &Arc<crate::server::App>, pr: &PrRef) -> Result<String, String> {
+    let runner = match crate::api::agent_env(app).await {
+        Ok((home, env)) => Runner::Local { env, home },
+        Err(e) => return Err(e.1),
+    };
+    let gh = github::client(&github::api_for(&pr.host), GhToken::new(runner, &pr.host));
+    let r = gh.rerun_failed(&pr.repo, pr.number).await;
+    if let Some(b) = crate::live::block_on(&pr.repo, pr.number) {
+        let logged =
+            r.as_ref().map(|x| crate::Sent { url: x.url.clone(), said: x.said.clone() }).map_err(ToString::to_string);
+        b.sent_elsewhere(&arugula_proto::forge::Write::Rerun, "your chief of staff", None, &logged);
+    }
+    r.map(|s| s.said).map_err(|e| e.to_string())
+}

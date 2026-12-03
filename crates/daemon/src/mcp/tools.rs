@@ -509,6 +509,26 @@ impl<'a> Call<'a> {
         Ok(p)
     }
 
+    /// [`contents_readable`](Self::contents_readable) for a pane's output,
+    /// and for a chief of staff any pane here, read-only (Arugula #1771): its
+    /// first read of a pane each day is one of its Alone actions, logged.
+    pub async fn output_readable(&self, pane: PaneId) -> Result<PaneSummary, String> {
+        let refused = match self.contents_readable(pane).await {
+            Ok(p) => return Ok(p),
+            Err(e) => e,
+        };
+        let Some(me) = self.me() else { return Err(refused) };
+        let Some(chief) = crate::chief::of(self.app, me).await else { return Err(refused) };
+        let Some(p) = self.panes().await.into_iter().find(|p| p.info.id == pane) else { return Err(refused) };
+        let key = format!("read:%{pane}");
+        let dir = self.app.control.state_dir();
+        if crate::chief::allow(dir, crate::chief::Alone::Read, &key)? == crate::chief::Allowed::Yes {
+            let did = format!("read {}'s output", crate::chief::named(&p));
+            crate::chief::record(self.app, &chief, crate::chief::Alone::Read, &key, &did).await;
+        }
+        Ok(p)
+    }
+
     /// Whether `host` is the machine this caller's own block runs on.
     async fn on_my_machine(&self, host: Option<MachineId>) -> bool {
         let Some(me) = self.me() else { return false };

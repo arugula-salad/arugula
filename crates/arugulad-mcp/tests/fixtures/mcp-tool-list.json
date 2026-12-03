@@ -21,6 +21,7 @@
       "forge_draft",
       "invite_person",
       "read_invite",
+      "rerun_checks",
       "read_file",
       "device_call",
       "read_cloud",
@@ -70,6 +71,7 @@
       "forge_draft",
       "invite_person",
       "read_invite",
+      "rerun_checks",
       "read_file",
       "device_call",
       "read_cloud",
@@ -118,6 +120,7 @@
       "forge_draft",
       "invite_person",
       "read_invite",
+      "rerun_checks",
       "read_file",
       "device_call",
       "read_cloud",
@@ -167,6 +170,7 @@
       "forge_draft",
       "invite_person",
       "read_invite",
+      "rerun_checks",
       "read_file",
       "device_call",
       "read_cloud",
@@ -1544,7 +1548,7 @@
         "readOnlyHint": false,
         "title": "Close a pane"
       },
-      "description": "Close a pane or block, ending what runs in it. A block that owns a git worktree (start_agent with worktree, or an agent on an issue) has it removed, with its local branch, only if nothing is uncommitted or unpushed and the branch is merged into its base (or its squash-merged PR's head is exactly HEAD, which gh says); otherwise worktree says kept and why. Never forced. With to: an agent a board's start opened on another of your machines (start_agent with board and to), freeing its slot under the board's grant. A board's lead also closes the agents its board's starts opened on its own machine, in their own tabs.",
+      "description": "Close a pane or block, ending what runs in it. A block that owns a git worktree (start_agent with worktree, or an agent on an issue) has it removed, with its local branch, only if nothing is uncommitted or unpushed and the branch is merged into its base (or its squash-merged PR's head is exactly HEAD, which gh says); otherwise worktree says kept and why. Never forced. With to: an agent a board's start opened on another of your machines (start_agent with board and to), freeing its slot under the board's grant. A board's lead also closes the agents its board's starts opened on its own machine, in their own tabs, and a chief of staff the agents its own approved cards started (logged in its staff room, within its daily budget).",
       "inputSchema": {
         "$defs": {
           "PaneArg": {
@@ -4637,6 +4641,47 @@
       },
       "name": "read_thread",
       "title": "Read a conversation"
+    },
+    "rerun_checks": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "Rerun a pull request's failed checks"
+      },
+      "description": "Rerun the failed jobs of each red GitHub Actions run on a pull request, at once, with the user's own gh login. Only a chief of staff's token may (one of the things it does alone, within its daily budget, and logged in its person's staff room); any other agent drafts it on the PR's block for the user to send.",
+      "inputSchema": {
+        "$defs": {
+          "PaneArg": {
+            "anyOf": [
+              {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "A pane or block: `7` or `\"%7\"`."
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "pr": {
+            "$ref": "#/$defs/PaneArg",
+            "description": "The pull request: OWNER/REPO#N, its link, or a PR block (%N)."
+          }
+        },
+        "required": [
+          "pr"
+        ],
+        "title": "RerunChecksArgs",
+        "type": "object"
+      },
+      "name": "rerun_checks",
+      "title": "Rerun a pull request's failed checks"
     },
     "run": {
       "annotations": {

@@ -52,6 +52,9 @@ pub trait Forges: Send + Sync + 'static {
     fn send<'a>(&'a self, app: &'a Arc<App>, s: ForgeSend) -> BoxFuture<'a, OpAnswer>;
     /// Each pull request read from GitHub now, with the person's `gh` login.
     fn pr_verdicts<'a>(&'a self, app: &'a Arc<App>, prs: &'a [PrRef]) -> BoxFuture<'a, Vec<PrRead>>;
+    /// Rerun the failed jobs of a pull request's red workflow runs, with
+    /// the person's own `gh` login (Arugula #1771): what was done, in a line.
+    fn rerun_failed<'a>(&'a self, app: &'a Arc<App>, pr: &'a PrRef) -> BoxFuture<'a, Result<String, String>>;
 }
 
 /// What reading a pull request for `wait` came to.
@@ -137,6 +140,14 @@ pub async fn pr_verdicts(app: &Arc<App>, prs: &[PrRef]) -> Vec<PrRead> {
     match forges() {
         Some(f) => f.pr_verdicts(app, prs).await,
         None => prs.iter().map(|_| PrRead::NoLogin(not_built("GitHub"))).collect(),
+    }
+}
+
+/// [`Forges::rerun_failed`].
+pub async fn rerun_failed(app: &Arc<App>, pr: &PrRef) -> Result<String, String> {
+    match forges() {
+        Some(f) => f.rerun_failed(app, pr).await,
+        None => Err(not_built("GitHub")),
     }
 }
 

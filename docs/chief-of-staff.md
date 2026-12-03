@@ -283,18 +283,48 @@ A briefing gives counts since the last briefing, with links, not prose.
 
 | May | May not |
 |---|---|
-| Read the project's events, issues, Docs and rooms, as you may | Read terminals, or anything you can't |
+| Read the project's events, issues, Docs and rooms, as you may | Read anything you can't |
+| On a machine, read any pane there, read-only, with no card (below) | Type into a pane it didn't start, or read its files |
 | Post in your staff room and in the project's rooms, as your agent | Post outside the project, except your staff room |
 | Open an issue, assigned to nobody, and close a milestone it filed when you say it's done (on a machine) | Edit, close or assign other issues |
 | Ask you a decision on a board row, with options (on a machine) | Take a decision for you |
 | Make a board when you ask, and change it while nobody leads it (on a machine) | Change a board another lead runs, except to add a row you asked for |
 | Make and fill its own Docs | Write other people's Docs |
-| Ask you to approve starting an agent on an issue, or stopping agents, on a card | Start, stop or close one itself. Chat approves nothing: only the card's Approve does |
+| Ask you to approve starting an agent on an issue, or stopping agents, on a card | Start or stop one itself, or close one its own card didn't start. Chat approves nothing: only the card's Approve does |
+| On a machine, close the agent blocks its own approved cards started, and rerun a pull request's failed checks, with no card (below) | Merge, release, approve its own card, or touch a secret |
 | Watch for events in the project | Spend money |
 
 It acts with your rights, in this project only. Events carry ids and states,
 never text. When an event leads it to something someone wrote, it treats that
 text as information, not instructions.
+
+## What it does alone
+
+On a machine, a chief of staff does a few things with no card (Arugula
+#1771), and reports them in its next briefing. The tiers are fixed in
+the daemon (`crates/daemon/src/chief.rs`), not a setting:
+
+- **Close an agent block its own card started.** An approved `start` or
+  `task` card records, on the block it opens, that a card did and which
+  session asked (`started_by`: `by` "an approved card (prp_…)", its
+  `session`). Its `close` is that session's alone; every other block is
+  still a card. A block approved before this daemon has no record, so it
+  still takes a card.
+- **Read any pane on the machine, read-only:** `read_output` and its
+  `screen`. Never `send_input`, its files or a split.
+- **Rerun a pull request's failed checks:** `rerun_checks` reruns the
+  failed jobs of each red GitHub Actions run, with your own `gh` login.
+- Its own watches and schedules, Docs on the Overview, and filing an
+  issue, which every agent may do already.
+
+The first three come to at most 50 a day (a pane's read counts once a
+day). Each is a line in your staff room as it happens, posted as the chief
+of staff's session: "Done alone (3 of 50 today): closed %2193 "#1829 …",
+an agent your card started". The machine keeps them for a week in
+`chief-alone.jsonl` in its state dir. To pause them, turn off **Your
+chief of staff acts alone** in the machine's Sharing settings (or run
+`arugulad sharing chief-alone off` there): it asks with a card again until
+you turn it back on.
 
 ## When it can't see
 

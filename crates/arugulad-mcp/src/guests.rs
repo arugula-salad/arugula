@@ -85,6 +85,8 @@ pub const OWNERS: &[Entry] = &[
     ("show", Some("pr")),
     ("show", Some("issue")),
     ("draft", None),
+    // With the owner's gh login (a chief of staff's alone, Arugula #1771).
+    ("rerun_checks", None),
     ("forge_read", None),
     ("forge_draft", None),
     ("invite_person", None),

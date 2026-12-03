@@ -7670,6 +7670,13 @@ agent_sessions?: AgentListing,
  */
 agent_feedback?: boolean, 
 /**
+ * The chief of staff acts alone (Arugula #1771): closes the agents its
+ * own cards started, reads any pane here and reruns failed checks with
+ * no card, within its daily budget, each logged in the staff room. On
+ * by default; off pauses it, and it asks with a card again.
+ */
+chief_alone?: boolean, 
+/**
  * Whether this build has guest ssh. A build without Labs keeps the
  * setting, and nothing follows. Absent: it has.
  */
@@ -7679,7 +7686,7 @@ built?: boolean, };
  * `PUT /api/sharing` (the `sharing.set` operation): the settings to
  * change; one left out stays as it is.
  */
-export type SharingSetRequest = { guest_ssh?: boolean, agent_mentions?: boolean, agent_sessions?: AgentListing, agent_feedback?: boolean, };
+export type SharingSetRequest = { guest_ssh?: boolean, agent_mentions?: boolean, agent_sessions?: AgentListing, agent_feedback?: boolean, chief_alone?: boolean, };
 
 /**
  * Which side of a diff a line comment is on: the base's lines (`left`,

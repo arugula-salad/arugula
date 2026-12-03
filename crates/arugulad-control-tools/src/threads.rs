@@ -599,7 +599,12 @@ pub(crate) async fn stand_down(app: &App, room: &str, session: &str, notice: &st
         let v = app.control.cloud(Method::POST, &agent_session_stop(session), Some(&body)).await.map_err(said)?;
         return done(format!("Stopped session {session}"), v);
     }
-    let body = json!({ "text": notice, "session": by });
+    post_as(app, room, by, notice).await
+}
+
+/// `text` in `room` as this machine's agent `session`.
+pub(crate) async fn post_as(app: &App, room: &str, session: &str, text: &str) -> Out {
+    let body = json!({ "text": text, "session": session });
     let v = app.control.cloud(Method::POST, &agent_messages(room), Some(&body)).await.map_err(said)?;
     done(format!("Posted as seq {} in {room}", v["seq"]), v)
 }

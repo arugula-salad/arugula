@@ -70,6 +70,13 @@ pub struct Sharing {
     #[serde(default = "yes")]
     #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub agent_feedback: bool,
+    /// The chief of staff acts alone (Arugula #1771): closes the agents its
+    /// own cards started, reads any pane here and reruns failed checks with
+    /// no card, within its daily budget, each logged in the staff room. On
+    /// by default; off pauses it, and it asks with a card again.
+    #[serde(default = "yes")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub chief_alone: bool,
     /// Whether this build has guest ssh. A build without Labs keeps the
     /// setting, and nothing follows. Absent: it has.
     #[serde(default = "yes")]
@@ -137,6 +144,9 @@ pub struct SharingSetRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub agent_feedback: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub chief_alone: Option<bool>,
 }
 
 /// `GET /api/remote-sessions` (the `remote_sessions.list` operation,
@@ -204,6 +214,12 @@ pub fn guest_ssh(state_dir: &Path) -> bool {
 /// (Arugula #394): on unless the file says `agent_mentions: false`.
 pub fn agent_mentions(state_dir: &Path) -> bool {
     doc(state_dir).get("agent_mentions").and_then(Value::as_bool).unwrap_or(true)
+}
+
+/// Whether the chief of staff acts alone here (Arugula #1771): on unless
+/// the file says `chief_alone: false`, its person's pause.
+pub fn chief_alone(state_dir: &Path) -> bool {
+    doc(state_dir).get("chief_alone").and_then(Value::as_bool).unwrap_or(true)
 }
 
 /// Whether this machine's agents may send feedback to Arugula (Arugula
@@ -279,6 +295,12 @@ pub fn set_agent_mentions(state_dir: &Path, on: bool) -> io::Result<()> {
 /// the file.
 pub fn set_agent_feedback(state_dir: &Path, on: bool) -> io::Result<()> {
     set(state_dir, "agent_feedback", on)
+}
+
+/// Lets the chief of staff act alone, or pauses it, keeping the rest of
+/// the file (Arugula #1771).
+pub fn set_chief_alone(state_dir: &Path, on: bool) -> io::Result<()> {
+    set(state_dir, "chief_alone", on)
 }
 
 /// Sets what agents may learn of the machine's sessions, keeping the rest
@@ -423,6 +445,17 @@ mod tests {
         assert!(!agent_mentions(&d) && !guest_ssh(&d));
         set_agent_mentions(&d, true).unwrap();
         assert!(agent_mentions(&d));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_chief_of_staff_acts_alone_until_its_person_pauses_it() {
+        let d = dir("chief");
+        assert!(chief_alone(&d));
+        set_chief_alone(&d, false).unwrap();
+        assert!(!chief_alone(&d) && agent_feedback(&d));
+        set_chief_alone(&d, true).unwrap();
+        assert!(chief_alone(&d));
         fs::remove_dir_all(&d).unwrap();
     }
 
