@@ -36,7 +36,7 @@ import { DocError, projectDocs } from "../../shared/docs/store";
 import { TITLE_MAX, titleRefusal } from "../../shared/docs/doc-title.ts";
 import { boards } from "../../shared/boards/store";
 import { onBoardWords } from "../../shared/boards/text";
-import { whoLabel } from "../../shared/issues/text";
+import { makerLabel } from "../../shared/issues/text";
 import { useMedia, useSubscribe } from "../../shared/ui/hooks";
 import { Modal } from "../../shared/ui/modal";
 import { Time } from "../../shared/ui/time";
@@ -104,7 +104,7 @@ function DocRows({ p, list }: { p: PlatformProject; list: ProjectDoc[] }) {
             </a>
             <span class="dim">
               {" "}
-              {whoLabel(d.author, d.agent, who)} · <Time at={d.updated_at} />
+              {makerLabel(d.author, d.agent, who)} · <Time at={d.updated_at} />
             </span>
           </Card>
         );
@@ -240,7 +240,7 @@ function DocList({ p, shared }: { p: PlatformProject; shared?: boolean }) {
                   <span data-doc-title>{d.title}</span>
                 </>
               }
-              meta={[whoLabel(d.author, d.agent, who), <Time key="t" at={d.updated_at} />]}
+              meta={[makerLabel(d.author, d.agent, who), <Time key="t" at={d.updated_at} />]}
               onClick={() => (setPicked(d.id), go(docPath(p, d)))}
               data-doc={d.id}
               data-mine={String(madeBy(d, me))}
@@ -498,7 +498,7 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
                 link="page"
                 titleView={view && writer ? <TitleEdit project={project} view={view} opener={rename} wrote={show} /> : undefined}
                 share={view && <PlatformDocActions p={p} doc={view.doc} menu more={menu} deleter={deleter} gone={() => go(pathOf({ page: "docs", project }, names))} undone={() => go(pathOf({ page: "doc", project, doc }, names))} writer={writer} edit={() => rename.current?.()} />}
-                byline={view && <span data-doc-maker>{whoLabel(view.doc.author, view.doc.agent, nameOf(p))}</span>}
+                byline={view && <span data-doc-maker>{makerLabel(view.doc.author, view.doc.agent, nameOf(p))}</span>}
               />
             </Commented>
           ) : null}
