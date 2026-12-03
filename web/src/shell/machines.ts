@@ -8,6 +8,7 @@ import { Client, type E2ETarget } from "./client";
 import type { ControlSession } from "./control";
 import { Fleet, type HostRef } from "./fleet";
 import { directory } from "./hosts";
+import { redialOnPresence } from "./reach-again";
 import { setFleet } from "./ui/hosts";
 import { shareSession } from "./ui/people";
 
@@ -57,15 +58,7 @@ export class Machines {
     });
     // Arugula #1647: the machine shown, away, is dialed when control's
     // presence says it's back.
-    if (source) {
-      let up = new Set<string>();
-      source.subscribe(() => {
-        const was = up;
-        up = new Set(source.daemons.filter((d) => d.online).map((d) => d.id));
-        const id = this.client.e2e?.daemon.id;
-        if (id && up.has(id) && !was.has(id)) this.client.presenceUp();
-      });
-    }
+    if (source) redialOnPresence(source, () => [this.client]);
     this.fleet.onOpen = (host, pane, share, reveal, missed) => {
       directory.select(host);
       // The host's client is made when the directory switches, then connects:

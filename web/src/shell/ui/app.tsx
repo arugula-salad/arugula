@@ -58,6 +58,7 @@ import { TabStrip } from "./shell/tab-strip";
 import { PaneToolbar } from "./shell/pane-toolbar";
 import { TabArea } from "./panes/tab-area";
 import { TabAsks } from "./term-ask";
+import { dropQuietLinks, redialOnReturn } from "../reach-again";
 import { DragGhost } from "./panes/drop-overlay";
 import { useHoverToSwitchTabs } from "./panes/drop";
 import { currentPlace, landOldOverview } from "./place-links";
@@ -73,20 +74,16 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
   const phone = usePhone();
   const [renaming, setRenaming] = useState<Renaming>(null);
 
+  // Shown again, or back on a network: dialed now; gone quiet without
+  // closing: dropped and dialed again; as a place's are (Arugula #1874).
+  // Focusing the window doesn't take the size from another window (#333):
+  // typing here, showing a tab or "use this size" does.
   useEffect(() => {
-    // Focusing the window doesn't take the size from another window
-    // (#333): typing here, showing a tab or "use this size" does.
-    const visible = () => {
-      if (document.visibilityState === "visible") client.wake();
-    };
-    // Arugula #1657: back on a network: a daemon backing off for minutes
-    // is tried now.
-    const online = () => client.retryNow();
-    document.addEventListener("visibilitychange", visible);
-    window.addEventListener("online", online);
+    const back = redialOnReturn(() => [client]);
+    const quiet = dropQuietLinks(() => [client]);
     return () => {
-      document.removeEventListener("visibilitychange", visible);
-      window.removeEventListener("online", online);
+      back();
+      quiet();
     };
   }, [client]);
 
