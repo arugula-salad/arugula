@@ -60,7 +60,14 @@ enum class BarItem(val label: String) {
         }
 }
 
-/** More's sheet, as the web's (#3252): the places off the bar, then Running and Settings. */
+/**
+ * More's sheet, as the web's (#3252): the places off the bar, then Running
+ * and Settings. The web's More also has Look, this device's theme
+ * (web/src/platform/rail.tsx, `data-more-look`); the app has one look, so
+ * there's nothing to choose here until it has more. Running is the web's
+ * page, signed in through `/auth/handoff`, whose `to` takes any path on
+ * the site (control's `safe_next`).
+ */
 enum class MoreItem(val label: String, val detail: String? = null) {
     DOCS("Docs"),
     MACHINES("Machines"),
