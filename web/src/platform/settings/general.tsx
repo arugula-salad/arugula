@@ -1,7 +1,9 @@
 // A project's General settings (Arugula #895): its name, archiving it, and
 // moving it to another owner, through `PATCH /api/projects/{project}`.
 // Anyone who may write it renames it; only its owner archives or moves it,
-// and a move needs the reader to own the new owner too. A move asks first:
+// and a move needs the reader to own the new owner too. Its owner deletes
+// one with nothing in it (Arugula #1826, `DELETE`): the platform refuses
+// one that has anything, saying what, and the owner's last project. A move asks first:
 // its people change, and the grants over it go. Its owner also moves some of
 // its work elsewhere: "Move to project…" (Arugula #971, ../move). Under it,
 // the week's moves into and out of it, with their Undo (Arugula #1039).
@@ -14,7 +16,7 @@ import { joined } from "./summary";
 import { names } from "../links";
 import { RecentSplits } from "../move/split-note";
 import { makers, ownerKey, owners, PERSONAL } from "../owners";
-import { follow, pathOf } from "../router";
+import { follow, go, pathOf } from "../router";
 import { session, type PlatformProject } from "../session";
 
 export function General({ p }: { p: PlatformProject }) {
@@ -28,6 +30,7 @@ export function General({ p }: { p: PlatformProject }) {
   const [name, setName] = useState(p.name);
   const [to, setTo] = useState(elsewhere[0]?.key ?? "");
   const [moving, setMoving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   useEffect(() => setName(p.name), [p.name]);
@@ -73,6 +76,12 @@ export function General({ p }: { p: PlatformProject }) {
             </button>{" "}
             <span class="dim">{p.archived ? "It's back in the switcher's list." : "It leaves the switcher's list. Its issues, Docs and boards stay."}</span>
           </p>
+          <p>
+            <button class="secondary danger" disabled={busy} data-project-delete onClick={() => setDeleting(true)}>
+              Delete…
+            </button>{" "}
+            <span class="dim">Only while it's empty. One with anything in it is archived instead.</span>
+          </p>
           {target ? (
             <form
               class="settings-add"
@@ -102,13 +111,30 @@ export function General({ p }: { p: PlatformProject }) {
           </p>
         </>
       ) : (
-        <p class="dim">Its owners archive it and move it.</p>
+        <p class="dim">Its owners archive, move and delete it.</p>
       )}
       <RecentSplits project={p.id} />
       {err && (
         <p class="control-error" data-project-general-error>
           {err}
         </p>
+      )}
+      {deleting && (
+        <ConfirmRemove
+          title={`Delete ${p.name}?`}
+          label="Delete"
+          cancel={() => setDeleting(false)}
+          go={() => {
+            setDeleting(false);
+            void act(async () => {
+              await session.remove(p.id);
+              go(pathOf({ page: "home", to: "projects" }, names));
+            });
+          }}
+        >
+          <p>It goes for good. Only a project with nothing in it is deleted: no issues, boards, Docs, runs, linked repos or sessions.</p>
+          <p>If it's your default, the next one becomes your default, and your machines' sessions move there.</p>
+        </ConfirmRemove>
       )}
       {moving && target && (
         <ConfirmRemove

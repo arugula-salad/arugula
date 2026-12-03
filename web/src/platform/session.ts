@@ -69,6 +69,13 @@ export const session = {
     await send("PATCH", `/api/projects/${encodeURIComponent(id)}`, body);
     await this.load();
   },
+  /** Delete an empty one (`DELETE /api/projects/{project}`, Arugula
+   * #1826), then read the list again: one with anything in it is refused,
+   * saying what. */
+  async remove(id: string) {
+    await send("DELETE", `/api/projects/${encodeURIComponent(id)}`, undefined);
+    await this.load();
+  },
   async load() {
     try {
       await finishSignIn();
