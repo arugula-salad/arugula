@@ -4678,7 +4678,7 @@ id: string, kind: LayoutPaneKind,
  */
 ref: string, title: string, 
 /**
- * The machine its source is on (a terminal, a preview, a prompt).
+ * The machine its source is on (a terminal, a preview, a prompt, a block).
  */
 machine: string | null, 
 /**
@@ -4713,7 +4713,7 @@ offline: boolean, };
 /**
  * What a pane shows.
  */
-export type LayoutPaneKind = "doc" | "pr" | "preview" | "run" | "terminal" | "card" | "prompt" | "room" | "board" | "issue" | "inbox" | "other";
+export type LayoutPaneKind = "doc" | "pr" | "preview" | "run" | "terminal" | "card" | "prompt" | "room" | "board" | "issue" | "inbox" | "block" | "other";
 
 /**
  * A person's layout prefs: each of [`PREFS`]' keys on or off; a key left
@@ -8423,26 +8423,26 @@ export const FLAG_ALIASES = [
 ] as const;
 
 /** What each block type is (`arugula_proto::block_kind::KINDS`): its word, its glyph,
- * how the fleet groups it, and its Labs flag. */
+ * how the fleet groups it, its Labs flag, and the pane a place shows it in. */
 export const KINDS = {
-  "terminal": { word: "shell", glyph: "terminal", work: "shell", view: false, closes_with_agent: false, only_shown: false, flag: null },
-  "browser": { word: "web", glyph: "browser", work: "server", view: true, closes_with_agent: false, only_shown: false, flag: null },
-  "agent": { word: "agent", glyph: "agent", work: "agent", view: false, closes_with_agent: false, only_shown: true, flag: null },
-  "editor": { word: "editor", glyph: "editor", work: "shell", view: false, closes_with_agent: false, only_shown: false, flag: null },
-  "diff": { word: "changes", glyph: "diff", work: "shell", view: true, closes_with_agent: true, only_shown: false, flag: null },
-  "file": { word: "file", glyph: "file", work: "shell", view: true, closes_with_agent: true, only_shown: false, flag: null },
-  "remote": { word: "remote", glyph: "remote", work: "shell", view: false, closes_with_agent: false, only_shown: false, flag: null },
-  "workspace": { word: "workspace", glyph: "workspace", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: "chant-workspaces" },
-  "app": { word: "app", glyph: "app", work: "app", view: false, closes_with_agent: false, only_shown: false, flag: "studio" },
-  "forge": { word: "forge", glyph: "pr", work: "pr", view: true, closes_with_agent: true, only_shown: false, flag: null },
-  "invite": { word: "invite", glyph: "invite", work: "shell", view: false, closes_with_agent: false, only_shown: false, flag: null },
-  "agents": { word: "agents", glyph: "agents", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: "agent-delegation" },
-  "doc": { word: "doc", glyph: "doc", work: "shell", view: true, closes_with_agent: true, only_shown: true, flag: null },
-  "chat": { word: "chat", glyph: "chat", work: "shell", view: false, closes_with_agent: false, only_shown: true, flag: null },
-  "team_chat": { word: "chat", glyph: "team_chat", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: null },
-  "board": { word: "board", glyph: "board", work: "shell", view: true, closes_with_agent: false, only_shown: true, flag: null },
-  "embed": { word: "embed", glyph: "embed", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: null },
-} as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null }>;
+  "terminal": { word: "shell", glyph: "terminal", work: "shell", view: false, closes_with_agent: false, only_shown: false, flag: null, place: "terminal" },
+  "browser": { word: "web", glyph: "browser", work: "server", view: true, closes_with_agent: false, only_shown: false, flag: null, place: "preview" },
+  "agent": { word: "agent", glyph: "agent", work: "agent", view: false, closes_with_agent: false, only_shown: true, flag: null, place: "prompt" },
+  "editor": { word: "editor", glyph: "editor", work: "shell", view: false, closes_with_agent: false, only_shown: false, flag: null, place: null },
+  "diff": { word: "changes", glyph: "diff", work: "shell", view: true, closes_with_agent: true, only_shown: false, flag: null, place: "block" },
+  "file": { word: "file", glyph: "file", work: "shell", view: true, closes_with_agent: true, only_shown: false, flag: null, place: "block" },
+  "remote": { word: "remote", glyph: "remote", work: "shell", view: false, closes_with_agent: false, only_shown: false, flag: null, place: null },
+  "workspace": { word: "workspace", glyph: "workspace", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: "chant-workspaces", place: null },
+  "app": { word: "app", glyph: "app", work: "app", view: false, closes_with_agent: false, only_shown: false, flag: "studio", place: null },
+  "forge": { word: "forge", glyph: "pr", work: "pr", view: true, closes_with_agent: true, only_shown: false, flag: null, place: "block" },
+  "invite": { word: "invite", glyph: "invite", work: "shell", view: false, closes_with_agent: false, only_shown: false, flag: null, place: null },
+  "agents": { word: "agents", glyph: "agents", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: "agent-delegation", place: null },
+  "doc": { word: "doc", glyph: "doc", work: "shell", view: true, closes_with_agent: true, only_shown: true, flag: null, place: "doc" },
+  "chat": { word: "chat", glyph: "chat", work: "shell", view: false, closes_with_agent: false, only_shown: true, flag: null, place: "prompt" },
+  "team_chat": { word: "chat", glyph: "team_chat", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: null, place: "room" },
+  "board": { word: "board", glyph: "board", work: "shell", view: true, closes_with_agent: false, only_shown: true, flag: null, place: "block" },
+  "embed": { word: "embed", glyph: "embed", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: null, place: "block" },
+} as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null; place: LayoutPaneKind | null }>;
 
 /** Each typed block type's config, state and calls (`arugula_proto::block_wire`), by
  * its wire name. */

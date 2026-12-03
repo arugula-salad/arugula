@@ -12,9 +12,9 @@
 
 use crate::{BlockType, WorkKind};
 
-/// The facts about one block type. Later fields (where a place pane puts
-/// it and how the phone draws it) are added here as rows grow them; each
-/// has a default a row can leave out with `..KindSpec::DEFAULT`.
+/// The facts about one block type. Later fields (how the phone draws it)
+/// are added here as rows grow them; each has a default a row can leave
+/// out with `..KindSpec::DEFAULT`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KindSpec {
     /// The type, its wire name: `board`.
@@ -43,6 +43,12 @@ pub struct KindSpec {
     /// kebab-case); the daemon tells a conversation and an issue apart by
     /// their config.
     pub telemetry: &'static str,
+    /// The place pane kind that shows one on a board or the Overview
+    /// (`PaneKind` in control-wire's layout, by its wire name; #1799):
+    /// `block` draws it by its `%N` with its own view, as on its machine;
+    /// another kind shows what it stands for (a browser's port as a
+    /// `preview`). None: a place doesn't show it.
+    pub place: Option<&'static str>,
     /// Its own methods (`arugula call %N METHOD`) and who may call each.
     /// A method that isn't here is logged as one that would be refused
     /// (#1796), and will be refused. The card verbs aren't listed: see
@@ -112,6 +118,7 @@ impl KindSpec {
         only_shown: false,
         flag: None,
         telemetry: "other",
+        place: None,
         methods: &[],
         answers: Drive,
     };
@@ -282,6 +289,7 @@ pub static KINDS: &[KindSpec] = &[
         word: "shell",
         telemetry: "terminal",
         methods: TERMINAL,
+        place: Some("terminal"),
         ..KindSpec::DEFAULT
     },
     KindSpec {
@@ -293,6 +301,7 @@ pub static KINDS: &[KindSpec] = &[
         telemetry: "browser",
         methods: BROWSER,
         answers: Write,
+        place: Some("preview"),
         ..KindSpec::DEFAULT
     },
     KindSpec {
@@ -303,6 +312,7 @@ pub static KINDS: &[KindSpec] = &[
         only_shown: true,
         telemetry: "agent",
         methods: AGENT,
+        place: Some("prompt"),
         ..KindSpec::DEFAULT
     },
     KindSpec {
@@ -321,6 +331,7 @@ pub static KINDS: &[KindSpec] = &[
         closes_with_agent: true,
         telemetry: "review",
         methods: DIFF,
+        place: Some("block"),
         ..KindSpec::DEFAULT
     },
     KindSpec {
@@ -331,6 +342,7 @@ pub static KINDS: &[KindSpec] = &[
         closes_with_agent: true,
         telemetry: "files",
         methods: FILE,
+        place: Some("block"),
         ..KindSpec::DEFAULT
     },
     KindSpec { kind: BlockType::Remote, word: "remote", glyph: "remote", ..KindSpec::DEFAULT },
@@ -368,6 +380,7 @@ pub static KINDS: &[KindSpec] = &[
         telemetry: "pr",
         methods: FORGE,
         answers: Write,
+        place: Some("block"),
         ..KindSpec::DEFAULT
     },
     KindSpec {
@@ -399,6 +412,7 @@ pub static KINDS: &[KindSpec] = &[
         methods: DOC,
         // Its share card (#1067): an agent's answer would publish.
         answers: AccountNotAgent,
+        place: Some("doc"),
         ..KindSpec::DEFAULT
     },
     KindSpec {
@@ -408,6 +422,7 @@ pub static KINDS: &[KindSpec] = &[
         only_shown: true,
         telemetry: "chat",
         methods: AGENT,
+        place: Some("prompt"),
         ..KindSpec::DEFAULT
     },
     KindSpec {
@@ -416,6 +431,7 @@ pub static KINDS: &[KindSpec] = &[
         glyph: "team_chat",
         view: true,
         methods: TEAM_CHAT,
+        place: Some("room"),
         ..KindSpec::DEFAULT
     },
     KindSpec {
@@ -425,9 +441,18 @@ pub static KINDS: &[KindSpec] = &[
         view: true,
         only_shown: true,
         methods: BOARD,
+        place: Some("block"),
         ..KindSpec::DEFAULT
     },
-    KindSpec { kind: BlockType::Embed, word: "embed", glyph: "embed", view: true, methods: EMBED, ..KindSpec::DEFAULT },
+    KindSpec {
+        kind: BlockType::Embed,
+        word: "embed",
+        glyph: "embed",
+        view: true,
+        place: Some("block"),
+        methods: EMBED,
+        ..KindSpec::DEFAULT
+    },
 ];
 
 impl BlockType {
@@ -498,6 +523,17 @@ mod tests {
         }
         assert_eq!(BlockType::Unknown.spec(), &KindSpec::DEFAULT);
         assert_eq!(BlockType::Board.spec().glyph, "board");
+    }
+
+    /// A place draws a typed kind's own view (#1799): board and file are
+    /// placed as `block`; a kind a place can't draw isn't placed.
+    #[test]
+    fn a_place_shows_the_drawn_kinds_as_blocks() {
+        let blocks: Vec<BlockType> = KINDS.iter().filter(|k| k.place == Some("block")).map(|k| k.kind).collect();
+        assert_eq!(blocks, [BlockType::Diff, BlockType::File, BlockType::Forge, BlockType::Board, BlockType::Embed]);
+        assert_eq!(BlockType::Agent.spec().place, Some("prompt"));
+        assert_eq!(BlockType::Invite.spec().place, None, "the owner's alone");
+        assert_eq!(BlockType::Unknown.spec().place, None);
     }
 
     /// A `Call` enum's variants, as serde names them: from the words it

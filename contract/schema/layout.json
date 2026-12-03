@@ -618,7 +618,7 @@
         },
         "machine": {
           "default": null,
-          "description": "The machine its source is on (a terminal, a preview, a prompt).",
+          "description": "The machine its source is on (a terminal, a preview, a prompt, a block).",
           "type": [
             "string",
             "null"
@@ -736,6 +736,11 @@
             {
               "const": "inbox",
               "description": "The Inbox, filtered (`ref` an [`InboxFilter`], `all` for all of it;\nArugula #1648).",
+              "type": "string"
+            },
+            {
+              "const": "block",
+              "description": "A block on a machine (`ref` its pane, `%N`, with `machine`), drawn\nby its own kind's view, as on the machine (Arugula #1799). Which\nblock kinds a place shows this way is their `KINDS` row's `place`.",
               "type": "string"
             },
             {
