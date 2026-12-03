@@ -123,6 +123,11 @@ final class HomeFleet: ObservableObject {
     private var watching: [String: AnyCancellable] = [:]
     private static let atOnce = 4
 
+    #if DEBUG
+    /// The fixture's machines (Fixture.swift), as if reached.
+    func load(fixture: [MachineSession]) { machines = fixture }
+    #endif
+
     func load(_ control: Control) async {
         guard let d = try? await control.get("/api/directory", as: Directory.self) else { return }
         directory = d.daemons
@@ -582,7 +587,7 @@ struct HomeState {
         // project, those placed nowhere on your own machines (the core's rule).
         var panes: [(MachineSession, PaneRow)] = []
         for m in fleet.machines {
-            for p in m.panes + m.agents
+            for p in m.all
             where Shown.shows(project.shown, project: p.session_project?.id, card: p.on_issue?.project, yours: m.machine.yours) {
                 panes.append((m, p))
             }

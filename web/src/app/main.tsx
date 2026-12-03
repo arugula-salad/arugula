@@ -37,7 +37,7 @@ import { go, pathOf } from "../platform/router";
 import { controlOrigin, session } from "../platform/session";
 import { fromControl } from "../shared/machine-paths";
 import type { PlatformApi } from "../shared/platform-api";
-import { appAgentPanel, appNeedsYou, appDocLinks, appInbox, appInboxPane, appMachineDocs, appMachines, appOverview, appOwnPane, appMachinePanes, appRunning } from "./machines";
+import { appAgentPanel, appNeedsYou, appDocLinks, appInbox, appInboxPane, appMachineDocs, appMachines, appOverview, appOwnPane, appMachinePanes, appOpenForge, appRunning } from "./machines";
 import { appLive } from "./live";
 import { appMachineSettings } from "./settings";
 import { AppSession } from "./session";
@@ -96,6 +96,8 @@ const api: PlatformApi = {
   ownPane: appOwnPane(appSession),
   // Open anything's shells and agents (#1602): the reader's machines' panes, and a new shell on one.
   machinePanes: appMachinePanes(appSession),
+  // A place's PR pane reviews it in a forge block on your machine (#1800).
+  openForge: appOpenForge(appSession),
   // A board card's session, drawn in its drawer with the app's own clients.
   ...appLive(appSession),
   // Settings › Machines: each machine's own settings, through the hub.

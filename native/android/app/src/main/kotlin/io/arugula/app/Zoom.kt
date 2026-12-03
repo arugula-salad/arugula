@@ -119,6 +119,42 @@ data class ZoomRoute(val project: String, val zoom: Zoom?) {
     }
 }
 
+/**
+ * A pane's link, `arugula://pane/:machine/:pane` (a push about it, Arugula
+ * #1693). It names no project: the app finds it from the pane its machine
+ * lists, as the iPhone's HomeView.open(machine:pane:).
+ */
+data class PaneLink(val machine: String, val pane: Int) {
+    val url: String
+        get() = "arugula://pane/" + URLEncoder.encode(machine, "UTF-8").replace("+", "%20") + "/$pane"
+
+    /**
+     * Where it zooms, given its machine's [row] for it: its card's Work level
+     * when it's on a board's card, else its own on no card, in its session's
+     * project ([personal] when it has none).
+     */
+    fun route(row: PaneRow, personal: String?): ZoomRoute? {
+        val card = row.onBoards.firstOrNull()
+        val onProject = row.onIssueProject ?: personal
+        if (row.onIssue != null && card != null && onProject != null) return ZoomRoute(onProject, Zoom.Card(card.first, card.second))
+        val project = row.sessionProject ?: personal ?: return null
+        return ZoomRoute(project, Zoom.Work("pane:$machine:$pane"))
+    }
+
+    companion object {
+        fun parse(link: String): PaneLink? {
+            val u = runCatching { URI(link) }.getOrNull() ?: return null
+            if (u.scheme != "arugula" || u.host != "pane") return null
+            val parts = (u.rawPath ?: "").split("/").filter { it.isNotEmpty() }
+            if (parts.size != 2) return null
+            val machine = runCatching { URLDecoder.decode(parts[0].replace("+", "%2B"), "UTF-8") }.getOrNull()
+            val pane = parts[1].toIntOrNull()?.takeIf { it > 0 } ?: return null
+            if (machine.isNullOrEmpty()) return null
+            return PaneLink(machine, pane)
+        }
+    }
+}
+
 /** Open an address in the app: true when it was one (the Overview zooms to it), false for any other link. */
 val LocalAddress = staticCompositionLocalOf<(String) -> Boolean> { { false } }
 
@@ -149,7 +185,7 @@ fun peekedOf(key: String, fleet: HomeFleet, model: HomeModel): Peeked? {
         val pane = parts.getOrNull(2)?.toIntOrNull() ?: return null
         if (parts.size != 3) return null
         val m = fleet.find(parts[1]) ?: return null
-        val p = (m.agents + m.panes).firstOrNull { it.id == pane } ?: return null
+        val p = m.pane(pane) ?: return null
         return Peeked.Pane(m, p)
     }
     val parts = key.split("#")
@@ -198,7 +234,7 @@ val Peeked.place: String
 
 val Peeked.standing: Standing
     get() = when (this) {
-        is Peeked.Pane -> m.standing((m.agents + m.panes).firstOrNull { it.id == p.id } ?: p)
+        is Peeked.Pane -> m.standing(m.pane(p.id) ?: p)
         is Peeked.Hosted -> s.standing
     }
 

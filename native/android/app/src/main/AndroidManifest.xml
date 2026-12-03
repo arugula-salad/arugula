@@ -47,6 +47,8 @@
                 <data android:host="chat" />
                 <!-- The Overview's addresses (Arugula #1634): arugula://p/… -->
                 <data android:host="p" />
+                <!-- A pane, by its machine and number (Arugula #1693): arugula://pane/… -->
+                <data android:host="pane" />
             </intent-filter>
         </activity>
         <!-- FCM's pushes and new tokens (Push.kt). -->

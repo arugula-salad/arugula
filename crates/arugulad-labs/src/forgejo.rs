@@ -15,7 +15,7 @@
 //! - **No rerun API**, so a failed check links its run.
 //! - **Times carry the server's offset** (`+02:00`); kept as UTC ms.
 
-use arugula_proto::forge::{ReviewEvent, Write};
+use arugula_proto::forge::{LineComment, ReviewEvent, Side, Write};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
@@ -355,6 +355,23 @@ pub fn me(user: &Value, teams: &Value) -> Me {
     Me { login: login(user).unwrap_or_default(), teams: t }
 }
 
+/// A review as Forgejo's `POST pulls/N/reviews` takes it (#1800): a line
+/// comment by its path and its line on the new side (`new_position`) or
+/// the old (`old_position`), which Forgejo reads as line numbers.
+fn review_request(event: ReviewEvent, body: Option<&str>, comments: &[LineComment]) -> Value {
+    let mut req = json!({ "event": review_event(event), "body": body.unwrap_or_default() });
+    if !comments.is_empty() {
+        req["comments"] = comments
+            .iter()
+            .map(|c| {
+                let at = if c.side == Side::Left { "old_position" } else { "new_position" };
+                json!({ "path": c.path, "body": c.body, (at): c.line })
+            })
+            .collect();
+    }
+    req
+}
+
 /// How a review event is named in Forgejo's `CreatePullReviewOptions`.
 pub fn review_event(event: ReviewEvent) -> &'static str {
     match event {
@@ -515,8 +532,11 @@ impl Adapter for Forgejo {
                         .await?;
                     Ok(Sent { url: v["html_url"].as_str().map(|u| absolute(&site, u)), said: "commented".into() })
                 }
-                Write::Review { event, body } => {
-                    let req = json!({ "event": review_event(*event), "body": body.clone().unwrap_or_default() });
+                Write::Review { event, body, comments, commit } => {
+                    let mut req = review_request(*event, body.as_deref(), comments);
+                    if let Some(c) = commit {
+                        req["commit_id"] = json!(c);
+                    }
                     let (v, _) = self
                         .send(reqwest::Method::POST, &format!("repos/{repo}/pulls/{number}/reviews"), Some(&req))
                         .await?;

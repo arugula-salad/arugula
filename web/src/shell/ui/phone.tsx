@@ -36,12 +36,13 @@ import { needsYou, placeOf, sortNeedsYou } from "../../shared/needs-you";
 import { Chip } from "../../shared/ui/state-chip";
 import { PaneCardChip } from "./pane-card";
 import type { ComponentChildren } from "preact";
-import { ArrowIcon, AttachIcon, ChevronIcon, PinIcon, PipeKeyIcon, SlashKeyIcon, TildeKeyIcon } from "../../shared/ui/icons";
+import { ArrowIcon, AttachIcon, BackIcon, ChevronIcon, IconButton, PinIcon, PipeKeyIcon, SlashKeyIcon, TildeKeyIcon } from "../../shared/ui/icons";
 import { sessionGroups } from "../../shared/session-pins";
 import { sessionPins } from "../../shared/session-pins-store";
 import { pinnedHere } from "../pins";
 
-export function PhoneHeader({ client }: { client: Client }) {
+/** `back`: in the app's frame, a ‹ that leaves the pane (Arugula #1813): Back, or the app's Home with no page behind it. */
+export function PhoneHeader({ client, back = false }: { client: Client; back?: boolean }) {
   const [open, setOpen] = useState(false);
   const tab = client.tabView();
   const session = client.state?.sessions.find((s) => s.id === client.session);
@@ -50,6 +51,11 @@ export function PhoneHeader({ client }: { client: Client }) {
   return (
     <>
       <header class="bar phone-bar">
+        {back && (
+          <IconButton label="Back" class="bar-btn sq" data-phone-back onClick={() => (history.length > 1 ? history.back() : location.assign("/"))}>
+            <BackIcon />
+          </IconButton>
+        )}
         <button class="sheet-button" aria-expanded={open} onClick={() => setOpen(!open)}>
           {client.shownPanes().some((p) => {
             const i = client.info(p);

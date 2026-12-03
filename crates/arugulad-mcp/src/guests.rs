@@ -50,6 +50,8 @@ pub const TAB: &[Entry] = &[
     ("show", Some("conversation")),
     ("show", Some("app")),
     ("show", Some("workspace")),
+    // A public page, framed with no one's session: it acts as nobody.
+    ("show", Some("embed")),
     ("doc", Some("new")),
     ("doc", Some("fill")),
     ("doc", Some("add_section")),

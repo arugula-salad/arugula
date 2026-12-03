@@ -6,9 +6,11 @@ machine, the terminal) for Kotlin, which it runs on.
 - `app/`: the app (#1249), Jetpack Compose on Material 3 in Arugula's look. It
   does what the iPhone app does: signs in through a Custom Tab and the
   `arugula://signin` callback, keeping the session encrypted under a Keystore
-  key in `noBackupFilesDir`; the web's five places on a bar that's always
-  there, Overview · Boards · Docs · Machines · Chat (a navigation rail on a
-  tablet, #1362), each headed by the project's menu, New, the bell (the
+  key in `noBackupFilesDir`; a phone's bar that's always there, Home ·
+  Boards · ＋ · Chat · More, with Docs, Machines, Running and Settings in
+  More (a slim rail on its side; `Places.kt`, Arugula #1814), and on a
+  tablet the web's five places, Overview · Boards · Docs · Machines · Chat,
+  in a navigation rail (#1362), each headed by the project's menu, New, the bell (the
   Inbox) and your picture (your name, Settings in a web view, Send feedback,
   the version and Sign out: `Account.kt`); the Overview's chief of staff (in a
   team's project: the staff room, who leads it, a peek at its session), Needs
@@ -86,8 +88,8 @@ It writes the sign-in's ticket to `HANDOFF/ticket` and waits for the address
 the Allow was sent to in `HANDOFF/callback`, as the iPhone's `test-sim.sh` does.
 
 The app's own UI test (`app/src/androidTest`) taps the same flow through the
-app, as the iPhone's `FlowTests.swift` does: sign in, the five places and
-the heading's bell and picture, the board's question answered on the
+app, as the iPhone's `FlowTests.swift` does: sign in, a phone's bar, More and
+＋ New (Back closing each), or a tablet's five places, the heading's bell and picture, the board's question answered on the
 Overview, a stand-in agent's to-do marked Done there with a note, a message in chat, a command in a new terminal, Docs, and sign out
 from your picture. Testnet's `native-android` claim runs it, with the same arguments:
 

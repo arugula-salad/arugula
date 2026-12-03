@@ -6,6 +6,8 @@
 // finds it. Comment goes out as you: a draft, sent with your GitHub (this
 // browser's authorization). Merging from here waits on cloud (a merge
 // draft); until then, Merge is GitHub's. One it can't find is its link.
+// Review (Arugula #1800) opens it as a forge block on your machine, whose
+// Files tab comments on lines; it reviews in place once cloud can (#1808).
 
 import { useEffect, useState } from "preact/hooks";
 import type { DraftSent, ForgeDraft } from "../proto";
@@ -17,6 +19,7 @@ import { askText } from "../ui/menu";
 import { platformFetch } from "../maintenance";
 import { boards, type ForgeChecks } from "./store";
 import { issueRef } from "./issue-pane";
+import { usePlatformApi } from "../platform-api";
 
 /** `GET /api/forge/items/{id}`: what the pane reads of control-wire's `ForgeItem` (not generated yet). */
 export interface ForgeItemRead {
@@ -105,6 +108,7 @@ function nextOf(r: Read, href: string): NextStep | null {
 }
 
 export function PrPane({ project, item: at, title, id }: { project: string; item: string; title: string; /** Its `fi_…`, when the place knows it (a board's open PR). */ id?: string }) {
+  const api = usePlatformApi();
   const [read, setRead] = useState<Read | null | undefined>(undefined);
   const [said, setSaid] = useState<string | null>(null);
   const [n, setN] = useState(0);
@@ -155,6 +159,16 @@ export function PrPane({ project, item: at, title, id }: { project: string; item
     setSaid("Sending…");
     setSaid(await commentAsMe(ref.repo, ref.number, body).catch((e: Error) => `Not sent: ${e.message}`));
   };
+  const review = async () => {
+    setSaid("Opening it on your machine…");
+    try {
+      const at = await api.openForge!(`${ref.repo}#${ref.number}`);
+      setSaid(null);
+      api.goToPane(at.machine, String(at.pane), null);
+    } catch (e) {
+      setSaid(`Not opened: ${(e as Error).message}`);
+    }
+  };
   return (
     <div class="board-pr-pane" data-pr-pane={i.id}>
       <ItemBlock
@@ -176,6 +190,11 @@ export function PrPane({ project, item: at, title, id }: { project: string; item
               <Button onClick={() => void comment()} data-pr-pane-comment>
                 Comment
               </Button>
+              {api.openForge && (
+                <Button onClick={() => void review()} title="Open it on your machine to comment on its lines and review it" data-pr-pane-review>
+                  Review
+                </Button>
+              )}
               {said && (
                 <span class="m-meta" role="status" data-pr-pane-said>
                   {said}

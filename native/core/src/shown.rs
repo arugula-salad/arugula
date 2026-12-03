@@ -118,7 +118,10 @@ pub fn needs_you(pane: &Value) -> bool {
 /// panes; a session with no pane isn't there. Needs you first, then by id.
 pub fn sessions_of(panes: &Value, yours: bool, at: Option<&At>) -> Vec<SessionCard> {
     let list = |k: &str| panes[k].as_array().map(Vec::as_slice).unwrap_or_default();
-    let pane = |id: u64| list("panes").iter().chain(list("agents")).find(|p| p["id"].as_u64() == Some(id));
+    // Its blocks too (#1795): the app draws one as a card.
+    let pane = |id: u64| {
+        list("panes").iter().chain(list("agents")).chain(list("blocks")).find(|p| p["id"].as_u64() == Some(id))
+    };
     let mut cards: Vec<SessionCard> = list("sessions")
         .iter()
         .filter_map(|s| {
@@ -363,6 +366,19 @@ mod tests {
         assert_eq!(ids(sessions_of(&panes(), false, Some(&at("prj_me", true)))), Vec::<u64>::new());
         // Without a project, every one, needs you first.
         assert_eq!(ids(sessions_of(&panes(), true, None)), vec![1, 3, 2]);
+    }
+
+    #[test]
+    fn a_session_of_only_a_block_shows_and_its_ask_needs_you() {
+        let v = json!({
+            "panes": [],
+            "blocks": [{"id": 5, "tab": 50, "attention": "needs_input", "type": "doc"}],
+            "tabs": [{"id": 50, "name": "docs", "cells": [{"pane": 5}]}],
+            "sessions": [{"id": 6, "name": "notes", "project": null, "tabs": [50]}],
+        });
+        let s = sessions_of(&v, true, None);
+        assert_eq!(s[0].tabs, vec![SessionTab { id: 50, name: Some("docs".into()), panes: vec![5] }]);
+        assert_eq!((s[0].panes, s[0].needs_you, s[0].state), (1, 1, "needs_input"));
     }
 
     fn host(id: &str, online: bool, owner: Option<&str>) -> Host {

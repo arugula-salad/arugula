@@ -90,6 +90,54 @@ fn a_browser_block_opens_describes_calls_restores_and_closes() {
     assert!(closed.iter().any(|e| e.file_name().to_string_lossy().starts_with(&format!("{id}-"))));
 }
 
+/// An embed block (#1801) takes a Google Doc or Sheet and frames Google's
+/// read-only form of it; any other URL isn't placed, and a saved one that
+/// stopped passing comes back saying why, pointing at a browser block.
+#[test]
+fn an_embed_block_frames_only_a_provider() {
+    let mut d = start();
+    let doc = "https://docs.google.com/document/d/1AbC_dEf-0123456789xyz/edit#heading=h.1";
+    let id = d.post("/api/blocks", json!({"type": "embed", "config": {"url": doc}}))["block"].as_u64().unwrap();
+    let state = |d: &Daemon| d.get(&format!("/api/blocks/{id}"))["state"].clone();
+    d.wait_for("its state", || state(&d)["src"].is_string());
+    assert_eq!(
+        state(&d),
+        json!({
+            "url": doc,
+            "src": "https://docs.google.com/document/d/1AbC_dEf-0123456789xyz/preview",
+            "provider": "google_docs",
+            "provider_name": "Google Docs",
+            "domain": "docs.google.com",
+        })
+    );
+    let text = d.raw("GET", &format!("/api/panes/{id}/capture"), None).1;
+    assert!(text.starts_with(&format!("Google Docs: {doc}\n")), "{text}");
+    assert!(text.contains("can't read inside it"), "{text}");
+    let (status, body) = d.raw("POST", &format!("/api/blocks/{id}/call/navigate"), Some(json!({})));
+    assert_eq!(status, 400, "{body}");
+
+    for bad in ["https://example.com/", "http://docs.google.com/document/d/1AbC_dEf-0123456789xyz/edit"] {
+        let (status, body) = d.raw("POST", "/api/blocks", Some(json!({"type": "embed", "config": {"url": bad}})));
+        assert_eq!(status, 400, "{bad}: {body}");
+        assert!(body.contains("show kind port"), "{bad}: {body}");
+    }
+
+    // Restored as saved; one edited to another site comes back broken.
+    d.stop();
+    d.start();
+    d.wait_for("the restored block", || d.raw("GET", &format!("/api/blocks/{id}"), None).0 == 200);
+    assert_eq!(state(&d)["provider"], "google_docs");
+    d.stop();
+    let path = d.state.join("layout.json");
+    let mut saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved["panes"][id.to_string()]["config"], json!({ "url": doc }));
+    saved["panes"][id.to_string()]["config"]["url"] = json!("https://evil.example/");
+    std::fs::write(&path, saved.to_string()).unwrap();
+    d.start();
+    d.wait_for("the restored block", || d.raw("GET", &format!("/api/blocks/{id}"), None).0 == 200);
+    assert!(state(&d)["broken"].as_str().unwrap().contains("show kind port"), "{}", state(&d));
+}
+
 /// A block or a command started in a session that doesn't exist yet is that
 /// session's only pane (#236): no shell tab beside it.
 #[test]

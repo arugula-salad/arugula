@@ -11,6 +11,7 @@ import "./invite";
 import "./doc";
 import "./team-chat";
 import "./board";
+import "./embed";
 export { pinBoard } from "./board";
 
 export { makeBlockView, type BlockView } from "./view";

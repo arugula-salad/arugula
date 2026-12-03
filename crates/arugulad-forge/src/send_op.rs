@@ -36,6 +36,8 @@ fn write_of(s: &ForgeSend) -> Option<Write> {
         "review" => Some(Write::Review {
             event: review_event(s.event.as_deref()),
             body: Some(s.body.clone()).filter(|b| !b.trim().is_empty()),
+            comments: Vec::new(),
+            commit: None,
         }),
         _ => None,
     }
@@ -69,7 +71,7 @@ pub async fn forge_send(app: &Arc<crate::server::App>, s: ForgeSend) -> OpAnswer
         ("comment", Some(_)) => gh.comment(repo, n, &s.body).await,
         ("review", Some(_)) => {
             let body = Some(s.body.as_str()).filter(|b| !b.trim().is_empty());
-            gh.review(repo, n, review_event(s.event.as_deref()), body).await
+            gh.review(repo, n, review_event(s.event.as_deref()), body, &[], None).await
         }
         ("issue", None) => gh.new_issue(repo, s.title.as_deref().unwrap_or(""), &s.body).await.map(|(_, sent)| sent),
         // An agent session's PR (M259), from its pushed branch.

@@ -2,6 +2,7 @@ package io.arugula.app
 
 import android.content.Intent
 import android.graphics.Bitmap
+import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -77,13 +78,32 @@ class AppFlowTest {
             rule.onNode(hasTestTag("signin-callback")).performTextInput(callback.readText().trim())
             tap("signin-finish")
 
-            // The Overview, with the web's five places on the bar under it
-            // (Arugula #1362), and the bell and your picture in its heading,
-            // or at the rail's foot on a tablet (Arugula #1366).
+            // Home, with a phone's bar under it, Home · Boards · ＋ · Chat ·
+            // More (Arugula #1814), and New on the bar; a tablet's rail has the
+            // web's five places (Arugula #1362) and New in the heading. The
+            // bell and your picture are in the heading, or at the rail's foot
+            // (Arugula #1366).
             wait("home-list", 30_000)
-            for (name in listOf("Overview", "Boards", "Docs", "Machines", "Chat")) wait("tab-$name")
-            for (gone in listOf("Home", "You")) check(rule.onAllNodes(hasTestTag("tab-$gone")).fetchSemanticsNodes().isEmpty()) { "$gone is still a tab" }
-            wait("heading-new")
+            phone = rule.onAllNodes(hasTestTag("tab-More")).fetchSemanticsNodes().isNotEmpty()
+            if (phone) {
+                for (name in listOf("Home", "Boards", "New", "Chat", "More")) wait("tab-$name")
+                for (gone in listOf("Overview", "Docs", "Machines")) check(rule.onAllNodes(hasTestTag("tab-$gone")).fetchSemanticsNodes().isEmpty()) { "$gone is still on a phone's bar" }
+                // More: its places, then Running and Settings; Back closes it.
+                tap("tab-More")
+                for (name in listOf("Docs", "Machines", "Running", "Settings")) wait("more-$name")
+                back()
+                until("More closed", 5_000) { rule.onAllNodes(hasTestTag("more-sheet")).fetchSemanticsNodes().isEmpty() }
+                // ＋ New: Tell a board and New idea; Back closes it.
+                tap("tab-New")
+                wait("new-board")
+                wait("new-idea")
+                back()
+                until("New closed", 5_000) { rule.onAllNodes(hasTestTag("new-board")).fetchSemanticsNodes().isEmpty() }
+            } else {
+                for (name in listOf("Overview", "Boards", "Docs", "Machines", "Chat")) wait("tab-$name")
+                wait("heading-new")
+            }
+            check(rule.onAllNodes(hasTestTag("tab-You")).fetchSemanticsNodes().isEmpty()) { "You is still a tab" }
             val rail = rule.onAllNodes(hasTestTag("rail-inbox")).fetchSemanticsNodes().isNotEmpty()
             val bell = if (rail) "rail-inbox" else "heading-inbox"
             val account = if (rail) "rail-account" else "account"
@@ -109,14 +129,14 @@ class AppFlowTest {
                 until("the lanes", 15_000) { rule.onAllNodes(hasText("NEXT")).fetchSemanticsNodes().isNotEmpty() }
                 shot("3-board")
                 // The bar is still there.
-                wait("tab-Overview")
+                wait(placeTag("Overview"))
             }
 
             // Chat: the room, a message posted from the phone.
             args.getString("room")?.let { room -> chat(room) }
 
             // Machines: a new terminal on the machine, typed into, its answer on screen.
-            tap("tab-Machines")
+            place("Machines")
             // A machine with nothing in the project is folded into one line.
             until("the machine or the fold", 20_000) {
                 listOf("machine-$machine", "machines-quiet").any { rule.onAllNodes(hasTestTag(it)).fetchSemanticsNodes().isNotEmpty() }
@@ -142,7 +162,7 @@ class AppFlowTest {
 
             // Docs (Arugula #1364): the project's Docs, newest first, or a
             // plain word that it has none yet. One opens in its web view.
-            tap("tab-Docs")
+            place("Docs")
             wait("docs-place")
             val docRow = SemanticsMatcher("a Doc's row") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("doc-row-") == true }
             until("a Doc or the word there are none", 30_000) {
@@ -157,7 +177,7 @@ class AppFlowTest {
             }
 
             // Your picture: sign out, and the app asks for a sign-in again.
-            tap("tab-Overview")
+            place("Overview")
             tap(account)
             tap("sign-out")
             wait("signin-start", 15_000)
@@ -319,6 +339,26 @@ class AppFlowTest {
         } catch (e: Throwable) {
             shot("failed")
             throw AssertionError("no $what after $ms ms", e)
+        }
+    }
+
+    /** A phone's bar (Arugula #1814): Home is the Overview's, and Docs and Machines are More's. */
+    private var phone = false
+
+    /** The system's Back, to whichever window has it (a sheet's own). */
+    private fun back() {
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        rule.waitForIdle()
+    }
+
+    private fun placeTag(name: String) = if (phone && name == "Overview") "tab-Home" else "tab-$name"
+
+    private fun place(name: String) {
+        if (phone && name in listOf("Docs", "Machines")) {
+            tap("tab-More")
+            tap("more-$name")
+        } else {
+            tap(placeTag(name))
         }
     }
 

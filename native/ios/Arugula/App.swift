@@ -16,13 +16,15 @@ struct ArugulaApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if model.updateNeeded {
-                    UpdateAppView().environmentObject(model)
-                } else if let control = model.control {
-                    HomeView(control: control).environmentObject(model)
+                #if DEBUG
+                if let name = Fixture.launched {
+                    FixtureScreen(name: name)
                 } else {
-                    SignInView().environmentObject(model)
+                    root
                 }
+                #else
+                root
+                #endif
             }
             .tint(Palette.accent)
             .font(Face.ui(16))
@@ -36,6 +38,19 @@ struct ArugulaApp: App {
             .onOpenURL { url in
                 if !PushCenter.shared.open(link: url) { ZoomCenter.shared.open(url) }
             }
+        }
+    }
+}
+
+extension ArugulaApp {
+    @ViewBuilder
+    private var root: some View {
+        if model.updateNeeded {
+            UpdateAppView().environmentObject(model)
+        } else if let control = model.control {
+            HomeView(control: control).environmentObject(model)
+        } else {
+            SignInView().environmentObject(model)
         }
     }
 }

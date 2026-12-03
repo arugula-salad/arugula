@@ -1,0 +1,193 @@
+// Reviewing a pull request in place (Arugula #1800): its Files, drawn by the
+// diff block's hunks with a "+" on each line that opens a comment box, and
+// one Review sheet (Approve, Request changes or Comment) that sends the
+// comments held for it. The forge block holds the comments (`line_comment`,
+// `unpend`), so they're the same in every client drawing it, and outlast a
+// reload; the review takes them.
+
+import { useEffect, useState } from "preact/hooks";
+import type { LineComment, Pending, PrFile, PrFiles, ReviewEvent } from "../../shared/proto";
+import { Hunks, type DiffFile, type Line } from "./diff";
+import { BlockError, BlockLoading, EmptyState } from "./block-states";
+import { Markdown } from "../../shared/ui/markdown";
+import { Button } from "../../shared/kit/button";
+import { Choice, TextField } from "../../shared/kit/field";
+import { Sheet } from "../../shared/kit/sheet";
+
+/** Where a PR's review is read and held: the forge block's methods. */
+export interface ReviewSource {
+  /** The PR's files, or why they can't be read. */
+  files: () => Promise<PrFiles | string>;
+  pending: Pending[];
+  /** Hold a comment; none: it can't be commented on here. */
+  add?: (c: LineComment) => Promise<boolean>;
+  drop?: (id: string) => Promise<boolean>;
+}
+
+const STATUS: Record<string, DiffFile["status"]> = { added: "added", deleted: "deleted", renamed: "renamed" };
+const LETTER: Record<DiffFile["status"], string> = { modified: "M", added: "A", deleted: "D", renamed: "R", untracked: "?", mode: "m" };
+
+const asDiff = (f: PrFile): DiffFile => ({ path: f.path, old: f.old, status: STATUS[f.status] ?? "modified", add: f.add, del: f.del, big: f.big, hunks: f.hunks as DiffFile["hunks"] });
+
+/** The line a diff row comments on: a removed line's old number (left), else its new one. */
+const target = (l: Line): { side: "left" | "right"; line: number } => (l[0] === "-" ? { side: "left", line: l[1] } : { side: "right", line: l[2] });
+
+/** "1 line comment", "3 line comments". */
+export const lineComments = (n: number) => `${n} line comment${n === 1 ? "" : "s"}`;
+
+/** The Files tab: each changed file opens to its hunks; with `add`, a line's
+ * "+" opens a box under it, and held comments show under their line. */
+export function PrFilesTab({ src }: { src: ReviewSource }) {
+  const [read, setRead] = useState<PrFiles | string | null>(null);
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [writing, setWriting] = useState<{ path: string; side: "left" | "right"; line: number } | null>(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = () => {
+    setRead(null);
+    void src.files().then((r) => {
+      setRead(r);
+      // A short PR opens whole.
+      if (typeof r !== "string" && r.files.length <= 3) setOpen(new Set(r.files.map((f) => f.path)));
+    });
+  };
+  useEffect(load, []);
+  if (read === null) return <BlockLoading what="the changed files" />;
+  if (typeof read === "string") return <BlockError title="Can't read the changed files" detail={read} retry={load} inline />;
+  if (!read.files.length) return <EmptyState title="No files changed." why="The pull request changes nothing yet." />;
+  const toggle = (path: string) => {
+    const next = new Set(open);
+    if (!next.delete(path)) next.add(path);
+    setOpen(next);
+  };
+  const send = async () => {
+    if (!writing || !text.trim() || !src.add) return;
+    setBusy(true);
+    const ok = await src.add({ ...writing, body: text });
+    setBusy(false);
+    if (ok) {
+      setWriting(null);
+      setText("");
+    }
+  };
+  return (
+    <section class="pr-files" data-pr-files>
+      {read.files.map((pf) => {
+        const f = { ...asDiff(pf), open: open.has(pf.path) };
+        const mine = src.pending.filter((p) => p.path === f.path);
+        const slash = f.path.lastIndexOf("/");
+        return (
+          <div key={f.path} class={`diff-file${f.open ? " open" : ""}`} data-file={f.path}>
+            <button class="diff-file-head" aria-expanded={f.open} onClick={() => toggle(f.path)}>
+              <span class={`diff-st st-${f.status}`} title={f.status}>
+                {LETTER[f.status]}
+              </span>
+              <span class="diff-path">
+                {/* lint-icons: text — a rename's arrow, between the old name and the new */}
+                {f.old && <span class="dim">{f.old} → </span>}
+                <span class="dim">{f.path.slice(0, slash + 1)}</span>
+                {f.path.slice(slash + 1)}
+              </span>
+              {mine.length > 0 && <span class="dim">{lineComments(mine.length)}</span>}
+              <span class="adds">+{f.add}</span>
+              <span class="dels">−{f.del}</span>
+            </button>
+            {f.open && (
+              <Hunks
+                f={f}
+                can={false}
+                gutter={
+                  src.add
+                    ? (l) =>
+                        l[0] === "\\" || (f.status === "deleted" && l[0] !== "-")
+                          ? undefined
+                          : () => {
+                              setWriting({ path: f.path, ...target(l) });
+                              setText("");
+                            }
+                    : undefined
+                }
+                after={(l) => {
+                  if (l[0] === "\\") return null;
+                  const at = target(l);
+                  const here = mine.filter((p) => p.side === at.side && p.line === at.line);
+                  const box = writing && writing.path === f.path && writing.side === at.side && writing.line === at.line;
+                  if (!here.length && !box) return null;
+                  return (
+                    <div>
+                      {here.map((p) => (
+                        <div key={p.id} class="pr-line-note" data-pending={p.id} data-pending-error={p.error ? "" : undefined}>
+                          <Markdown text={p.body} refs={null} />
+                          <p class="m-meta">
+                            {p.error ? `Not sent: ${p.error}` : "Pending"}
+                            {p.by ? `, by ${p.by}` : ""}
+                            {src.drop && (
+                              <>
+                                {" · "}
+                                <button class="link" data-pending-drop={p.id} onClick={() => void src.drop!(p.id)}>
+                                  Remove
+                                </button>
+                              </>
+                            )}
+                          </p>
+                        </div>
+                      ))}
+                      {box && (
+                        <div class="pr-line-note" data-line-box>
+                          <TextField label={`Comment on line ${at.line}`} value={text} onInput={setText} lines={3} autoFocus disabled={busy} data-line-text />
+                          <div class="ws-actions">
+                            <Button kind="primary" disabled={busy || !text.trim()} onClick={() => void send()} data-line-save>
+                              Add comment
+                            </Button>
+                            <Button onClick={() => setWriting(null)}>Cancel</Button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }}
+              />
+            )}
+          </div>
+        );
+      })}
+      {read.truncated && <div class="diff-note">More files changed than are shown here.</div>}
+    </section>
+  );
+}
+
+const EVENTS: { id: ReviewEvent; label: string }[] = [
+  { id: "comment", label: "Comment" },
+  { id: "approve", label: "Approve" },
+  { id: "request_changes", label: "Request changes" },
+];
+
+/** The one Review: pick Approve, Request changes or Comment, say something
+ * (needed unless it approves or sends line comments), and Send. */
+export function ReviewSheet({ initial, pending, go, close }: { initial: ReviewEvent; pending: number; go: (event: ReviewEvent, body: string) => Promise<void>; close: () => void }) {
+  const [event, setEvent] = useState<ReviewEvent>(initial);
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const needsText = event !== "approve" && !pending && !body.trim();
+  const send = async () => {
+    if (needsText) return;
+    setBusy(true);
+    await go(event, body);
+    setBusy(false);
+  };
+  return (
+    <Sheet title="Review" onClose={close}>
+      <div class="forge-merge" data-review-sheet>
+        <Choice label="Your review" options={EVENTS} value={event} onChange={setEvent} />
+        <TextField label="Text" value={body} onInput={setBody} lines={4} placeholder={event === "approve" ? "optional" : pending ? "optional: your line comments go with it" : "what to change"} data-review-text />
+        {pending > 0 && <p class="m-meta" data-review-pending>{`Sends ${lineComments(pending)} with it.`}</p>}
+        <div class="ws-actions">
+          <Button kind="primary" disabled={busy || needsText} onClick={() => void send()} data-review-send>
+            Send review
+          </Button>
+          <Button onClick={close}>Cancel</Button>
+        </div>
+      </div>
+    </Sheet>
+  );
+}

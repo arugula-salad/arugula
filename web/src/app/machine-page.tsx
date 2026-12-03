@@ -249,6 +249,21 @@ export async function newShell(id: string, session: AppSession | null): Promise<
   return startShell(h.name, (method, path, body) => fleet.request(h.name, method, path, body));
 }
 
+/** A pull request (`owner/repo#N`) as a forge block on the reader's first
+ * own machine that answers, to review it there (Arugula #1800: a place
+ * pane's Review, until the pane reviews in place, #1808). */
+export async function openForge(pr: string, session: AppSession | null): Promise<{ machine: string; pane: number }> {
+  const { machines } = await boot(session);
+  // With no session, the home daemon's own page: its machine (as `hostById`).
+  const fleet = machines.fleet.list;
+  const h = fleet.find((h) => h.id && !h.owner && h.state === "connected") ?? (session ? undefined : fleet.find((h) => h.name === directory.home));
+  if (!h) throw new Error("none of your machines is online");
+  const res = await machines.fleet.request(h.name, "POST", "/api/blocks", { type: "forge", config: { pr }, local: true });
+  const v = await res.json<{ block?: number; error?: string }>().catch(() => null);
+  if (!res.ok || typeof v?.block !== "number") throw new Error(v?.error ?? `${h.name} said ${res.status}`);
+  return { machine: h.id ?? h.name, pane: v.block };
+}
+
 /** A machine's name, by control's id. */
 export const machineName = (id: string) => hostOf(id);
 

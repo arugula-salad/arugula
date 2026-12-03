@@ -4191,6 +4191,23 @@ button.diff-why-run {
   }
 }
 
+/* #1800: a line's "+" (on hover or focus) opens a comment box under it. */
+.dl-add {
+  width: 1.4em;
+  color: var(--accent);
+  background: none;
+  border: none;
+  opacity: 0;
+}
+.dl:hover .dl-add,
+.dl-add:focus-visible {
+  opacity: 1;
+}
+.pr-line-note {
+  padding: 6px 8px;
+  border-left: 2px solid var(--review);
+}
+
 /* Syntax colors (blocks/code.ts's classes, and chat's): the same tokens as
    the file block's and the editor block's (editor-theme.ts). */
 .hl-k {

@@ -145,11 +145,14 @@ fn github_event(e: ReviewEvent) -> &'static str {
 }
 
 /// A local draft as the platform takes it: comments and reviews. `None`
-/// for a merge, a rerun or live updates, which stay on the block.
+/// for a merge, a rerun or live updates, which stay on the block, and for
+/// a review with line comments (#1800): the platform's draft has no place
+/// for them yet, so it waits on the block, and is sent from its card.
 pub fn new_draft(repo: &str, number: u64, d: &Draft) -> Option<NewDraft> {
     let (kind, event, body) = match &d.write {
         Write::Comment { body } => ("comment", None, body.clone()),
-        Write::Review { event, body } => ("review", Some(github_event(*event)), body.clone().unwrap_or_default()),
+        Write::Review { comments, .. } if !comments.is_empty() => return None,
+        Write::Review { event, body, .. } => ("review", Some(github_event(*event)), body.clone().unwrap_or_default()),
         Write::Merge { .. } | Write::Rerun | Write::Live { .. } => return None,
     };
     Some(NewDraft {
@@ -229,6 +232,8 @@ pub fn shown(d: &ForgeDraft, author: &str, error: Option<String>) -> Option<Draf
                 _ => ReviewEvent::Comment,
             },
             body: Some(body).filter(|b| !b.is_empty()),
+            comments: Vec::new(),
+            commit: None,
         },
         _ => return None,
     };
@@ -280,10 +285,25 @@ mod tests {
         assert_eq!(c.import_key.as_deref(), Some("acme/app#7/d17"));
         let again = new_draft("acme/app", 7, &draft("d17", Write::Comment { body: "lgtm".into() })).unwrap();
         assert_eq!(again.import_key, c.import_key, "the same key on a second try");
-        let r =
-            new_draft("acme/app", 7, &draft("d18", Write::Review { event: ReviewEvent::Approve, body: None })).unwrap();
+        let r = new_draft(
+            "acme/app",
+            7,
+            &draft("d18", Write::Review { event: ReviewEvent::Approve, body: None, comments: vec![], commit: None }),
+        )
+        .unwrap();
         assert_eq!((r.kind.as_str(), r.event.as_deref(), r.body.as_str()), ("review", Some("APPROVE"), ""));
-        for w in [Write::Merge { style: None }, Write::Rerun, Write::Live { on: true }] {
+        let lines = Write::Review {
+            event: ReviewEvent::Comment,
+            body: None,
+            comments: vec![arugula_proto::forge::LineComment {
+                path: "a.rs".into(),
+                line: 3,
+                side: Default::default(),
+                body: "why?".into(),
+            }],
+            commit: None,
+        };
+        for w in [Write::Merge { style: None }, Write::Rerun, Write::Live { on: true }, lines] {
             assert!(new_draft("acme/app", 7, &draft("d19", w)).is_none());
         }
     }
@@ -301,7 +321,15 @@ mod tests {
             ..ForgeDraft::default()
         };
         let s = shown(&d, "Jake", None).unwrap();
-        assert_eq!(s.write, Write::Review { event: ReviewEvent::RequestChanges, body: Some("split it".into()) });
+        assert_eq!(
+            s.write,
+            Write::Review {
+                event: ReviewEvent::RequestChanges,
+                body: Some("split it".into()),
+                comments: vec![],
+                commit: None
+            }
+        );
         assert_eq!((s.by.as_str(), s.at_ms, s.status), ("mcp:codex", 9, DraftStatus::Waiting));
         d.agent = None;
         d.kind = "comment".into();

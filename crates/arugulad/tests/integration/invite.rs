@@ -766,6 +766,57 @@ async fn a_teams_other_owner_cant_share_a_doc_or_read_its_link() {
     }
 }
 
+/// #1796: an agent's invite is this machine's own account's. A team's other
+/// owner is `owner` to the mux, but its card, read or answered by `call` or
+/// the act route, is refused them, and the card stays; the machine's own
+/// account, through the same kind of channel, reads it and declines it.
+#[cfg(feature = "labs")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_teams_other_owner_cant_answer_or_read_an_agents_invite() {
+    let w = world_where(TeamRole::Owner);
+    w.fake.lock().unwrap().team = Some(w.t1.clone());
+    w.fake.lock().unwrap().team_box = true;
+    let d = w.daemon(true);
+    let (pane, _) = first(&d);
+    w.route(&w.bea);
+    let r = std::thread::scope(|t| {
+        t.spawn(|| Mcp::bridge(&d, Some(pane)).call("invite_person", json!({ "who": "bea", "note": "the flaky test" })))
+            .join()
+            .unwrap()
+    })
+    .unwrap();
+    let block = r["block"].as_u64().unwrap();
+    let card =
+        || d.get("/api/panes").as_array().unwrap().iter().find(|p| p["id"] == block).map(|p| p["ask"].clone()).unwrap();
+    d.wait_for("the card", || !card().is_null());
+    let id = card()["id"].clone();
+
+    let (mut dee, dee_ch) = channel(&d, &w.daemon, &w.dee.keys).await;
+    let (mut alex, alex_ch) = channel(&d, &w.daemon, &w.alex).await;
+    let only = "only the session's owner sends or declines an invite";
+    let act = json!({ "action": "answer", "pane": block, "id": id, "content": { "role": "viewer" } });
+    let (status, r) = channel_post(&mut dee, &dee_ch, "/api/attention/act", act).await;
+    assert_eq!(status, 403, "act: {r}");
+    assert!(r.to_string().contains(only), "act: {r}");
+    for method in ["state", "drafts", "answer", "decline"] {
+        let path = format!("/api/blocks/{block}/call/{method}");
+        let (status, r) = channel_post(&mut dee, &dee_ch, &path, json!({ "id": id })).await;
+        assert_eq!(status, 403, "{method}: {r}");
+        assert!(r.to_string().contains(only), "{method}: {r}");
+    }
+    assert_eq!(card()["id"], id, "the card is still there");
+    assert!(w.bea.got(&w.fake).is_empty(), "nothing was sent");
+
+    for method in ["state", "drafts"] {
+        let path = format!("/api/blocks/{block}/call/{method}");
+        let (status, r) = channel_post(&mut alex, &alex_ch, &path, json!({})).await;
+        assert_eq!(status, 200, "alex {method}: {r}");
+    }
+    let path = format!("/api/blocks/{block}/call/decline");
+    let (status, r) = channel_post(&mut alex, &alex_ch, &path, json!({ "id": id })).await;
+    assert_eq!(status, 200, "alex declines: {r}");
+}
+
 /// A Doc in this machine's library, as one made before it joined a team
 /// leaves it: `doc new` on a team's machine makes the team's (Arugula #862).
 #[cfg(feature = "labs")]

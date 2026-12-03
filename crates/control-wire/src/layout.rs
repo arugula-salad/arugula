@@ -179,9 +179,21 @@ pub enum PaneKind {
     /// The Inbox, filtered (`ref` an [`InboxFilter`], `all` for all of it;
     /// Arugula #1648).
     Inbox,
+    /// A block on a machine (`ref` its pane, `%N`, with `machine`), drawn
+    /// by its own kind's view, as on the machine (Arugula #1799). Which
+    /// block kinds a place shows this way is their `KINDS` row's `place`.
+    Block,
     /// A kind this side doesn't know yet.
     #[serde(other)]
     Other,
+}
+
+impl PaneKind {
+    /// Its `ref` is a pane on its machine, `%N`: a terminal, a prompt or a
+    /// block, drawn live from that machine.
+    pub fn is_machine_pane(self) -> bool {
+        matches!(self, PaneKind::Terminal | PaneKind::Prompt | PaneKind::Block)
+    }
 }
 
 /// The words an Inbox pane's filter may use for what an item is about
@@ -328,7 +340,7 @@ pub struct Pane {
     #[cfg_attr(feature = "ts", ts(rename = "ref"))]
     pub target: String,
     pub title: String,
-    /// The machine its source is on (a terminal, a preview, a prompt).
+    /// The machine its source is on (a terminal, a preview, a prompt, a block).
     #[serde(default)]
     pub machine: Option<String>,
     /// Its last state, one line, as it was last shown: what a page shows
@@ -1118,6 +1130,14 @@ mod tests {
     #[test]
     fn an_inbox_pane_is_a_pane_kind() {
         assert_eq!(serde_json::to_value(PaneKind::Inbox).unwrap(), "inbox");
+    }
+
+    /// Arugula #1799: a machine's block is placed as itself, by its `%N`.
+    #[test]
+    fn a_block_pane_is_a_pane_on_its_machine() {
+        assert_eq!(serde_json::to_value(PaneKind::Block).unwrap(), "block");
+        assert!(PaneKind::Block.is_machine_pane() && PaneKind::Prompt.is_machine_pane());
+        assert!(!PaneKind::Preview.is_machine_pane() && !PaneKind::Doc.is_machine_pane());
     }
 
     #[test]

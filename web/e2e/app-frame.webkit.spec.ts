@@ -78,10 +78,10 @@ test.describe("on a computer", () => {
 test.describe("on an iPhone", () => {
   test.use({ ...iphone, viewport: { width: 390, height: 844 } });
 
-  test("the five places are a bar along the bottom, the Inbox a bell in the top bar, and no page scrolls sideways", async ({ page }) => {
+  test("the places are a bar along the bottom (Home, Boards, Chat, More), the Inbox a bell in the top bar, and no page scrolls sideways", async ({ page }) => {
     await openApp(page, () => `/p/${P}/boards`);
     await expect(page.locator("[data-rail]")).toHaveCount(0);
-    expect(await hooks(page, "[data-phone-tabs] > *", "tab")).toEqual(["overview", "boards", "docs", "machines", "chat"]);
+    expect(await hooks(page, "[data-phone-tabs] > *", "tab")).toEqual(["overview", "boards", "new", "chat", "more"]);
     await expect(page.locator("[data-phone-tabs] [data-tab-boards]")).toHaveAttribute("aria-current", "page");
     const bell = page.locator("[data-platform-bar] [data-phone-inbox]");
     await expect(bell.locator("[data-count]")).toHaveText("4");

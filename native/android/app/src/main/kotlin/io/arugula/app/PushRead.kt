@@ -58,7 +58,8 @@ sealed interface PushRead {
         /**
          * Where a tap goes, as the app's links can say it: an Inbox item
          * opens at its entry and is marked seen (Shell.kt); a deploy waits
-         * in the Inbox; a pane is on Machines and a room in Chat.
+         * in the Inbox; a pane opens at its own link (Arugula #1693) and a
+         * room in Chat.
          */
         fun link(said: JSONObject): String? {
             val inbox = said.obj("inbox")
@@ -66,7 +67,7 @@ sealed interface PushRead {
             return when {
                 !item.isNullOrEmpty() -> "arugula://inbox/" + URLEncoder.encode(item, "UTF-8").replace("+", "%20")
                 said.str("deploy")?.startsWith("dep_") == true -> "arugula://inbox"
-                said.str("daemon") != null && (said.int("pane") ?: 0) > 0 -> "arugula://machines"
+                !said.str("daemon").isNullOrEmpty() && (said.int("pane") ?: 0) > 0 -> PaneLink(said.str("daemon")!!, said.int("pane")!!).url
                 said.obj("chat")?.str("room") != null || inbox?.str("room") != null -> "arugula://chat"
                 inbox != null -> "arugula://inbox"
                 else -> null

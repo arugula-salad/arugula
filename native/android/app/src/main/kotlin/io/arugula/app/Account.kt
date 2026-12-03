@@ -239,8 +239,8 @@ fun FeedbackSheet(heading: Heading, onDismiss: () -> Unit) {
 }
 
 
-/** Where Settings starts: the app's sign-in as kept, the hand-over's code and where the page may go in the web view. */
-private class SettingsStart(val session: WebSession, val stored: String, val code: String, val hosts: Set<String>)
+/** Where a web page starts: the app's sign-in as kept, the hand-over's code, the page and where it may go in the web view. */
+private class SettingsStart(val session: WebSession, val stored: String, val code: String, val hosts: Set<String>, val to: String)
 
 /**
  * Settings, the web's page, in a web view (Arugula #1420): the app asks
@@ -250,7 +250,11 @@ private class SettingsStart(val session: WebSession, val stored: String, val cod
  * ends that web session.
  */
 @Composable
-fun SettingsScreen(api: Api) {
+fun SettingsScreen(api: Api) = WebPageScreen(api, "Settings", "/settings", "settings")
+
+/** One of the web's pages, [path], signed in as Settings is: Running, from a phone's More (Arugula #1814). */
+@Composable
+fun WebPageScreen(api: Api, title: String, path: String, tag: String) {
     val context = LocalContext.current
     var start by remember { mutableStateOf<SettingsStart?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -263,14 +267,14 @@ fun SettingsScreen(api: Api) {
         try {
             val platform = platformOrigin(s.url.toString())?.let { Uri.parse(it).host }
             val code = api.post("/api/handoff").str("code") ?: return@LaunchedEffect run { problem = "Control didn't hand the sign-in over." }
-            start = SettingsStart(s, stored, code, setOfNotNull(s.url.host, platform))
+            start = SettingsStart(s, stored, code, setOfNotNull(s.url.host, platform), path)
         } catch (e: Exception) {
             loading = false
             problem = describe(e)
         }
     }
-    Column(Modifier.fillMaxSize().testTag("settings")) {
-        DetailBar("Settings")
+    Column(Modifier.fillMaxSize().testTag(tag)) {
+        DetailBar(title)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             start?.let { st ->
                 SettingsWebView(
@@ -281,6 +285,7 @@ fun SettingsScreen(api: Api) {
                         problem = e
                     },
                     outside = { browse(context, it) },
+                    tag = "$tag-web",
                 )
             }
             if (loading && problem == null) Loading()
@@ -291,7 +296,7 @@ fun SettingsScreen(api: Api) {
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun SettingsWebView(start: SettingsStart, finished: () -> Unit, failed: (String) -> Unit, outside: (String) -> Unit) {
+private fun SettingsWebView(start: SettingsStart, finished: () -> Unit, failed: (String) -> Unit, outside: (String) -> Unit, tag: String) {
     val onFinished by rememberUpdatedState(finished)
     val onFailed by rememberUpdatedState(failed)
     val onOutside by rememberUpdatedState(outside)
@@ -317,14 +322,13 @@ private fun SettingsWebView(start: SettingsStart, finished: () -> Unit, failed: 
                     override fun onPageFinished(view: WebView, url: String?) = onFinished()
 
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                        if (request.isForMainFrame) onFailed(error.description?.toString() ?: "Settings didn't load.")
+                        if (request.isForMainFrame) onFailed(error.description?.toString() ?: "The page didn't load.")
                     }
                 }
                 val cookies = CookieManager.getInstance()
                 cookies.setAcceptCookie(true)
                 cookies.setAcceptThirdPartyCookies(this, false)
-                // The code is hex: nothing in it to escape.
-                postUrl("$base/auth/handoff", "code=${start.code}&to=%2Fsettings".toByteArray())
+                postUrl("$base/auth/handoff", handoffBody(start.code, start.to).toByteArray())
             }
         },
         onRelease = { view ->
@@ -332,7 +336,7 @@ private fun SettingsWebView(start: SettingsStart, finished: () -> Unit, failed: 
             view.destroy()
             endWebSession(base, start)
         },
-        modifier = Modifier.fillMaxSize().testTag("settings-web"),
+        modifier = Modifier.fillMaxSize().testTag(tag),
     )
 }
 

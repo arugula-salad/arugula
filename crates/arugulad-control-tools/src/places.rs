@@ -38,9 +38,9 @@ pub(crate) const SHOW: Kind = Kind {
 pub struct ShowPlaceArgs {
     /// board brd_... or overview (overview prj_... for another project).
     pub place: String,
-    /// What the pane shows: doc, pr, preview, run, terminal, card, prompt (a blocked agent's permission or question, answered there), room, board, issue or inbox (their Inbox, filtered).
+    /// What the pane shows: doc, pr, preview, run, terminal, card, prompt (a blocked agent's permission or question, answered there), room, board, issue, inbox (their Inbox, filtered) or block (a board, file, Changes, PR or embed block here, drawn as it is here).
     pub pane: String,
-    /// What it is, by pane: a Doc's id (a team's pdc_…, or one kept on this machine), OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane or agent: checked), iss_... (a card), a room's id, brd_..., an Inbox filter, or the waiting pane's %N. An inbox's ref is space-separated words, or all (alone) for all of it: review_requested, checks_failed, changes_requested, mentioned, assigned, done, project:prj_..., repo:OWNER/NAME; words of a kind are alternatives, kinds all apply (review_requested repo:acme/web: reviews waiting on them, in that repo). Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.
+    /// What it is, by pane: a Doc's id (a team's pdc_…, or one kept on this machine), OWNER/REPO#N (a PR, or an issue), a URL or port, run_..., %N (a shell, command pane, agent or block: checked), iss_... (a card), a room's id, brd_..., an Inbox filter, or the waiting pane's %N. An inbox's ref is space-separated words, or all (alone) for all of it: review_requested, checks_failed, changes_requested, mentioned, assigned, done, project:prj_..., repo:OWNER/NAME; words of a kind are alternatives, kinds all apply (review_requested repo:acme/web: reviews waiting on them, in that repo). Terminal with no ref opens a new shell for your person here; send_input types into it; they press Enter.
     #[serde(rename = "ref", default)]
     pub target: String,
     /// Its title, one line.
@@ -60,7 +60,7 @@ pub struct ShowPlaceArgs {
     /// For a while, in place of one of the place's own panes (its name, such as boards); closing yours puts it back.
     #[serde(default)]
     pub in_place_of: Option<String>,
-    /// The machine its source is on, for terminal, preview and prompt. Default: this one.
+    /// The machine its source is on, for terminal, preview, prompt and block. Default: this one.
     #[serde(default)]
     pub machine: Option<String>,
 }
@@ -86,7 +86,7 @@ async fn place_of(c: &Call<'_>, asked: &str) -> Result<String, String> {
 fn kind_of(s: &str) -> Result<PaneKind, String> {
     match serde_json::from_value(json!(s.trim())) {
         Ok(PaneKind::Other) | Err(_) => Err(format!(
-            "pane is doc, pr, preview, run, terminal, card, prompt, room, board, issue or inbox, not {s:?}"
+            "pane is doc, pr, preview, run, terminal, card, prompt, room, board, issue, inbox or block, not {s:?}"
         )),
         Ok(k) => Ok(k),
     }
@@ -107,28 +107,32 @@ fn line(what: &str, s: &str) -> Result<String, String> {
 }
 
 /// What a block is, in an agent's words, and the pane kind that shows it as
-/// itself (none: a name for another pane is all there is to suggest).
+/// itself: its `KINDS` row's `place` (none: a name for another pane is all
+/// there is to suggest).
 fn block_is(t: BlockType) -> (&'static str, Option<&'static str>) {
-    match t {
-        BlockType::Terminal => ("a shell", Some("terminal")),
-        BlockType::Browser => ("a browser block", Some("preview")),
-        BlockType::Agent => ("an agent block", Some("prompt")),
-        BlockType::Chat => ("a chat block", None),
-        BlockType::Editor => ("an editor block", None),
-        BlockType::Diff => ("a Changes block", None),
-        BlockType::File => ("a file block", None),
-        BlockType::Forge => ("a PR or issue block", Some("pr")),
-        BlockType::Doc => ("a Doc", Some("doc")),
-        BlockType::Board => ("a board block", None),
-        BlockType::TeamChat => ("a team chat block", None),
-        _ => ("another kind of block", None),
-    }
+    let what = match t {
+        BlockType::Terminal => "a shell",
+        BlockType::Browser => "a browser block",
+        BlockType::Agent => "an agent block",
+        BlockType::Chat => "a chat block",
+        BlockType::Editor => "an editor block",
+        BlockType::Diff => "a Changes block",
+        BlockType::File => "a file block",
+        BlockType::Forge => "a PR or issue block",
+        BlockType::Doc => "a Doc",
+        BlockType::Board => "a board block",
+        BlockType::TeamChat => "a team chat block",
+        BlockType::Embed => "an embed block",
+        _ => "another kind of block",
+    };
+    (what, t.spec().place)
 }
 
 /// Whether the pane or block `info` can be shown as `kind`, for the kinds whose
 /// source is a pane on this machine: a terminal is a shell, a run's pane a
 /// command pane (a terminal), a prompt an agent (or a terminal, whose Claude
-/// Code asked). Else what it is, and what to show it as.
+/// Code asked), a block one whose kind a place draws as itself (#1799).
+/// Else what it is, and what to show it as.
 fn pane_fits(kind: PaneKind, target: &str, info: &PaneInfo) -> Result<(), String> {
     let (what, want, name) = match kind {
         PaneKind::Terminal => (info.kind == BlockType::Terminal, "a terminal", "a shell"),
@@ -138,6 +142,7 @@ fn pane_fits(kind: PaneKind, target: &str, info: &PaneInfo) -> Result<(), String
             "a prompt",
             "an agent block",
         ),
+        PaneKind::Block => (info.kind.spec().place == Some("block"), "a block", "a block a place draws"),
         _ => return Ok(()),
     };
     if what {
@@ -152,6 +157,7 @@ fn a_name(kind: PaneKind) -> &'static str {
     match kind {
         PaneKind::Terminal => "terminal",
         PaneKind::Run => "run",
+        PaneKind::Block => "block",
         _ => "prompt",
     }
 }
@@ -166,7 +172,7 @@ fn on_this_machine(c: &Call<'_>, machine: Option<&str>) -> bool {
 /// The pane a terminal, run or prompt ref names, on this machine, and
 /// whether it fits.
 async fn check_ref(c: &Call<'_>, kind: PaneKind, target: &str) -> Result<(), String> {
-    if !matches!(kind, PaneKind::Terminal | PaneKind::Run | PaneKind::Prompt) || target.starts_with("run_") {
+    if !(kind.is_machine_pane() || kind == PaneKind::Run) || target.starts_with("run_") {
         return Ok(());
     }
     let machine = c.app().control.enrolled().map(|e| e.saved.cert.name.clone());
@@ -219,6 +225,20 @@ fn said(e: CloudRefused) -> String {
             "Arugula cloud doesn't take panes on places yet, or there's no such place".into()
         }
         e => e.to_string(),
+    }
+}
+
+/// What a refusal of a pane of `kind` says: a cloud from before `block`
+/// panes (#1799) reads one as a kind it doesn't know, and refuses it
+/// naming the kinds it has, which leave `block` out.
+fn said_for(kind: PaneKind, e: CloudRefused) -> String {
+    match e {
+        CloudRefused::Said { status: 400, ref said, .. }
+            if kind == PaneKind::Block && said.contains("a pane is a") && !said.contains("block") =>
+        {
+            "this Arugula cloud doesn't place blocks yet: show it another way (a board by its brd_..., a PR by OWNER/REPO#N), or wait for the cloud to update".into()
+        }
+        e => said(e),
     }
 }
 
@@ -337,7 +357,7 @@ pub(crate) async fn show_place(c: &Call<'_>, a: ShowPlaceArgs) -> Out {
             if let Some(id) = opened {
                 let _ = c.app().mux.api(|r| Api::Close(id, r)).await;
             }
-            return Err(said(e));
+            return Err(said_for(kind, e));
         }
     };
     let got: LayoutChanged = serde_json::from_value(v).map_err(|e| format!("Arugula cloud answered oddly: {e}"))?;
@@ -420,9 +440,9 @@ mod tests {
     fn a_terminal_is_a_shell_and_a_refusal_says_what_it_is() {
         assert_eq!(pane_fits(PaneKind::Terminal, "%12", &info(BlockType::Terminal)), Ok(()));
         let e = pane_fits(PaneKind::Terminal, "%12", &info(BlockType::Diff)).unwrap_err();
-        assert_eq!(e, "%12 is a Changes block, not a terminal: name a shell");
+        assert_eq!(e, "%12 is a Changes block, not a terminal: show it as block, or name a shell");
         let e = pane_fits(PaneKind::Terminal, "%12", &info(BlockType::Forge)).unwrap_err();
-        assert!(e.contains("show it as pr, or name a shell"), "{e}");
+        assert!(e.contains("show it as block, or name a shell"), "{e}");
         let e = pane_fits(PaneKind::Terminal, "%12", &info(BlockType::Agent)).unwrap_err();
         assert!(e.contains("show it as prompt"), "{e}");
     }
@@ -435,6 +455,43 @@ mod tests {
         assert!(pane_fits(PaneKind::Run, "%12", &info(BlockType::Diff)).is_err());
         // The kinds with no pane here aren't checked.
         assert_eq!(pane_fits(PaneKind::Doc, "%12", &info(BlockType::Diff)), Ok(()));
+    }
+
+    /// Arugula #1799: a place draws a block whose `KINDS` row says `block`,
+    /// and says what to show any other as.
+    #[test]
+    fn a_block_is_one_a_place_draws() {
+        for t in [BlockType::Board, BlockType::File, BlockType::Diff, BlockType::Forge, BlockType::Embed] {
+            assert_eq!(pane_fits(PaneKind::Block, "%12", &info(t)), Ok(()), "{t:?}");
+        }
+        let e = pane_fits(PaneKind::Block, "%12", &info(BlockType::Agent)).unwrap_err();
+        assert_eq!(e, "%12 is an agent block, not a block: show it as prompt, or name a block a place draws");
+        let e = pane_fits(PaneKind::Block, "%12", &info(BlockType::Editor)).unwrap_err();
+        assert_eq!(e, "%12 is an editor block, not a block: name a block a place draws");
+        assert_eq!(kind_of("block"), Ok(PaneKind::Block));
+    }
+
+    /// Every kind's place is a pane kind a place takes.
+    #[test]
+    fn every_place_is_a_pane_kind() {
+        for k in arugula_proto::block_kind::KINDS {
+            if let Some(p) = k.place {
+                assert_eq!(kind_of(p).map(|_| ()), Ok(()), "{:?}'s place {p}", k.kind);
+            }
+        }
+    }
+
+    /// A cloud from before `block` panes refuses one as a kind it doesn't
+    /// know: the agent is told so, not the cloud's list of kinds.
+    #[test]
+    fn an_old_cloud_says_it_doesnt_place_blocks_yet() {
+        let old = || CloudRefused::Said {
+            status: 400,
+            said: "a pane is a doc, pr, preview, run, terminal, card, prompt, room, board, issue or inbox".into(),
+            reason: None,
+        };
+        assert!(said_for(PaneKind::Block, old()).starts_with("this Arugula cloud doesn't place blocks yet"));
+        assert!(said_for(PaneKind::Doc, old()).contains("a pane is a doc"), "another kind's refusal is as said");
     }
 
     #[test]

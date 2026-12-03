@@ -1,15 +1,15 @@
 // The Overview on a phone, either way up (Arugula #1714), as a machine's
 // panes are (#815): one pane at a time, the whole screen under the bars,
-// a swipe sideways to the next or previous: the chief of staff first, then
-// Needs you, Boards and the tabs the chief of staff placed (a stand-up,
-// usage, weekly). The row under the top bar names the pane (a menu of them
+// a swipe sideways to the next or previous: Home first (Arugula #1813),
+// then the chief of staff, Needs you, Boards and the tabs the chief of
+// staff placed (a stand-up, usage, weekly). The row under the top bar names the pane (a menu of them
 // all) with the machine's dots. At a desktop's width it's as it was: its
 // tabs over the panes, Needs you and the panel beside them. On the
 // Overview's fixture (./overview-fixture.ts), its layout made up
 // (./place-layout-fake.ts).
 import { writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { overview, P, say } from "./overview-fixture";
+import { overview, OV_FIRST, ovView, P, say } from "./overview-fixture";
 import { fakeLayouts } from "./place-layout-fake";
 
 test.use({ permissions: ["local-network-access"] });
@@ -48,7 +48,7 @@ for (const size of PHONES)
   test.describe(size.name, () => {
     test.use({ viewport: size.viewport, hasTouch: true, isMobile: true });
 
-    test("one pane at a time, the whole screen: the chief of staff first, a swipe to Needs you, Boards and each placed tab", async ({ page }, info) => {
+    test("one pane at a time, the whole screen: Home first, a swipe to the chief of staff, Needs you, Boards and each placed tab", async ({ page }, info) => {
       test.setTimeout(90_000);
       const tabs = await open(page);
       const pager = page.locator("[data-ov-pager]");
@@ -65,14 +65,24 @@ for (const size of PHONES)
         await touch("touchEnd", 8);
         await page.waitForTimeout(400);
       };
-      const ORDER = ["ov:chief", "ov:needs", "home", ...tabs];
+      const ORDER = ["ov:home", "ov:chief", "ov:needs", "home", ...tabs];
 
-      // The chief of staff first, the whole screen under the bars; the row says where, and that Needs you has one.
+      // It opens on its first pane; Home is the first of them all.
+      await shown(OV_FIRST);
+      await ovView(page, "Home");
+      await expect(page.locator("[data-ov-pager-pos] .pane-count")).toHaveText(`1/${ORDER.length}`);
+      await expect(page.locator("[data-home]")).toBeVisible();
+      // The first: nothing before it, so a swipe back rubber-bands.
+      await swipe(250);
+      await shown("ov:home");
+      await swipe(-250);
+
+      // The chief of staff, the whole screen under the bars; the row says where, and that Needs you has one.
       await shown("ov:chief");
       await expect(page.locator("[data-ov-pager-name]")).toContainText("Chief of staff");
       await expect(page.locator("[data-ov-pager-needs]")).toHaveText("· Needs you 1");
       await expect(page.locator("[data-ov-pager-pos] .pane-dots i")).toHaveCount(ORDER.length);
-      await expect(page.locator("[data-ov-pager-pos] .pane-count")).toHaveText(`1/${ORDER.length}`);
+      await expect(page.locator("[data-ov-pager-pos] .pane-count")).toHaveText(`2/${ORDER.length}`);
       const panel = page.locator("[data-kit=panel]");
       await expect(panel).toBeVisible();
       const [p, vp] = [(await pager.boundingBox())!, page.viewportSize()!];
@@ -82,14 +92,10 @@ for (const size of PHONES)
       expect((await panel.boundingBox())!.y).toBeLessThan(vp.height / 2);
       await page.screenshot({ path: info.outputPath("overview-phone-chief.png") });
 
-      // The first: nothing before it, so a swipe back rubber-bands.
-      await swipe(250);
-      await shown("ov:chief");
-
       await swipe(-250);
       await shown("ov:needs");
       await expect(page.locator('[data-need-item="fy_standup"]')).toBeVisible();
-      await expect(page.locator("[data-ov-pager-pos] .pane-count")).toHaveText(`2/${ORDER.length}`);
+      await expect(page.locator("[data-ov-pager-pos] .pane-count")).toHaveText(`3/${ORDER.length}`);
       await expect(page.locator("[data-ov-pager-needs]")).toHaveCount(0);
       await page.screenshot({ path: info.outputPath("overview-phone-needs.png") });
 

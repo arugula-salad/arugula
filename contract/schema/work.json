@@ -2033,6 +2033,26 @@
       ],
       "type": "object"
     },
+    "DismissAsk": {
+      "description": "One ask or card a [`Proposal::DismissAsks`] card dismisses, and why\nthat one.",
+      "properties": {
+        "ask": {
+          "description": "A board ask's `ask_…`, or an approval card's or to-do's `prp_…`.",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why it's no longer wanted, on one line, at most\n`boards::ASK_NOTE_MAX` characters: kept as the withdrawn ask's note.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ask"
+      ],
+      "type": "object"
+    },
     "Doc": {
       "description": "A Doc, without its sections: a list's row, and a view's head.",
       "properties": {
@@ -4363,6 +4383,30 @@
           "required": [
             "action",
             "what"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Dismiss these of its person's Needs you items (Arugula #1745), as\nthe chief of staff judged them no longer wanted (answered in chat,\ndecided elsewhere): open board asks, and agents' approval cards and\nto-dos. **Approve** takes each back as the person, with its `why`\nkept: an ask as #1627's withdraw does, a card cancelled; never as an\nanswer. One already closed is left. 1 to [`PROPOSAL_DISMISS_MAX`].",
+          "properties": {
+            "action": {
+              "const": "dismiss_asks",
+              "type": "string"
+            },
+            "asks": {
+              "items": {
+                "$ref": "#/$defs/DismissAsk"
+              },
+              "type": "array"
+            },
+            "why": {
+              "default": "",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "asks"
           ],
           "type": "object"
         }
