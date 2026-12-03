@@ -78,6 +78,62 @@ class ProposalReadTest {
         assertNull(cardPage("https://c.example", "dm_cos", 2, null))
     }
 
+    @Test
+    fun aRunBoardCardNamesTheBoardTheLeadAndItsMachine() {
+        val read = ProposalRead.of(
+            JSONObject(
+                """{"room":"dm_cos","seq":3,"asker_name":"Sam","open":true,"mine":true,"proposal":{"id":"prp_2","action":"run_board","why":"w","state":"open",
+                 "answered_by_name":null,"outcome":null,"run":{"board":"brd_1","board_title":"Launch","lead_machine":{"id":"m1","name":"dust"},
+                 "machines":[{"id":"m1","name":"dust"},{"id":"m2","name":"ash"},{"id":"m3","name":"oak"}],"cap":3,"repo":"acme/app",
+                 "checkouts":[{"machine":"m1","repo":"acme/app"},{"machine":"m2"}]}}}""",
+            ),
+        )
+        val lines = read.proposal!!.run!!.lines
+        assertEquals(
+            listOf(
+                "Lead Launch",
+                "Lead: a new session on dust · in acme/app",
+                "Issue agents on dust, ash, oak · up to 3 at once",
+                "No clone of acme/app on ash: no issue agent starts there",
+                "Couldn't ask oak for a clone of acme/app",
+                "Until the board closes",
+            ),
+            lines.map { it.text },
+        )
+        assertEquals(ProposalRead.RunLine.Tone.Bad, lines[3].tone)
+    }
+
+    @Test
+    fun aRunningSessionLeadsReplacingTheOldLead() {
+        val run = ProposalRead.runOf(
+            JSONObject(
+                """{"board":"brd_1","board_title":"","lead_machine":{"id":"m1","name":"dust"},"session":"cos","replaces":"old on ash",
+                 "machines":[{"id":"m1","name":"dust"}],"cap":1,"lapse_days":7,"checkouts":[]}""",
+            ),
+        )
+        assertEquals(
+            listOf("Lead brd_1", "Lead: cos on dust", "Instead of old on ash, whose schedules move over", "Issue agents on dust · up to 1 at once", "For 7 days, or until the board closes"),
+            run.lines.map { it.text },
+        )
+    }
+
+    @Test
+    fun noCloneOnTheLeadsMachineSaysItWontStart() {
+        val run = ProposalRead.runOf(
+            JSONObject(
+                """{"board":"b","board_title":"B","lead_machine":{"id":"m1","name":"dust"},"machines":[{"id":"m1","name":"dust"}],"cap":2,"lapse_days":1,
+                 "repo":"acme/app","checkouts":[{"machine":"m1","repo":null}]}""",
+            ),
+        )
+        assertEquals(ProposalRead.RunLine("Lead: a new session on dust · no clone of acme/app there, so it won't start", ProposalRead.RunLine.Tone.Bad), run.lines[1])
+        assertEquals("For 1 day, or until the board closes", run.lines.last().text)
+    }
+
+    @Test
+    fun aStartCardHasNoRunLines() {
+        assertNull(proposal("open").run)
+    }
+
     private fun message(author: String?, via: String?) = ChatMessage(1, 0, author, "", "", null, false, false, null, via, emptyList(), emptyList())
 
     @Test

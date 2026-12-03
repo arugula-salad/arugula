@@ -32,6 +32,44 @@ func checkProposals() throws {
         let p = try proposal(gone, by: nil)
         checkProposal(p.word == "withdrawn" && p.line == "Its agent withdrew it.", "\(gone) reads withdrawn, never approved")
     }
+    try checkRunBoard()
     checkProposal(cardPage(base: "https://c.example", room: "dm_cos", seq: 2, project: "t")?.absoluteString == "https://c.example/p/t/chat/dm_cos?msg=2", "a card links to its page on the web")
     checkProposal(cardPage(base: nil, room: "dm_cos", seq: 2, project: "t") == nil, "no link where control's address isn't known")
+}
+
+/// A run_board card names the board, its lead and the lead's machine (Arugula #1862), as the web's RunLines does.
+func checkRunBoard() throws {
+    let read = try JSONDecoder().decode(ProposalRead.self, from: Data(#"""
+        {"room":"dm_cos","seq":3,"asker_name":"Sam","open":true,"mine":true,"proposal":{"id":"prp_2","action":"run_board","why":"w","state":"open",
+         "answered_by_name":null,"outcome":null,"run":{"board":"brd_1","board_title":"Launch","lead_machine":{"id":"m1","name":"dust"},
+         "machines":[{"id":"m1","name":"dust"},{"id":"m2","name":"ash"},{"id":"m3","name":"oak"}],"cap":3,"repo":"acme/app",
+         "checkouts":[{"machine":"m1","repo":"acme/app"},{"machine":"m2"}]}}}
+        """#.utf8))
+    let lines = read.proposal?.run?.lines ?? []
+    checkProposal(lines.map(\.text) == [
+        "Lead Launch",
+        "Lead: a new session on dust · in acme/app",
+        "Issue agents on dust, ash, oak · up to 3 at once",
+        "No clone of acme/app on ash: no issue agent starts there",
+        "Couldn't ask oak for a clone of acme/app",
+        "Until the board closes",
+    ], "a run_board card names the board, the lead's machine, the agents' machines and the cap")
+    checkProposal(lines[3].tone == .bad, "a machine with no clone reads bad")
+    let run = try JSONDecoder().decode(ProposalRead.Run.self, from: Data(#"""
+        {"board":"brd_1","board_title":"","lead_machine":{"id":"m1","name":"dust"},"session":"cos","replaces":"old on ash",
+         "machines":[{"id":"m1","name":"dust"}],"cap":1,"lapse_days":7,"checkouts":[]}
+        """#.utf8))
+    checkProposal(run.lines.map(\.text) == [
+        "Lead brd_1",
+        "Lead: cos on dust",
+        "Instead of old on ash, whose schedules move over",
+        "Issue agents on dust · up to 1 at once",
+        "For 7 days, or until the board closes",
+    ], "a running session leads, replacing the old lead, for its days")
+    let none = try JSONDecoder().decode(ProposalRead.Run.self, from: Data(#"""
+        {"board":"b","board_title":"B","lead_machine":{"id":"m1","name":"dust"},"machines":[{"id":"m1","name":"dust"}],"cap":2,"lapse_days":1,
+         "repo":"acme/app","checkouts":[{"machine":"m1","repo":null}]}
+        """#.utf8))
+    checkProposal(none.lines[1] == RunLine(text: "Lead: a new session on dust · no clone of acme/app there, so it won't start", tone: .bad), "no clone on the lead's machine says it won't start")
+    checkProposal(none.lines.last?.text == "For 1 day, or until the board closes", "one day reads one day")
 }

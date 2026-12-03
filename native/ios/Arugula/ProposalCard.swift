@@ -28,6 +28,14 @@ struct ProposalCardView: View {
                         .accessibilityIdentifier("proposal-issue")
                 }
                 if let repo = p.repo { Text(verbatim: "in \(repo)").font(Face.mono(12)).foregroundStyle(Palette.dim) }
+                if let run = p.run {
+                    ForEach(Array(run.lines.enumerated()), id: \.offset) { i, l in
+                        Text(verbatim: l.text)
+                            .font(i == 0 ? Face.ui(15, "SemiBold") : Face.ui(14))
+                            .foregroundStyle(l.tone == .bad ? Palette.danger : l.tone == .dim ? Palette.dim : Palette.fg)
+                            .accessibilityIdentifier(i == 0 ? "proposal-board" : "proposal-run-line")
+                    }
+                }
                 if let why = p.why, !why.isEmpty {
                     (Text("Why: ").foregroundStyle(Palette.dim) + Text(why)).font(Face.ui(14)).foregroundStyle(Palette.fg)
                 }

@@ -109,6 +109,17 @@ fun ProposalCard(api: Api, room: ChatRoom, message: ChatMessage) {
             }
             p.issue?.let { Text("#${it.number} ${it.title}", Modifier.testTag("proposal-issue"), style = Face.ui(15.sp, FontWeight.SemiBold), color = Palette.fg) }
             p.repo?.let { Text("in $it", style = Face.mono(12.sp), color = Palette.dim) }
+            p.run?.lines?.forEachIndexed { i, l ->
+                Text(
+                    l.text, Modifier.testTag(if (i == 0) "proposal-board" else "proposal-run-line"),
+                    style = if (i == 0) Face.ui(15.sp, FontWeight.SemiBold) else Face.ui(14.sp),
+                    color = when (l.tone) {
+                        ProposalRead.RunLine.Tone.Bad -> Palette.danger
+                        ProposalRead.RunLine.Tone.Dim -> Palette.dim
+                        else -> Palette.fg
+                    },
+                )
+            }
             p.why?.takeIf { it.isNotEmpty() }?.let { Text("Why: $it", style = Face.ui(14.sp), color = Palette.fg) }
             when {
                 p.word != "waiting" || !r.open -> Text(p.line, Modifier.testTag("proposal-line"), style = Face.ui(14.sp), color = Palette.subtle)
