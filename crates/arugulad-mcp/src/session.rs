@@ -531,7 +531,7 @@ impl Server {
         let got: SessionWatchGiven = self
             .app
             .control
-            .post_signed(WORK_SESSION_WATCH, &ask)
+            .post_signed_for_agent(WORK_SESSION_WATCH, &ask)
             .await
             .map_err(|e| format!("asking Arugula cloud: {e:#}"))?;
         match got {
@@ -573,7 +573,7 @@ impl Server {
         let got: SessionIssuesGiven = self
             .app
             .control
-            .post_signed(WORK_SESSION_ISSUES, &ask)
+            .post_signed_for_agent(WORK_SESSION_ISSUES, &ask)
             .await
             .map_err(|e| format!("asking Arugula cloud: {e:#}"))?;
         match got {

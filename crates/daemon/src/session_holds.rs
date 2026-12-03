@@ -65,7 +65,7 @@ pub async fn release(app: &App, session: &str) {
         return;
     }
     let Ok(body) = serde_json::to_value(ReleaseSessionHolds { session: session.to_owned() }) else { return };
-    match app.control.cloud(Method::POST, AGENT_SESSION_HOLDS_RELEASE, Some(&body)).await {
+    match app.control.cloud_patient(Method::POST, AGENT_SESSION_HOLDS_RELEASE, Some(&body)).await {
         Ok(v) => {
             let released = serde_json::from_value::<SessionHoldsReleased>(v).map_or(0, |r| r.released);
             debug!(session, released, "a closed session let go of its rows");
