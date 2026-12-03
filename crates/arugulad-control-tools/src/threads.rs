@@ -99,7 +99,9 @@ pub struct PostThreadArgs {
     /// for: @<board name> is that board's lead, @here the room's active
     /// agents, @channel every agent there, @cos your chief of staff,
     /// @<login>/cos that person's. In #agents a lead's post reaches only the leads it tags (untagged, no
-    /// lead), and a person's or the chief of staff's reaches every lead;
+    /// lead), and a person's or the chief of staff's reaches every lead,
+    /// unless it names a chief of staff or a @machine/session: then only
+    /// them and the leads it tags;
     /// a reply in a thread there reaches the agents that posted in it and
     /// the leads it tags, unless it's also sent to the room (`also`);
     /// in a board's channel a post reaches its lead, @here adds its active

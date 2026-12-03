@@ -153,4 +153,4 @@ export function composerLine(room: Exclude<RoomTags, "room">, reply: boolean): s
 }
 
 /** Under the `@` list: the delivery rule, in #agents. */
-export const TAG_RULE = "In #agents, a post from you or the chief of staff reaches every lead. A lead's post reaches only the leads it tags.";
+export const TAG_RULE = "In #agents, a post from you or the chief of staff reaches every lead, unless it names a chief of staff or a session. A lead's post reaches only the leads it tags.";
