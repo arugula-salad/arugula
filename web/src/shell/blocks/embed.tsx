@@ -29,7 +29,8 @@ function EmbedBlock({ state: s }: ViewProps<"embed">) {
   const src = onDomain(s.src, s.domain);
   const open = onDomain(s.url, s.domain);
   return (
-    <div class="embed" data-embed={s.provider}>
+    // The browser block's layout: a column, and a frame painted white for a web page.
+    <div class="browser" data-embed={s.provider}>
       <Row
         label={s.domain}
         title={s.provider_name}
@@ -42,7 +43,7 @@ function EmbedBlock({ state: s }: ViewProps<"embed">) {
         ]}
       />
       <iframe
-        class="embed-frame"
+        class="browser-frame"
         src={src ?? "about:blank"}
         title={`${s.provider_name}, from ${s.domain}`}
         sandbox="allow-scripts allow-same-origin allow-popups allow-forms"

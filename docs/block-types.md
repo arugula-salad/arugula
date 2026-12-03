@@ -437,8 +437,9 @@ the typecheck fails. Two places still know types by name:
 
 Styling: use the kit's parts and role tokens (`web/src/shared/kit/`,
 [design/language.md](design/language.md)); no new colour, size or shape
-without a token. What's left (the block's own flex layout) goes in
-`web/src/shared/style.css` beside the other blocks' (`.browser`, `.embed`). The phone's web layout draws the same view, so make it
+without a token. Reuse a block's layout classes before adding CSS (the embed block draws in
+the browser block's `.browser` and `.browser-frame`): `check-budget` caps the
+web's CSS lines, and the cap only goes down. The phone's web layout draws the same view, so make it
 work at a phone's width.
 
 ### 7. Let agents and the CLI open it
