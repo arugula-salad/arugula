@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devices, expect, test, type Page } from "@playwright/test";
-import { asking, board, cli, launch, ME, overview, ovView, P, paneItem, say } from "./overview-fixture";
+import { asking as asks, board, cli, launch, ME, overview, ovView, P, paneItem, say } from "./overview-fixture";
 
 test.use({ permissions: ["local-network-access"] });
 
@@ -366,7 +366,7 @@ test.describe("on a computer", () => {
 
   test("a pane's ask this page only watches offers no answer and says why: remote input off on its machine, with what turns it on (Arugula #1860)", async ({ page }) => {
     await overview(page);
-    await asking(page, [
+    await asks(page, [
       { host: "m_off", person: ME, ask: "npm test", watch: true },
       { host: "m_watch", person: ME, ask: "npm run lint", watch: true },
       { host: "m_mine", person: ME, ask: "npm run build" },
