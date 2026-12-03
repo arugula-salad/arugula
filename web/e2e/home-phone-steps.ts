@@ -2,16 +2,18 @@
 // 390×844 and 844×390: Home is the Overview's first phone pane, in
 // iPhone's order (the chief of staff, Needs you, Boards, the tabs placed
 // here, people), each row one tap to its pane or page; the places are
-// Home · Boards · Chat · More along the bottom (a slim rail on its side),
-// More a sheet of Docs, Machines, Running, Look and Settings that Back
-// closes. The #1550 audit's gaps this answers: Look, Running and Settings
-// each have a way in, the chief of staff and the placed tabs stay one tap
-// away, and Chat's rooms are its own page, with no ×. On the Overview's
+// Home · Boards · ＋ · Chat · More along the bottom (a slim rail on its
+// side), More a sheet of Docs, Machines, Running, Look and Settings that
+// Back closes, ＋ New's sheet (tell a board, or a new idea). The #1550
+// audit's gaps this answers: Look, Running and Settings each have a way in,
+// the chief of staff and the placed tabs stay one tap away, Chat's rooms
+// are its own page, with no ×, a board's channel (and its lead) is a view
+// of its own, #agents can be added as a pane, and a pane has a way out. On the Overview's
 // fixture (./overview-fixture.ts). Run in Chrome (home-phone.spec.ts) and
 // WebKit (home-phone.webkit.spec.ts).
 
 import { expect, type Page, type TestInfo } from "@playwright/test";
-import { B, chatOn, overview, OV_FIRST, ovView, P, say } from "./overview-fixture";
+import { B, chatOn, LATER, overview, OV_FIRST, ovView, P, say } from "./overview-fixture";
 import { fakeLayouts } from "./place-layout-fake";
 
 export const SIZES = [
@@ -31,7 +33,8 @@ async function people(page: Page) {
   await page.evaluate((project) => {
     const c = (window as unknown as { __chat: { rooms: unknown[]; emit(): void } }).__chat;
     const room = (id: string, kind: string, name: string, last: number, unread: number, staff = false) => ({ id, kind, team: "tm_1", name, machine: null, machine_name: null, target: null, project, with: null, others: [], private: false, last, read: last - unread, unread, mentions: 0, wants: unread, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff });
-    c.rooms = [room("room_general", "channel", "general", 9, 0), room("room_news", "channel", "launch", 5, 2), room("dm_jo", "dm", "Jo", 7, 0), room("dm_cos", "dm", "Chief of staff · Arugula", 9, 1, true)];
+    const agents = { ...room("ob_agents", "object", "agents", 3, 0), team: null, target: project };
+    c.rooms = [room("room_general", "channel", "general", 9, 0), room("room_news", "channel", "launch", 5, 2), room("dm_jo", "dm", "Jo", 7, 0), room("dm_cos", "dm", "Chief of staff · Arugula", 9, 1, true), agents];
     c.emit();
   }, P);
 }
@@ -83,7 +86,7 @@ export async function homeRows(page: Page, size: Size, info: TestInfo) {
   await expect(page.locator("[data-ov-pager]")).toHaveAttribute("data-ov-pager", tab);
   await expect(page.locator(".k-pane-body", { hasText: "The pdc_0" })).toBeVisible();
   await ovView(page, "Home");
-  // A board: its page.
+  // A board: its page (on its Channel view: board-phone.spec.ts, whose fixture draws a board).
   await launch.locator("[data-ov-board-title]").click();
   await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/boards/`));
   await page.goBack();
@@ -96,7 +99,7 @@ export async function homeRows(page: Page, size: Size, info: TestInfo) {
 export async function places(page: Page, size: Size, info: TestInfo) {
   await page.setViewportSize(size);
   await openHome(page);
-  const keys = ["overview", "boards", "chat", "more"];
+  const keys = ["overview", "boards", "new", "chat", "more"];
   const sel = landscape(size) ? "[data-phone-rail] > *" : "[data-phone-tabs] > *";
   const prefix = landscape(size) ? "data-open-" : "data-tab-";
   expect(await page.locator(sel).evaluateAll((els, pre) => els.map((e) => [...e.attributes].find((a) => a.name.startsWith(pre))?.name.slice(pre.length) ?? "").filter(Boolean), prefix)).toEqual(keys);
@@ -158,4 +161,74 @@ export async function places(page: Page, size: Size, info: TestInfo) {
   // Home, back where it opens.
   await place(page, size, "overview").click();
   await expect(page.locator("[data-ov-pager]")).toHaveAttribute("data-ov-pager", OV_FIRST);
+}
+
+/** ＋ New (iPhone's New): Tell a board opens its channel, its box to write in; New idea files the idea and its agent's thread opens. Back closes the sheet. */
+export async function newSheet(page: Page, size: Size, info: TestInfo) {
+  await page.setViewportSize(size);
+  await openHome(page);
+  const plus = place(page, size, "new");
+  await plus.click();
+  const sheet = page.getByRole("dialog", { name: "New" });
+  await expect(sheet.locator("[data-new-board]")).toContainText("Tell a board");
+  await expect(sheet.locator("[data-new-idea]")).toContainText("New idea");
+  await page.screenshot({ path: info.outputPath(`new-${size.name}.png`) });
+  // Back shuts it, and the page stays.
+  const at = page.url();
+  await page.goBack();
+  await expect(sheet).toHaveCount(0);
+  expect(page.url()).toBe(at);
+
+  // Tell a board: the open boards, then the board (on its channel, its box focused: board-phone.spec.ts).
+  await plus.click();
+  await page.locator("[data-new-board]").click();
+  const tell = page.getByRole("dialog", { name: "Tell a board" });
+  await expect(tell.locator(`[data-new-tell="${B}"]`)).toBeVisible();
+  await expect(tell.locator(`[data-new-tell="${LATER}"]`)).toBeVisible();
+  await page.screenshot({ path: info.outputPath(`tell-a-board-${size.name}.png`) });
+  await tell.locator(`[data-new-tell="${B}"]`).click();
+  await expect(tell).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/boards/`));
+
+  // New idea: filed with what its agent is asked to do, then the agent's thread.
+  let filed: { title: string; body: string } | null = null;
+  await page.route(`**/api/projects/${P}/issues`, (r) => {
+    if (r.request().method() !== "POST") return r.fallback();
+    filed = r.request().postDataJSON();
+    return r.fulfill({ json: { id: "iss_idea", number: 99, project: P, title: filed!.title, body: filed!.body, state: "open", labels: [], assignees: [], author: "acct_a", created_at: 1, updated_at: 1 } });
+  });
+  await page.route("**/api/issues/iss_idea/agent", (r) => r.fulfill({ json: { room: "ob_idea", seq: 1, session: "ses_idea" } }));
+  await place(page, size, "new").click();
+  await page.locator("[data-new-idea]").click();
+  const idea = page.getByRole("dialog", { name: "New idea" });
+  await idea.locator("[data-new-idea-words]").fill("A weekly digest of what merged");
+  await idea.locator("[data-new-idea-start]").click();
+  await expect.poll(() => filed?.title).toBe("Idea: A weekly digest of what merged");
+  expect(filed!.body).toContain("A new idea from");
+  expect(filed!.body).toContain("A weekly digest of what merged");
+  await expect(idea).toHaveCount(0);
+  await expect(page).toHaveURL(/ob_idea/);
+}
+
+/** Add a pane… from the pager's menu, #agents among its rooms (N9); a pane's ‹ leaves it (N1). */
+export async function addPaneAndBack(page: Page, size: Size, info: TestInfo) {
+  await page.setViewportSize(size);
+  const { term } = await overview(page);
+  await people(page);
+  await page.locator("[data-ov-pager-name]").click();
+  await page.locator("[data-ov-pane-add]").click();
+  const add = page.locator("[data-add-pane-sheet]");
+  await expect(add).toBeVisible();
+  await expect(add.getByText("#agents")).toBeVisible();
+  await page.screenshot({ path: info.outputPath(`add-pane-${size.name}.png`) });
+  await page.keyboard.press("Escape");
+  // A pane, opened from the app: its header's ‹ goes back where it came from.
+  await page.goto(`/p/${P}/machines?pane=${term}`);
+  await expect(page.locator(`[data-pane="${term}"]`)).toBeVisible();
+  const back = page.locator("[data-phone-back]");
+  await expect(back).toBeVisible();
+  await page.screenshot({ path: info.outputPath(`pane-back-${size.name}.png`) });
+  await back.click();
+  await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*$`));
+  await expect(page.locator("[data-overview]")).toBeVisible();
 }

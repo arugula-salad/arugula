@@ -241,7 +241,7 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
   return (
     <div class={phone ? "app phone" : "app"}>
       {/* A computer gets here only before a machine answers. */}
-      {state && phone && <PhoneHeader client={client} />}
+      {state && phone && <PhoneHeader client={client} back={frame === "app"} />}
       {/* #468: a deploy waiting for you, one tap away. */}
       {phone && <DeploysWaitingNote />}
       {state && <ControlBanner client={client} />}

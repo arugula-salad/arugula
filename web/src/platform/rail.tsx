@@ -9,7 +9,8 @@
 // side (Arugula #1608) the bottom is too short to give away, so they're a
 // slim rail down the left instead (`PhoneRail`). A phone's places are
 // navigation option B's (Arugula #1813): Home (the Overview's route), Boards,
-// Chat and More, whose sheet holds Docs, Machines, Running, Look and Settings.
+// ＋ (New's sheet: tell a board, or a new idea), Chat and More, whose sheet
+// holds Docs, Machines, Running, Look and Settings.
 
 import type { ComponentChildren } from "preact";
 import { chat } from "../shared/chat-store";
@@ -19,7 +20,9 @@ import { control } from "../shared/controls";
 import { useBinding } from "../shared/keys";
 import { usePlatformApi } from "../shared/platform-api";
 import { usePhone, usePhoneLandscape, useSubscribe } from "../shared/ui/hooks";
-import { BellIcon, BoardsIcon, ChatIcon, DocsIcon, MachinesIcon, Mark, MoreIcon, OverviewIcon, SettingsIcon } from "../shared/ui/icons";
+import { BellIcon, BoardsIcon, ChatIcon, DocsIcon, MachinesIcon, Mark, MoreIcon, OverviewIcon, PlusIcon, SettingsIcon } from "../shared/ui/icons";
+import { useState } from "preact/hooks";
+import { NewSheet } from "./new-sheet";
 import { menuBelow, openMenu, type MenuItem } from "../shared/ui/menu";
 import { openAppearance } from "../shared/ui/appearance";
 import { Rail, type ProjectMark, type RailPlace } from "../shared/kit/frame/rail";
@@ -130,7 +133,16 @@ function usePlaces() {
   return { places, foot, project, shown, phonePlaces };
 }
 
-/** A phone's place: a link, or More's sheet. */
+/** A phone's places, ＋ among them, and New's sheet while it's open (Arugula #1813). */
+function usePhonePlaces() {
+  const { phonePlaces, project } = usePlaces();
+  const [adding, setAdding] = useState(false);
+  const plus: PhoneLink = { key: "new", label: "New", tip: "New: tell a board, or a new idea", icon: <PlusIcon size="lg" />, to: "", here: false, more: () => setAdding(true) };
+  const places = project ? [...phonePlaces.slice(0, 2), plus, ...phonePlaces.slice(2)] : phonePlaces;
+  return { places, sheet: adding && project && <NewSheet project={project.id} close={() => setAdding(false)} /> };
+}
+
+/** A phone's place: a link, or a sheet (More's, New's). */
 type PhoneLink = PlaceLink & { more?: (from: HTMLElement) => void };
 
 const external = (to: string) => /^https?:/.test(to);
@@ -210,29 +222,32 @@ export function PlaceViews() {
  * B, Arugula #1813): Home, Boards, Chat and More. A place's views are the
  * top bar's; the Inbox is its bell (`PhoneInbox`). */
 export function PhoneTabs() {
-  const { phonePlaces } = usePlaces();
+  const { places: phonePlaces, sheet } = usePhonePlaces();
   return (
-    <nav class="app-tabs" aria-label="Places" data-phone-tabs>
-      {phonePlaces.map((p) => {
-        const inner = (
-          <>
-            {p.icon}
-            <span>{p.label}</span>
-            {!!p.count?.n && <span class={p.count.mention ? "k-rail-count is-mention" : "k-rail-count"} data-count>{p.count.mention ? `@${p.count.n}` : p.count.n}</span>}
-          </>
-        );
-        const attrs = { class: p.here ? "app-tab here" : "app-tab", "aria-current": p.here ? ("page" as const) : undefined, [`data-tab-${p.key}`]: "" };
-        return p.more ? (
-          <button key={p.key} type="button" {...attrs} aria-haspopup="menu" onClick={(e) => p.more!(e.currentTarget)}>
-            {inner}
-          </button>
-        ) : (
-          <a key={p.key} {...attrs} href={p.to} onClick={(e) => !external(p.to) && (e.preventDefault(), go(p.to))}>
-            {inner}
-          </a>
-        );
-      })}
-    </nav>
+    <>
+      <nav class="app-tabs" aria-label="Places" data-phone-tabs>
+        {phonePlaces.map((p) => {
+          const inner = (
+            <>
+              {p.icon}
+              <span>{p.label}</span>
+              {!!p.count?.n && <span class={p.count.mention ? "k-rail-count is-mention" : "k-rail-count"} data-count>{p.count.mention ? `@${p.count.n}` : p.count.n}</span>}
+            </>
+          );
+          const attrs = { class: p.here ? "app-tab here" : "app-tab", "aria-current": p.here ? ("page" as const) : undefined, [`data-tab-${p.key}`]: "" };
+          return p.more ? (
+            <button key={p.key} type="button" {...attrs} aria-haspopup={p.key === "more" ? "menu" : "dialog"} onClick={(e) => p.more!(e.currentTarget)}>
+              {inner}
+            </button>
+          ) : (
+            <a key={p.key} {...attrs} href={p.to} onClick={(e) => !external(p.to) && (e.preventDefault(), go(p.to))}>
+              {inner}
+            </a>
+          );
+        })}
+      </nav>
+      {sheet}
+    </>
   );
 }
 
@@ -240,8 +255,13 @@ export function PhoneTabs() {
  * the kit's rail draws them, slim, down the left. The top bar keeps the
  * projects, the Inbox's bell and you, as it does upright. */
 export function PhoneRail() {
-  const { phonePlaces } = usePlaces();
-  return <Rail slim places={phonePlaces.map((p) => (p.more ? { ...railPlace(p), href: undefined, onClick: () => p.more!(document.querySelector<HTMLElement>("[data-phone-rail] [data-open-more]")!) } : railPlace(p)))} foot={[]} />;
+  const { places: phonePlaces, sheet } = usePhonePlaces();
+  return (
+    <>
+      <Rail slim places={phonePlaces.map((p) => (p.more ? { ...railPlace(p), href: undefined, onClick: () => p.more!(document.querySelector<HTMLElement>(`[data-phone-rail] [data-open-${p.key}]`)!) } : railPlace(p)))} foot={[]} />
+      {sheet}
+    </>
+  );
 }
 
 /** The Inbox on a phone (Arugula #1345): a bell in the top bar, with its count. */

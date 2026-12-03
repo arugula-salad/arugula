@@ -392,7 +392,7 @@ test.describe("on a phone", () => {
     await expect(page.locator("[data-rail]")).toHaveCount(0);
     const tabs = page.locator("[data-phone-tabs]");
     await expect(tabs).toBeVisible();
-    expect(await hooks(page, "[data-phone-tabs] > *", "tab")).toEqual(["overview", "boards", "chat", "more"]);
+    expect(await hooks(page, "[data-phone-tabs] > *", "tab")).toEqual(["overview", "boards", "new", "chat", "more"]);
     await expect(tabs.locator("[data-tab-overview]")).toHaveText(/Home/);
     await expect(tabs.locator("[data-tab-boards]")).toHaveAttribute("aria-current", "page");
     await expect(tabs.locator("[aria-current=page]")).toHaveCount(1);
@@ -516,7 +516,7 @@ test.describe("at 390px", () => {
     await openApp(page, () => `/p/${P}/boards`);
     await expect(page.locator("[data-rail], [data-phone-rail]")).toHaveCount(0);
     const tabs = page.locator("[data-phone-tabs]");
-    expect(await hooks(page, "[data-phone-tabs] > *", "tab")).toEqual(["overview", "boards", "chat", "more"]);
+    expect(await hooks(page, "[data-phone-tabs] > *", "tab")).toEqual(["overview", "boards", "new", "chat", "more"]);
     const box = (await tabs.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(844);
     expect(box.width).toBeLessThanOrEqual(390);
@@ -547,7 +547,7 @@ test.describe("a phone on its side, at 844×390", () => {
     await expect(page.locator("[data-phone-tabs]")).toHaveCount(0);
     const rail = page.locator("[data-phone-rail]");
     await expect(rail).toBeVisible();
-    expect(await hooks(page, "[data-phone-rail] > *", "open")).toEqual(["overview", "boards", "chat", "more"]);
+    expect(await hooks(page, "[data-phone-rail] > *", "open")).toEqual(["overview", "boards", "new", "chat", "more"]);
     const box = (await rail.boundingBox())!;
     expect(box.x).toBe(0);
     expect(box.width).toBeLessThanOrEqual(80);
