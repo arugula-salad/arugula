@@ -363,7 +363,11 @@ pub enum DaemonOp {
     /// #1458): control asks each machine a "Run this board" card offers,
     /// before the person approves, so the card says where agents can't
     /// start. The daemon answers `checkout` with the first it has, found as
-    /// a ladder start finds one. An older daemon answers `unknown`.
+    /// a ladder start finds one, and whether its remote input is off
+    /// (Arugula #1860), which refuses every start there. Control asks it
+    /// with no repos for a card that acts on one machine (start, task,
+    /// close, "Lead this board"), to learn only that. An older daemon
+    /// answers `unknown`.
     #[serde(rename = "agents.checkouts")]
     Checkouts(CheckoutsAsk),
 }
@@ -859,9 +863,14 @@ pub enum OpAnswer {
     },
     /// An `agents.checkouts`' answer (Arugula #1458): the first of the
     /// repos asked that this machine has a clone of; none: it has none.
+    /// `remote_input_off` (Arugula #1860): `arugulad sharing remote-input
+    /// off` here, so an approved card or a ladder start is refused. A
+    /// daemon from before it never says so.
     Checkout {
         #[serde(default)]
         repo: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remote_input_off: bool,
     },
     /// It doesn't know the op (a daemon from before it).
     Unknown,
@@ -934,12 +943,18 @@ mod tests {
         assert_eq!(v, json!({ "t": "op", "id": "1", "op": { "op": "agents.checkouts", "repos": ["acme/widgets"] } }));
         assert_eq!(serde_json::from_value::<OpAsk>(v).unwrap(), ask);
         assert!(Ops::ours().ops.contains(&ask.op.name().to_owned()));
-        let done = OpDone::new("1".into(), OpAnswer::Checkout { repo: Some("acme/widgets".into()) });
+        let done =
+            OpDone::new("1".into(), OpAnswer::Checkout { repo: Some("acme/widgets".into()), remote_input_off: false });
         let v = serde_json::to_value(&done).unwrap();
         assert_eq!(v["answer"], json!({ "answer": "checkout", "repo": "acme/widgets" }));
         assert_eq!(serde_json::from_value::<OpDone>(v).unwrap(), done);
         let none: OpAnswer = serde_json::from_value(json!({ "answer": "checkout" })).unwrap();
-        assert_eq!(none, OpAnswer::Checkout { repo: None });
+        assert_eq!(none, OpAnswer::Checkout { repo: None, remote_input_off: false });
+        // Arugula #1860: remote input off is said, and only then.
+        let off = OpAnswer::Checkout { repo: None, remote_input_off: true };
+        let v = serde_json::to_value(&off).unwrap();
+        assert_eq!(v, json!({ "answer": "checkout", "repo": null, "remote_input_off": true }));
+        assert_eq!(serde_json::from_value::<OpAnswer>(v).unwrap(), off);
     }
 
     /// `sessions.set_card` on the relay (Arugula #1019): a card, or `null`

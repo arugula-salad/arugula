@@ -13,7 +13,7 @@
 // #1500).
 // And on a phone, one column with Needs you on top.
 import { devices, expect, test } from "@playwright/test";
-import { B, chatOn, cli, hookInput, LATER, overview, OV_FIRST, ovView, P, proposing, spyOpened, opened, staffRoomOn, startsOnLaptop, START, suiteHost } from "./overview-fixture";
+import { B, chatOn, cli, hookInput, LATER, overview, OV_FIRST, ovView, P, proposing, RUN, spyOpened, opened, staffRoomOn, startsOnLaptop, START, suiteHost } from "./overview-fixture";
 
 // A page a route fulfils has no address of its own, so Chrome counts it as
 // public and won't let it reach the daemon on loopback without this.
@@ -519,6 +519,26 @@ test.describe("on a computer", () => {
     await expect(done).toHaveAttribute("data-proposal-state", "cancelled");
     await expect(done).toHaveText("Its agent withdrew it.");
     await expect(done.locator("[data-proposal-approve]")).toHaveCount(0);
+  });
+
+  test("a card on a machine with remote input off says so before Approve, and what turns it on; Approve stays (Arugula #1860)", async ({ page }) => {
+    await overview(page);
+    const offStart = { ...START, remote_input_off: "geek" };
+    await proposing(page, offStart);
+    const card = page.locator('[data-ov-staff="dm_cos"] [data-proposal="prp_start"]');
+    await expect(card.locator('[data-proposal-input-off="geek"]')).toHaveText("Remote input is off on geek; arugulad sharing remote-input on there turns it on");
+    await expect(card.locator("[data-proposal-input-off] code")).toHaveText("arugulad sharing remote-input on");
+    await expect(card.locator("[data-proposal-approve]")).toBeVisible();
+  });
+
+  test("a Lead this board card says which of its machines have remote input off: its lead's, and where no issue agent starts (Arugula #1860)", async ({ page }) => {
+    await overview(page);
+    const offRun = { ...RUN, run: { ...RUN.run, checkouts: [{ machine: "m_geek", repo: "acme/app", remote_input_off: true }, { machine: "m_mini", remote_input_off: true }] } };
+    await proposing(page, offRun);
+    const card = page.locator('[data-ov-staff="dm_cos"] [data-proposal="prp_run"]');
+    await expect(card.locator('[data-proposal-input-off="geek"]')).toHaveText("Remote input is off on geek; arugulad sharing remote-input on there turns it on");
+    await expect(card.locator('[data-proposal-input-off="jake-mini"]')).toHaveText("Remote input is off on jake-mini: no issue agent starts there; arugulad sharing remote-input on there turns it on");
+    await expect(card.locator("[data-proposal-approve]")).toBeVisible();
   });
 
 test("the team's faces are in the header while chat is on", async ({ page }) => {

@@ -822,6 +822,13 @@ pub struct ChatProposal {
     /// says each.
     #[serde(default)]
     pub asks: Vec<ProposalAsk>,
+    /// `start`, `task` and `close` (Arugula #1860): the machine it acts on,
+    /// by name, when that machine said its remote input was off as the card
+    /// was raised, so Approve would be refused there. A `run_board`'s
+    /// machines say it in [`ProposalRun::checkouts`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub remote_input_off: Option<String>,
 }
 
 /// One ask or card a `dismiss_asks` card dismisses ([`ChatProposal::asks`],
@@ -924,6 +931,11 @@ pub struct RunCheckout {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub repo: Option<String>,
+    /// Its remote input was off (Arugula #1860): no agent starts there
+    /// through Arugula cloud until `arugulad sharing remote-input on` there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub remote_input_off: bool,
 }
 
 /// [`ChatProposal::issue`].

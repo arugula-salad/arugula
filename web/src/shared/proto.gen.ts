@@ -1925,7 +1925,14 @@ todo?: ProposalTodo,
  * `dismiss_asks` (Arugula #1745): the asks it dismisses, as the card
  * says each.
  */
-asks: Array<ProposalAsk>, };
+asks: Array<ProposalAsk>, 
+/**
+ * `start`, `task` and `close` (Arugula #1860): the machine it acts on,
+ * by name, when that machine said its remote input was off as the card
+ * was raised, so Approve would be refused there. A `run_board`'s
+ * machines say it in [`ProposalRun::checkouts`].
+ */
+remote_input_off?: string, };
 
 /**
  * Why control pushed someone.
@@ -6776,7 +6783,12 @@ machine: string,
  * The first of the project's repos it has a clone of (where its agents
  * start); none: it has none, and no agent starts there.
  */
-repo?: string, };
+repo?: string, 
+/**
+ * Its remote input was off (Arugula #1860): no agent starts there
+ * through Arugula cloud until `arugulad sharing remote-input on` there.
+ */
+remote_input_off?: boolean, };
 
 /**
  * The deploy a deploy's run applies (M219, UI audit #145): which, to
