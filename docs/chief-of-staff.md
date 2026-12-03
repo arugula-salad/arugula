@@ -171,8 +171,9 @@ ask, no clock.
 
 - **Standing watches** (Arugula #1280). Its doorbells stay live after they
   fire, for 7 days, and ring at most every 5 minutes with all that matched
-  since: `github.check.failed` on `main`, `github.pr.ready`, `board.closed`,
-  `session.needs_input` for your sessions, `deploy.ended` (a release is an
+  since: `github.check.failed` on `main`, `github.branch.green` on `main`
+  (once when it recovers, so nothing polls for it), `github.pr.ready`,
+  `board.closed`, `session.needs_input` for your sessions, `deploy.ended` (a release is an
   `arugula-release` deploy), and `board.wait.changed` on its milestones
   board once it has one. It makes them when its conversation starts (a watch
   belongs to the session that made it) or when one says it expired, never
@@ -255,7 +256,7 @@ What follows is the hosted one's; the machine's differs as
   session's home on the box. A paused or parked box keeps that file. A rebuild
   loses it, and then it says so and starts from the log's head;
 - **sorts** what it read:
-  - it tells you now when main went red, a session on one of your machines
+  - it tells you now when main went red or green again, a session on one of your machines
     asks you something, a board closed, or a lead answered something you
     asked;
   - it asks a board's lead in the board's thread;
@@ -265,6 +266,7 @@ What follows is the hosted one's; the machine's differs as
 - **re-arms** its doorbells. A watch fires only once, so it sets again any
   that isn't live, each for 7 days:
   - `github.check.failed` on `main`;
+  - `github.branch.green` on `main`;
   - `github.pr.ready`;
   - `board.closed`;
   - `session.needs_input`;

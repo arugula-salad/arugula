@@ -457,6 +457,19 @@ pub const CATALOG: &[EventType] = &[
         power: Some("cloud.drive"),
     },
     EventType {
+        name: "github.branch.green",
+        meaning: "A branch's checks pass again on its head after a check failed there: once per recovery, not on every green commit after it.",
+        matches: &[
+            REPO,
+            m("branch", "the branch, such as main"),
+            m("sha", "its head, the commit that's green"),
+            m("from", "the commit it went red on"),
+            m("classes", "a CHECK_CLASSES class of a failed check it recovered from, such as test or infra"),
+        ],
+        home: Home::Cloud,
+        power: Some("cloud.drive"),
+    },
+    EventType {
         name: "github.pr.reviewed",
         meaning: "A review was submitted on a linked repo's pull request.",
         matches: &[REPO, PR, m("state", "approved, changes_requested, commented or dismissed"), BY, OUTSIDE],
@@ -746,12 +759,13 @@ pub fn page_text(p: &EventsPage) -> String {
 pub const AGENT_DIGEST: &str = "/api/daemon/digest";
 
 /// The event types a digest reads from the log: what a chief of staff
-/// sorts on a wake. `github.check.failed` only on `main`, and
-/// `session.needs_input` only by the machine's owner.
+/// sorts on a wake. `github.check.failed` and `github.branch.green` only
+/// on `main`, and `session.needs_input` only by the machine's owner.
 pub const DIGEST_TYPES: &[&str] = &[
     "github.pr.merged",
     "github.pr.ready",
     "github.check.failed",
+    "github.branch.green",
     "github.release.published",
     "deploy.ended",
     "issue.created",
@@ -1105,6 +1119,12 @@ mod tests {
         assert!(failed.matches.iter().any(|m| m.name == "prs"), "#1537");
         assert!(["class", "workflow", "job", "attempt"].iter().all(|f| failed.matches.iter().any(|m| m.name == *f)));
         assert_eq!(CHECK_CLASSES.last(), Some(&"unknown"), "#1781");
+        let green = lookup("github.branch.green").unwrap();
+        assert_eq!((green.home, green.power), (Home::Cloud, Some("cloud.drive")));
+        assert!(
+            ["repo", "branch", "sha", "from", "classes"].iter().all(|f| green.matches.iter().any(|m| m.name == *f))
+        );
+        assert!(DIGEST_TYPES.contains(&"github.branch.green"), "#1782");
         let removed = lookup("github.merge_queue.removed").unwrap();
         assert_eq!((removed.home, removed.power), (Home::Cloud, Some("cloud.drive")));
         assert!(["repo", "pr", "reason"].iter().all(|f| removed.matches.iter().any(|m| m.name == *f)), "#1537");
