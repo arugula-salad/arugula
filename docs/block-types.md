@@ -570,7 +570,11 @@ cargo test -p arugulad-mcp                          # MCP instructions
 cd web && npm run paths                             # only if you added a web path or title
 ```
 
-and grep `web/e2e` for any menu label or key you changed.
+and grep `web/e2e` for any menu label or key you changed. Grep the tests
+for the new type's name too, `native/` among them: a test may use it as
+its example of a type no build knows (`native-check` runs only in the merge
+queue and on main, so a pull request's checks won't catch it; `just
+native-check` will).
 
 ## Checklist
 

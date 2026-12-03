@@ -1149,7 +1149,8 @@ mod tests {
     #[test]
     fn a_kind_this_build_doesnt_know_is_a_card_with_the_default_row() {
         let mut s = state();
-        s.panes.push(pane_of(&s, 4, "embed"));
+        // A name no kind will take: "embed" was this once, until it was one.
+        s.panes.push(pane_of(&s, 4, "some_future_kind"));
         s.tabs = vec![tab_of(7, &[2, 4])];
         let v: serde_json::Value = serde_json::from_str(&summary(&s)).unwrap();
         let b = &v["blocks"][0];
