@@ -4,7 +4,7 @@
 // approve this browser.
 
 import { useEffect, useState } from "preact/hooks";
-import { inviteInHash, passkeyRegister, passkeySignIn, previewInvite, signInNext, type ControlSession } from "../control";
+import { inviteInHash, passkeyRegister, passkeySignIn, pickAccount, previewInvite, signInNext, type ControlSession } from "../control";
 import { Center, useControl } from "./common";
 import { Mark } from "../../shared/ui/icons";
 
@@ -49,7 +49,7 @@ export function ControlGate({ s }: { s: ControlSession }) {
         <p>Your terminals, on every machine, from any device. This service decides who reaches your machines and relays for them: it can read what it relays, and keeps none of it.</p>
         <div class="control-signins">
           {s.info.github ? (
-            <a class="primary control-signin" href={`/auth/github?next=${next}`} data-signin="github">
+            <a class="primary control-signin" href={`/auth/github?${pickAccount() ? "reauth=true&" : ""}next=${next}`} data-signin="github">
               Sign in with GitHub
             </a>
           ) : null}

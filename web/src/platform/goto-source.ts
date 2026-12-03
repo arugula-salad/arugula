@@ -20,8 +20,8 @@ import { owners } from "./owners";
 import { parse } from "./paths";
 import { KEPT_STATE, placeOf } from "./places-kept";
 import { current, go, pathOf, type Route } from "./router";
-import { session } from "./session";
-import { signOut } from "./signin";
+import { controlOrigin, session } from "./session";
+import { signInAsSomeoneElse, signOut } from "./signin";
 import { barProject } from "./where";
 import { recentPlaces } from "../shared/kit/frame/stack";
 
@@ -114,7 +114,8 @@ function items(scope: "all" | "projects"): GoItem[] {
     ...commands,
     { key: "account/new-team", kind: "command", title: "Make a team…", command: true, run: () => openNewTeam() },
     { key: "account/feedback", kind: "command", title: "Send feedback…", command: true, run: openPlatformFeedback },
-    { key: "account/sign-out", kind: "command", title: "Sign out of this page", command: true, danger: true, run: () => void signOut().then(() => location.reload()) },
+    { key: "account/switch", kind: "command", title: "Sign in as someone else", command: true, run: () => void signInAsSomeoneElse(controlOrigin()) },
+    { key: "account/sign-out", kind: "command", title: "Sign out", command: true, danger: true, run: () => void signOut(true).then(() => location.reload()) },
   );
   return out;
 }
