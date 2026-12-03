@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { agentName, rungOf } from "../src/shared/agent-name.ts";
-import { panelKey } from "../src/shared/kit/panel-key.ts";
+import { chiefTarget, panelKey } from "../src/shared/kit/panel-key.ts";
 import { lastLines, partsOf } from "../src/shared/transcript.ts";
 
 test("an agent is named by its work, else its session, else its machine; the chief of staff always by its rung", () => {
@@ -86,4 +86,16 @@ test("the last lines reopen a fence they cut into", () => {
   assert.deepEqual(lastLines(all, true, 3), ["```", "c", "```", "d"]);
   assert.deepEqual(lastLines(all, false, 2), ["```", "d"]);
   assert.deepEqual(lastLines(all, true, 10), all);
+});
+
+test("the project's chief of staff, by its session, its pane's or its title, is the chief of staff's tab (Arugula #1856)", () => {
+  const cos = "Chief of staff · prj_1";
+  assert.ok(chiefTarget({ kind: "agent", role: "agent", machine: "m1", session: cos, pane: 435 }, "prj_1"));
+  // An ended block's tab names only its pane: by the session in it, else the asker's name.
+  assert.ok(chiefTarget({ kind: "agent", role: "agent", machine: "m1", pane: 435 }, "prj_1", cos));
+  assert.ok(chiefTarget({ kind: "agent", role: "agent", machine: "m1", pane: 435, title: cos }, "prj_1"));
+  // Another project's chief of staff, any other agent and a room keep tabs of their own.
+  assert.ok(!chiefTarget({ kind: "agent", role: "agent", machine: "m1", session: "Chief of staff · prj_2" }, "prj_1"));
+  assert.ok(!chiefTarget({ kind: "agent", role: "lead", machine: "m1", session: "launch-lead", pane: 7 }, "prj_1", "launch-lead"));
+  assert.ok(!chiefTarget({ kind: "thread", room: "dm_staff", title: cos }, "prj_1"));
 });

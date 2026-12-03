@@ -2,6 +2,8 @@
 // by: kept apart from the component so the page and its tests can name a
 // tab without drawing one. Run with `node --experimental-strip-types`.
 
+import { chiefProject } from "../chief-of-staff.ts";
+
 /** A tab's target: an agent's session on a machine (by the machine's id, as
  * `fleet.hostById` takes it), or a chat room, or one message's reply thread
  * in it (`parent`, its seq). */
@@ -28,3 +30,11 @@ export const panelKey = (t: PanelTarget): string =>
 
 /** The chief of staff's tab, the panel's first: the key `onPick` is given for it. */
 export const CHIEF_KEY = "chief";
+
+/** Whether `t` is `project`'s chief of staff (Arugula #1856): by its
+ * session's name, else the session's in its pane (`paneSession`), else its
+ * title. Its tab is the chief of staff's, which follows the staff room's
+ * lead, so what one put up (an item, a link, a Needs you row) opens the
+ * block that leads now, never an ended one of its name. */
+export const chiefTarget = (t: PanelTarget, project: string, paneSession?: string | null): boolean =>
+  t.kind === "agent" && [t.session, paneSession, t.title].some((n) => chiefProject(n) === project);

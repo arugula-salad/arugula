@@ -3904,15 +3904,30 @@ impl ToolCall<'_, '_> {
             Some(m) => format!("{said}. {}", m.said),
             None => said,
         };
+        // Arugula #1856: closed as the recipe's handover, not by the
+        // caller's reach, so no block here goes on under the same name. The
+        // caller's own block, a chief of staff starting its replacement,
+        // closes once this answer has reached it.
         let mut closed = vec![];
+        let mine = self.own_pane();
         for pane in olds.into_iter().filter(|p| *p != block) {
-            if crate::mcp::ops::call::<ClosePane>(self, json!({ "pane": pane })).await.is_ok() {
+            if Some(pane) == mine {
+                let app = self.app.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(arugulad_base::chief::REPLACED_SELF_CLOSES).await;
+                    arugulad_base::chief::close_replaced(&app, pane).await;
+                });
+                closed.push(pane);
+            } else if arugulad_base::chief::close_replaced(self.app, pane).await {
                 closed.push(pane);
             }
         }
         if !closed.is_empty() {
             let panes: Vec<String> = closed.iter().map(|p| format!("%{p}")).collect();
             said.push_str(&format!(". Closed {} here, going by its name", panes.join(", ")));
+        }
+        if let Some(me) = mine.filter(|m| closed.contains(m)) {
+            said.push_str(&format!(" (%{me}, yours, in a moment: the new one carries on)"));
         }
         results::StartedChief { project: project.id.clone(), session, lead, said, moved_from, closed }
     }
@@ -3943,7 +3958,7 @@ impl ToolCall<'_, '_> {
         let mut olds = vec![];
         for (pane, name) in arugulad_base::agent_mentions::session_names(self.app, None).await {
             let by_name = names.iter().flatten().any(|n| n.eq_ignore_ascii_case(&name));
-            if Some(pane) == self.own_pane() || !(by_name || name.eq_ignore_ascii_case(&title)) {
+            if !(by_name || name.eq_ignore_ascii_case(&title)) {
                 continue;
             }
             let agent = self.app.mux.api(|r| Api::Block(pane, r)).await.flatten();
