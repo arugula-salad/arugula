@@ -513,6 +513,11 @@ pub(crate) async fn ask_approval(c: &Call<'_>, a: AskApprovalArgs) -> Out {
     if let Proposal::Start { repo, .. } = &mut proposal {
         *repo = arugulad_base::approvals::start_place(c.app(), &session, me, &project, vec![], true).await?.1;
     }
+    // Arugula #1855: a run_board naming no machine leads from this one, as
+    // its card then says, never the board's old lead's machine.
+    if let Proposal::RunBoard { machine: m @ None, .. } = &mut proposal {
+        *m = c.app().control.enrolled().map(|e| e.saved.cert.device.clone());
+    }
     let conversation = arugulad_base::agent_mentions::asking(c.app(), me).await;
     let what = waits_line(&proposal, &cards);
     let mut body =

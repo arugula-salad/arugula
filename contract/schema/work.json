@@ -4283,7 +4283,7 @@
           "type": "object"
         },
         {
-          "description": "\"Lead this board\" (Arugula #1416, #1829): make `session` on\n`machine` the board's lead, and grant it issue agents on that machine\nand `machines`, `cap` at once, until the board closes or `lapse_days`\npass. Approve writes the board's grant (replacing any it had) and\nmakes the lead there, in one step, whether or not the board has one\nalready. A machine's agent's only: `machine` is a machine of its\nperson's, by name or id (none: the asking machine, or the board's\nlead's).",
+          "description": "\"Lead this board\" (Arugula #1416, #1829): make `session` on\n`machine` the board's lead, and grant it issue agents on that machine\nand `machines`, `cap` at once, until the board closes or `lapse_days`\npass. Approve writes the board's grant (replacing any it had) and\nmakes the lead there, in one step, whether or not the board has one\nalready. A machine's agent's only: `machine` is a machine of its\nperson's, by name or id. A machine's agent names its own when it was\nasked for none (Arugula #1855); none from an older one: the asking\nmachine, or the board's lead's.",
           "properties": {
             "action": {
               "const": "run_board",

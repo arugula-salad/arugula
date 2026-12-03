@@ -327,10 +327,13 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
         )
         .unwrap();
     assert_eq!(asked["ask"], "prp_0", "{asked}");
+    // Arugula #1855: it names no machine, so the card names this one, the
+    // asking block's, for its lead: not the board's old lead's.
     let card = &f.asked("POST /api/daemon/projects/prj_1/proposals")[0];
     assert_eq!(
         card["proposal"],
-        json!({ "action": "run_board", "board": BOARD, "machines": ["mini"], "cap": 2, "why": "its plan is ready" })
+        json!({ "action": "run_board", "board": BOARD, "machine": here, "machines": ["mini"], "cap": 2,
+            "why": "its plan is ready" })
     );
     assert_eq!((&card["session"], &card["pane"]), (&json!("Chief of staff"), &json!(chief)), "{card}");
     assert_eq!(d.get("/api/panes").as_array().unwrap().len(), before, "nothing started");
@@ -442,7 +445,8 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
         )
         .unwrap();
     assert_eq!(asked["ask"], "prp_1", "{asked}");
-    assert_eq!(f.asked("POST /api/daemon/projects/prj_1/proposals")[1]["proposal"]["cap"], 3);
+    let card = &f.asked("POST /api/daemon/projects/prj_1/proposals")[1];
+    assert_eq!((&card["proposal"]["cap"], &card["proposal"]["machine"]), (&json!(3), &json!(here)), "{card}");
     // The chief of staff tells the lead in the board's thread, which reaches
     // whoever leads the board, and its next prompt carries the approval.
     let told = "Jake approved the wider grant: 3 issue agents at once. Start the waiting rows.";
