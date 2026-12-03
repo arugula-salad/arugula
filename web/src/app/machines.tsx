@@ -138,6 +138,8 @@ export function appMachinePanes(session: () => AppSession | null): NonNullable<P
     },
     list: () => page?.machinePanes() ?? [],
     newShell: async (machine) => (page ??= await load()).newShell(machine, session()),
+    here: (machine, pane) => page?.shellHere(machine, pane, session()) ?? null,
+    end: async (machine, pane) => (page ??= await load()).endShell(machine, pane, session()),
   };
 }
 

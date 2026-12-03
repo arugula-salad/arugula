@@ -249,6 +249,26 @@ export async function newShell(id: string, session: AppSession | null): Promise<
   return startShell(h.name, (method, path, body) => fleet.request(h.name, method, path, body));
 }
 
+/** Whether machine `id` still has pane `pane` (a place's terminal pane,
+ * Arugula #1863): null while the page doesn't hear from that machine. */
+export function shellHere(id: string, pane: number, session: AppSession | null): boolean | null {
+  const fleet = up?.machines.fleet;
+  const h = hostById(id, session);
+  if (!fleet || !h || h.state !== "connected") return null;
+  return fleet.panes.some((p) => p.host === h.name && p.id === pane && !p.stale);
+}
+
+/** End pane `pane` on machine `id` as Machines' close does, when it's a
+ * shell on the reader's own machine (Arugula #1863). Not an agent's pane,
+ * nor one on a teammate's machine: there you only close your view. */
+export async function endShell(id: string, pane: number, session: AppSession | null): Promise<void> {
+  const fleet = up?.machines.fleet;
+  const h = hostById(id, session);
+  const p = h && fleet?.panes.find((x) => x.host === h.name && x.id === pane && !x.stale);
+  if (!p || h.owner || h.state !== "connected" || p.person.kind !== "me" || kindOf(p) === "agent") return;
+  await fleet!.request(h.name, OPS["pane.close"].method, opPath("pane.close", { id: pane }));
+}
+
 /** A pull request (`owner/repo#N`) as a forge block on the reader's first
  * own machine that answers, to review it there (Arugula #1800: a place
  * pane's Review, until the pane reviews in place, #1808). */

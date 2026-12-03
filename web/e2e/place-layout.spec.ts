@@ -546,6 +546,36 @@ test("New shell on a machine starts a shell there and places it; one the machine
   await expect(sheet).toHaveCount(0);
 });
 
+/** A new shell on the suite's daemon, shown beside the board: its pane there, and its pane in the layout. */
+async function shellBeside(page: Page, l: FakeLayouts): Promise<{ pane: number; shown: string }> {
+  const pane = await page.evaluate(async () => (await (await fetch("/api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()).pane as number);
+  const shown = await l.lead({ kind: "terminal", ref: `%${pane}`, title: "dust shell", machine: "m_suite" });
+  return { pane, shown: shown.pane };
+}
+const onDaemon = async (page: Page) => ((await (await page.request.get("/api/panes")).json()) as { id: number }[]).map((p) => p.id);
+
+test("a terminal's shell exiting closes its pane in the board, as on Machines (Arugula #1863)", async ({ page }) => {
+  await page.addInitScript(() => void ((window as unknown as { __machines: unknown }).__machines = [{ machine: "m_suite", name: "dust" }]));
+  const l = await openBoard(page);
+  const { shown } = await shellBeside(page, l);
+  const term = page.locator(`[data-layout-pane="${shown}"] [data-live-slot] .xterm`);
+  await expect(term).toBeVisible();
+  await term.click();
+  await page.keyboard.type("exit\n");
+  await expect.poll(() => l.posted).toContainEqual({ op: "close", pane: shown });
+  await expect(page.locator(`[data-layout-pane="${shown}"]`)).toHaveCount(0);
+});
+
+test("closing a terminal's pane in the board ends its shell, as on Machines (Arugula #1863)", async ({ page }) => {
+  await page.addInitScript(() => void ((window as unknown as { __machines: unknown }).__machines = [{ machine: "m_suite", name: "dust" }]));
+  const l = await openBoard(page);
+  const { pane: shell, shown } = await shellBeside(page, l);
+  await expect(page.locator(`[data-layout-pane="${shown}"] [data-live-slot] .xterm`)).toBeVisible();
+  expect(await onDaemon(page)).toContain(shell);
+  await page.locator(`[data-layout-pane="${shown}"] [data-pane-close]`).click();
+  await expect.poll(() => onDaemon(page)).not.toContain(shell);
+});
+
 test("adding a pane is the layout's, as on Machines: no + pane in the board's header; a pane's + adds beside it, an empty tab offers one (#1589)", async ({ page }) => {
   const l = await openBoard(page);
   await expect(page.locator("[data-board-head] [data-place-add], .board-desk-head [data-place-add]")).toHaveCount(0);

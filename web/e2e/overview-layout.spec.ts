@@ -488,3 +488,33 @@ test("With Needs you and an Inbox pane on the Overview, one j moves only one lis
   await expect(page.locator("[data-needs-list] [data-selected]")).toHaveCount(1);
   await expect(page.locator("[data-inbox-pane] [data-selected]")).toHaveCount(0);
 });
+
+/** A new shell on the suite's daemon, shown by the chief of staff (`intent`): its pane there, and where the layout has it. */
+async function shellShown(page: Page, l: FakeLayouts, intent?: "beside" | "for_you"): Promise<{ pane: number; shown: { pane: string; tab: string } }> {
+  const pane = await page.evaluate(async () => (await (await fetch("/api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()).pane as number);
+  return { pane, shown: await l.lead({ kind: "terminal", ref: `%${pane}`, title: "dust shell", machine: "m_suite" }, intent) };
+}
+const onDaemon = async (page: Page) => ((await (await page.request.get("/api/panes")).json()) as { id: number }[]).map((p) => p.id);
+const suiteMachine = (page: Page) => page.addInitScript(() => void ((window as unknown as { __machines: unknown }).__machines = [{ machine: "m_suite", name: "dust" }]));
+
+test("a terminal's shell exiting closes its pane in the Overview, as on Machines (Arugula #1863)", async ({ page }) => {
+  await suiteMachine(page);
+  const l = await open(page);
+  const { shown } = await shellShown(page, l);
+  const term = page.locator(`[data-layout-pane="${shown.pane}"] [data-live-slot] .xterm`);
+  await expect(term).toBeVisible();
+  await term.click();
+  await page.keyboard.type("exit\n");
+  await expect.poll(() => l.posted).toContainEqual({ op: "close", pane: shown.pane });
+  await expect(page.locator(`[data-layout-pane="${shown.pane}"]`)).toHaveCount(0);
+});
+
+test("closing a terminal's tab in the Overview ends its shell, as on Machines (Arugula #1863)", async ({ page }) => {
+  await suiteMachine(page);
+  const l = await open(page);
+  const { pane: shell, shown } = await shellShown(page, l, "for_you");
+  await expect.poll(() => onDaemon(page)).toContain(shell);
+  await page.locator(`[data-ov-tabs] [data-tab-x="${shown.tab}"]`).click();
+  await expect.poll(() => l.posted).toContainEqual({ op: "close_tab", tab: shown.tab });
+  await expect.poll(() => onDaemon(page)).not.toContain(shell);
+});

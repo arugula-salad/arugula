@@ -8,17 +8,27 @@
 // - Busy: if the person typed, scrolled, clicked or switched a tab in the
 //   last 4 seconds, a pane an agent opens arrives without motion and with a
 //   dot (`quiet`), until they look at it.
+// - A terminal pane and its shell go together (Arugula #1863), as a tab
+//   and its panes do in Machines: the shell gone from its machine closes
+//   its pane, and closing the pane (or its tab) ends a shell of your own
+//   machine that the place shows nowhere else.
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { LayoutChange, LayoutChanged, LayoutPane, PlaceLayout } from "./proto";
 import { chat } from "./chat-store";
 import { platformFetch, refusalOf } from "./maintenance";
+import { usePlatformApi } from "./platform-api";
 import { arrangeNew, placeIn, settle, withWeights } from "./place-tree";
 
 /** The place's own tab, always first (`HOME_TAB`). */
 export const HOME = "home";
 /** How recently the person did something for an agent's pane to arrive quietly, in ms. */
 export const BUSY_MS = 4_000;
+
+/** How long after a terminal pane opens its shell may be missing from
+ * its machine's panes before the pane closes for it, in ms: a new
+ * shell's pane is in the record before its machine says it has it. */
+export const SHELL_GRACE_MS = 60_000;
 
 /** A place's record before anyone changed it: its default, `rev` 0. */
 export const blank = (place: string): PlaceLayout => ({ place, rev: 0, tabs: [{ id: HOME, title: "", opened_by: { account: "", machine: null }, opened_at: 0, for_you: false, panes: [] }], closed_defaults: [], default_sizes: {}, closed: [], changed: null });
@@ -179,6 +189,22 @@ if (typeof window !== "undefined") for (const k of ["keydown", "wheel", "pointer
 /** Each of the layout's panes, with its tab. */
 export const panesOf = (l: PlaceLayout): { pane: LayoutPane; tab: string }[] => l.tabs.flatMap((t) => t.panes.map((pane) => ({ pane, tab: t.id })));
 
+/** A terminal pane's shell, its machine's `%N`; null for any other pane. */
+export const shellOf = (p: LayoutPane): { machine: string; pane: number } | null => (p.kind === "terminal" && p.machine && /^%\d+$/.test(p.ref) ? { machine: p.machine, pane: Number(p.ref.slice(1)) } : null);
+const shellKey = (s: { machine: string; pane: number }) => `${s.machine} %${s.pane}`;
+
+/** The shells `c` closes the last pane of in `was`: closed, they're shown nowhere in `after`. */
+export function shellsClosed(was: PlaceLayout, c: LayoutChange, after: PlaceLayout): { machine: string; pane: number }[] {
+  const closed = c.op === "close" ? panesOf(was).filter((p) => p.pane.id === c.pane) : c.op === "close_tab" && c.tab !== HOME ? panesOf(was).filter((p) => p.tab === c.tab) : [];
+  const shown = new Set(panesOf(after).flatMap((p) => (shellOf(p.pane) ? [shellKey(shellOf(p.pane)!)] : [])));
+  const out = new Map<string, { machine: string; pane: number }>();
+  for (const { pane } of closed) {
+    const s = shellOf(pane);
+    if (s && !shown.has(shellKey(s))) out.set(shellKey(s), s);
+  }
+  return [...out.values()];
+}
+
 export interface Arranged {
   /** The record; the place's default (rev 0) until it's read, or when it can't be. */
   layout: PlaceLayout;
@@ -205,6 +231,7 @@ export function usePlaceLayout(place: string | null, refused: (why: string) => v
   const here = useRef(false);
   const now = useRef<PlaceLayout | null>(null);
   now.current = layout;
+  const machines = usePlatformApi().machinePanes;
   const take = (l: PlaceLayout, mine = false) => {
     if (l.rev < rev.current) return;
     rev.current = l.rev;
@@ -247,6 +274,49 @@ export function usePlaceLayout(place: string | null, refused: (why: string) => v
       off();
     };
   }, [place]);
+  /** Send `c`; a refusal is said unless `quiet` (a pane closed for its shell, which another page may have closed first). */
+  const send = async (c: LayoutChange, quiet = false): Promise<LayoutChanged | null> => {
+    if (!place) return null;
+    if (here.current) {
+      const r = applyHere(now.current ?? blank(place), c);
+      take(r.layout, true);
+      return r;
+    }
+    // What the person drags (a pane to an edge, a divider, a tab) shows at once; the platform's answer replaces it.
+    if (c.op === "place" || c.op === "weights" || c.op === "rename_tab" || c.op === "move_tab" || c.op === "pin") take(applyHere(now.current ?? blank(place), c).layout, true);
+    try {
+      const r = await placeLayouts.change(place, c);
+      take(r.layout, true);
+      return r;
+    } catch (e) {
+      if (!quiet) refused((e as Error).message);
+      // A drag shown at once and refused: the platform's record again.
+      rev.current = -1;
+      void placeLayouts.read(place).then(take, () => {});
+      return null;
+    }
+  };
+  // A shell gone from its machine closes its panes (Arugula #1863): one
+  // seen there and now gone, or one missing a while after its pane opened.
+  const had = useRef(new Set<string>());
+  const closing = useRef(new Set<string>());
+  const look = useRef(() => {});
+  look.current = () => {
+    const l = now.current;
+    if (!machines?.here || !l || !place) return;
+    for (const { pane } of panesOf(l)) {
+      const s = shellOf(pane);
+      const has = s && machines.here(s.machine, s.pane);
+      if (!s || has === null || closing.current.has(pane.id)) continue;
+      if (has) had.current.add(shellKey(s));
+      else if (had.current.delete(shellKey(s)) || Date.now() - pane.opened_at > SHELL_GRACE_MS) {
+        closing.current.add(pane.id);
+        void send({ op: "close", pane: pane.id }, true).finally(() => closing.current.delete(pane.id));
+      }
+    }
+  };
+  useEffect(() => machines?.watch(() => look.current()), [machines]);
+  useEffect(() => look.current(), [layout]);
   return {
     layout: layout ?? blank(place ?? ""),
     read: layout !== null,
@@ -254,25 +324,11 @@ export function usePlaceLayout(place: string | null, refused: (why: string) => v
     arrived,
     seen: (pane) => quiet.has(pane) && setQuiet((s) => new Set([...s].filter((p) => p !== pane))),
     change: async (c) => {
-      if (!place) return null;
-      if (here.current) {
-        const r = applyHere(now.current ?? blank(place), c);
-        take(r.layout, true);
-        return r;
-      }
-      // What the person drags (a pane to an edge, a divider, a tab) shows at once; the platform's answer replaces it.
-      if (c.op === "place" || c.op === "weights" || c.op === "rename_tab" || c.op === "move_tab" || c.op === "pin") take(applyHere(now.current ?? blank(place), c).layout, true);
-      try {
-        const r = await placeLayouts.change(place, c);
-        take(r.layout, true);
-        return r;
-      } catch (e) {
-        refused((e as Error).message);
-        // A drag shown at once and refused: the platform's record again.
-        rev.current = -1;
-        void placeLayouts.read(place).then(take, () => {});
-        return null;
-      }
+      const was = now.current;
+      const r = await send(c);
+      // Closing a terminal's last pane here ends its shell, as closing its tab in Machines does.
+      if (r && was && machines?.end) for (const s of shellsClosed(was, c, r.layout)) void machines.end(s.machine, s.pane).catch(() => {});
+      return r;
     },
   };
 }
