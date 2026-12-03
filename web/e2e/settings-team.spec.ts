@@ -85,7 +85,7 @@ test.use({ viewport: { width: 1280, height: 900 } });
 test("a team's owner: a flat list; the roster, saying so when the hub's teams fail, the team's machines, and its Labs flags", async ({ page }) => {
   await open(page, "/settings/team/tm_1");
   // Its sections in their order, in one list: Project defaults before Labs. None open until one's asked for.
-  await expect(titles(page)).toHaveText([/^Members/, /^Machines/, /^Chat/, /^Project defaults/, /^Labs/]);
+  await expect(titles(page)).toHaveText([/^Members/, /^Machines/, /^Chat/, /^Project defaults/, /^Labs/, /^Teams/]);
   await expect(page.locator('[data-settings-row] > button[aria-expanded="true"]')).toHaveCount(0);
   await expect(section(page, "members")).toBeHidden();
   // Members: the roster, and why it can't be changed here: no ↗ to control's Teams.
@@ -138,7 +138,7 @@ test("Labs: yours to set on Just you, a team's to read for its viewers, and none
   await expect(theirs.locator('[data-labs-flag="studio"]')).toContainText("Not set");
   // Strangers never see Labs.
   await open(page, "/settings/team/tm_1", { flags: kept(false) });
-  await expect(titles(page)).toHaveText([/^Members/, /^Machines/, /^Chat/, /^Project defaults/]);
+  await expect(titles(page)).toHaveText([/^Members/, /^Machines/, /^Chat/, /^Project defaults/, /^Teams/]);
 });
 
 test("Labs whose flags don't load says so, with no ↗ to control's page", async ({ page }) => {
@@ -223,10 +223,51 @@ test("Just you in no team: Teams says a machine's team isn't your account's, and
   await expect(teams).toContainText("that team has the machine, not your account: ask one of its owners for an invite link");
 });
 
-test("Just you in a team: no Teams row", async ({ page }) => {
-  await open(page, "/settings/team/personal", { hub: (p) => p.route(/\/api\/teams$/, (r) => json(r, { teams: [{ team: "tm_1" }], asked: [] })) });
-  await expect(row(page, "machines")).toBeVisible();
-  await expect(row(page, "teams")).toHaveCount(0);
+test("Teams is on every team's page, with Make a team…: a second team opens its settings (Arugula #1709)", async ({ page }) => {
+  const made: unknown[] = [];
+  await open(page, "/settings/team/tm_1", {
+    hub: (p) =>
+      p.route(/\/api\/teams$/, (r) => {
+        if (r.request().method() !== "POST") return json(r, { teams: [acme()], asked: [] });
+        made.push(r.request().postDataJSON());
+        // The platform lists the new team with its default project, made as it's read.
+        void p.route(/\/api\/projects$/, (q) =>
+          json(q, {
+            me: { account: "acct_a", login: "sam", name: "Sam" },
+            projects: [...projects("owner"), { id: "prj_aaaa0009", name: "Crew", owner: { kind: "team", id: "tm_new", name: "Crew" }, team: { id: "tm_new", name: "Crew", role: "owner", members: [roster[0]] } }],
+            hosted: false,
+          }),
+        );
+        return json(r, { team: "tm_new" });
+      }),
+  });
+  await expect(row(page, "teams")).toHaveAttribute("data-settings-summary", "1 team");
+  await line(page, "teams").click();
+  const teams = section(page, "teams");
+  await expect(teams).not.toContainText("arugulad join");
+  await teams.locator("[data-teams-new]").click();
+  const dialog = page.locator("[data-new-team]");
+  await expect(dialog.locator("[data-new-team-make]")).toBeDisabled();
+  await expect(dialog.locator("[data-new-team-move]")).toHaveCount(0);
+  await dialog.locator("[data-new-team-name]").fill("Crew");
+  await dialog.locator("[data-new-team-make]").click();
+  await expect(page).toHaveURL(/\/settings\/team\/tm_new/);
+  expect(made).toEqual([{ name: "Crew" }]);
+  await expect(dialog).toHaveCount(0);
+  await expect(row(page, "members")).toBeVisible();
+});
+
+test("Make a team… on a hub that doesn't take it from the app opens control's Teams", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { opened: string[] }).opened = [];
+    window.open = (url?: string | URL) => ((window as unknown as { opened: string[] }).opened.push(String(url)), null);
+  });
+  await open(page, "/settings/team/personal/teams");
+  await section(page, "teams").locator("[data-teams-new]").click();
+  await page.locator("[data-new-team-name]").fill("Crew");
+  await page.locator("[data-new-team-make]").click();
+  await expect(page.locator("[data-new-team]")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([`${HUB}/#teams`]);
 });
 
 test("a team's viewer reads the roster without the ↗; a directory that fails says so in its row", async ({ page }) => {

@@ -57,7 +57,7 @@ export const FRAGMENTS: Fragment[] = [
     where: ["shell/ui/settings-route.ts", "shell/ui/settings-page.tsx", "shell/ui/app.tsx"],
   },
   { route: "#account", why: "Sign-in and account: adding or removing a passkey and linking GitHub take control's own origin until the single origin (aru-141), so the app's Settings links here.", where: ["shell/trust/overlay.tsx"] },
-  { route: "#teams", why: "Teams: making a team, and making or removing an owner, which takes a passkey on control's own origin until the single origin (aru-141), so the app's Settings links here.", where: ["shell/trust/overlay.tsx"] },
+  { route: "#teams", why: "Teams: making or removing an owner, which takes a passkey on control's own origin until the single origin (aru-141), so the app's Settings links here; and Make a team… when the hub doesn't take it from the app's host (Arugula #1709).", where: ["shell/trust/overlay.tsx"] },
   { route: "#lend=", why: "Lending this device to an agent on or off (S33).", where: ["shell/hand.ts"] },
   { route: "#app-done", why: "The desktop app's sign-in finished (M48).", where: ["shell/trust/overlay.tsx"] },
   { route: "#github-link=", why: "Back from linking GitHub to the account signed in (#208): what happened, for Sign-in and account to say.", where: ["shell/trust/overlay.tsx", "shell/trust/account.tsx"] },

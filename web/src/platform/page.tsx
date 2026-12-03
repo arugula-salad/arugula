@@ -51,6 +51,7 @@ import { KeysSheetLayer } from "../shared/kit/frame/keys-sheet";
 import { addGoSource, GoToLayer } from "../shared/kit/frame/goto";
 import { platformGoTo } from "./goto-source";
 import { NewProjectLayer } from "./new-project";
+import { NewTeamLayer } from "./new-team";
 
 export function PlatformPage() {
   // Go to…: your projects, their places, boards and Docs.
@@ -72,6 +73,7 @@ export function PlatformPage() {
       <KeysSheetLayer />
       <GoToLayer />
       <NewProjectLayer />
+      <NewTeamLayer />
     </>
   );
 }

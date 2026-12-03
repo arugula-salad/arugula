@@ -4471,7 +4471,7 @@ async fn start_agent_starts_a_chief_of_staff_that_leads_the_staff_room() {
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
     };
-    assert!(said.contains("A chief of staff needs a team project, and this one is personal. Make a team in Teams… on your machines page (one person is fine), move this project into it with Move to project… in its settings, then start the chief of staff again."), "{said}");
+    assert!(said.contains("A chief of staff needs a team project, and this one is personal. Make a team with Make a team… in your account menu (one person is fine), move this project into it with Move… in its settings, then start the chief of staff again."), "{said}");
     assert_eq!(panes(), before, "no pane opened for a personal project");
 
     let r = start_chief(&s, json!({})).await;

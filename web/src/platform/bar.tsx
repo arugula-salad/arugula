@@ -33,6 +33,7 @@ import { openGoTo } from "../shared/kit/frame/goto";
 import { boards } from "../shared/boards/store";
 import { issues } from "../shared/issues/store";
 import { PhoneInbox } from "./rail";
+import { openNewTeam } from "./new-team";
 
 /** The bar's place a route is under (UI audit #159): a project's cloud
  * workspaces have a place of their own (Discovery 5); a deploy is the
@@ -186,6 +187,8 @@ export function AccountButton() {
       ...(presence.on ? ["separator" as const] : []),
       // Each of Settings' scopes (Lift 7), the rail's Settings being the project's.
       ...settingsPlaces().map((sp) => ({ label: sp.title, attrs: { [`data-settings-${sp.key}`]: "" }, run: () => go(pathOf(sp.to, names)) })),
+      // Arugula #1709: a team, first or another.
+      { label: "Make a team…", attrs: { "data-new-team-open": "" }, run: () => openNewTeam() },
       ...(status ? [{ label: "Status", external: true, hint: "Whether hosted Arugula is up", attrs: { "data-status-page": "" }, run: () => openStatusPage(status) }] : []),
       // Arugula #1240: straight to control, as the person signed in.
       { label: "Send feedback…", run: openPlatformFeedback },

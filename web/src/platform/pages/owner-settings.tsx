@@ -31,6 +31,8 @@ import { Chip } from "../../shared/ui/state-chip";
 import { ConfirmRemove } from "../../shared/ui/confirm";
 import { CopyText } from "../../shared/ui/copy";
 import { changesOwners, expiresIn, makeInvite, nextRoster, word, type MadeInvite, type Member, type PresignedInvite, type TeamRole } from "../../shared/team-roster";
+import { Button } from "../../shared/kit/button";
+import { openNewTeam } from "../new-team";
 import { useHoldLeaving } from "../router";
 import { runs, type HostedWorkspace } from "../runs";
 import { controlOrigin, session, type PlatformProject } from "../session";
@@ -110,33 +112,44 @@ export function OwnerSettings({ owner }: { owner: string }) {
   return (
     <>
       {team && <Members owner={owner} name={name} role={role} members={team.members} />}
-      {owner === "personal" && <NoTeam />}
       <OwnerMachines owner={owner} name={name} role={role} />
       {team && <TeamChat team={owner} name={name} role={role} />}
       <PlanAndBilling team={team ? owner : undefined} />
       <ProjectDefaults owner={owner} name={name} projects={projects} role={role} />
       <Labs owner={owner} name={name} />
+      <YourTeams personal={owner === "personal"} />
     </>
   );
 }
 
-/** Teams, on Just you for an account in none (#1825): `arugulad join` on
- * a machine someone added to their team says it's in already, but that
- * puts the machine in the team, never the account running it. Only an
- * owner's invite does, so say so, with any team it waits on. */
-function NoTeam() {
+/** Teams, last on every owner's (Arugula #1709): Make a team…, for a
+ * first team or another. For an account in none (#1825), on Just you:
+ * `arugulad join` on a machine someone added to their team says it's in
+ * already, but that puts the machine in the team, never the account
+ * running it. Only an owner's invite does, so say so, with any team it
+ * waits on. */
+function YourTeams({ personal }: { personal: boolean }) {
   const hub = useTeams();
-  if (!hub || "err" in hub || hub.teams.length) return null;
+  const known = hub && !("err" in hub) ? hub : null;
+  const none = !!known && known.teams.length === 0;
+  const summary = known?.asked.length ? `${known.asked.length} waiting` : known ? (none ? "None" : plural(known.teams.length, "team")) : undefined;
   return (
-    <Section id="teams" title="Teams" summary={hub.asked.length ? `${hub.asked.length} waiting` : "None"} lede="You aren't in a team." hooks={{ "data-no-team": "" }}>
-      {hub.asked.map((a) => (
+    <Section id="teams" title="Teams" summary={summary} lede={none ? "You aren't in a team." : "Make another team for other people or work."} hooks={{ "data-teams": "", ...(none ? { "data-no-team": "" } : {}) }}>
+      {known?.asked.map((a) => (
         <p key={a.team} data-teams-asked={a.team}>
           Waiting for {a.owners.length ? a.owners.join(" or ") : "an owner"} to add you to <b>{a.name}</b>.
         </p>
       ))}
-      <p class="dim">
-        If <code>arugulad join</code> says a machine is already in a team, that team has the machine, not your account: ask one of its owners for an invite link, and open it here. Its machines and projects show up once you're in.
+      <p>
+        <Button onClick={() => openNewTeam()} data-teams-new>
+          Make a team…
+        </Button>
       </p>
+      {none && personal && (
+        <p class="dim">
+          If <code>arugulad join</code> says a machine is already in a team, that team has the machine, not your account: ask one of its owners for an invite link, and open it here. Its machines and projects show up once you're in.
+        </p>
+      )}
     </Section>
   );
 }

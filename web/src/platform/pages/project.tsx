@@ -15,6 +15,8 @@ import { Card } from "../../shared/ui/card";
 import { useEffect, useState } from "preact/hooks";
 import { chat } from "../../shared/chat-store";
 import { ProjectDrafts } from "../drafts";
+import { Button } from "../../shared/kit/button";
+import { openNewTeam } from "../new-team";
 import { MsgAvatar } from "../../shared/chat/avatar";
 import { Time } from "../../shared/ui/time";
 import { EmptyLine, EmptyState } from "../../shared/ui/block-states";
@@ -122,8 +124,8 @@ function HomeSections({ p, boards, workspaces, rooms, chatPath, workspacesPath }
 
 /** Chat is off: Turn on chat for a team's owner (the team's Settings, at
  * Chat), Ask an owner for anyone else (a note to send them, copied), and
- * for a personal project, where it comes from: a team, made on control's
- * page (Teams). */
+ * for a personal project, where it comes from: a team, made here with
+ * this project moved in (Arugula #1709). */
 function ChatOff({ p }: { p: PlatformProject }) {
   if (!p.team)
     return (
@@ -131,11 +133,11 @@ function ChatOff({ p }: { p: PlatformProject }) {
         where="page"
         data-chat-off
         title="Chat comes with a team."
-        why="A team has channels and direct messages. Make a team under Teams on your machines page, then turn chat on in its settings."
+        why="A team has channels and direct messages. Make a team for this project (one person is fine), then turn chat on in the team's settings."
         action={
-          <a class="secondary" href={`${controlOrigin()}/#teams`} data-chat-teams>
-            Teams on your machines page
-          </a>
+          <Button onClick={() => openNewTeam(p.id)} data-chat-teams>
+            Make a team for this project…
+          </Button>
         }
       />
     );
