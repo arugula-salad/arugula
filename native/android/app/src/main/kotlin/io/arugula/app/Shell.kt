@@ -1,13 +1,16 @@
-// One navigation: the web's five places always on the bar (#1262, Arugula
-// #1362) — the Overview, the project's Boards and Docs, Machines (the
-// project's sessions on each machine, Arugula #1352, #1358) and Chat — each
-// with its own back stack, as the iPhone's HomeView.swift. On a tablet the
-// same places are a navigation rail, with the bell and your picture at its
-// foot (Arugula #1366). The bar stays on every screen, whatever is open.
-// Every place is headed by the project's menu and New, and on a phone the
-// bell and your picture (TabHeading, Account.kt); the project's issues open
-// from its menu and from a board's rows. A link into the app (`arugula://…`,
-// Arugula #1365) opens a place, the Inbox, or an entry in it.
+// One navigation: the web's places (#1262, Arugula #1362) — the Overview,
+// the project's Boards and Docs, Machines (the project's sessions on each
+// machine, Arugula #1352, #1358) and Chat — each with its own back stack, as
+// the iPhone's HomeView.swift. On a phone (Places.kt, Arugula #1814) the bar
+// is Home · Boards · ＋ · Chat · More, as the web phone's: Home is the
+// Overview's, ＋ is New, and More holds Docs, Machines, Running and Settings;
+// on its side the same items are a slim rail. On a tablet the five places
+// are a navigation rail, with the bell and your picture at its foot (Arugula
+// #1366). The bar stays on every screen, whatever is open. Every place is
+// headed by the project's menu, New on a tablet, and on a phone the bell and
+// your picture (TabHeading, Account.kt); the project's issues open from its
+// menu and from a board's rows. A link into the app (`arugula://…`, Arugula
+// #1365) opens a place, the Inbox, or an entry in it.
 
 package io.arugula.app
 
@@ -42,10 +45,16 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.ViewWeek
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -92,19 +101,19 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-/**
- * The app's places, always on its bar, as the web's rail has them (Arugula
- * #1362): the Overview, Boards and Docs lead, then Machines and Chat. The
- * Inbox and the account are in every place's heading on a phone, at the
- * rail's foot on a tablet (Arugula #1366), never among the places.
- */
-enum class AppTab(val label: String, val icon: ImageVector) {
-    OVERVIEW("Overview", Icons.Outlined.GridView),
-    BOARDS("Boards", Icons.Outlined.ViewWeek),
-    DOCS("Docs", Icons.Outlined.Description),
-    MACHINES("Machines", Icons.Outlined.Terminal),
-    CHAT("Chat", Icons.Outlined.ChatBubbleOutline),
-}
+/** A place's icon, on the bar and the rail. */
+val AppTab.icon: ImageVector
+    get() = when (this) {
+        AppTab.OVERVIEW -> Icons.Outlined.GridView
+        AppTab.BOARDS -> Icons.Outlined.ViewWeek
+        AppTab.DOCS -> Icons.Outlined.Description
+        AppTab.MACHINES -> Icons.Outlined.Terminal
+        AppTab.CHAT -> Icons.Outlined.ChatBubbleOutline
+    }
+
+/** A phone's bar item's icon: Home is the Overview's; New, a ＋; More, three dots. */
+val BarItem.icon: ImageVector
+    get() = tab?.icon ?: if (this == BarItem.NEW) Icons.Outlined.Add else Icons.Outlined.MoreHoriz
 
 /** Something a tab opens over its list. */
 sealed interface Dest {
@@ -141,6 +150,9 @@ sealed interface Dest {
     /** The web's Settings, in a web view the app's sign-in is handed to (Arugula #1420). */
     data object Settings : Dest
 
+    /** The web's Running, a project's, in the same web view (More, Arugula #1814). */
+    data class Running(val project: String) : Dest
+
     data class MachineD(val machine: Machine) : Dest
 
     data class Terminal(val machine: String, val pane: Int, val tab: Int) : Dest
@@ -175,6 +187,9 @@ val LocalScope = staticCompositionLocalOf<Scope> { error("no Scope") }
 
 /** A tablet's rail is showing: the bell and your picture are at its foot, not in the heading (Arugula #1366). */
 val LocalRail = compositionLocalOf { false }
+
+/** A phone, upright or on its side: ＋ New is on its bar, not in the heading, and Home pages to the chief of staff (Arugula #1814). */
+val LocalPhone = compositionLocalOf { false }
 
 /**
  * The project the app is in, as the web's current project: the Overview,
@@ -242,6 +257,8 @@ fun Shell(api: Api, model: AppModel) {
     /** New, from any place's heading, and the bell's Inbox. */
     var making by remember { mutableStateOf(false) }
     var inbox by remember { mutableStateOf(false) }
+    /** A phone's More (Arugula #1814). */
+    var more by remember { mutableStateOf(false) }
     val heading = remember(api) { Heading(api, model, makeNew = { making = true }, showInbox = { inbox = true }, fleet = fleet, home = home) }
 
     LaunchedEffect(api) {
@@ -320,7 +337,7 @@ fun Shell(api: Api, model: AppModel) {
         }
         val uri = Uri.parse(link)
         val host = uri.host.orEmpty()
-        AppTab.entries.firstOrNull { it.name.equals(host, ignoreCase = true) }?.let {
+        AppTab.ofLink(host)?.let {
             tab = it
             return@LaunchedEffect
         }
@@ -350,6 +367,14 @@ fun Shell(api: Api, model: AppModel) {
     }
     // The place again: back to its list.
     val go: (AppTab) -> Unit = { t -> if (tab == t) stacks.getValue(t).clear() else tab = t }
+    // A phone's bar: a place, or New's or More's sheet.
+    val bar: (BarItem) -> Unit = { b ->
+        when (b) {
+            BarItem.NEW -> making = true
+            BarItem.MORE -> more = true
+            else -> b.tab?.let(go)
+        }
+    }
 
     // A link in a message: an address zooms the Overview, anything else opens as before.
     val uris = LocalUriHandler.current
@@ -368,15 +393,19 @@ fun Shell(api: Api, model: AppModel) {
             // sidebar; a wide one, a place's list beside what it opened.
             val rail = maxWidth >= 600.dp
             val wide = maxWidth >= 840.dp
-            CompositionLocalProvider(LocalRail provides rail) {
+            // A phone, on its side too, has option B's places (Arugula #1814).
+            val phone = isPhone(maxWidth.value, maxHeight.value)
+            // More lights for what it opened: its places, and Running or Settings over Home.
+            val lit = if (stack.lastOrNull().let { it is Dest.Running || it == Dest.Settings }) BarItem.MORE else tab.lit
+            CompositionLocalProvider(LocalRail provides rail, LocalPhone provides phone) {
                 Scaffold(
                     containerColor = Palette.void,
                     snackbarHost = { SnackbarHost(snack) },
-                    bottomBar = { if (!rail) PlacesBar(tab, go) },
+                    bottomBar = { if (!rail) PlacesBar(lit, bar) },
                 ) { padding ->
                     Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                         if (rail) {
-                            PlacesRail(tab, go, heading)
+                            PlacesRail(heading) { if (phone) PhoneRailItems(lit, bar) else RailPlaces(tab, go) }
                             VerticalDivider(color = Palette.raised)
                         }
                         Box(Modifier.weight(1f).fillMaxHeight().imePadding()) {
@@ -421,20 +450,30 @@ fun Shell(api: Api, model: AppModel) {
             })
         }
         if (inbox) InboxSheet(heading) { inbox = false }
+        if (more) {
+            MoreSheet(tab, onDismiss = { more = false }) { item ->
+                more = false
+                when (item) {
+                    MoreItem.RUNNING -> scope.current?.let { nav.open(AppTab.OVERVIEW, Dest.Running(it.id)) }
+                    MoreItem.SETTINGS -> nav.open(AppTab.OVERVIEW, Dest.Settings)
+                    else -> item.tab?.let(go)
+                }
+            }
+        }
     }
 }
 
-/** The places on a phone: the bar along the bottom. */
+/** A phone's bar along the bottom: Home · Boards · ＋ · Chat · More (Arugula #1814). */
 @Composable
-private fun PlacesBar(tab: AppTab, go: (AppTab) -> Unit) {
+private fun PlacesBar(lit: BarItem, go: (BarItem) -> Unit) {
     NavigationBar(containerColor = Palette.void, tonalElevation = 0.dp) {
-        for (t in AppTab.entries) {
+        for (b in BarItem.entries) {
             NavigationBarItem(
-                selected = tab == t,
-                onClick = { go(t) },
-                icon = { Icon(t.icon, null) },
-                label = { Text(t.label, style = Face.ui(12.sp, FontWeight.Medium)) },
-                modifier = Modifier.testTag("tab-${t.label}"),
+                selected = lit == b,
+                onClick = { go(b) },
+                icon = { Icon(b.icon, null) },
+                label = { Text(b.label, style = Face.ui(12.sp, FontWeight.Medium)) },
+                modifier = Modifier.testTag("tab-${b.label}"),
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = Palette.void,
                     indicatorColor = Palette.accent,
@@ -448,18 +487,18 @@ private fun PlacesBar(tab: AppTab, go: (AppTab) -> Unit) {
 }
 
 /**
- * The places on a tablet: a rail down the left, centered, with the bell and
- * your picture at its foot (Arugula #1366), as the web's rail. On a short
- * screen (a phone on its side) the places scroll; the foot stays.
+ * The places down the left, centered, with the bell and your picture at its
+ * foot (Arugula #1366), as the web's rail: a tablet's five places, or a
+ * phone's bar on its side. On a short screen the places scroll; the foot stays.
  */
 @Composable
-private fun PlacesRail(tab: AppTab, go: (AppTab) -> Unit, heading: Heading) {
+private fun PlacesRail(heading: Heading, places: @Composable () -> Unit) {
     NavigationRail(containerColor = Palette.void) {
         BoxWithConstraints(Modifier.weight(1f)) {
             val room = maxHeight
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 Column(Modifier.heightIn(min = room), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    RailPlaces(tab, go)
+                    places()
                 }
             }
         }
@@ -487,6 +526,52 @@ private fun RailPlaces(tab: AppTab, go: (AppTab) -> Unit) {
                 unselectedTextColor = Palette.dim,
             ),
         )
+    }
+}
+
+/** A phone's bar on its side: the same items as upright (Arugula #1814). */
+@Composable
+private fun PhoneRailItems(lit: BarItem, go: (BarItem) -> Unit) {
+    for (b in BarItem.entries) {
+        NavigationRailItem(
+            selected = lit == b,
+            onClick = { go(b) },
+            icon = { Icon(b.icon, null) },
+            label = { Text(b.label, style = Face.ui(12.sp, FontWeight.Medium)) },
+            modifier = Modifier.testTag("tab-${b.label}"),
+            colors = NavigationRailItemDefaults.colors(
+                selectedIconColor = Palette.void,
+                indicatorColor = Palette.accent,
+                selectedTextColor = Palette.accent,
+                unselectedIconColor = Palette.dim,
+                unselectedTextColor = Palette.dim,
+            ),
+        )
+    }
+}
+
+/** A phone's More (Arugula #1814), as the web's: the places off the bar, then Running and Settings. Back closes it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MoreSheet(tab: AppTab, onDismiss: () -> Unit, pick: (MoreItem) -> Unit) {
+    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Palette.bg) {
+        Column(Modifier.padding(bottom = 24.dp).testTag("more-sheet")) {
+            Text("More", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = Face.display(26.sp), color = Palette.fg)
+            for (m in MoreItem.entries) {
+                val lit = m.tab != null && m.tab == tab
+                Row(
+                    Modifier.fillMaxWidth().clickable { pick(m) }.padding(horizontal = 16.dp, vertical = 12.dp).testTag("more-${m.label}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Icon(m.tab?.icon ?: if (m == MoreItem.RUNNING) Icons.Outlined.PlayCircleOutline else Icons.Outlined.Settings, null, tint = if (lit) Palette.accent else Palette.dim)
+                    Column(Modifier.weight(1f)) {
+                        Text(m.label, style = Face.ui(16.sp, FontWeight.SemiBold), color = if (lit) Palette.accent else Palette.fg)
+                        m.detail?.let { Text(it, style = Face.ui(13.sp), color = Palette.dim) }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -520,6 +605,7 @@ private fun Destination(api: Api, d: Dest, home: HomeModel, fleet: HomeFleet, li
         is Dest.Doc -> DocScreen(api, d.ref)
         Dest.Issues -> IssuesScreen(api)
         Dest.Settings -> SettingsScreen(api)
+        is Dest.Running -> WebPageScreen(api, "Running", runningPath(d.project), "running")
         is Dest.MachineD -> MachineScreen(api, d.machine, fleet)
         is Dest.Terminal -> TerminalScreen(api, d, fleet)
         is Dest.Session -> SessionScreen(api, d, fleet, home)
@@ -579,7 +665,8 @@ fun TabHeading(title: String) {
                 }
             }
             if (heading != null) {
-                HeadingButton(Icons.Outlined.Add, "New", Modifier.testTag("heading-new"), primary = true, onClick = heading.makeNew)
+                // A phone's ＋ is on its bar (Arugula #1814).
+                if (!LocalPhone.current) HeadingButton(Icons.Outlined.Add, "New", Modifier.testTag("heading-new"), primary = true, onClick = heading.makeNew)
                 if (!rail) {
                     InboxBell(heading, Modifier.testTag("heading-inbox"))
                     AccountMenu(heading)

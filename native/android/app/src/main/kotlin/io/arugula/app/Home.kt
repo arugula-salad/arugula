@@ -11,9 +11,12 @@
 // its Board level and a ticket there to its Work level (Zoom.kt, WorkLevel.kt), each at an
 // address a link opens.
 // New, in every place's heading, tells a board or starts a New idea (New.kt).
+// On a phone in a team's project, Home is the first of two pages, and the
+// chief of staff's room one swipe right (Arugula #1814, Aaron's pick).
 
 package io.arugula.app
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -30,6 +33,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -468,9 +473,31 @@ class HomeState(project: Project?, fleet: HomeFleet, model: HomeModel, inbox: Li
 
 // ---- home
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveChat) {
+    val project = LocalScope.current.current
+    val nav = LocalNav.current
+    // A tablet, or a project with no team (no staff room): the list alone; its row opens the chief of staff.
+    if (!LocalPhone.current || project?.team == null) {
+        return HomeList(api, model, fleet, live) { nav.push(Dest.Staff(it)) }
+    }
+    // A phone (Arugula #1814): Home, then the chief of staff one swipe right. Back swipes back.
+    val pager = rememberPagerState(pageCount = { 2 })
+    val coroutines = rememberCoroutineScope()
+    BackHandler(enabled = pager.currentPage == 1) { coroutines.launch { pager.animateScrollToPage(0) } }
+    HorizontalPager(pager, Modifier.fillMaxSize().testTag("home-pager"), key = { it }) { page ->
+        if (page == 0) {
+            HomeList(api, model, fleet, live) { coroutines.launch { pager.animateScrollToPage(1) } }
+        } else {
+            StaffRoomScreen(api, project.id, model, fleet, live, back = false)
+        }
+    }
+}
+
+/** Home's list: [staff] opens the chief of staff of the project it's given. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeList(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveChat, staff: (String) -> Unit) {
     val scope = LocalScope.current
     val nav = LocalNav.current
     val coroutines = rememberCoroutineScope()
@@ -520,7 +547,7 @@ fun HomeScreen(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveChat) {
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            TabHeading(AppTab.OVERVIEW.label)
+            TabHeading(if (LocalPhone.current) AppTab.OVERVIEW.phoneLabel else AppTab.OVERVIEW.label)
             model.problem?.let { Text(it, Modifier.padding(horizontal = 16.dp), style = Face.mono(11.sp), color = Palette.danger, maxLines = 2) }
             PullToRefreshBox(
                 refreshing,
@@ -541,7 +568,7 @@ fun HomeScreen(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveChat) {
                         item { SectionHead("Chief of staff") }
                         item(key = "staff") {
                             val room = model.staffListed(project.id)
-                            StaffRow(room, room?.lead?.let { LeadLine(it, fleet, project) }, Modifier.testTag("home-staff").clickable { nav.push(Dest.Staff(project.id)) })
+                            StaffRow(room, room?.lead?.let { LeadLine(it, fleet, project) }, Modifier.testTag("home-staff").clickable { staff(project.id) })
                             HorizontalDivider(color = Palette.raised)
                         }
                     }
@@ -757,7 +784,7 @@ private fun StaffRow(room: ChatRoom?, lead: LeadLine?, modifier: Modifier) {
  * leads it. Its lead over it, with a peek at its session.
  */
 @Composable
-fun StaffRoomScreen(api: Api, project: String, model: HomeModel, fleet: HomeFleet, live: LiveChat) {
+fun StaffRoomScreen(api: Api, project: String, model: HomeModel, fleet: HomeFleet, live: LiveChat, back: Boolean = true) {
     var peek by remember { mutableStateOf<Peeked?>(null) }
     val snack = remember { SnackbarHostState() }
     val coroutines = rememberCoroutineScope()
@@ -765,7 +792,7 @@ fun StaffRoomScreen(api: Api, project: String, model: HomeModel, fleet: HomeFlee
     val shown = LocalScope.current.projects.firstOrNull { it.id == project }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            DetailBar("Chief of staff")
+            DetailBar("Chief of staff", back = back)
             Loaded(key = project, load = { model.staff(project) }) { room, _ ->
                 ChatRoomScreen(api, room, live, title = "Chief of staff", bar = false, heading = {
                     // The rooms list is the newer word on who leads it.
