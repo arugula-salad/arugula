@@ -300,6 +300,15 @@ impl Verifier {
     pub fn kid(token: &str) -> Result<String, Refused> {
         kid_of(token)
     }
+
+    /// The `jti` a token says it has, unchecked: the caller of a ladder
+    /// start names its own ticket to control when the start fails, and
+    /// control checks it was the one that asked for it.
+    pub fn jti(token: &str) -> Option<String> {
+        let p = token.split('.').nth(1)?;
+        let claims: serde_json::Value = serde_json::from_slice(&unb64(p)?).ok()?;
+        claims["jti"].as_str().filter(|j| !j.is_empty()).map(str::to_owned)
+    }
 }
 
 #[cfg(test)]
