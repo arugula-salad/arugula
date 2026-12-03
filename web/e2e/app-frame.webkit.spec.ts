@@ -38,7 +38,7 @@ test.describe("on a computer", () => {
 
   test("the rail is a button per place, one lit on each page; the bar has the place's views", async ({ page }) => {
     await openApp(page, () => `/p/${P}/boards`);
-    expect(await hooks(page, "[data-rail] > *", "open")).toEqual(["overview", "boards", "docs", "machines", "chat", "inbox", "settings"]);
+    await expect.poll(() => hooks(page, "[data-rail] > *", "open")).toEqual(["overview", "boards", "docs", "machines", "chat", "inbox", "settings"]);
     const lit = page.locator("[data-rail] [aria-current=page]");
     // By the rail's buttons: the app's own moves, no page load. A place
     // with one view shows none (Arugula #1718).
@@ -81,7 +81,7 @@ test.describe("on an iPhone", () => {
   test("the places are a bar along the bottom (Home, Boards, Chat, More), the Inbox a bell in the top bar, and no page scrolls sideways", async ({ page }) => {
     await openApp(page, () => `/p/${P}/boards`);
     await expect(page.locator("[data-rail]")).toHaveCount(0);
-    expect(await hooks(page, "[data-phone-tabs] > *", "tab")).toEqual(["overview", "boards", "new", "chat", "more"]);
+    await expect.poll(() => hooks(page, "[data-phone-tabs] > *", "tab")).toEqual(["overview", "boards", "new", "chat", "more"]);
     await expect(page.locator("[data-phone-tabs] [data-tab-boards]")).toHaveAttribute("aria-current", "page");
     const bell = page.locator("[data-platform-bar] [data-phone-inbox]");
     await expect(bell.locator("[data-count]")).toHaveText("4");
