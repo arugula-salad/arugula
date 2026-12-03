@@ -2331,10 +2331,14 @@ async fn an_agent_reads_and_posts_in_conversations_through_control() {
     assert_eq!(read["messages"][0]["mentions_you"], true, "{read}");
     assert!(read["summary"].as_str().unwrap().contains("[1] Sam: @geek can you look?"), "{read}");
     // #538: its file is listed by id, and saved beside the caller's pane to
-    // read; a room the grants don't reach is refused, nothing saved.
+    // read; a room the grants don't reach is refused, nothing saved. #1859:
+    // each file names the call that saves it, and no url.
     let said = read["summary"].as_str().unwrap();
-    assert!(said.contains("[files: shot.png (image/png, 18 bytes, file cf_1)]"), "{said}");
-    assert!(said.contains("read_thread with this room and file"), "{said}");
+    let call_1 = r#"read_thread {room: "ch_general", file: "cf_1"}"#;
+    assert!(said.contains(&format!("[files: shot.png (image/png, 18 bytes; {call_1} saves it)]")), "{said}");
+    assert!(said.contains("Each file's read_thread call above saves it here") && !said.contains("/api/"), "{said}");
+    assert_eq!(read["messages"][0]["files"][0]["read"], call_1, "{read}");
+    assert!(read["messages"][0]["files"][0]["url"].is_null(), "{read}");
     let why = refused(&s, "read_thread", json!({ "room": "ch_general", "file": "cf_1" })).await;
     assert!(why.contains("beside your pane"), "{why}");
     let mine = d.get("/api/panes")[0]["id"].as_u64().unwrap();
@@ -2367,8 +2371,10 @@ async fn an_agent_reads_and_posts_in_conversations_through_control() {
             && said.contains("ch_general thread 1 (Sam's agent on geek: Plan for the beta)"),
         "{said}"
     );
-    assert!(said.contains("[6] Sam: two  [files: log.txt (text/plain, 5 bytes, file cf_2)]"), "{said}");
-    assert!(said.contains("read_thread with a reply's room and file"), "{said}");
+    assert!(
+        said.contains(r#"[6] Sam: two  [files: log.txt (text/plain, 5 bytes; read_thread {room: "ch_general", file: "cf_2"} saves it)]"#),
+        "{said}"
+    );
     assert_eq!(unread["threads"][0]["replies"][1]["files"][0]["id"], "cf_2", "{unread}");
     let found = call(&s, "search_threads", json!({ "q": "on it*", "team": "t1" })).await;
     assert_eq!(found["found"][0]["message"]["by"], "Jake's agent on geek", "{found}");
