@@ -189,6 +189,7 @@ async fn start(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId
     if !placed {
         put_in_project(app, &session, &a.project).await;
     }
+    started_by_card(app, block, a, Some(item.clone()));
     // The asking session started it (Arugula #1678): its agent's posts in
     // the issue's thread are told to it.
     let starter = Some(a.session.clone()).filter(|s| !s.is_empty());
@@ -329,6 +330,22 @@ pub fn task_prompt_of(prompt: &str, board: Option<&str>, doc: Option<&str>) -> S
     out
 }
 
+/// What a card's block records of its start (Arugula #1771): the card,
+/// and the session that asked for it, whose own close it then is (the
+/// chief of staff's Alone tier, `chief.rs`). No block: the asker may close
+/// it, not type into it.
+fn started_by_card(app: &App, block: PaneId, a: &AskApproved, issue: Option<String>) {
+    let by = arugula_proto::StartedBy {
+        by: format!("{} ({})", crate::chief::CARD_BY, a.ask),
+        block: None,
+        from: None,
+        session: Some(a.session.clone()).filter(|s| !s.is_empty()),
+        board: a.board.clone().filter(|b| !b.trim().is_empty()),
+        issue,
+    };
+    app.mux.send(crate::mux::Cmd::Api(Api::StartedBy(block, by)));
+}
+
 /// `task` (Arugula #1586): a prompt-only job with no issue.
 async fn task(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId>), String> {
     let clean = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
@@ -382,6 +399,7 @@ async fn task(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId>
         }
     };
     put_in_project(app, &session, &a.project).await;
+    started_by_card(app, block, a, None);
     let at = worktree.as_ref().map(|w| format!(" ({})", w.branch)).unwrap_or_default();
     let said = format!("started a {} task, agent block %{block}, on {} in {cwd}{at}", agent.name(), app.hosts.name());
     Ok((said, Some(block)))

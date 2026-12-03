@@ -179,6 +179,14 @@ impl Forges for Forge {
     ) -> BoxFuture<'a, Vec<forges::PrRead>> {
         Box::pin(wait_pr::read(app, prs))
     }
+
+    fn rerun_failed<'a>(
+        &'a self,
+        app: &'a Arc<crate::server::App>,
+        pr: &'a arugulad_base::forge_wait::PrRef,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(wait_pr::rerun_failed(app, pr))
+    }
 }
 
 /// How often it polls: while drawn or wanting you, and otherwise.

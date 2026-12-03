@@ -22,6 +22,7 @@ mod block_channel;
 pub mod browser;
 mod callers;
 mod chat_readers;
+pub mod chief;
 use arugula_mux::classify;
 pub mod control;
 // Windows panes on a pseudoconsole (M56).
@@ -735,6 +736,7 @@ fn sharing_cli(
     let remote_about = "People reaching this machine through control may type and act here; off, they only watch.";
     let feedback_about =
         "This machine's agents may send feedback to Arugula (`ARUGULA_FEEDBACK=off` turns it off too).";
+    let chief_about = "Your chief of staff closes the agents its cards started, reads any pane and reruns failed checks with no card.";
     // `on`/`off` are for the switches; `work`/`names`/`none` for agent-sessions.
     let words = switch.is_some_and(|s| !matches!(s, args::OnOff::On | args::OnOff::Off));
     if words != (name == Some(args::SharingSetting::AgentSessions)) && switch.is_some() {
@@ -749,6 +751,16 @@ fn sharing_cli(
             println!("agent-sessions  {:5}  {sessions_about}", sharing::agent_sessions(dir).word());
             println!("remote-input  {:3}  {remote_about}", state(sharing::remote_input(dir)));
             println!("agent-feedback  {:3}  {feedback_about}", state(sharing::agent_feedback(dir)));
+            println!("chief-alone  {:3}  {chief_about}", state(sharing::chief_alone(dir)));
+        }
+        (Some(args::SharingSetting::ChiefAlone), None) => println!("{}", state(sharing::chief_alone(dir))),
+        (Some(args::SharingSetting::ChiefAlone), Some(s)) => {
+            let on = s == args::OnOff::On;
+            sharing::set_chief_alone(dir, on).map_err(|e| anyhow::anyhow!("{e}"))?;
+            println!("chief-alone is {}", state(on));
+            if daemon_running(dir) {
+                println!("  The running daemon follows at once.");
+            }
         }
         (Some(args::SharingSetting::AgentFeedback), None) => println!("{}", state(sharing::agent_feedback(dir))),
         (Some(args::SharingSetting::AgentFeedback), Some(s)) => {

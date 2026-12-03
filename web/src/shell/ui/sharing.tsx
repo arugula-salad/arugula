@@ -159,6 +159,23 @@ function SharingSwitches({ sharing, error, set }: ReturnType<typeof useSharing>)
           Agents may send feedback to Arugula
         </label>
       )}
+      <p class="dim">
+        Your chief of staff may close the agents its own cards started, read any pane here and rerun a pull request's failed checks without
+        a card, up to 50 a day. Each one is posted in your staff room. Off, it asks with a card again.
+      </p>
+      {sharing && (
+        <label class="sharing-switch">
+          <input
+            type="checkbox"
+            role="switch"
+            class="sw-switch"
+            data-sharing-chief-alone
+            checked={sharing.chief_alone ?? true}
+            onChange={(e) => void set({ chief_alone: e.currentTarget.checked })}
+          />{" "}
+          Your chief of staff acts alone
+        </label>
+      )}
     </>
   );
 }

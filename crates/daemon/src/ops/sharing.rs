@@ -20,6 +20,7 @@ fn now(cx: &Cx<'_>) -> Sharing {
         agent_mentions: sharing::agent_mentions(dir),
         agent_sessions: sharing::agent_sessions(dir),
         agent_feedback: sharing::agent_feedback(dir),
+        chief_alone: sharing::chief_alone(dir),
         built: crate::lab_flags::BUILT,
     }
 }
@@ -71,6 +72,11 @@ impl Handle for SharingSet {
             sharing::set_agent_feedback(cx.app.control.state_dir(), on)
                 .map_err(|e| OpError::Failed(format!("couldn't write {}: {e}", sharing::FILE)))?;
             tracing::info!(on, "agent feedback set");
+        }
+        if let Some(on) = req.chief_alone {
+            sharing::set_chief_alone(cx.app.control.state_dir(), on)
+                .map_err(|e| OpError::Failed(format!("couldn't write {}: {e}", sharing::FILE)))?;
+            tracing::info!(on, "the chief of staff acting alone set");
         }
         Ok(now(cx))
     }

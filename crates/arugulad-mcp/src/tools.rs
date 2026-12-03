@@ -321,6 +321,12 @@ pub enum PrArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct RerunChecksArgs {
+    /// The pull request: OWNER/REPO#N, its link, or a PR block (%N).
+    pub pr: PaneArg,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct WaitArgs {
     /// The pane or block here. Or, instead, one of a Cloud workspace's
     /// agent blocks (cloud_workspace and agent_block), a run, or agent
@@ -1281,7 +1287,7 @@ fn without_labs(tool: &str, schema: Schema, on: On) -> Schema {
 }
 
 /// The tools of the forge: a build without it (`forge` feature) lists none.
-const FORGE_TOOLS: [&str; 2] = ["read_forge", "draft"];
+const FORGE_TOOLS: [&str; 3] = ["read_forge", "draft", "rerun_checks"];
 
 /// Whether `tool`'s kind is the forge's (`show` a PR or an issue), which a
 /// build without the forge doesn't list.
@@ -1584,6 +1590,19 @@ fn all_defs() -> Vec<Def> {
                 "Look at my PR's failing checks and draft a reply to the review.",
                 Needs::Forge,
             ),
+        },
+        Def {
+            name: "rerun_checks",
+            title: "Rerun a pull request's failed checks",
+            description: "Rerun the failed jobs of each red GitHub Actions run on a pull request, at once, with the user's own gh login. Only a chief of staff's token may (one of the things it does alone, within its daily budget, and logged in its person's staff room); any other agent drafts it on the PR's block for the user to send.",
+            args: Args::One(schema_for_type::<RerunChecksArgs>),
+            read_only: false,
+            destructive: false,
+            idempotent: false,
+            open_world: true,
+            flag: None,
+            output: None,
+            human: Human::In("draft"),
         },
         Def {
             name: "read_file",
@@ -1921,6 +1940,10 @@ impl ToolCall<'_, '_> {
             },
             ("read_output", _) => match parse(args) {
                 Ok(a) => self.read_output(a).await,
+                Err(e) => Err(e),
+            },
+            ("rerun_checks", _) => match parse(args) {
+                Ok(a) => self.rerun_checks(a).await,
                 Err(e) => Err(e),
             },
             ("device_call", _) => match parse(args) {
@@ -2588,7 +2611,7 @@ impl ToolCall<'_, '_> {
         let max = a.max_chars.unwrap_or(PAGE).clamp(200, PAGE_MAX);
         // Open, or closed and still on disk (a full token only: a closed
         // pane's tab is unknown).
-        let info = match self.contents_readable(pane).await {
+        let info = match self.output_readable(pane).await {
             Ok(p) => Some(p),
             Err(e) if self.me().is_some() => return Err(e),
             Err(_) => None,
@@ -2671,7 +2694,7 @@ impl ToolCall<'_, '_> {
 
     async fn capture(&self, a: PaneOnly) -> Out {
         let pane = a.pane.id()?;
-        let p = self.contents_readable(pane).await?;
+        let p = self.output_readable(pane).await?;
         let text = if p.info.kind == BlockType::Terminal {
             let h =
                 self.app.mux.api(|r| Api::Pane(pane, r)).await.flatten().ok_or_else(|| format!("no pane %{pane}"))?;
@@ -2836,6 +2859,30 @@ impl ToolCall<'_, '_> {
                 self.not_yet(pane, limit, label).await
             }
         }
+    }
+
+    /// `rerun_checks` (Arugula #1771): a chief of staff's, alone and
+    /// logged; the user's own client's (a full token) as `arugula rerun`.
+    async fn rerun_checks(&self, a: RerunChecksArgs) -> Out {
+        use arugulad_base::chief::{self, Alone};
+        let chief = match self.me() {
+            Some(me) => Some(chief::of(self.app, me).await.ok_or(
+                "only a chief of staff reruns checks alone: draft it on the PR's block (show kind pr) for the user to send",
+            )?),
+            None => None,
+        };
+        let pr = self.pr_ref(&a.pr).await?;
+        let (named, key) = (format!("{}#{}", pr.repo, pr.number), format!("rerun:{}#{}", pr.repo, pr.number));
+        if chief.is_some() {
+            chief::allow(self.app.control.state_dir(), Alone::Rerun, &key)?;
+        }
+        let said = crate::forges::rerun_failed(self.app, &pr).await?;
+        let spent = match &chief {
+            Some(c) => Some(chief::record(self.app, c, Alone::Rerun, &key, &format!("{said} on {named}")).await),
+            None => None,
+        };
+        let budget = spent.map(|n| format!(" ({n} of {} today)", chief::BUDGET)).unwrap_or_default();
+        done(format!("{named}: {said}{budget}"), json!({ "pr": named, "said": said, "spent_today": spent }))
     }
 
     /// A pull request to wait on: a link or `OWNER/REPO#N`, or a PR block's.
