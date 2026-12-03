@@ -72,4 +72,15 @@ func checkRunBoard() throws {
         """#.utf8))
     checkProposal(none.lines[1] == RunLine(text: "Lead: a new session on dust · no clone of acme/app there, so it won't start", tone: .bad), "no clone on the lead's machine says it won't start")
     checkProposal(none.lines.last?.text == "For 1 day, or until the board closes", "one day reads one day")
+    let cloud = try JSONDecoder().decode(ProposalRead.Run.self, from: Data(#"""
+        {"board":"b","board_title":"B","lead_machine":{"id":"m1","name":"dust"},"machines":[{"id":"m1","name":"dust"},{"id":"m9","name":"arugula-dev"}],
+         "cap":2,"checkouts":[],"sends_prs":true}
+        """#.utf8))
+    checkProposal(cloud.lines.map(\.text) == [
+        "Lead B",
+        "Lead: a new session on dust",
+        "Issue agents on dust, arugula-dev · up to 2 at once",
+        "Issue agents on Cloud workspaces open their PRs as you, through your machines",
+        "Until the board closes",
+    ], "a card with a Cloud workspace says its agents open their PRs as you (Arugula #1869)")
 }

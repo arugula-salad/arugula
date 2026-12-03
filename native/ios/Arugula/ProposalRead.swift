@@ -21,6 +21,8 @@ struct ProposalRead: Decodable {
         var lapse_days: Int?
         var repo: String?
         var checkouts: [Checkout]?
+        /// Its issue agents on Cloud workspaces open their PRs as the person (Arugula #1869).
+        var sends_prs: Bool?
     }
     struct Proposal: Decodable {
         var id: String
@@ -75,8 +77,8 @@ struct RunLine: Equatable {
 extension ProposalRead.Run {
     /// What it asks for, a line each, as the web's `RunLines` says it: the
     /// board first, then who leads it and where, whose lead it replaces,
-    /// where its issue agents run and how many, the clones missing, and
-    /// when it lapses.
+    /// where its issue agents run and how many, the clones missing, that
+    /// its Cloud workspaces' agents open PRs as the person, and when it lapses.
     var lines: [RunLine] {
         let said = Dictionary((checkouts ?? []).map { ($0.machine, $0.repo) }, uniquingKeysWith: { a, _ in a })
         let lead = lead_machine
@@ -99,6 +101,9 @@ extension ProposalRead.Run {
         out.append(RunLine(text: "Issue agents on \(machines.map(\.name).joined(separator: ", ")) · up to \(cap) at once"))
         if !without.isEmpty {
             out.append(RunLine(text: "No clone of \(repo ?? "") on \(without.map(\.name).joined(separator: ", ")): no issue agent starts there", tone: .bad))
+        }
+        if sends_prs == true {
+            out.append(RunLine(text: "Issue agents on Cloud workspaces open their PRs as you, through your machines"))
         }
         if !unasked.isEmpty {
             out.append(RunLine(text: "Couldn't ask \(unasked.map(\.name).joined(separator: ", ")) for a clone of \(repo ?? "")"))
