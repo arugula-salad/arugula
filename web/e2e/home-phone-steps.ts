@@ -102,7 +102,7 @@ export async function places(page: Page, size: Size, info: TestInfo) {
   const keys = ["overview", "boards", "new", "chat", "more"];
   const sel = landscape(size) ? "[data-phone-rail] > *" : "[data-phone-tabs] > *";
   const prefix = landscape(size) ? "data-open-" : "data-tab-";
-  expect(await page.locator(sel).evaluateAll((els, pre) => els.map((e) => [...e.attributes].find((a) => a.name.startsWith(pre))?.name.slice(pre.length) ?? "").filter(Boolean), prefix)).toEqual(keys);
+  await expect.poll(() => page.locator(sel).evaluateAll((els, pre) => els.map((e) => [...e.attributes].find((a) => a.name.startsWith(pre))?.name.slice(pre.length) ?? "").filter(Boolean), prefix)).toEqual(keys);
   await expect(page.locator(landscape(size) ? "[data-phone-tabs]" : "[data-phone-rail]")).toHaveCount(0);
   // Home is the Overview's tab, called Home, with what's for you in the project.
   await expect(place(page, size, "overview")).toHaveAttribute("aria-current", "page");
