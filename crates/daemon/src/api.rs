@@ -362,10 +362,9 @@ async fn act(
             match app.mux.api(|r| Api::RoleOn(who.clone(), *p, r)).await.flatten() {
                 Some((role, _)) if role >= arugula_core::Role::Editor => {}
                 Some(_) => {
-                    return Err(ApiError(
-                        StatusCode::FORBIDDEN,
-                        format!("you're watching %{p}'s session; you can't answer for it"),
-                    ));
+                    let why = format!("you're watching %{p}'s session; you can't answer for it");
+                    let why = arugula_proto::sharing::watching(&why, app.acl.input_off_holds(&who));
+                    return Err(ApiError(StatusCode::FORBIDDEN, why));
                 }
                 None => return Err(ApiError(StatusCode::NOT_FOUND, format!("no pane %{p}"))),
             }

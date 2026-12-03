@@ -362,6 +362,11 @@ enum Command {
     /// on Arugula cloud. `access grant SESSION WHO ROLE` shares a session,
     /// `access revoke SESSION WHO` ends that, `access log` lists every grant
     /// and revoke. WHO is a tailnet login (or `account:ID` from control).
+    ///
+    /// Remote input, whether anyone types, answers or starts agents here
+    /// through Arugula cloud (its owner's other devices included), is set
+    /// only on the machine: `arugulad sharing remote-input on|off`.
+    /// Settings › Machines shows whether it's on.
     Access {
         #[command(subcommand)]
         cmd: Option<cmd::access::AccessCmd>,

@@ -68,8 +68,8 @@ use crate::{board_attach::NotKept, mux::Api, server::App};
 /// not, in a line for the card.
 pub async fn approved(app: &Arc<App>, a: &AskApproved) -> OpAnswer {
     if !arugula_proto::sharing::remote_input(app.control.state_dir()) {
-        let why = "remote input is off on this machine, so nothing starts or stops here through Arugula cloud";
-        return OpAnswer::Failed { error: why.into() };
+        let why = arugula_proto::sharing::remote_input_off("nothing starts or stops here through Arugula cloud");
+        return OpAnswer::Failed { error: why };
     }
     let done = match a.action.as_str() {
         "start" => start(app, a).await,

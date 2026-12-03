@@ -324,6 +324,8 @@ async fn remote_input_off_makes_everyone_a_viewer() {
         send_json(&mut ws, &ch, 3, "POST", &format!("/api/panes/{pane}/send"), Some(json!({ "text": "echo hi" })))
             .await;
     assert_eq!(status, 403, "the owner typed with remote input off: {body}");
+    // Arugula #1849: the refusal says why, and where it's turned on.
+    assert!(body.to_string().contains("arugulad sharing remote-input on"), "{body}");
     drop(ws);
     // Both are in the log, opened and closed.
     r.d.wait_for("the log's closes", || {

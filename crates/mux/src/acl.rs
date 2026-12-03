@@ -365,6 +365,12 @@ impl Acl {
         self.held.read().unwrap().get(id).is_some_and(|h| h.iter().any(|h| h.viewer_only))
     }
 
+    /// Whether remote input off holds `p` to a viewer here (Arugula
+    /// #1849): their refusals say how to turn it on.
+    pub fn input_off_holds(&self, p: &Principal) -> bool {
+        !p.is_owner() && self.viewer_only(p.id())
+    }
+
     /// A remote channel opened for `id` holds `hold` until
     /// [`Acl::release`]: a machine token's role on every session in place
     /// of the team roster's, the highest of its channels' (none, for a
@@ -730,9 +736,11 @@ mod tests {
         acl.set(4, "team:t1", "t1", Some(Role::Editor), "owner").unwrap();
         acl.set_shared_teams([("t1".to_owned(), [("account:b1".to_owned(), Role::Editor)].into())].into());
         assert_eq!((acl.role(&bea, 3), acl.role(&bea, 4)), (Some(Role::Editor), Some(Role::Editor)));
-        // A guest's token, remote input off.
+        // A guest's token, remote input off: their refusals say so (#1849).
+        assert!(!acl.input_off_holds(&bea));
         let guest = Hold::token(None, true);
         acl.hold("account:b1", guest);
+        assert!(acl.input_off_holds(&bea) && !acl.input_off_holds(&Principal::Owner));
         assert_eq!(
             (acl.role(&bea, 3), acl.role(&bea, 4), acl.role(&bea, 5)),
             (Some(Role::Viewer), Some(Role::Viewer), None)

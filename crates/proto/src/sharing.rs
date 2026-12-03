@@ -259,6 +259,22 @@ pub fn remote_input(state_dir: &Path) -> bool {
     remote_input_said(state_dir).unwrap_or(true)
 }
 
+/// Where remote input is turned back on, for every refusal it causes
+/// (Arugula #1849): it's set only on the machine, and the web shows it.
+pub const REMOTE_INPUT_FIX: &str = "its owner turns it on with `arugulad sharing remote-input on` on the machine; Settings › Machines shows whether it's on";
+
+/// A "you're watching" refusal, `why`, with why and how to change it
+/// when it's remote input off (`input_off`) that holds them to watching.
+pub fn watching(why: &str, input_off: bool) -> String {
+    if input_off { format!("{why}: remote input is off on this machine; {REMOTE_INPUT_FIX}") } else { why.to_owned() }
+}
+
+/// A refusal because remote input is off here: `what` is refused, then
+/// how to turn it on.
+pub fn remote_input_off(what: &str) -> String {
+    format!("remote input is off on this machine, so {what}: {REMOTE_INPUT_FIX}")
+}
+
 /// What the file says of [`remote_input`], if it says anything: an
 /// answer someone gave, or `arugulad sharing remote-input`.
 pub fn remote_input_said(state_dir: &Path) -> Option<bool> {
@@ -343,6 +359,18 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// Arugula #1849: a refusal remote input causes names the command and
+    /// where Settings shows it; a watcher's for any other reason doesn't.
+    #[test]
+    fn remote_input_refusals_say_how_to_turn_it_on() {
+        let fix = "`arugulad sharing remote-input on`";
+        for said in [remote_input_off("nothing starts here"), watching("you're watching this session", true)] {
+            assert!(said.contains("remote input is off") && said.contains(fix), "{said}");
+            assert!(said.contains("Settings › Machines"), "{said}");
+        }
+        assert_eq!(watching("you're watching this session", false), "you're watching this session");
     }
 
     /// A `sharing.json` a release wrote reads the same.
