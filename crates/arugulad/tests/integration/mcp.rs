@@ -2614,7 +2614,8 @@ async fn an_agent_files_comments_on_and_closes_a_native_issue() {
     assert!(refused(&s, "issue_write", close).await.contains("issues.write"));
     assert_eq!(fake.comments.lock().unwrap().len(), 1, "no stray comment");
     fake.granted.store(true, Ordering::SeqCst);
-    let close = json!({ "kind": "close", "issue": id, "reason": "completed", "comment": "fixed", "picked": "Keep both" });
+    let close =
+        json!({ "kind": "close", "issue": id, "reason": "completed", "comment": "fixed", "picked": "Keep both" });
     let closed = call(&s, "issue_write", close).await;
     assert_eq!((&closed["issue"]["state"], &closed["comment"]["seq"]), (&json!("closed"), &json!(2)), "{closed}");
     // What it went with for the issue's open ask goes with the close.
