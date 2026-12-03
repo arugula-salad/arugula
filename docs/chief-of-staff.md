@@ -65,8 +65,9 @@ It differs from the hosted one in three ways:
   included, and follows them; it writes with `doc fill`, a section at a
   time. Place is its own: leave it be. A chief of staff from before keeps
   `~/.chief-of-staff/<project>.json`: on its first wake with this recipe
-  it moves that file, and what it kept in memory for the project, into the
-  Doc, and deletes them.
+  it moves that file into the Doc and deletes it, and copies what its
+  project memories hold into the Doc, leaving the memories (your standing
+  rules) as they are.
 - **Its own events.** It learns who it is on its first wake: it posts in
   your staff room and reads the post back, whose `agent` gives its machine
   and session name, and `capabilities` gives its pane. It skips an event
