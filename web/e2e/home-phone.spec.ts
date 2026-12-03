@@ -3,7 +3,7 @@
 // desktop's width nothing of it shows.
 
 import { expect, test } from "@playwright/test";
-import { homeRows, places, SIZES } from "./home-phone-steps";
+import { addPaneAndBack, homeRows, newSheet, places, SIZES } from "./home-phone-steps";
 import { overview } from "./overview-fixture";
 
 test.use({ permissions: ["local-network-access"], isMobile: true, hasTouch: true });
@@ -20,6 +20,16 @@ for (const size of SIZES)
     test("the places are Home, Boards, Chat and More; More's sheet has Docs, Machines, Running, Look and Settings, and Back closes it", async ({ page }, info) => {
       test.setTimeout(90_000);
       await places(page, size, info);
+    });
+
+    test("＋ New: Tell a board opens its channel to write in; New idea files it and opens its agent's thread; Back closes the sheet", async ({ page }, info) => {
+      test.setTimeout(90_000);
+      await newSheet(page, size, info);
+    });
+
+    test("Add a pane… offers #agents; a pane's ‹ leaves it", async ({ page }, info) => {
+      test.setTimeout(90_000);
+      await addPaneAndBack(page, size, info);
     });
   });
 

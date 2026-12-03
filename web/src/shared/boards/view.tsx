@@ -70,6 +70,7 @@ import { useLiveRowSessions } from "./live-sessions";
 import "./bar.css";
 import "./boards.css";
 import { StepsChart } from "./steps-view";
+import { takeChannel } from "./phone-channel";
 import { STEPS, groupFold, groupLaneFold, isFolded, laneFold, loadFolds, saveFolds, type Folds } from "./folds";
 import { PICK_DELAY_MS, groupMove, PICK_LIMIT, GOAL_MAX, debounced, epicLine, groupLine, isCard, laneCount, marksOf, waitingOf, needsYou, pointerHref, pointerLabel, pointerText, pointerToSend, sections, sourceLine, sourceLinked, leftOutLine, stepActive, stepsOf, workLabel, rowRef, findLine, openPrs, needsFirst, DONE_SHOWN, tileState, tileMeta, liveInOf, liveSessions, firstLine, progressWords, deskLine, askNeed, type OpenPr, type BoardFilter, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, leadReachWords } from "./text";
 import { IdChip } from "../kit/avatar";
@@ -208,6 +209,20 @@ export function BoardPanel({
   const desk = placement === "desk";
   const inPane = placement === "pane";
   const phone = usePhone();
+  /** A phone's Channel view (Arugula #1813): the board's side alone, its panel (Lead ⇄ channel) the screen's; Home's rows and New open on it. */
+  const [asked] = useState(() => (phone && desk ? takeChannel(id) : undefined));
+  const [channel, setChannel] = useState(!!asked);
+  useEffect(() => {
+    if (asked !== "write") return;
+    // Tell a board: into the channel's box, once its panel has drawn it.
+    let tries = 0;
+    const t = setInterval(() => {
+      const box = document.querySelector<HTMLElement>(".board-desk-side [data-kit=panel] textarea, [data-board-thread] textarea");
+      if (box) box.focus();
+      if (box || ++tries > 40) clearInterval(t);
+    }, 100);
+    return () => clearInterval(t);
+  }, []);
   /** The desk's tab now: the board's own (home), or one opened beside it. Only you switch it (Lift 5b): an agent's tab never becomes current. */
   const [tab, setTabNow] = useState(HOME);
   const setTab = (t: string) => (busyNow(), setTabNow(t));
@@ -315,7 +330,7 @@ export function BoardPanel({
 
   // A phone's Lanes | Steps, in the row under the top bar: the one shown in view (Arugula #1610).
   const viewsBar = useRef<HTMLDivElement>(null);
-  useCurrentInView(viewsBar, ".is-current", showSteps);
+  useCurrentInView(viewsBar, ".is-current", `${showSteps}${channel}`);
 
   if (missing && !view) return <BlockError inline data-board-missing title="Can't read this board." detail={missing} retry={again} />;
   if (!view) return <BlockLoading inline what="the board" />;
@@ -712,11 +727,8 @@ export function BoardPanel({
           />
           {phone && (
             <InViewsRow fallback={<Tabs label="View" tabs={[...views]} current={viewNow} onPick={pickView} />}>
-              <Tabs label="View" tabs={[...views]} current={viewNow} onPick={pickView} barRef={viewsBar} />
-              {/* The board's channel (and its lead) are under the lanes: a tap goes there. */}
-              <button type="button" class="k-tab" data-board-channel-view onClick={() => document.querySelector(`[data-board-desk="${id}"] .board-desk-side`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>
-                Channel
-              </button>
+              {/* The board's channel (and its lead, ⇄ in its head) is a view of its own (Arugula #1813). */}
+              <Tabs label="View" tabs={[{ id: "channel", title: "Channel", attrs: { "data-board-channel-view": "" } }, ...views]} current={channel ? "channel" : viewNow} onPick={(v) => (setChannel(v === "channel"), v !== "channel" && pickView(v))} barRef={viewsBar} />
             </InViewsRow>
           )}
           {picking && <DocPicker project={view.board.project} taken={new Set((view.docs ?? []).flatMap((d) => (d.pointer.kind === "doc" ? [d.pointer.id] : [])))} pick={(p) => act(() => boards.addDoc(id, p))} close={() => setPicking(false)} />}
@@ -795,7 +807,7 @@ export function BoardPanel({
     <CardSessions.Provider value={byCard}>
       <RowItems.Provider value={itemWords}>
         <div class={beside ? "board-desk is-beside" : "board-desk"} data-board-desk={id} data-board-beside={beside ? "" : undefined}>
-          <section class="board-desk-main" aria-label={view.board.title}>
+          <section class="board-desk-main" aria-label={view.board.title} style={channel ? { display: "none" } : undefined}>
             <DeskTabs tabs={tabs} current={tabNow.id} pick={setTab} close={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))}>
               <IconButton label="Add a pane" class="bar-btn sq" aria-haspopup="dialog" data-place-add onClick={() => openSheet(null)}>
                 <PlusIcon size="sm" />
