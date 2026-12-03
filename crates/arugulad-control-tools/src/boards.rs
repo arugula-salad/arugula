@@ -68,7 +68,7 @@ use serde_json::Value;
 use crate::mcp::{
     issues::Chosen,
     results::{BoardsProject, BoardsReach},
-    tools::{Call, Kind, Out, done},
+    tools::{Call, Kind, Out, done, parse},
 };
 use crate::{control::CloudRefused, mux::Api};
 
@@ -1553,6 +1553,25 @@ fn narrowed(v: &BoardView, a: &ReadBoardArgs) -> Result<Option<(BoardView, Strin
     Ok(Some((out, format!("Showing {shown} of {all} rows ({})", by.join(", ")))))
 }
 
+/// `board_read`'s arguments. One it doesn't take is refused, not ignored
+/// (Arugula #1864): `kind: asks` once got the board list back, so the
+/// refusal says where the asks are.
+pub(crate) fn read_args(args: Value) -> Result<ReadBoardArgs, String> {
+    let schema = schema_for_type::<ReadBoardArgs>();
+    if let (Some(given), Some(known)) = (args.as_object(), schema.get("properties").and_then(Value::as_object)) {
+        let unknown: Vec<&str> = given.keys().filter(|k| !known.contains_key(*k)).map(String::as_str).collect();
+        if !unknown.is_empty() {
+            let takes: Vec<&str> = known.keys().map(String::as_str).collect();
+            return Err(format!(
+                "{READ_TOOL} doesn't take {}: it takes {}. What waits on your person is {READ_TOOL} with asks: true",
+                unknown.join(", "),
+                takes.join(", ")
+            ));
+        }
+    }
+    parse(args)
+}
+
 /// `board_read`.
 pub(crate) async fn board_read(c: &Call<'_>, a: ReadBoardArgs) -> Out {
     owners_boards(c, READ_TOOL).await?;
@@ -2141,9 +2160,21 @@ mod tests {
         rows(v).map(|r| r.id.as_str()).collect()
     }
 
-    /// board_read asks (Arugula #1745) lists the person's open asks, oldest
-    /// first, with each one's age, item, board and who asked; a closed item
-    /// or board says so.
+    /// board_read refuses an argument it doesn't take (Arugula #1864),
+    /// naming where the asks are, and still takes each one it does.
+    #[test]
+    fn board_read_refuses_what_it_doesnt_take() {
+        let e = read_args(serde_json::json!({ "kind": "asks", "who": "me" })).err().unwrap();
+        assert!(e.starts_with("board_read doesn't take kind, who: it takes "), "{e}");
+        assert!(e.contains("board_read with asks: true"), "{e}");
+        let a = read_args(serde_json::json!({ "asks": true, "project": "prj_1" })).unwrap();
+        assert!(a.asks && a.project.as_deref() == Some("prj_1"));
+        assert!(read_args(serde_json::json!({})).is_ok());
+    }
+
+    /// board_read with asks: true (Arugula #1745) lists the person's open
+    /// asks, oldest first, with each one's age, item, board and who asked;
+    /// a closed item or board says so.
     #[test]
     fn board_read_asks_lists_each_with_what_a_chief_of_staff_weighs() {
         let day = 86_400_000;
