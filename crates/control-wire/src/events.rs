@@ -223,6 +223,20 @@ const BLOCK: MatchField = m("session", "the agent block, as <machine>/<pane>");
 const MACHINE: MatchField = m("machine", "the machine, by its id");
 const OWNER: MatchField = m("by", "the login of the session's owner (the machine's owner); `me` is your person");
 
+/// What a `github.check.failed`'s `class` may be (Arugula #1781), so a
+/// chief of staff can set aside a red that isn't the code's, in this
+/// order: the first that fits is its class.
+///
+/// - `dependabot`: a Dependabot branch's, or Dependabot's own update job;
+/// - `merge_queue`: a merge group's (`gh-readonly-queue/`), not main's;
+/// - `infra`: a setup step failed (a runner, containers, a registry login,
+///   the checkout), or the job failed with no step failed (a lost runner,
+///   GitHub's 5xx or outage);
+/// - `rerun`: a run's second attempt or later;
+/// - `test`: a step or job that tests (test, e2e, spec);
+/// - `unknown`: none of these, or nothing said which.
+pub const CHECK_CLASSES: &[&str] = &["dependabot", "merge_queue", "infra", "rerun", "test", "unknown"];
+
 /// Every type this side knows. Issues and sessions ride `cloud.drive` until
 /// they have read powers of their own, as PR watches do.
 pub const CATALOG: &[EventType] = &[
@@ -433,6 +447,10 @@ pub const CATALOG: &[EventType] = &[
             m("branches", "a branch it's on: its head's, or one of its PRs' bases"),
             m("heads", "a branch whose own head it ran on (a PR's head, never its base): main, for main's red"),
             m("conclusion", "failure or timed_out for a check run; failure or error for a status"),
+            m("class", "why it failed, one of CHECK_CLASSES: dependabot, merge_queue, infra, rerun, test or unknown"),
+            m("workflow", "the Actions workflow's name; none for a status, another app's check or a fork's"),
+            m("job", "the job's name (a status's context); none for a fork's"),
+            m("attempt", "the Actions run's attempt, from 1; a rerun's is more"),
             OUTSIDE,
         ],
         home: Home::Cloud,
@@ -1085,6 +1103,8 @@ mod tests {
         let failed = lookup("github.check.failed").unwrap();
         assert!(["branches", "heads"].iter().all(|f| failed.matches.iter().any(|m| m.name == *f)), "#1291");
         assert!(failed.matches.iter().any(|m| m.name == "prs"), "#1537");
+        assert!(["class", "workflow", "job", "attempt"].iter().all(|f| failed.matches.iter().any(|m| m.name == *f)));
+        assert_eq!(CHECK_CLASSES.last(), Some(&"unknown"), "#1781");
         let removed = lookup("github.merge_queue.removed").unwrap();
         assert_eq!((removed.home, removed.power), (Home::Cloud, Some("cloud.drive")));
         assert!(["repo", "pr", "reason"].iter().all(|f| removed.matches.iter().any(|m| m.name == *f)), "#1537");
