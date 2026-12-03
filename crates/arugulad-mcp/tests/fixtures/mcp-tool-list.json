@@ -6139,7 +6139,7 @@
           },
           "board": {
             "default": null,
-            "description": "A board it works for, under the board's grant (aru-143): with issue,\nan issue agent on that issue's row; without, the board's lead. It\nruns Claude Code (with recipe, wearing it), in a new worktree of that\nmachine's clone of cwd's repo (or your pane's), and control checks\nthe board's grant first (its machines, how many agents at once, not\nlapsed or revoked) and that the machine is online. It opens in a tab\nof its own there. A lead runs board-lead's instructions first, an\nissue agent issue-agent's. Only prompt, recipe, issue, take, cwd,\nsession, to, permission_mode, allow and user_settings apply. With\nissue and cloud_workspace, the issue's agent session instead, on\nthat Cloud workspace if the grant names it (woken if it's paused):\nit works in the issue's thread, where your posts are its prompts,\nand its PR is sent from its card. Only prompt, issue and take apply.",
+            "description": "A board it works for, under the board's grant (aru-143): with issue,\nan issue agent on that issue's row; without, the board's lead. It\nruns Claude Code (with recipe, wearing it), in a new worktree of that\nmachine's clone of cwd's repo (or your pane's), and control checks\nthe board's grant first (its machines, how many agents at once, not\nlapsed or revoked) and that the machine is online. It opens in a tab\nof its own there. A lead runs board-lead's instructions first, an\nissue agent issue-agent's. Only prompt, recipe, issue, take, cwd,\nsession, to, permission_mode, allow and user_settings apply. With\nissue and cloud_workspace, the issue's agent session instead, on\nthat Cloud workspace if the grant names it (woken if it's paused):\nit works in the issue's thread, where your posts are its prompts,\nand its PR is sent from its card. Only prompt, issue and take apply.\nThe answer has no block then: agent_session has its ses_…, and you\nfollow it in the issue's thread or with wait {agent_session}.",
             "type": [
               "string",
               "null"
@@ -6237,7 +6237,7 @@
           },
           "to": {
             "default": null,
-            "description": "With board: another of your machines to start it on, by name or id.\nDefault: this one. One that's offline is refused, naming the grant's\nmachines that are online.",
+            "description": "With board: another of your machines to start it on, by name or id.\nDefault: this one. One that's offline is refused, naming the grant's\nmachines that are online. A Cloud workspace is as cloud_workspace.",
             "type": [
               "string",
               "null"
@@ -6423,13 +6423,69 @@
               "said"
             ],
             "type": "object"
+          },
+          "StartedSession": {
+            "description": "A board's issue agent started as an agent session on a Cloud workspace\n(Arugula #1804, #1878): its `ses_…` (none: it didn't start, and `said`\nsays why), the Cloud workspace's name, the row it's on (`board`, `issue`), the\nissue's thread (`room`), and how to follow it (`follow`).",
+            "properties": {
+              "board": {
+                "type": "string"
+              },
+              "cloud_workspace": {
+                "type": "string"
+              },
+              "follow": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "issue": {
+                "type": "string"
+              },
+              "room": {
+                "type": "string"
+              },
+              "said": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "session": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "cloud_workspace",
+              "board",
+              "issue",
+              "room",
+              "said"
+            ],
+            "type": "object"
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "agent_session": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StartedSession"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "block": {
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "chief_of_staff": {
             "anyOf": [
@@ -6468,7 +6524,6 @@
           }
         },
         "required": [
-          "block",
           "summary"
         ],
         "type": "object"
@@ -6564,7 +6619,7 @@
           },
           "board": {
             "default": null,
-            "description": "A board it works for, under the board's grant (aru-143): with issue,\nan issue agent on that issue's row; without, the board's lead. It\nruns Claude Code (with recipe, wearing it), in a new worktree of that\nmachine's clone of cwd's repo (or your pane's), and control checks\nthe board's grant first (its machines, how many agents at once, not\nlapsed or revoked) and that the machine is online. It opens in a tab\nof its own there. A lead runs board-lead's instructions first, an\nissue agent issue-agent's. Only prompt, recipe, issue, take, cwd,\nsession, to, permission_mode, allow and user_settings apply. With\nissue and cloud_workspace, the issue's agent session instead, on\nthat Cloud workspace if the grant names it (woken if it's paused):\nit works in the issue's thread, where your posts are its prompts,\nand its PR is sent from its card. Only prompt, issue and take apply.",
+            "description": "A board it works for, under the board's grant (aru-143): with issue,\nan issue agent on that issue's row; without, the board's lead. It\nruns Claude Code (with recipe, wearing it), in a new worktree of that\nmachine's clone of cwd's repo (or your pane's), and control checks\nthe board's grant first (its machines, how many agents at once, not\nlapsed or revoked) and that the machine is online. It opens in a tab\nof its own there. A lead runs board-lead's instructions first, an\nissue agent issue-agent's. Only prompt, recipe, issue, take, cwd,\nsession, to, permission_mode, allow and user_settings apply. With\nissue and cloud_workspace, the issue's agent session instead, on\nthat Cloud workspace if the grant names it (woken if it's paused):\nit works in the issue's thread, where your posts are its prompts,\nand its PR is sent from its card. Only prompt, issue and take apply.\nThe answer has no block then: agent_session has its ses_…, and you\nfollow it in the issue's thread or with wait {agent_session}.",
             "type": [
               "string",
               "null"
@@ -6662,7 +6717,7 @@
           },
           "to": {
             "default": null,
-            "description": "With board: another of your machines to start it on, by name or id.\nDefault: this one. One that's offline is refused, naming the grant's\nmachines that are online.",
+            "description": "With board: another of your machines to start it on, by name or id.\nDefault: this one. One that's offline is refused, naming the grant's\nmachines that are online. A Cloud workspace is as cloud_workspace.",
             "type": [
               "string",
               "null"
@@ -6843,13 +6898,69 @@
               "said"
             ],
             "type": "object"
+          },
+          "StartedSession": {
+            "description": "A board's issue agent started as an agent session on a Cloud workspace\n(Arugula #1804, #1878): its `ses_…` (none: it didn't start, and `said`\nsays why), the Cloud workspace's name, the row it's on (`board`, `issue`), the\nissue's thread (`room`), and how to follow it (`follow`).",
+            "properties": {
+              "board": {
+                "type": "string"
+              },
+              "cloud_workspace": {
+                "type": "string"
+              },
+              "follow": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "issue": {
+                "type": "string"
+              },
+              "room": {
+                "type": "string"
+              },
+              "said": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "session": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "cloud_workspace",
+              "board",
+              "issue",
+              "room",
+              "said"
+            ],
+            "type": "object"
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "agent_session": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StartedSession"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "block": {
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "chief_of_staff": {
             "anyOf": [
@@ -6888,7 +6999,6 @@
           }
         },
         "required": [
-          "block",
           "summary"
         ],
         "type": "object"
