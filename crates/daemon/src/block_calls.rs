@@ -166,6 +166,8 @@ pub(crate) fn today(kind: BlockType, name: &str) -> (May, bool) {
             | "open"
             | "comment"
             | "review"
+            | "line_comment"
+            | "unpend"
             | "merge"
             | "rerun_checks"
             | "revise"
@@ -316,6 +318,10 @@ mod tests {
                     ("login", O),
                     ("comment", "yyyyn by"),
                     ("review", "yyyyn by"),
+                    ("line_comment", "yyyyn by"),
+                    ("unpend", "yyyyn by"),
+                    ("pending", W),
+                    ("files", W),
                     ("merge", "yyyyn by"),
                     ("rerun_checks", "yyyyn by"),
                     ("live", O),
@@ -417,7 +423,7 @@ mod tests {
     /// An unlisted method goes by today's rules, and is marked unlisted.
     #[test]
     fn an_unlisted_method_goes_as_today() {
-        let c = row(BlockType::Forge, "line_comment");
+        let c = row(BlockType::Forge, "suggest");
         assert_eq!(c, Called { may: May::Write, records_by: false, listed: false });
         let c = row(BlockType::Invite, "anything");
         assert_eq!((c.may, c.listed), (May::AccountNotAgent, false));
@@ -463,10 +469,7 @@ mod tests {
     #[test]
     fn an_unlisted_method_answered_is_logged_as_a_would_be_refusal() {
         let answered = Ok(json!({ "ok": true }));
-        assert_eq!(
-            would_refuse(BlockType::Forge, "line_comment", GUEST, &answered).as_deref(),
-            Some("forge.line_comment.guest")
-        );
+        assert_eq!(would_refuse(BlockType::Forge, "suggest", GUEST, &answered).as_deref(), Some("forge.suggest.guest"));
         let failed = Err("a bad line".to_owned());
         assert_eq!(would_refuse(BlockType::TeamChat, "pin", AGENT, &failed).as_deref(), Some("team_chat.pin.agent"));
         let none = Err(crate::block::no_method(BlockType::Forge, "nope"));
@@ -476,7 +479,7 @@ mod tests {
         let w = log.clone();
         let sub = tracing_subscriber::fmt().with_writer(move || w.clone()).with_ansi(false).finish();
         tracing::subscriber::with_default(sub, || {
-            unlisted(BlockType::Forge, "line_comment", TEAM, &answered);
+            unlisted(BlockType::Forge, "suggest", TEAM, &answered);
             unlisted(BlockType::Forge, "nope", OWNER, &none);
             // A guest's: the case the week of logs is for.
             unlisted(BlockType::Board, "pin", GUEST, &answered);
@@ -490,9 +493,7 @@ mod tests {
         );
         assert!(text.contains("WARN"), "{text}");
         assert!(
-            text.contains("kind=Forge")
-                && text.contains("method=\"line_comment\"")
-                && text.contains("who=\"team-owner\""),
+            text.contains("kind=Forge") && text.contains("method=\"suggest\"") && text.contains("who=\"team-owner\""),
             "{text}"
         );
 

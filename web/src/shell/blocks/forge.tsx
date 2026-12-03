@@ -20,7 +20,7 @@
 import { render, type ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Client } from "../client";
-import type { CheckState, Draft, Event as ForgeEvent, ForgeState, PaneId, Pr } from "../../shared/proto";
+import type { CheckState, Draft, Event as ForgeEvent, ForgeState, PaneId, Pr, PrFiles, ReviewEvent } from "../../shared/proto";
 import { Markdown } from "../../shared/ui/markdown";
 import { askText } from "../../shared/ui/menu";
 import { isNativeIssue, NativeIssueBlock, nativeIssueText, nativeIssueTitle, type NativeIssueState } from "./native-issue";
@@ -43,6 +43,8 @@ import { Sheet } from "../../shared/kit/sheet";
 import { useBindings, type Binding } from "../../shared/keys";
 import { control } from "../../shared/controls";
 import { WatchesOn } from "../../shared/watches-on";
+import { lineComments, PrFilesTab, ReviewSheet, type ReviewSource } from "./pr-review";
+import { Count } from "../../shared/ui/state-chip";
 
 /** "Open pull request…": a link, OWNER/REPO#N, or N in `dir`'s repository,
  * beside `split` or in a new tab of `session`. */
@@ -657,13 +659,31 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
     const body = await askText("Comment", "", "markdown");
     if (body?.trim()) await call("comment", { body }, "couldn't comment");
   };
-  const review = async (event: "approve" | "request_changes" | "comment") => {
-    let body: string | null = "";
-    if (event !== "approve") {
-      body = await askText(event === "request_changes" ? "Request changes" : "Review", "", "what to change");
-      if (!body?.trim()) return;
-    }
-    await call("review", { event, body: body || undefined }, "couldn't review");
+  const pending = s?.pending ?? [];
+  // One Review (#1800): a sheet with its three choices, sending the line
+  // comments held for it. The strip's Approve and Request changes, for a
+  // review asked of you, open it with theirs.
+  const [reviewing, setReviewing] = useState<ReviewEvent | null>(null);
+  const review = async (event: ReviewEvent) => {
+    if (event !== "approve") return setReviewing(event);
+    await call("review", { event }, "couldn't review");
+  };
+  const sendReview = async (event: ReviewEvent, body: string) => {
+    if (await call("review", { event, body: body.trim() || undefined }, "couldn't review")) setReviewing(null);
+  };
+  const files: ReviewSource = {
+    files: async () => {
+      try {
+        const res = await client.request("POST", `/api/blocks/${id}/call/files`, {});
+        const j = await res.json<PrFiles & { error?: string }>();
+        return res.ok ? j : (j.error ?? `couldn't read them (${res.status})`);
+      } catch {
+        return "couldn't reach the daemon";
+      }
+    },
+    pending,
+    add: mayWrite ? (c) => client.api(`/api/blocks/${id}/call/line_comment`, c, "couldn't hold that comment") : undefined,
+    drop: mayWrite ? (pid) => client.api(`/api/blocks/${id}/call/unpend`, { id: pid }, "couldn't remove that comment") : undefined,
   };
   // UI audit #178, #196, #427, Arugula #1629: Merge opens a sheet of the
   // ways the repository allows; picking one doesn't merge, its Confirm
@@ -707,7 +727,6 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
   // Never a want after the end: a merged or closed PR has no strip, and the
   // drafts for it are dropped.
   const waiting = open ? s.drafts.filter((d) => d.status === "waiting") : [];
-  const asked = s.wants.some((w) => w.kind === "review");
   const canComment = mayWrite && open;
   const next = pr && it && open ? nextStep(s, pr, mayWrite, busy, { review, call, merge, waiting, focus: (pane) => client.focusPane(pane) }) : null;
   // Merge is offered once: the strip's, when it's ready, else the footer's.
@@ -757,7 +776,7 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
             next={next}
             facts={prFacts(s, pr)}
             body={it.body.trim() ? <Body text={it.body} s={s} description /> : undefined}
-            tabs={prTabs(s, pr, open, waiting)}
+            tabs={prTabs(s, pr, open, waiting, files)}
             footer={
               (canComment || mayOwn) && (
                 <>
@@ -766,7 +785,16 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
                       Comment
                     </Button>
                   )}
-                  {canComment && !asked && <Button onClick={() => void review("comment")}>Review</Button>}
+                  {canComment && (
+                    <Button data-review onClick={() => setReviewing("comment")} title={pending.length ? `${lineComments(pending.length)} go with it` : undefined}>
+                      Review
+                      {pending.length > 0 && (
+                        <Count for="you" class="count-after" data-review-count>
+                          {pending.length}
+                        </Count>
+                      )}
+                    </Button>
+                  )}
                   {canComment && !stripMerges && !it.queued && (
                     <Button keys="M" data-merge-anyway={s.hold ? "" : undefined} onClick={merge}>
                       {s.hold ? "Merge anyway…" : "Merge…"}
@@ -796,6 +824,7 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
         </div>
       )}
       {merging && <MergeSheet s={s} go={confirmMerge} close={() => setMerging(false)} />}
+      {reviewing && <ReviewSheet initial={reviewing} pending={pending.length} go={sendReview} close={() => setReviewing(null)} />}
     </div>
   );
 }
@@ -990,8 +1019,16 @@ function prFacts(s: ForgeState, pr: Pr): ItemFact[] {
 
 /** Checks · Reviews · Activity: the side columns, as tabs. An empty one isn't
  * drawn; a failing one is red, a running one yellow. */
-function prTabs(s: ForgeState, pr: Pr, open: boolean, waiting: Draft[]): ItemTab[] {
+function prTabs(s: ForgeState, pr: Pr, open: boolean, waiting: Draft[], files: ReviewSource): ItemTab[] {
   const tabs: ItemTab[] = [];
+  // #1800: what it changes, commented on line by line while it's open.
+  tabs.push({
+    id: "files",
+    label: "Files",
+    count: files.pending.length || undefined,
+    tone: files.pending.length ? "warn" : undefined,
+    content: <PrFilesTab src={open ? files : { ...files, add: undefined, drop: undefined }} />,
+  });
   const failing = pr.checks.some((c) => FAILED.includes(c.state));
   const running = pr.checks.some((c) => RUNNING.includes(c.state));
   if (pr.checks.length > 0) {
@@ -1049,8 +1086,10 @@ function prTabs(s: ForgeState, pr: Pr, open: boolean, waiting: Draft[]): ItemTab
       ),
     });
   }
-  // A merged or closed PR has nothing left to act on: its Activity first, not a red Checks.
-  return open ? tabs : [...tabs.filter((x) => x.id === "activity"), ...tabs.filter((x) => x.id !== "activity")];
+  // An open PR leads with what needs doing (its checks), its Files after;
+  // a merged or closed one has nothing left to act on: its Activity first.
+  if (open) return [...tabs.slice(1), tabs[0]!];
+  return [...tabs.filter((x) => x.id === "activity"), ...tabs.filter((x) => x.id !== "activity")];
 }
 
 function plain(s: ForgeState | null): string {

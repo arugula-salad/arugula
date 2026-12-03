@@ -274,6 +274,12 @@ async fn review(State(f): State<Fake>, h: HeaderMap, Json(body): Json<Value>) ->
     if let Some(r) = guard(&h) {
         return r;
     }
+    // #1800: a line comment on a line the diff doesn't have, as GitHub
+    // answers one (its `files` has no line 99).
+    if body["comments"].as_array().is_some_and(|c| c.iter().any(|c| c["line"] == 99)) {
+        let said = json!({ "message": "Unprocessable Entity", "errors": ["Line could not be resolved"] });
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(said)).into_response();
+    }
     f.with(|i| {
         i.writes.push(("review".into(), body.clone(), token_of(&h)));
         i.next += 1;
@@ -293,6 +299,16 @@ async fn review(State(f): State<Fake>, h: HeaderMap, Json(body): Json<Value>) ->
         Json(json!({ "id": id, "html_url": format!("https://github.com/{REPO}/pull/{N}#pullrequestreview-{id}") }))
             .into_response()
     })
+}
+
+/// #1800: the PR's changed files, with a patch (and one too big for one).
+async fn files(State(f): State<Fake>, h: HeaderMap) -> Response {
+    let list = json!([
+        { "filename": "src/a.rs", "status": "modified", "additions": 1, "deletions": 1, "changes": 2,
+          "patch": "@@ -1,2 +1,2 @@\n fn a() {\n-    1\n+    2\n" },
+        { "filename": "big.bin", "status": "added", "additions": 0, "deletions": 0, "changes": 1 },
+    ]);
+    answer(&f, "files", &h, list, None)
 }
 
 async fn merge(State(f): State<Fake>, h: HeaderMap, Json(body): Json<Value>) -> Response {
@@ -420,6 +436,7 @@ impl Hub {
                 .route(&format!("{p}/pulls/{{n}}"), get(pull))
                 .route(&format!("{p}/pulls/{{n}}/reviews"), get(get_reviews).post(review))
                 .route(&format!("{p}/pulls/{{n}}/merge"), put(merge))
+                .route(&format!("{p}/pulls/{{n}}/files"), get(files))
                 .route(&format!("{p}/commits/{{sha}}/check-runs"), get(check_runs))
                 .route(&format!("{p}/commits/{{sha}}/status"), get(status))
                 .route(&format!("{p}/issues/{{n}}/timeline"), get(timeline))
@@ -707,6 +724,110 @@ fn an_agents_writes_are_drafts_and_a_persons_go_out() {
     // A GitHub block's login is gh's, not picked.
     let (status, body) = d.raw("POST", &format!("/api/blocks/{block}/call/login"), Some(json!({ "name": "x" })));
     assert_eq!(status, 400, "{body}");
+}
+
+/// #1800: a person's line comments wait on the block (and through a
+/// restart of the read) until their review sends them; one dropped first
+/// doesn't go. An agent's go in its review's draft, which a person sends.
+#[test]
+fn line_comments_go_with_the_review() {
+    let dir = scratch("line-comments");
+    let hub = Hub::start(&dir, "someone", &[], &[]);
+    let d = hub.daemon();
+    let block = open_pr(&d);
+    read(&d, block);
+
+    // What the PR changes, as the diff block's hunks.
+    let f = d.call(block, "files", json!({}));
+    assert_eq!(f["files"][0]["path"], "src/a.rs", "{f}");
+    assert_eq!(f["files"][0]["hunks"][0]["lines"][2], json!(["+", 3, 2, "    2"]), "{f}");
+    assert_eq!((f["files"][1]["big"].as_bool(), f["truncated"].as_bool()), (Some(true), Some(false)), "{f}");
+
+    let one = d.call(block, "line_comment", json!({ "path": "src/a.rs", "line": 2, "body": "why 2?" }));
+    let two =
+        d.call(block, "line_comment", json!({ "path": "src/a.rs", "line": 2, "side": "left", "body": "1 was right" }));
+    d.call(block, "line_comment", json!({ "path": "src/a.rs", "line": 1, "body": "never mind" }));
+    assert_eq!(two["pending"].as_array().unwrap().len(), 2);
+    let (status, body) = d.raw(
+        "POST",
+        &format!("/api/blocks/{block}/call/line_comment"),
+        Some(json!({ "path": "src/a.rs", "line": 0, "body": "x" })),
+    );
+    assert_eq!(status, 400, "{body}");
+    let held = d.call(block, "pending", json!({}));
+    let last = held["pending"][2]["id"].as_str().unwrap().to_owned();
+    d.call(block, "unpend", json!({ "id": last }));
+    let st = d.state(block);
+    assert_eq!(st["pending"].as_array().unwrap().len(), 2, "{st}");
+    assert_eq!(st["pending"][0]["id"], one["pending"][0]["id"]);
+    let text = d.raw("GET", &format!("/api/panes/{block}/capture?format=text"), None).1;
+    assert!(
+        text.contains("2 line comments for the next review:\n") && text.contains("src/a.rs:2 (old): 1 was right"),
+        "{text}"
+    );
+    // An agent's are its review draft's, not held.
+    let (status, body) = d.raw(
+        "POST",
+        &format!("/api/blocks/{block}/call/line_comment"),
+        Some(json!({ "path": "src/a.rs", "line": 2, "body": "x", "agent": true })),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("draft kind review"), "{body}");
+
+    // A line that isn't in the diff (the head moved, say): GitHub refuses
+    // the review, and nothing held is lost; the gone one says why.
+    let gone = d.call(block, "line_comment", json!({ "path": "src/a.rs", "line": 99, "body": "gone" }));
+    let gone = gone["pending"][2]["id"].as_str().unwrap().to_owned();
+    let (status, body) =
+        d.raw("POST", &format!("/api/blocks/{block}/call/review"), Some(json!({ "event": "comment" })));
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains(&format!("{gone} (src/a.rs:99) isn't in the diff any more")), "{body}");
+    let st = d.state(block);
+    assert_eq!(st["pending"].as_array().unwrap().len(), 3, "{st}");
+    assert_eq!(st["pending"][2]["error"], "its line isn't in the diff any more");
+    assert!(st["pending"][0]["error"].is_null(), "{st}");
+    assert!(hub.f.writes().is_empty());
+    d.call(block, "unpend", json!({ "id": gone }));
+
+    // The review takes them, with no text of its own (a comment review
+    // with line comments needs none), against the head they were on.
+    let head = st["pr"]["item"]["head"]["sha"].as_str().unwrap().to_owned();
+    assert_eq!(st["pending"][0]["head"], head.as_str());
+    d.call(block, "review", json!({ "event": "comment" }));
+    let w = hub.f.writes();
+    assert_eq!(w.len(), 1);
+    assert_eq!(
+        w[0].1,
+        json!({ "event": "COMMENT", "commit_id": head, "comments": [
+            { "path": "src/a.rs", "line": 2, "side": "RIGHT", "body": "why 2?" },
+            { "path": "src/a.rs", "line": 2, "side": "LEFT", "body": "1 was right" },
+        ] })
+    );
+    assert!(d.state(block)["pending"].is_null(), "sent, so no longer held");
+    // Who wrote each is in the block's log: the review went out as the owner.
+    let hist = d.get(&format!("/api/history?pane={block}"));
+    let line = hist.as_array().unwrap().iter().find(|h| h["text"] == "a line comment on src/a.rs:2: why 2?");
+    assert!(line.is_some(), "{hist}");
+
+    // An agent's review draft, with its line comments, sent from the card.
+    let draft = d.call(
+        block,
+        "review",
+        json!({ "event": "request_changes", "body": "two things", "agent": true,
+            "comments": [{ "path": "src/a.rs", "line": 1, "body": "name it" }] }),
+    );
+    assert_eq!(hub.f.writes().len(), 1, "an agent's review went out");
+    d.wait_for("the card", || info(&d, block)["ask"]["id"] == draft["draft"]);
+    assert_eq!(
+        info(&d, block)["ask"]["message"],
+        "an agent drafted a review asking for changes on cli/cli#13788, with 1 line comment"
+    );
+    d.post(&format!("/api/blocks/{block}/call/answer"), json!({ "id": draft["draft"], "content": {} }));
+    d.wait_for("the review", || hub.f.writes().len() == 2);
+    let w = hub.f.writes();
+    assert_eq!(w[1].1["comments"], json!([{ "path": "src/a.rs", "line": 1, "side": "RIGHT", "body": "name it" }]));
+    assert_eq!(w[1].1["event"], "REQUEST_CHANGES");
+    assert_eq!(w[1].1["commit_id"], head.as_str(), "an agent's lines are on the head it read");
 }
 
 /// A branch with a merge queue goes through it, for a person and a sent
