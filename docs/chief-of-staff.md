@@ -212,6 +212,24 @@ ask, no clock.
   waking the chief of staff only when its result changes. A watch's `every` is the least gap between a standing
   watch's fires, not a schedule, and it never makes a board, a room or an
   issue to watch it.
+- **Rituals** (Arugula #1773). The stand-up, the weekly and the digest are
+  schedules the recipe defines, not lines in its memory:
+
+  | Ritual | Default | On at first | What you get |
+  |---|---|---|---|
+  | stand-up | daily 6:55 | yes | a Doc, `Stand-up · <Day MM-DD>`: Today, Needs you, Shipped, In flight, Risks; in a tab for you |
+  | weekly | Mondays 7:50 | offered | a Doc, `Weekly · week of <Mon>`: numbers, shipped, boards, what went wrong, this week; in a tab for you |
+  | digest | every 3 hours, 10 AM–10 PM | offered | one line in staff of what's new since the last one; nothing at all when nothing is |
+
+  Each schedule's prompt only names its ritual, so what it makes follows
+  the recipe of the day. You choose which are on and when, not what's in
+  them: edit its line in the notes Doc's Watches & schedules
+  (`Stand-up · 55 6 * * * · on`, or `· off`), or say it in staff. It
+  remakes the schedule on its next wake and confirms in one line. Each
+  ritual reads the digest from where it last ran (`rituals` in Place), so
+  it covers the whole time since, however often the chief of staff woke in
+  between. A time its memory or an older schedule set carries over. Usage
+  isn't in them yet: Arugula has no built-in total to read.
 
 That's 5 standing watches, 6 with milestones, and one more for each question
 a lead hasn't answered, of the 20 a session may hold

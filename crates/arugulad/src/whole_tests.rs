@@ -187,6 +187,32 @@ fn the_chief_of_staff_keeps_its_notes_in_a_doc_pinned_in_staff() {
     assert!(!text.contains("notes file"), "no notes file: {text}");
 }
 
+/// The stand-up, the weekly and the digest are rituals the recipe defines
+/// (Arugula #1773): schedules whose prompt only names them, each with a line
+/// in the notes Doc its person edits to turn it on, off or to another time,
+/// reading the digest from where it last ran; an empty digest is never sent.
+#[test]
+fn the_chief_of_staff_keeps_its_rituals_on_schedules_its_person_times() {
+    register();
+    let text = arugulad_control_tools::chief_of_staff_on_a_machine(None);
+    let from = text.find("## Rituals").expect("the rituals section");
+    let rituals = &text[from..text[from + 1..].find("\n## ").map_or(text.len(), |n| from + 1 + n)];
+    for want in [
+        "| `stand-up` | `55 6 * * *`",
+        "| `weekly` | `50 7 * * mon`",
+        "| `digest` | `0 10-22/3 * * *`",
+        "`Ritual: <name>. Do it as your recipe's \"Rituals\" says.`",
+        "Your person's edit wins",
+        "`after` its `since`",
+        "`intent` `for_you`",
+        "a digest with nothing in it is never sent",
+    ] {
+        assert!(rituals.contains(want), "{want}: {rituals}");
+    }
+    assert!(text.contains("`Stand-up · 55 6 * * * · on`"), "its line in the notes: {text}");
+    assert!(text.contains("each ritual's in `rituals`"), "a moved one cancels its rituals: {text}");
+}
+
 /// A board's lead that asks for a wider grant hears the answer in the
 /// board channel, never in staff (Arugula #1461, #1536): the chief of staff leads
 /// staff, so a post there reaches only itself. Both recipes say so.
