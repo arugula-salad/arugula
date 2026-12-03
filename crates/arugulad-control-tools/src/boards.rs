@@ -229,8 +229,7 @@ pub struct CloseBoardArgs {
     pub board: String,
     /// What a person can now do, not empty.
     pub done_note: String,
-    /// If it has open asks: the option you went with (or your own words).
-    /// Their people are told this pick instead of the recommendation.
+    /// For its open asks: the option you went with, or your own words.
     #[serde(default)]
     pub picked: Option<String>,
     #[serde(default)]
@@ -650,7 +649,7 @@ pub(crate) const WRITE: &[Kind] = &[
     },
     Kind {
         name: "close_board",
-        description: "Close a board with a note saying what a person can now do.",
+        description: "Close a board with a note on what a person can now do.",
         schema: schema_for_type::<CloseBoardArgs>,
         flag: None,
     },

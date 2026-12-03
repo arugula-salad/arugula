@@ -97,8 +97,7 @@ pub struct CloseArgs {
     /// A comment to leave with it, posted once the close has landed.
     #[serde(default)]
     pub comment: Option<String>,
-    /// If it has an open ask: the option you went with (or your own words).
-    /// Its person is told this pick instead of the recommendation.
+    /// For its open ask: the option you went with, or your own words.
     #[serde(default)]
     pub picked: Option<String>,
     #[serde(default)]
