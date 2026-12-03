@@ -112,6 +112,8 @@ struct Fake {
     cap: Arc<AtomicUsize>,
     revoked: Arc<AtomicBool>,
     issued: Arc<Mutex<Vec<Value>>>,
+    /// Tickets their caller said failed, by the machine that said it.
+    failed: Arc<Mutex<Vec<(String, String)>>>,
     attached: Arc<Mutex<Vec<Value>>>,
     /// The claim checks it was asked, and who it says holds the row (a
     /// session another one's start would refuse for).
@@ -129,9 +131,10 @@ impl Fake {
     }
 
     /// The issue agents the grant has running, as control counts them: a
-    /// ticket not attached yet, or an attached block its machine hasn't
-    /// said is closed.
+    /// ticket not attached yet whose start didn't fail, or an attached block
+    /// its machine hasn't said is closed.
     fn running(&self) -> usize {
+        let failed = self.failed.lock().unwrap().clone();
         let attached = self.attached.lock().unwrap().clone();
         let states = self.states.lock().unwrap().clone();
         let issued = self.issued.lock().unwrap().clone();
@@ -139,7 +142,7 @@ impl Fake {
             .iter()
             .filter(|t| t["rung"] == "issue")
             .filter(|t| match attached.iter().find(|a| a["ticket"] == t["jti"]) {
-                None => true,
+                None => !failed.iter().any(|(_, j)| t["jti"] == j.as_str()),
                 Some(a) => {
                     let at = (a["signer"].as_str().unwrap().to_owned(), a["pane"].as_str().unwrap().to_owned());
                     states.get(&at).is_none_or(|s| s != "closed")
@@ -221,6 +224,17 @@ async fn start_ticket(
     });
     f.issued.lock().unwrap().push(claims.clone());
     Json(json!({ "ticket": jwt(&claims), "expires": iat + 60 })).into_response()
+}
+
+/// A caller's word that the start with ticket `jti` failed: only the
+/// machine that asked for it frees its slot.
+async fn start_failed(State(f): State<Fake>, h: HeaderMap, UrlPath((_, jti)): UrlPath<(String, String)>) -> Response {
+    let mine = f.issued.lock().unwrap().iter().any(|t| t["jti"] == jti.as_str() && t["from"] == signer(&h).as_str());
+    if !mine {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such start" }))).into_response();
+    }
+    f.failed.lock().unwrap().push((signer(&h), jti));
+    Json(json!({})).into_response()
 }
 
 async fn claim_check(State(f): State<Fake>, Json(a): Json<Value>) -> Json<Value> {
@@ -338,6 +352,7 @@ async fn serve(f: Fake) -> String {
         .route("/api/relay/c/{id}", get(client))
         .route("/api/daemon/boards/{board}", get(board))
         .route("/api/daemon/boards/{board}/start-ticket", post(start_ticket))
+        .route("/api/daemon/boards/{board}/start-tickets/{jti}/failed", post(start_failed))
         .route("/api/daemon/boards/{board}/lead", post(lead))
         .route(
             arugula_control_wire::boards::AGENT_BOARD_REACH,
@@ -707,6 +722,45 @@ async fn a_lead_staffs_its_board_inside_the_grant_and_stops_to_free_a_slot() {
     assert_eq!(r.is_error, Some(true));
     assert!(text(&r).contains("no grant to start agents"), "{}", text(&r));
     assert_eq!(f.attached.lock().unwrap().len(), 3, "nothing more started");
+}
+
+/// Arugula #1851: a start that fails making its worktree (here a ref git
+/// holds locked, tried twice) frees its slot at once, so the next start
+/// under the same cap goes through.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_that_fails_frees_its_slot_under_the_grant() {
+    let Pair { a, b, a_id: _, b_id, f, url: _ } = pair(1).await;
+    let work = a.state.join("ladder-work");
+    std::fs::create_dir_all(&work).unwrap();
+    let clone_a = clone_in(&work, "alpha-clone");
+    let clone_b = clone_in(&work, "bravo-clone");
+    b.post("/api/run", json!({ "cwd": clone_b }));
+    let s = bridge(&a).await;
+    let start = json!({ "prompt": "Fix #9", "board": BOARD, "issue": "#9", "to": "bravo", "cwd": clone_a });
+
+    // Another git holds the new branch's ref locked on bravo, past the retry.
+    let lock = clone_b.join(".git/refs/heads/ladder/issue-9.lock");
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    std::fs::write(&lock, "").unwrap();
+    let r = call(&s, start.clone()).await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("no worktree for it") && text(&r).contains("lock"), "{}", text(&r));
+    let issued = f.issued.lock().unwrap().clone();
+    assert_eq!(issued.len(), 1);
+    assert!(f.attached.lock().unwrap().is_empty(), "nothing was attached");
+    // The caller told control, which frees the slot before the ticket ends.
+    let failed = f.failed.lock().unwrap().clone();
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].1, issued[0]["jti"].as_str().unwrap());
+    assert_eq!(f.running(), 0);
+
+    // The lock is gone: the next start under the cap of one goes through.
+    std::fs::remove_file(&lock).unwrap();
+    let r = call(&s, start).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    assert_eq!(r.structured_content.clone().unwrap()["id"], b_id.as_str());
+    assert_eq!(f.running(), 1);
+    assert_eq!(f.failed.lock().unwrap().len(), 1, "a start that worked frees nothing");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

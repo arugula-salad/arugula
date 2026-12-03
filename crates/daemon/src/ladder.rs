@@ -36,7 +36,7 @@ use arugula_control_wire::{
     boards::{BoardLead, LeadBoard, agent_board_lead},
     ladder::{
         LadderStart, LadderStarted, LadderStop, LadderStopped, Rung, START_PATH, STOP_PATH, StartClaims, StartTicket,
-        StartTicketAsk, start_ticket_path,
+        StartTicketAsk, start_failed_path, start_ticket_path,
     },
 };
 use axum::{
@@ -107,6 +107,37 @@ pub async fn start(app: &Arc<App>, ask: Ask) -> Result<LadderStarted, String> {
         Err(CloudRefused::Said { said, .. }) => return Err(said),
         Err(why) => return Err(format!("no start ticket: {why}")),
     };
+    let (board, jti) = (ask.board.clone(), crate::machine_token::Verifier::jti(&ticket.ticket));
+    let started = send(app, ask, rung, ticket, target, &here).await;
+    // Arugula #1851: a start that failed tells control at once, so its
+    // ticket stops holding a slot under the grant.
+    if started.is_err()
+        && let Some(jti) = jti
+    {
+        start_failed(app, &board, &jti).await;
+    }
+    started
+}
+
+/// Tell control the start with ticket `jti` for `board` opened no agent
+/// block: its slot under the grant is free. Best effort: a control from
+/// before it (404) frees it when the ticket runs out.
+async fn start_failed(app: &App, board: &str, jti: &str) {
+    match app.control.cloud(Method::POST, &start_failed_path(board, jti), None).await {
+        Ok(_) => tracing::info!(board, jti, "a failed ladder start freed its slot"),
+        Err(why) => tracing::warn!(board, jti, "control wasn't told a ladder start failed: {why}"),
+    }
+}
+
+/// The start `ask` under `ticket`, sent to `target` (none: here).
+async fn send(
+    app: &Arc<App>,
+    ask: Ask,
+    rung: Rung,
+    ticket: StartTicket,
+    target: Option<crate::peer::Machine>,
+    here: &str,
+) -> Result<LadderStarted, String> {
     let start = LadderStart {
         ticket: ticket.ticket,
         board: ask.board,
@@ -125,7 +156,7 @@ pub async fn start(app: &Arc<App>, ask: Ask) -> Result<LadderStarted, String> {
     };
     let Some(m) = target else {
         let claims = app.control.check_start_ticket(&start.ticket).await.map_err(|why| format!("the ticket: {why}"))?;
-        return start_here(app, claims, start, &here, app.hosts.name()).await.map_err(|(_, why)| why);
+        return start_here(app, claims, start, here, app.hosts.name()).await.map_err(|(_, why)| why);
     };
     let body = serde_json::to_value(&start).map_err(|e| e.to_string())?;
     let (status, bytes) = crate::peer::request(&app.control, &m, "POST", START_PATH, Some(&body), &[])
@@ -247,9 +278,21 @@ pub async fn start_here(
                 branch.push('-');
                 branch.push_str(&claims.jti[..claims.jti.len().min(6)]);
             }
-            let made = crate::worktree::make(&runner, &clone, &branch, "", &repo, true)
-                .await
-                .map_err(|e| (StatusCode::CONFLICT, format!("no worktree for it in {clone}: {e}")))?;
+            let made = match crate::worktree::make(&runner, &clone, &branch, "", &repo, true).await {
+                // Arugula #1851: another git in the clone held a ref's lock
+                // (a fetch, a sibling's worktree): once more, a moment
+                // later, on a branch of its own if the first try left one.
+                Err(e) if ref_locked(&e) => {
+                    tokio::time::sleep(REF_LOCK_WAIT).await;
+                    if git_ok(&clone, &["show-ref", "--verify", "-q", &format!("refs/heads/{branch}")]).await {
+                        branch.push('-');
+                        branch.push_str(&claims.jti[..claims.jti.len().min(6)]);
+                    }
+                    crate::worktree::make(&runner, &clone, &branch, "", &repo, true).await
+                }
+                made => made,
+            }
+            .map_err(|e| (StatusCode::CONFLICT, format!("no worktree for it in {clone}: {e}")))?;
             let owned = crate::worktree::Owned { repo: made.repo, path: made.path.clone(), branch, base: made.base };
             (made.path, Some(owned))
         }
@@ -375,6 +418,16 @@ pub async fn start_here(
     );
     tracing::info!(from = from_name, board = claims.board, rung = claims.rung.as_str(), block, "ladder start");
     Ok(LadderStarted { machine: app.hosts.name().to_owned(), id: e.keys.id(), block, session, cwd, said })
+}
+
+/// How long a start waits before it tries a worktree again after git found
+/// a ref locked.
+const REF_LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Whether git refused for a ref another git held locked (`cannot lock ref
+/// ...`, `Unable to create '....lock': File exists`): worth one more try.
+fn ref_locked(why: &str) -> bool {
+    why.contains("cannot lock ref") || (why.contains("Unable to create") && why.contains(".lock"))
 }
 
 /// The recipe a start's block wears (`.claude/agents/NAME.md` there), from
@@ -659,5 +712,27 @@ mod tests {
     fn a_default_session_says_its_rung_and_work() {
         assert_eq!(default_session(Rung::Issue, Some("#1415"), "brd_1"), "issue-1415");
         assert_eq!(default_session(Rung::Lead, None, "brd_e3bdf5fbb0a5e3e334"), "lead-brde3bdf5fbb0a5e");
+    }
+
+    #[test]
+    fn a_ref_lock_is_tried_again_and_nothing_else_is() {
+        assert!(ref_locked(
+            "git worktree add failed: fatal: cannot lock ref 'refs/heads/ladder/issue-7': Unable to create '/r/.git/refs/heads/ladder/issue-7.lock': File exists."
+        ));
+        assert!(ref_locked(
+            "git fetch origin main failed: error: Unable to create '/r/.git/refs/remotes/origin/main.lock': File exists."
+        ));
+        assert!(!ref_locked("branch ladder/issue-7 exists already"));
+        assert!(!ref_locked("git fetch origin main failed: fatal: could not read Username"));
+    }
+
+    #[test]
+    fn a_caller_reads_its_own_tickets_jti() {
+        use base64::Engine as _;
+        let b64 = |v: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v);
+        let t = format!("{}.{}.sig", b64(r#"{"alg":"EdDSA","kid":"k1"}"#), b64(r#"{"jti":"ab12","use":"start"}"#));
+        assert_eq!(crate::machine_token::Verifier::jti(&t).as_deref(), Some("ab12"));
+        assert_eq!(crate::machine_token::Verifier::jti("nope"), None);
+        assert_eq!(crate::machine_token::Verifier::jti(&format!("h.{}.s", b64(r#"{"jti":""}"#))), None);
     }
 }

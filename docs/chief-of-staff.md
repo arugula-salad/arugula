@@ -411,8 +411,13 @@ of your machines, by name or id; without it, this one.
    an `agent` line.
 
 Issue agents count against the grant's cap from their ticket until control
-hears their block closed. A start past the cap is refused, naming it
-("allows 2 issue agents at once, and 2 are running").
+hears their block closed. A start that fails before its block is attached
+(a worktree git refused, a target that refused or couldn't be reached)
+tells control at once (`POST /api/daemon/boards/{board}/start-tickets/{jti}/failed`),
+and its slot is free for the next start (Arugula #1851). A worktree that
+fails on a ref another git holds locked is tried once more first. A start
+past the cap is refused, naming it ("allows 2 issue agents at once, and 2
+are running").
 
 The lead stops an issue agent with `close {pane}` here, or `close {pane, to}`
 on another of your machines (Arugula #1438). The stop goes to the target's

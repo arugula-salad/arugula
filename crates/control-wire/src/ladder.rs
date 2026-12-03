@@ -48,6 +48,18 @@ pub fn start_ticket_path(board: &str) -> String {
     format!("/api/daemon/boards/{board}/start-ticket")
 }
 
+/// `POST` here, signed as the daemon that asked for ticket `jti` for board
+/// `board`, with no body, when its start failed before any agent block was
+/// attached with it (a worktree git refused, a target that refused or
+/// couldn't be reached, a block that wouldn't open): control frees its
+/// slot under the grant at once rather than at the ticket's end (Arugula
+/// #1851). A ticket attached already is left counting. Answered `{}`; a
+/// control from before it answers 404, and the slot frees when the ticket
+/// runs out.
+pub fn start_failed_path(board: &str, jti: &str) -> String {
+    format!("/api/daemon/boards/{board}/start-tickets/{jti}/failed")
+}
+
 /// Which rung of the ladder the agent is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -244,6 +256,7 @@ mod tests {
         assert!(START_PATH.starts_with("/api/a2a/"), "an agents token reaches it");
         assert!(STOP_PATH.starts_with("/api/a2a/"), "an agents token reaches it");
         assert_eq!(start_ticket_path("brd_1"), "/api/daemon/boards/brd_1/start-ticket");
+        assert_eq!(start_failed_path("brd_1", "ab12"), "/api/daemon/boards/brd_1/start-tickets/ab12/failed");
     }
 
     #[test]
