@@ -4213,8 +4213,9 @@ async fn an_agent_started_on_an_issue_is_on_its_row() {
     let opened = d.open_with(json!({ "type": "agent", "config": agent(json!({ "work": { "issue": "#12" } })) }));
     d.wait_for("its row", || d.state(opened)["work"] == work);
     // One with no name yet leads the thread once its session names itself.
-    let config = agent(json!({ "prompt": "retitle Docs lane", "work": { "issue": "#12" } }));
-    let named = d.open_with(json!({ "type": "agent", "config": config }));
+    // It names itself only after its nameless attach: a first turn that
+    // retitles races that attach, which then carries the name, rightly.
+    let named = d.open_with(json!({ "type": "agent", "config": agent(json!({ "work": { "issue": "#12" } })) }));
     let lead_of = |pane: u64| {
         let attached = control.attached.lock().unwrap().clone();
         attached
@@ -4223,8 +4224,11 @@ async fn an_agent_started_on_an_issue_is_on_its_row() {
             .map(|b| b["lead"].clone())
             .collect::<Vec<_>>()
     };
+    d.wait_for("its nameless attach", || !lead_of(named).is_empty());
+    assert_eq!(lead_of(named), [Value::Null], "nameless at first");
+    d.wait(named, "idle");
+    call(&s, "prompt_agent", json!({ "pane": named, "text": "retitle Docs lane" })).await;
     d.wait_for("its lead, by its name", || lead_of(named).contains(&json!("Docs lane")));
-    assert_eq!(lead_of(named)[0], Value::Null, "nameless at first: {:?}", lead_of(named));
     let bad = d.raw(
         "POST",
         "/api/blocks",

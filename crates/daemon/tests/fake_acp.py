@@ -28,6 +28,9 @@ Prompts:
                  "ENV NAME unset"), #379
   expired        fails the turn as claude-agent-acp does on a stale login:
                  authRequired (-32000), #379
+  …no-credit…    a prompt (or a mention) with it in fails the turn as
+                 claude-agent-acp does on a billing error: internalError
+                 (-32603) with the API's words, Arugula #1822
   ask [one|two|preview]
                  AskUserQuestion as claude-agent-acp 0.81.2 sends it (S13):
                  a tool call, then elicitation/create with question_<n>
@@ -763,6 +766,10 @@ def prompt(mid, p):
     elif text.startswith("env "):
         name = text[4:]
         msg(f"ENV {name}={os.environ[name]}" if name in os.environ else f"ENV {name} unset")
+    elif "no-credit" in text:
+        save(sid, s)
+        send({"id": mid, "error": {"code": -32603, "message": "Internal error: Credit balance is too low"}})
+        return
     elif text == "expired":
         msg("Failed to authenticate: OAuth session expired and could not be refreshed")
         save(sid, s)

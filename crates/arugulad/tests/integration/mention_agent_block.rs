@@ -34,6 +34,9 @@ pub(super) struct Fake {
     pub(super) leads: Arc<Mutex<Vec<Value>>>,
     /// The bodies `post_thread` `lead` POSTed to a room's lead (Arugula #1575).
     pub(super) room_leads: Arc<Mutex<Vec<Value>>>,
+    /// The room and body of each post the daemon made as its agent (Arugula
+    /// #1822), in order.
+    pub(super) posts: Arc<Mutex<Vec<(String, Value)>>>,
 }
 
 async fn dial(State(f): State<Fake>, up: WebSocketUpgrade) -> Response {
@@ -87,6 +90,18 @@ pub(super) fn serve(rt: &tokio::runtime::Runtime, f: Fake) -> String {
                      Json(b): Json<Value>| async move {
                         f.room_leads.lock().unwrap().push(b);
                         Json(json!({ "id": room, "kind": "object", "name": "#12 The parser", "powers": ["threads.read"] }))
+                    },
+                ),
+            )
+            .route(
+                &arugula_control_wire::chat::agent_messages("{room}"),
+                post(
+                    |State(f): State<Fake>,
+                     axum::extract::Path(room): axum::extract::Path<String>,
+                     Json(b): Json<Value>| async move {
+                        let seq = 100 + f.posts.lock().unwrap().len();
+                        f.posts.lock().unwrap().push((room, b));
+                        Json(json!({ "seq": seq }))
                     },
                 ),
             )

@@ -295,6 +295,15 @@ impl BlockCtx {
         }
     }
 
+    /// Say that the turn that took the follow-ups tagged `tags` failed, and
+    /// why (Arugula #1822), as a terminal's `StopFailure` does: once for a
+    /// streak of failed turns, after their [`Turn::Ended`](crate::mux::Turn).
+    pub fn followup_failed(&self, tags: Vec<crate::mux::Tag>, why: String) {
+        if let Some(cmds) = &self.cmds {
+            let _ = cmds.send(crate::mux::Cmd::Api(crate::mux::Api::FollowupFailed(self.id, tags, why)));
+        }
+    }
+
     /// Open another block (M36: a diff beside a PR), as the owner.
     pub async fn open(&self, req: arugula_proto::api::OpenRequest) -> Result<PaneId, String> {
         let cmds = self.cmds.as_ref().ok_or("this block can't open others")?;

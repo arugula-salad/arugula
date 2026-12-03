@@ -457,6 +457,12 @@ struct Inner {
     queue: VecDeque<Queued>,
     /// The mentions whose turn is running (#611), told `read` when it ends.
     mention_turn: Vec<MentionTag>,
+    /// The error the last turn's `session/prompt` was answered with, if it
+    /// failed (Arugula #1822): "Internal error: Credit balance is too low".
+    turn_error: Option<String>,
+    /// A failed turn was told to its mentions' rooms (Arugula #1822), and no
+    /// turn has ended well since: the streak's next failures say nothing.
+    failing: bool,
     cost: Option<f64>,
     currency: Option<String>,
     turns: Vec<TurnStat>,
@@ -792,6 +798,8 @@ impl Inner {
             background: Default::default(),
             queue: VecDeque::new(),
             mention_turn: vec![],
+            turn_error: None,
+            failing: false,
             cost: None,
             currency: None,
             turns: vec![],
@@ -1322,6 +1330,23 @@ impl Inner {
         }
     }
 
+    /// What the turn that just ended tells its mentions' rooms (Arugula
+    /// #1822): why it failed, without the adapter's "Internal error: ", the
+    /// first time in a streak of failed turns that took a mention. A turn
+    /// that ended well ends the streak.
+    fn failure_to_tell(&mut self, mentions: bool) -> Option<String> {
+        let Some(why) = self.turn_error.take() else {
+            self.failing = false;
+            return None;
+        };
+        if !mentions || self.failing {
+            return None;
+        }
+        self.failing = true;
+        let why = why.strip_prefix("Internal error: ").unwrap_or(&why).trim();
+        Some(if why.is_empty() || why == "Internal error" { "its turn failed".to_owned() } else { why.to_owned() })
+    }
+
     fn on_in(&mut self, m: &Value, at: u64) -> Vec<Effect> {
         let mut fx = vec![];
         // Hearing from it at all (a replay's updates, say) means it's busy.
@@ -1440,10 +1465,11 @@ impl Inner {
                                 t.tokens = Some(r["usage"].clone());
                             }
                         }
-                        if let Some(e) = result {
+                        if let Some(e) = &result {
                             self.t.note(format!("The turn failed: {e}{login}"), at);
                             self.error = Some(format!("{e}{login}"));
                         }
+                        self.turn_error = result;
                         self.last_stop = Some(stop);
                         // Requests the turn left open are moot.
                         self.pending.clear();
@@ -3041,8 +3067,13 @@ fn act(ctx: &AgentCtx, g: &mut Inner, f: Effect) {
         Effect::WokenEnded => send_next(ctx, g),
         Effect::TurnEnded => {
             end_hosted_turn(ctx, g);
-            for tag in std::mem::take(&mut g.mention_turn) {
+            let mentions = std::mem::take(&mut g.mention_turn);
+            for tag in &mentions {
                 ctx.followup_turn(tag.to_tag(), mux::Turn::Ended);
+            }
+            // Arugula #1822: a failed turn says so in its mentions' rooms.
+            if let Some(why) = g.failure_to_tell(!mentions.is_empty()) {
+                ctx.followup_failed(mentions.iter().map(MentionTag::to_tag).collect(), why);
             }
             // In history as an entry of its own: the prompt. Not a command
             // and no exit code: a turn that stopped early isn't a failure of

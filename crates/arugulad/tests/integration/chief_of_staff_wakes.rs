@@ -250,3 +250,43 @@ fn a_chief_of_staff_back_from_away_wakes_once_for_everything_kept() {
     drop(d);
     let _ = std::fs::remove_dir_all(&sessions);
 }
+
+/// Arugula #1822: the chief of staff can't answer its person's staff post
+/// (its turn fails on a billing error): the staff room gets one line that
+/// says so and opens its pane, as the session's own so it isn't told it.
+/// The streak's next failure says nothing; after a turn that ends well, the
+/// next failure says so again.
+#[test]
+fn a_chief_of_staff_that_cant_answer_says_so_once_in_its_staff_room() {
+    let (_rt, f, d, block, sessions) = boot("cosbroke");
+    let posts = || f.posts.lock().unwrap().clone();
+
+    f.outbox.lock().unwrap().push(staff_post("p1", 5, "no-credit: what's blocking launch?"));
+    d.wait_for("a second turn", || turns(&d, block) == 2);
+    d.wait_for("the line in staff", || posts().len() == 1);
+    let (room, body) = posts().remove(0);
+    assert_eq!(room, STAFF);
+    assert_eq!(body["text"], "Chief of staff couldn't answer: Credit balance is too low. Open its pane.", "{body}");
+    assert_eq!(body["pane"]["pane"], json!(block.to_string()), "it opens the pane: {body}");
+    assert_eq!((&body["session"], &body["from_pane"]), (&json!("Chief of staff"), &json!(block)), "its own: {body}");
+    assert!(body["parent"].is_null(), "a top-level post is answered in the room: {body}");
+    d.wait_for("read, and idle again", || states(&f) == [(5, "working".into()), (5, "read".into())] && idle(&d, block));
+
+    // Its person tries again: the turn fails again, and nothing more is said.
+    f.outbox.lock().unwrap().push(staff_post("p2", 6, "no-credit: still there?"));
+    d.wait_for("a third turn", || turns(&d, block) == 3);
+    d.wait_for("idle again", || idle(&d, block) && states(&f).contains(&(6, "read".into())));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(posts().len(), 1, "one line for the streak: {:?}", posts());
+
+    // A turn that ends well ends the streak: the next failure says so.
+    f.outbox.lock().unwrap().push(staff_post("p3", 7, "hello"));
+    d.wait_for("a fourth turn", || turns(&d, block) == 4);
+    d.wait_for("idle again", || idle(&d, block) && states(&f).contains(&(7, "read".into())));
+    assert_eq!(posts().len(), 1, "a turn that ends well says nothing");
+    f.outbox.lock().unwrap().push(staff_post("p4", 8, "no-credit: and now?"));
+    d.wait_for("a second line", || posts().len() == 2);
+
+    drop(d);
+    let _ = std::fs::remove_dir_all(&sessions);
+}

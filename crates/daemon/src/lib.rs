@@ -100,6 +100,7 @@ mod session_project;
 mod setup;
 mod share;
 mod team_chat;
+mod turn_failures;
 use arugula_mux::shellenv;
 use arugula_mux::shellint;
 #[cfg(unix)]
@@ -1179,6 +1180,7 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
     #[cfg(not(unix))]
     let pane_gone: Arc<dyn mux::PaneGone> = Arc::new(NoUploads);
     let (turns_tx, turns_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (failed_tx, failed_rx) = tokio::sync::mpsc::unbounded_channel();
     let config = mux::Config {
         acl: acl.clone(),
         notify: Arc::new(push::Notifier { push: push.clone(), control: control.clone() }),
@@ -1202,7 +1204,7 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
         sessions: agent::sessions(),
         pane_gone,
         usage: Arc::new(telemetry::Hooks),
-        followups: Arc::new(agent_mentions::TurnReports(turns_tx.clone())),
+        followups: Arc::new(agent_mentions::TurnReports(turns_tx.clone(), failed_tx)),
         at_exit: Some(mux::AtExit(Arc::new(|| lab_hooks::labs().at_exit()))),
     };
     // M101: counting starts with the mux; reports, once control is known.
@@ -1264,6 +1266,8 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
     // and of the ones a wake couldn't send (#1339).
     app.agent_mentions.wakes.report_to(turns_tx);
     crate::task::spawn(agent_mentions::keep_telling(app.clone(), turns_rx));
+    // A turn that took a room's post and failed says so there (Arugula #1822).
+    crate::task::spawn(turn_failures::keep_posting(app.clone(), failed_rx));
     // The watches it holds itself, on its own panes and blocks.
     crate::task::spawn(local_watches::keep(app.clone()));
     // Its schedules, on a clock (Arugula #1768).
