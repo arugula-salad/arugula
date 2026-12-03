@@ -35,6 +35,7 @@ import { directory } from "../shell/hosts";
 import { shortHost } from "../shell/fleet-model";
 import { staffSpots, type StaffSpot } from "../shell/fleet-overview";
 import { session } from "../platform/session";
+import { openNewTeam } from "../platform/new-team";
 import { PERSONAL, ownerKey } from "../platform/owners";
 import { dmPowersMissing, type Grant } from "../platform/settings/grants";
 
@@ -219,7 +220,7 @@ function StaffAfter({ s }: { s: StaffStarting }) {
 }
 
 /** What start_agent and control say of a personal project (Arugula #1727), word for word. */
-export const PERSONAL_STAFF = "A chief of staff needs a team project, and this one is personal. Make a team in Teams… on your machines page (one person is fine), move this project into it with Move to project… in its settings, then start the chief of staff again.";
+export const PERSONAL_STAFF = "A chief of staff needs a team project, and this one is personal. Make a team with Make a team… in your account menu (one person is fine), move this project into it with Move… in its settings, then start the chief of staff again.";
 
 /** The tab's body with no staff room yet. A personal project can't have one
  * (Arugula #1727): the way to one, not a Start that fails. */
@@ -235,7 +236,13 @@ export function StaffStart({ project, fleet, hostedIn }: { project: string; flee
         An agent that keeps up with this project for you: it reads the boards and threads, tells you what moved and what needs you, and answers here when you write to it. It runs on one of your machines and wakes when something happens.
       </p>
       {personal ? (
-        <p data-ov-staff-personal>{PERSONAL_STAFF}</p>
+        <>
+          <p data-ov-staff-personal>{PERSONAL_STAFF}</p>
+          {/* Both steps in one (Arugula #1709). */}
+          <Button kind="primary" onClick={() => openNewTeam(project)} data-ov-staff-new-team>
+            Make a team for this project…
+          </Button>
+        </>
       ) : (
         <>
           {s.can.length > 0 && <StaffGo s={s} go="Start" />}

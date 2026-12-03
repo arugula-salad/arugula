@@ -15,6 +15,7 @@ import { inboxCounts, subscribeInbox } from "./inbox";
 import { names } from "./links";
 import { settingsPlaces } from "./settings/scopes";
 import { ownedProjects, openNewProject } from "./new-project";
+import { openNewTeam } from "./new-team";
 import { owners } from "./owners";
 import { parse } from "./paths";
 import { KEPT_STATE, placeOf } from "./places-kept";
@@ -111,6 +112,7 @@ function items(scope: "all" | "projects"): GoItem[] {
   out.unshift(...recent);
   out.push(
     ...commands,
+    { key: "account/new-team", kind: "command", title: "Make a team…", command: true, run: () => openNewTeam() },
     { key: "account/feedback", kind: "command", title: "Send feedback…", command: true, run: openPlatformFeedback },
     { key: "account/sign-out", kind: "command", title: "Sign out of this page", command: true, danger: true, run: () => void signOut().then(() => location.reload()) },
   );

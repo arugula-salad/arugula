@@ -73,7 +73,7 @@ use arugulad_base::ladder::SKIPS_CHECKS;
 /// people to read. Nothing goes by it: see [`chief_session`].
 const CHIEF_TITLE: &str = arugula_control_wire::sessions::CHIEF_OF_STAFF;
 /// Control's refusal of a staff room in a personal project, word for word.
-const PERSONAL_CHIEF: &str = "A chief of staff needs a team project, and this one is personal. Make a team in Teams… on your machines page (one person is fine), move this project into it with Move to project… in its settings, then start the chief of staff again.";
+const PERSONAL_CHIEF: &str = "A chief of staff needs a team project, and this one is personal. Make a team with Make a team… in your account menu (one person is fine), move this project into it with Move… in its settings, then start the chief of staff again.";
 
 /// [`CHIEF_TITLE`] for the project named `project`.
 fn chief_title(project: &str) -> String {
