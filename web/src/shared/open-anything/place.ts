@@ -47,7 +47,7 @@ function workFound(w: BoardWorkItem): F | null {
 }
 
 /** The sources for a place of `project`: open with the sheet, they read what they offer then. */
-export function usePlaceSources(project: string, own: Own = {}, here?: string): Source<LayoutNewPane>[] {
+export function usePlaceSources(project: string, own: Own = {}, here?: string, place?: string): Source<LayoutNewPane>[] {
   const api = usePlatformApi();
   useSubscribe((fn) => chat.subscribe(fn));
   useSubscribe((fn) => api.subscribe(fn));
@@ -120,7 +120,7 @@ export function usePlaceSources(project: string, own: Own = {}, here?: string): 
       fresh: (q) =>
         newShell && q.only === null
           ? machines
-              .map((m): F => ({ key: `new:${m.machine}`, kind: "terminal", label: `New shell on ${m.name}`, take: () => newShell(m.machine).then((n) => pane("terminal", `%${n}`, `${m.name} shell`, m.machine), (e: unknown) => { throw new Error(`Couldn't start a shell on ${m.name}: ${e instanceof Error ? e.message : String(e)}`); }) }))
+              .map((m): F => ({ key: `new:${m.machine}`, kind: "terminal", label: `New shell on ${m.name}`, take: () => newShell(m.machine, place).then((n) => pane("terminal", `%${n}`, `${m.name} shell`, m.machine), (e: unknown) => { throw new Error(`Couldn't start a shell on ${m.name}: ${e instanceof Error ? e.message : String(e)}`); }) }))
               .filter((f) => !q.words || score(f, q.words) !== null)
               .slice(0, 3)
           : [],

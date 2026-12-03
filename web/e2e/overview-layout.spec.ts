@@ -509,12 +509,18 @@ test("a terminal's shell exiting closes its pane in the Overview, as on Machines
   await expect(page.locator(`[data-layout-pane="${shown.pane}"]`)).toHaveCount(0);
 });
 
-test("closing a terminal's tab in the Overview ends its shell, as on Machines (Arugula #1863)", async ({ page }) => {
+test("closing the tab of a shell the Overview started ends the shell, as on Machines (Arugula #1863)", async ({ page }) => {
   await suiteMachine(page);
   const l = await open(page);
-  const { pane: shell, shown } = await shellShown(page, l, "for_you");
+  await page.locator("[data-place-add]").click();
+  const sheet = page.locator("[data-add-pane-sheet]");
+  await sheet.getByRole("radio", { name: "A tab of its own" }).click();
+  await sheet.locator('[data-open-anything-row="new:m_suite"] .k-row-line').click();
+  await expect.poll(() => l.layout.tabs.find((t) => t.panes.some((p) => p.kind === "terminal"))).toBeTruthy();
+  const tab = l.layout.tabs.find((t) => t.panes.some((p) => p.kind === "terminal"))!;
+  const shell = Number(tab.panes[0]!.ref.slice(1));
   await expect.poll(() => onDaemon(page)).toContain(shell);
-  await page.locator(`[data-ov-tabs] [data-tab-x="${shown.tab}"]`).click();
-  await expect.poll(() => l.posted).toContainEqual({ op: "close_tab", tab: shown.tab });
+  await page.locator(`[data-ov-tabs] [data-tab-x="${tab.id}"]`).click();
+  await expect.poll(() => l.posted).toContainEqual({ op: "close_tab", tab: tab.id });
   await expect.poll(() => onDaemon(page)).not.toContain(shell);
 });

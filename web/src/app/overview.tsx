@@ -786,7 +786,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     </>
   );
   // A phone's Add a pane (Arugula #1813): from the pane menu on any pane, #agents among its rooms; it lands in the tab shown, and shows it.
-  const phoneSheet = paneSheet && <AddPaneSheet project={project} own={{ chat: roomChoices(project).map((c) => ({ key: typeof c.pane === "function" ? c.id : c.pane.ref, kind: "chat" as const, label: c.label, unread: c.unread, take: c.pane })) }} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && (setFocused(pane), setTab(tabNow.id)))} />;
+  const phoneSheet = paneSheet && <AddPaneSheet project={project} place={`overview:${project}`} own={{ chat: roomChoices(project).map((c) => ({ key: typeof c.pane === "function" ? c.id : c.pane.ref, kind: "chat" as const, label: c.label, unread: c.unread, take: c.pane })) }} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && (setFocused(pane), setTab(tabNow.id)))} />;
   // A phone's panes (Arugula #1714), in order: the chief of staff, Needs
   // you, Boards, then the tabs placed here.
   const needCount = needsCount(inbox?.items ?? [], platform.me?.account);
@@ -866,7 +866,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       )}
       {runningLine}
       <PlaceDragGhost />
-      {paneSheet && <AddPaneSheet project={project} own={{ chat: roomChoices(project).map((c) => ({ key: typeof c.pane === "function" ? c.id : c.pane.ref, kind: "chat" as const, label: c.label, unread: c.unread, take: c.pane })) }} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && setFocused(pane))} />}
+      {paneSheet && <AddPaneSheet project={project} place={`overview:${project}`} own={{ chat: roomChoices(project).map((c) => ({ key: typeof c.pane === "function" ? c.id : c.pane.ref, kind: "chat" as const, label: c.label, unread: c.unread, take: c.pane })) }} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && setFocused(pane))} />}
     </Surface>
   );
   // What waits on you in a tab here: its row says which, and opens it.

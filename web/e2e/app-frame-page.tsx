@@ -36,7 +36,6 @@ import { setSignedIn } from "../src/shell/signed-in";
 import { setPlatformHere } from "../src/shell/platform-links";
 import { followPlatformLinks } from "../src/app/platform-here";
 import { setHomeMachine } from "../src/shell/pins";
-import { startShell } from "../src/app/new-shell";
 import type { PlatformApi } from "../src/shared/platform-api";
 
 // The daemon's page key on this page's requests, as its own page has.
@@ -151,8 +150,9 @@ watchKeyboard();
 
 // Your machines for Open anything (Arugula #1713), when a spec names them
 // (`window.__machines`): each is the suite's daemon, this page's origin, so
-// "New shell on …" starts a real shell through `startShell`. Whether a
-// shell is still there, and ending one, are the app's own (#1863).
+// "New shell on …" starts a real shell as the app does, marked as its
+// place's; whether a shell is still there, and ending one, are the app's
+// own too (#1863).
 const named = (window as unknown as { __machines?: { machine: string; name: string }[] }).__machines;
 const app = appMachinePanes(() => null);
 const machinePanes: PlatformApi["machinePanes"] = named && {
@@ -160,11 +160,7 @@ const machinePanes: PlatformApi["machinePanes"] = named && {
   here: app.here,
   end: app.end,
   list: () => named.map((m) => ({ ...m, panes: [] })),
-  newShell: (machine) =>
-    startShell(named.find((m) => m.machine === machine)!.name, async (method, path, body) => {
-      const r = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      return { ok: r.ok, status: r.status, json: () => r.json() };
-    }),
+  newShell: app.newShell,
 };
 
 // In the frame, as app.html's root is (shared/frame.css).

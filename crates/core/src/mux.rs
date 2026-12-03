@@ -201,7 +201,9 @@ pub type OptionMap = BTreeMap<String, String>;
 /// with the layout; an entry goes when what it belongs to does. Only the
 /// tmux front end set them, and it was removed (DECISIONS.md "The TUI and
 /// tmux -CC are removed"); they stay in the protocol and the saved layout so
-/// a layout and an older client still load, and nothing reads them.
+/// a layout and an older client still load. The web's places mark a shell
+/// they started with the pane option `@place` (Arugula #1863): closing its
+/// pane there ends it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Options {

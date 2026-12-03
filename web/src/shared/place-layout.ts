@@ -10,8 +10,10 @@
 //   dot (`quiet`), until they look at it.
 // - A terminal pane and its shell go together (Arugula #1863), as a tab
 //   and its panes do in Machines: the shell gone from its machine closes
-//   its pane, and closing the pane (or its tab) ends a shell of your own
-//   machine that the place shows nowhere else.
+//   its pane, and closing the pane (or its tab) ends a shell the place
+//   started on your own machine and shows nowhere else. Any other shell
+//   (one picked from your machines, open in Machines or another place)
+//   only loses this view of it.
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { LayoutChange, LayoutChanged, LayoutPane, PlaceLayout } from "./proto";
@@ -326,8 +328,8 @@ export function usePlaceLayout(place: string | null, refused: (why: string) => v
     change: async (c) => {
       const was = now.current;
       const r = await send(c);
-      // Closing a terminal's last pane here ends its shell, as closing its tab in Machines does.
-      if (r && was && machines?.end) for (const s of shellsClosed(was, c, r.layout)) void machines.end(s.machine, s.pane).catch(() => {});
+      // Closing the last pane here of a shell the place started ends it, as closing its tab in Machines does.
+      if (r && was && place && machines?.end) for (const s of shellsClosed(was, c, r.layout)) void machines.end(s.machine, s.pane, place).catch(() => {});
       return r;
     },
   };
