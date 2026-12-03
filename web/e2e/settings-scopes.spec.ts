@@ -324,7 +324,7 @@ test.describe("on a computer", () => {
     await expect(row(page, "status-page")).toHaveCount(0);
     await expect(page.locator("[data-status-page]")).toHaveCount(0);
     // Each scope of Settings, then the rest (Lift 7).
-    await expect(await menu()).toHaveText(["Your settings", "Project settings", "Team settings", "Make a team…", "Send feedback…", "Sign out of this page"]);
+    await expect(await menu()).toHaveText(["Your settings", "Project settings", "Team settings", "Make a team…", "Send feedback…", "Sign in as someone else", "Sign out of this page"]);
     await page.keyboard.press("Escape");
 
     // Hosted Arugula: control says it's the hub on every answer on the app's host.
@@ -341,7 +341,7 @@ test.describe("on a computer", () => {
     await expect(page.locator("[data-status-page]")).toHaveCount(0);
     // The menu: Status after Settings' scopes, opening a tab that can't reach back into this one.
     const items = await menu();
-    await expect(items).toHaveText(["Your settings", "Project settings", "Team settings", "Make a team…", /^Status/, "Send feedback…", "Sign out of this page"]);
+    await expect(items).toHaveText(["Your settings", "Project settings", "Team settings", "Make a team…", /^Status/, "Send feedback…", "Sign in as someone else", "Sign out of this page"]);
     const tab = context.waitForEvent("page");
     await page.getByRole("menuitem").and(page.locator("[data-status-page]")).click();
     const status = await tab;

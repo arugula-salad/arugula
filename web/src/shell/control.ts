@@ -685,6 +685,19 @@ export function resumePlatformSignIn(): boolean {
   return true;
 }
 
+/** "Sign in as someone else" on the platform page (Arugula #1872): its
+ * `#platform-signin=` says `pick`, so signing in with GitHub asks which
+ * account (`reauth=true`: GitHub's `prompt=select_account`) rather than
+ * signing GitHub's own session straight back in. */
+export function pickAccount(hash = location.hash): boolean {
+  const m = /^#platform-signin=([A-Za-z0-9_-]{1,4096})$/.exec(hash);
+  try {
+    return !!m && new URLSearchParams(atob(m[1].replace(/-/g, "+").replace(/_/g, "/"))).get("pick") === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function signInNext(): string {
   const join = JOIN_HASH.exec(location.hash);
   const secret = join ? splitJoinCode(join[1])?.secret : null;
