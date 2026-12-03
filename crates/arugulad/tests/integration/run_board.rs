@@ -529,7 +529,7 @@ fn lead_this_board_makes_a_running_session_the_lead_and_a_new_one_takes_the_old_
     let feedback = d.open_with(json!({ "type": "agent", "config": config }));
     d.wait(feedback, "idle");
     let mcp = Mcp::bridge(&d, Some(feedback));
-    mcp.call("watch", json!({ "kind": "schedule", "cron": "47 8 * * *", "prompt": "Triage the new feedback" }))
+    mcp.call("watch", json!({ "kind": "schedule", "cron": "47 8 * * *", "tz": "America/New_York", "prompt": "Triage the new feedback" }))
         .unwrap();
 
     // It asks to lead the board itself: one card, naming it.
