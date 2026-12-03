@@ -535,19 +535,22 @@ pub const CATALOG: &[EventType] = &[
         home: Home::Cloud,
         power: Some("boards.read"),
     },
-    // Cloud emits it for a cross-board `blocks` link: ids, a state and a
-    // flag, never the PR's title. `unblocked` (true when that was the row's
-    // last open blocker) rides in data, not as a match field.
+    // Cloud emits it for a `blocks` link: ids, a state and a flag, never
+    // the PR's title. A blocker held by another board says when its PR
+    // moves; any blocker says `closed` when it was the row's last open one
+    // (Arugula #1775), on the row's own board too. `unblocked` (true when
+    // that was the row's last open blocker) rides in data, not as a match
+    // field.
     EventType {
         name: "board.wait.changed",
-        meaning: "Work a board's row waits on, held by another board, moved: its PR merged, went red, or left the merge queue.",
+        meaning: "Work a board's row waits on moved: a blocker held by another board had its PR merged, go red or leave the merge queue, or the row's last open blocker closed.",
         matches: &[
             BOARD,
             PROJECT,
             m("item", "the waiting row's #N on the board"),
             m("blocker", "the blocking issue's #N"),
-            m("pr", "the blocker's pull request, owner/repo#N"),
-            m("what", "what moved: merged, checks_failed or dequeued"),
+            m("pr", "the blocker's pull request, owner/repo#N (none when it was closed by hand)"),
+            m("what", "what moved: merged, checks_failed, dequeued, or closed (its last open blocker)"),
         ],
         home: Home::Cloud,
         power: Some("boards.read"),
@@ -983,6 +986,9 @@ mod tests {
         // `unblocked` rides in data, which stays metadata only.
         let data = json!({ "board": "brd_1", "item": "#7", "blocker": "#3", "pr": "o/r#9", "what": "merged", "unblocked": true });
         assert!(data_check(&data).is_ok());
+        // A row's last blocker closing, on its own board too (Arugula #1775).
+        let what = t.matches.iter().find(|f| f.name == "what").unwrap();
+        assert!(what.meaning.contains("closed"), "{}", what.meaning);
     }
 
     #[test]
