@@ -295,6 +295,18 @@ fun Shell(api: Api, model: AppModel) {
         if (r != null) route = r
         r != null
     }
+    // A pane's link (a push about it, Arugula #1693), as the iPhone's: the
+    // Overview zooms to it once its machine lists it (the Overview reads the
+    // machines); a pane gone, or a machine away, opens Machines.
+    var pane by remember { mutableStateOf<PaneLink?>(null) }
+    LaunchedEffect(pane) {
+        val l = pane ?: return@LaunchedEffect
+        tab = AppTab.OVERVIEW
+        val row = withTimeoutOrNull(8_000) { snapshotFlow { fleet.find(l.machine)?.pane(l.pane) }.first { it != null } }
+        val r = row?.let { l.route(it, scope.projects.firstOrNull { p -> p.team == null }?.id) }
+        pane = null
+        if (r != null) route = r else tab = AppTab.MACHINES
+    }
     // A link into the app (Arugula #1365), once the projects are in: a
     // place, the Inbox, or an entry in it, seen as it opens; or an address.
     LaunchedEffect(model.link, scope.current?.id) {
@@ -302,6 +314,10 @@ fun Shell(api: Api, model: AppModel) {
         if (scope.current == null) return@LaunchedEffect
         model.link = null
         if (address(link)) return@LaunchedEffect
+        PaneLink.parse(link)?.let {
+            pane = it
+            return@LaunchedEffect
+        }
         val uri = Uri.parse(link)
         val host = uri.host.orEmpty()
         AppTab.entries.firstOrNull { it.name.equals(host, ignoreCase = true) }?.let {

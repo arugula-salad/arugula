@@ -79,7 +79,7 @@ class PushTest {
         assertEquals("m_1/7", r.tag)
         assertTrue(r.light)
         assertNull(r.badge)
-        assertEquals("arugula://machines", r.link)
+        assertEquals("arugula://pane/m_1/7", r.link)
     }
 
     @Test
