@@ -287,10 +287,12 @@ test.describe("its grant (Arugula #1416)", () => {
     });
     await line.locator("[data-board-grant-revoke]").click();
     await expect.poll(() => revoked).toEqual(["DELETE"]);
-    await expect(page.locator("[data-board-head] [data-board-grant]")).toHaveCount(0);
+    // Led, with no grant now: Lead this board gives one again (Arugula #1829).
+    await expect(page.locator("[data-board-head] [data-board-grant-line]")).toHaveCount(0);
+    await expect(page.locator("[data-board-head] [data-board-run]")).toHaveText("Lead this board");
   });
 
-  test("a teammate's grant has no Revoke; a board with no lead and no grant offers Run this board, whose card goes in Needs you", async ({ page }, info) => {
+  test("a teammate's grant has no Revoke; a board with no grant offers Lead this board, whose card goes in Needs you", async ({ page }, info) => {
     await openBoard(page, (pane) => ({ machine: "m_team", machine_name: "jos-box", session: "Jo's lead", pane, at: 1 }), { ...GRANT, person: "acct_jo", person_name: "Jo", mine: false, lapses_at: Date.UTC(2026, 11, 3, 12) });
     const line = page.locator("[data-board-head] [data-board-grant]");
     await expect(line.locator("[data-board-grant-line]")).toContainText("Grant (Jo's): lead on geek");
@@ -299,7 +301,7 @@ test.describe("its grant (Arugula #1416)", () => {
 
     await openBoard(page);
     const run = page.locator("[data-board-head] [data-board-run]");
-    await expect(run).toHaveText("Run this board");
+    await expect(run).toHaveText("Lead this board");
     await page.screenshot({ path: info.outputPath("board-run.png") });
     const asked: string[] = [];
     await page.route(new RegExp(`/api/boards/${B}/run$`), async (r) => {

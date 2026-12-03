@@ -485,6 +485,9 @@ pub const RUN_BOARD_CAP_MAX: u32 = 20;
 pub const RUN_BOARD_MACHINES_MAX: usize = 10;
 /// The longest lapse one card grants, in days.
 pub const RUN_BOARD_LAPSE_DAYS_MAX: u32 = 365;
+/// A [`Proposal::RunBoard`]'s `session` for a new lead session (Arugula
+/// #1829): a restart, with the old lead's schedules moved over.
+pub const RUN_BOARD_NEW: &str = "new";
 /// A to-do's choice (Arugula #1462): its person did it.
 pub const TODO_DONE: &str = "Done";
 /// A to-do's choice: its person can't do it.
@@ -584,17 +587,25 @@ pub enum Proposal {
         #[serde(default)]
         why: String,
     },
-    /// "Run this board" (Arugula #1416): start the board's lead on
-    /// `machine`, and grant it issue agents on that machine and `machines`,
-    /// `cap` at once, until the board closes or `lapse_days` pass. Approve
-    /// writes the board's grant (replacing any it had) and starts the lead
-    /// there. A machine's agent's only: `machine` is a machine of its
-    /// person's, by name or id (none: the asking machine).
+    /// "Lead this board" (Arugula #1416, #1829): make `session` on
+    /// `machine` the board's lead, and grant it issue agents on that machine
+    /// and `machines`, `cap` at once, until the board closes or `lapse_days`
+    /// pass. Approve writes the board's grant (replacing any it had) and
+    /// makes the lead there, in one step, whether or not the board has one
+    /// already. A machine's agent's only: `machine` is a machine of its
+    /// person's, by name or id (none: the asking machine, or the board's
+    /// lead's).
     RunBoard {
         /// `brd_…`.
         board: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine: Option<String>,
+        /// Who leads (Arugula #1829): a session running on `machine`, by
+        /// name (the asker's own, say), or [`RUN_BOARD_NEW`] for a new one.
+        /// None: the board's lead stays, with the grant; a board with no
+        /// lead gets a new one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         machines: Vec<String>,
         /// None: [`RUN_BOARD_CAP`].
@@ -788,8 +799,9 @@ pub struct ChatProposal {
     /// Why, in the agent's words.
     pub why: String,
     /// `open`, `approved`, `denied` or `failed` (approved, and doing it
-    /// didn't work: `outcome` says why); a to-do's `open`, `done`, `cant`
-    /// or `cancelled`.
+    /// didn't work: `outcome` says why); `approving` (Arugula #1829) while a
+    /// `run_board`'s machine is still making its lead; a to-do's `open`,
+    /// `done`, `cant` or `cancelled`.
     pub state: String,
     /// Who answered it, by name.
     pub answered_by_name: Option<String>,
@@ -858,7 +870,7 @@ pub struct ProposalTodo {
     pub note: Option<String>,
 }
 
-/// A "Run this board" card's lines ([`ChatProposal::run`]).
+/// A "Lead this board" card's lines ([`ChatProposal::run`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -868,6 +880,16 @@ pub struct ProposalRun {
     pub board_title: String,
     /// Where its lead runs.
     pub lead_machine: crate::boards::GrantMachine,
+    /// Who leads there (Arugula #1829): a running session, by name; none, a
+    /// new session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub session: Option<String>,
+    /// The board's lead now, when this card makes another session its lead:
+    /// `name on machine`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub replaces: Option<String>,
     /// Where its issue agents may run: the lead's machine first.
     pub machines: Vec<crate::boards::GrantMachine>,
     /// How many issue agents at once.

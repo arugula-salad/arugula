@@ -10061,7 +10061,7 @@
             ]
           },
           "state": {
-            "description": "`open`, `approved`, `denied` or `failed` (approved, and doing it\ndidn't work: `outcome` says why); a to-do's `open`, `done`, `cant`\nor `cancelled`.",
+            "description": "`open`, `approved`, `denied` or `failed` (approved, and doing it\ndidn't work: `outcome` says why); `approving` (Arugula #1829) while a\n`run_board`'s machine is still making its lead; a to-do's `open`,\n`done`, `cant` or `cancelled`.",
             "type": "string"
           },
           "todo": {
@@ -14427,7 +14427,7 @@
         "type": "object"
       },
       "ProposalRun": {
-        "description": "A \"Run this board\" card's lines ([`ChatProposal::run`]).",
+        "description": "A \"Lead this board\" card's lines ([`ChatProposal::run`]).",
         "properties": {
           "board": {
             "description": "`brd_…`, and its title now.",
@@ -14470,8 +14470,22 @@
             },
             "type": "array"
           },
+          "replaces": {
+            "description": "The board's lead now, when this card makes another session its lead:\n`name on machine`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "repo": {
             "description": "The board's repo (Arugula #1458): the first of the project's linked\nrepos, the board's own first. None: the project links none, and\nagents start in their machine's home.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session": {
+            "description": "Who leads there (Arugula #1829): a running session, by name; none, a\nnew session.",
             "type": [
               "string",
               "null"

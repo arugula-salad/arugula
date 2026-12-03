@@ -479,7 +479,7 @@ async fn lead_machine(app: &App, board: &str) -> Option<String> {
 }
 
 /// The session that leads `board`, as control says it.
-async fn lead_of(app: &App, board: &str) -> Option<BoardLead> {
+pub(crate) async fn lead_of(app: &App, board: &str) -> Option<BoardLead> {
     let v = app.control.cloud(Method::GET, &agent_board(board), None).await.ok()?;
     serde_json::from_value(v.pointer("/board/lead")?.clone()).ok()
 }

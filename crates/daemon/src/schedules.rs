@@ -692,6 +692,26 @@ impl Store {
         }
     }
 
+    /// A board's lead handed over (Arugula #1829): the live schedules of the
+    /// session named `from` are the session named `to`'s now, in
+    /// conversation `conversation` when it has one yet. How many moved.
+    pub fn hand_over(&self, from: &str, to: &str, conversation: Option<&str>) -> usize {
+        let key = agent_mentions::slug(from);
+        let moved = self.with(|all| {
+            let mut moved = 0;
+            for s in all.iter_mut().filter(|s| !s.done() && agent_mentions::slug(&s.session_name) == key) {
+                s.session_name = to.to_owned();
+                s.session = conversation.unwrap_or_default().to_owned();
+                moved += 1;
+            }
+            (moved, moved > 0)
+        });
+        if moved > 0 {
+            self.changed.notify_one();
+        }
+        moved
+    }
+
     /// Whether `id` is one of them.
     pub fn has(&self, id: &str) -> bool {
         self.all.lock().unwrap().iter().any(|s| s.id == id)
@@ -899,6 +919,22 @@ mod tests {
         // Dropped before it was read: sent again.
         s.untold(&id);
         assert_eq!(s.untaken().len(), 1);
+    }
+
+    /// Arugula #1829: a board's new lead takes its old lead's live
+    /// schedules, by name, and no one else's.
+    #[test]
+    fn a_hand_over_moves_one_sessions_schedules_to_another() {
+        let s = store();
+        let (mine, _) = s.make(ask("47 8 * * *"), ms("2026-12-02T14:00:00Z")).unwrap();
+        let other = Ask { session_name: "Docs".into(), ..ask("0 9 * * *") };
+        s.make(other, ms("2026-12-02T14:00:00Z")).unwrap();
+        assert_eq!(s.hand_over("feedback-intake", "Lead · Feedback", Some("c-9")), 1);
+        let theirs = s.list(Some(("", Some("Lead · Feedback"))));
+        assert_eq!(theirs.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), [mine.as_str()]);
+        assert!(s.list(Some(("", Some("Feedback intake")))).is_empty());
+        assert_eq!(s.list(Some(("", Some("Docs")))).len(), 1);
+        assert_eq!(s.hand_over("Feedback intake", "Anyone", None), 0);
     }
 
     #[test]

@@ -252,8 +252,9 @@ function ProposalAsk({ room, m }: { room: ChatRoom; m: ChatMessage }) {
   return <ProposalCard a={a} project={room.project} answered={setA} />;
 }
 
-/** A "Run this board" card's lines (Arugula #1416): the board, where its
- * lead runs, where its issue agents may and how many at once, and when the
+/** A "Lead this board" card's lines (Arugula #1416, #1829): the board, who
+ * leads it and where (a running session, or a new one; the lead it
+ * replaces), where its issue agents may and how many at once, and when the
  * grant lapses. With a repo, each machine's clone of it as the machine said
  * when the card was raised (Arugula #1458): a machine with none is said, as
  * is one that couldn't be asked. */
@@ -269,12 +270,23 @@ function RunLines({ run, project }: { run: ProposalRun; project: string | null }
   return (
     <>
       <p class="session-card-line session-ask-question" data-proposal-board={run.board}>
-        Run {board ? <a href={board}>{run.board_title || run.board}</a> : <b>{run.board_title || run.board}</b>}
+        Lead {board ? <a href={board}>{run.board_title || run.board}</a> : <b>{run.board_title || run.board}</b>}
       </p>
-      <p class={`session-card-line${leadAt === null ? " bad" : ""}`} data-proposal-lead={lead.id}>
-        Lead on <b>{lead.name}</b>
-        {leadAt ? ` · in ${leadAt}` : leadAt === null ? ` · no clone of ${repo} there, so it won't start` : ""}
-      </p>
+      {run.session ? (
+        <p class="session-card-line" data-proposal-lead={lead.id} data-proposal-lead-session>
+          Lead: <b>{run.session}</b> on <b>{lead.name}</b>
+        </p>
+      ) : (
+        <p class={`session-card-line${leadAt === null ? " bad" : ""}`} data-proposal-lead={lead.id}>
+          Lead: a new session on <b>{lead.name}</b>
+          {leadAt ? ` · in ${leadAt}` : leadAt === null ? ` · no clone of ${repo} there, so it won't start` : ""}
+        </p>
+      )}
+      {run.replaces && (
+        <p class="session-card-line dim" data-proposal-replaces>
+          Instead of {run.replaces}, whose schedules move over
+        </p>
+      )}
       <p class="session-card-line" data-proposal-machines>
         Issue agents on {run.machines.map((m) => m.name).join(", ")} · up to {run.cap} at once
       </p>
@@ -318,6 +330,8 @@ export function answeredLine(a: ChatAsk): string {
   // Its agent took it back (withdrawn, or superseded by a newer card): nobody approved it.
   if (p.state === "cancelled" || p.state === "withdrawn" || p.state === "superseded") return "Its agent withdrew it.";
   if (p.state === "failed") return `${who} approved it, and it failed: ${p.outcome ?? "no reason given"}`;
+  // A slow machine still making the board's lead (Arugula #1829).
+  if (p.state === "approving") return `${who} approved it: making the board's lead…`;
   // A dismiss says what it did as the person (Arugula #1745): "Aaron dismissed 3 asks."
   if (p.action === "dismiss_asks") return `${who} ${p.outcome ?? "dismissed them"}.`;
   return `${who} approved: ${p.outcome ?? "done"}`;
@@ -421,6 +435,20 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
   const [said, setSaid] = useState<string | null>(null);
   const p = a.proposal!;
   const action = p.action === "close" || p.action === "run_board" || p.action === "dismiss_asks" ? p.action : "start";
+  // A "Lead this board" that failed is its person's to try again (Arugula #1829).
+  const retry = p.action === "run_board" && p.state === "failed" && a.mine;
+  const again = async () => {
+    setBusy("Approve");
+    try {
+      const v = await call<ChatAsk>("POST", askPath(a.room, a.seq), { choice: "Approve" });
+      setSaid(null);
+      answered?.(v);
+    } catch (e) {
+      setSaid((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
   if (p.state !== "open" || !a.open) {
     // A machine's start is a block there (`%N`), with no page of its own.
     const started = p.started?.startsWith("ses_") && project ? api.sessionHref?.(project, p.started) : undefined;
@@ -435,6 +463,15 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
             </a>
           </>
         )}
+        {retry && (
+          <>
+            {" "}
+            <button type="button" class="link" disabled={busy !== null} data-proposal-retry onClick={again}>
+              {busy ? "Trying…" : "Try again"}
+            </button>
+          </>
+        )}
+        {said && <span class="bad"> {said}</span>}
       </p>
     );
   }
@@ -451,7 +488,7 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
       setBusy(null);
     }
   };
-  const what = `Chief of staff · ${action === "close" ? "stop sessions" : action === "run_board" ? "run a board" : action === "dismiss_asks" ? "dismiss asks" : "start an agent"}`;
+  const what = `Chief of staff · ${action === "close" ? "stop sessions" : action === "run_board" ? "lead a board" : action === "dismiss_asks" ? "dismiss asks" : "start an agent"}`;
   const asks = p.asks ?? [];
   const issue = p.issue;
   // A native issue's page, in its project where the page knows it.

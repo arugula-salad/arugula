@@ -1997,6 +1997,15 @@ pub async fn scheduled(
     None
 }
 
+/// Tell the session in `pane` something from Arugula itself (Arugula
+/// #1829: it now leads a board, or no longer does), as its next prompt.
+/// Whether it took it.
+pub async fn tell(app: &App, pane: PaneId, headline: String, text: String) -> bool {
+    let by = Driver { who: "watch".into(), name: "Arugula".into() };
+    let tag = MentionTag { room: String::new(), seq: 0, headline, thread: None, watch: None };
+    Daemon::follow_up(app, pane, text, by, tag).await.is_ok()
+}
+
 /// What a session is told of its watch (#631): Arugula's words, ids and
 /// states only, fenced like any text from outside the session. A standing
 /// watch's fire (Arugula #1783) says the watch stays live, so the session
