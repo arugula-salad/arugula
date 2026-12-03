@@ -20,7 +20,8 @@
 //!   `park` (idle 30 minutes, `SESSION_PARK_MS`) has its transcript
 //!   archived (`hosted.archive`'s path, [`crate::hosted::archive::flush`]),
 //!   then its agent block closed and what its user left killed: that frees
-//!   the memory, and a running slot. Its user, checkout and `~/.claude`
+//!   the memory, and a running slot. Its build dirs go too (Arugula #1879:
+//!   the box's disk is its sessions'). Its user, checkout and `~/.claude`
 //!   stay. When control lists prompts for it again (only while it has a
 //!   running slot for it), the box opens a block on the same user and
 //!   checkout with the agent's session id ([`unpark`]), which loads the
@@ -175,6 +176,9 @@ const TOOL_MAX: usize = 196;
 /// The most a session's clone of a linked repo no box has may take
 /// ([`push::clone_linked`]).
 const CLONE_MAX: Duration = Duration::from_secs(300);
+/// The most a session's checkout waits for its submodules ([`submodules`]),
+/// cloud's `open/` among them, before it goes on without them.
+const SUBMODULES_MAX: Duration = Duration::from_secs(300);
 /// What a session whose block went away fails with.
 pub const BLOCK_GONE: &str = "its agent block is gone";
 /// The most of a finish step's output a turn's report carries, and its fix
@@ -1030,6 +1034,17 @@ async fn checkout(
             })?,
         Source::Empty => here(&["git", "init", "-q", &s], false).await.map(|_| ())?,
     }
+    // Arugula #1879: a repo whose build needs its submodules (cloud's
+    // `open/`) can't build without them.
+    if stage.join(".gitmodules").is_file() {
+        let got = tokio::time::timeout(SUBMODULES_MAX, submodules(&s))
+            .await
+            .unwrap_or_else(|_| Err(format!("it took over {} s", SUBMODULES_MAX.as_secs())));
+        if let Err(why) = got {
+            warn!(session = l.session, error = why, "hosted: a session's checkout has no submodules");
+            stale = Some(stale.unwrap_or_default() + &submodules_note(&why));
+        }
+    }
     let notes = match (notes(&stage), stale) {
         (Some(n), Some(s)) => Some(format!("{s}{n}")),
         (n, s) => n.or(s),
@@ -1056,6 +1071,25 @@ async fn checkout(
     as_user(&l.user, &["git", "-C", &d, "config", "user.email", &email]).await?;
     as_user(&l.user, &["git", "-C", &d, "switch", "-q", "-c", &l.branch]).await?;
     Ok(notes)
+}
+
+/// Fetch the staging clone `stage`'s submodules at the commits it pins,
+/// one commit deep, by this daemon's user before the clone is handed over,
+/// with no credentials (and git's own rule that a submodule never comes
+/// over `file` or `ext`): a public one (cloud's `open/`) comes, a private
+/// one fails, and the checkout goes on without them ([`submodules_note`]).
+async fn submodules(stage: &str) -> Result<(), String> {
+    here(&["git", "-C", stage, "submodule", "update", "-q", "--init", "--recursive", "--depth", "1"], false)
+        .await
+        .map(|_| ())
+}
+
+/// What the first prompt says when the checkout's submodules didn't come.
+fn submodules_note(why: &str) -> String {
+    format!(
+        "\n\n---\nThis checkout's submodules couldn't be fetched ({why}), so what builds from them won't. Say so \
+         in your answer if the work needs them."
+    )
 }
 
 /// Move the staging clone `stage` to `repo`'s default branch as it is on
@@ -1680,6 +1714,17 @@ pub async fn park(app: &Arc<App>, l: &AgentSessionLedger, block: u32, b: &Arc<dy
     app.mux.api(|r| Api::Close(block, r)).await;
     if slots().is_some_and(|s| s.real) {
         super::kill_user(&l.user.user).await;
+        // Its build dirs go (Arugula #1879): gigabytes each, on a disk the
+        // box's sessions share, and a parked session may not build again.
+        // sccache and the registry stay, so its next build is quick.
+        #[cfg(unix)]
+        match tokio::time::timeout(SWEEP_MAX, crate::build_dirs::drop_user(&l.user, false)).await {
+            Ok(Ok(gone)) => {
+                info!(session = l.session, dirs = gone.len(), "hosted: dropped a parked session's build dirs")
+            }
+            Ok(Err(e)) => warn!(session = l.session, error = e, "hosted: can't drop a parked session's build dirs"),
+            Err(_) => warn!(session = l.session, "hosted: dropping a parked session's build dirs ran out of time"),
+        }
     }
     info!(session = l.session, user = l.user.user, "hosted: parked a session: its checkout and conversation kept");
 }

@@ -1228,6 +1228,64 @@ fn a_linked_repo_no_box_has_is_cloned_for_its_session() {
     assert_eq!(git(&site, &["rev-parse", &format!("refs/heads/{branch}~1")]), main);
 }
 
+/// Arugula #1879: a session's checkout comes with its repo's submodules,
+/// one commit deep at what it pins (cloud's `open/`), and one that can't be
+/// fetched leaves the checkout without it, said in the first prompt.
+#[test]
+fn a_sessions_checkout_has_its_submodules() {
+    // The test's GitHub is `file://`, which git refuses a submodule over
+    // unless told.
+    let allow =
+        [("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "protocol.file.allow"), ("GIT_CONFIG_VALUE_0", "always")];
+    let Rig { _rt, f, marks, homes, d: _d, .. } = rig_with("submodules", &allow);
+    // acme/lib, and acme/site, which pins it at `lib/`.
+    let bare = |name: &str| {
+        let b = marks.join(format!("github/acme/{name}.git"));
+        std::fs::create_dir_all(&b).unwrap();
+        git(&b, &["init", "-q", "--bare", "-b", "main"]);
+        let w = marks.join(format!("{name}-work"));
+        git(&marks, &["clone", "-q", b.to_str().unwrap(), w.to_str().unwrap()]);
+        git(&w, &["config", "user.email", "x@example.invalid"]);
+        git(&w, &["config", "user.name", "x"]);
+        (b, w)
+    };
+    let (lib, lib_work) = bare("lib");
+    std::fs::write(lib_work.join("lib.rs"), "pub fn f() {}\n").unwrap();
+    git(&lib_work, &["add", "."]);
+    git(&lib_work, &["commit", "-qm", "lib"]);
+    git(&lib_work, &["push", "-q", "origin", "HEAD:main"]);
+    let pinned = git(&lib, &["rev-parse", "main"]);
+    let (_site, site_work) = bare("site");
+    git(&site_work, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", lib.to_str().unwrap(), "lib"]);
+    git(&site_work, &["commit", "-qm", "pin lib"]);
+    git(&site_work, &["push", "-q", "origin", "HEAD:main"]);
+    let sent = |user: &str| -> String {
+        std::fs::read_dir(homes.join(user).join(".fake-acp"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("prompt-"))
+            .map(|e| std::fs::read_to_string(e.path()).unwrap())
+            .collect()
+    };
+
+    let a = ses('a');
+    f.start_in(&a, "lib", prompt(1, "acct1", "hello"), None, None, false, None, "acme/site");
+    wait(&marks, &f, "session a's first turn", || f.state(&a) == "done");
+    let checkout = homes.join("ses1").join("work").join(&a);
+    assert_eq!(git(&checkout.join("lib"), &["rev-parse", "HEAD"]), pinned, "lib/ at what it pins");
+    assert!(checkout.join("lib/lib.rs").exists());
+    assert!(!sent("ses1").contains("submodules couldn't be fetched"), "{}", sent("ses1"));
+
+    // acme/lib gone: the checkout comes without it, said.
+    std::fs::rename(&lib, marks.join("lib-gone.git")).unwrap();
+    let b = ses('b');
+    f.start_in(&b, "nolib", prompt(2, "acct1", "hello"), None, None, false, None, "acme/site");
+    wait(&marks, &f, "session b's first turn", || f.state(&b) == "done");
+    let checkout = homes.join("ses2").join("work").join(&b);
+    assert!(checkout.join(".gitmodules").exists() && !checkout.join("lib/lib.rs").exists());
+    assert!(sent("ses2").contains("This checkout's submodules couldn't be fetched"), "{}", sent("ses2"));
+}
+
 /// M261: the workspace's finish step, after each turn and before the push,
 /// as the session's user in its checkout. It passes: one turn, pushed,
 /// done. It fails, and the agent's one fix makes it pass: the fixed turn
