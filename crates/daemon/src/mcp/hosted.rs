@@ -55,17 +55,41 @@ pub fn agent_pane(agent: &str) -> Result<Value, String> {
 
 /// A cloud workspace as control lists it.
 #[derive(Debug, Clone, Deserialize)]
-struct Workspace {
-    id: String,
-    name: String,
-    project: String,
+pub(crate) struct Workspace {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) project: String,
     #[serde(default)]
     project_name: String,
-    state: String,
+    pub(crate) state: String,
     #[serde(default)]
-    machine: Option<String>,
+    pub(crate) machine: Option<String>,
     #[serde(default)]
-    error: Option<String>,
+    pub(crate) error: Option<String>,
+}
+
+/// The cloud workspace `which` names, by id or name, of those control
+/// lists for this machine's owner.
+pub(crate) async fn find_workspace(control: &crate::control::Control, which: &str) -> Result<Workspace, String> {
+    let v = control.cloud(Method::GET, "/api/workspaces", None).await.map_err(|e| e.to_string())?;
+    let all: Vec<Workspace> = serde_json::from_value(v["workspaces"].clone())
+        .map_err(|e| format!("control's list of cloud workspaces: {e}"))?;
+    let found: Vec<&Workspace> = all.iter().filter(|w| w.id == which || w.name == which).collect();
+    match found.as_slice() {
+        [w] => Ok((*w).clone()),
+        [] => Err(format!("no cloud workspace {which} (list kind cloud_workspaces lists them)")),
+        _ => Err(format!("more than one cloud workspace is called {which}: name it by id")),
+    }
+}
+
+/// Why a failed workspace can't be reached, and that a rebuild loses what
+/// wasn't pushed.
+fn failed(w: &Workspace) -> String {
+    format!(
+        "{} failed: {} (cloud kind rebuild makes it again; work in it that wasn't pushed is lost)",
+        w.name,
+        w.error.as_deref().unwrap_or("no reason given")
+    )
 }
 
 /// What `POST /api/mcp/call` takes.
@@ -103,13 +127,8 @@ impl Call<'_> {
 
     /// The cloud workspace `which` names, by id or name.
     async fn hosted_workspace(&self, which: &str) -> Result<Workspace, String> {
-        let all = self.hosted_workspaces().await?;
-        let found: Vec<&Workspace> = all.iter().filter(|w| w.id == which || w.name == which).collect();
-        match found.as_slice() {
-            [w] => Ok((*w).clone()),
-            [] => Err(format!("no cloud workspace {which} (list kind cloud_workspaces lists them)")),
-            _ => Err(format!("more than one cloud workspace is called {which}: name it by id")),
-        }
+        self.owners_own("a Cloud workspace").await?;
+        find_workspace(&self.app().control, which).await
     }
 
     /// The workspace's machine, as this daemon reaches it: woken first if
@@ -134,13 +153,20 @@ impl Call<'_> {
                 }
             }
             match w.state.as_str() {
-                "failed" => {
-                    return Err(format!(
-                        "{} failed: {} (cloud kind rebuild makes it again)",
-                        w.name,
-                        w.error.as_deref().unwrap_or("no reason given")
-                    ));
+                // Opening one whose daemon didn't dial in when it last woke
+                // wakes it once more, disk and all (Arugula #1804); control
+                // answers `failed` still when that's not it.
+                "failed" if !woke => {
+                    let path = format!("/api/projects/{}/workspaces/{}", w.project, w.id);
+                    let v = control.cloud(Method::GET, &path, None).await.map_err(|e| e.to_string())?;
+                    woke = true;
+                    if v["state"] != "failed" {
+                        w = self.hosted_workspace(&w.id).await?;
+                        continue;
+                    }
+                    return Err(failed(&w));
                 }
+                "failed" => return Err(failed(&w)),
                 "deleting" | "deleted" => return Err(format!("{} is being deleted", w.name)),
                 // Opening a paused one asks for its wake.
                 "paused" if !woke => {

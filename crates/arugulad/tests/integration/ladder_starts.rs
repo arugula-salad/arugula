@@ -18,6 +18,10 @@
 //! On its own machine (Arugula #1471), the lead's own `close {pane}`
 //! closes its board's issue agents in their tabs, and frees their slots
 //! the same way; another agent, or another tab's pane, is still refused.
+//!
+//! On a Cloud workspace (Arugula #1804), `start_agent {board, issue,
+//! cloud_workspace}` is the issue's agent session there: a ticket for the
+//! workspace's machine, then the session under it.
 
 // Over the daemon's Unix socket; Windows gets its named pipe in M56 (#219).
 #![cfg(unix)]
@@ -123,6 +127,12 @@ struct Fake {
     /// Each block's last state, by (machine, pane), as its machine told it.
     states: Arc<Mutex<HashMap<(String, String), String>>>,
     dialed: Arc<AtomicBool>,
+    /// The agent sessions machines asked for (Arugula #1804); whether the
+    /// platform starts none (and says why), and whether it's a control from
+    /// before tickets, which leaves out the workspace.
+    sessions: Arc<Mutex<Vec<Value>>>,
+    no_session: Arc<AtomicBool>,
+    before_tickets: Arc<AtomicBool>,
 }
 
 impl Fake {
@@ -250,6 +260,34 @@ async fn attach_block(State(f): State<Fake>, h: HeaderMap, Json(mut a): Json<Val
     Json(json!({ "on": [{ "board": BOARD, "title": "The ladder", "row": "row_1" }] }))
 }
 
+/// The account's Cloud workspaces: one, `dev`, paused, enrolled as machine
+/// `hm_dev`.
+async fn workspaces() -> Json<Value> {
+    Json(json!({ "workspaces": [{
+        "id": "hw_dev", "name": "dev", "project": PROJECT, "state": "paused", "machine": "hm_dev",
+    }]}))
+}
+
+/// An agent session a machine asks for: started, as `ses_N`, on the
+/// ticket's workspace; or none, with the platform's line.
+async fn agent_session(State(f): State<Fake>, h: HeaderMap, Json(mut a): Json<Value>) -> Json<Value> {
+    a["signer"] = json!(signer(&h));
+    let n = {
+        let mut all = f.sessions.lock().unwrap();
+        all.push(a.clone());
+        all.len()
+    };
+    if f.no_session.load(Ordering::SeqCst) {
+        return Json(json!({ "room": "ob_1", "seq": n, "thread": 0, "session": null,
+                            "said": ["No box has the repo this asks for."] }));
+    }
+    let mut v = json!({ "room": "ob_1", "seq": n, "thread": 0, "session": format!("ses_{n}"), "said": [] });
+    if a["ticket"].is_string() && !f.before_tickets.load(Ordering::SeqCst) {
+        v["workspace"] = json!("dev");
+    }
+    Json(v)
+}
+
 /// A machine's word on one of its blocks.
 async fn block_state(State(f): State<Fake>, h: HeaderMap, Json(a): Json<Value>) -> Json<Value> {
     let (pane, state) = (a["pane"].as_str().unwrap_or_default(), a["block"]["state"].as_str().unwrap_or_default());
@@ -361,6 +399,8 @@ async fn serve(f: Fake) -> String {
             }),
         )
         .route("/api/daemon/projects/{p}/claim-check", post(claim_check))
+        .route("/api/workspaces", get(workspaces))
+        .route(arugula_control_wire::sessions::AGENT_SESSIONS, post(agent_session))
         .route("/api/daemon/projects/{p}/attach-block", post(attach_block))
         .route(arugula_control_wire::boards::AGENT_BLOCK_STATE, axum::routing::put(block_state))
         .with_state(f.clone());
@@ -909,4 +949,66 @@ async fn a_board_start_takes_a_held_row_with_take() {
     let attached = f.attached.lock().unwrap().clone();
     assert_eq!(attached.len(), 2, "{attached:?}");
     assert!(attached[1]["take"] != true, "{}", attached[1]);
+}
+
+/// Arugula #1804: a lead's issue start with `cloud_workspace` isn't sent to
+/// the box (it can't ask control for a ticket): this machine asks for one
+/// for the workspace's machine, and the platform starts the issue's agent
+/// session there under it, the lead's block named for its questions. A
+/// lead, or a block's settings, aren't for a workspace. A start the platform
+/// starts no session for frees its slot, and a control from before tickets
+/// is said to have left it out of the grant.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lead_starts_an_issue_agent_on_a_cloud_workspace_as_its_session() {
+    let Pair { a, b: _b, a_id, b_id: _, f, url: _ } = pair(3).await;
+    let s = bridge(&a).await;
+
+    let r = call(&s, json!({ "prompt": "Lead it", "board": BOARD, "cloud_workspace": "dev" })).await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("not its lead: give issue"), "{}", text(&r));
+    let r = call(
+        &s,
+        json!({ "prompt": "Fix #7", "board": BOARD, "issue": "#7", "cloud_workspace": "dev", "permission_mode": "auto" }),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("takes prompt, issue and take, not permission_mode"), "{}", text(&r));
+    assert!(f.issued.lock().unwrap().is_empty(), "no ticket asked for either");
+
+    let r = call(&s, json!({ "prompt": "Fix #7", "board": BOARD, "issue": "#7", "cloud_workspace": "dev" })).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    let started = r.structured_content.clone().unwrap();
+    assert_eq!((started["session"].as_str(), started["workspace"].as_str()), (Some("ses_1"), Some("dev")), "{started}");
+    assert!(text(&r).contains("its PR is sent from its card"), "{}", text(&r));
+    let issued = f.issued.lock().unwrap().clone();
+    assert_eq!(issued.len(), 1);
+    assert_eq!(
+        (
+            issued[0]["from"].as_str(),
+            issued[0]["aud"].as_str(),
+            issued[0]["rung"].as_str(),
+            issued[0]["issue"].as_str()
+        ),
+        (Some(a_id.as_str()), Some("hm_dev"), Some("issue"), Some("#7")),
+        "a ticket for the workspace's machine"
+    );
+    let asked = f.sessions.lock().unwrap()[0].clone();
+    assert_eq!(asked["signer"], a_id.as_str(), "asked here, not on the box");
+    assert_eq!((asked["number"].as_u64(), asked["project"].as_str()), (Some(7), Some(PROJECT)), "{asked}");
+    assert_eq!(asked["prompt"], "Fix #7");
+    assert!(asked["ticket"].as_str().is_some_and(|t| t.split('.').count() == 3), "{asked}");
+    assert!(f.failed.lock().unwrap().is_empty());
+
+    f.no_session.store(true, Ordering::SeqCst);
+    let r = call(&s, json!({ "prompt": "Fix #8", "board": BOARD, "issue": "#8", "cloud_workspace": "hw_dev" })).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    assert!(text(&r).contains("No agent session started on dev: No box has the repo"), "{}", text(&r));
+    let jti = f.issued.lock().unwrap()[1]["jti"].as_str().unwrap().to_owned();
+    assert_eq!(f.failed.lock().unwrap().clone(), [(a_id.clone(), jti)], "its slot is freed");
+
+    f.no_session.store(false, Ordering::SeqCst);
+    f.before_tickets.store(true, Ordering::SeqCst);
+    let r = call(&s, json!({ "prompt": "Fix #9", "board": BOARD, "issue": "#9", "cloud_workspace": "dev" })).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    assert!(text(&r).contains("isn't counted under the board's grant"), "{}", text(&r));
 }

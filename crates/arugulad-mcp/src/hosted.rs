@@ -84,6 +84,12 @@ pub fn take_workspace(tool: &str, args: &mut Value) -> Option<Result<String, Str
     if matches!(o.get("kind").and_then(Value::as_str), Some("cloud_agents" | "cloud_tabs")) {
         return None;
     }
+    // A board's start there is made here, under the board's grant, and
+    // names the workspace itself (Arugula #1804): forwarded, the box would
+    // ask control for its ticket, which a hosted machine can't.
+    if tool == "start_agent" && o.get("board").and_then(Value::as_str).is_some_and(|b| !b.trim().is_empty()) {
+        return None;
+    }
     match o.remove(ARG)? {
         Value::Null => None,
         Value::String(s) if !s.trim().is_empty() => Some(Ok(s.trim().to_owned())),
@@ -296,6 +302,9 @@ mod tests {
         assert_eq!(take_workspace("run", &mut json!({ "command": "ls" })), None);
         assert_eq!(take_workspace("run", &mut json!({ "cloud_workspace": null })), None);
         assert!(matches!(take_workspace("run", &mut json!({ "cloud_workspace": 3 })), Some(Err(_))));
+        let mut board = json!({ "cloud_workspace": "dev", "board": "brd_1", "issue": "#5", "prompt": "go" });
+        assert_eq!(take_workspace("start_agent", &mut board), None, "a board's start stays here");
+        assert_eq!(board["cloud_workspace"], "dev", "and names the workspace");
         let mut other = json!({ "cloud_workspace": "dev" });
         assert_eq!(take_workspace("cloud", &mut other), None, "not a machine tool");
         assert_eq!(other["cloud_workspace"], "dev");

@@ -531,9 +531,18 @@ pub struct StartAgentArgs {
     /// lapsed or revoked) and that the machine is online. It opens in a tab
     /// of its own there. A lead runs board-lead's instructions first, an
     /// issue agent issue-agent's. Only prompt, recipe, issue, take, cwd,
-    /// session, to, permission_mode, allow and user_settings apply.
+    /// session, to, permission_mode, allow and user_settings apply. With
+    /// issue and cloud_workspace, the issue's agent session instead, on
+    /// that Cloud workspace if the grant names it (woken if it's paused):
+    /// it works in the issue's thread, where your posts are its prompts,
+    /// and its PR is sent from its card. Only prompt, issue and take apply.
     #[serde(default)]
     pub board: Option<String>,
+    /// With board and issue: the Cloud workspace to run the issue's agent
+    /// on (Arugula #1804). Its schema is `hosted::with_workspace`'s.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub cloud_workspace: Option<String>,
     /// With board: another of your machines to start it on, by name or id.
     /// Default: this one. One that's offline is refused, naming the grant's
     /// machines that are online.
@@ -4086,7 +4095,7 @@ impl ToolCall<'_, '_> {
         let given: Vec<&str> = others.iter().filter(|(on, _)| *on).map(|(_, n)| *n).collect();
         if !given.is_empty() {
             return Err(format!(
-                "a start for a board takes prompt, recipe, issue, take, cwd, session, to, permission_mode, allow and user_settings, not {}",
+                "a start for a board takes prompt, recipe, issue, take, cwd, session, to, cloud_workspace, permission_mode, allow and user_settings, not {}",
                 given.join(", ")
             ));
         }
@@ -4106,6 +4115,7 @@ impl ToolCall<'_, '_> {
         let blank = |o: Option<String>| o.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
         let ask_board = a.board.clone().unwrap_or_default().trim().to_owned();
         let ask_issue = blank(a.issue.clone());
+        let workspace = blank(a.cloud_workspace.clone());
         let ask = arugulad_base::ladder::Ask {
             machine: blank(a.to),
             board: ask_board.clone(),
@@ -4121,7 +4131,20 @@ impl ToolCall<'_, '_> {
             allow: a.allow,
             user_settings: a.user_settings,
             take: a.take,
+            block: self.own_pane().map(|p| p.to_string()),
         };
+        if let Some(w) = workspace {
+            let s = arugulad_base::ladder::start_session(self.app, ask, &w).await?;
+            let text = match &s.session {
+                Some(ses) => format!(
+                    "Started {ses}, the issue's agent session on Cloud workspace {}, under the board's grant: it works in the issue's thread, where your posts are its prompts, and its PR is sent from its card. {}",
+                    s.workspace,
+                    s.said.join(" ")
+                ),
+                None => format!("No agent session started on {}: {}", s.workspace, s.said.join(" ")),
+            };
+            return done(text, s);
+        }
         let started = arugulad_base::ladder::start(self.app, ask).await?;
         // Opened here, it's this caller's: it reads and closes what it
         // started, in whatever tab (Arugula #1474). Another machine's block
