@@ -159,6 +159,13 @@
             "integer",
             "null"
           ]
+        },
+        "ticket": {
+          "description": "A board's start ticket for an issue agent on a Cloud workspace\n(`ladder::StartTicket`, aru-143, Arugula #1804), from the board's\nlead: the session runs on the workspace the ticket is for, on the\nticket's issue, under the board's grant. It's the work of that\nissue's row and counts against the grant's cap until it's stopped. A\ncontrol from before it ignores it, and says no `workspace`.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -189,6 +196,13 @@
           "description": "The thread it's in: its first message's seq (0: an issue's thread).",
           "format": "int64",
           "type": "integer"
+        },
+        "workspace": {
+          "description": "With a `ticket`: the Cloud workspace the session runs on, by name\n(Arugula #1804).",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

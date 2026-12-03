@@ -1289,6 +1289,14 @@ pub struct AgentSessionStart {
     /// without an answer. Ignored by a control from before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block: Option<String>,
+    /// A board's start ticket for an issue agent on a Cloud workspace
+    /// (`ladder::StartTicket`, aru-143, Arugula #1804), from the board's
+    /// lead: the session runs on the workspace the ticket is for, on the
+    /// ticket's issue, under the board's grant. It's the work of that
+    /// issue's row and counts against the grant's cap until it's stopped. A
+    /// control from before it ignores it, and says no `workspace`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
 }
 
 /// [`AGENT_SESSIONS`]'s answer: the ask's message (`room`, `seq`), and the
@@ -1303,6 +1311,10 @@ pub struct AgentSessionStarted {
     pub thread: i64,
     pub session: Option<String>,
     pub said: Vec<String>,
+    /// With a `ticket`: the Cloud workspace the session runs on, by name
+    /// (Arugula #1804).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
 }
 
 /// [`AGENT_SESSION_REPLY`]'s body.

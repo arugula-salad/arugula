@@ -75,6 +75,9 @@ pub struct Ask {
     pub user_settings: bool,
     /// Take the issue's row from the session that holds it.
     pub take: bool,
+    /// The calling agent block, by its pane: a session's questions come to
+    /// it first ([`start_session`]).
+    pub block: Option<String>,
 }
 
 /// Permission modes that skip every check: an agent never hands one to
@@ -117,6 +120,120 @@ pub async fn start(app: &Arc<App>, ask: Ask) -> Result<LadderStarted, String> {
         start_failed(app, &board, &jti).await;
     }
     started
+}
+
+/// What [`start_session`] started: the session on `workspace`, or the
+/// platform's lines saying why not.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SessionStarted {
+    pub workspace: String,
+    pub session: Option<String>,
+    pub room: String,
+    pub said: Vec<String>,
+}
+
+/// An issue agent for a board on the Cloud workspace `workspace` (its name
+/// or `hw_…` id), under the board's grant (Arugula #1804). A block there
+/// can't reach Arugula cloud (a hosted machine signs only its own routes),
+/// so it's the issue's agent session there: control signs a ticket for the
+/// workspace's machine as it does for any machine of the grant's, and the
+/// platform starts the session on that workspace with it, on the issue's
+/// thread (where the lead talks to it), attached to its row and counted
+/// against the grant until it's stopped. Its pushed branch's PR is sent
+/// from its card, by the person.
+pub async fn start_session(app: &Arc<App>, ask: Ask, workspace: &str) -> Result<SessionStarted, String> {
+    use arugula_control_wire::sessions::{AGENT_SESSIONS, AgentSessionStart, AgentSessionStarted};
+    app.control.enrolled().ok_or("this machine hasn't joined Arugula cloud: a ladder start needs it")?;
+    let Some(issue) = ask.issue.clone() else {
+        return Err("a Cloud workspace runs a board's issue agents, not its lead: give issue".into());
+    };
+    let refused: Vec<&str> = [
+        (ask.recipe.is_some(), "recipe"),
+        (ask.session.is_some(), "session"),
+        (ask.permission_mode.is_some(), "permission_mode"),
+        (!ask.allow.is_empty(), "allow"),
+        (ask.user_settings, "user_settings"),
+        (ask.machine.is_some(), "to"),
+    ]
+    .into_iter()
+    .filter_map(|(on, n)| on.then_some(n))
+    .collect();
+    if !refused.is_empty() {
+        return Err(format!(
+            "on a Cloud workspace, an issue agent is an agent session, which takes prompt, issue and take, not {}",
+            refused.join(", ")
+        ));
+    }
+    let w = crate::mcp::hosted::find_workspace(&app.control, workspace).await?;
+    let Some(machine) = w.machine.clone() else {
+        return Err(format!("{} hasn't made its box yet ({}): wait until it's ready", w.name, w.state));
+    };
+    // Opening it wakes one whose daemon didn't dial in once more, disk and
+    // all; control answers `failed` still when that's not it.
+    if w.state == "failed" {
+        let path = format!("/api/projects/{}/workspaces/{}", w.project, w.id);
+        let v = app.control.cloud(Method::GET, &path, None).await.map_err(|e| e.to_string())?;
+        if v["state"] == "failed" {
+            let why = v["error"].as_str().or(w.error.as_deref()).unwrap_or("it failed");
+            return Err(format!("{} failed: {why}", w.name));
+        }
+    }
+    if !ask.take
+        && let Some(held) =
+            crate::board_attach::held(app, Some(w.project.clone()), &issue, ask.by_session.clone()).await
+    {
+        return Err(format!("{held}; no agent was started"));
+    }
+    let body = serde_json::to_value(StartTicketAsk {
+        to: machine,
+        rung: Rung::Issue,
+        issue: Some(issue.clone()),
+        recipe: None,
+    })
+    .map_err(|e| e.to_string())?;
+    let ticket: StartTicket = match app.control.cloud(Method::POST, &start_ticket_path(&ask.board), Some(&body)).await {
+        Ok(v) => serde_json::from_value(v).map_err(|e| format!("Arugula cloud sent a ticket I can't read: {e}"))?,
+        Err(CloudRefused::Said { said, .. }) => return Err(said),
+        Err(why) => return Err(format!("no start ticket: {why}")),
+    };
+    let jti = crate::machine_token::Verifier::jti(&ticket.ticket);
+    // The platform takes a native issue by its id, or its number in a
+    // project: the workspace's, which is the board's.
+    let (id, number) = match issue.trim().trim_start_matches('#').parse::<u64>() {
+        Ok(n) => (None, Some(n)),
+        Err(_) => (Some(issue.trim().to_owned()), None),
+    };
+    let start = AgentSessionStart {
+        issue: id,
+        number,
+        project: Some(w.project.clone()),
+        prompt: Some(ask.prompt).filter(|p| !p.trim().is_empty()),
+        block: ask.block,
+        ticket: Some(ticket.ticket),
+        ..Default::default()
+    };
+    let body = serde_json::to_value(&start).map_err(|e| e.to_string())?;
+    let started: Result<AgentSessionStarted, String> =
+        match app.control.cloud(Method::POST, AGENT_SESSIONS, Some(&body)).await {
+            Ok(v) => {
+                serde_json::from_value(v).map_err(|e| format!("Arugula cloud answered something I can't read: {e}"))
+            }
+            Err(CloudRefused::Said { said, .. }) => Err(said),
+            Err(why) => Err(format!("no session: {why}")),
+        };
+    if started.as_ref().map_or(true, |s| s.session.is_none())
+        && let Some(jti) = &jti
+    {
+        start_failed(app, &ask.board, jti).await;
+    }
+    let s = started?;
+    let mut said = s.said;
+    if s.session.is_some() && s.workspace.is_none() {
+        said.push(
+            "Arugula cloud started it before it knew a board's ticket: it runs where the project's agents run, and isn't counted under the board's grant".into(),
+        );
+    }
+    Ok(SessionStarted { workspace: s.workspace.unwrap_or(w.name), session: s.session, room: s.room, said })
 }
 
 /// Tell control the start with ticket `jti` for `board` opened no agent
