@@ -23,7 +23,7 @@ export function Avatar({ name, agent, id, mark }: { name: string; agent?: boolea
   const chief = mark === "✦";
   return (
     <span class={agent ? (chief ? "k-avatar is-agent is-chief" : "k-avatar is-agent") : "k-avatar"} style={idStyle(id ?? name)} role="img" aria-label={name} title={name} data-kit="avatar">
-      {agent ? chief ? <i class="k-chief">✦</i> : (mark ?? "✻") : initials(name)}
+      {agent ? chief ? <span class="k-chief">✦</span> : (mark ?? "✻") : initials(name)}
     </span>
   );
 }

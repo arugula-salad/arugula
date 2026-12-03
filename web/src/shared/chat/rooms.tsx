@@ -393,7 +393,7 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
               <MsgAvatar who={r.with.account} name={r.with.name} account={r.with.account} dot />
             </span>
           ) : (
-            <span class="chat-sigil">{r.staff ? <i class="k-chief">✦</i> : roomSigil(r)}</span>
+            <span class="chat-sigil">{r.staff ? <span class="k-chief">✦</span> : roomSigil(r)}</span>
           )
         }
         title={scope?.project && isStaffRoom(r, scope.project) ? `${agentName({ role: "chief" })} · ${scope.name}` : roomLabel(r, api)}
@@ -877,7 +877,7 @@ function RoomView({
           }
           title={
             <BarTitle class="chat-title">
-              <span class="chat-title-sigil">{room.staff ? <i class="k-chief">✦</i> : roomSigil(room)}</span>
+              <span class="chat-title-sigil">{room.staff ? <span class="k-chief">✦</span> : roomSigil(room)}</span>
               {label}
             </BarTitle>
           }
@@ -1064,7 +1064,7 @@ function RoomSwitcher({ rooms, open, close }: { rooms: ChatRoom[]; open: boolean
               go(r);
             }}
           >
-            <span class="chat-sigil">{r.staff ? <i class="k-chief">✦</i> : roomSigil(r)}</span>
+            <span class="chat-sigil">{r.staff ? <span class="k-chief">✦</span> : roomSigil(r)}</span>
             <span class="chat-label">{roomLabel(r, api)}</span>
             {r.kind === "channel" && r.topic && <span class="chat-switcher-host">{r.topic}</span>}
             {r.machine_name && <span class="chat-switcher-host">{machineName(api, r.machine, r.machine_name)}</span>}

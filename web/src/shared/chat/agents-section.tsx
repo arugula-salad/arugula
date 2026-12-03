@@ -143,7 +143,7 @@ export function AgentsSection({ store, rooms, picked, projectName }: { store: Ch
               data-agents-staff
               lead={
                 <span class="chat-sigil" aria-hidden="true">
-                  <i class="k-chief">✦</i>
+                  <span class="k-chief">✦</span>
                 </span>
               }
               title={`${agentName({ role: "chief" })} · ${projectName}`}

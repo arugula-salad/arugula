@@ -94,7 +94,7 @@ export function MsgAvatar({
   const chief = role?.glyph === "✦";
   const pic = (
     <span class={chief ? "msg-avatar is-chief" : "msg-avatar"} style={chief ? undefined : idStyle(role ? (role.id ?? account ?? who) : who)} aria-hidden="true">
-      {chief ? <i class="k-chief">✦</i> : role ? role.glyph : initialsOf(name)}
+      {chief ? <span class="k-chief">✦</span> : role ? role.glyph : initialsOf(name)}
       {!role && img(shown ? "loaded" : "")}
     </span>
   );

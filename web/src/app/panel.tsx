@@ -211,7 +211,7 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
 
   const tabs: TabItem[] = [
     // Its ✦ always (#1617); with `chiefIcon`, alone while another tab is in front.
-    { id: CHIEF, title: agentName({ role: "chief" }), icon: <i class="k-panel-chief k-chief" aria-hidden="true">✦</i>, bare: chiefIcon && key !== CHIEF },
+    { id: CHIEF, title: agentName({ role: "chief" }), icon: <span class="k-panel-chief k-chief" aria-hidden="true">✦</span>, bare: chiefIcon && key !== CHIEF },
     ...tabbed.map((t) => {
       // The place's own tab (named, or with its switch) stays; a visitor is in italics, with its ×.
       const peek = !(t.kind === "agent" ? t.label : toggle?.key === panelKey(t));
