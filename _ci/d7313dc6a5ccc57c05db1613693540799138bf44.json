@@ -3,7 +3,7 @@
   "commit": "d7313dc6a5ccc57c05db1613693540799138bf44",
   "branch": "main",
   "state": "pending",
-  "at": "2026-12-03T05:15:50Z",
+  "at": "2026-12-03T05:21:38Z",
   "phases": {
     "lint": {
       "verdict": "pass",
@@ -60,7 +60,7 @@
         {
           "name": "test",
           "id": 144022252925,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/47038898702/job/144022252925"
         },
         {
