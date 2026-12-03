@@ -11,6 +11,7 @@ import type { DeviceKeys } from "./keys.ts";
 import { tokenHello, TOKEN_REFUSED, type MachineTokens } from "./machine-token.ts";
 import { unhex } from "./cert.ts";
 import { fullReason, RelayMux, type SocketLike, type WakeSaid } from "./relaymux.ts";
+import { AppSocket } from "./app-socket.ts";
 
 const CHUNK = 16 * 1024;
 const MAX_MSG = 64 << 20;
@@ -139,10 +140,13 @@ export interface Route {
    * `onWake` hears what control says of its box. */
   wake?: boolean;
   onWake?: (w: WakeSaid) => void;
+  /** Arugula #1861: through the desktop app, to its own machine. */
+  app?: boolean;
 }
 
 function openRoute(r: Route, id: string): Promise<SocketLike> {
   if (r.mux) return RelayMux.for(r.mux).open(id, r.timeoutMs, r.wake, r.onWake);
+  if (r.app) return AppSocket.open(r.timeoutMs);
   return openSocket(r.url, r.timeoutMs) as Promise<unknown> as Promise<SocketLike>;
 }
 

@@ -134,6 +134,12 @@ pub struct ControlState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub url: Option<String>,
+    /// Joined: this machine's id in control, its directory's. The desktop
+    /// app tells control's page which machine is its own, whose channel
+    /// the app carries as one of the machine's own windows (Arugula #1861).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub id: Option<String>,
     /// `account` or `team`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional, type = r#""account" | "team""#))]

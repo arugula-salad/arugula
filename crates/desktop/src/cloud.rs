@@ -59,6 +59,9 @@ pub struct Local {
     /// Where it's joined, as the daemon's `control_state` says: "the team
     /// arugula", "lex00's account".
     pub place: Option<String>,
+    /// Joined: its id in control (`control_state`'s `id`, Arugula #1861),
+    /// from a daemon new enough to say.
+    pub id: Option<String>,
 }
 
 /// Whether `/api/host`'s `control_state` says control dropped this
@@ -96,7 +99,8 @@ pub fn local() -> Local {
             .or_else(|| v["control"].as_str().map(str::to_owned))
             .map(|c| c.trim_end_matches('/').to_owned())
             .filter(|_| !dropped(&v));
-        Some(Local { name: v["name"].as_str().unwrap_or("this machine").to_owned(), control, place: place(&v) })
+        let id = place(&v).and(v["control_state"]["id"].as_str()).map(str::to_owned);
+        Some(Local { name: v["name"].as_str().unwrap_or("this machine").to_owned(), control, place: place(&v), id })
     };
     match read() {
         Some(l) => {
@@ -502,9 +506,14 @@ pub struct Status {
     was: Option<String>,
 }
 
+/// What the local daemon last said about itself (`local`), without asking.
+pub fn cached() -> Local {
+    LOCAL.lock().unwrap().clone().unwrap_or_default()
+}
+
 #[tauri::command]
 pub fn cloud_status(app: AppHandle) -> Status {
-    let local = LOCAL.lock().unwrap().clone().unwrap_or_default();
+    let local = cached();
     let control = control();
     Status {
         was: control.as_deref().and_then(|c| signed_in_elsewhere(&app, c)),

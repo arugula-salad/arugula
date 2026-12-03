@@ -310,6 +310,10 @@ async fn guard(
     let peer = app.identify.peer(addr).await;
     let mut req = req;
     page_key_from_query(&mut req);
+    if req.uri().path() == crate::e2e::PATH {
+        let own = crate::e2e::OwnWindow(own_window(&peer, req.headers(), &app.access));
+        req.extensions_mut().insert(own);
+    }
     // A request serve passed on: the tailnet address it came from (#663).
     let mut forwarded: Option<String> = None;
     // The app's own files, for a browser on this machine: the same for
@@ -424,6 +428,18 @@ async fn guard(
     h.entry(header::CONTENT_SECURITY_POLICY).or_insert(HeaderValue::from_static(PAGE_CSP));
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     res
+}
+
+/// Arugula #1861: a request from one of this machine's own windows (the
+/// desktop app's): from loopback, not passed on by `tailscale serve` (its
+/// identity header, or a public name), with this daemon's window key,
+/// which only the app holds, read from the owner's state directory.
+/// Through control's relay a channel never comes this way.
+fn own_window(peer: &crate::access::Peer, headers: &HeaderMap, access: &crate::access::Access) -> bool {
+    *peer == crate::access::Peer::Local
+        && !headers.contains_key("tailscale-user-login")
+        && !access.is_public_host(headers)
+        && access.is_window_key(headers)
 }
 
 /// A browser's WebSocket can't carry the page key as a header, so the page
@@ -773,6 +789,39 @@ mod tests {
             b = b.header(header::UPGRADE, "websocket");
         }
         b.body(Body::empty()).unwrap()
+    }
+
+    /// Arugula #1861: only loopback, with the window key and not through
+    /// serve, is one of the machine's own windows.
+    #[test]
+    fn only_loopback_with_the_window_key_is_an_own_window() {
+        use crate::access::{Access, Peer};
+        let token = "ilt_tok";
+        let access = Access::new(7681, &["box.tail.ts.net".into()], &[], &[], None)
+            .require_local_token(token, "127.0.0.1:7681".parse().unwrap());
+        let own = |peer: &Peer, uri: &str, edit: &dyn Fn(&mut Request)| {
+            let mut r = req(uri, true);
+            r.headers_mut().insert(header::HOST, HeaderValue::from_static("127.0.0.1:7681"));
+            edit(&mut r);
+            page_key_from_query(&mut r);
+            own_window(peer, r.headers(), &access)
+        };
+        let key = crate::localauth::window_key(token);
+        let with_key = format!("/e2e?arugula_key={key}");
+        assert!(own(&Peer::Local, &with_key, &|_| {}));
+        assert!(!own(&Peer::Local, "/e2e", &|_| {}), "no key");
+        let page = format!("/e2e?arugula_key={}", crate::localauth::page_key(token));
+        assert!(!own(&Peer::Local, &page, &|_| {}), "the page key");
+        assert!(!own(&Peer::Tailnet { login: Some("me".into()) }, &with_key, &|_| {}), "a tailnet peer");
+        assert!(!own(&Peer::Other, &with_key, &|_| {}));
+        let serve = |r: &mut Request| {
+            r.headers_mut().insert("tailscale-user-login", HeaderValue::from_static("me@example.com"));
+        };
+        assert!(!own(&Peer::Local, &with_key, &serve), "passed on by serve");
+        let public = |r: &mut Request| {
+            r.headers_mut().insert(header::HOST, HeaderValue::from_static("box.tail.ts.net"));
+        };
+        assert!(!own(&Peer::Local, &with_key, &public), "serve's public name");
     }
 
     #[test]

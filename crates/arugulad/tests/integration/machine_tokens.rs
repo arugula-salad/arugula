@@ -130,7 +130,16 @@ fn signed(iss: &str, aud: &str, role: &str, jti: &str, key: &SigningKey, edit: i
 /// A channel at `/e2e` presenting `token`, with a key made for it: the
 /// socket, the channel, and what message 2 said.
 async fn open(r: &Rig, token: String) -> (Ws, Channel, Vec<u8>) {
-    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{}/e2e", r.d.port)).await.unwrap();
+    open_at(r, format!("ws://127.0.0.1:{}/e2e", r.d.port), token).await
+}
+
+/// [`open`], at `req` (`/e2e` with a key in its URL, or headers).
+async fn open_at(
+    r: &Rig,
+    req: impl tokio_tungstenite::tungstenite::client::IntoClientRequest + Unpin,
+    token: String,
+) -> (Ws, Channel, Vec<u8>) {
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
     let key = DeviceKeys::generate();
     let hello = TokenHello { machine_token: token }.encode();
     let (init, m1) = Initiator::start_with(&key, &r.daemon.noise_public, &prologue(&r.daemon.id()), &hello).unwrap();
@@ -342,6 +351,82 @@ async fn remote_input_off_makes_everyone_a_viewer() {
             && closes == 2
             && lines.iter().all(|l| l["account"] == "acct-b" && l["by"] == "token")
     });
+}
+
+/// The window key the desktop app makes from the daemon's local token
+/// (`localauth::window_key`).
+fn window_key(r: &Rig) -> String {
+    use sha2::Digest as _;
+    "ilw_".to_owned() + &hex::encode(sha2::Sha256::digest(format!("arugula window key\0{}", r.d.token())))
+}
+
+/// Arugula #1861: with remote input off, the desktop app's channel to its
+/// own machine (on loopback, with the window key) is one of the machine's
+/// own windows: its owner types. Nothing else passes as one: no key, the
+/// page key, another key, or a request `tailscale serve` passed on stays a
+/// viewer; and turning remote input off doesn't close the window's channel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_input_off_doesnt_hold_the_machines_own_window() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+    let r = rig().await;
+    let k = issuer();
+    // `localhost`: the rig names 127.0.0.1 as this daemon's direct URL, a
+    // name serve would pass requests on with, which is never a window's.
+    let e2e = format!("ws://localhost:{}/e2e", r.d.port);
+    let pane = r.d.get("/api/panes")[0]["id"].as_u64().unwrap();
+    let send = format!("/api/panes/{pane}/send");
+    let typed = |status: u16, body: &Value| status == 200 || panic!("the window couldn't type: {status} {body}");
+    // Open with it on: off doesn't close it.
+    let url = format!("{e2e}?arugula_key={}", window_key(&r));
+    let (mut on_ws, on_ch, _) = open_at(&r, url.clone(), token(&r, "owner", "w0", &k, |_| {})).await;
+    // The log says it's the window's.
+    r.d.wait_for("the window in the log", || {
+        let log = std::fs::read_to_string(r.d.state.join("remote-sessions.jsonl")).unwrap_or_default();
+        log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).any(|l| l["by"] == "window")
+    });
+    std::fs::write(r.d.state.join("sharing.json"), r#"{ "remote_input": false }"#).unwrap();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let (status, body) = send_json(&mut on_ws, &on_ch, 1, "POST", &send, Some(json!({ "text": "echo hi" }))).await;
+    assert!(typed(status, &body));
+    // One opened with it off types too, and reaches the owner's API.
+    let (mut ws, ch, said) = open_at(&r, url, token(&r, "owner", "w1", &k, |_| {})).await;
+    assert!(refused(&said).is_none());
+    assert_eq!(ask(&mut ws, &ch, 1, "GET", "/api/links").await, 200);
+    let (status, body) = send_json(&mut ws, &ch, 2, "POST", &send, Some(json!({ "text": "echo hi" }))).await;
+    assert!(typed(status, &body));
+    // Not without the window key.
+    let held = async |req, jti: &str| {
+        let (mut ws, ch, said) = open_at(&r, req, token(&r, "owner", jti, &k, |_| {})).await;
+        assert!(refused(&said).is_none());
+        let (status, body) = send_json(&mut ws, &ch, 1, "POST", &send, Some(json!({ "text": "echo hi" }))).await;
+        assert_eq!(status, 403, "{jti} typed with remote input off: {body}");
+    };
+    held(e2e.clone().into_client_request().unwrap(), "no-key").await;
+    let page_key = {
+        use sha2::Digest as _;
+        "ilp_".to_owned() + &hex::encode(sha2::Sha256::digest(format!("arugula page key\0{}", r.d.token())))
+    };
+    held(format!("{e2e}?arugula_key={page_key}").into_client_request().unwrap(), "page-key").await;
+    held(format!("{e2e}?arugula_key=ilw_{}", "0".repeat(64)).into_client_request().unwrap(), "wrong-key").await;
+    let mut header = e2e.as_str().into_client_request().unwrap();
+    header.headers_mut().insert("x-arugula-key", window_key(&r).parse().unwrap());
+    header.headers_mut().insert("tailscale-user-login", "me@example.com".parse().unwrap());
+    held(header, "through-serve").await;
+    // Only its token's role: a viewer's token in the window still watches.
+    let window = format!("{e2e}?arugula_key={}", window_key(&r));
+    let (mut ws, ch, _) = open_at(&r, window, token(&r, "viewer", "w-viewer", &k, |_| {})).await;
+    let (status, body) = send_json(&mut ws, &ch, 1, "POST", &send, Some(json!({ "text": "echo hi" }))).await;
+    assert!(matches!(status, 403 | 404), "a viewer's token typed in the window: {status} {body}");
+    // The window key alone is no key to the API, nor to `/ws`.
+    let ws = format!("ws://localhost:{}/ws?arugula_key={}", r.d.port, window_key(&r));
+    assert!(tokio_tungstenite::connect_async(ws).await.is_err(), "the window key opened /ws");
+    let resp = reqwest::Client::new()
+        .get(format!("http://localhost:{}/api/links", r.d.port))
+        .header("x-arugula-key", window_key(&r))
+        .send()
+        .await
+        .unwrap();
+    assert!(resp.status().is_client_error(), "{}", resp.status());
 }
 
 /// Arugula #1194: the machine menu reads whether people may type here from

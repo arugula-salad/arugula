@@ -92,6 +92,19 @@ pub fn page_key(token: &str) -> String {
     format!("ilp_{}", hex::encode(h.finalize()))
 }
 
+/// The window key for `token` (Arugula #1861): what the desktop app gives
+/// control's page, so that its channel to this machine (`/e2e`, on
+/// loopback) counts as one of the machine's own windows. Narrower than the
+/// page key: it's no key to the daemon's API, only that word on a channel
+/// that brings a machine token of its own.
+pub fn window_key(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"arugula window key\0");
+    h.update(token.trim().as_bytes());
+    format!("ilw_{}", hex::encode(h.finalize()))
+}
+
 /// The token in `path`, made (0600, owner only) if there is none. One
 /// another account could read or swap is refused.
 pub fn load_or_create(path: &Path) -> anyhow::Result<String> {
@@ -393,6 +406,17 @@ mod tests {
             k,
             "ilp_".to_owned() + &hex::encode(<sha2::Sha256 as sha2::Digest>::digest(format!("arugula page key\0{t}")))
         );
+    }
+
+    #[test]
+    fn the_window_key_is_neither_the_token_nor_the_page_key() {
+        let t = "ilt_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let k = window_key(t);
+        assert!(k.starts_with("ilw_") && k.len() == 68, "{k}");
+        assert_ne!(k, page_key(t));
+        assert_eq!(window_key(&format!(" {t}\n")), k);
+        // crates/desktop's own_daemon.rs makes it the same way.
+        assert_eq!(window_key("tok"), "ilw_f8d0c6ba432b9651c0dff017b90c7ba7e978125f8e9e40e975192d621b2fc963");
     }
 
     #[test]

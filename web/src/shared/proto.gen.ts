@@ -2665,6 +2665,12 @@ state: "not_joined" | "joined" | "dropped",
  */
 url?: string, 
 /**
+ * Joined: this machine's id in control, its directory's. The desktop
+ * app tells control's page which machine is its own, whose channel
+ * the app carries as one of the machine's own windows (Arugula #1861).
+ */
+id?: string, 
+/**
  * `account` or `team`.
  */
 kind?: "account" | "team", 

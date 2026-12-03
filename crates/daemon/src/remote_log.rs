@@ -40,7 +40,8 @@ pub struct Entry<'a> {
     pub role: &'a str,
     /// `relay` (through control) or `direct`.
     pub path: &'static str,
-    /// How it got in: `token` or `device`.
+    /// How it got in: `token` or `device`, or `window`: a token from one of
+    /// this machine's own windows (Arugula #1861).
     pub by: &'static str,
     /// For a close: how long it was open, in seconds.
     #[serde(skip_serializing_if = "Option::is_none")]

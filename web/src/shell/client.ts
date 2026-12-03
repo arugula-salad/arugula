@@ -55,6 +55,7 @@ import { SCROLLBACK, TerminalView } from "./terminal-view";
 import { makeBlockView, type BlockView } from "./blocks";
 import { E2ESocket, connectWith, type DaemonClock, type DaemonRef } from "./e2e/channel.ts";
 import type { WakeSaid } from "./e2e/relaymux.ts";
+import { e2eRoutes, wentDirect } from "./e2e/routes.ts";
 import type { DeviceKeys } from "./e2e/keys.ts";
 import type { BlockGrants, MachineTokens } from "./e2e/machine-token.ts";
 import { pick, upload } from "./upload";
@@ -165,6 +166,9 @@ export interface E2ETarget {
   daemon: DaemonRef;
   /** Direct URLs from the directory (`https://box.….ts.net`). */
   direct: string[];
+  /** Arugula #1861: in the desktop app, whether this is its own machine,
+   * whose channel the app carries (`ownDaemon`, app-socket.ts), tried first. */
+  own?: Promise<boolean>;
   /** Control's relay for it (`wss://control…/api/relay/c/<id>`). */
   relay: string;
   /** M25: control's shared relay socket (`wss://control…/api/relay/m`):
@@ -252,31 +256,27 @@ class E2ELink implements Link {
    * (or closes, and is retried). `wake` (M182): a hosted machine that's
    * asleep is woken, and `onWake` hears what control says of its box. */
   constructor(target: E2ETarget, onPath: (how: "direct" | "relayed") => void, wake = false, onWake?: (w: WakeSaid) => void) {
-    const urls = [
-      ...target.direct.map((u) => ({ url: `${u.replace(/^http/, "ws").replace(/\/$/, "")}/e2e`, timeoutMs: 1500 })),
-      { url: target.relay, timeoutMs: 10_000, mux: target.mux, wake, onWake },
-      // A control without the shared socket: one of its own.
-      ...(target.mux ? [{ url: target.relay, timeoutMs: 10_000, ifNoMux: true }] : []),
-    ];
-    connectWith(urls, target.daemon, target.tokens, target.keys).then(
-      (sock) => {
-        if (this.closed) return sock.close();
-        this.sock = sock;
-        onPath(target.direct.some((u) => sock.url.startsWith(u.replace(/^http/, "ws").replace(/\/$/, ""))) ? "direct" : "relayed");
-        sock.onWire = () => this.onWire();
-        sock.onText = (t) => this.onText(t);
-        sock.onBinary = (b) => this.onBinary(b.slice().buffer as ArrayBuffer);
-        sock.onClose = () => this.onClose(sock.why);
-        sock.start();
-      },
-      (e: Error & { full?: boolean; byDaemon?: boolean; retryMs?: number; refused?: unknown; wake?: WakeSaid }) => {
-        if (e.full) this.full = e.message;
-        this.away = awayFrom(e);
-        if (e.retryMs) this.hold = { ms: e.retryMs, message: e.message };
-        this.refused = !!e.byDaemon;
-        this.onClose(`couldn't connect: ${e.message}`);
-      },
-    );
+    Promise.resolve(target.own ?? false)
+      .then((own) => connectWith(e2eRoutes(target, own, wake, onWake), target.daemon, target.tokens, target.keys))
+      .then(
+        (sock) => {
+          if (this.closed) return sock.close();
+          this.sock = sock;
+          onPath(wentDirect(sock.url, target.direct) ? "direct" : "relayed");
+          sock.onWire = () => this.onWire();
+          sock.onText = (t) => this.onText(t);
+          sock.onBinary = (b) => this.onBinary(b.slice().buffer as ArrayBuffer);
+          sock.onClose = () => this.onClose(sock.why);
+          sock.start();
+        },
+        (e: Error & { full?: boolean; byDaemon?: boolean; retryMs?: number; refused?: unknown; wake?: WakeSaid }) => {
+          if (e.full) this.full = e.message;
+          this.away = awayFrom(e);
+          if (e.retryMs) this.hold = { ms: e.retryMs, message: e.message };
+          this.refused = !!e.byDaemon;
+          this.onClose(`couldn't connect: ${e.message}`);
+        },
+      );
   }
   get open() {
     return !!this.sock?.open;

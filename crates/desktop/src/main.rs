@@ -124,6 +124,7 @@ mod links;
 mod notices;
 #[cfg(target_os = "macos")]
 mod notify_mac;
+mod own_daemon;
 mod panics;
 mod platform;
 mod profile;
@@ -712,6 +713,11 @@ fn allow_control(app: &AppHandle) {
             for p in notices::PERMISSIONS {
                 cap = cap.permission(p);
             }
+            // And its channel to this machine's daemon goes through the
+            // app, as one of its own windows (`own_daemon.rs`, Arugula #1861).
+            for p in ["allow-own-daemon", "allow-own-open", "allow-own-send", "allow-own-close"] {
+                cap = cap.permission(p);
+            }
         }
         match app.add_capability(cap) {
             Ok(()) => allowed.push(origin),
@@ -832,6 +838,10 @@ fn open_window(app: &AppHandle, url: WebviewUrl) -> tauri::Result<tauri::Webview
         // bar shows. (Linux keeps "Arugula": the tests find the window
         // by it.)
         .on_page_load(|_w, _load| {
+            // A new page: the old one's channels to this machine go.
+            if let tauri::webview::PageLoadEvent::Started = _load.event() {
+                own_daemon::close_window(_w.label());
+            }
             #[cfg(target_os = "macos")]
             if let tauri::webview::PageLoadEvent::Finished = _load.event() {
                 let _ = _w.set_title(&title_for(_load.url()));
@@ -870,7 +880,10 @@ fn open_window(app: &AppHandle, url: WebviewUrl) -> tauri::Result<tauri::Webview
             settings::focus_changed(&label, *f);
             updates::focus_changed(*f);
         }
-        tauri::WindowEvent::Destroyed => settings::window_gone(&label),
+        tauri::WindowEvent::Destroyed => {
+            settings::window_gone(&label);
+            own_daemon::close_window(&label);
+        }
         _ => {}
     });
     #[cfg(target_os = "macos")]
@@ -1463,6 +1476,10 @@ fn main() {
         notices::notices_stop,
         notices::notices_state,
         page_open::open_outside,
+        own_daemon::own_daemon,
+        own_daemon::own_open,
+        own_daemon::own_send,
+        own_daemon::own_close,
         chat_badge::chat_badge
     ]);
     builder

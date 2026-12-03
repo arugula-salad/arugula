@@ -52,16 +52,27 @@ const COALESCE_ITEMS: usize = 512;
 
 pub const PATH: &str = "/e2e";
 
+/// Arugula #1861: whether an `/e2e` socket came from one of this machine's
+/// own windows (`server::own_window`: loopback, with the window key), as the
+/// access check found it.
+#[derive(Debug, Clone, Copy)]
+pub struct OwnWindow(pub bool);
+
 /// Wire messages queued for the socket, per channel.
 const OUT_QUEUE: usize = 256;
 
 /// `/e2e`: the direct path. The handshake is the authentication, so this
 /// needs no tailnet identity or origin.
-pub async fn ws(State(app): State<Arc<App>>, upgrade: WebSocketUpgrade) -> Response {
-    upgrade.max_message_size(MAX_WIRE).on_upgrade(move |socket| serve_ws(app, socket))
+pub async fn ws(
+    State(app): State<Arc<App>>,
+    own: Option<axum::Extension<OwnWindow>>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let own = own.is_some_and(|axum::Extension(OwnWindow(o))| o);
+    upgrade.max_message_size(MAX_WIRE).on_upgrade(move |socket| serve_ws(app, socket, own))
 }
 
-async fn serve_ws(app: Arc<App>, socket: WebSocket) {
+async fn serve_ws(app: Arc<App>, socket: WebSocket, own: bool) {
     let (mut tx, mut rx) = socket.split();
     let (in_tx, in_rx) = mpsc::channel::<Vec<u8>>(OUT_QUEUE);
     let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(OUT_QUEUE);
@@ -88,7 +99,7 @@ async fn serve_ws(app: Arc<App>, socket: WebSocket) {
     };
     let w = crate::task::spawn(writer);
     tokio::select! {
-        r = serve(app, in_rx, out_tx, false) => log_end(r),
+        r = serve(app, in_rx, out_tx, false, own) => log_end(r),
         _ = reader => {}
     }
     drain(w).await;
@@ -134,7 +145,7 @@ pub async fn serve_stream(app: Arc<App>, stream: DuplexStream) {
     let w = crate::task::spawn(writer);
     // Through control's relay: its output is coalesced (#856).
     tokio::select! {
-        r = serve(app, in_rx, out_tx, true) => log_end(r),
+        r = serve(app, in_rx, out_tx, true, false) => log_end(r),
         _ = reader => {}
     }
     drain(w).await;
@@ -172,6 +183,7 @@ async fn serve(
     mut inbound: mpsc::Receiver<Vec<u8>>,
     out: mpsc::Sender<Vec<u8>>,
     relayed: bool,
+    own: bool,
 ) -> anyhow::Result<()> {
     // Before anyone's looked up: a change from here on is one this channel
     // sees, however soon it comes.
@@ -185,7 +197,7 @@ async fn serve(
     // A machine token (aru-141): control's word for who this is, not a
     // device's key. Before the others, whose payloads are JSON too.
     if let Some(hello) = arugula_control_wire::machine_token::TokenHello::decode(&payload) {
-        return serve_token(app, &enrolled, responder, hello, inbound, out, relayed, changed).await;
+        return serve_token(app, &enrolled, responder, hello, inbound, out, relayed, own, changed).await;
     }
     // A public preview (M187): control, for a stranger, with a grant
     // signed with its hosted key for one public port.
@@ -285,7 +297,10 @@ pub(crate) const RECHECK: std::time::Duration = std::time::Duration::from_secs(2
 
 /// A channel opened with a machine token (aru-141): let in as the token's
 /// role says, and a viewer at most while remote input is off here, a
-/// session shared with them included.
+/// session shared with them included. Unless it's one of this machine's
+/// own windows (`own`, Arugula #1861): remote input off is for other
+/// devices, not the desktop app on the machine itself. Still no more than
+/// its token's role.
 #[allow(clippy::too_many_arguments)]
 async fn serve_token(
     app: Arc<App>,
@@ -295,6 +310,7 @@ async fn serve_token(
     inbound: mpsc::Receiver<Vec<u8>>,
     out: mpsc::Sender<Vec<u8>>,
     relayed: bool,
+    own: bool,
     changed: tokio::sync::watch::Receiver<u64>,
 ) -> anyhow::Result<()> {
     let claims = match app.control.check_machine_token(&hello.machine_token).await {
@@ -324,7 +340,8 @@ async fn serve_token(
         let caller = Caller { account: claims.sub.clone(), device, name: claims.name.clone() };
         return serve_machine(app, inbound, out, principal, caller, full, changed, |_: &App| None).await;
     }
-    let input = arugula_proto::sharing::remote_input(app.control.state_dir());
+    let switch = arugula_proto::sharing::remote_input(app.control.state_dir());
+    let input = own || switch;
     let grant = token_grant(&claims, enrolled.saved.is_hosted(), enrolled.owner_role_owns(&claims.sub), input);
     let (m2, ch) = responder.finish(&Welcome { now: arugula_e2e::now_ms() }.encode())?;
     out.send(m2).await?;
@@ -342,7 +359,7 @@ async fn serve_token(
         account: claims.sub.clone(),
         name: claims.name.clone(),
         role: grant.shown.into(),
-        by: "token",
+        by: if own { "window" } else { "token" },
         held: Some((id.clone(), hold)),
     };
     // A channel that opened with remote input on ends when it goes off,
@@ -350,7 +367,8 @@ async fn serve_token(
     // editor of a session. The client opens a new channel, held to a
     // viewer's.
     let still = move |app: &App| {
-        (input && !arugula_proto::sharing::remote_input(app.control.state_dir())).then_some("remote input turned off")
+        (!own && switch && !arugula_proto::sharing::remote_input(app.control.state_dir()))
+            .then_some("remote input turned off")
     };
     run_client(
         app,
