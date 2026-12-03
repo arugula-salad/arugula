@@ -91,7 +91,8 @@ pub struct ChatReached {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub all: Option<bool>,
-    /// Only the active ones (`@here`).
+    /// Only the active ones (`@here`), whether or not any were (Arugula
+    /// #1858: an `@here` that found none says so).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub active: Option<bool>,
@@ -99,6 +100,11 @@ pub struct ChatReached {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub cos: Option<bool>,
+    /// How many chiefs of staff it reached, when more than `@cos`'s one can
+    /// be: `@here` in #agents reaches every live one (Arugula #1858).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub chiefs: Option<u32>,
     /// A board channel's workers it reached.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
