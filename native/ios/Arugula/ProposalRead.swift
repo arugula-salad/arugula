@@ -7,6 +7,21 @@ import Foundation
 /// `GET /api/chat/rooms/{room}/asks/{seq}`, as much of it as this card draws.
 struct ProposalRead: Decodable {
     struct Issue: Decodable { var number: Int; var title: String }
+    struct Machine: Decodable { var id: String; var name: String }
+    struct Checkout: Decodable { var machine: String; var repo: String? }
+    /// A run_board card's grant (Arugula #1862): the board, its lead and where it runs.
+    struct Run: Decodable {
+        var board: String
+        var board_title: String
+        var lead_machine: Machine
+        var session: String?
+        var replaces: String?
+        var machines: [Machine]
+        var cap: Int
+        var lapse_days: Int?
+        var repo: String?
+        var checkouts: [Checkout]?
+    }
     struct Proposal: Decodable {
         var id: String
         var action: String
@@ -16,6 +31,7 @@ struct ProposalRead: Decodable {
         var state: String
         var answered_by_name: String?
         var outcome: String?
+        var run: Run?
     }
     var room: String
     var seq: Int
@@ -46,6 +62,50 @@ extension ProposalRead.Proposal {
         case "waiting": return "Waiting for an answer."
         default: return "\(who) approved: \(outcome ?? "done")"
         }
+    }
+}
+
+/// One line of a run_board card: dim or bad as the web's `session-card-line` is.
+struct RunLine: Equatable {
+    enum Tone { case plain, dim, bad }
+    var text: String
+    var tone: Tone = .plain
+}
+
+extension ProposalRead.Run {
+    /// What it asks for, a line each, as the web's `RunLines` says it: the
+    /// board first, then who leads it and where, whose lead it replaces,
+    /// where its issue agents run and how many, the clones missing, and
+    /// when it lapses.
+    var lines: [RunLine] {
+        let said = Dictionary((checkouts ?? []).map { ($0.machine, $0.repo) }, uniquingKeysWith: { a, _ in a })
+        let lead = lead_machine
+        // Some(nil): the lead's machine said it has no clone.
+        let leadAt: String?? = repo != nil ? said[lead.id] : nil
+        let others = machines.filter { $0.id != lead.id }
+        let without = repo != nil ? others.filter { said[$0.id] == .some(nil) } : []
+        let unasked = repo != nil ? machines.filter { said[$0.id] == nil } : []
+        var out = [RunLine(text: "Lead \(board_title.isEmpty ? board : board_title)")]
+        if let session {
+            out.append(RunLine(text: "Lead: \(session) on \(lead.name)"))
+        } else {
+            switch leadAt {
+            case .some(.some(let at)): out.append(RunLine(text: "Lead: a new session on \(lead.name) · in \(at)"))
+            case .some(.none): out.append(RunLine(text: "Lead: a new session on \(lead.name) · no clone of \(repo ?? "") there, so it won't start", tone: .bad))
+            case .none: out.append(RunLine(text: "Lead: a new session on \(lead.name)"))
+            }
+        }
+        if let replaces { out.append(RunLine(text: "Instead of \(replaces), whose schedules move over", tone: .dim)) }
+        out.append(RunLine(text: "Issue agents on \(machines.map(\.name).joined(separator: ", ")) · up to \(cap) at once"))
+        if !without.isEmpty {
+            out.append(RunLine(text: "No clone of \(repo ?? "") on \(without.map(\.name).joined(separator: ", ")): no issue agent starts there", tone: .bad))
+        }
+        if !unasked.isEmpty {
+            out.append(RunLine(text: "Couldn't ask \(unasked.map(\.name).joined(separator: ", ")) for a clone of \(repo ?? "")"))
+        }
+        let days = lapse_days ?? 0
+        out.append(RunLine(text: days == 0 ? "Until the board closes" : days == 1 ? "For 1 day, or until the board closes" : "For \(days) days, or until the board closes"))
+        return out
     }
 }
 
