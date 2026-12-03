@@ -32,6 +32,7 @@
 //! isn't kept in [`FILE`]: a restart ends the call too.
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -42,7 +43,7 @@ use std::{
 
 use arugula_control_wire::forge::{AgentMention, OpAnswer, RoutedStep};
 use arugula_control_wire::watch::{
-    EXPIRES_DEFAULT_MS, EXPIRES_MAX_MS, PER_SESSION, WatchMade, WatchRow, WatchState, WatchTag,
+    EXPIRES_DEFAULT_MS, EXPIRES_MAX_MS, PER_SESSION, WatchMade, WatchPeak, WatchRow, WatchState, WatchTag, day_start_ms,
 };
 use arugula_proto::{Attention, EventKind, PaneId};
 use regex::Regex;
@@ -299,7 +300,15 @@ pub struct Store {
     told: tokio::sync::Notify,
     /// When an output watch's offset was last kept, in ms.
     checkpoint: AtomicI64,
+    /// Each session's most live at once today (Arugula #1833): the day it
+    /// counts from, the count, the session's name. In memory: a restart
+    /// counts again from the watches it kept.
+    peaks: Mutex<HashMap<String, DayPeak>>,
 }
+
+/// A session's day for [`Store::peaks`]: the day it counts from, its most
+/// live at once, its name.
+type DayPeak = (i64, usize, Option<String>);
 
 impl Store {
     /// What `dir` kept, or none: a missing or unreadable file is no
@@ -387,10 +396,62 @@ impl Store {
                 expires_ms: Some(w.expires_ms),
                 met: None,
             };
+            if !w.wait {
+                self.peaked(&w.session, w.session_name.clone(), live + 1, now);
+            }
             all.push(w);
             (Ok(made), true)
         })
         .inspect(|_| self.changed.notify_one())
+    }
+
+    /// `session` holds `live` at `now`: keep it if it's today's most.
+    fn peaked(&self, session: &str, name: Option<String>, live: usize, now: i64) {
+        let today = day_start_ms(now);
+        let mut p = self.peaks.lock().unwrap();
+        let e = p.entry(session.to_owned()).or_insert((today, 0, None));
+        if e.0 != today {
+            *e = (today, 0, None);
+        }
+        e.1 = e.1.max(live);
+        e.2 = name.or(e.2.take());
+    }
+
+    /// Each session's live count and today's most at `now`, `session`'s or
+    /// every session's with a watch live today (Arugula #1833). A `wait`'s
+    /// counts for none.
+    pub fn peaks(&self, session: Option<&str>, now: i64) -> Vec<WatchPeak> {
+        let today = day_start_ms(now);
+        let mut live: HashMap<String, (usize, Option<String>)> = HashMap::new();
+        for w in self.watches.lock().unwrap().iter().filter(|w| w.live() && !w.wait) {
+            let e = live.entry(w.session.clone()).or_default();
+            e.0 += 1;
+            e.1 = e.1.take().or(w.session_name.clone());
+        }
+        let mut p = self.peaks.lock().unwrap();
+        // What a restart kept counts toward today's too.
+        for (s, (n, name)) in &live {
+            let e = p.entry(s.clone()).or_insert((today, 0, None));
+            if e.0 != today {
+                *e = (today, 0, None);
+            }
+            e.1 = e.1.max(*n);
+            e.2 = e.2.take().or(name.clone());
+        }
+        p.retain(|_, e| e.0 == today);
+        let mut out: Vec<WatchPeak> = p
+            .iter()
+            .filter(|(s, _)| session.is_none_or(|want| want == s.as_str()))
+            .map(|(s, (_, peak, name))| WatchPeak {
+                session: s.clone(),
+                session_name: name.clone(),
+                live: live.get(s).map_or(0, |l| l.0) as u32,
+                peak: *peak as u32,
+                cap: PER_SESSION as u32,
+            })
+            .collect();
+        out.sort_by(|a, b| a.session.cmp(&b.session));
+        out
     }
 
     /// What was seen of `pane`: the live watches on it that it meets fire,
@@ -995,6 +1056,26 @@ mod tests {
         assert_eq!(s.cancel("c-mine", None).len(), PER_SESSION);
         assert!(texts(&s).is_empty(), "no message for a cancelled watch");
         assert_eq!(s.list(None).len(), 1);
+    }
+
+    /// Arugula #1833: a session's most live at once today stays after its
+    /// watches go, and a new day counts again. A wait's counts for none.
+    #[test]
+    fn a_sessions_peak_today_is_kept_until_the_day_ends() {
+        let s = Store::default();
+        let ids: Vec<String> =
+            (0..3).map(|i| s.make(ask(On::Idle, 10 + i), &working(), HOUR).unwrap().id.unwrap()).collect();
+        s.make(Ask { wait: true, ..ask(On::Idle, 20) }, &working(), HOUR).unwrap();
+        s.cancel("c-mine", Some(&ids[0]));
+        s.cancel("c-mine", Some(&ids[1]));
+        let peak = |now| s.peaks(Some("c-mine"), now).into_iter().map(|p| (p.live, p.peak, p.cap)).collect::<Vec<_>>();
+        assert_eq!(peak(2 * HOUR), [(1, 3, PER_SESSION as u32)]);
+        assert_eq!(s.peaks(Some("c-mine"), 2 * HOUR)[0].session_name.as_deref(), Some("mine"));
+        assert!(s.peaks(Some("c-other"), 2 * HOUR).is_empty());
+        // The next day starts from what's live.
+        assert_eq!(peak(25 * HOUR), [(1, 1, PER_SESSION as u32)]);
+        s.cancel("c-mine", None);
+        assert!(s.peaks(None, 49 * HOUR).is_empty(), "nothing live on a later day");
     }
 
     /// A wait's watch: its message is the call's, never a session's queue,

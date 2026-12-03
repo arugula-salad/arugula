@@ -219,6 +219,32 @@ pub struct WatchListQuery {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WatchList {
     pub watches: Vec<WatchRow>,
+    /// Each listed session's live count and the most it held at once today
+    /// (from [`day_start_ms`]), against [`PER_SESSION`] (Arugula #1833):
+    /// those with a watch live today. Old controls send none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peaks: Vec<WatchPeak>,
+}
+
+/// How near one session came to [`PER_SESSION`] today (Arugula #1833).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct WatchPeak {
+    pub session: String,
+    #[serde(default)]
+    pub session_name: Option<String>,
+    /// Its live watches now.
+    pub live: u32,
+    /// The most it held live at once since today began.
+    pub peak: u32,
+    /// The most it may hold: [`PER_SESSION`].
+    pub cap: u32,
+}
+
+/// Where today began for a peak, at `now_ms`: midnight UTC, as watch times
+/// are told.
+pub fn day_start_ms(now_ms: i64) -> i64 {
+    now_ms - now_ms.rem_euclid(24 * 60 * 60 * 1000)
 }
 
 /// One watch, as a list shows it.
