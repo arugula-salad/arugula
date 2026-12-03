@@ -48,6 +48,8 @@
 //! - **`agents.checkouts`** (Arugula #1458): before the person approves a
 //!   "Run this board" card, control asks each machine it offers which of
 //!   the project's repos it has a clone of, and the card says where none is.
+//!   It says too whether remote input is off here (Arugula #1860), so a
+//!   card that would be refused says so before Approve.
 //!
 //! Remote input off here refuses an approved card, as it refuses a ladder
 //! start: they type into terminals on this machine through control.
@@ -91,10 +93,12 @@ pub async fn approved(app: &Arc<App>, a: &AskApproved) -> OpAnswer {
 
 /// `agents.checkouts` (Arugula #1458): the first of the project's repos
 /// this machine has a clone of, as a "Run this board" card shows it before
-/// the person approves; found as the lead's start finds it.
+/// the person approves; found as the lead's start finds it. And whether
+/// remote input is off here, which refuses [`approved`] (Arugula #1860).
 pub async fn checkouts(app: &Arc<App>, c: &CheckoutsAsk) -> OpAnswer {
     let repos: Vec<String> = c.repos.iter().map(|r| r.trim().to_owned()).filter(|r| !r.is_empty()).collect();
-    OpAnswer::Checkout { repo: crate::ladder::clone_among(app, &repos).await.map(|(repo, _)| repo) }
+    let repo = crate::ladder::clone_among(app, &repos).await.map(|(repo, _)| repo);
+    OpAnswer::Checkout { repo, remote_input_off: !arugula_proto::sharing::remote_input(app.control.state_dir()) }
 }
 
 /// The tab an approved start opens in: its issue's.

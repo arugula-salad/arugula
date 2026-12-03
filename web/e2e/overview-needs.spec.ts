@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devices, expect, test, type Page } from "@playwright/test";
-import { board, cli, launch, overview, ovView, P, paneItem, say } from "./overview-fixture";
+import { asking, board, cli, launch, ME, overview, ovView, P, paneItem, say } from "./overview-fixture";
 
 test.use({ permissions: ["local-network-access"] });
 
@@ -362,6 +362,44 @@ test.describe("on a computer", () => {
     await r.getByRole("button", { name: /^Allow/ }).click();
     await expect.poll(() => page.evaluate(() => (window as unknown as { __acts: unknown[] }).__acts)).toEqual([{ action: "allow", pane: 6, id: "perm-7" }]);
     await expect(r).toContainText(/Allow by you/);
+  });
+
+  test("a pane's ask this page only watches offers no answer and says why: remote input off on its machine, with what turns it on (Arugula #1860)", async ({ page }) => {
+    await overview(page);
+    await asking(page, [
+      { host: "m_off", person: ME, ask: "npm test", watch: true },
+      { host: "m_watch", person: ME, ask: "npm run lint", watch: true },
+      { host: "m_mine", person: ME, ask: "npm run build" },
+    ]);
+    // m_off's machine says its remote input is off (`/api/host`'s features); m_watch's says nothing.
+    await page.evaluate(() => {
+      const fleet = (window as unknown as { __app: { fleet: { clientOf(h: string): unknown; request: unknown } } }).__app.fleet;
+      const clientOf = fleet.clientOf.bind(fleet);
+      fleet.clientOf = (h: string) => (h === "m_off" ? { features: { remote_input: false } } : clientOf(h));
+      (window as unknown as { __acts: unknown[] }).__acts = [];
+      fleet.request = async (_host: string, _method: string, path: string, body: unknown) => {
+        if (path === "/api/attention/act") (window as unknown as { __acts: unknown[] }).__acts.push(body);
+        return new Response("{}", { headers: { "content-type": "application/json" } });
+      };
+    });
+    const items = [paneItem("m_off", 1), paneItem("m_watch", 2), paneItem("m_mine", 3)].map((i) => ({ ...i, kind: "permission", title: `Allow Bash on ${i.subject.machine}` }));
+    await say(page, items);
+    const [off, watch, mine] = items.map((i) => row(page, i.id));
+    await off!.locator("button[aria-expanded]").first().click();
+    await expect(off!.locator("[data-need-held]")).toHaveText("Remote input is off on m_off; arugulad sharing remote-input on there turns it on");
+    await expect(off!.locator("[data-need-held] code")).toHaveText("arugulad sharing remote-input on");
+    await expect(off!.getByRole("button", { name: /^(Allow|Deny)/ })).toHaveCount(0);
+    // Its key answers nothing.
+    await off!.locator("button[aria-expanded]").first().focus();
+    await page.keyboard.press("a");
+    await watch!.locator("button[aria-expanded]").first().click();
+    await expect(watch!.locator("[data-need-held]")).toHaveText("You're watching this session, so you can't answer it here");
+    await expect(watch!.getByRole("button", { name: /^(Allow|Deny)/ })).toHaveCount(0);
+    // A pane it may steer still answers in its row.
+    await mine!.locator("button[aria-expanded]").first().click();
+    await expect(mine!.locator("[data-need-held]")).toHaveCount(0);
+    await mine!.getByRole("button", { name: /^Allow/ }).click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __acts: { pane: number }[] }).__acts.map((a) => a.pane))).toEqual([3]);
   });
 
   test("a deploy waiting for your approval is a Needs-you row, and Open goes to its page, where the passkey approves it (Lift 7)", async ({ page }) => {

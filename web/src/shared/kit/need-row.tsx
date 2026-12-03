@@ -21,6 +21,9 @@
 // focused (#1593). `extra` holds what a row
 // can do besides answer (Open, where it can't be answered here), and
 // `children` what a place shows under its lines (a diff, a gate's why).
+// `held` says why the reader can't answer it here (Arugula #1860: the page
+// only watches its session, as remote input off holds it), in place of its
+// answers, so nothing is offered that would be refused.
 //
 // An agent's own question (M6c) is a row too, given as its `ask`: Claude's
 // AskUserQuestion (one or several questions; buttons for one answer,
@@ -132,6 +135,7 @@ export function NeedRow({
   meta: metaOf,
   mark,
   children,
+  held,
   inert,
   keyed = true,
   ...data
@@ -148,6 +152,8 @@ export function NeedRow({
   mark?: State | JSX.Element;
   /** Under the lines, before the answers: what a place shows of it (a diff, a gate's why). */
   children?: ComponentChildren;
+  /** Why the reader can't answer it here: said in place of its answers, which aren't offered. */
+  held?: ComponentChildren;
   [data: `data-${string}`]: unknown;
   /** The item's id, as `data-need-item`, for the screen's keys. */
   item?: string;
@@ -211,6 +217,11 @@ export function NeedRow({
       )}
       {need.why ? <Why text={need.why} /> : null}
       {children}
+      {held ? (
+        <p data-need-held>
+          {held}
+        </p>
+      ) : null}
       {ask && actions ? <AskBody ask={ask} actions={actions} more={extra} /> : null}
       {need.how ? (
         <Well label="how">
@@ -240,9 +251,9 @@ export function NeedRow({
           </div>
         </>
       ) : null}
-      {!ask && ((mine && options.length) || extra) ? (
+      {!ask && ((mine && !held && options.length) || extra) ? (
         <div class="k-row-actions">
-          {mine
+          {mine && !held
             ? options.map((o, i) => (
                 <Button
                   key={o.id}

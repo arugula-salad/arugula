@@ -7,7 +7,9 @@
 // gate, #1546; a decision point's choices) through its machine, a board's
 // ask as its board's card does (`POST /api/boards/{id}/asks/{ask}/answer`,
 // #1580: its why and the recommended option read from its board). Every
-// row has Open, to its source (`whereOf`, Arugula #1654).
+// row has Open, to its source (`whereOf`, Arugula #1654). A pane's ask this
+// page only watches (remote input off on its machine, say) offers no answer,
+// and says why (Arugula #1860).
 // Answered, a row stays as a dim receipt until you leave the page, so the
 // list doesn't jump; a to-do's says its note as control kept it, read from
 // its card's record (#1462), never from what was typed or a live event.
@@ -87,6 +89,21 @@ export function yours(fleet: Fleet, p: FleetPane): boolean {
   if (p.person.kind === "me") return true;
   if (p.person.kind === "team" || fleet.host(p.host)?.hosted) return fleet.role(p) !== "viewer";
   return false;
+}
+
+/** Why the reader can't answer a pane's ask here (Arugula #1860): this page
+ * only watches its session, so an answer would be refused. Remote input off
+ * on its machine is what holds it there more often than not: then that's
+ * said, with what turns it on. */
+export function heldWhy(fleet: Fleet, p: FleetPane): ComponentChildren | null {
+  if (fleet.role(p) !== "viewer") return null;
+  if (fleet.clientOf(p.host)?.features?.remote_input === false)
+    return (
+      <>
+        Remote input is off on <b>{p.host}</b>; <code>arugulad sharing remote-input on</code> there turns it on
+      </>
+    );
+  return "You're watching this session, so you can't answer it here";
 }
 
 /** A session's name as Arugula names an agent: its agent and title
@@ -494,9 +511,12 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     const done = receipts.get(i.id);
     // A board's ask as its board draws it: its why, and the option it recommends; a teammate's answered here only where its board says you may.
     const r = asked.get(i.id);
-    const a = done || (i.kind === "board_ask" && forTeammate(i, me) && !r?.ask?.can_answer) ? null : answering(fleet, i);
+    // A pane's ask of yours that this page only watches says why, and offers nothing that would be refused (Arugula #1860).
+    const asker = !done && fleet && decides(i) && !forTeammate(i, me) ? paneOfItem(fleet, i) : undefined;
+    const held = asker ? heldWhy(fleet!, asker) : null;
+    const a = done || held || (i.kind === "board_ask" && forTeammate(i, me) && !r?.ask?.can_answer) ? null : answering(fleet, i);
     // A form, or several questions, that no option answers: the pane's own form, in the row, where it's yours to steer.
-    const p = !done && !a && fleet ? paneOfItem(fleet, i) : undefined;
+    const p = !done && !a && !held && fleet ? paneOfItem(fleet, i) : undefined;
     const form = p && yours(fleet!, p) && (p.info.ask as Ask | null | undefined)?.kind !== "permission" ? ((p.info.ask as Ask | null | undefined) ?? null) : null;
     const said = needOf(i, me, fleet, a);
     // The page's own reference for it, where it knows one (a board's `#issue`).
@@ -524,6 +544,7 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
           peek?.(i);
         }}
         onAnswer={a ? (o, note) => void answer(i, a, o, note) : undefined}
+        held={held ?? undefined}
         ask={form ?? undefined}
         actions={form && p ? { answer: (content) => void answerForm(i, p, form, "answer", content), decline: () => void answerForm(i, p, form, "deny") } : undefined}
         keyed={keyed}

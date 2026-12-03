@@ -252,21 +252,37 @@ function ProposalAsk({ room, m }: { room: ChatRoom; m: ChatMessage }) {
   return <ProposalCard a={a} project={room.project} answered={setA} />;
 }
 
+/** Machines whose remote input was off as a card was raised (Arugula
+ * #1860): Approve would be refused there, so the card says so first, and
+ * what turns it on. `then` says what that means for this card. */
+function InputOff({ on, then }: { on: string[]; then?: string }) {
+  if (!on.length) return null;
+  return (
+    <p class="session-card-line bad" data-proposal-input-off={on.join(" ")}>
+      Remote input is off on <b>{on.join(", ")}</b>
+      {then ? `: ${then}` : ""}; <code>arugulad sharing remote-input on</code> there turns it on
+    </p>
+  );
+}
+
 /** A "Lead this board" card's lines (Arugula #1416, #1829): the board, who
  * leads it and where (a running session, or a new one; the lead it
  * replaces), where its issue agents may and how many at once, and when the
  * grant lapses. With a repo, each machine's clone of it as the machine said
  * when the card was raised (Arugula #1458): a machine with none is said, as
- * is one that couldn't be asked. */
+ * is one that couldn't be asked. A machine whose remote input was off is
+ * said too, with or without a repo (Arugula #1860). */
 function RunLines({ run, project }: { run: ProposalRun; project: string | null }) {
   const board = project ? `/p/${enc(project)}/boards/${enc(run.board)}` : null;
   const repo = run.repo ?? null;
   const said = new Map((run.checkouts ?? []).map((c) => [c.machine, c.repo ?? null]));
+  const off = new Set((run.checkouts ?? []).filter((c) => c.remote_input_off).map((c) => c.machine));
   const lead = run.lead_machine;
   const leadAt = repo && said.has(lead.id) ? said.get(lead.id) : undefined;
   const others = run.machines.filter((m) => m.id !== lead.id);
   const without = repo ? others.filter((m) => said.has(m.id) && !said.get(m.id)) : [];
   const unasked = repo ? run.machines.filter((m) => !said.has(m.id)) : [];
+  const othersOff = others.filter((m) => off.has(m.id)).map((m) => m.name);
   return (
     <>
       <p class="session-card-line session-ask-question" data-proposal-board={run.board}>
@@ -282,6 +298,7 @@ function RunLines({ run, project }: { run: ProposalRun; project: string | null }
           {leadAt ? ` · in ${leadAt}` : leadAt === null ? ` · no clone of ${repo} there, so it won't start` : ""}
         </p>
       )}
+      {off.has(lead.id) && <InputOff on={[lead.name]} />}
       {run.replaces && (
         <p class="session-card-line dim" data-proposal-replaces>
           Instead of {run.replaces}, whose schedules move over
@@ -295,6 +312,7 @@ function RunLines({ run, project }: { run: ProposalRun; project: string | null }
           No clone of {repo} on {without.map((m) => m.name).join(", ")}: no issue agent starts there
         </p>
       )}
+      <InputOff on={othersOff} then="no issue agent starts there" />
       {unasked.length > 0 && (
         <p class="session-card-line" data-proposal-unasked>
           Couldn't ask {unasked.map((m) => m.name).join(", ")} for a clone of {repo}
@@ -571,6 +589,7 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
           })}
         </ul>
       )}
+      {p.remote_input_off && <InputOff on={[p.remote_input_off]} />}
       {p.why && (
         <p class="session-card-line" data-proposal-why>
           <span class="dim">Why: </span>

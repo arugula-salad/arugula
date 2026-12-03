@@ -349,6 +349,19 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
     d.wait_for("its answers", || f.answer("clones-1").is_some() && f.answer("clones-2").is_some());
     assert_eq!(f.answer("clones-1").unwrap(), json!({ "answer": "checkout", "repo": "acme/widgets" }));
     assert_eq!(f.answer("clones-2").unwrap(), json!({ "answer": "checkout", "repo": null }));
+    // Arugula #1860: with remote input off here, it says so too, so the card
+    // says so before Approve; asked with no repos, for a card on this one
+    // machine, it says only that.
+    arugula_proto::sharing::set_remote_input(&d.state, false).unwrap();
+    f.send(json!({ "t": "op", "id": "clones-3", "op": { "op": "agents.checkouts", "repos": ["acme/widgets"] } }));
+    f.send(json!({ "t": "op", "id": "clones-4", "op": { "op": "agents.checkouts", "repos": [] } }));
+    d.wait_for("its answers", || f.answer("clones-3").is_some() && f.answer("clones-4").is_some());
+    assert_eq!(
+        f.answer("clones-3").unwrap(),
+        json!({ "answer": "checkout", "repo": "acme/widgets", "remote_input_off": true })
+    );
+    assert_eq!(f.answer("clones-4").unwrap(), json!({ "answer": "checkout", "repo": null, "remote_input_off": true }));
+    arugula_proto::sharing::set_remote_input(&d.state, true).unwrap();
 
     // The person approves: control writes the grant and asks the grant's
     // lead machine (this one) to start the lead. With no clone here of any

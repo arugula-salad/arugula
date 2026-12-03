@@ -621,7 +621,7 @@
         },
         {
           "$ref": "#/$defs/CheckoutsAsk",
-          "description": "Which of a project's repos this machine has a clone of (Arugula\n#1458): control asks each machine a \"Run this board\" card offers,\nbefore the person approves, so the card says where agents can't\nstart. The daemon answers `checkout` with the first it has, found as\na ladder start finds one. An older daemon answers `unknown`.",
+          "description": "Which of a project's repos this machine has a clone of (Arugula\n#1458): control asks each machine a \"Run this board\" card offers,\nbefore the person approves, so the card says where agents can't\nstart. The daemon answers `checkout` with the first it has, found as\na ladder start finds one, and whether its remote input is off\n(Arugula #1860), which refuses every start there. Control asks it\nwith no repos for a card that acts on one machine (start, task,\nclose, \"Lead this board\"), to learn only that. An older daemon\nanswers `unknown`.",
           "properties": {
             "op": {
               "const": "agents.checkouts",
@@ -1289,11 +1289,14 @@
           "type": "object"
         },
         {
-          "description": "An `agents.checkouts`' answer (Arugula #1458): the first of the\nrepos asked that this machine has a clone of; none: it has none.",
+          "description": "An `agents.checkouts`' answer (Arugula #1458): the first of the\nrepos asked that this machine has a clone of; none: it has none.\n`remote_input_off` (Arugula #1860): `arugulad sharing remote-input\noff` here, so an approved card or a ladder start is refused. A\ndaemon from before it never says so.",
           "properties": {
             "answer": {
               "const": "checkout",
               "type": "string"
+            },
+            "remote_input_off": {
+              "type": "boolean"
             },
             "repo": {
               "default": null,
