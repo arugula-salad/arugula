@@ -989,9 +989,14 @@ fn thread_of(m: &AgentMention) -> MentionThread {
 
 /// Tells the task that reports ([`keep_telling`]) where a mention's turn is,
 /// and says which mentions waiting on a pane go in as one (#580). The mux
-/// calls it on its own task, so it only queues and decides.
+/// calls it on its own task, so it only queues and decides. A turn that
+/// failed goes to the task that says so in its rooms (Arugula #1822,
+/// [`crate::turn_failures`]).
 #[derive(Debug)]
-pub struct TurnReports(pub tokio::sync::mpsc::UnboundedSender<(PaneId, MentionTag, Turn)>);
+pub struct TurnReports(
+    pub tokio::sync::mpsc::UnboundedSender<(PaneId, MentionTag, Turn)>,
+    pub tokio::sync::mpsc::UnboundedSender<crate::turn_failures::Failed>,
+);
 
 impl Followups for TurnReports {
     fn turn(&self, pane: PaneId, tag: &Tag, turn: Turn) {
@@ -1000,6 +1005,13 @@ impl Followups for TurnReports {
                 let _ = self.0.send((pane, m, turn));
             }
             None => warn!(pane, ?turn, "a follow-up's tag isn't a mention's"),
+        }
+    }
+
+    fn failed(&self, pane: PaneId, tags: &[Tag], why: &str) {
+        let tags: Vec<MentionTag> = tags.iter().filter_map(MentionTag::from_tag).collect();
+        if !tags.is_empty() {
+            let _ = self.1.send(crate::turn_failures::Failed { pane, tags, why: why.to_owned() });
         }
     }
 
@@ -2419,7 +2431,7 @@ mod tests {
             watch: None,
         };
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let reports = TurnReports(tx);
+        let reports = TurnReports(tx, tokio::sync::mpsc::unbounded_channel().0);
         let first = reply("ch_x", 11, 10);
         assert_eq!(MentionTag::from_tag(&first.to_tag()), Some(first.clone()));
         let tags = [first.to_tag()];

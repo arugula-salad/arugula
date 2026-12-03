@@ -178,6 +178,14 @@ pub enum DropWhy {
 pub trait Followups: Send + Sync + Debug {
     /// Where the turn that took the follow-up tagged `tag` is.
     fn turn(&self, pane: PaneId, tag: &Tag, turn: Turn);
+    /// The turn that took the follow-ups tagged `tags` ended on an error
+    /// (Arugula #1822): an API, auth or credit error, in Claude Code's or
+    /// the agent's words (`why`). Told after their [`Turn::Ended`], once
+    /// for a streak of failed turns: the pane's next turn that ends well
+    /// starts a new one. `tags` is never empty.
+    fn failed(&self, pane: PaneId, tags: &[Tag], why: &str) {
+        let _ = (pane, tags, why);
+    }
     /// Whether the follow-up tagged `next` goes in with the ones tagged
     /// `tags` (oldest first), as one (#580): the text for all of them, or
     /// `None` when it waits for a take of its own. What makes them one, and

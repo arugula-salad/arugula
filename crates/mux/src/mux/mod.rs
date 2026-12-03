@@ -319,6 +319,9 @@ pub enum Api {
     /// (#611): the block says so, and it goes to the same [`Followups`] a
     /// terminal's does.
     FollowupTurn(PaneId, Tag, Turn),
+    /// The turn that took a block's tagged follow-ups failed (Arugula
+    /// #1822): [`Followups::failed`].
+    FollowupFailed(PaneId, Vec<Tag>, String),
     /// Someone answered a block's approval or question (M29), for its
     /// card, the pane's history and the audit log: `(id, how, headline)`.
     Answered(PaneId, Driver, String, String, String),

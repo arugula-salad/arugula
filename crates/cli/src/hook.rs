@@ -9,7 +9,9 @@
 //! `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`) is passed to
 //! the daemon, which closes a card the terminal answered first; "No" or Esc
 //! there stops the hook, which withdraws its card. AskUserQuestion is left
-//! to `arugula ask` (M6c).
+//! to `arugula ask` (M6c). `StopFailure` (a turn that ended on an API, auth
+//! or credit error) is passed on too: a room's mention that turn took says
+//! so in its room (Arugula #1822).
 //!
 //! `arugula inbox` is a background (`asyncRewake`) hook on `Stop` and
 //! `SessionStart`: it waits for a follow-up someone sends the agent, and

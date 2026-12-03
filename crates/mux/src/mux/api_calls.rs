@@ -477,6 +477,11 @@ impl Daemon {
             Api::FollowupTurn(pane, tag, turn) => {
                 self.config.followups.turn(pane, &tag, turn);
             }
+            Api::FollowupFailed(pane, tags, why) => {
+                if !tags.is_empty() {
+                    self.config.followups.failed(pane, &tags, &why);
+                }
+            }
             Api::FollowUp(pane, text, by, tag, reply) => {
                 let _ = reply.send(self.follow_up(pane, text, by, tag));
             }

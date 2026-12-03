@@ -58,6 +58,19 @@ fn top_level<'a>(hook: &'a serde_json::Value, kept: Option<&str>, nested: impl F
     Some(id)
 }
 
+/// Why a `StopFailure` hook's turn failed (Arugula #1822): the error the pane
+/// shows (its `last_assistant_message`, "Credit balance is too low"), else
+/// its `error_details`, else its kind of error (`billing_error`) in words.
+fn stop_failure(hook: &serde_json::Value) -> String {
+    let said = |k: &str| hook[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    said("last_assistant_message").or_else(|| said("error_details")).unwrap_or_else(|| {
+        match hook["error"].as_str().unwrap_or_default() {
+            "" | "unknown" => "its turn failed".to_owned(),
+            kind => kind.replace('_', " "),
+        }
+    })
+}
+
 fn session_key(hook: &serde_json::Value) -> String {
     format!("{}/{}", hook["session_id"].as_str().unwrap_or(""), hook["agent_id"].as_str().unwrap_or(""))
 }
@@ -924,6 +937,11 @@ impl Daemon {
         if event == "Stop" {
             self.queued.stopped(pane, &*self.config.followups);
         }
+        // Arugula #1822: or with `StopFailure`, on an API, auth or credit
+        // error, which Claude Code fires instead.
+        if event == "StopFailure" {
+            self.queued.stop_failed(pane, &stop_failure(hook), &*self.config.followups);
+        }
         if event == "PreToolUse" {
             let pre = self.pre.entry(pane).or_default();
             pre.push_back(hook.clone());
@@ -1262,7 +1280,22 @@ impl super::CardsCx for Daemon {
 
 #[cfg(test)]
 mod tests {
-    use super::{push_reason, top_level};
+    use super::{push_reason, stop_failure, top_level};
+
+    #[test]
+    fn a_stop_failure_says_the_error_the_pane_shows() {
+        use serde_json::json;
+        let hook = |v: serde_json::Value| {
+            let mut h = json!({"hook_event_name": "StopFailure", "error": "billing_error"});
+            h.as_object_mut().unwrap().extend(v.as_object().unwrap().clone());
+            h
+        };
+        let shown = hook(json!({"last_assistant_message": "Credit balance is too low", "error_details": "402"}));
+        assert_eq!(stop_failure(&shown), "Credit balance is too low");
+        assert_eq!(stop_failure(&hook(json!({"error_details": "402 Payment Required"}))), "402 Payment Required");
+        assert_eq!(stop_failure(&hook(json!({"last_assistant_message": " "}))), "billing error");
+        assert_eq!(stop_failure(&json!({"hook_event_name": "StopFailure"})), "its turn failed");
+    }
 
     #[test]
     fn a_nested_run_in_the_pane_is_not_the_panes_conversation() {

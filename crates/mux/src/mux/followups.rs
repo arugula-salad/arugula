@@ -5,8 +5,10 @@
 //! never reads it, and tells the binary ([`Followups`]) where the turn that
 //! takes it is. The turn starts when it is handed to the hook (at once if
 //! the hook waits, else when the hook next waits, or at the next tool call:
-//! #644) and ends at the pane's next `Stop` hook. A follow-up without a tag
-//! (a person's) is told of to no one.
+//! #644) and ends at the pane's next `Stop` hook, or its `StopFailure` (an
+//! API, auth or credit error), which is also told as a failure once for a
+//! streak of them (Arugula #1822). A follow-up without a tag (a person's) is
+//! told of to no one.
 //!
 //! The queue is kept on disk (#630, [`Saved`]), so a daemon restart or an
 //! update loses none. A hook that acks ([`Hand::acks`]) gets each follow-up
@@ -15,7 +17,7 @@
 //! keeps the Claude Code session the pane had when it came; handed to
 //! another, it says so ([`EARLIER`]).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use arugula_proto::{Driver, PaneId};
 use serde::{Deserialize, Serialize};
@@ -91,6 +93,9 @@ pub(super) struct Queue {
     /// Handed to a hook that acks, and not acked yet.
     handed: HashMap<PaneId, Vec<Handed>>,
     next: u64,
+    /// The panes whose failed turn was told as one (Arugula #1822), until a
+    /// turn there ends well. Not kept: a restart tells the next one again.
+    failing: HashSet<PaneId>,
     /// Changed since it was last written.
     dirty: bool,
 }
@@ -300,14 +305,30 @@ impl Queue {
 
     /// The pane's `Stop` hook spoke: the turn that was running has ended.
     pub(super) fn stopped(&mut self, pane: PaneId, told: &dyn Followups) {
+        self.failing.remove(&pane);
         for tag in self.running.remove(&pane).unwrap_or_default() {
             self.dirty = true;
             told.turn(pane, &tag, Turn::Ended);
         }
     }
 
+    /// The pane's `StopFailure` hook spoke (Arugula #1822): the turn that
+    /// was running ended on an error, `why`. Its tags end as at `Stop`, and
+    /// are told as failed unless this streak of failures already was.
+    pub(super) fn stop_failed(&mut self, pane: PaneId, why: &str, told: &dyn Followups) {
+        let tags = self.running.remove(&pane).unwrap_or_default();
+        for tag in &tags {
+            self.dirty = true;
+            told.turn(pane, tag, Turn::Ended);
+        }
+        if !tags.is_empty() && self.failing.insert(pane) {
+            told.failed(pane, &tags, why);
+        }
+    }
+
     /// The pane closed: nothing more is said of its turn.
     pub(super) fn gone(&mut self, pane: PaneId) {
+        self.failing.remove(&pane);
         let had = self.queued.remove(&pane).is_some() | self.running.remove(&pane).is_some();
         self.dirty |= had | self.handed.remove(&pane).is_some();
     }
@@ -389,8 +410,10 @@ mod tests {
     /// A binary that hears each turn by the number in its tag, and joins
     /// tags of one group: `data` is `group/number` for those, a number
     /// alone for one that joins nothing.
+    /// And the failures it was told (Arugula #1822): the pane, its tags'
+    /// numbers and why.
     #[derive(Debug, Default)]
-    struct Heard(Mutex<Vec<(PaneId, i64, Turn)>>);
+    struct Heard(Mutex<Vec<(PaneId, i64, Turn)>>, Mutex<Vec<(PaneId, Vec<i64>, String)>>);
 
     fn number(tag: &Tag) -> i64 {
         tag.data.rsplit('/').next().unwrap().parse().unwrap()
@@ -403,6 +426,10 @@ mod tests {
     impl Followups for Heard {
         fn turn(&self, pane: PaneId, tag: &Tag, turn: Turn) {
             self.0.lock().unwrap().push((pane, number(tag), turn));
+        }
+
+        fn failed(&self, pane: PaneId, tags: &[Tag], why: &str) {
+            self.1.lock().unwrap().push((pane, tags.iter().map(number).collect(), why.to_owned()));
         }
 
         fn joined(&self, tags: &[Tag], next: &Tag) -> Option<String> {
@@ -418,6 +445,10 @@ mod tests {
     impl Heard {
         fn all(&self) -> Vec<(PaneId, i64, Turn)> {
             std::mem::take(&mut *self.0.lock().unwrap())
+        }
+
+        fn failures(&self) -> Vec<(PaneId, Vec<i64>, String)> {
+            std::mem::take(&mut *self.1.lock().unwrap())
         }
     }
 
@@ -449,6 +480,30 @@ mod tests {
         assert_eq!(heard.all(), [(4, 7, Turn::Ended)]);
         f.stopped(4, &heard);
         assert!(heard.all().is_empty(), "said once");
+    }
+
+    /// Arugula #1822: a mention's turn that ends on `StopFailure` ends, and
+    /// is told as failed once for the streak: a retry loop's next failures
+    /// say nothing, and a turn that ends well starts a new streak.
+    #[test]
+    fn a_tagged_turn_that_fails_is_told_once_until_a_turn_ends_well() {
+        let (mut f, heard) = (Queue::default(), Heard::default());
+        f.started(4, tag(7), &heard);
+        heard.all();
+        f.stop_failed(4, "Credit balance is too low", &heard);
+        assert_eq!(heard.all(), [(4, 7, Turn::Ended)]);
+        assert_eq!(heard.failures(), [(4, vec![7], "Credit balance is too low".to_owned())]);
+        // The next mention fails too: it ends, and nothing more is said.
+        f.started(4, tag(8), &heard);
+        f.stop_failed(4, "Credit balance is too low", &heard);
+        assert_eq!(heard.all(), [(4, 8, Turn::Started), (4, 8, Turn::Ended)]);
+        assert!(heard.failures().is_empty(), "one line per streak");
+        // A failed turn of no mention says nothing; one that ends well ends the streak.
+        f.stop_failed(4, "Credit balance is too low", &heard);
+        f.stopped(4, &heard);
+        f.started(4, tag(9), &heard);
+        f.stop_failed(4, "Overloaded", &heard);
+        assert_eq!(heard.failures(), [(4, vec![9], "Overloaded".to_owned())]);
     }
 
     /// The hook was waiting: the turn starts at once.

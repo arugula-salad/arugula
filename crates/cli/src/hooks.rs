@@ -54,6 +54,7 @@ pub const HOOKS_SNIPPET: &str = r#"{
     "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "arugula hook", "timeout": 604800 }] }],
     "PostToolUse": [{ "hooks": [{ "type": "command", "command": "arugula hook" }] }],
     "PostToolUseFailure": [{ "hooks": [{ "type": "command", "command": "arugula hook" }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "arugula hook" }] }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "arugula hook" }] }]
   }
 }"#;
