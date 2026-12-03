@@ -645,3 +645,74 @@ fn html_keeps_only_web_links() {
         assert!(html.contains(&format!("<a>{text}</a>")), "{html}");
     }
 }
+
+/// Arugula #1732: bash at its prompt, through Arugula's shell integration
+/// (133;A before the prompt, 133;B after it), with what readline writes
+/// when the width changes (recorded from bash 5.2): it moves up by the rows
+/// the prompt took at the old width and redraws it.
+const PROMPT: &[u8] =
+    b"\x1b]133;A\x07\x1b[1;32mpriya@priya-mbp\x1b[0m:\x1b[1;34m~/src/game-night\x1b[0m$ \x1b]133;B\x07";
+const PROMPT_TEXT: &str = "priya@priya-mbp:~/src/game-night$";
+const REDRAW_SAME_ROW: &[u8] = b"\r\x1b[K\r";
+const REDRAW_ROW_UP: &[u8] = b"\r\x1b[K\r\x1b[A\x1b[K\r";
+
+fn at_prompt(cols: u16) -> GhosttyEngine {
+    let mut e = GhosttyEngine::new(cols, 10);
+    e.feed(b"kept-1\r\nkept-2\r\n");
+    e.feed(PROMPT);
+    e
+}
+
+/// The screen's text with soft-wrapped rows joined, blank lines left out.
+fn logical(e: &GhosttyEngine) -> Vec<String> {
+    let t = e.terminal();
+    let mut out: Vec<String> = Vec::new();
+    let mut joined = false;
+    for (y, line) in e.screen_lines().into_iter().enumerate() {
+        if joined {
+            out.last_mut().unwrap().push_str(&line);
+        } else {
+            out.push(line);
+        }
+        joined = t
+            .grid_ref(Point::Active(PointCoordinate { x: 0, y: y as u32 }))
+            .and_then(|g| g.row())
+            .and_then(|r| r.is_wrapped())
+            .unwrap_or(false);
+    }
+    out.into_iter().map(|l| l.trim_end().to_owned()).filter(|l| !l.is_empty()).collect()
+}
+
+#[test]
+fn a_prompt_narrowed_until_it_wraps_is_drawn_once() {
+    let mut e = at_prompt(100);
+    e.resize(24, 10);
+    // The prompt took one row at 100 columns.
+    e.feed(REDRAW_SAME_ROW);
+    e.feed(PROMPT);
+    assert_eq!(logical(&e), ["kept-1", "kept-2", PROMPT_TEXT]);
+}
+
+#[test]
+fn a_wrapped_prompt_widened_keeps_the_line_above() {
+    let mut e = at_prompt(24);
+    assert_eq!(e.screen_lines()[2..4], ["priya@priya-mbp:~/src/ga", "me-night$"]);
+    e.resize(47, 10);
+    // The prompt took two rows at 24 columns.
+    e.feed(REDRAW_ROW_UP);
+    e.feed(PROMPT);
+    assert_eq!(logical(&e), ["kept-1", "kept-2", PROMPT_TEXT]);
+}
+
+#[test]
+fn output_at_the_cursor_still_rewraps_on_resize() {
+    // A command's output, not a prompt: re-wrapped as before.
+    let mut e = at_prompt(100);
+    e.feed(b"echo\r\n\x1b]133;C\x07");
+    e.feed(&[b'x'; 40]);
+    e.resize(24, 10);
+    assert_eq!(logical(&e).last().unwrap(), &"x".repeat(40));
+    assert_eq!(e.screen_lines()[4..6], ["x".repeat(24), "x".repeat(16)]);
+    e.resize(100, 10);
+    assert_eq!(e.screen_lines()[3], "x".repeat(40));
+}
