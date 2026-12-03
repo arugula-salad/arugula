@@ -10069,6 +10069,13 @@
               "null"
             ]
           },
+          "remote_input_off": {
+            "description": "`start`, `task` and `close` (Arugula #1860): the machine it acts on,\nby name, when that machine said its remote input was off as the card\nwas raised, so Approve would be refused there. A `run_board`'s\nmachines say it in [`ProposalRun::checkouts`].",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "repo": {
             "description": "`start`: the repo it names, `owner/name`.",
             "type": [
@@ -15241,6 +15248,10 @@
           "machine": {
             "description": "The machine, by id.",
             "type": "string"
+          },
+          "remote_input_off": {
+            "description": "Its remote input was off (Arugula #1860): no agent starts there\nthrough Arugula cloud until `arugulad sharing remote-input on` there.",
+            "type": "boolean"
           },
           "repo": {
             "description": "The first of the project's repos it has a clone of (where its agents\nstart); none: it has none, and no agent starts there.",
