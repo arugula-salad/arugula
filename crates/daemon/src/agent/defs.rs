@@ -48,6 +48,78 @@ pub fn login_hint(env: &[(String, String)]) -> String {
     out
 }
 
+/// #1821: the credential a local Claude Code agent signs in with, said
+/// where its block starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Credential {
+    /// Its Claude login (`/login`, or `CLAUDE_CODE_OAUTH_TOKEN`).
+    Login,
+    /// `ANTHROPIC_API_KEY` (or a gateway's `ANTHROPIC_AUTH_TOKEN`).
+    ApiKey,
+}
+
+impl Credential {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Credential::Login => "Claude login",
+            Credential::ApiKey => "API key",
+        }
+    }
+}
+
+/// #1821: what Claude Code keeps of its login in its config directory.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ClaudeLogin {
+    /// Logged in: `/login`'s account, its `.credentials.json`, or a
+    /// `CLAUDE_CODE_OAUTH_TOKEN`.
+    pub logged_in: bool,
+    /// API keys a person chose over the login in interactive Claude Code
+    /// ("Do you want to use this API key?"), as it keeps them: their last
+    /// 20 characters.
+    pub approved: Vec<String>,
+}
+
+impl ClaudeLogin {
+    /// Read from `config_dir` (`CLAUDE_CONFIG_DIR`) or `~/.claude` and
+    /// `~/.claude.json`, as Claude Code does. The macOS keychain isn't
+    /// asked: `/login` also writes its account to the config file.
+    pub fn read(home: &Path, config_dir: Option<&str>, oauth_token: bool) -> Self {
+        let (dir, config) = match config_dir.filter(|d| !d.is_empty()) {
+            Some(d) => (PathBuf::from(d), PathBuf::from(d).join(".claude.json")),
+            None => (home.join(".claude"), home.join(".claude.json")),
+        };
+        let config: Value =
+            std::fs::read(&config).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+        let credentials = std::fs::metadata(dir.join(".credentials.json")).is_ok_and(|m| m.len() > 0);
+        Self {
+            logged_in: oauth_token || credentials || config["oauthAccount"].is_object(),
+            approved: config["customApiKeyResponses"]["approved"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|k| k.as_str().map(str::to_owned)).collect())
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// #1821: which credential a local Claude Code agent uses, and whether its
+/// `ANTHROPIC_API_KEY` is taken out of its environment. As interactive
+/// Claude Code picks: a key in the environment is used without asking only
+/// where there's no login, or where the person chose that key over their
+/// login there. An agent can't ask, and in its SDK mode Claude Code takes
+/// any key it's given, so a key exported for something else (in `.zshrc`)
+/// would bill the API instead of the login. `ANTHROPIC_AUTH_TOKEN` (a
+/// gateway's) is kept: Claude Code uses it over a login without asking.
+pub fn claude_credential(api_key: Option<&str>, auth_token: bool, login: &ClaudeLogin) -> (Credential, bool) {
+    let key = api_key.filter(|k| !k.is_empty());
+    let chosen = |k: &str| {
+        let tail = k.char_indices().rev().nth(19).map_or(k, |(i, _)| &k[i..]);
+        login.approved.iter().any(|a| a == tail)
+    };
+    let drop = key.is_some_and(|k| login.logged_in && !chosen(k));
+    let keyed = (key.is_some() && !drop) || auth_token;
+    (if keyed { Credential::ApiKey } else { Credential::Login }, drop)
+}
+
 /// The parent Claude Code session's variables, which would make the
 /// adapter's Claude Code think it is nested inside another one.
 pub const CLAUDE_ENV_REMOVE: &[&str] = &[
@@ -501,6 +573,64 @@ mod tests {
         assert!(h.starts_with("It used Claude Code's default login"), "{h}");
         assert!(h.contains("run `claude`, then /login.") && h.contains("ANTHROPIC_API_KEY"), "{h}");
         assert!(!h.contains("sk-secret"), "{h}");
+    }
+
+    /// #1821: a key exported in `.zshrc` doesn't beat the Claude login, as
+    /// it doesn't in interactive Claude Code; without a login it's how the
+    /// agent signs in.
+    #[test]
+    fn the_login_beats_an_exported_key_unless_it_was_chosen() {
+        let (none, key) = (ClaudeLogin::default(), Some("sk-ant-api03-abcdefghijklmnopqrstuvwxyz"));
+        let login = ClaudeLogin { logged_in: true, approved: vec![] };
+        assert_eq!(claude_credential(key, false, &login), (Credential::Login, true), "dropped");
+        assert_eq!(claude_credential(key, false, &none), (Credential::ApiKey, false), "API-key users");
+        assert_eq!(claude_credential(None, false, &login), (Credential::Login, false));
+        assert_eq!(claude_credential(None, false, &none), (Credential::Login, false), "Claude Code says to /login");
+        assert_eq!(claude_credential(Some(""), false, &login), (Credential::Login, false), "an empty one is none");
+        // Chosen over the login in interactive Claude Code: its last 20.
+        let chose = ClaudeLogin { logged_in: true, approved: vec!["ghijklmnopqrstuvwxyz".into()] };
+        assert_eq!(claude_credential(key, false, &chose), (Credential::ApiKey, false));
+        let other = ClaudeLogin { logged_in: true, approved: vec!["another-key-entirely".into()] };
+        assert_eq!(claude_credential(key, false, &other), (Credential::Login, true));
+        let short = ClaudeLogin { approved: vec!["short".into()], ..login.clone() };
+        assert_eq!(claude_credential(Some("short"), false, &short), (Credential::ApiKey, false), "shorter than 20");
+        // A gateway's token is used over the login, key or not.
+        assert_eq!(claude_credential(key, true, &login), (Credential::ApiKey, true));
+        assert_eq!(claude_credential(None, true, &none), (Credential::ApiKey, false));
+        assert_eq!(Credential::Login.as_str(), "Claude login");
+        assert_eq!(Credential::ApiKey.as_str(), "API key");
+    }
+
+    /// #1821: what's a login, read as Claude Code keeps it.
+    #[test]
+    fn a_claude_login_is_read_from_its_config() {
+        let home = std::env::temp_dir().join(format!("arugula-claude-login-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        let read = |dir: Option<&str>, token| ClaudeLogin::read(&home, dir, token);
+        assert_eq!(read(None, false), ClaudeLogin::default(), "nothing there");
+        assert!(read(None, true).logged_in, "CLAUDE_CODE_OAUTH_TOKEN");
+        // macOS: the token is in the keychain, the account in ~/.claude.json.
+        std::fs::write(
+            home.join(".claude.json"),
+            r#"{"oauthAccount":{"emailAddress":"a@b.c"},"customApiKeyResponses":{"approved":["k1"],"rejected":["k2"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(read(None, false), ClaudeLogin { logged_in: true, approved: vec!["k1".into()] });
+        // Logged out: the account is gone.
+        std::fs::write(home.join(".claude.json"), r#"{"oauthAccount":null}"#).unwrap();
+        assert!(!read(None, false).logged_in);
+        // Linux: the token's file.
+        std::fs::write(home.join(".claude/.credentials.json"), "{}").unwrap();
+        assert!(read(None, false).logged_in);
+        // CLAUDE_CONFIG_DIR keeps both inside it.
+        let two = home.join("two");
+        std::fs::create_dir_all(&two).unwrap();
+        let two_s = two.display().to_string();
+        assert!(!read(Some(&two_s), false).logged_in, "not the default's");
+        std::fs::write(two.join(".claude.json"), r#"{"oauthAccount":{}}"#).unwrap();
+        assert!(read(Some(&two_s), false).logged_in);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// A chat is Claude Code with every tool off, and nothing else.

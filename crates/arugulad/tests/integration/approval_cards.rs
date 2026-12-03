@@ -725,7 +725,9 @@ fn done_on_an_ended_session_continues_its_conversation_with_the_note() {
     assert_eq!(first, json!([{ "type": "text", "text": "14,203 rows" }]), "the note alone");
     let said: Vec<String> = entries(&s).iter().filter_map(|e| e["text"].as_str().map(str::to_owned)).collect();
     let at = said.iter().position(|t| t == "Continued in Arugula").expect("continued");
-    assert_eq!(said[at + 1..].iter().find(|t| !t.is_empty()).map(String::as_str), Some("14,203 rows"), "{said:?}");
+    // #1821: past the note of the credential it signs in with.
+    let next = said[at + 1..].iter().find(|t| !t.is_empty() && !t.starts_with("Claude Code signs in with"));
+    assert_eq!(next.map(String::as_str), Some("14,203 rows"), "{said:?}");
 
     // Sent again (control lost the answer): it's in that block now, told once.
     f.send(answer("m-again", "prp_1", done, Some("14,203 rows")));
