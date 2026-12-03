@@ -502,6 +502,12 @@ pub struct StartAgentArgs {
     /// default mode, CLAUDE.md), without their hooks.
     #[serde(default)]
     pub user_settings: bool,
+    /// For claude: Claude in Chrome, its mcp__claude-in-chrome tools
+    /// working in the person's own Chrome on this machine (with the
+    /// extension connected). Without it the agent has no browser, whatever
+    /// the person's own Claude Code has on by default. Not with board.
+    #[serde(default)]
+    pub chrome: bool,
     /// Open it beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in).
     #[serde(default)]
     pub beside: Option<PaneArg>,
@@ -3622,6 +3628,13 @@ impl ToolCall<'_, '_> {
         if (chief || recipe.is_some()) && !matches!(a.agent, AgentKind::Claude) {
             return Err("recipe is for agent claude: Claude Code runs the recipe".into());
         }
+        // Arugula #1854: said at the start, not on its block once it's open.
+        if a.chrome && !matches!(a.agent, AgentKind::Claude) {
+            return Err(crate::agent::defs::CHROME_CLAUDE_ONLY.into());
+        }
+        if a.chrome && a.vm {
+            return Err(crate::agent::defs::CHROME_NOT_IN_VM.into());
+        }
         // Arugula #1338: the staff room's lead is a session of the machine
         // that asks control, so the chief of staff runs here.
         if chief && (a.vm || host.is_some()) {
@@ -3757,6 +3770,9 @@ impl ToolCall<'_, '_> {
         if a.user_settings {
             config["user_settings"] = json!(true);
         }
+        if a.chrome {
+            config["chrome"] = json!(true);
+        }
         // #379: Claude Code's login is the caller's (`arugula mcp` says
         // its client's directory), not the daemon's default one. Without
         // it, a block beside an agent or a pane takes theirs (the mux).
@@ -3837,7 +3853,10 @@ impl ToolCall<'_, '_> {
         // Arugula #1854: said up front, so a lead doesn't hand it browser
         // work it can't do.
         if matches!(a.agent, AgentKind::Claude) {
-            tail.push_str(&format!(", {NO_BROWSER}"));
+            tail.push_str(match a.chrome {
+                true => ", with Claude in Chrome (the person's Chrome here, once the extension is connected)",
+                false => ", with no browser (chrome: true gives it Claude in Chrome)",
+            });
         }
         if let Some(on) = &on {
             tail.push_str(&format!(". {}", on.said));
@@ -4082,6 +4101,7 @@ impl ToolCall<'_, '_> {
             (a.chat, "chat"),
             (a.worktree.is_some(), "worktree"),
             (a.project.is_some(), "project"),
+            (a.chrome, "chrome"),
         ];
         let given: Vec<&str> = others.iter().filter(|(on, _)| *on).map(|(_, n)| *n).collect();
         if !given.is_empty() {
@@ -4342,6 +4362,7 @@ impl ToolCall<'_, '_> {
             (!a.allow.is_empty(), "allow"),
             (a.permission_mode.is_some(), "permission_mode"),
             (a.user_settings, "user_settings"),
+            (a.chrome, "chrome"),
             (a.vm, "vm"),
             (a.worktree.is_some(), "worktree"),
             (a.issue.is_some(), "issue"),

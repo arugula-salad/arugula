@@ -34,7 +34,7 @@ pub struct Args {
     codex: bool,
     /// A chat block instead: a plain conversation with Claude, with no
     /// tools, files, shell or MCP servers, in a folder of its own.
-    #[arg(long, conflicts_with_all = ["acp", "codex", "recipe", "mcp", "allow", "permission_mode", "user_settings", "vm", "machine", "cwd", "resume", "fork"])]
+    #[arg(long, conflicts_with_all = ["acp", "codex", "recipe", "mcp", "allow", "permission_mode", "user_settings", "chrome", "vm", "machine", "cwd", "resume", "fork"])]
     chat: bool,
     /// A model to switch to (e.g. `haiku`).
     #[arg(long)]
@@ -69,6 +69,10 @@ pub struct Args {
     /// mode, `CLAUDE.md`), but none of their hooks.
     #[arg(long, conflicts_with_all = ["acp", "codex"])]
     user_settings: bool,
+    /// Claude Code with Claude in Chrome: its tools work in your Chrome
+    /// on the machine it runs on. Without it, it has no browser.
+    #[arg(long, conflicts_with_all = ["acp", "codex", "vm"])]
+    chrome: bool,
     /// On a new throwaway VM of its own.
     #[arg(long, hide = true, conflicts_with = "machine")]
     vm: bool,
@@ -195,6 +199,7 @@ pub fn run(args: Args, ctx: Ctx) -> anyhow::Result<i32> {
             allow,
             permission_mode,
             user_settings,
+            chrome,
             vm,
             machine,
             cwd,
@@ -239,6 +244,9 @@ pub fn run(args: Args, ctx: Ctx) -> anyhow::Result<i32> {
             config["permission_mode"] = json!(permission_mode);
             if user_settings {
                 config["user_settings"] = json!(true);
+            }
+            if chrome {
+                config["chrome"] = json!(true);
             }
             let prompt = prompt.join(" ");
             if !prompt.is_empty() {

@@ -6150,6 +6150,11 @@
             "description": "A chat block instead: a plain conversation with Claude, with no tools, files, shell or MCP servers, for the user to read and go on with. Only prompt, model, title, beside and session apply.",
             "type": "boolean"
           },
+          "chrome": {
+            "default": false,
+            "description": "For claude: Claude in Chrome, its mcp__claude-in-chrome tools\nworking in the person's own Chrome on this machine (with the\nextension connected). Without it the agent has no browser, whatever\nthe person's own Claude Code has on by default. Not with board.",
+            "type": "boolean"
+          },
           "cloud_workspace": {
             "description": "A cloud workspace (its hw_… id or its name, from list kind cloud_workspaces): do this on its machine instead of here, through Arugula cloud. Its panes and blocks are that machine's: pass cloud_workspace again to reach them.",
             "type": "string"
@@ -6573,6 +6578,11 @@
           "chat": {
             "default": false,
             "description": "A chat block instead: a plain conversation with Claude, with no tools, files, shell or MCP servers, for the user to read and go on with. Only prompt, model, title, beside and session apply.",
+            "type": "boolean"
+          },
+          "chrome": {
+            "default": false,
+            "description": "For claude: Claude in Chrome, its mcp__claude-in-chrome tools\nworking in the person's own Chrome on this machine (with the\nextension connected). Without it the agent has no browser, whatever\nthe person's own Claude Code has on by default. Not with board.",
             "type": "boolean"
           },
           "cloud_workspace": {

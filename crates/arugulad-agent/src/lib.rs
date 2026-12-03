@@ -1983,6 +1983,8 @@ impl Inner {
         });
         // M76: the recipe it wears, by name.
         state["recipe"] = json!(self.cfg.def.recipe);
+        // Arugula #1854: whether it has Claude in Chrome.
+        state["chrome"] = json!(self.cfg.def.chrome);
         // #372: the issue it was started on, and the boards it is on.
         state["work"] = json!(self.cfg.work);
         // #836: the MCP servers it has, and whether Arugula's is one.
