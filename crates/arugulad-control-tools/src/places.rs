@@ -228,6 +228,20 @@ fn said(e: CloudRefused) -> String {
     }
 }
 
+/// What a refusal of a pane of `kind` says: a cloud from before `block`
+/// panes (#1799) reads one as a kind it doesn't know, and refuses it
+/// naming the kinds it has, which leave `block` out.
+fn said_for(kind: PaneKind, e: CloudRefused) -> String {
+    match e {
+        CloudRefused::Said { status: 400, ref said, .. }
+            if kind == PaneKind::Block && said.contains("a pane is a") && !said.contains("block") =>
+        {
+            "this Arugula cloud doesn't place blocks yet: show it another way (a board by its brd_..., a PR by OWNER/REPO#N), or wait for the cloud to update".into()
+        }
+        e => said(e),
+    }
+}
+
 fn edge_of(s: &str) -> Result<Edge, String> {
     match s.trim() {
         "" | "right" => Ok(Edge::Right),
@@ -343,7 +357,7 @@ pub(crate) async fn show_place(c: &Call<'_>, a: ShowPlaceArgs) -> Out {
             if let Some(id) = opened {
                 let _ = c.app().mux.api(|r| Api::Close(id, r)).await;
             }
-            return Err(said(e));
+            return Err(said_for(kind, e));
         }
     };
     let got: LayoutChanged = serde_json::from_value(v).map_err(|e| format!("Arugula cloud answered oddly: {e}"))?;
@@ -465,6 +479,19 @@ mod tests {
                 assert_eq!(kind_of(p).map(|_| ()), Ok(()), "{:?}'s place {p}", k.kind);
             }
         }
+    }
+
+    /// A cloud from before `block` panes refuses one as a kind it doesn't
+    /// know: the agent is told so, not the cloud's list of kinds.
+    #[test]
+    fn an_old_cloud_says_it_doesnt_place_blocks_yet() {
+        let old = || CloudRefused::Said {
+            status: 400,
+            said: "a pane is a doc, pr, preview, run, terminal, card, prompt, room, board, issue or inbox".into(),
+            reason: None,
+        };
+        assert!(said_for(PaneKind::Block, old()).starts_with("this Arugula cloud doesn't place blocks yet"));
+        assert!(said_for(PaneKind::Doc, old()).contains("a pane is a doc"), "another kind's refusal is as said");
     }
 
     #[test]
