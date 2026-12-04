@@ -73,11 +73,14 @@ record sets the shape the build follows.
   in the thread.
 - **A talker in front of the character.** The character's Claude Code
   session is far too slow for live speech, so the call has two parts:
-  - The **talker** is a LiveKit agent worker. It transcribes each
+  - The **talker** is a LiveKit agent worker, one per room, joined by
+    explicit dispatch under the character's name. It transcribes each
     speaker's track separately (STT), decides whether it's addressed, and
     answers through **Claude Haiku**, spoken by TTS in the character's
     name and voice. It reads the board and the thread with read-only tools
-    and never writes.
+    and never writes. Each participant's audio goes through its own
+    stream, VAD and STT; LiveKit's `AgentSession` links to one participant,
+    so the talker doesn't use it for listening.
   - The **builder** is the character's own Claude Code session, unchanged.
     The talker hands it every action through `post_thread` in the call's
     thread (the request and the recent transcript, tagging the character),
@@ -94,8 +97,13 @@ record sets the shape the build follows.
 - **One talker per call, the CoS only for now.** Several characters on a
   call, routed by name, come later.
 - **The talker runs on team machines**, like the CoS, so the decrypted
-  audio stays on hardware the team runs (and local Whisper is an option
-  for STT). LiveKit Cloud's agent hosting is not used.
+  audio stays on hardware the team runs. LiveKit Cloud's agent hosting is
+  not used: LiveKit only relays the media.
+- **STT and TTS can be local.** On a Mac, Whisper `small.en` on the GPU
+  (mlx-whisper) transcribes a turn in about 0.2 s; on the CPU it costs
+  about 1.2 s whatever the turn's length, which is too slow. A team
+  machine without an Apple or other GPU uses a cloud STT instead. Piper
+  speaks locally, with first audio in 55–370 ms; macOS `say` is too slow.
 - **No audio recording.** Nothing stores the call's audio, and LiveKit's
   agent observability (stored audio and transcripts) stays off. The
   transcript is the record.
@@ -105,7 +113,7 @@ record sets the shape the build follows.
   Decisions heard on a call come back as proposals in the summary, never
   as writes on their own.
 
-The STT and TTS vendors hear what they transcribe or speak; they're named
+A cloud STT or TTS vendor, where one is used, hears what it transcribes or speaks; it's named
 where Arugula says who else sees your data, with retention and training
 turned off.
 
@@ -139,13 +147,18 @@ LiveKit Cloud: Aaron and Jake on their real networks (home Wi-Fi, phone),
 jitter, packet loss and round-trip time from LiveKit's stats, echo and
 clarity by ear, alongside addressing on real voices (at least 95% of
 addresses caught, at most one false wake an hour) and latency from the end
-of speech to the first audio (p50 under 1.2 s). Part 2 hasn't run when this
-is written. No build starts until it sounds good; if it doesn't, this
-record changes (a self-hosted LiveKit, or option (b)) before anything is
-built on it.
+of speech to the first audio (p50 under 1.2 s). Part 2's first run used a
+local LiveKit server on the Mac mini: it settled the talker's shape and
+local STT and TTS (above), but not call quality on LiveKit Cloud. No build
+starts until that sounds good; if it doesn't, this record changes (a
+self-hosted LiveKit, or option (b)) before anything is built on it.
+
+The other open risk is Haiku's time to first token, which takes most of
+the 1.2 s. Through Claude Code it was about 0.95 s at p50; the direct API
+with prompt caching, which the talker would use, hasn't been measured.
 
 Where: not built yet. The pieces it builds on are aru-145's characters,
 aru-144's tags, and `post_thread` and `watch` for the bridge.
 From: Aaron's answers on the research Doc (one talker per call, the CoS
 only, the talker on team machines), Jake's history of the two removals
-(2026-12-04), and spike #1900 part 1.
+(2026-12-04), and spike #1900 parts 1 and 2 (the local harness).
