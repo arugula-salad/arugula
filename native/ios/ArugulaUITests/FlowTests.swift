@@ -19,12 +19,28 @@ final class FlowTests: XCTestCase {
     }
 
     /// A tab: in the tab bar on an iPhone, and wherever iPadOS puts it on an iPad.
+    /// An iPhone's bar calls the Overview Home (Arugula #1928).
     private func tab(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        let name = !iPad && name == "Overview" ? "Home" : name
         let bar = app.tabBars.buttons[name]
         return bar.exists ? bar : app.buttons[name].firstMatch
     }
 
     private var iPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// On an iPhone, Docs and Machines are More's (Arugula #1928).
+    private func inMore(_ name: String) -> Bool { !iPad && (name == "Docs" || name == "Machines") }
+
+    /// A board's row on home opens its Board level on an iPad; on an iPhone
+    /// it opens the board's thread, and the Board button beside its lead the
+    /// Board level (Arugula #1928).
+    private func levelRow(_ app: XCUIApplication, _ board: String) -> XCUIElement {
+        app.buttons[iPad ? "home-board-\(board)" : "home-level-\(board)"]
+    }
+
+    private func threadRow(_ app: XCUIApplication, _ board: String) -> XCUIElement {
+        app.buttons[iPad ? "home-thread-\(board)" : "home-board-\(board)"]
+    }
 
     /// iOS's own alert asking to send notifications (#1260) comes over the
     /// app whenever the app asks, and takes the next tap: answer it first.
@@ -55,6 +71,18 @@ final class FlowTests: XCTestCase {
         /// A tab, from the tab bar (always there, Arugula #1262).
     private func go(_ app: XCUIApplication, _ name: String) {
         clearAlerts()
+        if inMore(name) {
+            let more = tab(app, "More")
+            XCTAssertTrue(more.shows(within: 10), "no More tab: \(app.debugDescription)")
+            let item = app.buttons["more-\(name)"]
+            for _ in 0..<3 where !item.exists {
+                more.tap()
+                _ = item.shows(within: 5)
+            }
+            item.tap()
+            for _ in 0..<3 where !more.isSelected { sleep(1) }
+            return
+        }
         let t = tab(app, name)
         XCTAssertTrue(t.shows(within: 10), "no \(name) tab: \(app.debugDescription)")
         // A tap as a screen slides back can be lost: again until it's picked.
@@ -221,11 +249,38 @@ final class FlowTests: XCTestCase {
         // The web's five places are there from the start, Overview first
         // (Arugula #1262, #1361); the bell and your picture are in the
         // heading, not tabs, and the project's issues open from its menu.
-        for name in ["Overview", "Boards", "Docs", "Machines", "Chat"] {
-            XCTAssertTrue(tab(app, name).shows(within: 10), "no \(name) on the tab bar")
-        }
-        for gone in ["Home", "You", "Issues"] {
-            XCTAssertFalse(tab(app, gone).exists, "\(gone) is still a tab")
+        // An iPhone's bar is Home · Boards · ＋ · Chat · More (Arugula #1928):
+        // More holds Docs, Machines, Running and Settings, and ＋ is New;
+        // a swipe down closes each.
+        if iPad {
+            for name in ["Overview", "Boards", "Docs", "Machines", "Chat"] {
+                XCTAssertTrue(tab(app, name).shows(within: 10), "no \(name) on the tab bar")
+            }
+            for gone in ["Home", "You", "Issues"] {
+                XCTAssertFalse(tab(app, gone).exists, "\(gone) is still a tab")
+            }
+        } else {
+            for name in ["Home", "Boards", "New", "Chat", "More"] {
+                XCTAssertTrue(app.tabBars.buttons[name].shows(within: 10), "no \(name) on the tab bar")
+            }
+            for gone in ["Overview", "Docs", "Machines", "You", "Issues"] {
+                XCTAssertFalse(app.tabBars.buttons[gone].exists, "\(gone) is on an iPhone's bar")
+            }
+            XCTAssertTrue(app.tabBars.buttons["Home"].isSelected, "the app didn't open on Home")
+            XCTAssertFalse(app.buttons["heading-new"].exists, "New is in an iPhone's heading as well as its bar")
+            app.tabBars.buttons["More"].tap()
+            for name in ["Docs", "Machines", "Running", "Settings"] {
+                XCTAssertTrue(app.buttons["more-\(name)"].shows(within: 10), "no \(name) in More")
+            }
+            shot(app, "2-more")
+            app.swipeDown(velocity: .fast)
+            XCTAssertTrue(app.buttons["more-Docs"].gone(within: 10), "a swipe down didn't close More")
+            XCTAssertTrue(app.tabBars.buttons["Home"].isSelected, "More moved off Home")
+            app.tabBars.buttons["New"].tap()
+            XCTAssertTrue(app.buttons["new-board"].shows(within: 10) && app.buttons["new-idea"].exists, "＋ didn't open New")
+            shot(app, "2-new")
+            app.swipeDown(velocity: .fast)
+            XCTAssertTrue(app.buttons["new-board"].gone(within: 10), "a swipe down didn't close New")
         }
         // On an iPad they're at the sidebar's foot instead (Arugula #1366).
         let bell = app.buttons[iPad ? "sidebar-inbox" : "heading-inbox"].firstMatch
@@ -246,14 +301,14 @@ final class FlowTests: XCTestCase {
 
         // Docs (Arugula #1363): the project's Docs, newest first, or a plain
         // word that it has none yet.
-        tab(app, "Docs").tap()
+        go(app, "Docs")
         let docRow = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'doc-row-'")).firstMatch
         let noDocs = app.descendants(matching: .any)["docs-none"].firstMatch
         let deadlineDocs = Date().addingTimeInterval(30)
         while !docRow.exists && !noDocs.exists && Date() < deadlineDocs { sleep(1) }
         shot(app, "2-docs")
         XCTAssertTrue(docRow.exists || noDocs.exists, "Docs listed nothing and said nothing: \(app.debugDescription)")
-        tab(app, "Overview").tap()
+        go(app, "Overview")
         XCTAssertTrue(switcher.shows(within: 10), "not back on the Overview from Docs")
         switcher.tap()
         let issuesItem = menuItem(app, "project-issues", "Issues")
@@ -418,7 +473,7 @@ final class FlowTests: XCTestCase {
             app.buttons["zoom-path-overview"].tap()
             // Its Board level: the lead's card names it, and Talk to the
             // lead opens it over the board (Arugula #1306).
-            let ledRow = app.buttons["home-board-\(led)"]
+            let ledRow = levelRow(app, led)
             XCTAssertTrue(ledRow.shows(within: 15), "not back home")
             let leadCard = app.staticTexts["lead-card-name"]
             for _ in 0..<3 where !leadCard.exists {
@@ -453,7 +508,7 @@ final class FlowTests: XCTestCase {
             goBack(app)
             if !leadCard.shows(within: 15) { shot(app, "fail-led-board") }
             XCTAssertTrue(leadCard.exists, "not back on the led board: \(app.debugDescription)")
-            let homeThread = app.buttons["home-thread-\(led)"]
+            let homeThread = threadRow(app, led)
             // A tap as the board settles can be lost: again until home is there.
             for _ in 0..<3 where !homeThread.exists {
                 clearAlerts()
@@ -521,7 +576,12 @@ final class FlowTests: XCTestCase {
                 XCTAssertFalse(app.buttons["proposal-approve"].exists, "an answered card still has Approve")
             }
             peekAtLead(app, "5-staff-peek")
-            if !iPad { goBack(app) }
+            // On an iPhone the staff room is one swipe right of Home, with no
+            // Back: a swipe the other way returns (Arugula #1928).
+            if !iPad {
+                app.descendants(matching: .any)["home-pager"].firstMatch.swipeRight()
+                XCTAssertTrue(staff.waitFor(hittable: true, timeout: 10), "a swipe didn't bring Home back: \(app.debugDescription)")
+            }
 
             go(app, "Boards")
             let chip = app.buttons["board-lead-\(led)"]
@@ -575,7 +635,7 @@ final class FlowTests: XCTestCase {
             // card goes in the reader's Needs you.
             if let unled = env["ARUGULA_RUN_BOARD"], !unled.isEmpty {
                 go(app, "Overview")
-                let row = app.buttons["home-board-\(unled)"]
+                let row = levelRow(app, unled)
                 let run = app.buttons["board-run"]
                 for _ in 0..<3 where !run.exists {
                     guard row.shows(within: 30) else { break }
@@ -653,7 +713,7 @@ final class FlowTests: XCTestCase {
         // the Board level. The Work level's address, opened as a link from
         // home, lands there again.
         if let title = env["ARUGULA_BOARD"], !title.isEmpty {
-            let board = app.buttons["home-board-\(title)"]
+            let board = levelRow(app, title)
             XCTAssertTrue(board.shows(within: 45), "home has no board \(title): \(app.debugDescription)")
             if let ask = env["ARUGULA_ASK"], !ask.isEmpty {
                 let asked = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", ask)).firstMatch
@@ -844,8 +904,9 @@ final class FlowTests: XCTestCase {
         // which has no hosted sessions, a machine's: box-systemd's), whose
         // conversation opens and is listed under New ideas.
         if let title = env["ARUGULA_BOARD"], !title.isEmpty {
-            let new = app.buttons["heading-new"].firstMatch
-            XCTAssertTrue(new.shows(within: 15), "no New in the Overview's heading")
+            // An iPhone's New is ＋ on its bar (Arugula #1928).
+            let new = iPad ? app.buttons["heading-new"].firstMatch : app.tabBars.buttons["New"]
+            XCTAssertTrue(new.shows(within: 15), "no New in the Overview's heading or the bar")
             new.tap()
             XCTAssertTrue(app.buttons["new-board"].shows(within: 10), "no Tell a board")
             app.buttons["new-board"].tap()
@@ -1011,6 +1072,13 @@ private extension XCUIElement {
             usleep(1_000_000)
         } while Date() < end
         return exists
+    }
+
+    /// Until it's gone, once a second.
+    func gone(within timeout: TimeInterval) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while exists && Date() < end { usleep(1_000_000) }
+        return !exists
     }
 
     func waitFor(enabled: Bool, timeout: TimeInterval) -> Bool {

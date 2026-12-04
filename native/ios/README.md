@@ -8,13 +8,21 @@ to Swift through a small C interface, `Arugula/arugula_core.h` and
 One app for both: on an iPhone each screen is one at a time, and on an iPad
 a list sits beside what's open from it (a project, a chat room, a machine).
 
-The tab bar is always there (#1262), with the web's five places (#1361):
-**Overview · Boards · Docs · Machines · Chat**. On an iPad it's
-`.sidebarAdaptable`: a sidebar in landscape that folds into the floating bar
-in portrait. Every place is headed by the project's menu, **New**, the
-**bell** (the Inbox) and **your picture** (your name, Settings, Send feedback,
-the version and Sign out: `Arugula/Account.swift`), which fit on a 390pt
-phone. Settings opens the web's page in a web view, its sign-in handed over
+The tab bar is always there (#1262). On an iPhone it's navigation option B
+(`Arugula/Places.swift`, #1928), as the web phone's and Android's: **Home ·
+Boards · ＋ · Chat · More**. Home is the Overview's place, and the app opens
+on it; in a team's project the chief of staff is one swipe right of it. ＋
+opens New (Tell a board, New idea). More is a sheet of **Docs, Machines,
+Running and Settings**, and stays lit while Docs or Machines is open; Running
+is the web's page, signed in as Settings is. A board's row on Home opens its
+thread, with **Lanes** one tap away, and its **Board** button the Board
+level. On an iPad the bar keeps the web's five places (#1361), **Overview ·
+Boards · Docs · Machines · Chat**, `.sidebarAdaptable`: a sidebar in
+landscape that folds into the floating bar in portrait. Every place is
+headed by the project's menu, **New** (an iPad's; an iPhone's is on its bar),
+the **bell** (the Inbox) and **your picture** (your name, Settings, Send
+feedback, the version and Sign out: `Arugula/Account.swift`), which fit on a
+390pt phone. Settings opens the web's page in a web view, its sign-in handed over
 by control (`POST /api/handoff`, Arugula #1420). Issues aren't a place: a board's rows open their
 issues, and the project's menu opens its list. Docs lists the project's Docs
 with #1363; until then it says so.
