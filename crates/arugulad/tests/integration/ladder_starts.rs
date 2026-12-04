@@ -978,8 +978,14 @@ async fn a_lead_starts_an_issue_agent_on_a_cloud_workspace_as_its_session() {
     let r = call(&s, json!({ "prompt": "Fix #7", "board": BOARD, "issue": "#7", "cloud_workspace": "dev" })).await;
     assert_ne!(r.is_error, Some(true), "{}", text(&r));
     let started = r.structured_content.clone().unwrap();
-    assert_eq!((started["session"].as_str(), started["workspace"].as_str()), (Some("ses_1"), Some("dev")), "{started}");
+    // Arugula #1878: the session, no block, and how to follow it.
+    let ses = &started["agent_session"];
+    assert_eq!((ses["session"].as_str(), ses["cloud_workspace"].as_str()), (Some("ses_1"), Some("dev")), "{started}");
+    assert_eq!((ses["board"].as_str(), ses["issue"].as_str()), (Some(BOARD), Some("#7")), "{started}");
+    assert!(started.get("block").is_none(), "{started}");
     assert!(text(&r).contains("its PR is sent from its card"), "{}", text(&r));
+    let summary = started["summary"].as_str().unwrap();
+    assert!(summary.contains("wait {agent_session: [\"ses_1\"]}"), "{summary}");
     let issued = f.issued.lock().unwrap().clone();
     assert_eq!(issued.len(), 1);
     assert_eq!(
