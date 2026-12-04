@@ -4291,6 +4291,13 @@ struct FakeStaff {
     stops: Arc<std::sync::Mutex<Vec<(String, Value)>>>,
     refuse: Arc<std::sync::atomic::AtomicBool>,
     renamed: Arc<std::sync::atomic::AtomicBool>,
+    /// Characters' credentials asked for, and revoked (Arugula #1910).
+    minted: Arc<std::sync::Mutex<Vec<Value>>>,
+    revoked: Arc<std::sync::Mutex<Vec<Value>>>,
+    /// What the mint answers: 0 a credential, else this status.
+    mint_status: Arc<std::sync::atomic::AtomicU16>,
+    /// The character credential each post carried.
+    carried: Arc<std::sync::Mutex<Vec<Option<String>>>>,
 }
 
 impl FakeStaff {
@@ -4305,7 +4312,9 @@ impl FakeStaff {
 /// crew"), `dm_staff3`, with their leads.
 async fn fake_staff(f: FakeStaff) -> String {
     use arugula_control_wire::chat::{agent_messages, agent_room_lead, agent_staff_room};
-    use arugula_control_wire::sessions::{AGENT_CHARACTERS, agent_session_stop};
+    use arugula_control_wire::sessions::{
+        AGENT_CHARACTERS, CHARACTER_CREDENTIALS, CHARACTER_CREDENTIALS_REVOKE, CHARACTER_HEADER, agent_session_stop,
+    };
     use axum::{
         Json, Router,
         extract::{Path, Query, State},
@@ -4372,9 +4381,32 @@ async fn fake_staff(f: FakeStaff) -> String {
         });
         Json(row).into_response()
     };
+    let mint = |State(f): State<FakeStaff>, Json(b): Json<Value>| async move {
+        let mut minted = f.minted.lock().unwrap();
+        minted.push(b);
+        match f.mint_status.load(Relaxed) {
+            0 => {
+                let expires_at = arugula_e2e::now_ms() + 3_600_000;
+                Json(json!({ "token": format!("chc_{}", minted.len()), "expires_at": expires_at })).into_response()
+            }
+            404 => StatusCode::NOT_FOUND.into_response(),
+            n => {
+                let said = json!({ "error": "this machine doesn't lead that character's room", "reason": "character_credential" });
+                (StatusCode::from_u16(n).unwrap(), Json(said)).into_response()
+            }
+        }
+    };
     let mut app = Router::new()
         .route("/control.json", get(|| async { Json(json!({ "daemon_auth": 2 })) }))
         .route(AGENT_CHARACTERS, post(character))
+        .route(CHARACTER_CREDENTIALS, post(mint))
+        .route(
+            CHARACTER_CREDENTIALS_REVOKE,
+            post(|State(f): State<FakeStaff>, Json(b): Json<Value>| async move {
+                f.revoked.lock().unwrap().push(b);
+                Json(json!({}))
+            }),
+        )
         .route("/api/daemon/trust", get(|| async { Json(json!({ "certs": [], "revocations": [] })) }))
         .route("/api/daemon/peers", get(|| async { Json(json!({})) }))
         .route("/api/daemon/push-subs", get(|| async { Json(json!({ "subs": [] })) }))
@@ -4401,7 +4433,9 @@ async fn fake_staff(f: FakeStaff) -> String {
             )
             .route(
                 &agent_messages(id),
-                post(move |State(f): State<FakeStaff>, Json(b): Json<Value>| async move {
+                post(move |State(f): State<FakeStaff>, h: axum::http::HeaderMap, Json(b): Json<Value>| async move {
+                    let carried = h.get(CHARACTER_HEADER).and_then(|v| v.to_str().ok()).map(str::to_owned);
+                    f.carried.lock().unwrap().push(carried);
                     let mut posts = f.posts.lock().unwrap();
                     posts.push((id.to_owned(), b, f.lead_of(id)));
                     Json(json!({ "seq": posts.len() }))
@@ -4824,6 +4858,87 @@ async fn a_chief_of_staff_in_a_personal_project_is_the_one_for_them_all() {
             .collect::<Vec<_>>()
             == [second]
     });
+    s.cancel().await.unwrap();
+}
+
+/// Agent block `id`'s own MCP session, with the token the daemon gives it
+/// (`mcp::Tokens`: an HMAC of "arugula block {id}" under `mcp/key`).
+async fn as_block(d: &Daemon, id: u64) -> Session {
+    use hmac::{Hmac, KeyInit, Mac};
+    let key = std::fs::read(d.state.join("mcp/key")).unwrap();
+    let mut m = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(&key).unwrap();
+    m.update(format!("arugula block {id}").as_bytes());
+    let token = format!("ilb_{id}_{}", hex::encode(m.finalize().into_bytes()));
+    let cfg =
+        StreamableHttpClientTransportConfig::with_uri(format!("http://127.0.0.1:{}/mcp", d.port)).auth_header(token);
+    Client::named("claude-code").serve(StreamableHttpClientTransport::from_config(cfg)).await.expect("as the block")
+}
+
+/// A character's calls carry its credential (Arugula #1910): the chief of
+/// staff's own block's calls to control carry the one minted for its
+/// (character, zone), asked for once and by its row's session; the
+/// owner's, and another agent block's, carry none. A mint control refuses
+/// refuses the call, never sends it as the machine; a control from before
+/// credentials (404) takes it as the machine's. Closing the block revokes
+/// it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_characters_calls_carry_its_credential() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let control = FakeStaff::default();
+    *control.rows.lock().unwrap() = Some("Chief of staff · chr_a".into());
+    let url = fake_staff(control.clone()).await;
+    let d = staff_daemon(&control, url);
+    let s = bridge(&d, Client::named("claude-code")).await;
+    let fake = format!("python3 {}", agentd::fake());
+    let cos = json!({ "agent": "claude", "command": fake, "character": "cos", "prompt": "", "project": "prj_2" });
+    let block = start_chief_with(&s, cos).await["block"].as_u64().unwrap();
+    let config = d.get("/api/panes").as_array().unwrap().iter().find(|p| p["id"] == block).cloned().unwrap();
+    assert!(!config.to_string().contains("chc_"), "no credential in its config: {config}");
+    let post = json!({ "room": "dm_staff2", "text": "hi" });
+
+    // Its own block's calls carry its credential, minted once.
+    let me = as_block(&d, block).await;
+    for _ in 0..2 {
+        let r = call(&me, "post_thread", post.clone()).await;
+        assert!(!r.to_string().contains("chc_"), "never in an answer: {r}");
+    }
+    let minted = control.minted.lock().unwrap().clone();
+    assert_eq!(minted, [json!({ "character": "chr_prj_2", "zone": "team:t1", "session": "Chief of staff · chr_a" })]);
+    // The owner's own calls, and another agent block's, are the machine's.
+    call(&s, "post_thread", post.clone()).await;
+    let other = call(&s, "start_agent", json!({ "agent": "claude", "command": fake, "prompt": "hi" })).await;
+    let other = as_block(&d, other["block"].as_u64().unwrap()).await;
+    call(&other, "post_thread", post.clone()).await;
+    let carried = std::mem::take(&mut *control.carried.lock().unwrap());
+    assert_eq!(carried, [Some("chc_1".to_owned()), Some("chc_1".to_owned()), None, None]);
+
+    // Closing its block revokes its credential.
+    call(&s, "close", json!({ "pane": block })).await;
+    let revoked = || control.revoked.lock().unwrap().clone();
+    for _ in 0..100 {
+        if !revoked().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(revoked(), [json!({ "character": "chr_prj_2", "zone": "team:t1" })]);
+
+    // Started again, a mint control refuses refuses the call: it isn't sent
+    // as the machine.
+    control.mint_status.store(403, Relaxed);
+    let cos = json!({ "agent": "claude", "command": fake, "character": "cos", "prompt": "", "project": "prj_2" });
+    let block = start_chief_with(&s, cos).await["block"].as_u64().unwrap();
+    let me = as_block(&d, block).await;
+    let why = refused(&me, "post_thread", post.clone()).await;
+    assert!(why.contains("this character's session has no credential for its calls"), "{why}");
+    assert!(control.carried.lock().unwrap().is_empty(), "nothing posted");
+    // A control from before credentials takes it as the machine's.
+    control.mint_status.store(404, Relaxed);
+    call(&me, "post_thread", post.clone()).await;
+    assert_eq!(*control.carried.lock().unwrap(), [None]);
+    me.cancel().await.unwrap();
+    other.cancel().await.unwrap();
     s.cancel().await.unwrap();
 }
 

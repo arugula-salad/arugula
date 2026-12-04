@@ -439,6 +439,65 @@
       ],
       "type": "object"
     },
+    "CharacterCredential": {
+      "description": "[`CHARACTER_CREDENTIALS`]' answer. The token is shown once: control\nkeeps its hash.",
+      "properties": {
+        "expires_at": {
+          "description": "When it stops, in ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "token": {
+          "description": "`chc_…`: what [`CHARACTER_HEADER`] carries.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "expires_at"
+      ],
+      "type": "object"
+    },
+    "CharacterCredentialAsk": {
+      "description": "[`CHARACTER_CREDENTIALS`]' body.",
+      "properties": {
+        "character": {
+          "description": "`chr_…`.",
+          "type": "string"
+        },
+        "session": {
+          "description": "Its session's name, as its row has it: this machine leads the\ncharacter's room in the zone by it.",
+          "type": "string"
+        },
+        "zone": {
+          "description": "The zone its session serves: `team:…` or `account:…`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "character",
+        "zone",
+        "session"
+      ],
+      "type": "object"
+    },
+    "CharacterCredentialRevoke": {
+      "description": "[`CHARACTER_CREDENTIALS_REVOKE`]' body.",
+      "properties": {
+        "character": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "character",
+        "zone"
+      ],
+      "type": "object"
+    },
     "ChatAsk": {
       "description": "An ask's form (Arugula #214, [`ASK`]): which repo a thread's `@arugula`\nworks in, when the project's workspaces have several and the ask named\nnone.",
       "properties": {

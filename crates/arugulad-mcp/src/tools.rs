@@ -1940,7 +1940,24 @@ pub(crate) fn read_only_tool(tool: &str) -> bool {
 }
 
 impl ToolCall<'_, '_> {
-    pub async fn dispatch(&self, name: &str, mut args: Value) -> CallToolResult {
+    /// A tool's call. An agent block that is a character's makes its calls
+    /// to control as that character (Arugula #1910): its block is known by
+    /// its own MCP token, never by a header.
+    pub async fn dispatch(&self, name: &str, args: Value) -> CallToolResult {
+        let who = self.acting().await;
+        Box::pin(arugulad_base::acting::as_character(who, self.dispatch_as(name, args))).await
+    }
+
+    /// The character this call's agent block is, with its row: what its
+    /// calls to control carry the credential of.
+    async fn acting(&self) -> Option<arugulad_base::acting::Acting> {
+        let block = self.caller.scope.block()?;
+        let c = arugulad_base::characters::of_block(self.app, block).await?;
+        let (character, zone) = c.row?;
+        Some(arugulad_base::acting::Acting { character, zone, session: c.session })
+    }
+
+    async fn dispatch_as(&self, name: &str, mut args: Value) -> CallToolResult {
         let fail = |e: String| CallToolResult::error(vec![ContentBlock::text(e)]);
         // An old name of an argument or a kind is the new one (#668),
         // before anything reads the arguments.
@@ -3799,6 +3816,11 @@ impl ToolCall<'_, '_> {
         }
         if let Some(s) = &chief_name {
             config["session"] = json!(s);
+        }
+        // Its row, so a restarted daemon still knows its character (Arugula
+        // #1910): its calls carry the character's credential. No secret.
+        if let Some(r) = &row {
+            config["character"] = json!({ "id": r.id, "template": r.template, "zone": r.zone, "project": r.project });
         }
         if let Some(c) = a.cwd.as_ref().filter(|_| a.worktree.is_none()) {
             config["cwd"] = json!(c);
