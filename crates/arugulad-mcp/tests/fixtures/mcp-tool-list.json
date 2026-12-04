@@ -7509,7 +7509,7 @@
         "readOnlyHint": false,
         "title": "Watch for something to happen"
       },
-      "description": "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It fires once, as a follow-up, unless standing: an event watch that stays live, firing at most every 5m (every) with what matched since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo with Arugula's GitHub App, else wait with pr; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why) comes back with it. This machine's own (agent.idle, pane.exited, pane.output.matched; match {\"pane\": \"4\"}) need no account. It belongs to this Claude Code session, not its pane: needs Arugula's hooks, or an agent block.\n- create {event?, every?, exclude_self?, expires?, from?, head?, match?, note?, parent?, pr?, room?, run?, scope?, session?, standing?, until?}: Make a watch on the targets above, then end your turn.\n- schedule {at?, check?, cron?, prompt?, tz?}: Wake this session on a clock with a stored prompt: cron (\"47 8 * * *\") or at (\"in 1h\") in tz, kept by session name over restarts; check: a model-free command; wakes on a change.\n- list {all?}: Live watches and schedules: this session's, or (all) this machine's.\n- cancel {all?, id?}: Cancel a watch of this session's by id, or all.\n- types: The event types create takes: each one's meaning, match fields, and whether this machine can watch it.\n- events {after?, limit?, project?, scope?, types?}: A project's event log after a number, cut at 24 KB.\n- digest {after?, max_bytes?, project?, scope?}: What's new for you since after (a digest's next), in a few KB: posts told to you, watch fires, merges, deploys, issues, asks answered, what's live.",
+      "description": "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It fires once, as a follow-up, unless standing: an event watch that stays live, firing at most every 5m (every) with what matched since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo with Arugula's GitHub App, else wait with pr; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why) comes back with it. This machine's own (agent.idle, pane.exited, pane.output.matched; match {\"pane\": \"4\"}) need no account. It's this Claude Code session's, not its pane's: needs Arugula's hooks, or an agent block.\n- create {event?, every?, exclude_self?, expires?, from?, head?, match?, note?, parent?, pr?, room?, run?, scope?, session?, standing?, until?}: Make a watch on the targets above.\n- schedule {at?, check?, cron?, prompt?, tz?}: Wake this session on a clock with a stored prompt: cron (\"47 8 * * *\") or at (\"in 1h\") in tz, kept by session name over restarts; check: a model-free command; wakes on a change.\n- list {all?}: Live watches and schedules: this session's, or (all) this machine's.\n- cancel {all?, id?}: Cancel a watch of this session's by id, or all.\n- types: The event types create takes: meaning, match fields, and whether this machine can watch each.\n- events {after?, limit?, project?, scope?, types?}: A project's event log after a number, cut at 24 KB.\n- digest {after?, max_bytes?, project?, scope?}: What's new for you since after (a digest's next), in a few KB: what's told you, merges, deploys, issues, what's live.\n- claim {key, for?, release?}: Claim work before acting, so your character's other sessions don't.",
       "inputSchema": {
         "$defs": {
           "PrList": {
@@ -7595,6 +7595,14 @@
               "null"
             ]
           },
+          "for": {
+            "default": null,
+            "description": "claim: How long it holds: a number and m or h (default 1h, at most 24h).\nClaim again to renew it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "from": {
             "default": null,
             "description": "create: With room: only a reply by this person (login or name).",
@@ -7619,6 +7627,10 @@
               "null"
             ]
           },
+          "key": {
+            "description": "claim: What you claim, the thing itself: #12, owner/repo#34, brd_…, or a\npost's room and seq.",
+            "type": "string"
+          },
           "kind": {
             "description": "Which one (see the tool's description).",
             "enum": [
@@ -7628,7 +7640,8 @@
               "cancel",
               "types",
               "events",
-              "digest"
+              "digest",
+              "claim"
             ],
             "type": "string"
           },
@@ -7701,6 +7714,11 @@
             "default": "",
             "description": "schedule: What this session is told each time it fires: its instructions, up\nto 8000 characters.",
             "type": "string"
+          },
+          "release": {
+            "default": false,
+            "description": "claim: Let go of your claim instead, once the work is done.",
+            "type": "boolean"
           },
           "room": {
             "default": null,

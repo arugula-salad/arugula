@@ -2,12 +2,14 @@
 //! #1910, aru-145), so the platform checks the character's grants on them,
 //! never more than its owner's role, and not the machine's.
 //!
-//! - **Minted per (character, zone)** when its session first calls control,
-//!   by this machine, signed as itself (`CHARACTER_CREDENTIALS`): control
-//!   gives one only to the machine leading the character's room in the zone
-//!   under the session's name. It's short-lived, and minted again at half
-//!   its life. One is live per (character, zone): a new one, here or on
-//!   another machine, revokes the one before.
+//! - **Minted per (character, zone, session)** when its session first
+//!   calls control, by this machine, signed as itself
+//!   (`CHARACTER_CREDENTIALS`): control gives one only to the machine
+//!   leading the character's room in the zone under the session's name.
+//!   It's short-lived, and minted again at half its life. One is live per
+//!   (character, zone, session): a new one, here or on another machine,
+//!   revokes the one before, and the character's other sessions in the
+//!   zone (Arugula #1914) keep theirs.
 //! - **Carried by the daemon alone.** It's kept in memory here, never on
 //!   disk, in a block's config, the agent's environment, its prompt or a
 //!   tool's answer, nor in a log. An agent block's MCP call runs inside
@@ -77,9 +79,8 @@ pub fn current() -> Option<Acting> {
 /// before credentials, before it's asked again.
 const OLD_CONTROL: Duration = Duration::from_secs(600);
 
-/// A credential held for one (character, zone).
+/// A credential held for one (character, zone, session).
 struct Held {
-    session: String,
     token: String,
     /// When control said it stops, in ms.
     expires_at: u64,
@@ -87,11 +88,11 @@ struct Held {
     renew_at: u64,
 }
 
-/// This machine's characters' credentials, by (character, zone). Memory
-/// only.
+/// This machine's characters' credentials, by (character, zone, session).
+/// Memory only.
 #[derive(Default)]
 pub struct Credentials {
-    held: Mutex<HashMap<(String, String), Held>>,
+    held: Mutex<HashMap<Acting, Held>>,
     /// Control answered the mint 404 until then: it's from before
     /// credentials.
     old_control: Mutex<Option<Instant>>,
@@ -101,35 +102,31 @@ pub struct Credentials {
 }
 
 impl Credentials {
-    /// The token for `a`, if one is held, is `a`'s session's, and isn't
-    /// due to be minted again at `now`.
+    /// The token for `a`, if one is held and isn't due to be minted again
+    /// at `now`.
     pub fn fresh(&self, a: &Acting, now: u64) -> Option<String> {
         let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        let h = held.get(&(a.character.clone(), a.zone.clone()))?;
-        (h.session == a.session && now < h.renew_at && now < h.expires_at).then(|| h.token.clone())
+        let h = held.get(a)?;
+        (now < h.renew_at && now < h.expires_at).then(|| h.token.clone())
     }
 
     /// Keep what control minted for `a` at `now`.
     pub fn keep(&self, a: &Acting, c: CharacterCredential, now: u64) {
         let renew_at = now + c.expires_at.saturating_sub(now) / 2;
-        let h = Held { session: a.session.clone(), token: c.token, expires_at: c.expires_at, renew_at };
-        self.held.lock().unwrap_or_else(PoisonError::into_inner).insert((a.character.clone(), a.zone.clone()), h);
+        let h = Held { token: c.token, expires_at: c.expires_at, renew_at };
+        self.held.lock().unwrap_or_else(PoisonError::into_inner).insert(a.clone(), h);
     }
 
     /// Forget `a`'s credential: control refused it.
     pub fn forget(&self, a: &Acting) {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner).remove(&(a.character.clone(), a.zone.clone()));
+        self.held.lock().unwrap_or_else(PoisonError::into_inner).remove(a);
     }
 
-    /// Forget the credentials `session` held, answering each one's
-    /// (character, zone).
-    pub fn forget_session(&self, session: &str) -> Vec<(String, String)> {
+    /// Forget the credentials `session` held, answering whose each was.
+    pub fn forget_session(&self, session: &str) -> Vec<Acting> {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        let gone: Vec<(String, String)> = held
-            .iter()
-            .filter(|(_, h)| h.session.eq_ignore_ascii_case(session.trim()))
-            .map(|(k, _)| k.clone())
-            .collect();
+        let gone: Vec<Acting> =
+            held.keys().filter(|a| a.session.eq_ignore_ascii_case(session.trim())).cloned().collect();
         for k in &gone {
             held.remove(k);
         }
@@ -163,8 +160,8 @@ pub fn closed(rt: &tokio::runtime::Handle, session: Option<&str>) {
         return;
     }
     crate::task::spawn_on(rt, async move {
-        for (character, zone) in gone {
-            control.revoke_character(&character, &zone).await;
+        for a in gone {
+            control.revoke_character(&a).await;
         }
     });
 }
@@ -201,10 +198,21 @@ mod tests {
         c.keep(&a("Chief of staff · chr_1"), cred("chc_x", 10), 0);
         let other = Acting { character: "chr_2".into(), zone: "account:a".into(), session: "Scribe · chr_2".into() };
         c.keep(&other, cred("chc_y", 10), 0);
-        assert_eq!(c.forget_session(" chief of staff · chr_1 "), vec![("chr_1".to_owned(), "team:t".to_owned())]);
+        assert_eq!(c.forget_session(" chief of staff · chr_1 "), vec![a("Chief of staff · chr_1")]);
         assert_eq!(c.fresh(&a("Chief of staff · chr_1"), 1), None);
         assert_eq!(c.fresh(&other, 1).as_deref(), Some("chc_y"));
         assert!(c.forget_session("nobody").is_empty());
+    }
+
+    #[test]
+    fn two_sessions_of_one_character_in_a_zone_each_keep_their_own() {
+        let c = Credentials::default();
+        c.keep(&a("Chief of staff · prj_a"), cred("chc_a", 3_600_000), 0);
+        c.keep(&a("Chief of staff · prj_b"), cred("chc_b", 3_600_000), 0);
+        assert_eq!(c.fresh(&a("Chief of staff · prj_a"), 1).as_deref(), Some("chc_a"));
+        assert_eq!(c.fresh(&a("Chief of staff · prj_b"), 1).as_deref(), Some("chc_b"));
+        assert_eq!(c.forget_session("Chief of staff · prj_b"), vec![a("Chief of staff · prj_b")]);
+        assert_eq!(c.fresh(&a("Chief of staff · prj_a"), 1).as_deref(), Some("chc_a"), "the other session's stays");
     }
 
     #[test]

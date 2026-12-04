@@ -3678,13 +3678,18 @@ impl Control {
         }
     }
 
-    /// Revoke the (character, zone)'s credential at control: its session
-    /// closed. Only logged when control can't.
-    pub async fn revoke_character(&self, character: &str, zone: &str) {
-        let body = wire::sessions::CharacterCredentialRevoke { character: character.to_owned(), zone: zone.to_owned() };
+    /// Revoke `a`'s credential at control: its session closed. Only that
+    /// session's goes (Arugula #1914). Only logged when control can't.
+    pub async fn revoke_character(&self, a: &Acting) {
+        let body = wire::sessions::CharacterCredentialRevoke {
+            character: a.character.clone(),
+            zone: a.zone.clone(),
+            session: Some(a.session.clone()),
+        };
         let body = serde_json::to_value(&body).unwrap_or_default();
         let sent = self.cloud_patient(reqwest::Method::POST, wire::sessions::CHARACTER_CREDENTIALS_REVOKE, Some(&body));
         if let Err(e) = crate::acting::as_machine(sent).await {
+            let (character, zone) = (&a.character, &a.zone);
             info!(%character, %zone, error = ?e, "couldn't revoke a character's credential: it lapses on its own");
         }
     }

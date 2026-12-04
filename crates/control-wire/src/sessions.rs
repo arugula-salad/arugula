@@ -566,8 +566,10 @@ pub struct AgentCharacter {
 /// grants on its session's calls, not the machine's. The machine that
 /// leads the character's room in the zone, under the session's name,
 /// `POST`s a [`CharacterCredentialAsk`], signed as itself, and is answered
-/// a [`CharacterCredential`]. One is live per (character, zone): a new one
-/// revokes the one before, wherever it was minted.
+/// a [`CharacterCredential`]. One is live per (character, zone, session):
+/// a new one revokes the one before, wherever it was minted, so a session
+/// that moved leaves the old machine nothing, while the character's other
+/// sessions in the zone (Arugula #1914) keep theirs.
 pub const CHARACTER_CREDENTIALS: &str = "/api/daemon/characters/credentials";
 
 /// Revoke a (character, zone)'s live credential, minted for this machine:
@@ -622,6 +624,98 @@ impl std::fmt::Debug for CharacterCredential {
 pub struct CharacterCredentialRevoke {
     pub character: String,
     pub zone: String,
+    /// The session that stood down or closed (Arugula #1914): only its
+    /// credential goes. None from a daemon from before: the (character,
+    /// zone)'s that this machine holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+}
+
+/// A character's claim on a piece of work (Arugula #1914, aru-145): when it
+/// runs as several sessions in one zone, sharing its notes, one claims a
+/// thing (an issue, a PR, a board, a post) before it acts on it, so two of
+/// them never act on the same thing. `POST` a [`CharacterClaimAsk`] with the
+/// session's character credential ([`CHARACTER_HEADER`]), answered a
+/// [`CharacterClaim`]. Keyed by (character, key): the first session to
+/// claim it holds it until it lapses or lets it go, and the same session
+/// claiming again renews it. A call that isn't a character's is refused.
+pub const CHARACTER_CLAIMS: &str = "/api/daemon/characters/claims";
+
+/// The longest key a claim takes, in bytes.
+pub const CLAIM_KEY_MAX: usize = 200;
+
+/// How long a claim holds unless told: an hour.
+pub const CLAIM_FOR_DEFAULT_MS: u64 = 60 * 60 * 1000;
+
+/// The longest a claim holds: a day.
+pub const CLAIM_FOR_MAX_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// [`CHARACTER_CLAIMS`]' body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CharacterClaimAsk {
+    /// What it claims, trimmed, at most [`CLAIM_KEY_MAX`] bytes: the thing
+    /// itself, as `#12`, `owner/repo#34`, `brd_…` or a post's room and seq.
+    pub key: String,
+    /// How long it holds, in ms: [`CLAIM_FOR_DEFAULT_MS`] unless given, at
+    /// most [`CLAIM_FOR_MAX_MS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_ms: Option<u64>,
+    /// Let go of the session's own claim instead. Another session's is
+    /// left as it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub release: bool,
+}
+
+/// [`CHARACTER_CLAIMS`]' answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CharacterClaim {
+    pub key: String,
+    /// Whether the calling session holds it now: claimed or renewed. False
+    /// when another holds it, and after a release.
+    pub claimed: bool,
+    /// The session that holds it, the caller's own included; none once
+    /// it's let go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<crate::chat::ChatRoomLead>,
+    /// When the claim lapses, in ms since the epoch; 0 when none holds it.
+    #[serde(default)]
+    pub until: u64,
+}
+
+/// A claim's `for_ms`, as control holds it: the default when none is
+/// given, at least a minute and at most [`CLAIM_FOR_MAX_MS`].
+pub fn claim_for_ms(asked: Option<u64>) -> u64 {
+    asked.unwrap_or(CLAIM_FOR_DEFAULT_MS).clamp(60_000, CLAIM_FOR_MAX_MS)
+}
+
+/// A claim's `for` as an agent says it: a number and m or h, like `30m`,
+/// from a minute to [`CLAIM_FOR_MAX_MS`].
+pub fn claim_for_word(word: &str) -> Result<u64, String> {
+    let w = word.trim();
+    let (n, unit) = w.split_at(w.find(|c: char| !c.is_ascii_digit()).unwrap_or(w.len()));
+    let n: u64 = n.parse().map_err(|_| format!("for {w}: a number and m or h, like 30m"))?;
+    let ms = match unit.trim() {
+        "m" => n * 60_000,
+        "h" => n * 3_600_000,
+        _ => return Err(format!("for {w}: a number and m or h, like 30m")),
+    };
+    match ms {
+        ms if ms < 60_000 => Err(format!("for {w}: at least 1m")),
+        ms if ms > CLAIM_FOR_MAX_MS => Err(format!("for {w}: at most 24h")),
+        ms => Ok(ms),
+    }
+}
+
+/// A claim's key as control keeps it: trimmed, not empty, at most
+/// [`CLAIM_KEY_MAX`] bytes, or why not.
+pub fn claim_key(key: &str) -> Result<&str, String> {
+    match key.trim() {
+        "" => Err("give key: what you claim, as #12, owner/repo#34, brd_… or a room and seq".into()),
+        k if k.len() > CLAIM_KEY_MAX => Err(format!("key is {} bytes: at most {CLAIM_KEY_MAX}", k.len())),
+        k => Ok(k),
+    }
 }
 
 /// The characters that are members of a project (Arugula #1908, aru-145):
@@ -1670,6 +1764,24 @@ pub struct AgentSessionsWaited {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_claim_holds_a_minute_to_a_day() {
+        assert_eq!(claim_for_ms(None), CLAIM_FOR_DEFAULT_MS);
+        assert_eq!(claim_for_ms(Some(1)), 60_000);
+        assert_eq!(claim_for_ms(Some(u64::MAX)), CLAIM_FOR_MAX_MS);
+        assert_eq!(claim_for_word(" 30m "), Ok(30 * 60_000));
+        assert_eq!(claim_for_word("24h"), Ok(CLAIM_FOR_MAX_MS));
+        assert!(claim_for_word("25h").is_err());
+        assert!(claim_for_word("0m").is_err());
+        assert!(claim_for_word("2d").is_err());
+        assert_eq!(claim_key("  #12 "), Ok("#12"));
+        assert!(claim_key(" ").is_err());
+        assert!(claim_key(&"x".repeat(CLAIM_KEY_MAX + 1)).is_err());
+        // A release says only what it lets go.
+        let ask = CharacterClaimAsk { key: "#12".into(), for_ms: None, release: false };
+        assert_eq!(serde_json::to_value(&ask).unwrap(), serde_json::json!({ "key": "#12" }));
+    }
 
     /// As `web/src/shared/chief-of-staff.ts` reads it.
     #[test]

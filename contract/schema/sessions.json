@@ -60,6 +60,17 @@
           "default": "",
           "type": "string"
         },
+        "home": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatRoomHome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A character's room that isn't its home in its zone (Arugula #1914,\naru-145): the home, where the zone's notes Doc is pinned and whose\nlead keeps the zone's doorbells and rituals. None for the home\nitself, and for any room that isn't a character's."
+        },
         "id": {
           "type": "string"
         },
@@ -439,6 +450,67 @@
       ],
       "type": "object"
     },
+    "CharacterClaim": {
+      "description": "[`CHARACTER_CLAIMS`]' answer.",
+      "properties": {
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatRoomLead"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session that holds it, the caller's own included; none once\nit's let go."
+        },
+        "claimed": {
+          "description": "Whether the calling session holds it now: claimed or renewed. False\nwhen another holds it, and after a release.",
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string"
+        },
+        "until": {
+          "default": 0,
+          "description": "When the claim lapses, in ms since the epoch; 0 when none holds it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "claimed"
+      ],
+      "type": "object"
+    },
+    "CharacterClaimAsk": {
+      "description": "[`CHARACTER_CLAIMS`]' body.",
+      "properties": {
+        "for_ms": {
+          "description": "How long it holds, in ms: [`CLAIM_FOR_DEFAULT_MS`] unless given, at\nmost [`CLAIM_FOR_MAX_MS`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "What it claims, trimmed, at most [`CLAIM_KEY_MAX`] bytes: the thing\nitself, as `#12`, `owner/repo#34`, `brd_…` or a post's room and seq.",
+          "type": "string"
+        },
+        "release": {
+          "description": "Let go of the session's own claim instead. Another session's is\nleft as it is.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
     "CharacterCredential": {
       "description": "[`CHARACTER_CREDENTIALS`]' answer. The token is shown once: control\nkeeps its hash.",
       "properties": {
@@ -487,6 +559,13 @@
       "properties": {
         "character": {
           "type": "string"
+        },
+        "session": {
+          "description": "The session that stood down or closed (Arugula #1914): only its\ncredential goes. None from a daemon from before: the (character,\nzone)'s that this machine holds.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "zone": {
           "type": "string"
@@ -789,6 +868,32 @@
         "sessions",
         "why",
         "state"
+      ],
+      "type": "object"
+    },
+    "ChatRoomHome": {
+      "description": "A character's home in its zone ([`AgentRoom::home`]): its room, its\nname and the session leading it, if one does.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "lead": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatRoomLead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
       ],
       "type": "object"
     },
