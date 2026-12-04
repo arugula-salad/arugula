@@ -170,8 +170,8 @@ pub async fn start_session(app: &Arc<App>, ask: Ask, workspace: &str) -> Result<
     };
     // Asleep, the platform's job for the session wakes its box, and the
     // box takes it once it's up (Arugula #1876): the start says so.
-    let mut asleep = matches!(w.state.as_str(), "paused" | "waking")
-        || (w.state == "ready" && !machine_online(app, &machine).await);
+    let mut asleep =
+        matches!(w.state.as_str(), "paused" | "waking") || (w.state == "ready" && !machine_online(app, &machine).await);
     // Opening it wakes one whose daemon didn't dial in once more, disk and
     // all; control answers `failed` still when that's not it.
     if w.state == "failed" {
