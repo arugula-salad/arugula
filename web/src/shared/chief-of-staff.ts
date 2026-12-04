@@ -5,13 +5,19 @@
 // project's name>", else "Chief of staff", never the id; a project's own
 // pages say "Chief of staff" alone (shownSession, Arugula #1561). Only a
 // chief of staff's: every other session shows as it's named. Display only:
-// match and route by the name itself.
+// match and route by the name itself. A session the project's character
+// list names (./characters.ts, Arugula #1908) reads by its row: its
+// template's title and its project; the name's shape is the fallback.
+
+import { characterOf, characterTitle, COS } from "./characters.ts";
 
 const CHIEF = /^Chief of staff · (prj_[A-Za-z0-9]+)$/;
 
 /** The project a chief of staff's session name is by, or null for any
  * other session's name. */
 export function chiefProject(session: string | null | undefined): string | null {
+  const row = characterOf(session);
+  if (row) return row.template === COS ? row.project : null;
   return (session && CHIEF.exec(session)?.[1]) || null;
 }
 
@@ -23,6 +29,8 @@ const CHIEF_SHOWN = /^(?:Chief of staff · .+|chief-of-staff(?:-.+)?)$/;
  * the project's (Arugula #1561): a chief of staff's is "Chief of staff",
  * any other as it is. */
 export function shownSession(name: string): string {
+  const row = characterOf(name);
+  if (row) return characterTitle(row.template);
   return CHIEF_SHOWN.test(name) ? "Chief of staff" : name;
 }
 
@@ -30,8 +38,10 @@ export function shownSession(name: string): string {
  * staff's by its project's name, when `projectName` knows it, else "Chief
  * of staff"; any other as it is. */
 export function sessionLabel(session: string, projectName?: (id: string) => string | undefined): string {
-  const project = chiefProject(session);
+  const row = characterOf(session);
+  const project = row ? row.project : chiefProject(session);
   if (!project) return session;
+  const title = characterTitle(row?.template ?? COS);
   const name = projectName?.(project)?.trim();
-  return name ? `Chief of staff · ${name}` : "Chief of staff";
+  return name ? `${title} · ${name}` : title;
 }

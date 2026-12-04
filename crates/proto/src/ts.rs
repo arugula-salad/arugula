@@ -181,6 +181,8 @@ fn generate() -> String {
         c.visit::<ChatSavedDone>();
         c.visit::<ChatTyping>();
     }
+    // A project's member characters (Arugula #1908).
+    c.visit::<arugula_control_wire::sessions::ProjectCharacters>();
     // The platform page's projects (M150).
     c.visit::<arugula_control_wire::projects::Projects>();
     {

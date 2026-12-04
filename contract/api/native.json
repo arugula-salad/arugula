@@ -695,6 +695,10 @@
       "request": "NewBoard",
       "response": "BoardView"
     },
+    "GET /api/projects/{project}/characters": {
+      "handler": "crates/platform-chat/src/chat/character_list.rs#list",
+      "response": "ProjectCharacters"
+    },
     "GET /api/projects/{project}/docs": {
       "handler": "crates/platform/src/project_docs.rs#list_route",
       "response": "DocList"

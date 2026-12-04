@@ -5229,6 +5229,55 @@
         }
       }
     },
+    "/api/projects/{project}/characters": {
+      "get": {
+        "operationId": "GET_api_projects_project_characters",
+        "x-arugula-clients": [
+          "page",
+          "native"
+        ],
+        "security": [
+          {
+            "deviceSignature": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectCharacters"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/projects/{project}/docs": {
       "get": {
         "operationId": "GET_api_projects_project_docs",
@@ -14210,6 +14259,69 @@
         "required": [
           "id",
           "name"
+        ],
+        "type": "object"
+      },
+      "ProjectCharacter": {
+        "description": "One member character of a project: its row as the owner's machine knows\nit from `AGENT_CHARACTERS` (Arugula #1907), the same fields by the same\nnames, and whose it is. Never its home room: that's a DM of its owner's.",
+        "properties": {
+          "id": {
+            "description": "`chr_…`.",
+            "type": "string"
+          },
+          "mine": {
+            "default": false,
+            "description": "Whether it's the reader's own.",
+            "type": "boolean"
+          },
+          "owner": {
+            "description": "Its owner: `account:…` or `team:…`.",
+            "type": "string"
+          },
+          "owner_name": {
+            "description": "Its owner's name as people read it: a person's, or a team's.",
+            "type": "string"
+          },
+          "project": {
+            "description": "The project asked about.",
+            "type": "string"
+          },
+          "session": {
+            "description": "Its session's name for this zone, as stored: `Chief of staff ·\nprj_…` for a chief of staff from before rows.",
+            "type": "string"
+          },
+          "template": {
+            "description": "Its template's word (`cos`): its title is the template's.",
+            "type": "string"
+          },
+          "zone": {
+            "description": "The zone its session for this project serves: the project's owner,\n`team:…` or `account:…`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "template",
+          "zone",
+          "project",
+          "session",
+          "owner",
+          "owner_name"
+        ],
+        "type": "object"
+      },
+      "ProjectCharacters": {
+        "description": "[`PROJECT_CHARACTERS`]' answer: the reader's own first, then by\ntemplate and owner.",
+        "properties": {
+          "characters": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectCharacter"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "characters"
         ],
         "type": "object"
       },

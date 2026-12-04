@@ -6139,6 +6139,53 @@ source?: BoardSource,
 lead?: BoardLead, };
 
 /**
+ * One member character of a project: its row as the owner's machine knows
+ * it from `AGENT_CHARACTERS` (Arugula #1907), the same fields by the same
+ * names, and whose it is. Never its home room: that's a DM of its owner's.
+ */
+export type ProjectCharacter = { 
+/**
+ * `chr_…`.
+ */
+id: string, 
+/**
+ * Its template's word (`cos`): its title is the template's.
+ */
+template: string, 
+/**
+ * The zone its session for this project serves: the project's owner,
+ * `team:…` or `account:…`.
+ */
+zone: string, 
+/**
+ * The project asked about.
+ */
+project: string, 
+/**
+ * Its session's name for this zone, as stored: `Chief of staff ·
+ * prj_…` for a chief of staff from before rows.
+ */
+session: string, 
+/**
+ * Its owner: `account:…` or `team:…`.
+ */
+owner: string, 
+/**
+ * Its owner's name as people read it: a person's, or a team's.
+ */
+owner_name: string, 
+/**
+ * Whether it's the reader's own.
+ */
+mine: boolean, };
+
+/**
+ * [`PROJECT_CHARACTERS`]' answer: the reader's own first, then by
+ * template and owner.
+ */
+export type ProjectCharacters = { characters: Array<ProjectCharacter>, };
+
+/**
  * `POST /api/projects` (Arugula #892): a new project. Only a team's owners
  * make one for the team; anyone makes their own. Who may read and write it
  * is its owner's: a team's roles, or only its person.
