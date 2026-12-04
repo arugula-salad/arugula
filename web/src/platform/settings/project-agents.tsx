@@ -8,6 +8,10 @@
 // (./section), each drawn where `show` says (Arugula #1105: the tokens in
 // Agents, the secrets in Secrets and environments): the tokens as cards,
 // as /settings's are (the bar: live or revoked), and the secrets as rows.
+// Beside the tokens, the characters with powers over the project (someone's
+// chief of staff, Arugula #1929), from the Access view's rows (which give an
+// owner their ids), each with the same revoke: its owner's machines' later
+// grants here don't give it back.
 
 import { Card } from "../../shared/ui/card";
 import { useEffect, useState } from "preact/hooks";
@@ -17,7 +21,8 @@ import { Time } from "../../shared/ui/time";
 import type { PlatformProject } from "../session";
 import { names } from "../links";
 import { follow, pathOf } from "../router";
-import { reachOf, type AgentToken } from "./agent-tokens";
+import { POWER_WORDS, reachOf, type AgentToken } from "./agent-tokens";
+import { subjectLabel, type AccessView } from "./access";
 import { roleIn } from "./environments";
 import { Section } from "../../shared/ui/settings-section";
 import { plural } from "./summary";
@@ -59,8 +64,35 @@ type Grant = {
 };
 type Clients = { clients: string[]; apps: { client: string; app: string; title: string }[]; grants?: Grant[] };
 
-export function ProjectAgents({ p, show }: { p: PlatformProject; show: "tokens" | "secrets" }) {
+/** A character with powers over the project (Arugula #1929): its Access
+ * rows, gathered by its `chr_` id. */
+export type CharacterOver = { id: string; name: string | null; label: string; owner: string; powers: string[]; since: number };
+
+/** The Access view's character rows, one per character, by first grant. */
+export function charactersOf(v: Pick<AccessView, "powers">): CharacterOver[] {
+  const by = new Map<string, CharacterOver>();
+  for (const g of v.powers.grants) {
+    if (g.subject.kind !== "character" || !g.subject.id) continue;
+    const c = by.get(g.subject.id);
+    const owner = g.owner.former ? "a former member" : (g.owner.name ?? g.owner.account ?? "someone");
+    if (c) {
+      c.powers.push(g.power);
+      c.since = Math.min(c.since, g.created_at);
+    } else by.set(g.subject.id, { id: g.subject.id, name: g.subject.name, label: subjectLabel(g), owner, powers: [g.power], since: g.created_at });
+  }
+  return [...by.values()].sort((a, b) => a.since - b.since || a.id.localeCompare(b.id));
+}
+
+/** "Read threads, write issues": what a character may do here. */
+function powersLine(c: CharacterOver): string {
+  const line = c.powers.map((p) => POWER_WORDS[p] ?? p).join(", ");
+  return line.charAt(0).toUpperCase() + line.slice(1);
+}
+
+export function ProjectAgents({ p, show }: { p: PlatformProject; show: "tokens" | "characters" | "secrets" }) {
   const [tokens, setTokens] = useState<Over[] | null>(null);
+  const [characters, setCharacters] = useState<CharacterOver[] | null>(null);
+  const [revokingChr, setRevokingChr] = useState<CharacterOver | null>(null);
   const [secrets, setSecrets] = useState<{ secrets: Secret[]; max: number } | null>(null);
   const [clients, setClients] = useState<Clients | null>(null);
   const [err, setErr] = useState("");
@@ -75,7 +107,9 @@ export function ProjectAgents({ p, show }: { p: PlatformProject; show: "tokens" 
   const load = () =>
     (show === "tokens"
       ? call<{ tokens: Over[] }>(`${base}/agent-tokens`).then((t) => setTokens(t.tokens))
-      : Promise.all([call<{ secrets: Secret[]; max: number }>(`${base}/secrets`), call<Clients>(`${base}/clients`).catch(() => null)]).then(([s, c]) => {
+      : show === "characters"
+        ? call<AccessView>(`${base}/grants`).then((v) => setCharacters(charactersOf(v)))
+        : Promise.all([call<{ secrets: Secret[]; max: number }>(`${base}/secrets`), call<Clients>(`${base}/clients`).catch(() => null)]).then(([s, c]) => {
           setSecrets(s);
           setClients(c);
         })
@@ -125,10 +159,81 @@ export function ProjectAgents({ p, show }: { p: PlatformProject; show: "tokens" 
     }
     await load();
   };
+  const revokeCharacter = async (id: string) => {
+    setErr("");
+    try {
+      await call(`${base}/characters/${encodeURIComponent(id)}/revoke`, {});
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    await load();
+  };
   // Where an owner makes their own tokens: the account's settings, at
   // that section (UI audit #166).
   const own = pathOf({ page: "settings", scope: "you", section: "connected" }, names);
-  const failed = err && (show === "tokens" ? tokens : secrets) === null ? "Couldn't load" : undefined;
+  const failed = err && (show === "tokens" ? tokens : show === "characters" ? characters : secrets) === null ? "Couldn't load" : undefined;
+  if (show === "characters")
+    return (
+      <Section
+        id="project-characters"
+        title="Characters"
+        summary={characters ? (characters.length ? plural(characters.length, "character") : "no characters") : failed}
+        count={characters?.length}
+        hooks={{ "data-project-characters": "" }}
+        lede="Every character with powers over this project, whoever keeps it: someone's chief of staff, say."
+        more={
+          <p>
+            Revoke takes a character's reach over this project back at once, and its owner's machines' later grants here don't give it back; its
+            owner keeps it for the rest.
+          </p>
+        }
+      >
+        {characters?.length === 0 && <p class="dim">None yet.</p>}
+        {characters?.length ? (
+          <ul class="platform-list card-list settings-cards agent-tokens">
+            {characters.map((c) => (
+              <Card as="li" key={c.id} tone="accent" data-project-character={c.id}>
+                <div class="card-head">
+                  <b class="card-title big">
+                    <bdi>{c.name ?? "A removed character"}</bdi>
+                  </b>
+                  <span class="dim">
+                    <bdi>{c.label}</bdi>
+                  </span>
+                  <span class="settings-card-act">
+                    <button class="secondary danger small" data-project-character-revoke={c.id} onClick={() => setRevokingChr(c)}>
+                      Revoke
+                    </button>
+                  </span>
+                </div>
+                <span class="agent-token-reach">{powersLine(c)}</span>
+                <span class="dim">
+                  Here since <Time at={c.since} />
+                </span>
+              </Card>
+            ))}
+          </ul>
+        ) : null}
+        {revokingChr && (
+          <ConfirmRemove
+            title={`Revoke ${revokingChr.label} here?`}
+            label="Revoke"
+            cancel={() => setRevokingChr(null)}
+            go={() => {
+              const id = revokingChr.id;
+              setRevokingChr(null);
+              void revokeCharacter(id);
+            }}
+          >
+            <p>
+              It loses its reach over this project at once, and {revokingChr.owner}'s machines' later grants here don't give it back.{" "}
+              {revokingChr.owner} keeps it for the rest.
+            </p>
+          </ConfirmRemove>
+        )}
+        {err ? <p class="control-error">{err}</p> : null}
+      </Section>
+    );
   if (show === "tokens")
     return (
       <Section
