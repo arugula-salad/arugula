@@ -914,7 +914,7 @@
       "description": "One member character of a project: its row as the owner's machine knows\nit from `AGENT_CHARACTERS` (Arugula #1907), the same fields by the same\nnames, and whose it is. Never its home room: that's a DM of its owner's.",
       "properties": {
         "id": {
-          "description": "`chr_…`.",
+          "description": "`chr_…`, to its owner alone (`mine`); empty to anyone else, as a\nproject's Access view keeps a character's id from a viewer. Key a\nrow by its `session`.",
           "type": "string"
         },
         "mine": {

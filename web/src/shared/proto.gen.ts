@@ -6145,7 +6145,9 @@ lead?: BoardLead, };
  */
 export type ProjectCharacter = { 
 /**
- * `chr_…`.
+ * `chr_…`, to its owner alone (`mine`); empty to anyone else, as a
+ * project's Access view keeps a character's id from a viewer. Key a
+ * row by its `session`.
  */
 id: string, 
 /**
