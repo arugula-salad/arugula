@@ -6,9 +6,11 @@
 // more entry, never the default. The default is the machine the page is on
 // (a daemon's own page), if it can.
 //
-// Start calls `start_agent {recipe: "chief-of-staff", project}` on that
-// machine, over the page's own connection to it (`POST /api/mcp/call`, as
-// its owner, #2863), which starts the agent block and makes it the lead of
+// Start calls `start_agent {character: "cos", project}` on that machine
+// (Arugula #1907: its character's row, found or made; `recipe:
+// "chief-of-staff"` beside it is the same, for a daemon from before), over
+// the page's own connection to it (`POST /api/mcp/call`, as its owner,
+// #2863), which starts the agent block and makes it the lead of
 // the reader's staff room. Leading it needs the machine's `threads.read`
 // over the reader's DMs (the staff room is one): without it the start goes
 // on and the lead doesn't, so the tab asks for it first, on a card here,
@@ -49,7 +51,7 @@ interface ToolResult {
 async function startOn(fleet: Fleet, host: string, project: string): Promise<void> {
   const res = await fleet.request(host, "POST", "/api/mcp/call", {
     tool: "start_agent",
-    arguments: { agent: "claude", recipe: "chief-of-staff", project, prompt: "" },
+    arguments: { agent: "claude", character: "cos", recipe: "chief-of-staff", project, prompt: "" },
     client: "Overview",
   });
   const v = await res.json<ToolResult & { error?: string }>().catch(() => null);

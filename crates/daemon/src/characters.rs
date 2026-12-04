@@ -7,8 +7,8 @@
 //!
 //! - **A row** control gave for it ([`Characters::learn`]): its `chr_…`,
 //!   template and zone, keyed by (character, zone) as aru-145's Model B
-//!   has it. Nothing learns one yet: `start_agent {character}` (Arugula
-//!   #1907) will, from the row it asks control for.
+//!   has it. `start_agent {character}` (Arugula #1907) learns it from the
+//!   row it asks control for.
 //! - **A legacy name**, `Chief of staff · prj_…`
 //!   ([`legacy_character`]): the chief of staff of that project. Cloud
 //!   backfilled a row for each (#1903), so a chief of staff running from

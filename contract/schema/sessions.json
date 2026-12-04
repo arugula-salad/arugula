@@ -1,5 +1,174 @@
 {
   "$defs": {
+    "AgentCharacter": {
+      "description": "[`AGENT_CHARACTERS`]' answer: the character's row, what the daemon keys\nits session by, and the room it leads for the project, with its lead.",
+      "properties": {
+        "id": {
+          "description": "`chr_…`.",
+          "type": "string"
+        },
+        "project": {
+          "description": "The project its room is in.",
+          "type": "string"
+        },
+        "room": {
+          "$ref": "#/$defs/AgentRoom"
+        },
+        "session": {
+          "description": "Its session's name there, as stored: `Chief of staff · prj_…` for a\nchief of staff.",
+          "type": "string"
+        },
+        "template": {
+          "description": "Its template's word.",
+          "type": "string"
+        },
+        "zone": {
+          "description": "The zone the room serves: its project's owner, `team:…` or\n`account:…`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "template",
+        "zone",
+        "project",
+        "session",
+        "room"
+      ],
+      "type": "object"
+    },
+    "AgentCharacterOpen": {
+      "description": "[`AGENT_CHARACTERS`]' body: the template (`cos`) and the project it\nstarts for.",
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "template": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "template",
+        "project"
+      ],
+      "type": "object"
+    },
+    "AgentRoom": {
+      "description": "A room as a machine's agents see it.",
+      "properties": {
+        "description": {
+          "default": "",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ChatKind"
+        },
+        "last": {
+          "description": "The newest message's number, and the newest that mentions this\nmachine's agents.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "last_mention": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "lead": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatRoomLead"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session leading a staff room or an issue's thread (Arugula #1439)."
+        },
+        "name": {
+          "description": "A channel's name (without `#`), or an object thread's (`issue #12`).",
+          "type": "string"
+        },
+        "others": {
+          "default": [],
+          "description": "A DM's other people (#117): a group DM has several.",
+          "items": {
+            "$ref": "#/$defs/ChatPerson"
+          },
+          "type": "array"
+        },
+        "powers": {
+          "description": "`threads.read`, `threads.post`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "private": {
+          "default": false,
+          "description": "An invite-only channel (#118): only the owner's membership reaches\nit, so an agent sees it only when its owner is in.",
+          "type": "boolean"
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "staff": {
+          "default": false,
+          "description": "The owner's staff room (Arugula #1275).",
+          "type": "boolean"
+        },
+        "target": {
+          "description": "An object thread's global id, and its project.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "team": {
+          "description": "A channel's or DM's team.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "topic": {
+          "default": "",
+          "description": "A channel's topic and description (#119).",
+          "type": "string"
+        },
+        "with": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatPerson"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A DM's other person (the first, in a group DM)."
+        },
+        "writable": {
+          "description": "Whether its agents may post here now.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "last",
+        "powers",
+        "writable"
+      ],
+      "type": "object"
+    },
     "AgentSessionRead": {
       "description": "[`AGENT_SESSION`]'s answer: its row, its last answer whole (the\nthread's copy keeps only its end), and what its latest turn left.",
       "properties": {
@@ -384,6 +553,62 @@
       ],
       "type": "object"
     },
+    "ChatKind": {
+      "description": "What a room is.",
+      "oneOf": [
+        {
+          "const": "channel",
+          "description": "A team's, by name; its people are the team's roster.",
+          "type": "string"
+        },
+        {
+          "const": "dm",
+          "description": "Two teammates.",
+          "type": "string"
+        },
+        {
+          "const": "pane",
+          "description": "The thread about a pane, on its machine.",
+          "type": "string"
+        },
+        {
+          "const": "session",
+          "description": "The thread about a session, on its machine.",
+          "type": "string"
+        },
+        {
+          "const": "archive",
+          "description": "An old conversation brought in from a machine, read-only (M124;\nnone come in since native #203, and those that did stay).",
+          "type": "string"
+        },
+        {
+          "const": "object",
+          "description": "The thread on an object (M196), by its global id: a native issue\n(`iss_`), a mirrored GitHub PR or issue or a Plane item (`fi_`) or a hosted\nworkspace (`hw_`). Its people are its project's members. A board's\n(`brd_`) is its channel, and a project's own (`prj_`) is its\n#agents (Arugula #1536).",
+          "type": "string"
+        }
+      ]
+    },
+    "ChatPerson": {
+      "description": "Someone, as the reader sees them.",
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "dnd": {
+          "default": false,
+          "description": "They've paused their notifications (do not disturb, #115): a moon\non their avatar. Only that it's on, never until when or why.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "account",
+        "name"
+      ],
+      "type": "object"
+    },
     "ChatProposal": {
       "description": "A proposal as its card draws it ([`ChatAsk::proposal`]).",
       "properties": {
@@ -505,6 +730,26 @@
         "sessions",
         "why",
         "state"
+      ],
+      "type": "object"
+    },
+    "ChatRoomLead": {
+      "description": "The session leading a room ([`ChatRoom::lead`]): its machine, the\nmachine's name (\"\" for one that's gone) and the session's name there.",
+      "properties": {
+        "machine": {
+          "type": "string"
+        },
+        "machine_name": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine",
+        "machine_name",
+        "session"
       ],
       "type": "object"
     },

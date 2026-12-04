@@ -4276,9 +4276,14 @@ async fn an_agent_started_on_an_issue_is_on_its_row() {
 /// lead asked, as `(machine, session)`; who leads each room now; each post
 /// in one, with who led it then; each hosted session stopped, with its
 /// reason. It refuses a lead while `refuse` is set, and calls `prj_1`
-/// "Renamed crew" once `renamed` is.
+/// "Renamed crew" once `renamed` is. With `rows` set, it answers each
+/// character asked for (Arugula #1907) with `chr_<project>` and the session
+/// name `rows` holds, and keeps each ask in `asked`; without, it's a control
+/// from before rows.
 #[derive(Clone, Default)]
 struct FakeStaff {
+    rows: Arc<std::sync::Mutex<Option<String>>>,
+    asked: Arc<std::sync::Mutex<Vec<Value>>>,
     machine: Arc<std::sync::Mutex<String>>,
     leads: Arc<std::sync::Mutex<Vec<(String, String)>>>,
     lead: Arc<std::sync::Mutex<std::collections::HashMap<String, Value>>>,
@@ -4300,7 +4305,7 @@ impl FakeStaff {
 /// crew"), `dm_staff3`, with their leads.
 async fn fake_staff(f: FakeStaff) -> String {
     use arugula_control_wire::chat::{agent_messages, agent_room_lead, agent_staff_room};
-    use arugula_control_wire::sessions::agent_session_stop;
+    use arugula_control_wire::sessions::{AGENT_CHARACTERS, agent_session_stop};
     use axum::{
         Json, Router,
         extract::{Path, Query, State},
@@ -4348,8 +4353,24 @@ async fn fake_staff(f: FakeStaff) -> String {
             _ => Json(json!({ "project": "prj_1", "name": first, "home": "native" })),
         }
     };
+    let character = |State(f): State<FakeStaff>, Json(b): Json<Value>| async move {
+        f.asked.lock().unwrap().push(b.clone());
+        let Some(session) = f.rows.lock().unwrap().clone() else { return StatusCode::NOT_FOUND.into_response() };
+        let project = b["project"].as_str().unwrap_or_default();
+        let id = match project {
+            "prj_1" => "dm_staff",
+            "prj_3abcdef9" => "dm_staff3",
+            _ => "dm_staff2",
+        };
+        let row = json!({
+            "id": format!("chr_{project}"), "template": b["template"], "zone": "team:t1", "project": project,
+            "session": session, "room": room(&f, id),
+        });
+        Json(row).into_response()
+    };
     let mut app = Router::new()
         .route("/control.json", get(|| async { Json(json!({ "daemon_auth": 2 })) }))
+        .route(AGENT_CHARACTERS, post(character))
         .route("/api/daemon/trust", get(|| async { Json(json!({ "certs": [], "revocations": [] })) }))
         .route("/api/daemon/peers", get(|| async { Json(json!({})) }))
         .route("/api/daemon/push-subs", get(|| async { Json(json!({ "subs": [] })) }))
@@ -4414,9 +4435,14 @@ fn chief_args(extra: Value) -> Value {
 /// [`chief_args`] started, once the daemon has joined the fake control:
 /// until then the project can't be chosen, and nothing starts.
 async fn start_chief(s: &Session, extra: Value) -> Value {
+    start_chief_with(s, chief_args(extra)).await
+}
+
+/// `start_agent` with `args`, once the daemon has joined the fake control.
+async fn start_chief_with(s: &Session, args: Value) -> Value {
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     loop {
-        let r = call_raw(s, "start_agent", chief_args(extra.clone())).await;
+        let r = call_raw(s, "start_agent", args.clone()).await;
         if r.is_error != Some(true) {
             return r.structured_content.unwrap();
         }
@@ -4677,6 +4703,71 @@ async fn a_chief_of_staff_an_agent_starts_closes_the_old_one() {
     assert!(r["chief_of_staff"]["said"].as_str().unwrap().contains(&format!("%{second}, yours, in a moment")), "{r}");
     d.wait_for("the old one closed", || blocks() == [third]);
     assert_eq!(control.lead_of("dm_staff")["session"], "Chief of staff · prj_1");
+    s.cancel().await.unwrap();
+}
+
+/// `start_agent` `character` cos (Arugula #1907) asks control for the
+/// person's chief of staff's row in the project, found or made, and goes by
+/// it: its session is the row's, it leads the row's room, and the answer
+/// names its `chr_…`. `recipe` chief-of-staff beside it is the same start;
+/// another recipe, another character or a board with it is refused. A
+/// block here the daemon knows as the same character is the one it
+/// replaces, whatever its session was called.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn start_agent_character_goes_by_its_row() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let control = FakeStaff::default();
+    *control.rows.lock().unwrap() = Some("Chief of staff · chr_a".into());
+    let url = fake_staff(control.clone()).await;
+    let d = staff_daemon(&control, url);
+    let s = bridge(&d, Client::named("claude-code")).await;
+    let fake = format!("python3 {}", agentd::fake());
+    let cos = |extra: Value| {
+        let mut a = json!({ "agent": "claude", "command": fake, "character": "cos", "prompt": "", "project": "prj_2" });
+        a.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        a
+    };
+    let panes = || d.get("/api/panes").as_array().unwrap().len();
+    let before = panes();
+    let said = refused(&s, "start_agent", cos(json!({ "character": "scribe" }))).await;
+    assert!(said.contains("character scribe: no such character here (there's cos)"), "{said}");
+    let said = refused(&s, "start_agent", cos(json!({ "recipe": "board-lead" }))).await;
+    assert!(said.contains("character cos and recipe board-lead are two agents"), "{said}");
+    let said = refused(&s, "start_agent", cos(json!({ "board": "brd_1" }))).await;
+    assert!(said.contains("not command, character, project"), "{said}");
+    assert_eq!(panes(), before, "no pane opened");
+
+    // Its row's session, and its room's lead. Control refuses the lead
+    // here, so the second start finds this block by its row alone.
+    control.refuse.store(true, Relaxed);
+    let r = start_chief_with(&s, cos(json!({ "title": "Mine" }))).await;
+    let first = r["block"].as_u64().unwrap();
+    let c = &r["chief_of_staff"];
+    assert_eq!(
+        (&c["character"], &c["session"], &c["lead"]),
+        (&json!("chr_prj_2"), &json!("Chief of staff · chr_a"), &json!(false)),
+        "{r}"
+    );
+    assert_eq!(*control.asked.lock().unwrap().last().unwrap(), json!({ "template": "cos", "project": "prj_2" }));
+    let config = &d.get("/api/panes").as_array().unwrap().iter().find(|p| p["id"] == first).cloned().unwrap();
+    assert_eq!(config["title"], "Mine", "{config}");
+    assert!(first_prompt(&d, first).starts_with("You are this project's chief of staff"));
+
+    // The same character, under another name now: the block it replaces is
+    // the one this daemon knows by the row, and the lead is the row's room's.
+    control.refuse.store(false, Relaxed);
+    *control.rows.lock().unwrap() = Some("Chief of staff · chr_b".into());
+    let r = start_chief_with(&s, cos(json!({ "recipe": "chief-of-staff" }))).await;
+    let c = &r["chief_of_staff"];
+    assert_eq!(
+        (&c["session"], &c["lead"], &c["closed"]),
+        (&json!("Chief of staff · chr_b"), &json!(true), &json!([first])),
+        "{r}"
+    );
+    let me = control.machine.lock().unwrap().clone();
+    assert_eq!(*control.leads.lock().unwrap(), [(me, "Chief of staff · chr_b".to_owned())]);
+    assert_eq!(control.lead_of("dm_staff2")["session"], "Chief of staff · chr_b");
     s.cancel().await.unwrap();
 }
 

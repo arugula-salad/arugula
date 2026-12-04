@@ -524,6 +524,43 @@ pub fn legacy_character(session: &str) -> Option<(&'static str, &str)> {
     (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())).then_some((LEGACY_TEMPLATE, p))
 }
 
+/// A character's row as its owner's machine starts it (Arugula #1907,
+/// aru-145): `POST` an [`AgentCharacterOpen`], through the owner's grant
+/// over their DMs as `chat::agent_staff_room` is, answered an
+/// [`AgentCharacter`]. The owner's live character of the template is found,
+/// or made the first time, with its home in the project, as the staff room
+/// is made for a chief of staff.
+pub const AGENT_CHARACTERS: &str = "/api/daemon/characters";
+
+/// [`AGENT_CHARACTERS`]' body: the template (`cos`) and the project it
+/// starts for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AgentCharacterOpen {
+    pub template: String,
+    pub project: String,
+}
+
+/// [`AGENT_CHARACTERS`]' answer: the character's row, what the daemon keys
+/// its session by, and the room it leads for the project, with its lead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AgentCharacter {
+    /// `chr_…`.
+    pub id: String,
+    /// Its template's word.
+    pub template: String,
+    /// The zone the room serves: its project's owner, `team:…` or
+    /// `account:…`.
+    pub zone: String,
+    /// The project its room is in.
+    pub project: String,
+    /// Its session's name there, as stored: `Chief of staff · prj_…` for a
+    /// chief of staff.
+    pub session: String,
+    pub room: crate::chat::AgentRoom,
+}
+
 /// A session's name as people read it (web's `sessionLabel`): a chief of
 /// staff's by its project's name, when `project_name` knows it; any other
 /// as it is. Display only: match and route by the name itself.

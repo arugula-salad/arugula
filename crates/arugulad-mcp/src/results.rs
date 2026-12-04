@@ -265,6 +265,10 @@ pub struct StartedSession {
 /// the project, said.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct StartedChief {
+    /// Its character's `chr_…` (Arugula #1907), when Arugula cloud gave its
+    /// row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub character: Option<String>,
     pub project: String,
     pub session: String,
     pub lead: bool,
