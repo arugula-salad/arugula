@@ -1515,10 +1515,17 @@ fn a_turn_typed_in_the_block_is_the_sessions() {
 /// stops (not picked), the review takes its slot and runs read-only: no
 /// finish step and no push, though its agent committed, and its turn's
 /// report carries the agent's reply.
+///
+/// On a box with three session users (one from before the six), so every
+/// slot is held: with six, the review takes whichever user is free and
+/// clean when it's taken, the try's or one no session had (Arugula #1886,
+/// #1930).
 #[test]
 fn three_tries_run_at_once_and_a_review_waits() {
-    let Rig { _rt, f, marks, homes, d: _d, .. } =
-        rig_with("tries", &[("ARUGULA_HOSTED_SESSION_HARNESSES", "claude,codex")]);
+    let Rig { _rt, f, marks, homes, d: _d, .. } = rig_with(
+        "tries",
+        &[("ARUGULA_HOSTED_SESSION_HARNESSES", "claude,codex"), ("ARUGULA_HOSTED_SESSION_USERS", "ses1,ses2,ses3")],
+    );
     let step = || Some(FinishStep { command: "echo checked".into(), timeout_s: 0 });
     let (p, s1, s2, r) = (ses('4'), ses('5'), ses('6'), ses('7'));
     f.start_as(&p, "try", prompt(1, "acct1", "slowly"), step(), Some("claude"), false);
@@ -1531,12 +1538,16 @@ fn three_tries_run_at_once_and_a_review_waits() {
     // Each turn asks the gate as its own agent's.
     let gated = |agent: &str, id: &str| f.asked.lock().unwrap().contains(&json!({ "agent": agent, "session": id }));
     wait(&marks, &f, "the turns' gate", || gated("codex", &s2) && gated("claude", &s1) && gated("claude", &p));
-    // Each in a slot of its own.
+    // Each in a slot of its own: looked for in every home there is, so a
+    // session in a slot the test didn't expect says so.
     let slot = |id: &str| {
-        let held: Vec<&str> =
-            ["ses1", "ses2", "ses3"].into_iter().filter(|u| homes.join(u).join("work").join(id).exists()).collect();
+        let mut held: Vec<String> = std::fs::read_dir(&homes)
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|u| homes.join(u).join("work").join(id).exists())
+            .collect();
         assert_eq!(held.len(), 1, "{id} in {held:?}");
-        held[0]
+        held.pop().unwrap()
     };
     let mut slots = vec![slot(&p), slot(&s1), slot(&s2)];
     slots.sort();
