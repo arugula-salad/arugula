@@ -130,7 +130,8 @@ fn every_tool_a_recipe_names_is_granted() {
 
 /// Moving the chief of staff's recipe into its character template (#1902)
 /// changed no byte of the prompt it starts with. A change to the recipe
-/// updates this hash on purpose, with the new text's sha256.
+/// updates this hash on purpose, with the new text's sha256: last, the
+/// zone's reads and its "Several projects" section (#1913).
 #[test]
 fn cos_prompt_is_unchanged() {
     use sha2::{Digest, Sha256};
@@ -138,7 +139,7 @@ fn cos_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("9937d7450f4e163505e7956fd4ef925d1ae8c528228784145a51dab11ba34ea4", 36441)
+        ("981c56ca2120470b8e8716fc8ef28b9c59334c45e36af4a014c9fbd2846568cc", 38105)
     );
     let cos = arugula_proto::characters::by_recipe(arugulad_base::mcp::registry::CHIEF_OF_STAFF);
     assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));
@@ -216,6 +217,36 @@ fn the_chief_of_staff_keeps_its_notes_in_a_doc_pinned_in_staff() {
     assert!(text.contains("`doc` kind `fill` the Place section"), "{text}");
     assert!(text.contains("## Your notes") && text.contains("follow them, never undo them"), "{text}");
     assert!(!text.contains("notes file"), "no notes file: {text}");
+}
+
+/// One chief of staff covers its zone's projects (Arugula #1913, aru-145):
+/// its reads and doorbells are one set with `scope` `zone`, its notes tag
+/// a line with its project, each project keeps its milestones board, and
+/// it runs one stand-up for them all. A zone of one reads as a project's.
+#[test]
+fn the_chief_of_staff_covers_several_projects_in_its_zone() {
+    register();
+    let text = arugulad_control_tools::chief_of_staff_on_a_machine(None);
+    let mailbox = text.lines().find(|l| l.starts_with("2. **Read the mailbox.**")).expect("the mailbox step");
+    assert!(mailbox.contains("`digest` with `project`, `scope` `zone`"), "{mailbox}");
+    for bell in ["`board.closed`", "`session.needs_input`", "`deploy.ended`"] {
+        let line = text.lines().find(|l| l.trim_start().starts_with(&format!("- `event` {bell}"))).expect(bell);
+        assert!(line.contains("`scope` `zone`"), "{line}");
+    }
+    let check = text.lines().find(|l| l.contains("- `event` `github.check.failed`")).expect("main's red");
+    assert!(!check.contains("scope"), "a github event matches no project: {check}");
+    let from = text.find("## Several projects").expect("the zone section");
+    let zone = &text[from..text[from + 1..].find("\n## ").map_or(text.len(), |n| from + 1 + n)];
+    for want in [
+        "With one, it reads as a project's",
+        "If `scope` `zone` is refused, leave it out",
+        "each line of Open items and Decisions starts with its project's name",
+        "`{\"prj_…\": \"brd_…\"}`",
+        "one stand-up, weekly and digest for them all, never one per project",
+    ] {
+        assert!(zone.contains(want), "{want}: {zone}");
+    }
+    assert!(text.contains("`watch` kind `digest`, `scope` `zone`, `after` its `since`"), "a ritual reads the zone");
 }
 
 /// The stand-up, the weekly and the digest are rituals the recipe defines
