@@ -23,6 +23,13 @@ test("the chief of staff is the reader's staff room in this project", () => {
   assert.ok(!isStaffRoom({ kind: "dm", staff: false, project: P }, P));
 });
 
+test("in a personal project, the chief of staff is the one home of all the reader's personal projects (Arugula #1909)", () => {
+  const home = { kind: "dm", staff: true, project: "personal" };
+  assert.ok(isStaffRoom(home, P, true));
+  assert.ok(!isStaffRoom(home, P), "a team's project has its own");
+  assert.ok(isStaffRoom({ kind: "dm", staff: true, project: P }, P, true));
+});
+
 test("the section: staff, #agents, open boards in order with their channels if made, closed boards archived", () => {
   const rooms = [{ id: "dm_s", kind: "dm", staff: true, project: P }, obj("ob_a", P), obj("ob_b2", "brd_2"), obj("ob_x", "iss_9"), obj("ob_o", "prj_2", "prj_2")];
   const boards = [board("brd_1", "One"), board("brd_2", "Two"), board("brd_3", "Old", true), { ...board("brd_4", "Elsewhere"), project: "prj_2" }];

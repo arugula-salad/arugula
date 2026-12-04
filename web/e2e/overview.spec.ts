@@ -264,6 +264,28 @@ test.describe("on a computer", () => {
     const start = panel.locator("[data-ov-staff-start]");
     await expect(start.locator("[data-ov-staff-about]")).toContainText("An agent that keeps up with your personal projects for you");
     await expect(start.locator("[data-ov-staff-go]")).toBeVisible();
+    // Its home is the one of all the reader's personal projects: its room
+    // is in place of Start.
+    await page.evaluate(() => {
+      const room = { id: "dm_home", kind: "dm", team: null, name: "Chief of staff · Personal", machine: null, machine_name: null, target: null, project: "personal", with: null, others: [], private: false, last: 1, read: 0, unread: 1, mentions: 0, wants: 1, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true };
+      const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+      const before = window.fetch;
+      window.fetch = async (input, init) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+        if (url.pathname === "/api/chat/rooms/dm_home/messages") return json({ room, messages: [], more: false });
+        return before(input, init);
+      };
+      const c = (window as unknown as { __chat: { rooms: unknown[]; emit(): void } }).__chat;
+      c.rooms = [...c.rooms, room];
+      c.emit();
+    });
+    await expect(panel.locator('[data-ov-staff="dm_home"]')).toBeVisible();
+    await expect(start).toHaveCount(0);
+    await page.evaluate(() => {
+      const c = (window as unknown as { __chat: { rooms: { id: string }[]; emit(): void } }).__chat;
+      c.rooms = c.rooms.filter((r) => r.id !== "dm_home");
+      c.emit();
+    });
     // Moved into a team: still Start, for that project.
     const team = { ...mine, owner: { kind: "team", id: "t", name: "Crew" } };
     await page.evaluate((team) => {
