@@ -2547,6 +2547,20 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "projects": {
+          "description": "With `zone`: the projects it covered, each event's\n[`EventScope::project`] one of them.",
+          "items": {
+            "$ref": "#/$defs/ZoneProject"
+          },
+          "type": "array"
+        },
+        "zone": {
+          "description": "The zone read, `team:…` or `account:…`, when it was asked with\n[`SCOPE_ZONE`] (Arugula #1912); None for one project's.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -7211,6 +7225,31 @@
         "lane"
       ],
       "type": "string"
+    },
+    "ZoneProject": {
+      "description": "A project a zone read covered (Arugula #1912): its id and name, so each\nline can say whose it is, and in a digest what runs in its\nenvironments.",
+      "properties": {
+        "id": {
+          "description": "`prj_…`.",
+          "type": "string"
+        },
+        "live": {
+          "description": "In a digest: what runs in each of its environments now, as\n[`Digest::live`] says for one project's read.",
+          "items": {
+            "$ref": "#/$defs/LiveEnvironment"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "Its name as people read it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

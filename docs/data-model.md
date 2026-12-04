@@ -331,7 +331,7 @@ and in the CLI's help, and fails on any outside the phrases this table allows.
 | Don't say | For | Say | Allowed in |
 |---|---|---|---|
 | box, boxes | A Cloud workspace or a hosted machine | Cloud workspace, hosted machine, machine | Hud and studio apps: `hud box`, `studio app box`, `studio app's box`, `an app's box`, `a box with its own agent`, `its box's chat tabs`, `follow the box with the app's follower link`, `the link the box's owner made`. A host reached over ssh: `a box you can ssh into`, `user@box`, `[user@]box`, `https://box.`, `that box, set up over ssh`, `on a box a client reaches over ssh`, `a box over ssh`, `--ssh box` |
-| zone, zones | A board's lane or group | lane, group | `time zone`, `--tz ZONE`, `Zone:Read` |
+| zone, zones | A board's lane or group | lane, group | `time zone`, `--tz ZONE`, `Zone:Read`, `scope zone`, `a character's zone` (aru-145: the projects one team, or one account, owns) |
 
 ## Don't merge these
 

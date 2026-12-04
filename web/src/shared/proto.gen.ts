@@ -3166,7 +3166,17 @@ head: number,
  * this: they were older than it keeps them, and are gone. None when it
  * had them all.
  */
-gone_before?: number | null, };
+gone_before?: number | null, 
+/**
+ * The zone read, `team:…` or `account:…`, when it was asked with
+ * [`SCOPE_ZONE`] (Arugula #1912); None for one project's.
+ */
+zone?: string, 
+/**
+ * With `zone`: the projects it covered, each event's
+ * [`EventScope::project`] one of them.
+ */
+projects?: Array<ZoneProject>, };
 
 export type ExportedIssue = { issue: NativeIssue, events: Array<IssueEvent>, 
 /**
@@ -8382,6 +8392,26 @@ decisions: Array<string>,
  * is open.
  */
 pane: number | null, };
+
+/**
+ * A project a zone read covered (Arugula #1912): its id and name, so each
+ * line can say whose it is, and in a digest what runs in its
+ * environments.
+ */
+export type ZoneProject = { 
+/**
+ * `prj_…`.
+ */
+id: string, 
+/**
+ * Its name as people read it.
+ */
+name: string, 
+/**
+ * In a digest: what runs in each of its environments now, as
+ * [`Digest::live`] says for one project's read.
+ */
+live?: Array<LiveEnvironment>, };
 
 /** Each operation's method and path (`arugula_proto::op`), by name. */
 export const OPS = {
