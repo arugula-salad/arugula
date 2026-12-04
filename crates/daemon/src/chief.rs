@@ -222,11 +222,20 @@ pub fn card_started(kind: BlockType, by: Option<&StartedBy>, chief: &Chief) -> b
         })
 }
 
+/// Why a chief of staff may not close a block alone (Arugula #1881): it
+/// isn't one its own card started, or nothing here says so.
+pub fn not_its_card(id: PaneId) -> String {
+    format!(
+        "%{id} isn't a block your own approved card started, or a block such an agent opened: you close those alone, in any tab. A block whose start has no record of your card (one started before cards were recorded, or a Doc whose agent has closed) isn't one. Ask with a card (ask_approval) to close it"
+    )
+}
+
 /// `close` from `me`, refused as another tab's (Arugula #1771): `Ok(None)`
-/// when `me` isn't a chief of staff or `id` isn't a block its card started
-/// (the refusal stands), `Err` when it is but it may not now (paused, or
-/// the day's budget spent), else the chief and what it did, to [`record`]
-/// once it's closed. A display block one of those agents opened counts too.
+/// when `me` isn't a chief of staff (the refusal stands), `Err` when it is
+/// but `id` isn't a block its card started ([`not_its_card`]) or it may not
+/// now (paused, or the day's budget spent), else the chief and what it
+/// did, to [`record`] once it's closed. A display block one of those agents
+/// opened counts too.
 pub async fn closes(app: &App, me: PaneId, id: PaneId) -> Result<Option<(Chief, String)>, String> {
     let Some(chief) = of(app, me).await else { return Ok(None) };
     let panes = app.mux.api(Api::Panes).await.unwrap_or_default();
@@ -247,7 +256,7 @@ pub async fn closes(app: &App, me: PaneId, id: PaneId) -> Result<Option<(Chief, 
         };
         match crate::ops::close::openers(&panes, id).iter().find(|a| started(a)) {
             Some(a) => format!("closed {}, which %{a}, an agent your card started, opened", named(p)),
-            None => return Ok(None),
+            None => return Err(not_its_card(id)),
         }
     };
     allow(app.control.state_dir(), Alone::Close, &format!("close:%{id}"))?;
