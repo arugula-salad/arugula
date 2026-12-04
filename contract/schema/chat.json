@@ -2787,6 +2787,33 @@
             "text"
           ],
           "type": "object"
+        },
+        {
+          "description": "`@<handle>`: a character (Arugula #1905, aru-145), the poster's\nthat's a member of the room's project; with `account`\n(`@<person>/<handle>`), that person's. `Cos` is its twin for the\nchief of staff, whose handle is `cos`.",
+          "properties": {
+            "account": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "handle": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "character",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text",
+            "handle"
+          ],
+          "type": "object"
         }
       ]
     },
