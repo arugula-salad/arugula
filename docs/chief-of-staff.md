@@ -11,7 +11,7 @@ names the tools it has there:
 
 | Recipe | Runs as | Its tools |
 |---|---|---|
-| [`chief-of-staff.md`](../crates/arugulad-control-tools/src/recipes/chief-of-staff.md) | an agent block on one of your machines (a Cloud workspace is one more machine) | an agent block's: `post_thread`, `read_thread`, `forge_read`, `issue_write`, `doc`, `board_read`, `board_write`, `link`, `watch` |
+| [`characters/cos.md`](../crates/arugulad-control-tools/src/characters/cos.md) | an agent block on one of your machines (a Cloud workspace is one more machine) | an agent block's: `post_thread`, `read_thread`, `forge_read`, `issue_write`, `doc`, `board_read`, `board_write`, `link`, `watch`, `ask_approval`, `show` |
 | [`chief-of-staff-hosted.md`](../crates/arugulad-control-tools/src/recipes/chief-of-staff-hosted.md) | a hosted agent session on the project's Cloud workspace | a hosted session's: `post_session_thread`, `read_session_thread`, `read_session_issues`, `create_session_issue`, `read_project_doc`, `board_read`, `ask_approval`, `watch` |
 
 The machine's is the chief of staff from now on: it runs on whichever machine
@@ -20,6 +20,14 @@ stays while hosted chiefs of staff still run; `session_start` starts it. A
 test in the binary (`whole_tests.rs`) renders the machine's recipe and checks
 that each tool it names, and each `tool` kind `kind`, is listed for an agent
 block.
+
+The machine's recipe is the body of the chief of staff's character template
+(Arugula #1902): its frontmatter says what the chief of staff is once (its
+title, `@cos`, the tools it works with, its Alone tier, its rituals and the
+machine feature it needs), and `arugula_proto::characters` reads it for the
+daemon and the web client (`CHARACTERS` in `proto.gen.ts`). `recipe:
+chief-of-staff` starts it, as before, and `cos_prompt_is_unchanged` pins the
+prompt it renders.
 
 ## On a machine
 
@@ -441,8 +449,8 @@ consent").
 ## Running a board
 
 A board's lead and the issue agents it starts run Arugula's own recipes
-(Arugula #1440), beside the chief of staff's in
-`crates/arugulad-control-tools/src/recipes/`:
+(Arugula #1440), in `crates/arugulad-control-tools/src/recipes/` (the chief
+of staff's is its character template, `characters/cos.md`):
 
 - **`board-lead.md`**: the lead reads the board, its Docs and the project's
   rules, and starts one issue agent per ready row with the ladder start

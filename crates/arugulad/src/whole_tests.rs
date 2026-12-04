@@ -88,7 +88,8 @@ fn old_argument_and_kind_names_are_read_as_the_new() {
 
 /// The chief of staff on a machine (Arugula #1337), rendered as its first
 /// prompt, names only tools an agent block has, and the ones it works with:
-/// `ask_approval` for a start or a close since Arugula #1417.
+/// `ask_approval` for a start or a close since Arugula #1417. Its template
+/// lists them (#1902).
 #[test]
 fn the_chief_of_staff_on_a_machine_names_an_agent_blocks_tools() {
     register();
@@ -108,9 +109,39 @@ fn the_chief_of_staff_on_a_machine_names_an_agent_blocks_tools() {
         "ask_approval",
         "show",
     ];
+    assert_eq!(arugula_proto::characters::cos().tools, works);
     for tool in works {
         assert!(named.iter().any(|n| n == tool), "it names {tool}: {named:?}");
     }
+}
+
+/// Every character template's recipe (#1902) names only tools an agent
+/// block has, and each tool its frontmatter lists is one it names.
+#[test]
+fn every_tool_a_recipe_names_is_granted() {
+    register();
+    for t in arugula_proto::characters::templates() {
+        let named = tools::a_recipe_names_only_a_blocks_tools(t.body);
+        for tool in &t.tools {
+            assert!(named.contains(tool), "{}'s recipe names {tool}: {named:?}", t.word);
+        }
+    }
+}
+
+/// Moving the chief of staff's recipe into its character template (#1902)
+/// changed no byte of the prompt it starts with. A change to the recipe
+/// updates this hash on purpose, with the new text's sha256.
+#[test]
+fn cos_prompt_is_unchanged() {
+    use sha2::{Digest, Sha256};
+    let text = arugulad_control_tools::chief_of_staff_on_a_machine(Some("brief me"));
+    let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(
+        (hash.as_str(), text.len()),
+        ("9937d7450f4e163505e7956fd4ef925d1ae8c528228784145a51dab11ba34ea4", 36441)
+    );
+    let cos = arugula_proto::characters::by_recipe(arugulad_base::mcp::registry::CHIEF_OF_STAFF);
+    assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));
 }
 
 /// The chief of staff arranges its person's Overview (Arugula #1498): with

@@ -158,7 +158,8 @@ pub async fn wait_event(
 }
 
 /// The recipe `start_agent` starts a chief of staff with (Arugula #1338),
-/// as `session_start` takes it for a hosted one.
+/// as `session_start` takes it for a hosted one: its character template's
+/// `recipe` (`arugula_proto::characters`, #1902).
 pub const CHIEF_OF_STAFF: &str = "chief-of-staff";
 
 /// [`ControlTools::chief_of_staff_prompt`].
@@ -179,9 +180,10 @@ pub const BOARD_LEAD: &str = "board-lead";
 pub const ISSUE_AGENT: &str = "issue-agent";
 
 /// Whether `name` is one of Arugula's own recipes, which a block reads as
-/// its first prompt, not one it wears (`.claude/agents/NAME.md`).
+/// its first prompt, not one it wears (`.claude/agents/NAME.md`): a rung's,
+/// or a character template's (#1902).
 pub fn own_recipe(name: &str) -> bool {
-    [CHIEF_OF_STAFF, BOARD_LEAD, ISSUE_AGENT].contains(&name.trim())
+    [BOARD_LEAD, ISSUE_AGENT].contains(&name.trim()) || arugula_proto::characters::by_recipe(name).is_some()
 }
 
 /// [`ControlTools::board_lead_prompt`], for the lead of `board` when it's

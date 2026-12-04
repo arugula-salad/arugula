@@ -356,4 +356,14 @@ mod tests {
         assert!(!paused(d));
         let _ = fs::remove_dir_all(&dir);
     }
+
+    /// The CoS's template says the Alone tier this module grants it
+    /// (#1902): its three actions, [`BUDGET`] a day. Step 4 reads them from
+    /// the template.
+    #[test]
+    fn the_chief_of_staffs_template_has_this_alone_tier() {
+        let alone = &arugula_proto::characters::cos().alone;
+        assert_eq!(alone.budget as usize, BUDGET);
+        assert_eq!(alone.actions, ["close_own", "read_panes", "rerun_checks"]);
+    }
 }

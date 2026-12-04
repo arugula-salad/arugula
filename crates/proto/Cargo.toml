@@ -13,6 +13,8 @@ base64 = { workspace = true }
 ed25519-dalek = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+# Character templates' frontmatter (`characters`, #1902).
+serde_norway = "0.9.42"
 getrandom = { workspace = true }
 schemars = { version = "1.0", optional = true }
 ts-rs = { workspace = true, optional = true, features = ["no-serde-warnings"] }

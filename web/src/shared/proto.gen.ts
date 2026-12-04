@@ -8495,6 +8495,12 @@ export const KINDS = {
   "embed": { word: "embed", glyph: "embed", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: null, place: "block" },
 } as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null; place: LayoutPaneKind | null }>;
 
+/** What each character template is (`arugula_proto::characters`): its title, its
+ * `@handle`, what it does, who may own one, and what a machine needs to run it. */
+export const CHARACTERS = {
+  "cos": { title: "Chief of staff", handle: "cos", about: "Watches the project and tells you what matters.", owner: ["person"], speaks_for_owner: true, features: ["chief_of_staff"] },
+} as const satisfies Record<string, { title: string; handle: string; about: string; owner: readonly ("person" | "team")[]; speaks_for_owner: boolean; features: readonly string[] }>;
+
 /** Each typed block type's config, state and calls (`arugula_proto::block_wire`), by
  * its wire name. */
 export type BlockWire = {
