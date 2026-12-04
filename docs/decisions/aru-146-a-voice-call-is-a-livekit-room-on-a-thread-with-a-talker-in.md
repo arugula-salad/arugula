@@ -27,7 +27,7 @@ options:
     tradeoff: "Call quality is what removed huddles, and an agent has to receive every stream, which a mesh doesn't fit."
 choice:
   option: "a"
-  reason: "LiveKit is Apache 2.0 and self-hostable, has web, iOS and Android SDKs, a Claude plugin and turn detection, and lets an agent join as a participant; we have run its Cloud before. A cascade keeps the character Claude and gives a transcript by speaker for free. Spike #1900 part 1 found the name gate plus Haiku caught 8 of 8 addresses with 0 false wakes on clean audio. Aaron chose one talker per call, the CoS only for now, and the talker on team machines; Jake gave the history on 2026-12-04."
+  reason: "LiveKit is Apache 2.0 and self-hostable, has web, iOS and Android SDKs, a Claude plugin and turn detection, and lets an agent join as a participant; we have run its Cloud before. A cascade keeps the character Claude and gives a transcript by speaker for free. Spike #1900 found the name gate plus Haiku caught 8 of 8 addresses on synthetic audio (part 1), then 30 of 30 with 1 false wake in 84 other turns with the agent live in a LiveKit room (part 2). Aaron chose one talker per call, the CoS only for now, and the talker on team machines; Jake gave the history on 2026-12-04."
 rejected:
   - option: "b"
     why: "A close second, but a closed SFU we can't self-host; Pipecat itself can still run on LiveKit if its pipeline suits us better."
@@ -100,7 +100,7 @@ record sets the shape the build follows.
   audio stays on hardware the team runs. LiveKit Cloud's agent hosting is
   not used: LiveKit only relays the media.
 - **STT and TTS can be local.** On a Mac, Whisper `small.en` on the GPU
-  (mlx-whisper) transcribes a turn in about 0.2 s; on the CPU it costs
+  (mlx-whisper) transcribes a turn in about 0.2–0.3 s; on the CPU it costs
   about 1.2 s whatever the turn's length, which is too slow. A team
   machine without an Apple or other GPU uses a cloud STT instead. Piper
   speaks locally, with first audio in 55–370 ms; macOS `say` is too slow.
@@ -139,26 +139,36 @@ Neither had an agent on the call, a transcript or a summary. The retired
 `huddles` and `live-presence` flags stay retired: if this ships behind a
 flag, it takes a new name.
 
-## Not settled yet: call quality
+## Not settled yet: call quality and latency
 
 Call quality is what removed voice before, so it's a go/no-go for this
 record, not a detail to tune later. Spike #1900 part 2 measures it on
-LiveKit Cloud: Aaron and Jake on their real networks (home Wi-Fi, phone),
-jitter, packet loss and round-trip time from LiveKit's stats, echo and
-clarity by ear, alongside addressing on real voices (at least 95% of
-addresses caught, at most one false wake an hour) and latency from the end
-of speech to the first audio (p50 under 1.2 s). Part 2's first run used a
-local LiveKit server on the Mac mini: it settled the talker's shape and
-local STT and TTS (above), but not call quality on LiveKit Cloud. No build
-starts until that sounds good; if it doesn't, this record changes (a
-self-hosted LiveKit, or option (b)) before anything is built on it.
+LiveKit Cloud in a live session: Aaron and Jake on their real networks
+(home Wi-Fi, phone), jitter, packet loss, round-trip time and concealed
+audio from the call's stats, echo and clarity by ear. That session hasn't
+run when this is written. No build starts until it sounds good; if it
+doesn't, this record changes (a self-hosted LiveKit, or option (b)) before
+anything is built on it.
 
-The other open risk is Haiku's time to first token, which takes most of
-the 1.2 s. Through Claude Code it was about 0.95 s at p50; the direct API
-with prompt caching, which the talker would use, hasn't been measured.
+Part 2's local run (a local LiveKit server on one Mac mini, synthetic
+voices) settled the rest of the shape:
+- **Addressing works:** 30 of 30 addressed turns caught over two runs, 1
+  false wake in 84 other turns, with "talking about Chief" turns and
+  remarks inside the follow-up window among them. Push-to-ask works.
+- **Turn ends are preemptive:** STT and Haiku start after 250 ms of
+  silence, and the talker speaks only if the silence lasts to 500 ms;
+  otherwise the speculative turn is dropped and merged into the next.
+- **Latency isn't there yet:** from the end of speech to the talker's
+  first audio, p50 was 2.4 s against a bar of 1.2 s. Haiku's first token
+  through Claude Code was about 1.1 s of that, and everything else adds up
+  to about 1.0 s. Reaching 1.2 s needs the direct API with prompt caching
+  (not measured yet), a semantic end of turn (LiveKit's turn detector) and
+  streaming STT. The live session measures the direct API first.
+- **The talker's machine needs headroom:** under heavy load, jobs reached
+  the worker late.
 
 Where: not built yet. The pieces it builds on are aru-145's characters,
 aru-144's tags, and `post_thread` and `watch` for the bridge.
 From: Aaron's answers on the research Doc (one talker per call, the CoS
 only, the talker on team machines), Jake's history of the two removals
-(2026-12-04), and spike #1900 parts 1 and 2 (the local harness).
+(2026-12-04), and spike #1900 part 1 and part 2's local run.
