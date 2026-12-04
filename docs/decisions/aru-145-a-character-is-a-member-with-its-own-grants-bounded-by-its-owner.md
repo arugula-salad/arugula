@@ -36,7 +36,8 @@ constrains:
   - "aru-073"
   - "path:crates/control-wire/src/sessions.rs"
   - "path:crates/daemon/src/chief.rs"
-  - "path:crates/arugulad-control-tools/src/recipes/chief-of-staff.md"
+  - "path:crates/arugulad-control-tools/src/characters/cos.md"
+  - "path:crates/proto/src/characters.rs"
 ---
 
 # A character is a member with its own grants, bounded by its owner
