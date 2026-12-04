@@ -7723,7 +7723,7 @@
           },
           "scope": {
             "default": null,
-            "description": "create: With event: zone fires on it in any project of your zone (the\nprojects your team, or you alone, own) that you're a member of, as a\ncharacter such as a chief of staff is: one watch for them all.\nDefault: project, this project's (or match's) alone. events: zone: every project of project's zone that you're a member of, as a\ncharacter such as a chief of staff is, each line saying its project.\nDefault: project alone. digest: zone: across every project of project's zone that you're a member\nof, as a character such as a chief of staff is, each line saying its\nproject. Default: project alone.",
+            "description": "create: With event: scope zone fires on it in each project of a character's\nzone (the projects your team, or you alone, own) that you're a member\nof, as a chief of staff is: one watch for them all. Default: project,\nthis project's (or match's) alone. events: scope zone: each project of a character's zone (the projects your\nteam, or you alone, own) that you're a member of, as a chief of staff\nis, each line saying its project. Default: project alone. digest: scope zone: across each project of a character's zone (the projects\nyour team, or you alone, own) that you're a member of, as a chief of\nstaff is, each line saying its project. Default: project alone.",
             "type": [
               "string",
               "null"

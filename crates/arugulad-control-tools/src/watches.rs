@@ -192,10 +192,10 @@ pub struct CreateArgs {
     /// input or going idle.
     #[serde(default)]
     pub exclude_self: bool,
-    /// With event: zone fires on it in any project of your zone (the
-    /// projects your team, or you alone, own) that you're a member of, as a
-    /// character such as a chief of staff is: one watch for them all.
-    /// Default: project, this project's (or match's) alone.
+    /// With event: scope zone fires on it in each project of a character's
+    /// zone (the projects your team, or you alone, own) that you're a member
+    /// of, as a chief of staff is: one watch for them all. Default: project,
+    /// this project's (or match's) alone.
     #[serde(default)]
     pub scope: Option<String>,
 }
@@ -261,9 +261,9 @@ pub struct EventsArgs {
     /// At most this many (default 50, at most 200).
     #[serde(default)]
     pub limit: Option<u32>,
-    /// zone: every project of project's zone that you're a member of, as a
-    /// character such as a chief of staff is, each line saying its project.
-    /// Default: project alone.
+    /// scope zone: each project of a character's zone (the projects your
+    /// team, or you alone, own) that you're a member of, as a chief of staff
+    /// is, each line saying its project. Default: project alone.
     #[serde(default)]
     pub scope: Option<String>,
 }
@@ -280,9 +280,9 @@ pub struct DigestArgs {
     /// 24000): cut short, its next reads on from the cut.
     #[serde(default)]
     pub max_bytes: Option<usize>,
-    /// zone: across every project of project's zone that you're a member
-    /// of, as a character such as a chief of staff is, each line saying its
-    /// project. Default: project alone.
+    /// scope zone: across each project of a character's zone (the projects
+    /// your team, or you alone, own) that you're a member of, as a chief of
+    /// staff is, each line saying its project. Default: project alone.
     #[serde(default)]
     pub scope: Option<String>,
 }
