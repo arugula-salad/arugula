@@ -131,8 +131,9 @@ fn every_tool_a_recipe_names_is_granted() {
 /// Moving the chief of staff's recipe into its character template (#1902)
 /// changed no byte of the prompt it starts with. A change to the recipe
 /// updates this hash on purpose, with the new text's sha256: last, the
-/// zone's reads and its "Several projects" section (#1913), then its
-/// "Several sessions" section (#1914).
+/// zone's reads and its "Several projects" section (#1913), its
+/// "Several sessions" section (#1914), then its line for a project moving
+/// into or out of its zone (#1917).
 #[test]
 fn cos_prompt_is_unchanged() {
     use sha2::{Digest, Sha256};
@@ -140,7 +141,7 @@ fn cos_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("0e9fd4cd33c9c0173fa5be09976284ebc2882b6931010353e4e6eb4f46e4c286", 40904)
+        ("bdf15560179ab1a3cc4929dfe0105f6d4b9f8896c0b86ca4b0c3a5ae56fa33ff", 41663)
     );
     let cos = arugula_proto::characters::by_recipe(arugulad_base::mcp::registry::CHIEF_OF_STAFF);
     assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));
