@@ -561,6 +561,50 @@ pub struct AgentCharacter {
     pub room: crate::chat::AgentRoom,
 }
 
+/// The characters that are members of a project (Arugula #1908, aru-145):
+/// `GET` answers a [`ProjectCharacters`], each a character that holds live
+/// grants over the project, to anyone who reads it. The Overview's tabs,
+/// the fleet's rows and a session's label read it, so none of them parses
+/// a session's name.
+pub const PROJECT_CHARACTERS: &str = "/api/projects/{project}/characters";
+
+/// [`PROJECT_CHARACTERS`]' answer: the reader's own first, then by
+/// template and owner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ProjectCharacters {
+    pub characters: Vec<ProjectCharacter>,
+}
+
+/// One member character of a project: its row as the owner's machine knows
+/// it from `AGENT_CHARACTERS` (Arugula #1907), the same fields by the same
+/// names, and whose it is. Never its home room: that's a DM of its owner's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ProjectCharacter {
+    /// `chr_…`.
+    pub id: String,
+    /// Its template's word (`cos`): its title is the template's.
+    pub template: String,
+    /// The zone its session for this project serves: the project's owner,
+    /// `team:…` or `account:…`.
+    pub zone: String,
+    /// The project asked about.
+    pub project: String,
+    /// Its session's name for this zone, as stored: `Chief of staff ·
+    /// prj_…` for a chief of staff from before rows.
+    pub session: String,
+    /// Its owner: `account:…` or `team:…`.
+    pub owner: String,
+    /// Its owner's name as people read it: a person's, or a team's.
+    pub owner_name: String,
+    /// Whether it's the reader's own.
+    #[serde(default)]
+    pub mine: bool,
+}
+
 /// A session's name as people read it (web's `sessionLabel`): a chief of
 /// staff's by its project's name, when `project_name` knows it; any other
 /// as it is. Display only: match and route by the name itself.

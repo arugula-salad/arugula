@@ -39,7 +39,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/ho
 import type { ChatRoom, InboxItem, PaneConversation, SessionView } from "../shared/proto";
 import { agentName, rungOf } from "../shared/agent-name";
 import { boards } from "../shared/boards/store";
-import { chat } from "../shared/chat-store";
+import { call as platformCall, chat } from "../shared/chat-store";
+import { characterTabs, characterTitle, COS, loadCharacters, subscribeCharacters } from "../shared/characters";
 import { RoomBody } from "../shared/chat/room";
 import { call, saidOf } from "../shared/chat/session-card";
 import { TodoAnswer } from "../shared/chat/todo-answer";
@@ -169,6 +170,9 @@ export function NeedsYouPlace(props: NeedsYouProps & { session: AppSession | nul
 export function AgentPanel({ project, above, targets, current, onPick, onClose, folded, chiefIcon, toggle, fleet, session }: AgentPanelProps & { fleet: Fleet; session: AppSession | null }) {
   useSubscribe((fn) => fleet.subscribe(fn));
   useSubscribe((fn) => chat.subscribe(fn));
+  // The project's characters (Arugula #1908): its tabs and its sessions' names.
+  useSubscribe(subscribeCharacters);
+  useEffect(() => void loadCharacters(project, (path) => platformCall("GET", path)), [project]);
   const api = usePlatformApi();
   const place: Place = { fleet, project, hostedIn: (id) => (id ? session?.daemons.find((d) => d.id === id)?.hosted?.project : undefined) };
   const hostName = (m: string) => (fleet.hostById(m) ?? fleet.host(m))?.name;
@@ -209,8 +213,9 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
     ) : undefined;
 
   const tabs: TabItem[] = [
-    // Its ✦ always (#1617); with `chiefIcon`, alone while another tab is in front.
-    { id: CHIEF, title: agentName({ role: "chief" }), icon: <span class="k-panel-chief" aria-hidden="true">✦</span>, bare: chiefIcon && key !== CHIEF },
+    // The characters' strip (Arugula #1908), the chief of staff's first: its ✦ always (#1617); with `chiefIcon`, alone while another tab is in front.
+    // Only the chief of staff's has a view yet, so the strip is its tab alone.
+    ...characterTabs(project, (t) => t === COS).map((t): TabItem => ({ id: CHIEF, title: characterTitle(t), icon: <span class="k-panel-chief" aria-hidden="true">✦</span>, bare: chiefIcon && key !== CHIEF })),
     ...tabbed.map((t) => {
       // The place's own tab (named, or with its switch) stays; a visitor is in italics, with its ×.
       const peek = !(t.kind === "agent" ? t.label : toggle?.key === panelKey(t));
