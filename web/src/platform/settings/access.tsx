@@ -8,7 +8,8 @@
 // and their items, and read its Plane connections, inference keys and
 // spend, one row per member, by `cloud.drive` given on join and never
 // revoked per project; the powers
-// over the project (every live grant, machines' and agent tokens', whose
+// over the project (every live grant, machines', agent tokens' and
+// characters' (a person's chief of staff, aru-145), whose
 // each is and what it does now if less than the power; a giver who left
 // is a former member, unnamed, their machine too; a locked-out member is
 // said so; ids only for an owner, who may revoke); what an
@@ -45,7 +46,9 @@ export interface AccessView {
     grants: {
       /** A project owner's, to revoke; null for everyone else. */
       id: string | null;
-      subject: { kind: "daemon" | "agent"; id: string | null; name: string | null };
+      /** `character`: a named agent its owner keeps (aru-145), its name
+       * the character's ("Chief of staff"). */
+      subject: { kind: "daemon" | "agent" | "character"; id: string | null; name: string | null };
       owner: Who;
       owner_role: string | null;
       power: string;
@@ -66,6 +69,22 @@ export interface AccessView {
 }
 
 const ROLE: Record<string, string> = { owner: "Owner", editor: "Editor", viewer: "Viewer" };
+
+/** What a power row's subject is, when it isn't named. */
+const SUBJECT: Record<string, string> = { daemon: "machine", agent: "agent token", character: "character" };
+
+type PowerRow = AccessView["powers"]["grants"][number];
+
+/** Whose agent holds a power: "Ana's agent on geek", "Ana's agent token
+ * “ci”", "Ana's chief of staff"; a former member's, or one that isn't its
+ * giver's now, unnamed. */
+export function subjectLabel(g: PowerRow): string {
+  const kind = SUBJECT[g.subject.kind] ?? "machine";
+  if (g.owner.former) return `a former member's ${kind}`;
+  if (g.subject.name === null) return `${who(g.owner)}'s former ${kind}`;
+  if (g.subject.kind === "character") return `${who(g.owner)}'s ${g.subject.name.toLowerCase()}`;
+  return agentLabel(who(g.owner), { machine: g.subject.id ?? (g.subject.kind === "agent" ? "agt_" : ""), machine_name: g.subject.name });
+}
 
 const who = (w: Who | null | undefined) => {
   if (!w) return "someone";
@@ -134,7 +153,8 @@ export function Access({ p }: { p: PlatformProject }) {
             workspaces (making or rebuilding one needs the hosted allowlist too) and its linked repos and their pull requests, issues and drafts, and read its
             Plane connections, inference keys and Claude spend; a viewer's machine reads what a viewer reads, can wake a paused cloud workspace,
             makes no drafts, and discards only its owner's own. Its owner revokes that per machine, nobody per project. A <b>power</b> is what a machine's agents or an agent token may do here, given by its owner
-            under Settings, Agents, and never more than its owner reads; a row says when it does less than that now. <b>Allow</b> is what a project owner
+            under Settings, Agents, and never more than its owner reads. A <b>character</b>, such as someone's chief of staff, holds the powers its
+            owner's machines held here when it joined, never past its owner's role; a row says when it does less than that now. <b>Allow</b> is what a project owner
             signed: cloud workspaces for the project, and runs on them with every device asleep. On a cloud workspace an editor has full use, as an
             owner does; a viewer watches.
           </p>
@@ -187,11 +207,7 @@ export function Access({ p }: { p: PlatformProject }) {
                 {grants.map((g) => (
                   <tr key={g.id ?? `${g.subject.kind}:${g.subject.name}:${g.power}:${g.created_at}`} data-access-power={g.power} data-access-subject={g.subject.id ?? ""}>
                     <th scope="row">
-                      {g.owner.former
-                        ? `a former member's ${g.subject.kind === "agent" ? "agent token" : "machine"}`
-                        : g.subject.name === null
-                          ? `${who(g.owner)}'s former ${g.subject.kind === "agent" ? "agent token" : "machine"}`
-                          : agentLabel(who(g.owner), { machine: g.subject.id ?? (g.subject.kind === "agent" ? "agt_" : ""), machine_name: g.subject.name })}
+                      {subjectLabel(g)}
                       {g.owner_role && <Chip kind="tag" class="chip-lead">{ROLE[g.owner_role] ?? g.owner_role}</Chip>}
                     </th>
                     <td data-col="Power">
