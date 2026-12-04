@@ -10678,6 +10678,13 @@
       "ChatRooms": {
         "description": "`GET /api/chat`: every room the reader sees.",
         "properties": {
+          "chat_off": {
+            "description": "Chat is off for the reader (Arugula #1935): `rooms` are only those\nin their own scope, their personal projects' home, which needs no\nteam's chat. Only to a reader who asked with `?home=1`, whose\n`GET /api/chat/live?home=1` then streams those rooms; to the rest,\nand from a server from before, chat off is a 403 `chat_off`.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "rooms": {
             "items": {
               "$ref": "#/components/schemas/ChatRoom"

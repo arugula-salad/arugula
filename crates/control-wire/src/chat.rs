@@ -308,6 +308,14 @@ pub struct ChatRooms {
     /// say; then the two totals are all there is.
     #[serde(default)]
     pub threads_by_room: Vec<ThreadsUnread>,
+    /// Chat is off for the reader (Arugula #1935): `rooms` are only those
+    /// in their own scope, their personal projects' home, which needs no
+    /// team's chat. Only to a reader who asked with `?home=1`, whose
+    /// `GET /api/chat/live?home=1` then streams those rooms; to the rest,
+    /// and from a server from before, chat off is a 403 `chat_off`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub chat_off: Option<bool>,
 }
 
 /// A room's unread followed-thread replies, and how many mention the reader
