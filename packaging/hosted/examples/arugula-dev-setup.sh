@@ -127,7 +127,8 @@ arugula-tools env "ARUGULA_SUITE_LOCK_FILE=$ARUGULA_SUITE_LOCK_FILE"
 # rustc and linker ran the box out of memory and the OOM killer took the
 # daemon (2026-10-24: six boxes paused and never came back). It's on the
 # box's disk, which its sessions' builds share (10 GiB on E2B's Hobby
-# plan; Arugula #1879: a large box's 6 GiB swap left a daemon build
+# plan, 25 GiB free on a large box made from a template since Arugula
+# #1899; Arugula #1879: a large box's 6 GiB swap left a daemon build
 # 940 MiB), so 8 GiB of memory and swap together: 6G on a small box, 2G
 # on a large one. One of another size is made again.
 mem_mb=$(($(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1024))
