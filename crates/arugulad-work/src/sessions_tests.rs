@@ -658,6 +658,83 @@ fn a_slot_keeps_its_caches_only_for_the_same_asker() {
     assert!(same_asker(&dir, "ses2", &next, "acct2"));
 }
 
+/// A ledger of session `n` on `user`, for the slot tests.
+fn slot_ledger(n: char, user: &str, ended: bool, cleanup_owed: bool) -> AgentSessionLedger {
+    serde_json::from_value(json!({
+        "session": format!("ses_{}", n.to_string().repeat(32)), "project": "prj_1", "workspace": "hw_1",
+        "asker": "acct1", "branch": "arugula/x", "user": { "user": user, "home": format!("/home/{user}") },
+        "checkout": format!("/home/{user}/work/x"), "taken_at": 1, "n": 0, "state": "done",
+        "ended": ended.then_some("done"), "cleanup_owed": cleanup_owed }))
+    .unwrap()
+}
+
+/// A slot goes to the first user no session holds. One whose last
+/// session's cleanup is still owed waits for it, and is passed over for
+/// the next free one, not left to hold up every take (Arugula #1886: two
+/// done sessions on ses1 and ses2, and ses3's cleanup owed).
+#[test]
+fn a_slot_whose_cleanup_is_owed_is_passed_over() {
+    let users: Vec<AsUser> =
+        default_users().into_iter().map(|user| AsUser { home: format!("/home/{user}"), user }).collect();
+    let free = |sessions: &[AgentSessionLedger]| free_user(&users, sessions).map(|u| u.user.clone());
+    assert_eq!(free(&[]).as_deref(), Some("ses1"));
+    let held = [slot_ledger('a', "ses1", false, false), slot_ledger('b', "ses2", false, false)];
+    assert_eq!(free(&held).as_deref(), Some("ses3"));
+    let mut owed = held.to_vec();
+    owed.push(slot_ledger('c', "ses3", true, true));
+    assert_eq!(free(&owed).as_deref(), Some("ses4"), "ses3's cleanup is owed: the next");
+    owed.push(slot_ledger('d', "ses4", true, false));
+    assert_eq!(free(&owed).as_deref(), Some("ses4"), "an ended session's slot, cleaned, is free");
+    let all: Vec<AgentSessionLedger> =
+        users.iter().zip('a'..).map(|(u, n)| slot_ledger(n, &u.user, n == 'c', n == 'c')).collect();
+    assert_eq!(free(&all), None, "every user held, or owed");
+}
+
+/// A session control lists to park takes no running slot here, as control
+/// counts it, though its block is still open until its step parks it: a
+/// box woken from a pause takes a queued one on the same pull (Arugula
+/// #1886).
+#[test]
+fn a_session_listed_to_park_takes_no_running_slot() {
+    let l = slot_ledger('a', "ses1", false, false);
+    let listed = |park: bool| -> AgentSessionWork {
+        serde_json::from_value(json!({ "session": l.session, "project": "prj_1", "workspace": "hw_1",
+            "asker": "acct1", "branch": "arugula/x", "state": "done", "n": 0, "park": park }))
+        .unwrap()
+    };
+    assert!(runs_now(&l, None), "not listed yet: as it was");
+    assert!(runs_now(&l, Some(&listed(false))));
+    assert!(!runs_now(&l, Some(&listed(true))));
+    let mut parked = l.clone();
+    parked.parked = Some(Parked { at: 1, block: Some(3), agent_session: None });
+    assert!(!runs_now(&parked, Some(&listed(false))), "parked here: a reply wakes it");
+}
+
+/// A session's ledger is made once, and one this box can't write (a full
+/// disk) says so: it fails saying why, not left queued for control to give
+/// up on (Arugula #1886).
+#[cfg(unix)]
+#[test]
+fn a_ledger_that_cant_be_written_says_why() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = crate::hosted::scratch("session-ledger-why");
+    let l = slot_ledger('a', "ses1", false, false);
+    assert!(made(&dir, &l).unwrap());
+    assert!(!made(&dir, &l).unwrap(), "once");
+    let sessions = dir.join(crate::work::DIR).join(DIR);
+    std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let other = slot_ledger('b', "ses2", false, false);
+    let got = made(&dir, &other);
+    std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // Root writes anyway: nothing to see then.
+    if let Err(e) = got {
+        assert!(ledger_why(&e).starts_with("its ledger: "), "{e}");
+        assert!(matches!(read(&dir, &other.session), Ok(None)), "nothing left behind");
+    }
+    let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+    assert!(ledger_why(&full).starts_with("this box's disk is full"), "{}", ledger_why(&full));
+}
+
 /// A session's ledger as a turn leaves it, in `dir`, for the push tests.
 #[cfg(unix)]
 fn pushing_ledger(dir: &Path, c: char) -> AgentSessionLedger {
