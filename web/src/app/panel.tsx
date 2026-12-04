@@ -303,7 +303,8 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
   const { fleet, project, hostedIn } = place;
   const { projectName } = usePlatformApi();
   const p = session.project(project);
-  const r = chat.rooms.find((x) => isStaffRoom(x, project, p !== undefined && ownerKey(p) === PERSONAL)) ?? null;
+  const personal = p !== undefined && ownerKey(p) === PERSONAL;
+  const r = chat.rooms.find((x) => isStaffRoom(x, project, personal)) ?? null;
   const l = r?.lead;
   const ov = on && l ? fleet.panes.map((p) => ovPane(fleet, p)) : [];
   const lead = l ? boardLead(l, ov, null, (m) => fleet.hostById(m)?.name ?? fleet.host(m)?.name, projectName) : null;
@@ -318,13 +319,15 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
   const restart = useStaffRestart(project, fleet, hostedIn, runs);
   if (!on) return { shown: { head, body: null }, room: null };
   if (!r) {
+    // A personal project's home is the reader's own, and needs no team's
+    // chat (Arugula #1935): Start, chat on or off.
     const body =
-      chat.on === false ? (
-        <PanelNote data-panel-chat-off>Your chief of staff talks with you in a room, and rooms come with chat, which is off for you.</PanelNote>
-      ) : chat.on ? (
+      chat.on === null ? (
+        <p class="dim">Reaching chat…</p>
+      ) : chat.on || personal ? (
         <StaffStart project={project} fleet={fleet} hostedIn={hostedIn} />
       ) : (
-        <p class="dim">Reaching chat…</p>
+        <PanelNote data-panel-chat-off>Your chief of staff talks with you in a room, and rooms come with chat, which is off for you.</PanelNote>
       );
     return { shown: { head, body }, room: null };
   }

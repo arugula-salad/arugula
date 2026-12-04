@@ -2196,7 +2196,15 @@ threads_unread: number, threads_mentions: number,
  * badge counts what its view shows. Empty from a server that doesn't
  * say; then the two totals are all there is.
  */
-threads_by_room: Array<ThreadsUnread>, };
+threads_by_room: Array<ThreadsUnread>, 
+/**
+ * Chat is off for the reader (Arugula #1935): `rooms` are only those
+ * in their own scope, their personal projects' home, which needs no
+ * team's chat. Only to a reader who asked with `?home=1`, whose
+ * `GET /api/chat/live?home=1` then streams those rooms; to the rest,
+ * and from a server from before, chat off is a 403 `chat_off`.
+ */
+chat_off?: boolean, };
 
 /**
  * `PUT /api/chat/rooms/{id}/messages/{seq}/saved`: save the message for
