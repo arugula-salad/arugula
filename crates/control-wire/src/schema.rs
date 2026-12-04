@@ -66,7 +66,7 @@ fn files() -> Vec<(&'static str, &'static [&'static str], fn(&mut SchemaGenerato
             deploys::DeploySource, deploys::DeployPlan,
         ],
         "events" => [
-            events::Event, events::EventScope, events::Actor, events::ActorKind, events::EventsQuery, events::ProjectEventsQuery, events::EventsPage, events::DigestQuery, events::Digest, events::DigestTold, events::DigestEvent,
+            events::Event, events::EventScope, events::Actor, events::ActorKind, events::EventsQuery, events::ProjectEventsQuery, events::EventsPage, events::DigestQuery, events::Digest, events::DigestTold, events::DigestEvent, events::ZoneProject,
         ],
         "feedback" => [
             feedback::FeedbackSubmit, feedback::FeedbackKind, feedback::FeedbackSource, feedback::FeedbackSurface, feedback::FeedbackAgent, feedback::FeedbackContext, feedback::FailedCall, feedback::FeedbackWho, feedback::FeedbackStamp, feedback::FeedbackAck, feedback::FeedbackRefused,
