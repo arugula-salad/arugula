@@ -48,6 +48,12 @@ pub struct Slots {
     /// are they kept off loopback, handed checkouts with `chown` and have
     /// what they left killed.
     pub real: bool,
+    /// The skeleton files a cleaned home is given again: the system's
+    /// (`/etc/skel`), or a test's stand-ins' own
+    /// (`ARUGULA_HOSTED_SESSION_SKEL`), not the machine's the tests run on:
+    /// a CI runner's holds a Rust toolchain and more, a gigabyte copied
+    /// into a slot at each take and each end (Arugula #1939).
+    pub skel: String,
 }
 
 /// The box's session users: `ARUGULA_HOSTED_SESSION_USERS` (`ses1` to
@@ -56,7 +62,8 @@ pub struct Slots {
 /// older template). A box from before the six has three, and runs and
 /// holds three: no session parks to make room there. Tests name a
 /// directory of homes instead (`ARUGULA_HOSTED_SESSION_HOMES`): the users
-/// aren't made, and `ARUGULA_HOSTED_SUDO` stands in for sudo.
+/// aren't made, `ARUGULA_HOSTED_SUDO` stands in for sudo, and
+/// `ARUGULA_HOSTED_SESSION_SKEL` for `/etc/skel`.
 pub fn slots() -> Option<Slots> {
     static SLOTS: OnceLock<Option<Slots>> = OnceLock::new();
     SLOTS
@@ -71,7 +78,8 @@ pub fn slots() -> Option<Slots> {
             if let Some(homes) = std::env::var_os("ARUGULA_HOSTED_SESSION_HOMES").filter(|h| !h.is_empty()) {
                 let homes = PathBuf::from(homes);
                 let users = names.map(|user| AsUser { home: homes.join(&user).display().to_string(), user }).collect();
-                return Some(Slots { users, real: false });
+                let skel = std::env::var("ARUGULA_HOSTED_SESSION_SKEL").ok().filter(|s| !s.is_empty());
+                return Some(Slots { users, real: false, skel: skel.unwrap_or_else(|| SKEL.into()) });
             }
             let mut users = vec![];
             for user in names {
@@ -86,10 +94,13 @@ pub fn slots() -> Option<Slots> {
                 };
                 users.push(AsUser { user, home });
             }
-            Some(Slots { users, real: true })
+            Some(Slots { users, real: true, skel: SKEL.into() })
         })
         .clone()
 }
+
+/// The system's skeleton files for a new home.
+pub const SKEL: &str = "/etc/skel";
 
 /// The template's session users: `ses1` to `ses6`.
 pub fn default_users() -> Vec<String> {

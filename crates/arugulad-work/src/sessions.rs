@@ -2262,7 +2262,7 @@ async fn stop_agent(app: &App, l: &AgentSessionLedger, polite: bool) {
 /// (who owns it: never as root, through paths the agent could have made
 /// links of): everything in it goes, its agent's config and conversations,
 /// dotfiles, shell startup files, `~/.local`, the checkout, and then the
-/// system's skeleton files come back. With `keep_caches`, its build
+/// system's skeleton files come back ([`Slots::skel`]). With `keep_caches`, its build
 /// caches stay (`~/.cache`, where a setup puts sccache's and cargo's
 /// target, and `~/.cargo`'s registry and git, its downloaded crates), so a
 /// slot's next session of the same asker doesn't build its dependencies
@@ -2273,7 +2273,7 @@ async fn fresh_home(u: &AsUser, keep_caches: bool) -> Result<(), String> {
     // agent may have taken its own write bit away), then removed; `rm -rf`
     // and `chmod -R` follow no links.
     const SCRIPT: &str = r#"set -u
-home=$1; keep=$2; shift 2
+home=$1; keep=$2; skel=$3; shift 3
 [ -d "$home" ] || exit 0
 cd -- "$home" || exit 1
 gone() { chmod -R u+rwX -- "$1" 2>/dev/null; rm -rf -- "$1"; }
@@ -2289,10 +2289,11 @@ for e in .[!.]* ..?* *; do
   fi
   gone "$e"
 done
-if [ -d /etc/skel ]; then cp -R /etc/skel/. "$home"/ 2>/dev/null || true; fi
+if [ -d "$skel" ]; then cp -R -- "$skel"/. "$home"/ 2>/dev/null || true; fi
 "#;
     let keep = if keep_caches { "1" } else { "0" };
-    as_user(u, &["sh", "-c", SCRIPT, "sh", &u.home, keep]).await.map(|_| ())?;
+    let skel = slots().map_or_else(|| crate::work::sessions::SKEL.to_owned(), |s| s.skel);
+    as_user(u, &["sh", "-c", SCRIPT, "sh", &u.home, keep, &skel]).await.map(|_| ())?;
     // Its files in the shared temporary directories, by its own name: none
     // where there's no such user, or where the slots are a test's stand-ins
     // (they run as the test's user, whose files those aren't; and the
