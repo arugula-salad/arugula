@@ -4922,7 +4922,8 @@ async fn a_characters_calls_carry_its_credential() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert_eq!(revoked(), [json!({ "character": "chr_prj_2", "zone": "team:t1" })]);
+    let gone = json!({ "character": "chr_prj_2", "zone": "team:t1", "session": "Chief of staff · chr_a" });
+    assert_eq!(revoked(), [gone], "its session's alone (Arugula #1914)");
 
     // Started again, a mint control refuses refuses the call: it isn't sent
     // as the machine.

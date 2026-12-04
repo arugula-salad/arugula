@@ -131,7 +131,8 @@ fn every_tool_a_recipe_names_is_granted() {
 /// Moving the chief of staff's recipe into its character template (#1902)
 /// changed no byte of the prompt it starts with. A change to the recipe
 /// updates this hash on purpose, with the new text's sha256: last, the
-/// zone's reads and its "Several projects" section (#1913).
+/// zone's reads and its "Several projects" section (#1913), then its
+/// "Several sessions" section (#1914).
 #[test]
 fn cos_prompt_is_unchanged() {
     use sha2::{Digest, Sha256};
@@ -139,7 +140,7 @@ fn cos_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("981c56ca2120470b8e8716fc8ef28b9c59334c45e36af4a014c9fbd2846568cc", 38105)
+        ("0e9fd4cd33c9c0173fa5be09976284ebc2882b6931010353e4e6eb4f46e4c286", 40904)
     );
     let cos = arugula_proto::characters::by_recipe(arugulad_base::mcp::registry::CHIEF_OF_STAFF);
     assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));
@@ -214,7 +215,7 @@ fn the_chief_of_staff_keeps_its_notes_in_a_doc_pinned_in_staff() {
     ] {
         assert!(place.contains(want), "{want}: {place}");
     }
-    assert!(text.contains("`doc` kind `fill` the Place section"), "{text}");
+    assert!(text.contains("`doc` kind `fill` your Place section"), "{text}");
     assert!(text.contains("## Your notes") && text.contains("follow them, never undo them"), "{text}");
     assert!(!text.contains("notes file"), "no notes file: {text}");
 }
@@ -247,6 +248,33 @@ fn the_chief_of_staff_covers_several_projects_in_its_zone() {
         assert!(zone.contains(want), "{want}: {zone}");
     }
     assert!(text.contains("`watch` kind `digest`, `scope` `zone`, `after` its `since`"), "a ritual reads the zone");
+}
+
+/// Several sessions of one chief of staff in a zone share its memory
+/// (Arugula #1914, aru-145): one notes Doc pinned in the home, a Place each,
+/// the home's lead alone keeps the doorbells and rituals, and each claims
+/// a thing before acting on it.
+#[test]
+fn the_chief_of_staffs_sessions_in_a_zone_share_one_notes_doc() {
+    register();
+    let text = arugulad_control_tools::chief_of_staff_on_a_machine(None);
+    let place = text.lines().find(|l| l.starts_with("1. **Find your place.**")).expect("step 1");
+    assert!(place.contains("If the room has `home`") && place.contains("`room` = `home.id`"), "{place}");
+    let bells = text.lines().find(|l| l.starts_with("5. **Keep the doorbells.**")).expect("step 5");
+    assert!(bells.contains("Only the home's lead keeps them"), "{bells}");
+    let from = text.find("## Several sessions").expect("the sessions section");
+    let section = &text[from..text[from + 1..].find("\n## ").map_or(text.len(), |n| from + 1 + n)];
+    for want in [
+        "One notes Doc, pinned in the home",
+        "`Place · <your session>`",
+        "It alone keeps the doorbells (step 5), the rituals, and Tell now",
+        "`watch` kind `claim`, with `key` the thing itself",
+        "`release` it once it's done",
+        "Held by another session: leave it to that session",
+        "If `home.lead` is none",
+    ] {
+        assert!(section.contains(want), "{want}: {section}");
+    }
 }
 
 /// The stand-up, the weekly and the digest are rituals the recipe defines

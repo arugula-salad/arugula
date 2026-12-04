@@ -167,6 +167,17 @@
           "default": "",
           "type": "string"
         },
+        "home": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatRoomHome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A character's room that isn't its home in its zone (Arugula #1914,\naru-145): the home, where the zone's notes Doc is pinned and whose\nlead keeps the zone's doorbells and rituals. None for the home\nitself, and for any room that isn't a character's."
+        },
         "id": {
           "type": "string"
         },
@@ -2492,6 +2503,32 @@
       "required": [
         "room",
         "people"
+      ],
+      "type": "object"
+    },
+    "ChatRoomHome": {
+      "description": "A character's home in its zone ([`AgentRoom::home`]): its room, its\nname and the session leading it, if one does.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "lead": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatRoomLead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
       ],
       "type": "object"
     },

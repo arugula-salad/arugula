@@ -48,6 +48,13 @@
 //!   in that zone, so a call covers its own zone only. Lines say their
 //!   project when there's more than one; with one, they read as a
 //!   project's do.
+//! - **Claims** (Arugula #1914, aru-145): `claim` lets a character that
+//!   runs as several sessions in one zone, sharing its notes, take a
+//!   piece of work before acting on it (`CHARACTER_CLAIMS`), so two of
+//!   them never act on the same thing. Control knows whose claim it is
+//!   by the session's character credential, so only a character's session
+//!   claims. A claim lapses (an hour unless told, at most a day) or is let
+//!   go.
 //! - **Waits.** `wait` with an event is a short-lived watch, made and
 //!   checked as `create`'s ([`wait_event`],
 //!   https://app.arugula.io/issues/iss_1545620a176cab44b21084c27493241e):
@@ -57,6 +64,7 @@ use arugula_control_wire::events::{
     self, AGENT_DIGEST, AGENT_EVENTS, DIGEST_LIMIT_MAX, Digest, DigestCursor, DigestEvent, DigestTold, EventsPage,
     ZoneProject, scope_parse,
 };
+use arugula_control_wire::sessions::{CHARACTER_CLAIMS, CharacterClaim, CharacterClaimAsk, claim_for_word, claim_key};
 use arugula_control_wire::watch::{
     AGENT_WATCHES, AGENT_WATCHES_CANCEL, EVERY_DEFAULT_MS, EventTarget, HEAD_MIN, TARGET_TYPES, TARGETS_MAX,
     WatchCancel, WatchCancelled, WatchCreate, WatchList, WatchMade, WatchPeak, WatchState, WatchTarget, Watcher,
@@ -79,13 +87,13 @@ use crate::mcp::tools::{Call, Kind, Out, done, parse};
 
 pub(crate) const TOOL: &str = "watch";
 
-pub(crate) const DESCRIPTION: &str = "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It fires once, as a follow-up, unless standing: an event watch that stays live, firing at most every 5m (every) with what matched since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo with Arugula's GitHub App, else wait with pr; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why) comes back with it. This machine's own (agent.idle, pane.exited, pane.output.matched; match {\"pane\": \"4\"}) need no account. It belongs to this Claude Code session, not its pane: needs Arugula's hooks, or an agent block.";
+pub(crate) const DESCRIPTION: &str = "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It fires once, as a follow-up, unless standing: an event watch that stays live, firing at most every 5m (every) with what matched since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo with Arugula's GitHub App, else wait with pr; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why) comes back with it. This machine's own (agent.idle, pane.exited, pane.output.matched; match {\"pane\": \"4\"}) need no account. It's this Claude Code session's, not its pane's: needs Arugula's hooks, or an agent block.";
 
 /// `watch`'s kinds.
 pub(crate) const KINDS: &[Kind] = &[
     Kind {
         name: "create",
-        description: "Make a watch on the targets above, then end your turn.",
+        description: "Make a watch on the targets above.",
         schema: schema_for_type::<CreateArgs>,
         flag: None,
     },
@@ -109,7 +117,7 @@ pub(crate) const KINDS: &[Kind] = &[
     },
     Kind {
         name: "types",
-        description: "The event types create takes: each one's meaning, match fields, and whether this machine can watch it.",
+        description: "The event types create takes: meaning, match fields, and whether this machine can watch each.",
         schema: schema_for_type::<TypesArgs>,
         flag: None,
     },
@@ -121,8 +129,14 @@ pub(crate) const KINDS: &[Kind] = &[
     },
     Kind {
         name: "digest",
-        description: "What's new for you since after (a digest's next), in a few KB: posts told to you, watch fires, merges, deploys, issues, asks answered, what's live.",
+        description: "What's new for you since after (a digest's next), in a few KB: what's told you, merges, deploys, issues, what's live.",
         schema: schema_for_type::<DigestArgs>,
+        flag: None,
+    },
+    Kind {
+        name: "claim",
+        description: "Claim work before acting, so your character's other sessions don't.",
+        schema: schema_for_type::<ClaimArgs>,
         flag: None,
     },
 ];
@@ -288,6 +302,20 @@ pub struct DigestArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct ClaimArgs {
+    /// What you claim, the thing itself: #12, owner/repo#34, brd_…, or a
+    /// post's room and seq.
+    pub key: String,
+    /// How long it holds: a number and m or h (default 1h, at most 24h).
+    /// Claim again to renew it.
+    #[serde(default, rename = "for")]
+    pub for_: Option<String>,
+    /// Let go of your claim instead, once the work is done.
+    #[serde(default)]
+    pub release: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct CancelArgs {
     /// The watch's id (wch_…), or a schedule's (sch_…).
     #[serde(default)]
@@ -427,6 +455,7 @@ pub(crate) async fn watch(c: &Call<'_>, kind: &str, args: Value) -> Out {
         }
         "events" => read_events(c, parse(args)?).await,
         "digest" => digest(c, parse(args)?).await,
+        "claim" => claim(c, parse(args)?).await,
         k => Err(format!("{TOOL} kind {k} isn't wired up")),
     }
 }
@@ -1245,6 +1274,70 @@ async fn digest(c: &Call<'_>, a: DigestArgs) -> Out {
     done(text, json!({ "next": next, "more": more }))
 }
 
+/// What a claim's refusal says when control keeps no claims yet.
+const NO_CLAIMS: &str =
+    "Arugula cloud doesn't keep claims yet: no other session of yours can claim it either, so go ahead";
+
+/// `claim` (Arugula #1914, aru-145): a character's session claims a piece
+/// of work before it acts on it, so the character's other sessions in its
+/// zone don't act on it too. Only a character's session claims: its call
+/// carries its credential, which is how control knows whose claim it is.
+async fn claim(c: &Call<'_>, a: ClaimArgs) -> Out {
+    let key = claim_key(&a.key)?.to_owned();
+    let for_ms = a.for_.as_deref().map(claim_for_word).transpose()?;
+    if a.release && for_ms.is_some() {
+        return Err("give for or release, not both".into());
+    }
+    if c.app().control.enrolled().is_none() {
+        return Err(said(CloudRefused::NotJoined));
+    }
+    if arugulad_base::acting::current().is_none() {
+        return Err("claim is for a character's session, a chief of staff's say: claims keep its sessions in a zone from acting on the same thing. This session isn't one".into());
+    }
+    let ask = CharacterClaimAsk { key, for_ms, release: a.release };
+    let body = serde_json::to_value(&ask).unwrap_or_default();
+    let v = c.app().control.cloud(Method::POST, CHARACTER_CLAIMS, Some(&body)).await.map_err(|e| match e {
+        CloudRefused::OldControl => NO_CLAIMS.into(),
+        CloudRefused::Said { status: status @ (404 | 405), said, .. }
+            if said == format!("control answered {status}") =>
+        {
+            NO_CLAIMS.into()
+        }
+        e => said(e),
+    })?;
+    let got: CharacterClaim =
+        serde_json::from_value(v).map_err(|e| format!("Arugula cloud sent an answer I can't read: {e}"))?;
+    let text = claim_text(&got, a.release, arugula_e2e::now_ms());
+    done(text, json!({ "claimed": got.claimed, "by": got.by, "until": got.until }))
+}
+
+/// A claim's answer as an agent reads it, at `now`.
+fn claim_text(got: &CharacterClaim, release: bool, now: u64) -> String {
+    let left = |until: u64| {
+        let m = until.saturating_sub(now).div_ceil(60_000);
+        if m >= 120 { format!("{}h", m.div_ceil(60)) } else { format!("{m}m") }
+    };
+    let who = |b: &arugula_control_wire::chat::ChatRoomLead| {
+        let on = if b.machine_name.is_empty() { b.machine.as_str() } else { b.machine_name.as_str() };
+        format!("{} on {on}", b.session)
+    };
+    match (&got.by, got.claimed) {
+        (_, true) => format!(
+            "claimed {}: yours for {}. Claim again to renew it; release it once it's done",
+            got.key,
+            left(got.until)
+        ),
+        (Some(b), false) => format!(
+            "{} is claimed by {}, for {} more: leave it to that session, and note who has it",
+            got.key,
+            who(b),
+            left(got.until)
+        ),
+        (None, false) if release => format!("let go of {}", got.key),
+        (None, false) => format!("{} is no one's: claim it again", got.key),
+    }
+}
+
 /// [`AGENT_DIGEST`] with its query, [`events::DigestQuery`].
 fn digest_path(
     project: &str,
@@ -1467,6 +1560,27 @@ mod tests {
     use serde_json::json;
 
     use super::said as said_of;
+
+    /// Arugula #1914: a claim's answer says whose it is and for how long.
+    #[test]
+    fn a_claim_says_whose_it_is_and_for_how_long() {
+        let by = arugula_control_wire::chat::ChatRoomLead {
+            machine: "m1".into(),
+            machine_name: "dust".into(),
+            session: "Chief of staff · prj_b".into(),
+        };
+        let got = |claimed, by: Option<_>, until| CharacterClaim { key: "#12".into(), claimed, by, until };
+        assert_eq!(
+            claim_text(&got(true, Some(by.clone()), 3_600_000), false, 0),
+            "claimed #12: yours for 60m. Claim again to renew it; release it once it's done"
+        );
+        assert_eq!(
+            claim_text(&got(false, Some(by.clone()), 3 * 3_600_000), false, 0),
+            "#12 is claimed by Chief of staff · prj_b on dust, for 3h more: leave it to that session, and note who has it"
+        );
+        assert_eq!(claim_text(&got(false, None, 0), true, 0), "let go of #12");
+        assert_eq!(claim_text(&got(false, None, 0), false, 0), "#12 is no one's: claim it again");
+    }
 
     /// Arugula #1833: each session's live count and today's peak against
     /// its cap, cloud's then this machine's, named with all.

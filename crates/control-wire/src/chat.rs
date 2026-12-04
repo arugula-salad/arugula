@@ -271,6 +271,17 @@ pub struct ChatRoomLead {
     pub session: String,
 }
 
+/// A character's home in its zone ([`AgentRoom::home`]): its room, its
+/// name and the session leading it, if one does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ChatRoomHome {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<ChatRoomLead>,
+}
+
 /// `POST`, no body: the reader's staff room in `project` (Arugula #1275),
 /// made the first time, answered a [`ChatRoom`]. A team's project only:
 /// chat is a team's.
@@ -2040,6 +2051,12 @@ pub struct AgentRoom {
     /// The session leading a staff room or an issue's thread (Arugula #1439).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead: Option<ChatRoomLead>,
+    /// A character's room that isn't its home in its zone (Arugula #1914,
+    /// aru-145): the home, where the zone's notes Doc is pinned and whose
+    /// lead keeps the zone's doorbells and rituals. None for the home
+    /// itself, and for any room that isn't a character's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<ChatRoomHome>,
 }
 
 /// A scope a machine's agent grants reach.
