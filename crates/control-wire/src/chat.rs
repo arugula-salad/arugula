@@ -2251,13 +2251,14 @@ mod tests {
         );
         assert_eq!(serde_json::to_value(&cos.tags[1]).unwrap(), json!({ "kind": "cos", "text": "cos" }));
         // A character by its handle (Arugula #1905); `cos` is its twin.
-        let chr: ChatTag =
-            serde_json::from_value(json!({ "kind": "character", "text": "jake/cos", "handle": "cos", "account": "acc_j" }))
-                .unwrap();
+        let chr: ChatTag = serde_json::from_value(
+            json!({ "kind": "character", "text": "jake/cos", "handle": "cos", "account": "acc_j" }),
+        )
+        .unwrap();
         assert_eq!(chr.character(), cos.tags[0].character());
         assert_eq!(cos.tags[1].character(), Some(("cos", None)));
         assert_eq!(ChatTag::Here { text: "here".into() }.character(), None);
-        let r =ChatReached { leads: vec!["brd_1".into()], all: Some(true), ..Default::default() };
+        let r = ChatReached { leads: vec!["brd_1".into()], all: Some(true), ..Default::default() };
         assert_eq!(serde_json::to_value(&r).unwrap(), json!({ "leads": ["brd_1"], "all": true }));
     }
 
