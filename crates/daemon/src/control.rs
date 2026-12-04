@@ -87,6 +87,7 @@ use tracing::{error, info, warn};
 
 use crate::{
     acl::{Acl, Principal},
+    acting::Acting,
     server::App,
 };
 
@@ -1609,6 +1610,9 @@ pub struct Control {
     holds: watch::Sender<u32>,
     /// The hub's keys and the machine tokens already taken (aru-141).
     tokens: crate::machine_token::Verifier,
+    /// Characters' credentials (Arugula #1910): what a character's
+    /// session's calls carry.
+    credentials: crate::acting::Credentials,
 }
 
 /// How talking to control is going, for [`State`].
@@ -1879,6 +1883,14 @@ pub fn auth_header(keys: &DeviceKeys, method: &str, path_and_query: &str, body: 
 
 pub(crate) const AUTH: &str = "x-arugula-auth";
 
+/// `req` with a character's credential (Arugula #1910), when it has one.
+fn with_character(req: reqwest::RequestBuilder, token: Option<&str>) -> reqwest::RequestBuilder {
+    match token {
+        Some(t) => req.header(wire::sessions::CHARACTER_HEADER, t),
+        None => req,
+    }
+}
+
 /// What sharing a Doc says when this machine isn't in control, or its
 /// control doesn't keep shared Docs (#1064).
 const DOC_INFO_TTL: Duration = Duration::from_secs(600);
@@ -1928,6 +1940,7 @@ impl Control {
             holds: watch::channel(0).0,
             tokens: Default::default(),
             connects: watch::channel(0).0,
+            credentials: Default::default(),
         });
         me.reload();
         me
@@ -3500,12 +3513,11 @@ impl Control {
 
     async fn cloud_file_now(&self, path: &str, max: u64) -> Result<(CloudFile, Option<String>), CloudRefused> {
         let e = self.enrolled().ok_or(CloudRefused::NotJoined)?;
+        let character = self.acting_token(Some(AGENT_PATIENCE)).await?;
         let mut waits = maintenance::Waits::new(AGENT_PATIENCE);
         loop {
-            let res = self
-                .http
-                .get(format!("{}{path}", e.saved.url))
-                .header(AUTH, self.sign(&e, "GET", path, &[]))
+            let res = self.http.get(format!("{}{path}", e.saved.url)).header(AUTH, self.sign(&e, "GET", path, &[]));
+            let res = with_character(res, character.as_deref())
                 .send()
                 .await
                 .map_err(|e| CloudRefused::Unreachable(format!("{:#}", anyhow::Error::from(e))))?;
@@ -3548,11 +3560,16 @@ impl Control {
         content_type: Option<&str>,
     ) -> Result<serde_json::Value, CloudRefused> {
         let e = self.enrolled().ok_or(CloudRefused::NotJoined)?;
+        // A character's session's call carries its credential (Arugula
+        // #1910), or isn't sent.
+        let acting = crate::acting::current();
+        let character = self.acting_token(patience).await?;
         let build = || {
             let req = self
                 .http
                 .request(method.clone(), format!("{}{path_and_query}", e.saved.url))
                 .header(AUTH, self.sign(&e, method.as_str(), path_and_query, &bytes));
+            let req = with_character(req, character.as_deref());
             match content_type {
                 Some(t) => req.header(reqwest::header::CONTENT_TYPE, t).body(bytes.clone()),
                 None => req,
@@ -3574,12 +3591,102 @@ impl Control {
             return Err(CloudRefused::Maintenance);
         }
         let said = refusal_said(status, &v, &got);
+        if status == 401
+            && v["reason"].as_str() == Some(wire::sessions::CHARACTER_REFUSED)
+            && let Some(a) = &acting
+        {
+            // Expired, revoked or moved: the next call mints again.
+            self.credentials.forget(a);
+        }
         Err(match (status, said.as_str()) {
             (404, "hosted workspaces aren't set up on this control") => CloudRefused::Off,
             // A control from before #1094 takes only people there.
             (401, "sign in first") => CloudRefused::OldControl,
             _ => CloudRefused::Said { status, said, reason: v["reason"].as_str().map(str::to_owned) },
         })
+    }
+
+    /// This machine's characters' credentials (Arugula #1910).
+    pub fn credentials(&self) -> &crate::acting::Credentials {
+        &self.credentials
+    }
+
+    /// The credential the running call carries: its character's, when it's
+    /// made for one ([`crate::acting::as_character`]).
+    async fn acting_token(&self, patience: Option<Patience>) -> Result<Option<String>, CloudRefused> {
+        match crate::acting::current() {
+            Some(a) => self.character_token(patience, &a).await,
+            None => Ok(None),
+        }
+    }
+
+    /// The credential `a`'s calls carry: the one held, else one minted now
+    /// (`CHARACTER_CREDENTIALS`, as the machine). None from a control from
+    /// before credentials (its 404 has no reason), whose calls go as the
+    /// machine's, as before. Any other failure refuses the call: it's
+    /// never sent as the machine instead.
+    async fn character_token(&self, patience: Option<Patience>, a: &Acting) -> Result<Option<String>, CloudRefused> {
+        let now = now_ms();
+        if let Some(t) = self.credentials.fresh(a, now) {
+            return Ok(Some(t));
+        }
+        if self.credentials.old_control() {
+            return Ok(None);
+        }
+        let _one = self.credentials.minting.lock().await;
+        if let Some(t) = self.credentials.fresh(a, now_ms()) {
+            return Ok(Some(t));
+        }
+        let ask = wire::sessions::CharacterCredentialAsk {
+            character: a.character.clone(),
+            zone: a.zone.clone(),
+            session: a.session.clone(),
+        };
+        let body = serde_json::to_vec(&ask).unwrap_or_default();
+        let path = wire::sessions::CHARACTER_CREDENTIALS;
+        let sent = crate::acting::as_machine(self.cloud_raw(
+            patience,
+            reqwest::Method::POST,
+            path,
+            body,
+            Some("application/json"),
+        ));
+        match Box::pin(sent).await {
+            Ok(v) => {
+                let c: wire::sessions::CharacterCredential =
+                    serde_json::from_value(v).map_err(|_| CloudRefused::Said {
+                        status: 502,
+                        said: "control's answer for this character's credential wasn't one".into(),
+                        reason: None,
+                    })?;
+                info!(character = %a.character, zone = %a.zone, expires_at = c.expires_at, "minted a character's credential");
+                let token = c.token.clone();
+                self.credentials.keep(a, c, now_ms());
+                Ok(Some(token))
+            }
+            Err(CloudRefused::Said { status: 404, reason: None, .. } | CloudRefused::OldControl) => {
+                info!("control has no character credentials yet: a character's calls go as this machine's");
+                self.credentials.found_old_control();
+                Ok(None)
+            }
+            Err(CloudRefused::Said { status, said, reason }) => Err(CloudRefused::Said {
+                status,
+                said: format!("this character's session has no credential for its calls: {said}"),
+                reason,
+            }),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Revoke the (character, zone)'s credential at control: its session
+    /// closed. Only logged when control can't.
+    pub async fn revoke_character(&self, character: &str, zone: &str) {
+        let body = wire::sessions::CharacterCredentialRevoke { character: character.to_owned(), zone: zone.to_owned() };
+        let body = serde_json::to_value(&body).unwrap_or_default();
+        let sent = self.cloud_patient(reqwest::Method::POST, wire::sessions::CHARACTER_CREDENTIALS_REVOKE, Some(&body));
+        if let Err(e) = crate::acting::as_machine(sent).await {
+            info!(%character, %zone, error = ?e, "couldn't revoke a character's credential: it lapses on its own");
+        }
     }
 
     /// Where shared Docs are opened (#1064), from control's `/control.json`
@@ -3620,15 +3727,15 @@ impl Control {
         let e = self.enrolled().ok_or(DOC_NOT_JOINED)?;
         let m = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
         let kind = if method == "POST" { "application/json" } else { "application/octet-stream" };
+        let character = self.acting_token(None).await.map_err(|e| e.to_string())?;
         let res = self
             .http
             .request(m, format!("{}{path}", e.saved.url))
             .header(AUTH, self.sign(&e, method, path, &body))
             .header(reqwest::header::CONTENT_TYPE, kind)
-            .body(body)
-            .send()
-            .await
-            .map_err(|e| format!("can't reach control: {e}"))?;
+            .body(body);
+        let res =
+            with_character(res, character.as_deref()).send().await.map_err(|e| format!("can't reach control: {e}"))?;
         let status = res.status().as_u16();
         if status != 200 {
             *self.doc_info.lock().unwrap() = None;

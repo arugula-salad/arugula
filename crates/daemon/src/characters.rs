@@ -31,7 +31,7 @@ use arugula_proto::{
 use crate::{agent_mentions::slug, mux::Api, server::App};
 
 /// A character's row, as control has it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct Row {
     /// `chr_…`.
     pub id: String,
@@ -123,9 +123,22 @@ pub async fn of_block(app: &App, me: PaneId) -> Option<Character> {
     of_config(&app.characters, &block.config())
 }
 
-/// The character a block's start config names.
+/// The character a block's start config names: by its session, and its
+/// row as the start kept it in the config (Arugula #1910) when this daemon
+/// hasn't learned it since it started.
 pub fn of_config(characters: &Characters, config: &serde_json::Value) -> Option<Character> {
-    characters.of(config["session"].as_str()?)
+    let session = config["session"].as_str()?;
+    let known = characters.of(session);
+    if known.as_ref().is_some_and(|c| c.row.is_some()) {
+        return known;
+    }
+    let Ok(r) = serde_json::from_value::<Row>(config["character"].clone()) else { return known };
+    Some(Character {
+        session: session.trim().to_owned(),
+        template: template(&r.template)?,
+        project: r.project,
+        row: Some((r.id, r.zone)),
+    })
 }
 
 #[cfg(test)]
@@ -171,6 +184,30 @@ mod tests {
         assert_eq!(here.of("Scribe · chr_3"), None);
         here.forget("Chief of staff · chr_1");
         assert_eq!(here.of("Chief of staff · chr_1"), None);
+    }
+
+    /// After a restart the map is empty: the row the start kept in the
+    /// block's config names its character (Arugula #1910), and a row the
+    /// daemon learned since comes first.
+    #[test]
+    fn a_blocks_config_keeps_its_row_across_a_restart() {
+        let none = Characters::default();
+        let kept = json!({ "id": "chr_1", "template": "cos", "zone": "team:t", "project": "prj_9" });
+        let config = json!({ "session": "Chief of staff · chr_1", "character": kept });
+        let c = of_config(&none, &config).unwrap();
+        assert_eq!((c.template, c.project.as_str()), (cos(), "prj_9"));
+        assert_eq!(c.row, Some(("chr_1".into(), "team:t".into())));
+        // A legacy name with its row kept goes by the row.
+        let config = json!({ "session": S, "character": kept });
+        assert_eq!(of_config(&none, &config).unwrap().row.map(|(id, _)| id).as_deref(), Some("chr_1"));
+        // A template this daemon doesn't know, or a broken row, is no row.
+        let config = json!({ "session": "Scribe · chr_3", "character": { "id": "chr_3", "template": "scribe", "zone": "team:t", "project": "p" } });
+        assert_eq!(of_config(&none, &config), None);
+        assert_eq!(of_config(&none, &json!({ "session": S, "character": { "id": 1 } })).unwrap().row, None);
+        let here = Characters::default();
+        here.learn("Chief of staff · chr_1", row("chr_2", "cos"));
+        let config = json!({ "session": "Chief of staff · chr_1", "character": kept });
+        assert_eq!(of_config(&here, &config).unwrap().row.map(|(id, _)| id).as_deref(), Some("chr_2"));
     }
 
     /// The names an @mention spells (`chief-of-staff-prj-…`): what

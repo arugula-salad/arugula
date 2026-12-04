@@ -176,6 +176,11 @@ pub struct Config {
     /// whatever the block or the project is called.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// The character it is, by the row its start was given (Arugula #1910):
+    /// `{id, template, zone, project}`, so its calls to control carry the
+    /// character's credential after a restart too. No secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character: Option<Value>,
     /// The name a ladder start's answer gave it before its title named it
     /// (Arugula #1788). An @mention by it still reaches the block; it is
     /// shown to no one.
@@ -4120,6 +4125,8 @@ impl Block for Agent {
         // M184: on a hosted machine, its transcript goes to the project.
         arugulad_base::hosted::archive::closed(&self.ctx.rt, self.transcript());
         let mut g = self.inner.lock().unwrap();
+        // Arugula #1910: a character's credential goes with its session.
+        arugulad_base::acting::closed(&self.ctx.rt, g.cfg.session.as_deref());
         g.closing = true;
         // #662: the run loop stops at `closing`, before `Msg::Closed` could
         // tell its mentions. The running turn's is dropped, unless its

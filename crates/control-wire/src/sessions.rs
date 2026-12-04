@@ -561,6 +561,69 @@ pub struct AgentCharacter {
     pub room: crate::chat::AgentRoom,
 }
 
+/// A character's credential (Arugula #1910, aru-145): a short-lived token
+/// for one (character, zone), so the platform checks the character's
+/// grants on its session's calls, not the machine's. The machine that
+/// leads the character's room in the zone, under the session's name,
+/// `POST`s a [`CharacterCredentialAsk`], signed as itself, and is answered
+/// a [`CharacterCredential`]. One is live per (character, zone): a new one
+/// revokes the one before, wherever it was minted.
+pub const CHARACTER_CREDENTIALS: &str = "/api/daemon/characters/credentials";
+
+/// Revoke a (character, zone)'s live credential, minted for this machine:
+/// `POST` a [`CharacterCredentialRevoke`]. Its session stood down or
+/// closed. Again changes nothing.
+pub const CHARACTER_CREDENTIALS_REVOKE: &str = "/api/daemon/characters/credentials/revoke";
+
+/// The header a character's session's calls to control carry its
+/// credential in. It's only good on a request signed by the machine it was
+/// minted for, and control refuses a bad one ([`CHARACTER_REFUSED`]): it
+/// never falls back to the machine's grants.
+pub const CHARACTER_HEADER: &str = "x-arugula-character";
+
+/// Why control refused a call's character credential (401): unknown,
+/// expired, revoked, or minted for another machine. Mint again.
+pub const CHARACTER_REFUSED: &str = "character_credential";
+
+/// [`CHARACTER_CREDENTIALS`]' body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CharacterCredentialAsk {
+    /// `chr_…`.
+    pub character: String,
+    /// The zone its session serves: `team:…` or `account:…`.
+    pub zone: String,
+    /// Its session's name, as its row has it: this machine leads the
+    /// character's room in the zone by it.
+    pub session: String,
+}
+
+/// [`CHARACTER_CREDENTIALS`]' answer. The token is shown once: control
+/// keeps its hash.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CharacterCredential {
+    /// `chc_…`: what [`CHARACTER_HEADER`] carries.
+    pub token: String,
+    /// When it stops, in ms since the epoch.
+    pub expires_at: u64,
+}
+
+/// Never the token itself, in a log or a panic.
+impl std::fmt::Debug for CharacterCredential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CharacterCredential").field("token", &"chc_…").field("expires_at", &self.expires_at).finish()
+    }
+}
+
+/// [`CHARACTER_CREDENTIALS_REVOKE`]' body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CharacterCredentialRevoke {
+    pub character: String,
+    pub zone: String,
+}
+
 /// The characters that are members of a project (Arugula #1908, aru-145):
 /// `GET` answers a [`ProjectCharacters`], each a character that holds live
 /// grants over the project, to anyone who reads it. The Overview's tabs,
