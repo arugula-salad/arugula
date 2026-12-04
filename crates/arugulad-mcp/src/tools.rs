@@ -2877,22 +2877,23 @@ impl ToolCall<'_, '_> {
     async fn rerun_checks(&self, a: RerunChecksArgs) -> Out {
         use arugulad_base::chief::{self, Alone};
         let chief = match self.me() {
-            Some(me) => Some(chief::of(self.app, me).await.ok_or(
+            Some(me) => Some(chief::of(self.app, me, Alone::Rerun).await.ok_or(
                 "only a chief of staff reruns checks alone: draft it on the PR's block (show kind pr) for the user to send",
             )?),
             None => None,
         };
         let pr = self.pr_ref(&a.pr).await?;
         let (named, key) = (format!("{}#{}", pr.repo, pr.number), format!("rerun:{}#{}", pr.repo, pr.number));
-        if chief.is_some() {
-            chief::allow(self.app.control.state_dir(), Alone::Rerun, &key)?;
+        if let Some(c) = &chief {
+            chief::allow(self.app.control.state_dir(), c, Alone::Rerun, &key)?;
         }
         let said = crate::forges::rerun_failed(self.app, &pr).await?;
         let spent = match &chief {
-            Some(c) => Some(chief::record(self.app, c, Alone::Rerun, &key, &format!("{said} on {named}")).await),
+            Some(c) => Some((chief::record(self.app, c, Alone::Rerun, &key, &format!("{said} on {named}")).await, c)),
             None => None,
         };
-        let budget = spent.map(|n| format!(" ({n} of {} today)", chief::BUDGET)).unwrap_or_default();
+        let budget = spent.map(|(n, c)| format!(" ({n} of {} today)", chief::budget(c))).unwrap_or_default();
+        let spent = spent.map(|(n, _)| n);
         done(format!("{named}: {said}{budget}"), json!({ "pr": named, "said": said, "spent_today": spent }))
     }
 

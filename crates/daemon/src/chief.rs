@@ -1,6 +1,7 @@
 //! The chief of staff's **Alone** tier (Arugula #1771): what it may do on
-//! this machine with no card, then report in its digest. Fixed here, not
-//! configurable:
+//! this machine with no card, then report in its digest. Its template's
+//! `alone` lists which of these a character has, and how many a day
+//! (Arugula #1906); only the chief of staff's lists any:
 //!
 //! - **close** an agent block its own card started (an approved `start` or
 //!   `task`, whose start record names its session), and nothing else;
@@ -18,15 +19,14 @@
 //! Each Alone action is one line of the log, in `chief-alone.jsonl` in the
 //! state dir (`arugula chief` reads it) and posted in the person's staff
 //! room as the chief of staff's session, so it doesn't wake it. A pane read
-//! is logged once a day. [`BUDGET`] of them a day; past that, and while the
-//! person has paused it, each is refused and the
+//! is logged once a day. Its template's budget of them a day; past that,
+//! and while the person has paused it, each is refused and the
 //! chief of staff asks with a card, as before. The pause is the machine's
 //! Sharing setting *Your chief of staff acts alone* (`chief_alone`).
 //!
-//! **Who is a chief of staff:** an agent block whose start config names a
-//! chief of staff's session (`Chief of staff · prj_…`), which only
-//! `start_agent` `recipe` chief-of-staff writes. A title or a terminal's
-//! name is no authority.
+//! **Who has it:** an agent block whose start config names a character's
+//! session (`characters`), whose template lists the action. A title or a
+//! terminal's name is no authority.
 
 use std::{
     fs,
@@ -35,15 +35,11 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-use arugula_control_wire::sessions::chief_project;
 use arugula_proto::{BlockType, PaneId, StartedBy, api::PaneSummary};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use crate::{mux::Api, server::App};
-
-/// How many Alone actions a chief of staff has a day.
-pub const BUDGET: usize = 50;
+use crate::{characters::Character, mux::Api, server::App};
 
 /// The log, a JSON line each, in the state dir.
 pub const LOG: &str = "chief-alone.jsonl";
@@ -61,13 +57,6 @@ pub const PAUSED_WHY: &str = "your person paused what you do alone (this machine
 
 /// One appender at a time, so the count and the line agree.
 static WRITING: Mutex<()> = Mutex::new(());
-
-/// A chief of staff's block: its session's name and its project.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Chief {
-    pub session: String,
-    pub project: String,
-}
 
 /// What it did alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,20 +81,31 @@ pub struct Entry {
     pub line: String,
 }
 
-/// The chief of staff whose block `me` is, if it is one.
-pub async fn of(app: &App, me: PaneId) -> Option<Chief> {
-    let block = app.mux.api(|r| Api::Block(me, r)).await.flatten()?;
-    if block.kind() != BlockType::Agent {
-        return None;
+impl Alone {
+    /// Its name in a template's `alone` list.
+    pub fn word(self) -> &'static str {
+        match self {
+            Alone::Close => "close_own",
+            Alone::Read => "read_panes",
+            Alone::Rerun => "rerun_checks",
+        }
     }
-    chief_of(&block.config())
 }
 
-/// The chief of staff a block's start config names.
-fn chief_of(config: &serde_json::Value) -> Option<Chief> {
-    let session = config["session"].as_str()?.trim();
-    let project = chief_project(session)?;
-    Some(Chief { session: session.to_owned(), project: project.to_owned() })
+/// Whether `c`'s template lets it do `what` alone.
+pub fn may(c: &Character, what: Alone) -> bool {
+    c.template.alone.actions.iter().any(|a| a == what.word())
+}
+
+/// The character whose block `me` is, if its template lets it do `what`
+/// alone.
+pub async fn of(app: &App, me: PaneId, what: Alone) -> Option<Character> {
+    crate::characters::of_block(app, me).await.filter(|c| may(c, what))
+}
+
+/// How many Alone actions `c` has a day.
+pub fn budget(c: &Character) -> usize {
+    c.template.alone.budget as usize
 }
 
 /// Whether the person paused it.
@@ -142,9 +142,9 @@ pub enum Allowed {
     Again,
 }
 
-/// Whether `what` (known by `key`) may go ahead now: not paused, and the
+/// Whether `c` may do `what` (known by `key`) now: not paused, and the
 /// day's budget not spent. Read again today: [`Allowed::Again`].
-pub fn allow(dir: &Path, what: Alone, key: &str) -> Result<Allowed, String> {
+pub fn allow(dir: &Path, c: &Character, what: Alone, key: &str) -> Result<Allowed, String> {
     if paused(dir) {
         return Err(PAUSED_WHY.into());
     }
@@ -152,9 +152,10 @@ pub fn allow(dir: &Path, what: Alone, key: &str) -> Result<Allowed, String> {
     if what == Alone::Read && today.iter().any(|e| e.key == key) {
         return Ok(Allowed::Again);
     }
-    if today.len() >= BUDGET {
+    let budget = budget(c);
+    if today.len() >= budget {
         return Err(format!(
-            "today's {BUDGET} things you may do alone are spent: ask with a card (ask_approval) until tomorrow"
+            "today's {budget} things you may do alone are spent: ask with a card (ask_approval) until tomorrow"
         ));
     }
     Ok(Allowed::Yes)
@@ -162,7 +163,7 @@ pub fn allow(dir: &Path, what: Alone, key: &str) -> Result<Allowed, String> {
 
 /// Log what it did, keeping the last week, and tell its person in their
 /// staff room. Answers how many of the day's budget are spent.
-pub async fn record(app: &App, chief: &Chief, what: Alone, key: &str, did: &str) -> usize {
+pub async fn record(app: &App, chief: &Character, what: Alone, key: &str, did: &str) -> usize {
     let dir = app.control.state_dir().to_path_buf();
     let (day, at_ms) = (today(), now_ms());
     let n = {
@@ -172,14 +173,14 @@ pub async fn record(app: &App, chief: &Chief, what: Alone, key: &str, did: &str)
             jiff::Zoned::now().date().checked_sub(jiff::Span::new().days(KEPT_DAYS)).ok().map(|d| d.to_string());
         kept.retain(|e| oldest.as_deref().is_none_or(|o| e.day.as_str() >= o));
         let n = kept.iter().filter(|e| e.day == day).count() + 1;
-        let line = format!("Done alone ({n} of {BUDGET} today): {did}");
+        let line = format!("Done alone ({n} of {} today): {did}", budget(chief));
         kept.push(Entry { at_ms, day: day.clone(), what, key: key.to_owned(), line });
         if let Err(e) = write_log(&dir, &kept) {
             warn!(error = %e, "couldn't write the chief of staff's log");
         }
         n
     };
-    let line = format!("Done alone ({n} of {BUDGET} today): {did}");
+    let line = format!("Done alone ({n} of {} today): {did}", budget(chief));
     match crate::mcp::registry::staff_room(app, &chief.project).await {
         Ok(room) => match room["id"].as_str() {
             Some(id) => {
@@ -215,7 +216,7 @@ pub fn named(p: &PaneSummary) -> String {
 
 /// Whether a pane is a block `chief`'s own card started: an agent block
 /// an approved `start` or `task` opened, recording its session.
-pub fn card_started(kind: BlockType, by: Option<&StartedBy>, chief: &Chief) -> bool {
+pub fn card_started(kind: BlockType, by: Option<&StartedBy>, chief: &Character) -> bool {
     kind == BlockType::Agent
         && by.is_some_and(|s| {
             s.by.starts_with(CARD_BY) && s.block.is_none() && s.session.as_deref() == Some(chief.session.as_str())
@@ -236,8 +237,8 @@ pub fn not_its_card(id: PaneId) -> String {
 /// now (paused, or the day's budget spent), else the chief and what it
 /// did, to [`record`] once it's closed. A display block one of those agents
 /// opened counts too.
-pub async fn closes(app: &App, me: PaneId, id: PaneId) -> Result<Option<(Chief, String)>, String> {
-    let Some(chief) = of(app, me).await else { return Ok(None) };
+pub async fn closes(app: &App, me: PaneId, id: PaneId) -> Result<Option<(Character, String)>, String> {
+    let Some(chief) = of(app, me, Alone::Close).await else { return Ok(None) };
     let panes = app.mux.api(Api::Panes).await.unwrap_or_default();
     let Some(p) = panes.iter().find(|p| p.info.id == id) else { return Ok(None) };
     if id == me {
@@ -259,7 +260,7 @@ pub async fn closes(app: &App, me: PaneId, id: PaneId) -> Result<Option<(Chief, 
             None => return Err(not_its_card(id)),
         }
     };
-    allow(app.control.state_dir(), Alone::Close, &format!("close:%{id}"))?;
+    allow(app.control.state_dir(), &chief, Alone::Close, &format!("close:%{id}"))?;
     Ok(Some((chief, did)))
 }
 
@@ -288,8 +289,8 @@ mod tests {
 
     const S: &str = "Chief of staff · prj_3e5d802cb4b08d43074df6c32f5344c1";
 
-    fn chief() -> Chief {
-        chief_of(&json!({ "session": S })).unwrap()
+    fn chief() -> Character {
+        crate::characters::of_config(&Default::default(), &json!({ "session": S })).unwrap()
     }
 
     fn card(session: &str) -> StartedBy {
@@ -303,12 +304,13 @@ mod tests {
         }
     }
 
+    /// A chief of staff, by its start config's session, has the three.
     #[test]
     fn a_chief_of_staff_is_its_start_configs_session() {
-        assert_eq!(chief().project, "prj_3e5d802cb4b08d43074df6c32f5344c1");
-        assert!(chief_of(&json!({ "session": "Lead · Chief of staff first class" })).is_none());
-        assert!(chief_of(&json!({ "title": S })).is_none());
-        assert!(chief_of(&json!({})).is_none());
+        let c = chief();
+        assert_eq!(c.project, "prj_3e5d802cb4b08d43074df6c32f5344c1");
+        assert!([Alone::Close, Alone::Read, Alone::Rerun].into_iter().all(|a| may(&c, a)));
+        assert_eq!(budget(&c), 50);
     }
 
     #[test]
@@ -335,35 +337,42 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("arugula-chief-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let d = dir.as_path();
-        assert_eq!(allow(d, Alone::Close, "close:%1"), Ok(Allowed::Yes));
+        let (d, c) = (dir.as_path(), chief());
+        let budget = budget(&c);
+        assert_eq!(allow(d, &c, Alone::Close, "close:%1"), Ok(Allowed::Yes));
         let mut today_: Vec<Entry> = vec![entry(&today(), Alone::Read, "read:%4")];
         write_log(d, &today_).unwrap();
-        assert_eq!(allow(d, Alone::Read, "read:%4"), Ok(Allowed::Again));
-        assert_eq!(allow(d, Alone::Read, "read:%5"), Ok(Allowed::Yes));
+        assert_eq!(allow(d, &c, Alone::Read, "read:%4"), Ok(Allowed::Again));
+        assert_eq!(allow(d, &c, Alone::Read, "read:%5"), Ok(Allowed::Yes));
         // Yesterday's don't count.
-        today_.extend((0..BUDGET).map(|i| entry("2000-01-01", Alone::Close, &format!("close:%{i}"))));
+        today_.extend((0..budget).map(|i| entry("2000-01-01", Alone::Close, &format!("close:%{i}"))));
         write_log(d, &today_).unwrap();
-        assert_eq!(allow(d, Alone::Rerun, "rerun:x"), Ok(Allowed::Yes));
-        today_.extend((1..BUDGET).map(|i| entry(&today(), Alone::Close, &format!("close:%{i}"))));
+        assert_eq!(allow(d, &c, Alone::Rerun, "rerun:x"), Ok(Allowed::Yes));
+        today_.extend((1..budget).map(|i| entry(&today(), Alone::Close, &format!("close:%{i}"))));
         write_log(d, &today_).unwrap();
-        assert!(allow(d, Alone::Rerun, "rerun:x").unwrap_err().contains("50"));
+        assert!(allow(d, &c, Alone::Rerun, "rerun:x").unwrap_err().contains("50"));
         // A read done today already still reads.
-        assert_eq!(allow(d, Alone::Read, "read:%4"), Ok(Allowed::Again));
+        assert_eq!(allow(d, &c, Alone::Read, "read:%4"), Ok(Allowed::Again));
         arugula_proto::sharing::set_chief_alone(d, false).unwrap();
-        assert_eq!(allow(d, Alone::Read, "read:%4"), Err(PAUSED_WHY.into()));
+        assert_eq!(allow(d, &c, Alone::Read, "read:%4"), Err(PAUSED_WHY.into()));
         arugula_proto::sharing::set_chief_alone(d, true).unwrap();
         assert!(!paused(d));
         let _ = fs::remove_dir_all(&dir);
     }
 
     /// The CoS's template says the Alone tier this module grants it
-    /// (#1902): its three actions, [`BUDGET`] a day. Step 4 reads them from
-    /// the template.
+    /// (#1902), and a character is granted what its template says (#1906).
     #[test]
     fn the_chief_of_staffs_template_has_this_alone_tier() {
         let alone = &arugula_proto::characters::cos().alone;
-        assert_eq!(alone.budget as usize, BUDGET);
-        assert_eq!(alone.actions, ["close_own", "read_panes", "rerun_checks"]);
+        assert_eq!(alone.budget, 50);
+        assert_eq!(alone.actions, [Alone::Close, Alone::Read, Alone::Rerun].map(Alone::word));
+        let none: &'static arugula_proto::characters::Template =
+            Box::leak(Box::new(arugula_proto::characters::Template {
+                alone: Default::default(),
+                ..chief().template.clone()
+            }));
+        let c = Character { template: none, ..chief() };
+        assert!(!may(&c, Alone::Read) && !may(&c, Alone::Close) && !may(&c, Alone::Rerun));
     }
 }
