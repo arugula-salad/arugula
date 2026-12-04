@@ -360,7 +360,9 @@ Every new colour, face, size or shape names a role token in
   (docs/testing.md, "On a dev box"), and don't commit
   `web/src/shared/proto.gen.ts` or blessed fixtures (`ARUGULA_BLESS=1`'s
   `tests/fixtures/`): regenerate them to build and test, leave them out of
-  your commits, and say so; the lead regenerates them on the rollup.
+  your commits, and say so; the lead regenerates them on the rollup. A
+  board's issue agent (its prompt says so) has no rollup: its branch is its
+  pull request, so regenerate and commit them, as on any other machine.
 - `just dev`: a dev daemon on 7682 (state in `~/.local/state/arugula-dev`)
   and Vite on 5173, leaving your daily daemon alone.
 - `just proto-ts`: regenerate `web/src/shared/proto.gen.ts`.
