@@ -4318,6 +4318,7 @@ async fn fake_staff(f: FakeStaff) -> String {
         let (project, name) = match id {
             "dm_staff" => ("prj_1", "Launch crew"),
             "dm_staff3" => ("prj_3abcdef9", "Launch crew"),
+            "dm_home" => ("personal", "Personal"),
             _ => ("prj_2", "Other crew"),
         };
         let mut r = json!({
@@ -4346,8 +4347,8 @@ async fn fake_staff(f: FakeStaff) -> String {
         let first = if f.renamed.load(std::sync::atomic::Ordering::Relaxed) { "Renamed crew" } else { "Launch crew" };
         match q.get("project").map(String::as_str) {
             Some("prj_2") => Json(json!({ "project": "prj_2", "name": "Other crew", "home": "native" })),
-            Some("prj_me") => Json(
-                json!({ "project": "prj_me", "name": "Mine", "home": "native", "owner": { "kind": "personal", "account": "a1" } }),
+            Some(p @ ("prj_me" | "prj_me2")) => Json(
+                json!({ "project": p, "name": format!("Mine {p}"), "home": "native", "owner": { "kind": "personal", "account": "a1" } }),
             ),
             Some("prj_3abcdef9") => Json(json!({ "project": "prj_3abcdef9", "name": "Launch crew", "home": "native" })),
             _ => Json(json!({ "project": "prj_1", "name": first, "home": "native" })),
@@ -4357,13 +4358,16 @@ async fn fake_staff(f: FakeStaff) -> String {
         f.asked.lock().unwrap().push(b.clone());
         let Some(session) = f.rows.lock().unwrap().clone() else { return StatusCode::NOT_FOUND.into_response() };
         let project = b["project"].as_str().unwrap_or_default();
-        let id = match project {
-            "prj_1" => "dm_staff",
-            "prj_3abcdef9" => "dm_staff3",
-            _ => "dm_staff2",
+        // A person's personal projects are one zone, with one home and one
+        // character (Arugula #1909).
+        let (id, chr, zone) = match project {
+            "prj_1" => ("dm_staff", format!("chr_{project}"), "team:t1"),
+            "prj_3abcdef9" => ("dm_staff3", format!("chr_{project}"), "team:t1"),
+            "prj_me" | "prj_me2" => ("dm_home", "chr_mine".to_owned(), "account:a1"),
+            _ => ("dm_staff2", format!("chr_{project}"), "team:t1"),
         };
         let row = json!({
-            "id": format!("chr_{project}"), "template": b["template"], "zone": "team:t1", "project": project,
+            "id": chr, "template": b["template"], "zone": zone, "project": project,
             "session": session, "room": room(&f, id),
         });
         Json(row).into_response()
@@ -4384,11 +4388,13 @@ async fn fake_staff(f: FakeStaff) -> String {
             }),
         );
     for (project, id) in [("prj_1", "dm_staff"), ("prj_2", "dm_staff2"), ("prj_3abcdef9", "dm_staff3")] {
+        app = app.route(
+            &agent_staff_room(project),
+            post(move |State(f): State<FakeStaff>| async move { Json(room(&f, id)) }),
+        );
+    }
+    for id in ["dm_staff", "dm_staff2", "dm_staff3", "dm_home"] {
         app = app
-            .route(
-                &agent_staff_room(project),
-                post(move |State(f): State<FakeStaff>| async move { Json(room(&f, id)) }),
-            )
             .route(
                 &agent_room_lead(id),
                 post(move |State(f): State<FakeStaff>, Json(b): Json<Value>| async move { lead(f, id, b).await }),
@@ -4486,18 +4492,19 @@ async fn start_agent_starts_a_chief_of_staff_that_leads_the_staff_room() {
     assert!(refused(&s, "start_agent", other).await.contains("agent-delegation on"));
     assert_eq!(panes(), before, "no pane opened");
 
-    // Arugula #1727: control makes no staff room in a personal project, so
-    // nothing starts there, with control's own sentence; a team's still does.
+    // Arugula #1909: a personal project's home is its account zone's, which
+    // only control's row names. A control with no rows has none, so
+    // nothing starts there, saying why; a team's still does.
     let personal = json!({ "project": "prj_me" });
     let said = loop {
         let r = call_raw(&s, "start_agent", chief_args(personal.clone())).await;
         let said = format!("{:?}", r.content);
-        if said.contains("is personal") || std::time::Instant::now() > deadline {
+        if said.contains("personal projects") || std::time::Instant::now() > deadline {
             break said;
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
     };
-    assert!(said.contains("A chief of staff needs a team project, and this one is personal. Make a team with Make a team… in your account menu (one person is fine), move this project into it with Move… in its settings, then start the chief of staff again."), "{said}");
+    assert!(said.contains("no chief of staff for your personal projects: "), "{said}");
     assert_eq!(panes(), before, "no pane opened for a personal project");
 
     let r = start_chief(&s, json!({})).await;
@@ -4768,6 +4775,55 @@ async fn start_agent_character_goes_by_its_row() {
     let me = control.machine.lock().unwrap().clone();
     assert_eq!(*control.leads.lock().unwrap(), [(me, "Chief of staff · chr_b".to_owned())]);
     assert_eq!(control.lead_of("dm_staff2")["session"], "Chief of staff · chr_b");
+    s.cancel().await.unwrap();
+}
+
+/// A person's personal projects are one zone (Arugula #1909, aru-145): a
+/// chief of staff started in one of them goes by control's row for the
+/// account's zone, leads its one home, and is titled for Personal; started
+/// again from another personal project, it's the same one, moved, not a
+/// second.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chief_of_staff_in_a_personal_project_is_the_one_for_them_all() {
+    let control = FakeStaff::default();
+    *control.rows.lock().unwrap() = Some("Chief of staff · chr_mine".into());
+    let url = fake_staff(control.clone()).await;
+    let d = staff_daemon(&control, url);
+    let s = bridge(&d, Client::named("claude-code")).await;
+    let session = "Chief of staff · chr_mine";
+    let r = start_chief(&s, json!({ "project": "prj_me" })).await;
+    let first = r["block"].as_u64().unwrap();
+    let c = &r["chief_of_staff"];
+    assert_eq!(
+        (&c["character"], &c["project"], &c["session"], &c["lead"]),
+        (&json!("chr_mine"), &json!("prj_me"), &json!(session), &json!(true)),
+        "{r}"
+    );
+    assert!(c["said"].as_str().unwrap().contains("leads your person's staff room in Personal"), "{r}");
+    let pane = d.get("/api/panes").as_array().unwrap().iter().find(|p| p["id"] == first).cloned().unwrap();
+    assert_eq!(pane["title"], "Chief of staff · Personal", "{pane}");
+    assert_eq!(control.lead_of("dm_home")["session"], session);
+
+    // From the other personal project: the same character, so the block it
+    // replaces is the first, though its work is in prj_me.
+    let r = start_chief(&s, json!({ "project": "prj_me2" })).await;
+    let second = r["block"].as_u64().unwrap();
+    let c = &r["chief_of_staff"];
+    assert_eq!((&c["session"], &c["lead"], &c["closed"]), (&json!(session), &json!(true), &json!([first])), "{r}");
+    let me = control.machine.lock().unwrap().clone();
+    assert_eq!(*control.leads.lock().unwrap(), [(me.clone(), session.to_owned()), (me, session.to_owned())]);
+    d.wait_for("the first one closed", || {
+        let panes = d.get("/api/panes");
+        panes
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["kind"] == "agent")
+            .filter_map(|p| p["id"].as_u64())
+            .collect::<Vec<_>>()
+            == [second]
+    });
     s.cancel().await.unwrap();
 }
 

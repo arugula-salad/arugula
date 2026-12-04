@@ -72,8 +72,19 @@ use arugulad_base::ladder::SKIPS_CHECKS;
 /// names another, with the project's name after it (Arugula #1340): for
 /// people to read. Nothing goes by it: see [`chief_session`].
 const CHIEF_TITLE: &str = arugula_control_wire::sessions::CHIEF_OF_STAFF;
-/// Control's refusal of a staff room in a personal project, word for word.
-const PERSONAL_CHIEF: &str = "A chief of staff needs a team project, and this one is personal. Make a team with Make a team… in your account menu (one person is fine), move this project into it with Move… in its settings, then start the chief of staff again.";
+/// What a person's personal projects are together (Arugula #1909, aru-145):
+/// one zone, the account's, with one chief of staff and one home for all
+/// of them. Its block's title and what it's said to lead name it so.
+const PERSONAL_ZONE: &str = "Personal";
+
+/// Where `project`'s chief of staff works, for people to read: its name,
+/// or [`PERSONAL_ZONE`] for a personal project's, which works them all.
+fn chief_place(project: &crate::mcp::issues::Chosen) -> &str {
+    match project.person {
+        Some(_) => PERSONAL_ZONE,
+        None => &project.name,
+    }
+}
 
 /// [`CHIEF_TITLE`] for the project named `project`.
 fn chief_title(project: &str) -> String {
@@ -3721,19 +3732,23 @@ impl ToolCall<'_, '_> {
             true => Some(self.chosen_project(a.project.as_deref()).await?),
             false => None,
         };
-        // Arugula #1727: control makes no staff room for a personal
-        // project (its 400 says this), so refuse before a pane opens.
-        if staff.as_ref().is_some_and(|p| p.person.is_some()) {
-            return Err(PERSONAL_CHIEF.into());
-        }
         let (mut before, mut olds, mut chief_name, mut row) = (None, vec![], None, None);
         if let (Some(p), Some(t)) = (&staff, character) {
             let title = a.title.take().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
-            let title = title.unwrap_or_else(|| chief_title(&p.name));
+            let title = title.unwrap_or_else(|| chief_title(chief_place(p)));
             // Arugula #1907: its character's row names its session and the
             // room it leads. A control from before rows gives none, and the
             // staff room and the name by the project's id stand.
-            row = self.character_row(t, p).await;
+            row = match self.character_row(t, p).await {
+                Ok(r) => Some(r),
+                // Arugula #1909: a personal project's home is its account's
+                // zone's, which only control's row names: none, and nothing
+                // starts, with control's reason.
+                Err(e) if p.person.is_some() => {
+                    return Err(format!("no chief of staff for your personal projects: {e}"));
+                }
+                Err(_) => None,
+            };
             let session = row.as_ref().map(|r| r.session.clone()).unwrap_or_else(|| chief_session(&p.id));
             (before, olds) = self.chief_before(p, &session, row.as_ref()).await;
             let prompt = match before.as_ref().map(handover) {
@@ -3943,17 +3958,12 @@ impl ToolCall<'_, '_> {
             Some(r) => crate::mcp::registry::lead_home(self.app, &r.room.id, &session, conversation.as_deref()).await,
             None => crate::mcp::registry::lead_staff(self.app, &project.id, &session, conversation.as_deref()).await,
         };
+        let place = chief_place(project);
         let (lead, said) = match led {
-            Ok(_) => (
-                true,
-                format!("It leads your person's staff room in {}: their posts there are its prompts", project.name),
-            ),
+            Ok(_) => (true, format!("It leads your person's staff room in {place}: their posts there are its prompts")),
             Err(e) => (
                 false,
-                format!(
-                    "It doesn't lead your person's staff room in {} ({e}): it tries again on its first turn",
-                    project.name
-                ),
+                format!("It doesn't lead your person's staff room in {place} ({e}): it tries again on its first turn"),
             ),
         };
         let mut said = match &moved_from {
@@ -4009,7 +4019,7 @@ impl ToolCall<'_, '_> {
         session: &str,
         row: Option<&AgentCharacter>,
     ) -> (Option<(String, Before)>, Vec<PaneId>) {
-        let (title, project) = (chief_title(&project.name), project.id.as_str());
+        let (title, project) = (chief_title(chief_place(project)), project.id.as_str());
         let room = match row {
             Some(r) => serde_json::to_value(&r.room).unwrap_or_default(),
             None => match crate::mcp::registry::staff_room(self.app, project).await {
@@ -4035,10 +4045,13 @@ impl ToolCall<'_, '_> {
             }
             let agent = self.app.mux.api(|r| Api::Block(pane, r)).await.flatten();
             let theirs = agent.as_ref().and_then(|b| b.config()["work"]["project"].as_str().map(str::to_owned));
-            // Another project's is never this one's; one with none goes by
-            // its session's name alone.
+            // Another project's is never this one's, unless it's the
+            // session of this zone's home, as for each of a person's
+            // personal projects (Arugula #1909); one with none goes by its
+            // session's name alone.
+            let home = row.is_some_and(|r| r.session.eq_ignore_ascii_case(&name));
             let ours = match theirs.as_deref().filter(|p| !p.is_empty()) {
-                Some(p) => p == project,
+                Some(p) => p == project || home,
                 None => by_name,
             };
             if agent.is_some_and(|b| b.kind() == BlockType::Agent) && ours {
@@ -4058,16 +4071,16 @@ impl ToolCall<'_, '_> {
 
     /// The person's character of template `t` for `project` (Arugula
     /// #1907), as Arugula cloud has it, made the first time: what this
-    /// daemon now knows its session by. None when control can't say, or
-    /// is from before rows (no such route): its session then goes by the
-    /// project's id, a legacy name control backfilled a row for.
+    /// daemon now knows its session by. Why not when control can't say, or
+    /// is from before rows (no such route): a team project's session then
+    /// goes by the project's id, a legacy name control backfilled a row for.
     async fn character_row(
         &self,
         t: &arugula_proto::characters::Template,
         project: &crate::mcp::issues::Chosen,
-    ) -> Option<AgentCharacter> {
-        let v = crate::mcp::registry::character(self.app, &t.word, &project.id).await.ok()?;
-        let r: AgentCharacter = serde_json::from_value(v).ok()?;
+    ) -> Result<AgentCharacter, String> {
+        let v = crate::mcp::registry::character(self.app, &t.word, &project.id).await?;
+        let r: AgentCharacter = serde_json::from_value(v).map_err(|e| format!("control's character: {e}"))?;
         let learned = arugulad_base::characters::Row {
             id: r.id.clone(),
             template: r.template.clone(),
@@ -4075,7 +4088,7 @@ impl ToolCall<'_, '_> {
             project: r.project.clone(),
         };
         self.app.characters.learn(&r.session, learned);
-        Some(r)
+        Ok(r)
     }
 
     /// Whether the chief of staff just opened in `block` started (Arugula
