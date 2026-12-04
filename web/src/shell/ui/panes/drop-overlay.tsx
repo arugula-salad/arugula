@@ -7,7 +7,8 @@ import type { Cell } from "../cells";
 import { drag } from "../drag";
 import { useSubscribe } from "../../../shared/ui/hooks";
 import { dropAllowed } from "./drop";
-import { len, px } from "../../../shared/kit/panes/geometry";
+import { px } from "../../../shared/kit/panes/geometry";
+import { DragLabel } from "../../../shared/kit/panes/ghost";
 
 export function DropOverlay({ client, tab, cell }: { client: Client; tab: TabView; cell: Cell }) {
   useSubscribe(drag.subscribe);
@@ -32,16 +33,10 @@ export function DropOverlay({ client, tab, cell }: { client: Client; tab: TabVie
         return r;
     }
   };
-  return <div class="drop-zone" style={px(half(rect, t.edge), cell)} />;
+  return <div class="k-drop" style={px(half(rect, t.edge), cell)} />;
 }
 
 export function DragGhost() {
   useSubscribe(drag.subscribe);
-  const d = drag.current;
-  if (!d) return null;
-  return (
-    <div class="drag-ghost" style={{ left: len(d.x + 14), top: len(d.y + 14) }}>
-      {d.label}
-    </div>
-  );
+  return <DragLabel at={drag.current} />;
 }

@@ -4,7 +4,7 @@
 // `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { insert, leaf, leaves, push, remove, settle, splitOf, swap, treeOf, unshift, withWeights } from "../src/shared/place-tree.ts";
+import { dockPlaces, insert, leaf, leaves, placeIn, push, remove, settle, splitOf, swap, treeOf, unshift, withWeights } from "../src/shared/place-tree.ts";
 
 const row = (...ids) => ids.slice(1).reduce((n, id) => push(n, id), leaf(ids[0]));
 const weights = (n) => (n.type === "split" ? n.children.map((c) => c.weight) : []);
@@ -54,4 +54,24 @@ test("settle: a record before the tree reads as its row, the Overview's defaults
   const old = { type: "split", dir: "column", children: [{ weight: 600, node: { type: "pane", pane: "boards" } }, { weight: 400, node: { type: "pane", pane: "running" } }] };
   assert.deepEqual(leaves(settle({ ...l("overview:prj_1", []), tabs: [tab([], old)] }).tabs[0].root), ["boards"]);
   assert.deepEqual(leaves(treeOf(undefined, ["lanes"], ["pan_9"])), ["lanes", "pan_9"]);
+});
+
+test("a tab docked on a pane's edge keeps how its panes sit, and goes with its last pane (Arugula #1897)", () => {
+  const you = { account: "", machine: null };
+  const pane = (id) => ({ id, kind: "doc", ref: id, title: id, machine: null, state: null, opened_by: you, opened_at: 0, touched: false, in_place_of: null, size: null, offline: false });
+  const tab = (id, root, ids) => ({ id, title: "", opened_by: you, opened_at: 0, for_you: false, panes: ids.map(pane), root });
+  // The tab: a, then b over c, then d, side by side.
+  const shape = { type: "split", dir: "row", children: [{ weight: 300, node: leaf("a") }, { weight: 400, node: insert(leaf("b"), "c", "b", "bottom") }, { weight: 300, node: leaf("d") }] };
+  const l = { place: "board:brd_1", rev: 1, tabs: [tab("home", row("lanes", "t"), ["t"]), tab("tab_2", shape, ["a", "b", "c", "d"])], closed_defaults: [], default_sizes: {}, closed: [], changed: null };
+  const places = dockPlaces(shape, "t", "bottom");
+  assert.deepEqual(places[0], { pane: "a", target: "t", edge: "bottom" });
+  for (const c of places) assert.ok(placeIn(l, c.pane, c.target, c.edge));
+  assert.deepEqual(l.tabs.map((t) => t.id), ["home"]);
+  const home = l.tabs[0].root;
+  assert.deepEqual(leaves(home), ["lanes", "t", "a", "b", "c", "d"]);
+  // Under t: the tab's row, its middle still b over c.
+  const under = home.children[1].node.children[1].node;
+  assert.equal(under.dir, "row");
+  assert.deepEqual(under.children.map((c) => (c.node.type === "pane" ? c.node.pane : c.node.dir)), ["a", "column", "d"]);
+  assert.ok(l.tabs[0].panes.filter((p) => p.id !== "t").every((p) => p.touched));
 });

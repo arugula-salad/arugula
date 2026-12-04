@@ -507,30 +507,6 @@ html[data-native-tabs][data-desktop="macos"] .bar {
   background: var(--accent-fill);
 }
 
-.drop-zone {
-  position: absolute;
-  z-index: 6;
-  pointer-events: none;
-  background: color-mix(in srgb, var(--accent-fill) 22%, transparent);
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-  border-radius: var(--tag-radius);
-}
-
-.drag-ghost {
-  position: fixed;
-  z-index: 100;
-  pointer-events: none;
-  padding: 4px 10px;
-  background: var(--card-raised);
-  border-radius: var(--radius-control);
-  box-shadow: var(--shadow-raised);
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Another window owns this tab's size: a note and a real button. */
 .sized-elsewhere {
   position: absolute;

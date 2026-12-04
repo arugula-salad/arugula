@@ -9,7 +9,7 @@
 // you goes to a tab of its own with a Needs-you row pointing at it. The
 // panes are worked by their buttons and drags (#1589): no new keys until
 // #1534's list. On the app's frame fixture, with the cloud made up here (./place-layout-fake.ts).
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
 import { fakeLayouts, type FakeLayouts } from "./place-layout-fake";
 import { panes, reset } from "./helpers";
@@ -194,7 +194,7 @@ test("the lead's panes stack in a column of their own beside the board, and your
   await page.screenshot({ path: info.outputPath("board-lead-column-1440.png"), animations: "disabled" });
 });
 
-test("a pane's title row drags it to any edge of another, its middle swaps them, and onto a tab moves it there (#1589)", async ({ page }, info) => {
+test("a pane's title row drags it to any edge of another, its middle swaps them, and onto the strip's end it's a tab of its own (#1589)", async ({ page }, info) => {
   const l = await openBoard(page);
   await l.lead(doc(1));
   await l.lead(doc(2));
@@ -224,6 +224,70 @@ test("a pane's title row drags it to any edge of another, its middle swaps them,
   await (await drag("Doc 2", "[data-board-tabs]", (b) => [b.x + b.width - 20, b.y + b.height / 2]))();
   await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "move", tab: null });
   await expect(tabs(page)).toHaveCount(2);
+});
+
+test("a pane dragged between two tabs is a tab of its own there, and a tab's chip dragged onto a pane's edge joins it there, its panes as they sat (Arugula #1897)", async ({ page }, info) => {
+  const l = await openBoard(page);
+  await l.lead(doc(1));
+  const two = (await l.lead(doc(2))).pane;
+  const three = (await l.lead(doc(3))).pane;
+  await pane(page, "Doc 1").locator("[data-pane-move]").click();
+  await tabs(page).first().click();
+  await expect(tabs(page)).toHaveCount(2);
+  /** Press on `from`, move to (x, y) of `to`'s box; the drop is the returned function. */
+  const drag = async (from: Locator, to: Locator, at: (b: { x: number; y: number; width: number; height: number }) => [number, number]) => {
+    const h = (await from.boundingBox())!;
+    await page.mouse.move(h.x + Math.min(40, h.width / 2), h.y + h.height / 2);
+    await page.mouse.down();
+    const [x, y] = at((await to.boundingBox())!);
+    await page.mouse.move(x, y, { steps: 8 });
+    return async () => (await page.mouse.up(), undefined);
+  };
+  const head = (t: string) => pane(page, t).locator(".k-pane-head");
+  // Doc 2 onto the left half of Doc 1's chip: Machines' marker before it, then a tab of its own there.
+  let up = await drag(head("Doc 2"), tabs(page).nth(1), (b) => [b.x + 6, b.y + b.height / 2]);
+  await expect(page.locator("[data-board-tabs] .k-tab-marker")).toHaveCount(1);
+  await expect(page.locator("[data-board-tabs] .k-tab-marker + [role=tab]")).toContainText("Doc 1");
+  await page.screenshot({ path: info.outputPath("board-drag-pane-to-strip.png") });
+  await up();
+  await expect(page.locator("[data-board-tabs] .k-tab-marker")).toHaveCount(0);
+  await expect.poll(() => l.posted.slice(-2)).toMatchObject([{ op: "move", pane: two, tab: null }, { op: "move_tab", index: 1 }]);
+  await expect(tabs(page)).toHaveCount(3);
+  await expect(tabs(page).nth(1)).toContainText("Doc 2");
+  await expect(tabs(page).nth(2)).toContainText("Doc 1");
+  // Doc 3 rests on Doc 2's chip, which shows its tab, and drops under Doc 2 there.
+  up = await drag(head("Doc 3"), tabs(page).nth(1), (b) => [b.x + b.width / 2, b.y + b.height / 2]);
+  await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
+  const b2 = (await pane(page, "Doc 2").boundingBox())!;
+  await page.mouse.move(b2.x + b2.width / 2, b2.y + b2.height - 20, { steps: 6 });
+  await up();
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "place", pane: three, target: two, edge: "bottom" });
+  await expect(page.locator("[data-layout-pane]")).toHaveCount(2);
+  await tabs(page).first().click();
+  // Doc 2's chip onto the board's right edge: the half it would take shows, then its panes join the board there, Doc 3 still under Doc 2.
+  const lanes = page.locator('[data-board-default="lanes"]');
+  up = await drag(tabs(page).nth(1), lanes, (b) => [b.x + b.width - 20, b.y + b.height / 2]);
+  await expect(lanes.locator('[data-drop-edge="right"]')).toBeVisible();
+  await expect(page.locator(".k-drag-ghost")).toContainText("Doc 2");
+  await page.screenshot({ path: info.outputPath("board-drag-tab-to-pane.png") });
+  await up();
+  await expect.poll(() => l.posted.slice(-2)).toMatchObject([
+    { op: "place", pane: two, target: "lanes", edge: "right" },
+    { op: "place", pane: three, target: two, edge: "bottom" },
+  ]);
+  await expect(tabs(page)).toHaveCount(2);
+  await expect(tabs(page).nth(1)).toContainText("Doc 1");
+  const col = page.locator('[data-tree-dir="column"]', { has: pane(page, "Doc 2") });
+  await expect(col.locator(".k-pane-title")).toHaveText(["Doc 2", "Doc 3"]);
+  await expect(pane(page, "Doc 2")).toHaveAttribute("data-pane-touched", "");
+  // The shown tab's chip has no target on its own panes: Doc 1's tab, over Doc 1.
+  await tabs(page).nth(1).click();
+  up = await drag(tabs(page).nth(1), pane(page, "Doc 1"), (b) => [b.x + b.width - 20, b.y + b.height / 2]);
+  await expect(page.locator("[data-drop-edge]")).toHaveCount(0);
+  const n = l.posted.length;
+  await up();
+  await page.waitForTimeout(300);
+  expect(l.posted.length).toBe(n);
 });
 
 test("a divider drags across or down and keeps its split; a tab drags into order and renames in place (#1589)", async ({ page }) => {
