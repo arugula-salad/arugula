@@ -73,6 +73,8 @@ import { DocPage } from "../platform/pages/docs";
 import { RunPage } from "../platform/pages/runs";
 import { follow, go, pathOf } from "../platform/router";
 import { session as platform } from "../platform/session";
+import { PERSONAL, ownerKey } from "../platform/owners";
+import { isStaffRoom } from "../shared/chat/agent-rooms";
 import { where } from "../platform/where";
 import { boot } from "./machine-page";
 import type { AppSession } from "./session";
@@ -384,7 +386,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   // Needs you is the project's Inbox (Arugula #1433), as the server says it, read again when the stream says it changed and on refocus.
   const inbox = useProjectInbox(project, String(refocus));
   const p = platform.project(project);
-  const staffRoom = chat.rooms.find((r) => r.staff && r.project === project);
+  const staffRoom = chat.rooms.find((r) => isStaffRoom(r, project, p !== undefined && ownerKey(p) === PERSONAL));
 
   // The old zoom addresses (#1287) land where their things live now.
   useEffect(() => {

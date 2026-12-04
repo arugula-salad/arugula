@@ -255,33 +255,45 @@ test.describe("on a computer", () => {
     await expect(head).toContainText("no one leads it");
   });
 
-  test("with no staff room in a personal project, the chief of staff's tab says what to do instead of Start; a team's project keeps Start (Arugula #1727)", async ({ page }) => {
+  test("with no staff room in a personal project, the chief of staff's tab is Start, for all of the person's personal projects; a team's project keeps its own (Arugula #1909)", async ({ page }) => {
     await overview(page);
     const panel = page.locator("[data-kit=panel]");
     const mine = { id: P, name: "Arugula", owner: { kind: "personal", account: "a1" } };
     await page.evaluate((mine) => (window as unknown as { __projects(p: unknown[]): void }).__projects([mine]), mine);
     await chatOn(page);
     const start = panel.locator("[data-ov-staff-start]");
-    await expect(start.locator("[data-ov-staff-personal]")).toHaveText(
-      "A chief of staff needs a team project, and this one is personal. Make a team with Make a team… in your account menu (one person is fine), move this project into it with Move… in its settings, then start the chief of staff again.",
-    );
-    await expect(start.locator("[data-ov-staff-go]")).toHaveCount(0);
-    // Make a team for this project… asks for its name, moving this one in (Arugula #1709).
-    await start.locator("[data-ov-staff-new-team]").click();
-    const make = page.locator("[data-new-team]");
-    await expect(make.locator("[data-new-team-move]")).toBeChecked();
-    await expect(make).toContainText("Move Arugula into it");
-    await make.getByRole("button", { name: "Cancel" }).click();
-    await expect(make).toHaveCount(0);
-    // Moved into a team: Start is back.
+    await expect(start.locator("[data-ov-staff-about]")).toContainText("An agent that keeps up with your personal projects for you");
+    await expect(start.locator("[data-ov-staff-go]")).toBeVisible();
+    // Its home is the one of all the reader's personal projects: its room
+    // is in place of Start.
+    await page.evaluate(() => {
+      const room = { id: "dm_home", kind: "dm", team: null, name: "Chief of staff · Personal", machine: null, machine_name: null, target: null, project: "personal", with: null, others: [], private: false, last: 1, read: 0, unread: 1, mentions: 0, wants: 1, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true };
+      const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+      const before = window.fetch;
+      window.fetch = async (input, init) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+        if (url.pathname === "/api/chat/rooms/dm_home/messages") return json({ room, messages: [], more: false });
+        return before(input, init);
+      };
+      const c = (window as unknown as { __chat: { rooms: unknown[]; emit(): void } }).__chat;
+      c.rooms = [...c.rooms, room];
+      c.emit();
+    });
+    await expect(panel.locator('[data-ov-staff="dm_home"]')).toBeVisible();
+    await expect(start).toHaveCount(0);
+    await page.evaluate(() => {
+      const c = (window as unknown as { __chat: { rooms: { id: string }[]; emit(): void } }).__chat;
+      c.rooms = c.rooms.filter((r) => r.id !== "dm_home");
+      c.emit();
+    });
+    // Moved into a team: still Start, for that project.
     const team = { ...mine, owner: { kind: "team", id: "t", name: "Crew" } };
     await page.evaluate((team) => {
       const w = window as unknown as { __projects(p: unknown[]): void; __chat: { emit(): void } };
       w.__projects([team]);
       w.__chat.emit();
     }, team);
-    await expect(start.locator("[data-ov-staff-personal]")).toHaveCount(0);
-    await expect(start.locator("[data-ov-staff-new-team]")).toHaveCount(0);
+    await expect(start.locator("[data-ov-staff-about]")).toContainText("An agent that keeps up with this project for you");
     await expect(start.locator("[data-ov-staff-go]")).toBeVisible();
   });
 
