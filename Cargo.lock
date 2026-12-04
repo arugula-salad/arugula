@@ -286,6 +286,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "serde_norway",
  "tracing",
  "ts-rs",
  "tungstenite 0.30.0",

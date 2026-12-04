@@ -327,6 +327,7 @@ fn generate() -> String {
     out.push_str(&ops_table());
     out.push_str(&flags_table());
     out.push_str(&kinds_table());
+    out.push_str(&characters_table());
     out.push_str(&wire_table(&cfg));
     out
 }
@@ -411,6 +412,35 @@ fn kinds_table() -> String {
     }
     out.push_str(
         "} as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null; place: LayoutPaneKind | null }>;\n",
+    );
+    out
+}
+
+/// What each character template is (`arugula_proto::characters`, #1902),
+/// by its word: its title, its handle and what it does, who may own one,
+/// whether it speaks for its owner, and the daemon features it needs. Its
+/// recipe stays the daemon's.
+fn characters_table() -> String {
+    let s = |v: &str| serde_json::to_string(v).expect("a string serializes");
+    let list = |v: &[String]| format!("[{}]", v.iter().map(|f| s(f)).collect::<Vec<_>>().join(", "));
+    let mut out = String::from(
+        "\n/** What each character template is (`arugula_proto::characters`): its title, its\n * `@handle`, what it does, who may own one, and what a machine needs to run it. */\nexport const CHARACTERS = {\n",
+    );
+    for t in crate::characters::templates() {
+        let owner: Vec<String> = t.owner.iter().map(|o| wire(o).trim_matches('"').to_owned()).collect();
+        out.push_str(&format!(
+            "  {}: {{ title: {}, handle: {}, about: {}, owner: {}, speaks_for_owner: {}, features: {} }},\n",
+            s(&t.word),
+            s(&t.title),
+            s(&t.handle),
+            s(&t.about),
+            list(&owner),
+            t.speaks_for_owner,
+            list(&t.features),
+        ));
+    }
+    out.push_str(
+        "} as const satisfies Record<string, { title: string; handle: string; about: string; owner: readonly (\"person\" | \"team\")[]; speaks_for_owner: boolean; features: readonly string[] }>;\n",
     );
     out
 }
