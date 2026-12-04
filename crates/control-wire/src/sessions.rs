@@ -509,19 +509,26 @@ pub fn chief_session(project: &str) -> String {
     format!("{CHIEF_OF_STAFF} · {project}")
 }
 
-/// The project a chief of staff's session name is by, or `None` for any
-/// other session's name (web's `chiefProject`).
-pub fn chief_project(session: &str) -> Option<&str> {
+/// The template every legacy character session name is of: only the chief
+/// of staff's was named before characters had rows.
+pub const LEGACY_TEMPLATE: &str = "cos";
+
+/// A character's session named before characters had rows (Arugula
+/// #1906): `Chief of staff · prj_…`, a chief of staff's, by its project.
+/// Its template's word ([`LEGACY_TEMPLATE`]) and its project, or `None`
+/// for any other session's name (web's `chiefProject`). Cloud backfilled
+/// a row for each (#1903), so such a name maps to that row's character.
+pub fn legacy_character(session: &str) -> Option<(&'static str, &str)> {
     let p = session.strip_prefix(CHIEF_OF_STAFF)?.strip_prefix(" · ")?;
     let id = p.strip_prefix("prj_")?;
-    (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())).then_some(p)
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())).then_some((LEGACY_TEMPLATE, p))
 }
 
 /// A session's name as people read it (web's `sessionLabel`): a chief of
 /// staff's by its project's name, when `project_name` knows it; any other
 /// as it is. Display only: match and route by the name itself.
 pub fn session_label(session: &str, project_name: impl FnOnce(&str) -> Option<String>) -> String {
-    let name = chief_project(session).and_then(project_name);
+    let name = legacy_character(session).and_then(|(_, p)| project_name(p));
     match name.as_deref().map(str::trim) {
         Some(n) if !n.is_empty() => format!("{CHIEF_OF_STAFF} · {n}"),
         _ => session.to_owned(),
@@ -1523,12 +1530,12 @@ mod tests {
     fn a_chief_of_staff_shows_by_its_projects_name() {
         let named = |id: &str| (id == "prj_1").then(|| "Launch crew".to_owned());
         assert_eq!(chief_session("prj_1"), "Chief of staff · prj_1");
-        assert_eq!(chief_project("Chief of staff · prj_1"), Some("prj_1"));
+        assert_eq!(legacy_character("Chief of staff · prj_1"), Some(("cos", "prj_1")));
         assert_eq!(session_label("Chief of staff · prj_1", named), "Chief of staff · Launch crew");
         assert_eq!(session_label("Chief of staff · prj_2", named), "Chief of staff · prj_2", "a name it doesn't know");
         for other in ["Chief of staff", "Chief of staff · Launch crew", "Chief of staff · prj_", "board lead", "prj_1"]
         {
-            assert_eq!(chief_project(other), None, "{other}");
+            assert_eq!(legacy_character(other), None, "{other}");
             assert_eq!(session_label(other, named), other);
         }
     }
