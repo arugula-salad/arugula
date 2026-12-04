@@ -6145,6 +6145,14 @@
               "null"
             ]
           },
+          "character": {
+            "default": null,
+            "description": "For claude: the character to start, by its template's word: `cos`\nis your person's chief of staff, the same as recipe\n`chief-of-staff` (giving both is the same).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "chat": {
             "default": false,
             "description": "A chat block instead: a plain conversation with Claude, with no tools, files, shell or MCP servers, for the user to read and go on with. Only prompt, model, title, beside and session apply.",
@@ -6320,6 +6328,13 @@
           "StartedChief": {
             "description": "A chief of staff just started (Arugula #1338): its project, the name of\nits session, and whether that session leads the person's staff room in\nthe project, said.",
             "properties": {
+              "character": {
+                "description": "Its character's `chr_…` (Arugula #1907), when Arugula cloud gave its\nrow.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "closed": {
                 "description": "Agent blocks on this machine closed once it started (Arugula #1340,\n#1501): the one that led, and any other going by this one's name.",
                 "items": {
@@ -6625,6 +6640,14 @@
               "null"
             ]
           },
+          "character": {
+            "default": null,
+            "description": "For claude: the character to start, by its template's word: `cos`\nis your person's chief of staff, the same as recipe\n`chief-of-staff` (giving both is the same).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "chat": {
             "default": false,
             "description": "A chat block instead: a plain conversation with Claude, with no tools, files, shell or MCP servers, for the user to read and go on with. Only prompt, model, title, beside and session apply.",
@@ -6795,6 +6818,13 @@
           "StartedChief": {
             "description": "A chief of staff just started (Arugula #1338): its project, the name of\nits session, and whether that session leads the person's staff room in\nthe project, said.",
             "properties": {
+              "character": {
+                "description": "Its character's `chr_…` (Arugula #1907), when Arugula cloud gave its\nrow.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "closed": {
                 "description": "Agent blocks on this machine closed once it started (Arugula #1340,\n#1501): the one that led, and any other going by this one's name.",
                 "items": {

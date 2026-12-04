@@ -75,6 +75,19 @@ pub trait ControlTools: Send + Sync + 'static {
     ) -> BoxFuture<'a, Out>;
     /// The person's staff room in `project`, with its lead (Arugula #1340).
     fn staff_room<'a>(&'a self, app: &'a App, project: &'a str) -> BoxFuture<'a, Out>;
+    /// Make `session` the lead of `room`, its character's room (Arugula
+    /// #1907), as [`ControlTools::lead_staff`] the staff room.
+    fn lead_home<'a>(
+        &'a self,
+        app: &'a App,
+        room: &'a str,
+        session: &'a str,
+        conversation: Option<&'a str>,
+    ) -> BoxFuture<'a, Out>;
+    /// The person's character of `template` for `project` (Arugula #1907):
+    /// its row, made the first time, with its room there and the room's lead
+    /// (`AgentCharacter`).
+    fn character<'a>(&'a self, app: &'a App, template: &'a str, project: &'a str) -> BoxFuture<'a, Out>;
     /// Tell the staff room's lead `session` that it's moved (Arugula #1340):
     /// `notice` in `room`, by `by`, the session taking over, as this
     /// machine's agent; or, for a hosted session (`ses_…`), stop it with
@@ -227,6 +240,22 @@ pub async fn staff_room(app: &App, project: &str) -> Out {
     match CONTROL_TOOLS.get() {
         Some(c) => c.staff_room(app, project).await,
         None => Err(format!("{NO_CONTROL_TOOLS}: it can't read a staff room")),
+    }
+}
+
+/// [`ControlTools::lead_home`].
+pub async fn lead_home(app: &App, room: &str, session: &str, conversation: Option<&str>) -> Out {
+    match CONTROL_TOOLS.get() {
+        Some(c) => c.lead_home(app, room, session, conversation).await,
+        None => Err(format!("{NO_CONTROL_TOOLS}: it can't lead a room")),
+    }
+}
+
+/// [`ControlTools::character`].
+pub async fn character(app: &App, template: &str, project: &str) -> Out {
+    match CONTROL_TOOLS.get() {
+        Some(c) => c.character(app, template, project).await,
+        None => Err(format!("{NO_CONTROL_TOOLS}: it can't find a character")),
     }
 }
 

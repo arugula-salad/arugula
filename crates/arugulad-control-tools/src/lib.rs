@@ -202,6 +202,20 @@ impl ControlTools for Reach {
         Box::pin(threads::staff_room(app, project))
     }
 
+    fn lead_home<'a>(
+        &'a self,
+        app: &'a App,
+        room: &'a str,
+        session: &'a str,
+        conversation: Option<&'a str>,
+    ) -> BoxFuture<'a, Out> {
+        Box::pin(threads::lead_home(app, room, session, conversation))
+    }
+
+    fn character<'a>(&'a self, app: &'a App, template: &'a str, project: &'a str) -> BoxFuture<'a, Out> {
+        Box::pin(threads::character(app, template, project))
+    }
+
     fn stand_down<'a>(
         &'a self,
         app: &'a App,

@@ -303,7 +303,7 @@ test.describe("on a computer", () => {
     const host = await suiteHost(page);
     await expect(start.locator("[data-ov-staff-machine-one]")).toHaveText(`On ${host} (this computer)`);
 
-    // Start asks the machine, over this page's connection to it, as its owner: start_agent, recipe chief-of-staff, in the project.
+    // Start asks the machine, over this page's connection to it, as its owner: start_agent, character cos, in the project.
     const calls: unknown[] = [];
     page.on("request", (r) => void (new URL(r.url()).pathname === "/api/mcp/call" && calls.push(r.postDataJSON())));
     // This daemon has joined no Arugula cloud, so it can't choose the project: it says so, and nothing starts.
@@ -312,7 +312,7 @@ test.describe("on a computer", () => {
     await start.locator("[data-ov-staff-go]").click();
     await expect(start.locator("[data-ov-staff-failed]")).toBeVisible();
     await expect(start.locator("[data-ov-staff-failed]")).not.toBeEmpty();
-    expect(calls).toEqual([{ tool: "start_agent", arguments: { agent: "claude", recipe: "chief-of-staff", project: P, prompt: "" }, client: "Overview" }]);
+    expect(calls).toEqual([{ tool: "start_agent", arguments: { agent: "claude", character: "cos", recipe: "chief-of-staff", project: P, prompt: "" }, client: "Overview" }]);
     expect(await paneCount()).toBe(before);
     await expect(start.locator("[data-ov-staff-go]")).toBeEnabled();
 
@@ -458,7 +458,7 @@ test.describe("on a computer", () => {
     await restart.locator("[data-ov-staff-restart-go]").click();
     await restart.locator("[data-ov-staff-allow]").click();
     await expect.poll(() => calls.map((c) => c.tool)).toEqual(["start_agent"]);
-    expect(calls[0].arguments).toEqual({ agent: "claude", recipe: "chief-of-staff", project: P, prompt: "" });
+    expect(calls[0].arguments).toEqual({ agent: "claude", character: "cos", recipe: "chief-of-staff", project: P, prompt: "" });
     expect(await page.evaluate(() => (window as unknown as { __asked: string[] }).__asked)).toEqual(["laptop"]);
     await expect.poll(lead).toEqual({ machine: "m_laptop", machine_name: "laptop", session: "Chief of staff · Arugula" });
     await expect(head).toHaveAttribute("data-panel-state", "idle");

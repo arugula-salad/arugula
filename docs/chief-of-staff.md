@@ -101,8 +101,8 @@ The default is the machine the page is on, if it can. Start calls
 the machine's owner). Leading the staff room, one of your DMs, needs the
 machine's `threads.read` and `threads.post` over your DMs: if it lacks them,
 the tab asks you on a card first and grants them as you. Or ask an agent on
-the machine to call `start_agent` with `recipe: chief-of-staff`. Add `project` if it isn't the current
-project, and `prompt` for anything to tell it after its instructions (it may
+the machine to call `start_agent` with `character: cos` (or `recipe:
+chief-of-staff`, the same). Add `project` if it isn't the current project, and `prompt` for anything to tell it after its instructions (it may
 be empty). It needs no Labs flag, and runs the same on a Cloud workspace's
 daemon as on any machine. That call:
 
@@ -121,6 +121,16 @@ daemon as on any machine. That call:
    name routes. Starting one again for the project
    closes the one here by that name (or, from an older daemon, by the
    project's title), never another project's.
+
+Before any of that, the daemon asks Arugula cloud for your chief of staff's
+character row in the project (`POST /api/daemon/characters`, aru-145),
+making it the first time: its `chr_…`, its session's name as stored (today's
+"Chief of staff · prj_…") and the room it leads. The answer's
+`chief_of_staff.character` names the row. The daemon then knows that session
+as the character, and a move goes by the row: a block here it knows as the
+same character is the one it replaces, and the room it leads is the row's.
+A control from before rows answers nothing, and the staff room and the name
+by the project's id stand, as above.
 
 `start_agent` takes the lead itself rather than leaving it to the first
 wake: a post of yours in staff reaches it from the start, and the first wake
