@@ -843,6 +843,12 @@ fn rig_with(tag: &str, more: &[(&str, &str)]) -> Rig {
     .unwrap();
     std::fs::set_permissions(&sudo, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let homes = marks.join("homes");
+    // The skeleton a cleaned home is given again: the rig's, not the
+    // machine's /etc/skel, which on a CI runner is a Rust toolchain and
+    // more, copied at every take and end (Arugula #1939).
+    let skel = marks.join("skel");
+    std::fs::create_dir_all(skel.join(".config")).unwrap();
+    std::fs::write(skel.join(".profile"), "# the rig's skeleton\n").unwrap();
     // What the setup adds to session users' environment (Arugula #215).
     let session_env = marks.join("tools-env");
     std::fs::write(&session_env, "CARGO_TARGET_DIR=~/.cache/arugula/cargo-target\n").unwrap();
@@ -866,6 +872,7 @@ fn rig_with(tag: &str, more: &[(&str, &str)]) -> Rig {
         // No `runner` user here, and the session users are stand-ins.
         .env("ARUGULA_HOSTED_RUN_USER", "")
         .env("ARUGULA_HOSTED_SESSION_HOMES", &homes)
+        .env("ARUGULA_HOSTED_SESSION_SKEL", &skel)
         .env("ARUGULA_HOSTED_SUDO", &sudo)
         .env("ARUGULA_HOSTED_SESSION_ENV", &session_env)
         .env("ARUGULA_HOSTED_SESSION_AGENT", &agent)
@@ -1428,12 +1435,12 @@ fn a_finish_step_runs_after_each_turn() {
     for f in planted.iter().chain(&[".config/locked"]) {
         assert!(!home.join(f).exists(), "{f} went with the session");
     }
-    // The directories it made go too, unless the machine's /etc/skel, which
-    // a clean home is given again, has them (a CI image's does).
-    for d in [".config", ".codex", ".local"] {
-        let skel = Path::new("/etc/skel").join(d).exists();
-        assert!(skel || !home.join(d).exists(), "{d} went with the session");
+    // The directories it made go too, and the skeleton comes back: the
+    // rig's, which has a .config.
+    for d in [".codex", ".local"] {
+        assert!(!home.join(d).exists(), "{d} went with the session");
     }
+    assert!(home.join(".profile").exists() && home.join(".config").is_dir(), "the skeleton came back");
     for f in [".cache/sccache/a", ".cargo/registry/index/b"] {
         assert!(home.join(f).exists(), "{f}: a build cache stays for the slot's next session of the same asker");
     }
