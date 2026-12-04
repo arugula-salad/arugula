@@ -2308,7 +2308,7 @@ target: number | null, };
  * written (`text`, without the `@`) and as meant: a board's is its id,
  * so a rename keeps it.
  */
-export type ChatTag = { "kind": "channel", text: string, } | { "kind": "here", text: string, } | { "kind": "cos", text: string, account?: string, } | { "kind": "board", board: string, text: string, };
+export type ChatTag = { "kind": "channel", text: string, } | { "kind": "here", text: string, } | { "kind": "cos", text: string, account?: string, } | { "kind": "board", board: string, text: string, } | { "kind": "character", text: string, handle: string, account?: string, };
 
 /**
  * What a daemon's thread is about.

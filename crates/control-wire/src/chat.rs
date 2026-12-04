@@ -76,6 +76,30 @@ pub enum ChatTag {
     },
     /// `@<board>`: that board's lead, by the board's id.
     Board { board: String, text: String },
+    /// `@<handle>`: a character (Arugula #1905, aru-145), the poster's
+    /// that's a member of the room's project; with `account`
+    /// (`@<person>/<handle>`), that person's. `Cos` is its twin for the
+    /// chief of staff, whose handle is `cos`.
+    Character {
+        text: String,
+        handle: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        account: Option<String>,
+    },
+}
+
+impl ChatTag {
+    /// The character this tag names, as its handle and whose it is
+    /// (`None`: the poster's). `Cos` names the one with handle `cos`
+    /// (`characters/cos.md`).
+    pub fn character(&self) -> Option<(&str, Option<&str>)> {
+        match self {
+            ChatTag::Cos { account, .. } => Some(("cos", account.as_deref())),
+            ChatTag::Character { handle, account, .. } => Some((handle, account.as_deref())),
+            _ => None,
+        }
+    }
 }
 
 /// Who a post in #agents or a board's channel reached (Arugula #1536), as
@@ -2226,7 +2250,14 @@ mod tests {
             ]
         );
         assert_eq!(serde_json::to_value(&cos.tags[1]).unwrap(), json!({ "kind": "cos", "text": "cos" }));
-        let r = ChatReached { leads: vec!["brd_1".into()], all: Some(true), ..Default::default() };
+        // A character by its handle (Arugula #1905); `cos` is its twin.
+        let chr: ChatTag =
+            serde_json::from_value(json!({ "kind": "character", "text": "jake/cos", "handle": "cos", "account": "acc_j" }))
+                .unwrap();
+        assert_eq!(chr.character(), cos.tags[0].character());
+        assert_eq!(cos.tags[1].character(), Some(("cos", None)));
+        assert_eq!(ChatTag::Here { text: "here".into() }.character(), None);
+        let r =ChatReached { leads: vec!["brd_1".into()], all: Some(true), ..Default::default() };
         assert_eq!(serde_json::to_value(&r).unwrap(), json!({ "leads": ["brd_1"], "all": true }));
     }
 
