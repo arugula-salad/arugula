@@ -559,6 +559,21 @@ pub const CATALOG: &[EventType] = &[
         home: Home::Cloud,
         power: Some("boards.read"),
     },
+    // Cloud emits it when a project moves to another team or to its
+    // person's own projects (Arugula #1917): zones, never names. The old
+    // zone's characters that were members of it read it too, though the
+    // project is no longer theirs to read.
+    EventType {
+        name: "project.moved",
+        meaning: "A project moved to another owner: a team, or a person's own projects, so to another zone.",
+        matches: &[
+            PROJECT,
+            m("from", "the zone it left: team:… or account:…"),
+            m("to", "the zone it joined: team:… or account:…"),
+        ],
+        home: Home::Cloud,
+        power: Some("cloud.drive"),
+    },
     EventType {
         name: "board.closed",
         meaning: "A board was closed, its goal met.",
@@ -831,6 +846,7 @@ pub const DIGEST_TYPES: &[&str] = &[
     "board.closed",
     "board.wait.changed",
     "session.needs_input",
+    "project.moved",
 ];
 
 /// How many items a digest returns when it isn't told.
@@ -1110,6 +1126,16 @@ mod tests {
         assert_eq!(fields, ["board", "project", "machine"]);
         assert_eq!((t.home, t.power), (Home::Cloud, Some("boards.read")));
         assert!(data_check(&json!({ "board": "brd_1", "machine": "dust" })).is_ok());
+    }
+
+    #[test]
+    fn a_projects_move_is_a_cloud_event_a_digest_reads() {
+        let t = lookup("project.moved").expect("in the catalog");
+        let fields: Vec<&str> = t.matches.iter().map(|f| f.name).collect();
+        assert_eq!(fields, ["project", "from", "to"]);
+        assert_eq!((t.home, t.power), (Home::Cloud, Some("cloud.drive")));
+        assert!(DIGEST_TYPES.contains(&"project.moved"), "#1917");
+        assert!(data_check(&json!({ "from": "team:t", "to": "account:a", "characters": ["chr_1"] })).is_ok());
     }
 
     #[test]
