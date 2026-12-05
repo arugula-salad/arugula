@@ -5736,6 +5736,13 @@
         {
           "description": "A post in such a room as the asker's agent, labelled with the\nsession: under `parent` when given. It reaches whom an agent's post\nthere reaches: a board's lead, the person in their staff room, an\nagent it names.",
           "properties": {
+            "files": {
+              "description": "Files this session kept in the room with [`SessionIssuesOp::ThreadFile`]\nfor this post, by their ids (Arugula #1932). With some, `text` may\nbe empty.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "op": {
               "const": "thread_post",
               "type": "string"
@@ -5766,6 +5773,31 @@
             "op",
             "room",
             "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A file from the session's box, kept in a room for the session's next\npost there, as a person's upload is (Arugula #1932): `room` as\n`ThreadRead` takes it, `name` the file's, `data` its bytes in\nstandard base64, at most [`SESSION_FILE_MAX`] of them. Sent to\n[`WORK_SESSION_FILE`] alone. Answered [`SessionIssuesGiven::FileKept`].",
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "const": "thread_file",
+              "type": "string"
+            },
+            "room": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "room",
+            "name",
+            "data"
           ],
           "type": "object"
         },
@@ -6021,6 +6053,27 @@
             "kind",
             "room",
             "seq"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Kept (`ThreadFile`): the file's id, for `ThreadPost`'s `files`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "file_kept",
+              "type": "string"
+            },
+            "room": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "room",
+            "id"
           ],
           "type": "object"
         },
@@ -6313,6 +6366,13 @@
         {
           "description": "A post in such a room as the asker's agent, labelled with the\nsession: under `parent` when given. It reaches whom an agent's post\nthere reaches: a board's lead, the person in their staff room, an\nagent it names.",
           "properties": {
+            "files": {
+              "description": "Files this session kept in the room with [`SessionIssuesOp::ThreadFile`]\nfor this post, by their ids (Arugula #1932). With some, `text` may\nbe empty.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "op": {
               "const": "thread_post",
               "type": "string"
@@ -6343,6 +6403,31 @@
             "op",
             "room",
             "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A file from the session's box, kept in a room for the session's next\npost there, as a person's upload is (Arugula #1932): `room` as\n`ThreadRead` takes it, `name` the file's, `data` its bytes in\nstandard base64, at most [`SESSION_FILE_MAX`] of them. Sent to\n[`WORK_SESSION_FILE`] alone. Answered [`SessionIssuesGiven::FileKept`].",
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "const": "thread_file",
+              "type": "string"
+            },
+            "room": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "room",
+            "name",
+            "data"
           ],
           "type": "object"
         },

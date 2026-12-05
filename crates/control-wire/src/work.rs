@@ -144,6 +144,22 @@ pub const WORK_SESSION_PUSH: &str = "/api/hosted/work/session/push";
 /// and kept so for the boxes that call it.
 pub const WORK_SESSION_ISSUES: &str = "/api/hosted/work/session/issues";
 
+/// The most bytes of one file a session's agent posts in a room
+/// ([`SessionIssuesOp::ThreadFile`], Arugula #1932): what `post_thread`
+/// says of a machine's. Sent in base64, so its call is a third bigger.
+pub const SESSION_FILE_MAX: usize = 10 * 1024 * 1024;
+
+/// `POST` [`SessionIssuesAsk`] with a [`SessionIssuesOp::ThreadFile`],
+/// signed as the hosted machine (Arugula #1932): a file from a session's
+/// box, kept in a room. The one route with room for a file in base64, up
+/// to [`WORK_SESSION_FILE_BODY_MAX`]; it takes no other op, and
+/// [`WORK_SESSION_ISSUES`] takes no file. Answered [`SessionIssuesGiven`].
+pub const WORK_SESSION_FILE: &str = "/api/hosted/work/session/file";
+
+/// The most bytes of a [`WORK_SESSION_FILE`] call control reads: one
+/// file of [`SESSION_FILE_MAX`] in base64, and room for the rest.
+pub const WORK_SESSION_FILE_BODY_MAX: usize = SESSION_FILE_MAX / 3 * 4 + 1024 * 1024;
+
 /// `POST` [`SessionWatchAsk`], signed as the hosted machine (Arugula
 /// #1035): a session's agent makes, lists and cancels its watches. A watch
 /// that fires, or ends without firing, is queued to the session as an
@@ -890,7 +906,18 @@ pub enum SessionIssuesOp {
         /// A slug a watcher can wake on (Arugula #1538), as `post_thread`'s.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         signal: Option<String>,
+        /// Files this session kept in the room with [`SessionIssuesOp::ThreadFile`]
+        /// for this post, by their ids (Arugula #1932). With some, `text` may
+        /// be empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<String>,
     },
+    /// A file from the session's box, kept in a room for the session's next
+    /// post there, as a person's upload is (Arugula #1932): `room` as
+    /// `ThreadRead` takes it, `name` the file's, `data` its bytes in
+    /// standard base64, at most [`SESSION_FILE_MAX`] of them. Sent to
+    /// [`WORK_SESSION_FILE`] alone. Answered [`SessionIssuesGiven::FileKept`].
+    ThreadFile { room: String, name: String, data: String },
     /// The project's boards, as the session's asker may read them (Arugula
     /// #1381); with `board` (`brd_…`, or an open board's exact title) that
     /// one board, with its lead, its rows and who works each.
@@ -960,6 +987,11 @@ pub enum SessionIssuesGiven {
     Posted {
         room: String,
         seq: i64,
+    },
+    /// Kept (`ThreadFile`): the file's id, for `ThreadPost`'s `files`.
+    FileKept {
+        room: String,
+        id: String,
     },
     /// The project's boards (`BoardRead` with no board).
     Boards {
@@ -1039,6 +1071,7 @@ mod tests {
             text: "up".into(),
             parent: None,
             signal: signal.map(Into::into),
+            files: vec![],
         };
         let v = serde_json::to_value(op(Some("pr_ready"))).unwrap();
         assert_eq!(v["signal"], "pr_ready");
@@ -1047,6 +1080,33 @@ mod tests {
         assert!(none.get("signal").is_none(), "{none}");
         let old = serde_json::json!({ "op": "thread_post", "room": "staff", "text": "up" });
         assert_eq!(serde_json::from_value::<SessionIssuesOp>(old).unwrap(), op(None));
+    }
+
+    /// A post's files round-trip by id and are left out when there are
+    /// none; a kept file answers with its id (Arugula #1932).
+    #[test]
+    fn a_thread_post_carries_its_files() {
+        let op = |files: Vec<String>| SessionIssuesOp::ThreadPost {
+            room: "iss_1".into(),
+            text: String::new(),
+            parent: None,
+            signal: None,
+            files,
+        };
+        let v = serde_json::to_value(op(vec!["cf_1".into()])).unwrap();
+        assert_eq!(v["files"], serde_json::json!(["cf_1"]));
+        assert_eq!(serde_json::from_value::<SessionIssuesOp>(v).unwrap(), op(vec!["cf_1".into()]));
+        assert!(serde_json::to_value(op(vec![])).unwrap().get("files").is_none(), "as before");
+        let up = SessionIssuesOp::ThreadFile { room: "iss_1".into(), name: "light.png".into(), data: "iVBO".into() };
+        let v = serde_json::to_value(&up).unwrap();
+        assert_eq!(
+            (v["op"].as_str(), v["name"].as_str(), v["data"].as_str()),
+            (Some("thread_file"), Some("light.png"), Some("iVBO"))
+        );
+        let kept: SessionIssuesGiven =
+            serde_json::from_str(r#"{"kind":"file_kept","room":"iss_1","id":"cf_1"}"#).unwrap();
+        assert_eq!(kept, SessionIssuesGiven::FileKept { room: "iss_1".into(), id: "cf_1".into() });
+        assert!(WORK_SESSION_FILE_BODY_MAX > SESSION_FILE_MAX.div_ceil(3) * 4, "a whole file fits");
     }
 
     #[test]

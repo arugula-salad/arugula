@@ -602,6 +602,8 @@ async fn issues(Axum(f): Axum<Fake>, Json(b): Json<Value>) -> Json<Value> {
     Json(match b["op"].as_str() {
         Some("list") => json!({ "kind": "list", "list": { "project": PROJECT, "issues": [], "more": false } }),
         Some("comment") => json!({ "kind": "commented", "seq": 7 }),
+        Some("thread_file") => json!({ "kind": "refused", "why": "a file goes to session/file" }),
+        Some("thread_post") => json!({ "kind": "posted", "room": b["room"], "seq": 12 }),
         Some("create") => json!({
             "kind": "created",
             "issue": {
@@ -645,6 +647,16 @@ async fn issues(Axum(f): Axum<Fake>, Json(b): Json<Value>) -> Json<Value> {
     })
 }
 
+/// A session's file (Arugula #1932), on the one route that takes one.
+async fn session_file(Axum(f): Axum<Fake>, Json(mut b): Json<Value>) -> Json<Value> {
+    b["route"] = json!("file");
+    f.issue_asks.lock().unwrap().push(b.clone());
+    Json(match b["op"].as_str() {
+        Some("thread_file") => json!({ "kind": "file_kept", "room": b["room"], "id": "cf_1" }),
+        _ => json!({ "kind": "refused", "why": "only a file here" }),
+    })
+}
+
 /// The project Doc the fake platform makes.
 const DOC: &str = "pdc_00000000000000000000000000000005";
 
@@ -659,6 +671,7 @@ fn serve(rt: &tokio::runtime::Runtime, f: Fake) -> String {
             .route("/api/hosted/work/session", post(report))
             .route("/api/hosted/work/session/push", post(push_token))
             .route("/api/hosted/work/session/issues", post(issues))
+            .route("/api/hosted/work/session/file", post(session_file))
             .route("/api/hosted/work/session/watch", post(watches))
             .route("/installation/token", axum::routing::delete(revoke))
             .route("/api/hosted/turns", post(turn))
@@ -1648,7 +1661,7 @@ fn a_codex_session_asks_nobody_but_its_questions_reach_the_card() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_sessions_agent_works_with_its_projects_issues_and_docs() {
-    let Rig { _rt, f, marks, d, .. } = rig("issues");
+    let Rig { _rt, f, marks, d, homes, sudo_log, .. } = rig("issues");
     let a = ses('a');
     f.start(&a, "look", prompt(1, "acct1", "hello"));
     wait(&marks, &f, "session a's first turn", || f.state(&a) == "done");
@@ -1728,10 +1741,43 @@ fn a_sessions_agent_works_with_its_projects_issues_and_docs() {
     assert_eq!(wasks[0]["expires_in_ms"], json!(6 * 3_600_000));
     assert_eq!((wasks[1]["op"].as_str(), wasks[2]["op"].as_str()), (Some("list"), Some("cancel")));
 
+    // A screenshot in its issue's thread (Arugula #1932): read from its
+    // checkout as its own user, kept in the room on the file route, then
+    // posted with it.
+    let png = b"\x89PNG\r\n\x1a\nlight";
+    let checkout = homes.join("ses1").join("work").join(&a);
+    std::fs::write(checkout.join("light.png"), png).unwrap();
+    let posted = call(r##"mcp post_session_thread {"room": "iss_7", "text": "light", "files": ["light.png"]}"##);
+    assert!(posted.contains("Posted in room iss_7 (message 12), with 1 file(s)"), "{posted}");
+    let said = std::fs::read_to_string(&sudo_log).unwrap();
+    assert!(said.contains("-n -u ses1 -- head -c"), "read as its user: {said}");
+    assert!(said.contains("-n -u ses1 -- realpath -e --"), "resolved as its user: {said}");
+    // Nothing outside its checkout: a missing file, another session's file
+    // through a link, a path elsewhere on the box, or `..`.
+    let missing = call(r##"mcp post_session_thread {"room": "iss_7", "files": ["dark.png"]}"##);
+    assert!(missing.contains("dark.png: No such file or directory"), "{missing}");
+    let theirs = homes.join("ses2").join("secret.png");
+    std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+    std::fs::write(&theirs, png).unwrap();
+    std::os::unix::fs::symlink(&theirs, checkout.join("theirs.png")).unwrap();
+    for path in ["theirs.png", "/etc/passwd", "../.."] {
+        let refused = call(&format!(r##"mcp post_session_thread {{"room": "iss_7", "files": ["{path}"]}}"##));
+        assert!(refused.contains("is outside your checkout"), "{path}: {refused}");
+    }
+    let asks = f.issue_asks.lock().unwrap().clone();
+    assert_eq!(asks.len(), 10, "nothing sent for the refused ones: {asks:#?}");
+    assert_eq!(
+        (asks[8]["route"].as_str(), asks[8]["op"].as_str(), asks[8]["room"].as_str(), asks[8]["name"].as_str()),
+        (Some("file"), Some("thread_file"), Some("iss_7"), Some("light.png"))
+    );
+    use base64::Engine as _;
+    assert_eq!(base64::engine::general_purpose::STANDARD.decode(asks[8]["data"].as_str().unwrap()).unwrap(), png);
+    assert_eq!((asks[9]["op"].as_str(), &asks[9]["files"]), (Some("thread_post"), &json!(["cf_1"])));
+
     // The daemon's own tools aren't there, nor `/mcp` for it.
     let other = call(r##"mcp run {"command": "touch x"}"##);
     assert!(other.contains("no tool run"), "{other}");
-    assert_eq!(f.issue_asks.lock().unwrap().len(), 8, "and nothing reached control");
+    assert_eq!(f.issue_asks.lock().unwrap().len(), 10, "and nothing reached control");
 
     // What a watch sends is Arugula's word, as the agent is given it.
     n += 1;
