@@ -4882,6 +4882,17 @@ async fn a_chief_of_staff_nothing_places_opens_in_its_own_projects_session() {
     // one session name, so this one replaces the personal block.)
     let theirs = start_chief(&s, json!({ "project": "prj_1" })).await["block"].clone();
     assert_eq!(pane(&theirs)["session"], team, "{}", pane(&theirs));
+
+    // Control names no owner for prj_2, so it can't say whose it is (as
+    // when it's away): a new session by the title all the same, in prj_2,
+    // never the first one or a session in another project.
+    let other = start_chief(&s, json!({ "project": "prj_2" })).await["block"].clone();
+    let o = pane(&other);
+    assert_eq!(o["session_name"], "Chief of staff · Other crew", "{o}");
+    assert!(o["session"] != team && o["session"] != first, "{o}");
+    tokio::task::block_in_place(|| {
+        wait_until("its session in prj_2", &|| pane(&other)["session_project"]["id"] == "prj_2")
+    });
     ws.close(None).await.ok();
     s.cancel().await.unwrap();
 }
