@@ -754,6 +754,44 @@ a.k-ref:hover {
   border-radius: 30%;
   font-family: var(--font-mono);
 }
+/* The chief of staff (Arugula #1880): its ✦ in Joy, which no identity color
+   matches, on a well a size up; faint asleep. Its head (the panel's, its room's,
+   over platform.css's) has an accent edge and the glow at work, a faint one idle. */
+.k-chief {
+  display: inline-block;
+  background: linear-gradient(135deg, var(--joy-1) 20%, var(--joy-2) 45%, var(--joy-3) 70%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+[data-chief-live="asleep"] .k-chief,
+.k-row:has([data-chief-live="asleep"]) .k-chief {
+  background: none;
+  color: var(--ink-faint);
+}
+.k-avatar.is-chief,
+.msg-avatar.is-chief {
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.k-avatar.is-chief > .k-chief {
+  /* off-scale: a glyph sized to its tile */
+  font-size: 16px;
+}
+.msg-avatar.is-chief > .k-chief {
+  /* off-scale: a glyph sized to its tile */
+  font-size: calc(var(--msg-gutter, 36px) * 0.6);
+}
+:is(.k-panel-head, .chat .chat-thread > .chat-head.hbar)[data-chief-live="working"] {
+  background-image: var(--glow);
+  box-shadow: inset 0 2px var(--accent-fill);
+}
+:is(.k-panel-head, .chat .chat-thread > .chat-head.hbar)[data-chief-live="idle"] {
+  box-shadow: inset 0 2px color-mix(in srgb, var(--accent-fill) 35%, transparent);
+}
+:is(.chat-sigil, .chat-title-sigil) > .k-chief {
+  font-size: var(--text-title);
+}
 .k-id {
   display: inline-block;
   flex: none;

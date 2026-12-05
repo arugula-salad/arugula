@@ -33,6 +33,7 @@ import { ThreadsView } from "./threads-view";
 import { badge } from "./threads";
 import { browseChannels, ChatDialogs, LeaveButton, leaveItem, MemberTools, newChannelDialog, newDmDialog } from "./members";
 import { machineName, machineUp, roomLabel, roomSigil, RoomBody } from "./room";
+import { ChiefRowMark, ChiefState, useChiefLive } from "./chief-live";
 import { AgentsChip } from "./agents-chip";
 import { newSection, openGroupMenu, openRoomMenu, RoomOptionsButton, RoomStarButton, starItem, toggleGroup } from "./sections";
 import { inScope, ordered, place, placed, present, sortOf, STARRED, type ChatScope } from "./sidebar";
@@ -392,7 +393,7 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
               <MsgAvatar who={r.with.account} name={r.with.name} account={r.with.account} dot />
             </span>
           ) : (
-            <span class="chat-sigil">{roomSigil(r)}</span>
+            <span class="chat-sigil">{r.staff ? <span class="k-chief">✦</span> : roomSigil(r)}</span>
           )
         }
         title={scope?.project && isStaffRoom(r, scope.project) ? `${agentName({ role: "chief" })} · ${scope.name}` : roomLabel(r, api)}
@@ -402,6 +403,7 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
               🌙
             </span>
           ),
+          r.staff && <ChiefRowMark project={r.project} />,
           n > 0 && <Count for={r.mentions ? "mention" : "you"}>{r.mentions ? `@${n}` : n}</Count>,
         ].filter(Boolean)}
         line={{
@@ -751,6 +753,8 @@ function RoomView({
   const [still] = useState(movedByKey);
   const api = usePlatformApi();
   const { nav, toast } = api;
+  // The staff room's head says how its chief of staff stands (Arugula #1880).
+  const chief = useChiefLive(room.staff ? room.project : null);
   // A board's channel opens as a pane on its board (Arugula #1522): `o`.
   const asPane = useRef<HTMLAnchorElement>(null);
   const paneHref = !phone && !pinned && isBoardChannel(room) && room.project && room.target ? api.nav.boardHref?.(room.project, room.target) : undefined;
@@ -873,7 +877,7 @@ function RoomView({
           }
           title={
             <BarTitle class="chat-title">
-              <span class="chat-title-sigil">{roomSigil(room)}</span>
+              <span class="chat-title-sigil">{room.staff ? <span class="k-chief">✦</span> : roomSigil(room)}</span>
               {label}
             </BarTitle>
           }
@@ -882,6 +886,8 @@ function RoomView({
               <TopicLine room={room} fallback={topicOf(room, api)} toast={toast} />
             </BarWhere>
           }
+          data-chief-live={chief}
+          status={<ChiefState live={chief} />}
           foldBelow={ROOM_FOLD}
           fold={oneMore ? [] : fold}
           actions={
@@ -1058,7 +1064,7 @@ function RoomSwitcher({ rooms, open, close }: { rooms: ChatRoom[]; open: boolean
               go(r);
             }}
           >
-            <span class="chat-sigil">{roomSigil(r)}</span>
+            <span class="chat-sigil">{r.staff ? <span class="k-chief">✦</span> : roomSigil(r)}</span>
             <span class="chat-label">{roomLabel(r, api)}</span>
             {r.kind === "channel" && r.topic && <span class="chat-switcher-host">{r.topic}</span>}
             {r.machine_name && <span class="chat-switcher-host">{machineName(api, r.machine, r.machine_name)}</span>}

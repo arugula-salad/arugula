@@ -270,6 +270,30 @@ export function appAgentPanel(session: () => AppSession | null): ComponentType<A
   };
 }
 
+/** `PlatformApi.chiefLive` over `session` (Arugula #1880): how a
+ * project's chief of staff stands, from the panel's chunk and the page's
+ * fleet, booted once something watches it. */
+export function appChiefLive(session: () => AppSession | null): NonNullable<PlatformApi["chiefLive"]> {
+  let page: PanelPage | null = null;
+  return {
+    watch(fn) {
+      const s = session();
+      if (s && s.reachable === false) return () => {};
+      let off: (() => void) | null = null;
+      let live = true;
+      void loadPanel().then((p) => {
+        page = p;
+        if (live) off = p.watchChief(s, fn);
+      });
+      return () => {
+        live = false;
+        off?.();
+      };
+    },
+    of: (project, projectName) => page?.chiefLiveOf(project, projectName),
+  };
+}
+
 /** `PlatformApi.NeedsYou` over `session` (Arugula #1654): Needs you, the one
  * list, in the panel's chunk, its prompts answered on their machines. While
  * the chunk loads, nothing. */

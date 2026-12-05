@@ -45,3 +45,19 @@ export function sessionLabel(session: string, projectName?: (id: string) => stri
   const name = projectName?.(project)?.trim();
   return name ? `${title} · ${name}` : title;
 }
+
+/** How a chief of staff stands (#1342, Arugula #1765): `working` while a
+ * turn runs, `idle` on a machine that's online (a message wakes it),
+ * `asleep` on one that's offline (a message waits), `none` with no lead,
+ * `unknown` where nothing tells. The app reads it from its machines
+ * (PlatformApi `chiefLive`). */
+export type ChiefLive = "working" | "idle" | "asleep" | "none" | "unknown";
+
+/** Its state as a kit mark and word, and what that means for a message. */
+export function chiefMark(live: ChiefLive): { state?: "working" | "idle" | "stuck"; word?: string; hint?: string } {
+  if (live === "working") return { state: "working" };
+  if (live === "idle") return { state: "idle", hint: "wakes on its own" };
+  if (live === "asleep") return { state: "stuck", word: "asleep", hint: "messages wait" };
+  if (live === "none") return { state: "idle", word: "no one leads it" };
+  return {};
+}

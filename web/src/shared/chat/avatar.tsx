@@ -89,9 +89,12 @@ export function MsgAvatar({
       />
     );
   const role = agent ? mark : null;
+  // The chief of staff's ✦ wears Joy on a well, not its owner's tint, so
+  // it stands apart from a lead's ✻ (Arugula #1880).
+  const chief = role?.glyph === "✦";
   const pic = (
-    <span class="msg-avatar" style={idStyle(role ? (role.id ?? account ?? who) : who)} aria-hidden="true">
-      {role ? role.glyph : initialsOf(name)}
+    <span class={chief ? "msg-avatar is-chief" : "msg-avatar"} style={chief ? undefined : idStyle(role ? (role.id ?? account ?? who) : who)} aria-hidden="true">
+      {chief ? <span class="k-chief">✦</span> : role ? role.glyph : initialsOf(name)}
       {!role && img(shown ? "loaded" : "")}
     </span>
   );

@@ -899,6 +899,53 @@ test.describe("A chief of staff is a person's, not a machine's (Arugula #1653)",
   });
 });
 
+// Arugula #1880: the chief of staff stands apart, and its room says when it's live.
+test.describe("the chief of staff, active and distinct (Arugula #1880)", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  for (const theme of THEMES)
+    test(`its ✦ is Joy on a well, and its room's head and row say how it stands (${theme})`, async ({ page }, info) => {
+      await prepare(page);
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+      await open(page, `/p/${P}/chat/dm_00000003`);
+      await settle(page);
+      const view = page.locator('[data-room-view="dm_00000003"]');
+      const head = view.locator(".chat-head");
+      const row = page.locator("[data-agents-staff]");
+      const face = view.locator('[data-msg="4"] .msg-avatar');
+      // Its face: the ✦ in Joy's gradient on a well, not an identity tint like a lead's ✻.
+      await expect(face).toHaveClass(/is-chief/);
+      await expect(face).not.toHaveAttribute("style", /--id/);
+      await expect(face.locator(".k-chief")).toHaveText("✦");
+      expect(await face.locator(".k-chief").evaluate((el) => getComputedStyle(el).backgroundImage)).toContain("gradient");
+      await expect(head.locator(".k-chief")).toHaveText("✦");
+      await expect(row.locator(".k-chief")).toHaveText("✦");
+      // A page that can't tell how it stands says nothing.
+      await expect(head).not.toHaveAttribute("data-chief-live", /./);
+      await expect(head.locator("[data-chief-state]")).toHaveCount(0);
+      // Working: the mark and its word in the head, an accent edge and the glow, ◉ on its row.
+      await page.evaluate(() => window.__fx.chief("working"));
+      await expect(head).toHaveAttribute("data-chief-live", "working");
+      await expect(head.locator("[data-chief-state]")).toHaveText(/◉\s*working/);
+      expect(await head.evaluate((el) => getComputedStyle(el).boxShadow)).toContain("inset");
+      expect(await head.evaluate((el) => getComputedStyle(el).backgroundImage)).toContain("gradient");
+      await expect(row.locator('[data-chief-live="working"] [data-state="working"]')).toHaveCount(1);
+      await page.screenshot({ path: info.outputPath(`chief-working-${theme}.png`) });
+      // Idle: ○ idle, a faint edge, no glow, nothing on its row.
+      await page.evaluate(() => window.__fx.chief("idle"));
+      await expect(head.locator("[data-chief-state]")).toHaveText(/○\s*idle/);
+      await expect(head.locator("[data-chief-state]")).toHaveAttribute("title", "wakes on its own");
+      expect(await head.evaluate((el) => getComputedStyle(el).backgroundImage)).toBe("none");
+      await expect(row.locator("[data-state]")).toHaveCount(0);
+      // Asleep: ▲ asleep, and the ✦ goes faint in the head and on its row.
+      await page.evaluate(() => window.__fx.chief("asleep"));
+      await expect(head.locator("[data-chief-state]")).toHaveText(/▲\s*asleep/);
+      await expect.poll(() => head.evaluate((el) => getComputedStyle(el).boxShadow)).toBe("none");
+      for (const at of [head, row]) expect(await at.locator(".k-chief").evaluate((el) => getComputedStyle(el).backgroundImage)).toBe("none");
+      await page.screenshot({ path: info.outputPath(`chief-asleep-${theme}.png`) });
+    });
+});
+
 // Arugula #1875: sending a message flashed a left-right scrollbar under the
 // stream: the post slides in from 24px right (the kit's news, data-arrive)
 // past the list's edge. Every frame from the send until the list settles, no

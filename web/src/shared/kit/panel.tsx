@@ -21,6 +21,7 @@ import { isValidElement, type ComponentChildren, type ComponentType, type VNode 
 import { useRef, useState } from "preact/hooks";
 import { control } from "../controls";
 import { useBindings, type Binding } from "../keys";
+import type { ChiefLive } from "../chief-of-staff";
 import { usePlatformApi } from "../platform-api";
 import { dialogUp } from "../ui/modal";
 import { ChevronIcon, ExpandIcon, IconButton, MoreIcon } from "../ui/icons";
@@ -77,6 +78,8 @@ export interface PanelHead {
   status?: string;
   /** A person or a room, not an agent: no ✻. */
   person?: boolean;
+  /** The chief of staff's, as it stands: its ✦, and the head lights up while it works (Arugula #1880). */
+  chief?: ChiefLive;
 }
 
 /** What a tab's body shows: an agent's transcript, the chief of staff's
@@ -258,8 +261,8 @@ export function Panel({
         {isValidElement(head) ? (
           <header class="k-panel-head">{head}</header>
         ) : (
-        <header class="k-panel-head" data-panel-head={head.name} data-panel-state={head.status}>
-          {!head.person && <Avatar name={head.name} agent />}
+        <header class="k-panel-head" data-panel-head={head.name} data-panel-state={head.status} data-chief-live={head.chief}>
+          {!head.person && <Avatar name={head.name} agent mark={head.chief ? "✦" : undefined} />}
           <div class="k-panel-who">
             <b>{head.name}</b>
             <span class="k-panel-meta m-meta" title={[[head.state && (head.word ?? MARKS[head.state].word), head.rung, head.machine].filter(Boolean).join(" · "), head.hint].filter(Boolean).join("\n")}>

@@ -38,6 +38,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ChatRoom, InboxItem, PaneConversation, SessionView } from "../shared/proto";
 import { agentName, rungOf } from "../shared/agent-name";
+import { chiefMark, type ChiefLive } from "../shared/chief-of-staff";
 import { boards } from "../shared/boards/store";
 import { call as platformCall, chat } from "../shared/chat-store";
 import { characterTabs, characterTitle, COS, loadCharacters, subscribeCharacters } from "../shared/characters";
@@ -218,7 +219,7 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
   const tabs: TabItem[] = [
     // The characters' strip (Arugula #1908), the chief of staff's first: its ✦ always (#1617); with `chiefIcon`, alone while another tab is in front.
     // Only the chief of staff's has a view yet, so the strip is its tab alone.
-    ...characterTabs(project, (t) => t === COS).map((t): TabItem => ({ id: CHIEF, title: characterTitle(t), icon: <span class="k-panel-chief" aria-hidden="true">✦</span>, bare: chiefIcon && key !== CHIEF })),
+    ...characterTabs(project, (t) => t === COS).map((t): TabItem => ({ id: CHIEF, title: characterTitle(t), icon: <span class="k-panel-chief k-chief" aria-hidden="true">✦</span>, bare: chiefIcon && key !== CHIEF })),
     ...tabbed.map((t) => {
       // The place's own tab (named, or with its switch) stays; a visitor is in italics, with its ×.
       const peek = !(t.kind === "agent" ? t.label : toggle?.key === panelKey(t));
@@ -275,15 +276,51 @@ function threadMore(room: string, parent: number): MenuItem[] | undefined {
   return [{ label: on ? "Stop following" : "Follow", hint: on ? "You hear its replies" : "Hear its replies", run: () => void followThread(chat, room, parent).catch(() => {}) }];
 }
 
+/** How a lead stands, as chat says it (shared/chief-of-staff.ts). */
+const liveOf = (at: LeadAwake): ChiefLive => (at.state === "awake" ? "working" : at.state);
+
 /** The chief of staff's head from how its lead stands (#1342). */
 function chiefHead(at: LeadAwake): PanelHead {
   const machine = at.state === "none" ? undefined : shortHost(at.machine);
-  const base = { name: agentName({ role: "chief" }), rung: rungOf({ role: "chief" }), machine, status: at.state };
-  if (at.state === "awake") return { ...base, state: "working" };
-  if (at.state === "idle") return { ...base, state: "idle", hint: "wakes on its own" };
-  if (at.state === "asleep") return { ...base, state: "stuck", word: "asleep", hint: "messages wait", machine: `${machine} is offline` };
-  if (at.state === "none") return { ...base, state: "idle", word: "no one leads it" };
-  return base;
+  const base = { name: agentName({ role: "chief" }), rung: rungOf({ role: "chief" }), machine, status: at.state, chief: liveOf(at) };
+  return { ...base, ...chiefMark(liveOf(at)), ...(at.state === "asleep" ? { machine: `${machine} is offline` } : {}) };
+}
+
+/** A project's staff room, its lead as `fleet` sees it, and how it stands
+ * (#1342). `panes`: whether to read its panes, else the hub's word alone. */
+function chiefLead(fleet: Fleet, project: string, projectName?: (id: string) => string | undefined, panes = true) {
+  const p = session.project(project);
+  const personal = p !== undefined && ownerKey(p) === PERSONAL;
+  const r = chat.rooms.find((x) => isStaffRoom(x, project, personal)) ?? null;
+  const l = r?.lead;
+  const ov = panes && l ? fleet.panes.map((p) => ovPane(fleet, p)) : [];
+  const lead = l ? boardLead(l, ov, null, (m) => fleet.hostById(m)?.name ?? fleet.host(m)?.name, projectName) : null;
+  return { r, lead, personal, at: leadAwake(lead, l && fleet.hostById(l.machine)) };
+}
+
+/** The page's fleet, once `watchChief` has booted it. */
+let chiefFleet: Fleet | null = null;
+
+/** `PlatformApi.chiefLive`'s watch (Arugula #1880): the page's fleet,
+ * booted as the panel's is, calling `fn` as it changes. */
+export function watchChief(session: AppSession | null, fn: () => void): () => void {
+  let off: (() => void) | null = null;
+  let live = true;
+  void boot(session).then((b) => {
+    if (!live) return;
+    chiefFleet = b.machines.fleet;
+    off = chiefFleet.subscribe(fn);
+    fn();
+  });
+  return () => {
+    live = false;
+    off?.();
+  };
+}
+
+/** How `project`'s chief of staff stands, as its panel head says it; undefined until the fleet is read. */
+export function chiefLiveOf(project: string, projectName?: (id: string) => string | undefined): ChiefLive | undefined {
+  return chiefFleet ? liveOf(chiefLead(chiefFleet, project, projectName).at) : undefined;
 }
 
 /** A pane's terminal, live, in a well: unlabelled, as the panel's head names its machine (#1572). */
@@ -302,13 +339,7 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
   const view = picked ?? "chat";
   const { fleet, project, hostedIn } = place;
   const { projectName } = usePlatformApi();
-  const p = session.project(project);
-  const personal = p !== undefined && ownerKey(p) === PERSONAL;
-  const r = chat.rooms.find((x) => isStaffRoom(x, project, personal)) ?? null;
-  const l = r?.lead;
-  const ov = on && l ? fleet.panes.map((p) => ovPane(fleet, p)) : [];
-  const lead = l ? boardLead(l, ov, null, (m) => fleet.hostById(m)?.name ?? fleet.host(m)?.name, projectName) : null;
-  const at = leadAwake(lead, l && fleet.hostById(l.machine));
+  const { r, lead, personal, at } = chiefLead(fleet, project, projectName, on);
   const head = chiefHead(at);
   const pane = lead?.peek.lead;
   // Its terminal where it runs in one: started as an agent block, it has

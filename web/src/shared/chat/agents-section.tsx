@@ -22,6 +22,7 @@ import { agentRooms, type AgentRooms, type BoardChannel } from "./agent-rooms";
 import { openRoomMenu, toggleGroup } from "./sections";
 import { useProjectBoards } from "./project-boards";
 import { IdChip } from "../kit/avatar";
+import { ChiefRowMark } from "./chief-live";
 
 export const AGENTS_GROUP = "agents";
 
@@ -142,11 +143,11 @@ export function AgentsSection({ store, rooms, picked, projectName }: { store: Ch
               data-agents-staff
               lead={
                 <span class="chat-sigil" aria-hidden="true">
-                  ✦
+                  <span class="k-chief">✦</span>
                 </span>
               }
               title={`${agentName({ role: "chief" })} · ${projectName}`}
-              meta={counted(rooms.staff) > 0 ? [<Count for="you">{counted(rooms.staff)}</Count>] : undefined}
+              meta={[<ChiefRowMark project={rooms.staff.project} />, ...(counted(rooms.staff) > 0 ? [<Count for="you">{counted(rooms.staff)}</Count>] : [])]}
               line={{ title: "Only you and your chief of staff", ...menu(rooms.staff) }}
               onClick={(e) => {
                 if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
