@@ -84,11 +84,7 @@ impl Measure for Daemon {
     /// The daemon's threads.
     fn threads(&self) -> u64 {
         let status = std::fs::read_to_string(format!("/proc/{}/status", self.pid().unwrap())).unwrap();
-        status
-            .lines()
-            .find_map(|l| l.strip_prefix("Threads:"))
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap()
+        status.lines().find_map(|l| l.strip_prefix("Threads:")).and_then(|v| v.trim().parse().ok()).unwrap()
     }
 
     /// RSS once it has stopped moving (as S9's bench.py waits).
