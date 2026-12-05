@@ -120,7 +120,7 @@ window.fetch = async (input, init) => {
 
 // The spec seeds chat's rooms (the unread on Boards and Machines) through this.
 (window as unknown as { __chat: typeof chat }).__chat = chat;
-// A spec's projects, as the platform lists them (the staff tab's personal check, #1727).
+// A spec's projects, as the platform lists them (the staff tab says whose, #1909).
 (window as unknown as { __projects(p: unknown[]): void }).__projects = (p) => void (session.projects = p as typeof session.projects);
 // A spec's Inbox (`/api/inbox` above), said as the stream says it changed.
 (window as unknown as { __inboxSay(items: InboxItem[]): void }).__inboxSay = (items) => {

@@ -14,8 +14,14 @@ export const isAgentsRoom = (r: ChatRoom, project?: string): boolean => r.kind =
 /** A board's channel. */
 export const isBoardChannel = (r: ChatRoom): boolean => r.kind === "object" && !!r.target?.startsWith("brd_");
 
-/** The reader's chief of staff, in `project`. */
-export const isStaffRoom = (r: ChatRoom, project?: string): boolean => r.kind === "dm" && r.staff && (!project || r.project === project);
+/** A staff room's `project` when it's the one home of all the reader's
+ * personal projects (Arugula #1909): their account's zone, not one project. */
+export const PERSONAL_HOME = "personal";
+
+/** The reader's chief of staff, in `project`: in a personal one
+ * (`personal`), the home of all their personal projects. */
+export const isStaffRoom = (r: ChatRoom, project?: string, personal = false): boolean =>
+  r.kind === "dm" && r.staff && (!project || r.project === project || (personal && r.project === PERSONAL_HOME));
 
 /** A room of the Agents section: its threads open in place, beside its
  * About (who's in it, who a post reaches). */

@@ -19,7 +19,8 @@
 // with the key and the default kept in place. Every cell is a select, and
 // a change is staged (../settings/overrides): a bar above the table counts
 // them, Save sends one PUT each and says which failed, Cancel drops them,
-// and leaving asks first. A team's viewers read it.
+// and leaving asks first. A team's viewers read it, and its editors read
+// a row only its owners change (Allow shared characters, Arugula #1915).
 
 import { useEffect, useState } from "preact/hooks";
 import type { ProjectMember, SessionSettings } from "../../shared/proto";
@@ -44,6 +45,8 @@ import {
   ISSUE_HOMES,
   KEYS,
   OWNER,
+  SHARED_CHARACTERS,
+  SHARED_CHARACTERS_PROJECT,
   STALL_MINUTES,
   changes,
   choicesWith,
@@ -623,6 +626,7 @@ function ProjectDefaults({ owner, name, projects, role }: { owner: string; name:
     if (k === "issue_home") return ISSUE_HOMES;
     if (k === "agents_model") return models;
     if (k === "agents_workspace") return (project ? spaces[project] : [])?.map((w) => w.id) ?? [];
+    if (k === "shared_characters") return project ? SHARED_CHARACTERS_PROJECT : SHARED_CHARACTERS;
     return STALL_MINUTES;
   };
   const head = owner === "personal" ? "Your default" : "Team default";
@@ -679,11 +683,12 @@ function ProjectDefaults({ owner, name, projects, role }: { owner: string; name:
               <tbody>
                 {KEYS.map((info) => {
                   const own = ownerCell(layers, staged, info.key);
+                  const writes = info.owners ? role === "owner" : writer;
                   return (
                     <tr key={info.key} data-defaults-key={info.key}>
                       <th scope="row">{info.name}</th>
                       <td class={cellClass(own)} data-defaults-cell="owner">
-                        {info.owner && writer ? (
+                        {info.owner && writes ? (
                           <CellSelect
                             label={`${info.name}, ${head.toLowerCase()}`}
                             k={info.key}
@@ -705,7 +710,7 @@ function ProjectDefaults({ owner, name, projects, role }: { owner: string; name:
                         const below = defaultOf(layers, staged, info.key);
                         return (
                           <td key={p.id} class={cellClass(c)} data-defaults-cell={p.id}>
-                            {writer ? (
+                            {writes ? (
                               <CellSelect
                                 label={`${info.name}, ${p.name}`}
                                 k={info.key}
@@ -728,7 +733,11 @@ function ProjectDefaults({ owner, name, projects, role }: { owner: string; name:
               </tbody>
             </table>
           </div>
-          {!writer && <p class="dim">{name}'s owners and editors change these.</p>}
+          {!writer ? (
+            <p class="dim">{name}'s owners and editors change these.</p>
+          ) : (
+            role !== "owner" && <p class="dim">Only {name}'s owners change Allow shared characters.</p>
+          )}
         </>
       )}
     </Section>

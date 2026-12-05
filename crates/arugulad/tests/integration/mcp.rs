@@ -4276,9 +4276,14 @@ async fn an_agent_started_on_an_issue_is_on_its_row() {
 /// lead asked, as `(machine, session)`; who leads each room now; each post
 /// in one, with who led it then; each hosted session stopped, with its
 /// reason. It refuses a lead while `refuse` is set, and calls `prj_1`
-/// "Renamed crew" once `renamed` is.
+/// "Renamed crew" once `renamed` is. With `rows` set, it answers each
+/// character asked for (Arugula #1907) with `chr_<project>` and the session
+/// name `rows` holds, and keeps each ask in `asked`; without, it's a control
+/// from before rows.
 #[derive(Clone, Default)]
 struct FakeStaff {
+    rows: Arc<std::sync::Mutex<Option<String>>>,
+    asked: Arc<std::sync::Mutex<Vec<Value>>>,
     machine: Arc<std::sync::Mutex<String>>,
     leads: Arc<std::sync::Mutex<Vec<(String, String)>>>,
     lead: Arc<std::sync::Mutex<std::collections::HashMap<String, Value>>>,
@@ -4286,6 +4291,13 @@ struct FakeStaff {
     stops: Arc<std::sync::Mutex<Vec<(String, Value)>>>,
     refuse: Arc<std::sync::atomic::AtomicBool>,
     renamed: Arc<std::sync::atomic::AtomicBool>,
+    /// Characters' credentials asked for, and revoked (Arugula #1910).
+    minted: Arc<std::sync::Mutex<Vec<Value>>>,
+    revoked: Arc<std::sync::Mutex<Vec<Value>>>,
+    /// What the mint answers: 0 a credential, else this status.
+    mint_status: Arc<std::sync::atomic::AtomicU16>,
+    /// The character credential each post carried.
+    carried: Arc<std::sync::Mutex<Vec<Option<String>>>>,
 }
 
 impl FakeStaff {
@@ -4300,7 +4312,9 @@ impl FakeStaff {
 /// crew"), `dm_staff3`, with their leads.
 async fn fake_staff(f: FakeStaff) -> String {
     use arugula_control_wire::chat::{agent_messages, agent_room_lead, agent_staff_room};
-    use arugula_control_wire::sessions::agent_session_stop;
+    use arugula_control_wire::sessions::{
+        AGENT_CHARACTERS, CHARACTER_CREDENTIALS, CHARACTER_CREDENTIALS_REVOKE, CHARACTER_HEADER, agent_session_stop,
+    };
     use axum::{
         Json, Router,
         extract::{Path, Query, State},
@@ -4313,6 +4327,7 @@ async fn fake_staff(f: FakeStaff) -> String {
         let (project, name) = match id {
             "dm_staff" => ("prj_1", "Launch crew"),
             "dm_staff3" => ("prj_3abcdef9", "Launch crew"),
+            "dm_home" => ("personal", "Personal"),
             _ => ("prj_2", "Other crew"),
         };
         let mut r = json!({
@@ -4341,15 +4356,57 @@ async fn fake_staff(f: FakeStaff) -> String {
         let first = if f.renamed.load(std::sync::atomic::Ordering::Relaxed) { "Renamed crew" } else { "Launch crew" };
         match q.get("project").map(String::as_str) {
             Some("prj_2") => Json(json!({ "project": "prj_2", "name": "Other crew", "home": "native" })),
-            Some("prj_me") => Json(
-                json!({ "project": "prj_me", "name": "Mine", "home": "native", "owner": { "kind": "personal", "account": "a1" } }),
+            Some(p @ ("prj_me" | "prj_me2")) => Json(
+                json!({ "project": p, "name": format!("Mine {p}"), "home": "native", "owner": { "kind": "personal", "account": "a1" } }),
             ),
             Some("prj_3abcdef9") => Json(json!({ "project": "prj_3abcdef9", "name": "Launch crew", "home": "native" })),
             _ => Json(json!({ "project": "prj_1", "name": first, "home": "native" })),
         }
     };
+    let character = |State(f): State<FakeStaff>, Json(b): Json<Value>| async move {
+        f.asked.lock().unwrap().push(b.clone());
+        let Some(session) = f.rows.lock().unwrap().clone() else { return StatusCode::NOT_FOUND.into_response() };
+        let project = b["project"].as_str().unwrap_or_default();
+        // A person's personal projects are one zone, with one home and one
+        // character (Arugula #1909).
+        let (id, chr, zone) = match project {
+            "prj_1" => ("dm_staff", format!("chr_{project}"), "team:t1"),
+            "prj_3abcdef9" => ("dm_staff3", format!("chr_{project}"), "team:t1"),
+            "prj_me" | "prj_me2" => ("dm_home", "chr_mine".to_owned(), "account:a1"),
+            _ => ("dm_staff2", format!("chr_{project}"), "team:t1"),
+        };
+        let row = json!({
+            "id": chr, "template": b["template"], "zone": zone, "project": project,
+            "session": session, "room": room(&f, id),
+        });
+        Json(row).into_response()
+    };
+    let mint = |State(f): State<FakeStaff>, Json(b): Json<Value>| async move {
+        let mut minted = f.minted.lock().unwrap();
+        minted.push(b);
+        match f.mint_status.load(Relaxed) {
+            0 => {
+                let expires_at = arugula_e2e::now_ms() + 3_600_000;
+                Json(json!({ "token": format!("chc_{}", minted.len()), "expires_at": expires_at })).into_response()
+            }
+            404 => StatusCode::NOT_FOUND.into_response(),
+            n => {
+                let said = json!({ "error": "this machine doesn't lead that character's room", "reason": "character_credential" });
+                (StatusCode::from_u16(n).unwrap(), Json(said)).into_response()
+            }
+        }
+    };
     let mut app = Router::new()
         .route("/control.json", get(|| async { Json(json!({ "daemon_auth": 2 })) }))
+        .route(AGENT_CHARACTERS, post(character))
+        .route(CHARACTER_CREDENTIALS, post(mint))
+        .route(
+            CHARACTER_CREDENTIALS_REVOKE,
+            post(|State(f): State<FakeStaff>, Json(b): Json<Value>| async move {
+                f.revoked.lock().unwrap().push(b);
+                Json(json!({}))
+            }),
+        )
         .route("/api/daemon/trust", get(|| async { Json(json!({ "certs": [], "revocations": [] })) }))
         .route("/api/daemon/peers", get(|| async { Json(json!({})) }))
         .route("/api/daemon/push-subs", get(|| async { Json(json!({ "subs": [] })) }))
@@ -4363,18 +4420,22 @@ async fn fake_staff(f: FakeStaff) -> String {
             }),
         );
     for (project, id) in [("prj_1", "dm_staff"), ("prj_2", "dm_staff2"), ("prj_3abcdef9", "dm_staff3")] {
+        app = app.route(
+            &agent_staff_room(project),
+            post(move |State(f): State<FakeStaff>| async move { Json(room(&f, id)) }),
+        );
+    }
+    for id in ["dm_staff", "dm_staff2", "dm_staff3", "dm_home"] {
         app = app
-            .route(
-                &agent_staff_room(project),
-                post(move |State(f): State<FakeStaff>| async move { Json(room(&f, id)) }),
-            )
             .route(
                 &agent_room_lead(id),
                 post(move |State(f): State<FakeStaff>, Json(b): Json<Value>| async move { lead(f, id, b).await }),
             )
             .route(
                 &agent_messages(id),
-                post(move |State(f): State<FakeStaff>, Json(b): Json<Value>| async move {
+                post(move |State(f): State<FakeStaff>, h: axum::http::HeaderMap, Json(b): Json<Value>| async move {
+                    let carried = h.get(CHARACTER_HEADER).and_then(|v| v.to_str().ok()).map(str::to_owned);
+                    f.carried.lock().unwrap().push(carried);
                     let mut posts = f.posts.lock().unwrap();
                     posts.push((id.to_owned(), b, f.lead_of(id)));
                     Json(json!({ "seq": posts.len() }))
@@ -4414,9 +4475,14 @@ fn chief_args(extra: Value) -> Value {
 /// [`chief_args`] started, once the daemon has joined the fake control:
 /// until then the project can't be chosen, and nothing starts.
 async fn start_chief(s: &Session, extra: Value) -> Value {
+    start_chief_with(s, chief_args(extra)).await
+}
+
+/// `start_agent` with `args`, once the daemon has joined the fake control.
+async fn start_chief_with(s: &Session, args: Value) -> Value {
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     loop {
-        let r = call_raw(s, "start_agent", chief_args(extra.clone())).await;
+        let r = call_raw(s, "start_agent", args.clone()).await;
         if r.is_error != Some(true) {
             return r.structured_content.unwrap();
         }
@@ -4460,18 +4526,19 @@ async fn start_agent_starts_a_chief_of_staff_that_leads_the_staff_room() {
     assert!(refused(&s, "start_agent", other).await.contains("agent-delegation on"));
     assert_eq!(panes(), before, "no pane opened");
 
-    // Arugula #1727: control makes no staff room in a personal project, so
-    // nothing starts there, with control's own sentence; a team's still does.
+    // Arugula #1909: a personal project's home is its account zone's, which
+    // only control's row names. A control with no rows has none, so
+    // nothing starts there, saying why; a team's still does.
     let personal = json!({ "project": "prj_me" });
     let said = loop {
         let r = call_raw(&s, "start_agent", chief_args(personal.clone())).await;
         let said = format!("{:?}", r.content);
-        if said.contains("is personal") || std::time::Instant::now() > deadline {
+        if said.contains("personal projects") || std::time::Instant::now() > deadline {
             break said;
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
     };
-    assert!(said.contains("A chief of staff needs a team project, and this one is personal. Make a team with Make a team… in your account menu (one person is fine), move this project into it with Move… in its settings, then start the chief of staff again."), "{said}");
+    assert!(said.contains("no chief of staff for your personal projects: "), "{said}");
     assert_eq!(panes(), before, "no pane opened for a personal project");
 
     let r = start_chief(&s, json!({})).await;
@@ -4677,6 +4744,202 @@ async fn a_chief_of_staff_an_agent_starts_closes_the_old_one() {
     assert!(r["chief_of_staff"]["said"].as_str().unwrap().contains(&format!("%{second}, yours, in a moment")), "{r}");
     d.wait_for("the old one closed", || blocks() == [third]);
     assert_eq!(control.lead_of("dm_staff")["session"], "Chief of staff · prj_1");
+    s.cancel().await.unwrap();
+}
+
+/// `start_agent` `character` cos (Arugula #1907) asks control for the
+/// person's chief of staff's row in the project, found or made, and goes by
+/// it: its session is the row's, it leads the row's room, and the answer
+/// names its `chr_…`. `recipe` chief-of-staff beside it is the same start;
+/// another recipe, another character or a board with it is refused. A
+/// block here the daemon knows as the same character is the one it
+/// replaces, whatever its session was called.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn start_agent_character_goes_by_its_row() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let control = FakeStaff::default();
+    *control.rows.lock().unwrap() = Some("Chief of staff · chr_a".into());
+    let url = fake_staff(control.clone()).await;
+    let d = staff_daemon(&control, url);
+    let s = bridge(&d, Client::named("claude-code")).await;
+    let fake = format!("python3 {}", agentd::fake());
+    let cos = |extra: Value| {
+        let mut a = json!({ "agent": "claude", "command": fake, "character": "cos", "prompt": "", "project": "prj_2" });
+        a.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        a
+    };
+    let panes = || d.get("/api/panes").as_array().unwrap().len();
+    let before = panes();
+    let said = refused(&s, "start_agent", cos(json!({ "character": "scribe" }))).await;
+    assert!(said.contains("character scribe: no such character here (there's cos)"), "{said}");
+    let said = refused(&s, "start_agent", cos(json!({ "recipe": "board-lead" }))).await;
+    assert!(said.contains("character cos and recipe board-lead are two agents"), "{said}");
+    let said = refused(&s, "start_agent", cos(json!({ "board": "brd_1" }))).await;
+    assert!(said.contains("not command, character, project"), "{said}");
+    assert_eq!(panes(), before, "no pane opened");
+
+    // Its row's session, and its room's lead. Control refuses the lead
+    // here, so the second start finds this block by its row alone.
+    control.refuse.store(true, Relaxed);
+    let r = start_chief_with(&s, cos(json!({ "title": "Mine" }))).await;
+    let first = r["block"].as_u64().unwrap();
+    let c = &r["chief_of_staff"];
+    assert_eq!(
+        (&c["character"], &c["session"], &c["lead"]),
+        (&json!("chr_prj_2"), &json!("Chief of staff · chr_a"), &json!(false)),
+        "{r}"
+    );
+    assert_eq!(*control.asked.lock().unwrap().last().unwrap(), json!({ "template": "cos", "project": "prj_2" }));
+    let config = &d.get("/api/panes").as_array().unwrap().iter().find(|p| p["id"] == first).cloned().unwrap();
+    assert_eq!(config["title"], "Mine", "{config}");
+    assert!(first_prompt(&d, first).starts_with("You are this project's chief of staff"));
+
+    // The same character, under another name now: the block it replaces is
+    // the one this daemon knows by the row, and the lead is the row's room's.
+    control.refuse.store(false, Relaxed);
+    *control.rows.lock().unwrap() = Some("Chief of staff · chr_b".into());
+    let r = start_chief_with(&s, cos(json!({ "recipe": "chief-of-staff" }))).await;
+    let c = &r["chief_of_staff"];
+    assert_eq!(
+        (&c["session"], &c["lead"], &c["closed"]),
+        (&json!("Chief of staff · chr_b"), &json!(true), &json!([first])),
+        "{r}"
+    );
+    let me = control.machine.lock().unwrap().clone();
+    assert_eq!(*control.leads.lock().unwrap(), [(me, "Chief of staff · chr_b".to_owned())]);
+    assert_eq!(control.lead_of("dm_staff2")["session"], "Chief of staff · chr_b");
+    s.cancel().await.unwrap();
+}
+
+/// A person's personal projects are one zone (Arugula #1909, aru-145): a
+/// chief of staff started in one of them goes by control's row for the
+/// account's zone, leads its one home, and is titled for Personal; started
+/// again from another personal project, it's the same one, moved, not a
+/// second.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chief_of_staff_in_a_personal_project_is_the_one_for_them_all() {
+    let control = FakeStaff::default();
+    *control.rows.lock().unwrap() = Some("Chief of staff · chr_mine".into());
+    let url = fake_staff(control.clone()).await;
+    let d = staff_daemon(&control, url);
+    let s = bridge(&d, Client::named("claude-code")).await;
+    let session = "Chief of staff · chr_mine";
+    let r = start_chief(&s, json!({ "project": "prj_me" })).await;
+    let first = r["block"].as_u64().unwrap();
+    let c = &r["chief_of_staff"];
+    assert_eq!(
+        (&c["character"], &c["project"], &c["session"], &c["lead"]),
+        (&json!("chr_mine"), &json!("prj_me"), &json!(session), &json!(true)),
+        "{r}"
+    );
+    assert!(c["said"].as_str().unwrap().contains("leads your person's staff room in Personal"), "{r}");
+    let pane = d.get("/api/panes").as_array().unwrap().iter().find(|p| p["id"] == first).cloned().unwrap();
+    assert_eq!(pane["title"], "Chief of staff · Personal", "{pane}");
+    assert_eq!(control.lead_of("dm_home")["session"], session);
+
+    // From the other personal project: the same character, so the block it
+    // replaces is the first, though its work is in prj_me.
+    let r = start_chief(&s, json!({ "project": "prj_me2" })).await;
+    let second = r["block"].as_u64().unwrap();
+    let c = &r["chief_of_staff"];
+    assert_eq!((&c["session"], &c["lead"], &c["closed"]), (&json!(session), &json!(true), &json!([first])), "{r}");
+    let me = control.machine.lock().unwrap().clone();
+    assert_eq!(*control.leads.lock().unwrap(), [(me.clone(), session.to_owned()), (me, session.to_owned())]);
+    d.wait_for("the first one closed", || {
+        let panes = d.get("/api/panes");
+        panes
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["kind"] == "agent")
+            .filter_map(|p| p["id"].as_u64())
+            .collect::<Vec<_>>()
+            == [second]
+    });
+    s.cancel().await.unwrap();
+}
+
+/// Agent block `id`'s own MCP session, with the token the daemon gives it
+/// (`mcp::Tokens`: an HMAC of "arugula block {id}" under `mcp/key`).
+async fn as_block(d: &Daemon, id: u64) -> Session {
+    use hmac::{Hmac, KeyInit, Mac};
+    let key = std::fs::read(d.state.join("mcp/key")).unwrap();
+    let mut m = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(&key).unwrap();
+    m.update(format!("arugula block {id}").as_bytes());
+    let token = format!("ilb_{id}_{}", hex::encode(m.finalize().into_bytes()));
+    let cfg =
+        StreamableHttpClientTransportConfig::with_uri(format!("http://127.0.0.1:{}/mcp", d.port)).auth_header(token);
+    Client::named("claude-code").serve(StreamableHttpClientTransport::from_config(cfg)).await.expect("as the block")
+}
+
+/// A character's calls carry its credential (Arugula #1910): the chief of
+/// staff's own block's calls to control carry the one minted for its
+/// (character, zone), asked for once and by its row's session; the
+/// owner's, and another agent block's, carry none. A mint control refuses
+/// refuses the call, never sends it as the machine; a control from before
+/// credentials (404) takes it as the machine's. Closing the block revokes
+/// it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_characters_calls_carry_its_credential() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let control = FakeStaff::default();
+    *control.rows.lock().unwrap() = Some("Chief of staff · chr_a".into());
+    let url = fake_staff(control.clone()).await;
+    let d = staff_daemon(&control, url);
+    let s = bridge(&d, Client::named("claude-code")).await;
+    let fake = format!("python3 {}", agentd::fake());
+    let cos = json!({ "agent": "claude", "command": fake, "character": "cos", "prompt": "", "project": "prj_2" });
+    let block = start_chief_with(&s, cos).await["block"].as_u64().unwrap();
+    let config = d.get("/api/panes").as_array().unwrap().iter().find(|p| p["id"] == block).cloned().unwrap();
+    assert!(!config.to_string().contains("chc_"), "no credential in its config: {config}");
+    let post = json!({ "room": "dm_staff2", "text": "hi" });
+
+    // Its own block's calls carry its credential, minted once.
+    let me = as_block(&d, block).await;
+    for _ in 0..2 {
+        let r = call(&me, "post_thread", post.clone()).await;
+        assert!(!r.to_string().contains("chc_"), "never in an answer: {r}");
+    }
+    let minted = control.minted.lock().unwrap().clone();
+    assert_eq!(minted, [json!({ "character": "chr_prj_2", "zone": "team:t1", "session": "Chief of staff · chr_a" })]);
+    // The owner's own calls, and another agent block's, are the machine's.
+    call(&s, "post_thread", post.clone()).await;
+    let other = call(&s, "start_agent", json!({ "agent": "claude", "command": fake, "prompt": "hi" })).await;
+    let other = as_block(&d, other["block"].as_u64().unwrap()).await;
+    call(&other, "post_thread", post.clone()).await;
+    let carried = std::mem::take(&mut *control.carried.lock().unwrap());
+    assert_eq!(carried, [Some("chc_1".to_owned()), Some("chc_1".to_owned()), None, None]);
+
+    // Closing its block revokes its credential.
+    call(&s, "close", json!({ "pane": block })).await;
+    let revoked = || control.revoked.lock().unwrap().clone();
+    for _ in 0..100 {
+        if !revoked().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let gone = json!({ "character": "chr_prj_2", "zone": "team:t1", "session": "Chief of staff · chr_a" });
+    assert_eq!(revoked(), [gone], "its session's alone (Arugula #1914)");
+
+    // Started again, a mint control refuses refuses the call: it isn't sent
+    // as the machine.
+    control.mint_status.store(403, Relaxed);
+    let cos = json!({ "agent": "claude", "command": fake, "character": "cos", "prompt": "", "project": "prj_2" });
+    let block = start_chief_with(&s, cos).await["block"].as_u64().unwrap();
+    let me = as_block(&d, block).await;
+    let why = refused(&me, "post_thread", post.clone()).await;
+    assert!(why.contains("this character's session has no credential for its calls"), "{why}");
+    assert!(control.carried.lock().unwrap().is_empty(), "nothing posted");
+    // A control from before credentials takes it as the machine's.
+    control.mint_status.store(404, Relaxed);
+    call(&me, "post_thread", post.clone()).await;
+    assert_eq!(*control.carried.lock().unwrap(), [None]);
+    me.cancel().await.unwrap();
+    other.cancel().await.unwrap();
     s.cancel().await.unwrap();
 }
 

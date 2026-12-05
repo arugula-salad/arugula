@@ -6374,7 +6374,7 @@ html[data-scheme="light"] .doc {
 
 .thread-list {
   flex: 1;
-  overflow-y: auto;
+  overflow: hidden auto; /* A post slides in from 24px right (kit/news.ts): clipped, no scrollbar across (Arugula #1875). */
   /* The list keeps its place itself (chat/use-anchor, #965): the browser's
      own anchoring would correct it a second time. */
   overflow-anchor: none;

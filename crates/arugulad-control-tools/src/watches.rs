@@ -39,6 +39,22 @@
 //!   name, so a new conversation of that name gets them. `list` shows them
 //!   with their next fire; `cancel` takes one by id (`sch_…`), never with
 //!   `all`.
+//! - **A zone** (Arugula #1912, aru-145): `scope` `zone` on `create`,
+//!   `events` and `digest` reads or watches every project of the zone the
+//!   project is in (its team's, or its owner's own) that the calling
+//!   session's character is a member of: a chief of staff's 6 standing
+//!   watches cover them all, not 6 per project. Control finds the
+//!   character by the session's name and refuses a session that isn't one
+//!   in that zone, so a call covers its own zone only. Lines say their
+//!   project when there's more than one; with one, they read as a
+//!   project's do.
+//! - **Claims** (Arugula #1914, aru-145): `claim` lets a character that
+//!   runs as several sessions in one zone, sharing its notes, take a
+//!   piece of work before acting on it (`CHARACTER_CLAIMS`), so two of
+//!   them never act on the same thing. Control knows whose claim it is
+//!   by the session's character credential, so only a character's session
+//!   claims. A claim lapses (an hour unless told, at most a day) or is let
+//!   go.
 //! - **Waits.** `wait` with an event is a short-lived watch, made and
 //!   checked as `create`'s ([`wait_event`],
 //!   https://app.arugula.io/issues/iss_1545620a176cab44b21084c27493241e):
@@ -46,7 +62,9 @@
 
 use arugula_control_wire::events::{
     self, AGENT_DIGEST, AGENT_EVENTS, DIGEST_LIMIT_MAX, Digest, DigestCursor, DigestEvent, DigestTold, EventsPage,
+    ZoneProject, scope_parse,
 };
+use arugula_control_wire::sessions::{CHARACTER_CLAIMS, CharacterClaim, CharacterClaimAsk, claim_for_word, claim_key};
 use arugula_control_wire::watch::{
     AGENT_WATCHES, AGENT_WATCHES_CANCEL, EVERY_DEFAULT_MS, EventTarget, HEAD_MIN, TARGET_TYPES, TARGETS_MAX,
     WatchCancel, WatchCancelled, WatchCreate, WatchList, WatchMade, WatchPeak, WatchState, WatchTarget, Watcher,
@@ -69,13 +87,13 @@ use crate::mcp::tools::{Call, Kind, Out, done, parse};
 
 pub(crate) const TOOL: &str = "watch";
 
-pub(crate) const DESCRIPTION: &str = "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It fires once, as a follow-up, unless standing: an event watch that stays live, firing at most every 5m (every) with what matched since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo with Arugula's GitHub App, else wait with pr; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why) comes back with it. This machine's own (agent.idle, pane.exited, pane.output.matched; match {\"pane\": \"4\"}) need no account. A watch belongs to this Claude Code session, not its pane. It belongs to this Claude Code session, not its pane: needs Arugula's hooks, or an agent block.";
+pub(crate) const DESCRIPTION: &str = "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It fires once, as a follow-up, unless standing: an event watch that stays live, firing at most every 5m (every) with what matched since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo with Arugula's GitHub App, else wait with pr; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why) comes back with it. This machine's own (agent.idle, pane.exited, pane.output.matched; match {\"pane\": \"4\"}) need no account. It's this Claude Code session's, not its pane's: needs Arugula's hooks, or an agent block.";
 
 /// `watch`'s kinds.
 pub(crate) const KINDS: &[Kind] = &[
     Kind {
         name: "create",
-        description: "Make a watch on the targets above, then end your turn.",
+        description: "Make a watch on the targets above.",
         schema: schema_for_type::<CreateArgs>,
         flag: None,
     },
@@ -99,7 +117,7 @@ pub(crate) const KINDS: &[Kind] = &[
     },
     Kind {
         name: "types",
-        description: "The event types create takes: each one's meaning, match fields, and whether this machine can watch it.",
+        description: "The event types create takes: meaning, match fields, and whether this machine can watch each.",
         schema: schema_for_type::<TypesArgs>,
         flag: None,
     },
@@ -111,8 +129,14 @@ pub(crate) const KINDS: &[Kind] = &[
     },
     Kind {
         name: "digest",
-        description: "What's new for you since after (a digest's next), in a few KB: posts told to you, watch fires, merges, deploys, issues, asks answered, what's live.",
+        description: "What's new for you since after (a digest's next), in a few KB: what's told you, merges, deploys, issues, what's live.",
         schema: schema_for_type::<DigestArgs>,
+        flag: None,
+    },
+    Kind {
+        name: "claim",
+        description: "Claim work before acting, so your character's other sessions don't.",
+        schema: schema_for_type::<ClaimArgs>,
         flag: None,
     },
 ];
@@ -182,6 +206,12 @@ pub struct CreateArgs {
     /// input or going idle.
     #[serde(default)]
     pub exclude_self: bool,
+    /// With event: scope zone fires on it in each project of a character's
+    /// zone (the projects your team, or you alone, own) that you're a member
+    /// of, as a chief of staff is: one watch for them all. Default: project,
+    /// this project's (or match's) alone.
+    #[serde(default)]
+    pub scope: Option<String>,
 }
 
 #[derive(Default, Deserialize, JsonSchema)]
@@ -245,6 +275,11 @@ pub struct EventsArgs {
     /// At most this many (default 50, at most 200).
     #[serde(default)]
     pub limit: Option<u32>,
+    /// scope zone: each project of a character's zone (the projects your
+    /// team, or you alone, own) that you're a member of, as a chief of staff
+    /// is, each line saying its project. Default: project alone.
+    #[serde(default)]
+    pub scope: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -259,6 +294,25 @@ pub struct DigestArgs {
     /// 24000): cut short, its next reads on from the cut.
     #[serde(default)]
     pub max_bytes: Option<usize>,
+    /// scope zone: across each project of a character's zone (the projects
+    /// your team, or you alone, own) that you're a member of, as a chief of
+    /// staff is, each line saying its project. Default: project alone.
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ClaimArgs {
+    /// What you claim, the thing itself: #12, owner/repo#34, brd_…, or a
+    /// post's room and seq.
+    pub key: String,
+    /// How long it holds: a number and m or h (default 1h, at most 24h).
+    /// Claim again to renew it.
+    #[serde(default, rename = "for")]
+    pub for_: Option<String>,
+    /// Let go of your claim instead, once the work is done.
+    #[serde(default)]
+    pub release: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -288,6 +342,11 @@ fn local_ask(a: CreateArgs, on: On) -> Result<local_watches::Ask, String> {
     }
     if a.standing || a.every.is_some() || a.exclude_self {
         return Err(format!("event {name} is this machine's own, and fires once: standing is for the cloud's events"));
+    }
+    if scope_parse(a.scope.as_deref())?.is_some() {
+        return Err(format!(
+            "event {name} is this machine's own, about one pane: scope zone is for the cloud's events"
+        ));
     }
     let EventTarget { matches, note, .. } = event_target(Watcher::Machine, Some(name.into()), a.matches, a.note)?;
     let mut matches = matches.unwrap_or_default();
@@ -362,6 +421,9 @@ fn said(e: CloudRefused) -> String {
 /// which refuses a field it doesn't know, says so plainly.
 fn new_fields(e: CloudRefused) -> String {
     match e {
+        CloudRefused::Said { status: 400 | 422, said, .. } if said.contains("unknown field `scope`") => {
+            "Arugula cloud doesn't watch a zone yet: make the watch without scope, for one project".into()
+        }
         CloudRefused::Said { status: 400 | 422, said, .. }
             if ["standing", "every_ms", "exclude_self", "pane"]
                 .iter()
@@ -393,6 +455,7 @@ pub(crate) async fn watch(c: &Call<'_>, kind: &str, args: Value) -> Out {
         }
         "events" => read_events(c, parse(args)?).await,
         "digest" => digest(c, parse(args)?).await,
+        "claim" => claim(c, parse(args)?).await,
         k => Err(format!("{TOOL} kind {k} isn't wired up")),
     }
 }
@@ -470,6 +533,7 @@ fn create_body(a: CreateArgs) -> Result<WatchCreate, String> {
         }
         targets.push(WatchTarget::Pr { repo: r.repo, number: r.number, until, head: head.clone() });
     }
+    let scope = zone_watch(scope_parse(a.scope.as_deref())?, event.as_deref(), matches.as_ref())?;
     let expires_in_ms = a.expires.as_deref().map(expires).transpose()?;
     let every_ms = match (a.standing, a.every.as_deref()) {
         (false, Some(_)) => return Err("every goes with standing".into()),
@@ -490,7 +554,29 @@ fn create_body(a: CreateArgs) -> Result<WatchCreate, String> {
         every_ms,
         exclude_self: a.exclude_self,
         pane: None,
+        scope,
     })
+}
+
+/// A watch's `scope` (Arugula #1912): a zone's is an event watch on a type
+/// that matches on project, about no one subject. An issue, run, deploy or
+/// session named by itself is one thing in one project, wherever it is.
+fn zone_watch(
+    scope: Option<&'static str>,
+    event: Option<&str>,
+    matches: Option<&serde_json::Map<String, Value>>,
+) -> Result<Option<String>, String> {
+    let Some(scope) = scope else { return Ok(None) };
+    let Some(name) = event else { return Err("scope zone goes with an event".into()) };
+    let on_project = events::lookup(name).is_some_and(|t| t.matches.iter().any(|f| f.name == "project"));
+    if !on_project {
+        return Err(format!("scope zone: {name} isn't matched by project, so a watch on it is no project's already"));
+    }
+    if let Some(k) = ["issue", "run", "deploy", "session"].iter().find(|k| matches.is_some_and(|m| m.contains_key(**k)))
+    {
+        return Err(format!("scope zone: match {k} names one thing in one project; leave scope out"));
+    }
+    Ok(Some(scope.to_owned()))
 }
 
 /// Whether `body`'s event target wants the current project in its match:
@@ -602,10 +688,15 @@ async fn make_cloud(c: &Call<'_>, a: CreateArgs) -> Result<(WatchMade, Option<u6
         body.pane = c.own_pane().map(|p| p.to_string());
     }
     // Without one, the watch goes as asked: the cloud says if it needs one.
-    if wants_project(&body)
-        && let Ok(project) = c.current_project(None).await
-    {
-        body.matches.get_or_insert_default().insert("project".into(), Value::String(project));
+    // A zone's is the zone of the project, so it needs one.
+    if wants_project(&body) {
+        match c.current_project(None).await {
+            Ok(project) => {
+                body.matches.get_or_insert_default().insert("project".into(), Value::String(project));
+            }
+            Err(e) if body.scope.is_some() => return Err(format!("scope zone is the zone of a project: {e}")),
+            Err(_) => {}
+        }
     }
     let every = body.standing.then(|| body.every_ms.unwrap_or(EVERY_DEFAULT_MS));
     let body = serde_json::to_value(&body).map_err(|e| e.to_string())?;
@@ -1004,11 +1095,17 @@ async fn read_events(c: &Call<'_>, a: EventsArgs) -> Out {
         Some(PrList::One(t)) => events::read_types([t.as_str()])?,
         Some(PrList::Many(ts)) => events::read_types(ts.iter().map(String::as_str))?,
     };
+    let scope = scope_parse(a.scope.as_deref())?;
     if c.app().control.enrolled().is_none() {
         return Err(said(CloudRefused::NotJoined));
     }
     let project = c.current_project(a.project.as_deref()).await?;
-    let v = c.app().control.cloud(Method::GET, &events_path(project, a.after, &types, a.limit), None).await;
+    let session = match (scope, c.own_pane()) {
+        (Some(_), Some(pane)) => arugulad_base::agent_mentions::session_name(c.app(), pane).await,
+        _ => None,
+    };
+    let path = events_path(project, a.after, &types, a.limit, scope, session.as_deref());
+    let v = c.app().control.cloud(Method::GET, &path, None).await;
     let v = v.map_err(|e| match e {
         CloudRefused::OldControl | CloudRefused::Said { status: 404 | 405, .. } => {
             "Arugula cloud doesn't serve the event log to agents yet".into()
@@ -1017,7 +1114,40 @@ async fn read_events(c: &Call<'_>, a: EventsArgs) -> Out {
     })?;
     let page: EventsPage =
         serde_json::from_value(v).map_err(|e| format!("Arugula cloud sent an answer I can't read: {e}"))?;
+    if scope.is_some() && page.zone.is_none() {
+        return Err(NO_ZONE.into());
+    }
     events_answer(page, !types.is_empty())
+}
+
+/// What a control from before zones (Arugula #1912) gets said for it: it
+/// reads `scope` as nothing, and answers one project's.
+const NO_ZONE: &str = "Arugula cloud doesn't read a zone yet: leave scope out, and read each project by itself";
+
+/// The name each project's lines are tagged with, when a zone's read
+/// covered more than one: with one, its lines read as that project's alone
+/// do (Arugula #1912).
+fn tags(projects: &[ZoneProject]) -> std::collections::HashMap<&str, &str> {
+    match projects.len() {
+        0 | 1 => Default::default(),
+        _ => {
+            projects.iter().map(|p| (p.id.as_str(), if p.name.is_empty() { p.id.as_str() } else { &p.name })).collect()
+        }
+    }
+}
+
+/// A line's tag for `project` in [`tags`]: `[name] `, or nothing.
+fn tag(tags: &std::collections::HashMap<&str, &str>, project: Option<&str>) -> String {
+    project.and_then(|p| tags.get(p)).map(|n| format!("[{n}] ")).unwrap_or_default()
+}
+
+/// The line a zone's read starts with: which zone, and its projects.
+fn zone_line(zone: &str, projects: &[ZoneProject]) -> String {
+    let names: Vec<&str> = projects.iter().map(|p| if p.name.is_empty() { p.id.as_str() } else { &p.name }).collect();
+    match names.len() {
+        1 => format!("Zone {zone}: 1 project you're a member of, {}.", names[0]),
+        n => format!("Zone {zone}: {n} projects you're a member of: {}.", names.join(", ")),
+    }
 }
 
 /// The most JSON an events answer carries for its events: Claude Code
@@ -1031,11 +1161,12 @@ const EVENTS_BYTES_MAX: usize = 24 * 1024;
 /// in. Cut short, `next_after` is the last one in, not the cloud's, which
 /// is past events left out here.
 fn events_answer(page: EventsPage, full: bool) -> Out {
-    let EventsPage { events, next_after, head, gone_before } = page;
+    let EventsPage { events, next_after, head, gone_before, zone, projects } = page;
+    let tags = tags(&projects);
     let total = events.len();
     let (mut out, mut bytes) = (vec![], 0);
     for e in &events {
-        let v = if full { serde_json::to_value(e) } else { Ok(compact_event(e)) }.map_err(|e| e.to_string())?;
+        let v = if full { serde_json::to_value(e) } else { Ok(compact_event(e, &tags)) }.map_err(|e| e.to_string())?;
         let size = v.to_string().len() + 1;
         if !out.is_empty() && bytes + size > EVENTS_BYTES_MAX {
             break;
@@ -1046,6 +1177,9 @@ fn events_answer(page: EventsPage, full: bool) -> Out {
     let cut = out.len() < total;
     let next_after = if cut { events[out.len() - 1].seq } else { next_after };
     let mut lines = vec![];
+    if let Some(z) = &zone {
+        lines.push(zone_line(z, &projects));
+    }
     if let Some(n) = gone_before {
         lines.push(format!(
             "The log no longer keeps events before #{n}: those after your after were older than it keeps, and are gone."
@@ -1065,17 +1199,26 @@ fn events_answer(page: EventsPage, full: bool) -> Out {
     if let Some(n) = gone_before {
         answer["gone_before"] = n.into();
     }
+    if let Some(z) = zone {
+        answer["zone"] = z.into();
+        answer["projects"] = projects.iter().map(|p| json!({ "id": p.id, "name": p.name })).collect();
+    }
     done(lines.join("\n"), answer)
 }
 
-/// One event as a line: its number, type, time, a summary, and from its
+/// One event as a line: its number, type, time, a summary (tagged with
+/// its project's name in a zone's read of several, [`tags`]), and from its
 /// data the ids and states the type can be watched by.
-fn compact_event(e: &events::Event) -> Value {
+fn compact_event(e: &events::Event, tags: &std::collections::HashMap<&str, &str>) -> Value {
     let by = e.actor.as_ref().map(|a| format!(" by {}", a.login.as_deref().unwrap_or(&a.id))).unwrap_or_default();
+    let tag = tag(tags, e.scope.project.as_deref());
     let mut v = json!({
         "seq": e.seq, "type": e.kind, "at_ms": e.at_ms,
-        "summary": format!("#{} {} {}{by}", e.seq, e.kind, e.subject),
+        "summary": format!("{tag}#{} {} {}{by}", e.seq, e.kind, e.subject),
     });
+    if !tag.is_empty() {
+        v["project"] = e.scope.project.clone().into();
+    }
     let fields = events::lookup(&e.kind).map_or(&[][..], |t| t.matches).iter().map(|m| m.name);
     let kept: serde_json::Map<String, Value> = fields
         .chain(["state"])
@@ -1096,6 +1239,7 @@ const DIGEST_BYTES_MAX: usize = 24 * 1024;
 /// project (#1767). The cloud picks what's told to the session and the
 /// events; this cuts it to size and says it a line each.
 async fn digest(c: &Call<'_>, a: DigestArgs) -> Out {
+    let scope = scope_parse(a.scope.as_deref())?;
     let after = match a.after.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         None => None,
         Some(s) => Some(
@@ -1113,7 +1257,7 @@ async fn digest(c: &Call<'_>, a: DigestArgs) -> Out {
         ),
         None => (None, None),
     };
-    let path = digest_path(&project, after, session.as_deref(), conversation.as_deref());
+    let path = digest_path(&project, after, session.as_deref(), conversation.as_deref(), scope);
     let v = c.app().control.cloud(Method::GET, &path, None).await;
     let v = v.map_err(|e| match e {
         CloudRefused::OldControl | CloudRefused::Said { status: 404 | 405, .. } => {
@@ -1122,9 +1266,76 @@ async fn digest(c: &Call<'_>, a: DigestArgs) -> Out {
         e => said(e),
     })?;
     let d: Digest = serde_json::from_value(v).map_err(|e| format!("Arugula cloud sent an answer I can't read: {e}"))?;
+    if scope.is_some() && d.zone.is_none() {
+        return Err(NO_ZONE.into());
+    }
     let max = a.max_bytes.unwrap_or(DIGEST_BYTES_DEFAULT).clamp(500, DIGEST_BYTES_MAX);
     let (text, next, more) = digest_text(&d, max);
     done(text, json!({ "next": next, "more": more }))
+}
+
+/// What a claim's refusal says when control keeps no claims yet.
+const NO_CLAIMS: &str =
+    "Arugula cloud doesn't keep claims yet: no other session of yours can claim it either, so go ahead";
+
+/// `claim` (Arugula #1914, aru-145): a character's session claims a piece
+/// of work before it acts on it, so the character's other sessions in its
+/// zone don't act on it too. Only a character's session claims: its call
+/// carries its credential, which is how control knows whose claim it is.
+async fn claim(c: &Call<'_>, a: ClaimArgs) -> Out {
+    let key = claim_key(&a.key)?.to_owned();
+    let for_ms = a.for_.as_deref().map(claim_for_word).transpose()?;
+    if a.release && for_ms.is_some() {
+        return Err("give for or release, not both".into());
+    }
+    if c.app().control.enrolled().is_none() {
+        return Err(said(CloudRefused::NotJoined));
+    }
+    if arugulad_base::acting::current().is_none() {
+        return Err("claim is for a character's session, a chief of staff's say: claims keep its sessions in a zone from acting on the same thing. This session isn't one".into());
+    }
+    let ask = CharacterClaimAsk { key, for_ms, release: a.release };
+    let body = serde_json::to_value(&ask).unwrap_or_default();
+    let v = c.app().control.cloud(Method::POST, CHARACTER_CLAIMS, Some(&body)).await.map_err(|e| match e {
+        CloudRefused::OldControl => NO_CLAIMS.into(),
+        CloudRefused::Said { status: status @ (404 | 405), said, .. }
+            if said == format!("control answered {status}") =>
+        {
+            NO_CLAIMS.into()
+        }
+        e => said(e),
+    })?;
+    let got: CharacterClaim =
+        serde_json::from_value(v).map_err(|e| format!("Arugula cloud sent an answer I can't read: {e}"))?;
+    let text = claim_text(&got, a.release, arugula_e2e::now_ms());
+    done(text, json!({ "claimed": got.claimed, "by": got.by, "until": got.until }))
+}
+
+/// A claim's answer as an agent reads it, at `now`.
+fn claim_text(got: &CharacterClaim, release: bool, now: u64) -> String {
+    let left = |until: u64| {
+        let m = until.saturating_sub(now).div_ceil(60_000);
+        if m >= 120 { format!("{}h", m.div_ceil(60)) } else { format!("{m}m") }
+    };
+    let who = |b: &arugula_control_wire::chat::ChatRoomLead| {
+        let on = if b.machine_name.is_empty() { b.machine.as_str() } else { b.machine_name.as_str() };
+        format!("{} on {on}", b.session)
+    };
+    match (&got.by, got.claimed) {
+        (_, true) => format!(
+            "claimed {}: yours for {}. Claim again to renew it; release it once it's done",
+            got.key,
+            left(got.until)
+        ),
+        (Some(b), false) => format!(
+            "{} is claimed by {}, for {} more: leave it to that session, and note who has it",
+            got.key,
+            who(b),
+            left(got.until)
+        ),
+        (None, false) if release => format!("let go of {}", got.key),
+        (None, false) => format!("{} is no one's: claim it again", got.key),
+    }
 }
 
 /// [`AGENT_DIGEST`] with its query, [`events::DigestQuery`].
@@ -1133,9 +1344,13 @@ fn digest_path(
     after: Option<DigestCursor>,
     session: Option<&str>,
     conversation: Option<&str>,
+    scope: Option<&str>,
 ) -> String {
     let mut q = url::form_urlencoded::Serializer::new(String::new());
     q.append_pair("project", project).append_pair("limit", &DIGEST_LIMIT_MAX.to_string());
+    if let Some(s) = scope {
+        q.append_pair("scope", s);
+    }
     if let Some(after) = after {
         q.append_pair("after", &after.to_string());
     }
@@ -1157,7 +1372,7 @@ fn excerpt(s: &str, n: usize) -> String {
     }
 }
 
-fn told_line(t: &DigestTold) -> String {
+fn told_line(t: &DigestTold, tags: &std::collections::HashMap<&str, &str>) -> String {
     let room = if t.room_name.is_empty() { t.room.clone() } else { format!("{} {}", t.room_name, t.room) };
     let from = if t.from.is_empty() { String::new() } else { format!(" {}:", t.from) };
     let thread = match (t.parent, &t.parent_text) {
@@ -1166,14 +1381,16 @@ fn told_line(t: &DigestTold) -> String {
         _ => String::new(),
     };
     let state = if t.state.is_empty() { String::new() } else { format!(" [{}]", t.state) };
-    format!("- [{room} {}]{from} {}{thread}{state}", t.seq, excerpt(&t.text, 240))
+    let tag = tag(tags, t.project.as_deref());
+    format!("- {tag}[{room} {}]{from} {}{thread}{state}", t.seq, excerpt(&t.text, 240))
 }
 
-fn event_line(e: &DigestEvent) -> String {
+fn event_line(e: &DigestEvent, tags: &std::collections::HashMap<&str, &str>) -> String {
     let title = e.title.as_deref().map(|t| format!(": {}", excerpt(t, 80))).unwrap_or_default();
     let state = e.state.as_deref().map(|s| format!(" {s}")).unwrap_or_default();
     let by = e.by.as_deref().map(|b| format!(" by {b}")).unwrap_or_default();
-    format!("- {} {}{state}{title}{by}", e.kind, e.about)
+    let tag = tag(tags, e.project.as_deref());
+    format!("- {tag}{} {}{state}{title}{by}", e.kind, e.about)
 }
 
 /// A digest as an agent reads it, its lines at most `max` bytes, and where
@@ -1182,6 +1399,7 @@ fn event_line(e: &DigestEvent) -> String {
 /// cursor stops before the first left out of it, so nothing is lost (one
 /// told in the same millisecond as the cut may come again).
 fn digest_text(d: &Digest, max: usize) -> (String, String, bool) {
+    let tags = tags(&d.projects);
     let mut cursor = DigestCursor::parse(&d.next).unwrap_or_default();
     let (mut ti, mut ei, mut bytes) = (0, 0, 0);
     let (mut told, mut evs) = (vec![], vec![]);
@@ -1191,7 +1409,7 @@ fn digest_text(d: &Digest, max: usize) -> (String, String, bool) {
             (Some(t), Some(e)) => t.at_ms <= e.at_ms,
             (t, _) => t.is_some(),
         };
-        let line = if take_told { told_line(&d.told[ti]) } else { event_line(&d.events[ei]) };
+        let line = if take_told { told_line(&d.told[ti], &tags) } else { event_line(&d.events[ei], &tags) };
         if bytes > 0 && bytes + line.len() + 1 > max {
             cut = true;
             break;
@@ -1216,6 +1434,9 @@ fn digest_text(d: &Digest, max: usize) -> (String, String, bool) {
     let more = cut || d.more;
     let left = (d.told.len() - ti) + (d.events.len() - ei);
     let mut lines = vec![];
+    if let Some(z) = &d.zone {
+        lines.push(zone_line(z, &d.projects));
+    }
     if let Some(n) = d.gone_before {
         lines.push(format!("The log no longer keeps events before #{n}: some since your cursor are gone."));
     }
@@ -1236,6 +1457,12 @@ fn digest_text(d: &Digest, max: usize) -> (String, String, bool) {
     for l in &d.live {
         lines.push(format!("Live: {}", l.what()));
     }
+    for p in &d.projects {
+        let tag = tag(&tags, Some(&p.id));
+        for l in &p.live {
+            lines.push(format!("Live: {tag}{}", l.what()));
+        }
+    }
     let next = cursor.to_string();
     let read_on = match (left, d.more) {
         (0, false) => String::new(),
@@ -1248,9 +1475,22 @@ fn digest_text(d: &Digest, max: usize) -> (String, String, bool) {
 }
 
 /// [`AGENT_EVENTS`] with its query, [`events::EventsQuery`].
-fn events_path(project: String, after: u64, types: &[String], limit: Option<u32>) -> String {
+fn events_path(
+    project: String,
+    after: u64,
+    types: &[String],
+    limit: Option<u32>,
+    scope: Option<&str>,
+    session: Option<&str>,
+) -> String {
     let mut q = url::form_urlencoded::Serializer::new(String::new());
     q.append_pair("project", &project).append_pair("after", &after.to_string());
+    if let Some(s) = scope {
+        q.append_pair("scope", s);
+        if let Some(name) = session {
+            q.append_pair("session", name);
+        }
+    }
     if !types.is_empty() {
         q.append_pair("types", &types.join(","));
     }
@@ -1321,6 +1561,27 @@ mod tests {
 
     use super::said as said_of;
 
+    /// Arugula #1914: a claim's answer says whose it is and for how long.
+    #[test]
+    fn a_claim_says_whose_it_is_and_for_how_long() {
+        let by = arugula_control_wire::chat::ChatRoomLead {
+            machine: "m1".into(),
+            machine_name: "dust".into(),
+            session: "Chief of staff · prj_b".into(),
+        };
+        let got = |claimed, by: Option<_>, until| CharacterClaim { key: "#12".into(), claimed, by, until };
+        assert_eq!(
+            claim_text(&got(true, Some(by.clone()), 3_600_000), false, 0),
+            "claimed #12: yours for 60m. Claim again to renew it; release it once it's done"
+        );
+        assert_eq!(
+            claim_text(&got(false, Some(by.clone()), 3 * 3_600_000), false, 0),
+            "#12 is claimed by Chief of staff · prj_b on dust, for 3h more: leave it to that session, and note who has it"
+        );
+        assert_eq!(claim_text(&got(false, None, 0), true, 0), "let go of #12");
+        assert_eq!(claim_text(&got(false, None, 0), false, 0), "#12 is no one's: claim it again");
+    }
+
     /// Arugula #1833: each session's live count and today's peak against
     /// its cap, cloud's then this machine's, named with all.
     #[test]
@@ -1355,6 +1616,7 @@ mod tests {
             text: "@cos the release is out and the board's phase 2 rows are in review; ".repeat(8),
             state: "read".into(),
             at_ms,
+            project: None,
         }
     }
 
@@ -1367,6 +1629,7 @@ mod tests {
             state: None,
             by: Some("alecraso".into()),
             at_ms,
+            project: None,
         }
     }
 
@@ -1378,6 +1641,8 @@ mod tests {
             next: DigestCursor { event: 900, told_ms: 5_000 }.to_string(),
             more: false,
             gone_before: None,
+            zone: None,
+            projects: vec![],
         }
     }
 
@@ -1609,11 +1874,113 @@ mod tests {
 
     #[test]
     fn events_asks_for_a_projects_log_after_a_number() {
-        assert_eq!(events_path("prj_1".into(), 0, &[], None), "/api/daemon/events?project=prj_1&after=0");
+        assert_eq!(events_path("prj_1".into(), 0, &[], None, None, None), "/api/daemon/events?project=prj_1&after=0");
         let types = ["issue.closed".to_owned(), "run.ended".to_owned()];
         assert_eq!(
-            events_path("prj_1".into(), 41, &types, Some(1000)),
+            events_path("prj_1".into(), 41, &types, Some(1000), None, Some("Chief of staff · prj_1")),
             "/api/daemon/events?project=prj_1&after=41&types=issue.closed%2Crun.ended&limit=200"
+        );
+        // A zone's names its session, which control finds its character by
+        // (Arugula #1912).
+        assert_eq!(
+            events_path("prj_1".into(), 0, &[], None, Some("zone"), Some("Chief of staff · chr_1")),
+            "/api/daemon/events?project=prj_1&after=0&scope=zone&session=Chief+of+staff+%C2%B7+chr_1"
+        );
+        assert_eq!(
+            digest_path("prj_1", None, Some("cos"), None, Some("zone")),
+            "/api/daemon/digest?project=prj_1&limit=200&scope=zone&session=cos"
+        );
+        assert_eq!(digest_path("prj_1", None, None, None, None), "/api/daemon/digest?project=prj_1&limit=200");
+    }
+
+    fn zone(ids: &[(&str, &str)]) -> Vec<ZoneProject> {
+        ids.iter().map(|(id, name)| ZoneProject { id: (*id).into(), name: (*name).into(), live: vec![] }).collect()
+    }
+
+    #[test]
+    fn a_zones_digest_tags_each_line_with_its_project() {
+        let mut d = busy(1, 2);
+        d.zone = Some("team:t1".into());
+        d.projects = zone(&[("prj_a", "Arugula"), ("prj_b", "Site")]);
+        d.told[0].project = Some("prj_b".into());
+        d.events[0].project = Some("prj_a".into());
+        d.events[1].project = Some("prj_b".into());
+        let (text, ..) = digest_text(&d, DIGEST_BYTES_MAX);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "Zone team:t1: 2 projects you're a member of: Arugula, Site.");
+        assert!(lines.iter().any(|l| l.starts_with("- [Site] [Chief of staff brd_")), "{text}");
+        assert!(
+            lines.iter().any(|l| l.starts_with("- [Arugula] github.pr.merged arugula-salad/arugula#500")),
+            "{text}"
+        );
+        assert!(lines.iter().any(|l| l.starts_with("- [Site] github.pr.merged arugula-salad/arugula#501")), "{text}");
+    }
+
+    #[test]
+    fn a_zone_of_one_project_reads_as_that_projects_digest() {
+        // A single-project chief of staff (Arugula #1912): its lines are
+        // today's, with only the zone said first.
+        let plain = digest_text(&busy(2, 3), DIGEST_BYTES_MAX).0;
+        let mut d = busy(2, 3);
+        d.zone = Some("team:t1".into());
+        d.projects = zone(&[("prj_a", "Arugula")]);
+        d.events.iter_mut().for_each(|e| e.project = Some("prj_a".into()));
+        d.told.iter_mut().for_each(|t| t.project = Some("prj_a".into()));
+        let (text, ..) = digest_text(&d, DIGEST_BYTES_MAX);
+        assert_eq!(text, format!("Zone team:t1: 1 project you're a member of, Arugula.\n{plain}"));
+    }
+
+    #[test]
+    fn a_zones_events_say_their_project_when_there_are_several() {
+        let page = |projects| EventsPage {
+            events: cloud_page(2, 10, 0, 2).events,
+            next_after: 2,
+            head: 2,
+            zone: Some("account:a1".into()),
+            projects,
+            ..Default::default()
+        };
+        let mut two = page(zone(&[("prj_1", "Garden"), ("prj_2", "Shed")]));
+        two.events[1].scope.project = Some("prj_2".into());
+        let v = events_answer(two, false).unwrap();
+        let text = v["summary"].as_str().unwrap();
+        assert!(text.starts_with("Zone account:a1: 2 projects you're a member of: Garden, Shed.\n"), "{text}");
+        assert_eq!(v["zone"], "account:a1");
+        assert_eq!(v["events"][1]["project"], "prj_2");
+        assert!(v["events"][1]["summary"].as_str().unwrap().starts_with("[Shed] #2 "), "{v}");
+        let v = events_answer(page(zone(&[("prj_1", "Garden")])), false).unwrap();
+        assert!(v["events"][0]["summary"].as_str().unwrap().starts_with("#1 "), "one project: no tag, {v}");
+        assert!(v["events"][0].get("project").is_none());
+    }
+
+    #[test]
+    fn a_zones_watch_is_on_a_type_across_projects() {
+        let body = |v: Value| create_body(serde_json::from_value(v).unwrap());
+        let made = body(json!({ "event": "issue.closed", "standing": true, "scope": "zone" })).unwrap();
+        assert_eq!(made.scope.as_deref(), Some("zone"));
+        assert!(wants_project(&made), "the zone is the current project's");
+        assert_eq!(body(json!({ "event": "issue.closed", "scope": "project" })).unwrap().scope, None);
+        assert_eq!(body(json!({ "event": "issue.closed" })).unwrap().scope, None);
+        let refused = |v: Value| body(v).err().unwrap();
+        assert_eq!(refused(json!({ "pr": "o/r#1", "scope": "zone" })), "scope zone goes with an event");
+        assert!(refused(json!({ "event": "issue.closed", "scope": "team" })).starts_with("scope team: "));
+        assert!(
+            refused(json!({ "event": "issue.closed", "match": { "issue": "#4" }, "scope": "zone" }))
+                .starts_with("scope zone: match issue names one thing")
+        );
+        assert!(refused(json!({ "event": "machine.updated", "scope": "zone" })).contains("isn't matched by project"));
+        // Sent only with a zone, so a control from before takes the rest.
+        let plain = serde_json::to_value(body(json!({ "event": "issue.closed" })).unwrap()).unwrap();
+        assert!(plain.get("scope").is_none(), "{plain}");
+    }
+
+    #[test]
+    fn a_control_from_before_zones_says_so_plainly() {
+        let old =
+            CloudRefused::Said { status: 400, said: "unknown field `scope`, expected one of …".into(), reason: None };
+        assert_eq!(
+            new_fields(old),
+            "Arugula cloud doesn't watch a zone yet: make the watch without scope, for one project"
         );
     }
 
@@ -1717,7 +2084,7 @@ mod tests {
     fn cloud_page(n: u64, blob: usize, after: u64, limit: u64) -> EventsPage {
         let last = (after + limit).min(n);
         let events = (after + 1..=last).map(|s| serde_json::from_value(event(s, blob)).unwrap()).collect();
-        EventsPage { events, next_after: last, head: n, gone_before: None }
+        EventsPage { events, next_after: last, head: n, ..Default::default() }
     }
 
     fn event_bytes(a: &Value) -> usize {

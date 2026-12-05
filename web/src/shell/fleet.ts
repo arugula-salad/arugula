@@ -21,6 +21,7 @@ import { Client, type FlagName } from "./client";
 import type { Driver, PaneInfo, Presence, State } from "../shared/proto";
 import { chat, chatStore } from "../shared/chat-store";
 import { RelayMux } from "./e2e/relaymux";
+import { ANSWER_MS, HEARTBEAT_MS } from "./reach-again";
 
 export type HostStatus = "connecting" | "connected" | "stale" | "offline" | "asleep" | "capped";
 
@@ -98,10 +99,6 @@ const SLOTS = 4;
 const SLOT_MS = 3000;
 /** Spread reconnects after a wake over this. */
 const SPREAD_MS = 1500;
-/** Ask quiet hosts to answer this often... */
-const HEARTBEAT_MS = 3000;
-/** ...and give up on a link that hasn't answered in this long. */
-const ANSWER_MS = 3000;
 /** A host away this long is offline, not just stale. */
 const OFFLINE_MS = 60_000;
 const CACHE_KEY = "arugula.fleet";

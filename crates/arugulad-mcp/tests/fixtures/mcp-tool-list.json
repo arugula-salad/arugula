@@ -6139,7 +6139,15 @@
           },
           "board": {
             "default": null,
-            "description": "A board it works for, under the board's grant (aru-143): with issue,\nan issue agent on that issue's row; without, the board's lead. It\nruns Claude Code (with recipe, wearing it), in a new worktree of that\nmachine's clone of cwd's repo (or your pane's), and control checks\nthe board's grant first (its machines, how many agents at once, not\nlapsed or revoked) and that the machine is online. It opens in a tab\nof its own there. A lead runs board-lead's instructions first, an\nissue agent issue-agent's. Only prompt, recipe, issue, take, cwd,\nsession, to, permission_mode, allow and user_settings apply. With\nissue and cloud_workspace, the issue's agent session instead, on\nthat Cloud workspace if the grant names it (woken if it's paused):\nit works in the issue's thread, where your posts are its prompts,\nand its PR is sent from its card. Only prompt, issue and take apply.",
+            "description": "A board it works for, under the board's grant (aru-143): with issue,\nan issue agent on that issue's row; without, the board's lead. It\nruns Claude Code (with recipe, wearing it), in a new worktree of that\nmachine's clone of cwd's repo (or your pane's), and control checks\nthe board's grant first (its machines, how many agents at once, not\nlapsed or revoked) and that the machine is online. It opens in a tab\nof its own there. A lead runs board-lead's instructions first, an\nissue agent issue-agent's. Only prompt, recipe, issue, take, cwd,\nsession, to, permission_mode, allow and user_settings apply. With\nissue and cloud_workspace, the issue's agent session instead, on\nthat Cloud workspace if the grant names it (woken if it's paused):\nit works in the issue's thread, where your posts are its prompts,\nand its PR is sent from its card. Only prompt, issue and take apply.\nThe answer has no block then: agent_session has its ses_…, and you\nfollow it in the issue's thread or with wait {agent_session}.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "character": {
+            "default": null,
+            "description": "For claude: the character to start, by its template's word: `cos`\nis your person's chief of staff, the same as recipe\n`chief-of-staff` (giving both is the same).",
             "type": [
               "string",
               "null"
@@ -6237,7 +6245,7 @@
           },
           "to": {
             "default": null,
-            "description": "With board: another of your machines to start it on, by name or id.\nDefault: this one. One that's offline is refused, naming the grant's\nmachines that are online.",
+            "description": "With board: another of your machines to start it on, by name or id.\nDefault: this one. One that's offline is refused, naming the grant's\nmachines that are online. A Cloud workspace is as cloud_workspace.",
             "type": [
               "string",
               "null"
@@ -6320,6 +6328,13 @@
           "StartedChief": {
             "description": "A chief of staff just started (Arugula #1338): its project, the name of\nits session, and whether that session leads the person's staff room in\nthe project, said.",
             "properties": {
+              "character": {
+                "description": "Its character's `chr_…` (Arugula #1907), when Arugula cloud gave its\nrow.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "closed": {
                 "description": "Agent blocks on this machine closed once it started (Arugula #1340,\n#1501): the one that led, and any other going by this one's name.",
                 "items": {
@@ -6423,13 +6438,69 @@
               "said"
             ],
             "type": "object"
+          },
+          "StartedSession": {
+            "description": "A board's issue agent started as an agent session on a Cloud workspace\n(Arugula #1804, #1878): its `ses_…` (none: it didn't start, and `said`\nsays why), the Cloud workspace's name, the row it's on (`board`, `issue`), the\nissue's thread (`room`), and how to follow it (`follow`).",
+            "properties": {
+              "board": {
+                "type": "string"
+              },
+              "cloud_workspace": {
+                "type": "string"
+              },
+              "follow": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "issue": {
+                "type": "string"
+              },
+              "room": {
+                "type": "string"
+              },
+              "said": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "session": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "cloud_workspace",
+              "board",
+              "issue",
+              "room",
+              "said"
+            ],
+            "type": "object"
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "agent_session": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StartedSession"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "block": {
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "chief_of_staff": {
             "anyOf": [
@@ -6468,7 +6539,6 @@
           }
         },
         "required": [
-          "block",
           "summary"
         ],
         "type": "object"
@@ -6564,7 +6634,15 @@
           },
           "board": {
             "default": null,
-            "description": "A board it works for, under the board's grant (aru-143): with issue,\nan issue agent on that issue's row; without, the board's lead. It\nruns Claude Code (with recipe, wearing it), in a new worktree of that\nmachine's clone of cwd's repo (or your pane's), and control checks\nthe board's grant first (its machines, how many agents at once, not\nlapsed or revoked) and that the machine is online. It opens in a tab\nof its own there. A lead runs board-lead's instructions first, an\nissue agent issue-agent's. Only prompt, recipe, issue, take, cwd,\nsession, to, permission_mode, allow and user_settings apply. With\nissue and cloud_workspace, the issue's agent session instead, on\nthat Cloud workspace if the grant names it (woken if it's paused):\nit works in the issue's thread, where your posts are its prompts,\nand its PR is sent from its card. Only prompt, issue and take apply.",
+            "description": "A board it works for, under the board's grant (aru-143): with issue,\nan issue agent on that issue's row; without, the board's lead. It\nruns Claude Code (with recipe, wearing it), in a new worktree of that\nmachine's clone of cwd's repo (or your pane's), and control checks\nthe board's grant first (its machines, how many agents at once, not\nlapsed or revoked) and that the machine is online. It opens in a tab\nof its own there. A lead runs board-lead's instructions first, an\nissue agent issue-agent's. Only prompt, recipe, issue, take, cwd,\nsession, to, permission_mode, allow and user_settings apply. With\nissue and cloud_workspace, the issue's agent session instead, on\nthat Cloud workspace if the grant names it (woken if it's paused):\nit works in the issue's thread, where your posts are its prompts,\nand its PR is sent from its card. Only prompt, issue and take apply.\nThe answer has no block then: agent_session has its ses_…, and you\nfollow it in the issue's thread or with wait {agent_session}.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "character": {
+            "default": null,
+            "description": "For claude: the character to start, by its template's word: `cos`\nis your person's chief of staff, the same as recipe\n`chief-of-staff` (giving both is the same).",
             "type": [
               "string",
               "null"
@@ -6662,7 +6740,7 @@
           },
           "to": {
             "default": null,
-            "description": "With board: another of your machines to start it on, by name or id.\nDefault: this one. One that's offline is refused, naming the grant's\nmachines that are online.",
+            "description": "With board: another of your machines to start it on, by name or id.\nDefault: this one. One that's offline is refused, naming the grant's\nmachines that are online. A Cloud workspace is as cloud_workspace.",
             "type": [
               "string",
               "null"
@@ -6740,6 +6818,13 @@
           "StartedChief": {
             "description": "A chief of staff just started (Arugula #1338): its project, the name of\nits session, and whether that session leads the person's staff room in\nthe project, said.",
             "properties": {
+              "character": {
+                "description": "Its character's `chr_…` (Arugula #1907), when Arugula cloud gave its\nrow.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "closed": {
                 "description": "Agent blocks on this machine closed once it started (Arugula #1340,\n#1501): the one that led, and any other going by this one's name.",
                 "items": {
@@ -6843,13 +6928,69 @@
               "said"
             ],
             "type": "object"
+          },
+          "StartedSession": {
+            "description": "A board's issue agent started as an agent session on a Cloud workspace\n(Arugula #1804, #1878): its `ses_…` (none: it didn't start, and `said`\nsays why), the Cloud workspace's name, the row it's on (`board`, `issue`), the\nissue's thread (`room`), and how to follow it (`follow`).",
+            "properties": {
+              "board": {
+                "type": "string"
+              },
+              "cloud_workspace": {
+                "type": "string"
+              },
+              "follow": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "issue": {
+                "type": "string"
+              },
+              "room": {
+                "type": "string"
+              },
+              "said": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "session": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "cloud_workspace",
+              "board",
+              "issue",
+              "room",
+              "said"
+            ],
+            "type": "object"
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "agent_session": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StartedSession"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "block": {
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "chief_of_staff": {
             "anyOf": [
@@ -6888,7 +7029,6 @@
           }
         },
         "required": [
-          "block",
           "summary"
         ],
         "type": "object"
@@ -7369,7 +7509,7 @@
         "readOnlyHint": false,
         "title": "Watch for something to happen"
       },
-      "description": "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It fires once, as a follow-up, unless standing: an event watch that stays live, firing at most every 5m (every) with what matched since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo with Arugula's GitHub App, else wait with pr; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why) comes back with it. This machine's own (agent.idle, pane.exited, pane.output.matched; match {\"pane\": \"4\"}) need no account. A watch belongs to this Claude Code session, not its pane. It belongs to this Claude Code session, not its pane: needs Arugula's hooks, or an agent block.\n- create {event?, every?, exclude_self?, expires?, from?, head?, match?, note?, parent?, pr?, room?, run?, session?, standing?, until?}: Make a watch on the targets above, then end your turn.\n- schedule {at?, check?, cron?, prompt?, tz?}: Wake this session on a clock with a stored prompt: cron (\"47 8 * * *\") or at (\"in 1h\") in tz, kept by session name over restarts; check: a model-free command; wakes on a change.\n- list {all?}: Live watches and schedules: this session's, or (all) this machine's.\n- cancel {all?, id?}: Cancel a watch of this session's by id, or all.\n- types: The event types create takes: each one's meaning, match fields, and whether this machine can watch it.\n- events {after?, limit?, project?, types?}: A project's event log after a number, cut at 24 KB.\n- digest {after?, max_bytes?, project?}: What's new for you since after (a digest's next), in a few KB: posts told to you, watch fires, merges, deploys, issues, asks answered, what's live.",
+      "description": "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It fires once, as a follow-up, unless standing: an event watch that stays live, firing at most every 5m (every) with what matched since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo with Arugula's GitHub App, else wait with pr; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why) comes back with it. This machine's own (agent.idle, pane.exited, pane.output.matched; match {\"pane\": \"4\"}) need no account. It's this Claude Code session's, not its pane's: needs Arugula's hooks, or an agent block.\n- create {event?, every?, exclude_self?, expires?, from?, head?, match?, note?, parent?, pr?, room?, run?, scope?, session?, standing?, until?}: Make a watch on the targets above.\n- schedule {at?, check?, cron?, prompt?, tz?}: Wake this session on a clock with a stored prompt: cron (\"47 8 * * *\") or at (\"in 1h\") in tz, kept by session name over restarts; check: a model-free command; wakes on a change.\n- list {all?}: Live watches and schedules: this session's, or (all) this machine's.\n- cancel {all?, id?}: Cancel a watch of this session's by id, or all.\n- types: The event types create takes: meaning, match fields, and whether this machine can watch each.\n- events {after?, limit?, project?, scope?, types?}: A project's event log after a number, cut at 24 KB.\n- digest {after?, max_bytes?, project?, scope?}: What's new for you since after (a digest's next), in a few KB: what's told you, merges, deploys, issues, what's live.\n- claim {key, for?, release?}: Claim work before acting, so your character's other sessions don't.",
       "inputSchema": {
         "$defs": {
           "PrList": {
@@ -7455,6 +7595,14 @@
               "null"
             ]
           },
+          "for": {
+            "default": null,
+            "description": "claim: How long it holds: a number and m or h (default 1h, at most 24h).\nClaim again to renew it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "from": {
             "default": null,
             "description": "create: With room: only a reply by this person (login or name).",
@@ -7479,6 +7627,10 @@
               "null"
             ]
           },
+          "key": {
+            "description": "claim: What you claim, the thing itself: #12, owner/repo#34, brd_…, or a\npost's room and seq.",
+            "type": "string"
+          },
           "kind": {
             "description": "Which one (see the tool's description).",
             "enum": [
@@ -7488,7 +7640,8 @@
               "cancel",
               "types",
               "events",
-              "digest"
+              "digest",
+              "claim"
             ],
             "type": "string"
           },
@@ -7562,6 +7715,11 @@
             "description": "schedule: What this session is told each time it fires: its instructions, up\nto 8000 characters.",
             "type": "string"
           },
+          "release": {
+            "default": false,
+            "description": "claim: Let go of your claim instead, once the work is done.",
+            "type": "boolean"
+          },
           "room": {
             "default": null,
             "description": "create: A chat room, as post_thread names it (its id, a board's or an\nissue's id, or staff): until a reply in it that this session didn't\nwrite.",
@@ -7580,6 +7738,14 @@
               }
             ],
             "description": "create: A run (run_…) or a deploy (dep_…), or several: until it ends."
+          },
+          "scope": {
+            "default": null,
+            "description": "create: With event: scope zone fires on it in each project of a character's\nzone (the projects your team, or you alone, own) that you're a member\nof, as a chief of staff is: one watch for them all. Default: project,\nthis project's (or match's) alone. events: scope zone: each project of a character's zone (the projects your\nteam, or you alone, own) that you're a member of, as a chief of staff\nis, each line saying its project. Default: project alone. digest: scope zone: across each project of a character's zone (the projects\nyour team, or you alone, own) that you're a member of, as a chief of\nstaff is, each line saying its project. Default: project alone.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "session": {
             "anyOf": [

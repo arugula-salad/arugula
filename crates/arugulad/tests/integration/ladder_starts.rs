@@ -133,6 +133,8 @@ struct Fake {
     sessions: Arc<Mutex<Vec<Value>>>,
     no_session: Arc<AtomicBool>,
     before_tickets: Arc<AtomicBool>,
+    /// The workspace's state, when it isn't paused (Arugula #1876).
+    ws_state: Arc<Mutex<Option<String>>>,
 }
 
 impl Fake {
@@ -260,11 +262,12 @@ async fn attach_block(State(f): State<Fake>, h: HeaderMap, Json(mut a): Json<Val
     Json(json!({ "on": [{ "board": BOARD, "title": "The ladder", "row": "row_1" }] }))
 }
 
-/// The account's Cloud workspaces: one, `dev`, paused, enrolled as machine
-/// `hm_dev`.
-async fn workspaces() -> Json<Value> {
+/// The account's Cloud workspaces: one, `dev`, paused unless the test says
+/// otherwise, enrolled as machine `hm_dev`.
+async fn workspaces(State(f): State<Fake>) -> Json<Value> {
+    let state = f.ws_state.lock().unwrap().clone().unwrap_or_else(|| "paused".into());
     Json(json!({ "workspaces": [{
-        "id": "hw_dev", "name": "dev", "project": PROJECT, "state": "paused", "machine": "hm_dev",
+        "id": "hw_dev", "name": "dev", "project": PROJECT, "state": state, "machine": "hm_dev",
     }]}))
 }
 
@@ -957,7 +960,9 @@ async fn a_board_start_takes_a_held_row_with_take() {
 /// session there under it, the lead's block named for its questions. A
 /// lead, or a block's settings, aren't for a workspace. A start the platform
 /// starts no session for frees its slot, and a control from before tickets
-/// is said to have left it out of the grant.
+/// is said to have left it out of the grant. A start on a paused workspace
+/// says it's waking and the session starts once its box is up (Arugula
+/// #1876); one that's awake doesn't.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lead_starts_an_issue_agent_on_a_cloud_workspace_as_its_session() {
     let Pair { a, b: _b, a_id, b_id: _, f, url: _ } = pair(3).await;
@@ -978,8 +983,15 @@ async fn a_lead_starts_an_issue_agent_on_a_cloud_workspace_as_its_session() {
     let r = call(&s, json!({ "prompt": "Fix #7", "board": BOARD, "issue": "#7", "cloud_workspace": "dev" })).await;
     assert_ne!(r.is_error, Some(true), "{}", text(&r));
     let started = r.structured_content.clone().unwrap();
-    assert_eq!((started["session"].as_str(), started["workspace"].as_str()), (Some("ses_1"), Some("dev")), "{started}");
+    // Arugula #1878: the session, no block, and how to follow it.
+    let ses = &started["agent_session"];
+    assert_eq!((ses["session"].as_str(), ses["cloud_workspace"].as_str()), (Some("ses_1"), Some("dev")), "{started}");
+    assert_eq!((ses["board"].as_str(), ses["issue"].as_str()), (Some(BOARD), Some("#7")), "{started}");
+    assert!(started.get("block").is_none(), "{started}");
     assert!(text(&r).contains("its PR is sent from its card"), "{}", text(&r));
+    let summary = started["summary"].as_str().unwrap();
+    assert!(summary.contains("wait {agent_session: [\"ses_1\"]}"), "{summary}");
+    assert!(text(&r).contains("dev is waking: its session is queued and starts once the box is up"), "{}", text(&r));
     let issued = f.issued.lock().unwrap().clone();
     assert_eq!(issued.len(), 1);
     assert_eq!(
@@ -1003,6 +1015,7 @@ async fn a_lead_starts_an_issue_agent_on_a_cloud_workspace_as_its_session() {
     let r = call(&s, json!({ "prompt": "Fix #8", "board": BOARD, "issue": "#8", "cloud_workspace": "hw_dev" })).await;
     assert_ne!(r.is_error, Some(true), "{}", text(&r));
     assert!(text(&r).contains("No agent session started on dev: No box has the repo"), "{}", text(&r));
+    assert!(!text(&r).contains("is waking"), "none queued: {}", text(&r));
     let jti = f.issued.lock().unwrap()[1]["jti"].as_str().unwrap().to_owned();
     assert_eq!(f.failed.lock().unwrap().clone(), [(a_id.clone(), jti)], "its slot is freed");
 
@@ -1011,4 +1024,10 @@ async fn a_lead_starts_an_issue_agent_on_a_cloud_workspace_as_its_session() {
     let r = call(&s, json!({ "prompt": "Fix #9", "board": BOARD, "issue": "#9", "cloud_workspace": "dev" })).await;
     assert_ne!(r.is_error, Some(true), "{}", text(&r));
     assert!(text(&r).contains("isn't counted under the board's grant"), "{}", text(&r));
+
+    f.before_tickets.store(false, Ordering::SeqCst);
+    *f.ws_state.lock().unwrap() = Some("ready".into());
+    let r = call(&s, json!({ "prompt": "Fix #10", "board": BOARD, "issue": "#10", "cloud_workspace": "dev" })).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    assert!(!text(&r).contains("is waking"), "awake: {}", text(&r));
 }

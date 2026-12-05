@@ -155,6 +155,14 @@ pub struct WatchCreate {
     /// blocks: what `exclude_self` skips. Sent only with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
+    /// With `event`: [`crate::events::SCOPE_ZONE`] (Arugula #1912) fires
+    /// it on an event in any project of the zone of the match's `project`
+    /// that the watching session's character (by `session_name`) is a
+    /// member of, as it is when the event happens: one watch for the zone,
+    /// not one per project. Sent only then, so a control from before
+    /// refuses it as a field it doesn't know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 /// The longest [`WatchCreate::note`], in characters.

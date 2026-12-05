@@ -103,3 +103,16 @@ test("values in words, and from a select", () => {
   assert.equal(valueOf("stall_minutes", "60"), 60);
   assert.equal(valueOf("issue_home", ""), null);
 });
+
+test("Allow shared characters (Arugula #1915): allowed by default, a switch from a select, and a project's own off holds over the team's on", () => {
+  assert.equal(ownerCell(layers, {}, "shared_characters").shown, true);
+  assert.equal(words("shared_characters", true), "Allowed");
+  assert.equal(words("shared_characters", false), "Not allowed");
+  assert.equal(valueOf("shared_characters", "false"), false);
+  assert.equal(valueOf("shared_characters", "true"), true);
+  assert.equal(valueOf("shared_characters", ""), null);
+  const s = stage({}, layers, A, "shared_characters", false);
+  assert.deepEqual(projectCell(layers, s, A, "shared_characters"), { own: false, shown: false, overridden: true, staged: true });
+  assert.equal(projectCell(layers, s, B, "shared_characters").shown, true);
+  assert.deepEqual(writes(s, "team_1", [A, B])[0].body, { key: "shared_characters", value: false });
+});

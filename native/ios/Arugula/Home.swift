@@ -10,9 +10,12 @@
 // to its Work level (Zoom.swift), each at an address a link or a notification
 // opens. It is the first of the app's places (Arugula #1262). On an iPad it
 // is the left column of a split view, and what it opens sits beside it. A row of Needs you is answered where it is
-// (Answer.swift), and a session opens a peek. New, in every place's heading,
-// tells a board or starts a New idea (New.swift), whose conversations are
-// listed under New ideas.
+// (Answer.swift), and a session opens a peek. New, in an iPad's headings and
+// on an iPhone's bar, tells a board or starts a New idea (New.swift), whose
+// conversations are listed under New ideas. On an iPhone it's called Home
+// (Arugula #1928): the chief of staff is one swipe right of it in a team's
+// project, and a board's row opens the board's thread, with Lanes one tap
+// away (Places.swift).
 
 import Combine
 import SwiftUI
@@ -35,26 +38,6 @@ enum Opened: Hashable {
     case idea(room: String?, parent: Int?, issue: String? = nil, title: String)
     /// A native issue, by its id: a notification about one opens it here.
     case issue(String)
-}
-
-/// The app's places, always on its bar (Arugula #1262), as the web's rail
-/// has them (Arugula #1361): Overview, Boards and Docs lead, then Machines
-/// and Chat. Issues aren't a place: a board's rows open theirs, and the
-/// project's menu opens the list. The Inbox and the account are in every
-/// place's heading (TabHeading), or at the foot of an iPad's sidebar, not
-/// on the bar.
-enum AppTab: String, CaseIterable, Identifiable {
-    case overview = "Overview", boards = "Boards", docs = "Docs", machines = "Machines", chat = "Chat"
-    var id: String { rawValue }
-    var symbol: String {
-        switch self {
-        case .overview: "square.grid.2x2"
-        case .boards: "rectangle.split.3x1"
-        case .docs: "doc.text"
-        case .machines: "terminal"
-        case .chat: "bubble.left.and.bubble.right"
-        }
-    }
 }
 
 private struct GoOverviewKey: EnvironmentKey {
@@ -743,6 +726,8 @@ struct PhoneHome: View {
     /// everything on a phone.
     @State private var doc: DocRef?
     @State private var docOver: DocRef?
+    /// On an iPhone in a team's project: Home, or the chief of staff beside it.
+    @State private var page = HomePage.home
     @Environment(\.horizontalSizeClass) private var width
 
     /// A pane's terminal, over everything.
@@ -818,7 +803,10 @@ struct PhoneHome: View {
             // The Doc was the conversation's: another conversation, no Doc.
             if doc != nil { closeDoc() }
         }
-        .onChange(of: scope.current?.id) { _, _ in opened = nil }
+        .onChange(of: scope.current?.id) { _, _ in
+            opened = nil
+            page = .home
+        }
         // A notification about an issue (#1260): its card's Work level when
         // it's on one of the project's open boards (Arugula #1304), else the
         // issue, beside home.
@@ -869,10 +857,44 @@ struct PhoneHome: View {
         }
     }
 
-    private var sidebar: some View {
-        list
-            .tabHeading(AppTab.overview.rawValue)
+    /// Home's list; on an iPhone in a team's project, the first of two pages,
+    /// with the chief of staff one swipe right (Arugula #1928, Aaron's pick).
+    /// Its staff room's page has no Back: a swipe left returns.
+    @ViewBuilder private var sidebar: some View {
+        let home = list
+            .tabHeading(AppTab.overview.label(phone: isPhone))
             .background(Palette.void)
+        if let p = scope.current, HomePage.pages(phone: isPhone, team: p.team != nil).contains(.staff) {
+            TabView(selection: $page) {
+                home.tag(HomePage.home)
+                // Drawn only while it shows: a page beside it still lays out,
+                // and the room's title, LIVE and open room would be Home's.
+                Group {
+                    if page == .staff {
+                        StaffRoom(control: control, project: p.id, shown: p.shown, model: model, fleet: fleet, live: live) { peek = $0 }
+                    } else {
+                        Palette.bg
+                    }
+                }
+                .accessibilityIdentifier("home-staff-page")
+                .tag(HomePage.staff)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .background(Palette.void)
+            .accessibilityIdentifier("home-pager")
+        } else {
+            home
+        }
+    }
+
+    /// The chief of staff: its page beside Home on an iPhone, else opened
+    /// beside the list.
+    private func openStaff(_ project: String) {
+        if HomePage.pages(phone: isPhone, team: scope.current?.team != nil).contains(.staff) {
+            withAnimation { page = .staff }
+        } else {
+            opened = .staff(project: project)
+        }
     }
 
     private var conversation: some View {
@@ -1122,9 +1144,10 @@ struct PhoneHome: View {
             if let project = scope.current, project.team != nil {
                 Section {
                     let room = model.staffListed(project: project.id)
-                    NavigationLink(value: Opened.staff(project: project.id)) {
+                    Button { openStaff(project.id) } label: {
                         StaffRow(room: room, lead: room?.lead.map { LeadLine($0, fleet: fleet, in: project.shown) }, open: opened == .staff(project: project.id))
                     }
+                    .buttonStyle(.plain)
                     .voidRow()
                     .accessibilityIdentifier("home-staff")
                 } header: {
@@ -1180,14 +1203,27 @@ struct PhoneHome: View {
                 }
                 // The row zooms to the board; its lead's name opens that
                 // agent, and the board's thread is a button of its own
-                // (Arugula #1305).
+                // (Arugula #1305). On an iPhone the row opens the board's
+                // thread, whose Lanes is one tap away, and the button its
+                // Board level (Arugula #1928).
                 ForEach(state.boards) { b in
-                    BoardLineRow(
-                        line: b,
-                        zoom: { zoom(.board(b.board.id)) },
-                        talk: b.lead.map { l in { zoom(.work(l.opening)) } },
-                        thread: { opened = .thread(b.board) })
-                    .voidRow()
+                    switch BoardOpens.fromHome(phone: isPhone) {
+                    case .thread:
+                        BoardLineRow(
+                            line: b,
+                            zoom: { opened = .thread(b.board) },
+                            talk: b.lead.map { l in { zoom(.work(l.opening)) } },
+                            thread: { zoom(.board(b.board.id)) },
+                            other: .level)
+                        .voidRow()
+                    case .level:
+                        BoardLineRow(
+                            line: b,
+                            zoom: { zoom(.board(b.board.id)) },
+                            talk: b.lead.map { l in { zoom(.work(l.opening)) } },
+                            thread: { opened = .thread(b.board) })
+                        .voidRow()
+                    }
                 }
             } header: {
                 Caps("Boards")
@@ -1319,6 +1355,9 @@ struct BoardLineRow: View {
     var zoom: () -> Void = {}
     var talk: (() -> Void)?
     var thread: () -> Void = {}
+    /// What the button beside its lead opens, when the row opens the
+    /// thread: its Board level (an iPhone's, Arugula #1928).
+    var other: BoardOpens = .thread
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1353,7 +1392,18 @@ struct BoardLineRow: View {
                     LeadChip(lead: line.lead)
                 }
                 Spacer(minLength: 4)
-                ThreadButton(action: thread).accessibilityIdentifier("home-thread-\(line.board.title)")
+                if other == .level {
+                    Button(action: thread) {
+                        Label("Board", systemImage: "rectangle.split.3x1")
+                            .font(Face.mono(11, "Bold"))
+                            .foregroundStyle(Palette.accent)
+                            .labelStyle(.titleAndIcon)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("home-level-\(line.board.title)")
+                } else {
+                    ThreadButton(action: thread).accessibilityIdentifier("home-thread-\(line.board.title)")
+                }
             }
         }
         .padding(.vertical, 4)
@@ -1430,7 +1480,7 @@ struct BoardLanes: Hashable { let board: Board }
 
 /// A board's thread: its lane bar and who leads it over the conversation,
 /// which reaches the session that leads it, and the sessions on its cards,
-/// each opening its peek. Board opens its lanes.
+/// each opening its peek. Lanes opens its lanes.
 struct BoardThread: View {
     let control: Control
     let board: Board
@@ -1458,7 +1508,7 @@ struct BoardThread: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink(value: BoardLanes(board: board)) {
-                    Text("Board").font(Face.mono(12, "Bold"))
+                    Text("Lanes").font(Face.mono(12, "Bold"))
                 }
                 .accessibilityIdentifier("open-board")
             }

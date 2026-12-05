@@ -601,6 +601,12 @@ async fn lead_room(c: &Call<'_>, room: &str, release: bool) -> Out {
 pub(crate) async fn lead_staff(app: &App, project: &str, session: &str, conversation: Option<&str>) -> Out {
     let room = app.control.cloud(Method::POST, &agent_staff_room(project), None).await.map_err(said)?;
     let id = room["id"].as_str().ok_or("Arugula cloud named no staff room")?;
+    lead_home(app, id, session, conversation).await
+}
+
+/// `start_agent` `character` (Arugula #1907): `session` leads `room`, its
+/// character's room in the project, as [`lead_staff`] the staff room.
+pub(crate) async fn lead_home(app: &App, id: &str, session: &str, conversation: Option<&str>) -> Out {
     let lead =
         LeadRoom { session: Some(session.to_owned()), conversation: conversation.map(str::to_owned), release: false };
     let body = serde_json::to_value(lead).map_err(|e| e.to_string())?;
@@ -613,6 +619,17 @@ pub(crate) async fn lead_staff(app: &App, project: &str, session: &str, conversa
 pub(crate) async fn staff_room(app: &App, project: &str) -> Out {
     let v = app.control.cloud(Method::POST, &agent_staff_room(project), None).await.map_err(said)?;
     done(room_name(&v), v)
+}
+
+/// `start_agent` `character` (Arugula #1907): the owner's character of
+/// `template` for `project`, made the first time, with its room there and
+/// the room's lead ([`AGENT_CHARACTERS`]).
+pub(crate) async fn character(app: &App, template: &str, project: &str) -> Out {
+    use arugula_control_wire::sessions::{AGENT_CHARACTERS, AgentCharacterOpen};
+    let open = AgentCharacterOpen { template: template.to_owned(), project: project.to_owned() };
+    let body = serde_json::to_value(open).map_err(|e| e.to_string())?;
+    let v = app.control.cloud(Method::POST, AGENT_CHARACTERS, Some(&body)).await.map_err(said)?;
+    done(format!("{} is {}", v["session"].as_str().unwrap_or_default(), v["id"].as_str().unwrap_or_default()), v)
 }
 
 /// `start_agent` `recipe` chief-of-staff (Arugula #1340): the staff room's

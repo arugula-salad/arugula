@@ -1,5 +1,185 @@
 {
   "$defs": {
+    "AgentCharacter": {
+      "description": "[`AGENT_CHARACTERS`]' answer: the character's row, what the daemon keys\nits session by, and the room it leads for the project, with its lead.",
+      "properties": {
+        "id": {
+          "description": "`chr_…`.",
+          "type": "string"
+        },
+        "project": {
+          "description": "The project its room is in.",
+          "type": "string"
+        },
+        "room": {
+          "$ref": "#/$defs/AgentRoom"
+        },
+        "session": {
+          "description": "Its session's name there, as stored: `Chief of staff · prj_…` for a\nchief of staff.",
+          "type": "string"
+        },
+        "template": {
+          "description": "Its template's word.",
+          "type": "string"
+        },
+        "zone": {
+          "description": "The zone the room serves: its project's owner, `team:…` or\n`account:…`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "template",
+        "zone",
+        "project",
+        "session",
+        "room"
+      ],
+      "type": "object"
+    },
+    "AgentCharacterOpen": {
+      "description": "[`AGENT_CHARACTERS`]' body: the template (`cos`) and the project it\nstarts for.",
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "template": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "template",
+        "project"
+      ],
+      "type": "object"
+    },
+    "AgentRoom": {
+      "description": "A room as a machine's agents see it.",
+      "properties": {
+        "description": {
+          "default": "",
+          "type": "string"
+        },
+        "home": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatRoomHome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A character's room that isn't its home in its zone (Arugula #1914,\naru-145): the home, where the zone's notes Doc is pinned and whose\nlead keeps the zone's doorbells and rituals. None for the home\nitself, and for any room that isn't a character's."
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ChatKind"
+        },
+        "last": {
+          "description": "The newest message's number, and the newest that mentions this\nmachine's agents.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "last_mention": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "lead": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatRoomLead"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session leading a staff room or an issue's thread (Arugula #1439)."
+        },
+        "name": {
+          "description": "A channel's name (without `#`), or an object thread's (`issue #12`).",
+          "type": "string"
+        },
+        "others": {
+          "default": [],
+          "description": "A DM's other people (#117): a group DM has several.",
+          "items": {
+            "$ref": "#/$defs/ChatPerson"
+          },
+          "type": "array"
+        },
+        "powers": {
+          "description": "`threads.read`, `threads.post`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "private": {
+          "default": false,
+          "description": "An invite-only channel (#118): only the owner's membership reaches\nit, so an agent sees it only when its owner is in.",
+          "type": "boolean"
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "staff": {
+          "default": false,
+          "description": "The owner's staff room (Arugula #1275).",
+          "type": "boolean"
+        },
+        "target": {
+          "description": "An object thread's global id, and its project.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "team": {
+          "description": "A channel's or DM's team.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "topic": {
+          "default": "",
+          "description": "A channel's topic and description (#119).",
+          "type": "string"
+        },
+        "with": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatPerson"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A DM's other person (the first, in a group DM)."
+        },
+        "writable": {
+          "description": "Whether its agents may post here now.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "last",
+        "powers",
+        "writable"
+      ],
+      "type": "object"
+    },
     "AgentSessionRead": {
       "description": "[`AGENT_SESSION`]'s answer: its row, its last answer whole (the\nthread's copy keeps only its end), and what its latest turn left.",
       "properties": {
@@ -270,6 +450,133 @@
       ],
       "type": "object"
     },
+    "CharacterClaim": {
+      "description": "[`CHARACTER_CLAIMS`]' answer.",
+      "properties": {
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatRoomLead"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session that holds it, the caller's own included; none once\nit's let go."
+        },
+        "claimed": {
+          "description": "Whether the calling session holds it now: claimed or renewed. False\nwhen another holds it, and after a release.",
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string"
+        },
+        "until": {
+          "default": 0,
+          "description": "When the claim lapses, in ms since the epoch; 0 when none holds it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "claimed"
+      ],
+      "type": "object"
+    },
+    "CharacterClaimAsk": {
+      "description": "[`CHARACTER_CLAIMS`]' body.",
+      "properties": {
+        "for_ms": {
+          "description": "How long it holds, in ms: [`CLAIM_FOR_DEFAULT_MS`] unless given, at\nmost [`CLAIM_FOR_MAX_MS`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "What it claims, trimmed, at most [`CLAIM_KEY_MAX`] bytes: the thing\nitself, as `#12`, `owner/repo#34`, `brd_…` or a post's room and seq.",
+          "type": "string"
+        },
+        "release": {
+          "description": "Let go of the session's own claim instead. Another session's is\nleft as it is.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "CharacterCredential": {
+      "description": "[`CHARACTER_CREDENTIALS`]' answer. The token is shown once: control\nkeeps its hash.",
+      "properties": {
+        "expires_at": {
+          "description": "When it stops, in ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "token": {
+          "description": "`chc_…`: what [`CHARACTER_HEADER`] carries.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "expires_at"
+      ],
+      "type": "object"
+    },
+    "CharacterCredentialAsk": {
+      "description": "[`CHARACTER_CREDENTIALS`]' body.",
+      "properties": {
+        "character": {
+          "description": "`chr_…`.",
+          "type": "string"
+        },
+        "session": {
+          "description": "Its session's name, as its row has it: this machine leads the\ncharacter's room in the zone by it.",
+          "type": "string"
+        },
+        "zone": {
+          "description": "The zone its session serves: `team:…` or `account:…`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "character",
+        "zone",
+        "session"
+      ],
+      "type": "object"
+    },
+    "CharacterCredentialRevoke": {
+      "description": "[`CHARACTER_CREDENTIALS_REVOKE`]' body.",
+      "properties": {
+        "character": {
+          "type": "string"
+        },
+        "session": {
+          "description": "The session that stood down or closed (Arugula #1914): only its\ncredential goes. None from a daemon from before: the (character,\nzone)'s that this machine holds.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zone": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "character",
+        "zone"
+      ],
+      "type": "object"
+    },
     "ChatAsk": {
       "description": "An ask's form (Arugula #214, [`ASK`]): which repo a thread's `@arugula`\nworks in, when the project's workspaces have several and the ask named\nnone.",
       "properties": {
@@ -381,6 +688,62 @@
       },
       "required": [
         "asks"
+      ],
+      "type": "object"
+    },
+    "ChatKind": {
+      "description": "What a room is.",
+      "oneOf": [
+        {
+          "const": "channel",
+          "description": "A team's, by name; its people are the team's roster.",
+          "type": "string"
+        },
+        {
+          "const": "dm",
+          "description": "Two teammates.",
+          "type": "string"
+        },
+        {
+          "const": "pane",
+          "description": "The thread about a pane, on its machine.",
+          "type": "string"
+        },
+        {
+          "const": "session",
+          "description": "The thread about a session, on its machine.",
+          "type": "string"
+        },
+        {
+          "const": "archive",
+          "description": "An old conversation brought in from a machine, read-only (M124;\nnone come in since native #203, and those that did stay).",
+          "type": "string"
+        },
+        {
+          "const": "object",
+          "description": "The thread on an object (M196), by its global id: a native issue\n(`iss_`), a mirrored GitHub PR or issue or a Plane item (`fi_`) or a hosted\nworkspace (`hw_`). Its people are its project's members. A board's\n(`brd_`) is its channel, and a project's own (`prj_`) is its\n#agents (Arugula #1536).",
+          "type": "string"
+        }
+      ]
+    },
+    "ChatPerson": {
+      "description": "Someone, as the reader sees them.",
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "dnd": {
+          "default": false,
+          "description": "They've paused their notifications (do not disturb, #115): a moon\non their avatar. Only that it's on, never until when or why.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "account",
+        "name"
       ],
       "type": "object"
     },
@@ -505,6 +868,52 @@
         "sessions",
         "why",
         "state"
+      ],
+      "type": "object"
+    },
+    "ChatRoomHome": {
+      "description": "A character's home in its zone ([`AgentRoom::home`]): its room, its\nname and the session leading it, if one does.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "lead": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatRoomLead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ChatRoomLead": {
+      "description": "The session leading a room ([`ChatRoom::lead`]): its machine, the\nmachine's name (\"\" for one that's gone) and the session's name there.",
+      "properties": {
+        "machine": {
+          "type": "string"
+        },
+        "machine_name": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine",
+        "machine_name",
+        "session"
       ],
       "type": "object"
     },
@@ -662,6 +1071,69 @@
         "ask",
         "room",
         "seq"
+      ],
+      "type": "object"
+    },
+    "ProjectCharacter": {
+      "description": "One member character of a project: its row as the owner's machine knows\nit from `AGENT_CHARACTERS` (Arugula #1907), the same fields by the same\nnames, and whose it is. Never its home room: that's a DM of its owner's.",
+      "properties": {
+        "id": {
+          "description": "`chr_…`, to its owner alone (`mine`); empty to anyone else, as a\nproject's Access view keeps a character's id from a viewer. Key a\nrow by its `session`.",
+          "type": "string"
+        },
+        "mine": {
+          "default": false,
+          "description": "Whether it's the reader's own.",
+          "type": "boolean"
+        },
+        "owner": {
+          "description": "Its owner: `account:…` or `team:…`.",
+          "type": "string"
+        },
+        "owner_name": {
+          "description": "Its owner's name as people read it: a person's, or a team's.",
+          "type": "string"
+        },
+        "project": {
+          "description": "The project asked about.",
+          "type": "string"
+        },
+        "session": {
+          "description": "Its session's name for this zone, as stored: `Chief of staff ·\nprj_…` for a chief of staff from before rows.",
+          "type": "string"
+        },
+        "template": {
+          "description": "Its template's word (`cos`): its title is the template's.",
+          "type": "string"
+        },
+        "zone": {
+          "description": "The zone its session for this project serves: the project's owner,\n`team:…` or `account:…`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "template",
+        "zone",
+        "project",
+        "session",
+        "owner",
+        "owner_name"
+      ],
+      "type": "object"
+    },
+    "ProjectCharacters": {
+      "description": "[`PROJECT_CHARACTERS`]' answer: the reader's own first, then by\ntemplate and owner.",
+      "properties": {
+        "characters": {
+          "items": {
+            "$ref": "#/$defs/ProjectCharacter"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "characters"
       ],
       "type": "object"
     },

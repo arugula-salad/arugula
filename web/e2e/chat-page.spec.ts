@@ -945,3 +945,117 @@ test.describe("the chief of staff, active and distinct (Arugula #1880)", () => {
       await page.screenshot({ path: info.outputPath(`chief-asleep-${theme}.png`) });
     });
 });
+
+// Arugula #1875: sending a message flashed a left-right scrollbar under the
+// stream: the post slides in from 24px right (the kit's news, data-arrive)
+// past the list's edge. Every frame from the send until the list settles, no
+// box in the room that can scroll across (the list, the composer; not one in
+// a message), nor the page, is wider inside than it is; the slide still
+// plays, clipped by the list as before.
+async function watchOverflow(page: Page, root: string) {
+  await page.evaluate((root) => {
+    const seen: string[] = [];
+    const arrived = { now: false };
+    const name = (el: Element) => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${el.classList.length ? `.${[...el.classList].join(".")}` : ""}`;
+    const widest = (el: Element) => {
+      let w: Element = el;
+      for (const c of el.querySelectorAll("*")) if (c.getBoundingClientRect().right > w.getBoundingClientRect().right) w = c;
+      return `${name(w)} (${Math.round(w.getBoundingClientRect().right - el.getBoundingClientRect().right)}px over)`;
+    };
+    const check = () => {
+      if (document.querySelector(`${root} [data-msg][data-arrive]`)) arrived.now = true;
+      const top = document.scrollingElement!;
+      if (top.scrollWidth > top.clientWidth) seen.push(`page: ${widest(document.body)}`);
+      for (const el of document.querySelectorAll(`${root}, ${root} *`)) {
+        const x = getComputedStyle(el).overflowX;
+        // A message's own boxes (a table, code) scroll across on purpose.
+        if ((x === "auto" || x === "scroll") && !el.closest("[data-msg]") && el.scrollWidth > el.clientWidth) seen.push(`${name(el)}: ${widest(el)}`);
+      }
+    };
+    let on = true;
+    const frame = () => {
+      check();
+      if (on) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+    (window as unknown as { __overflow: { seen: string[]; arrived: { now: boolean }; stop: () => void } }).__overflow = { seen, arrived, stop: () => (on = false) };
+  }, root);
+  return async () => {
+    // Long enough for the list to settle: its scroll, the receipt, the composer.
+    await page.waitForTimeout(800);
+    return page.evaluate(() => {
+      const o = (window as unknown as { __overflow: { seen: string[]; arrived: { now: boolean }; stop: () => void } }).__overflow;
+      o.stop();
+      return { arrived: o.arrived.now, overflow: [...new Set(o.seen)] };
+    });
+  };
+}
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const)
+  test.describe(`sending at ${width}×${height}`, () => {
+    test.use({ viewport: { width, height } });
+
+    for (const [room, text] of [
+      [GENERAL, "Shipping the fix now."],
+      [AGENTS, "Deploying web at 12:30. @A2P please rebase"],
+    ] as const)
+      test(`a message sent in ${room === AGENTS ? "#agents" : "#general"} never makes the stream or the composer scroll across (Arugula #1875)`, async ({ page }) => {
+        await open(page, `/p/${P}/chat/${room}`);
+        const view = page.locator(`[data-room-view="${room}"]`);
+        const box = view.getByRole("textbox", { name: /^Message / });
+        await expect(box).toBeVisible();
+        await expect(view.locator("[data-msg]").first()).toBeVisible();
+        const before = await view.locator("[data-msg]").count();
+        await box.fill(text);
+        const stop = await watchOverflow(page, `[data-room-view="${room}"]`);
+        await box.press("Enter");
+        await expect(view.locator("[data-msg]")).toHaveCount(before + 1);
+        expect(await stop()).toEqual({ arrived: true, overflow: [] });
+      });
+  });
+
+// What a message can hold is never wider than the list, so the list clipping
+// across (Arugula #1875) hides nothing: a wide table and a long code line
+// scroll in their own boxes, a long link or word wraps, a board's link is a
+// chip. (Pictures and link cards are max-width: 100%, style.css.)
+test.describe("sending wide things at 390×844", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("nothing a message holds is wider than the list it's in (Arugula #1875)", async ({ page }) => {
+    await open(page, `/p/${P}/chat/${GENERAL}`);
+    const view = page.locator(`[data-room-view="${GENERAL}"]`);
+    const box = view.getByRole("textbox", { name: /^Message / });
+    await expect(box).toBeVisible();
+    await expect(view.locator("[data-msg]").first()).toBeVisible();
+    const before = await view.locator("[data-msg]").count();
+    const cols = Array.from({ length: 12 }, (_, i) => `column ${i + 1}`);
+    const text = [
+      `https://example.com/${"a-very-long-path-segment/".repeat(12)}?q=${"x".repeat(80)}`,
+      "Supercalifragilistic".repeat(8),
+      `https://app.arugula.io/p/${P}/boards/brd_00000000000000000000000000000002`,
+      "",
+      `| ${cols.join(" | ")} |`,
+      `|${" --- |".repeat(cols.length)}`,
+      `| ${cols.map((c) => `${c} value`).join(" | ")} |`,
+      "",
+      "```",
+      `const line = "${"wide ".repeat(60)}";`,
+      "```",
+    ].join("\n");
+    await box.fill(text);
+    const stop = await watchOverflow(page, `[data-room-view="${GENERAL}"]`);
+    await box.press("Enter");
+    const sent = view.locator("[data-msg]").nth(before);
+    await expect(sent.locator("table")).toBeVisible();
+    await expect(sent.locator("pre")).toBeVisible();
+    expect((await stop()).overflow).toEqual([]);
+    // Settled: what's in the list fits it, scrollbar or not.
+    const list = view.locator(".thread-list");
+    expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    // The table and the code scroll in their own boxes.
+    for (const own of [sent.locator(".md-table"), sent.locator("pre").first()]) expect(await own.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  });
+});

@@ -167,6 +167,17 @@
           "default": "",
           "type": "string"
         },
+        "home": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatRoomHome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A character's room that isn't its home in its zone (Arugula #1914,\naru-145): the home, where the zone's notes Doc is pinned and whose\nlead keeps the zone's doorbells and rituals. None for the home\nitself, and for any room that isn't a character's."
+        },
         "id": {
           "type": "string"
         },
@@ -2495,6 +2506,32 @@
       ],
       "type": "object"
     },
+    "ChatRoomHome": {
+      "description": "A character's home in its zone ([`AgentRoom::home`]): its room, its\nname and the session leading it, if one does.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "lead": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatRoomLead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
     "ChatRoomLead": {
       "description": "The session leading a room ([`ChatRoom::lead`]): its machine, the\nmachine's name (\"\" for one that's gone) and the session's name there.",
       "properties": {
@@ -2518,6 +2555,13 @@
     "ChatRooms": {
       "description": "`GET /api/chat`: every room the reader sees.",
       "properties": {
+        "chat_off": {
+          "description": "Chat is off for the reader (Arugula #1935): `rooms` are only those\nin their own scope, their personal projects' home, which needs no\nteam's chat. Only to a reader who asked with `?home=1`, whose\n`GET /api/chat/live?home=1` then streams those rooms; to the rest,\nand from a server from before, chat off is a 403 `chat_off`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "rooms": {
           "items": {
             "$ref": "#/$defs/ChatRoom"
@@ -2785,6 +2829,33 @@
             "kind",
             "board",
             "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`@<handle>`: a character (Arugula #1905, aru-145), the poster's\nthat's a member of the room's project; with `account`\n(`@<person>/<handle>`), that person's. `Cos` is its twin for the\nchief of staff, whose handle is `cos`.",
+          "properties": {
+            "account": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "handle": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "character",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text",
+            "handle"
           ],
           "type": "object"
         }

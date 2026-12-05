@@ -3,6 +3,7 @@
 //! terminals; clients attach over WebSocket.
 
 mod access;
+pub mod acting;
 mod acl {
     pub(crate) use crate::acl_api as api;
     pub use arugula_mux::acl::*;
@@ -21,6 +22,7 @@ mod block_calls;
 mod block_channel;
 pub mod browser;
 mod callers;
+pub mod characters;
 mod chat_readers;
 pub mod chief;
 use arugula_mux::classify;
@@ -1301,6 +1303,7 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
     // (Arugula #1284).
     let first_dial = args.hosted.then(|| control.hold_dial());
     control.start(app.clone());
+    acting::start(control.clone());
     session_project::start(app.clone());
     session_holds::start(app.clone());
     if let Some(first_dial) = first_dial {

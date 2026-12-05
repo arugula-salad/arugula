@@ -434,3 +434,45 @@ test("Just you's Machines in place: move one into a team you may add to, and the
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]).toMatchObject({ path: "/api/daemons/dmn_attic/team", body: { team: { team: "tm_1" }, by: "", sig: "" } });
 });
+
+// Allow shared characters (Arugula #1915, aru-145): a row of Project
+// defaults, allowed unless a team's owners say not. A project can only
+// disallow them, and only the owners change it: an editor reads it.
+test("Allow shared characters: a team's owners disallow them for the team or one project; an editor reads it", async ({ page }) => {
+  const sent: { path: string; body: unknown }[] = [];
+  const answers = async (p: Page) => {
+    await p.route(/\/api\/(projects|owners)\/[^/]+\/settings$/, (r) => {
+      if (r.request().method() === "PUT") {
+        sent.push({ path: new URL(r.request().url()).pathname, body: r.request().postDataJSON() });
+        return json(r, {});
+      }
+      return json(r, [{ key: "shared_characters", value: true, source: "default" }]);
+    });
+  };
+  await open(page, "/settings/team/tm_1/defaults", { hub: answers });
+  const keyRow = section(page, "defaults").locator('[data-defaults-key="shared_characters"]');
+  await expect(keyRow.locator("th")).toHaveText("Allow shared characters");
+  const team = keyRow.locator('[data-defaults-cell="owner"] select');
+  await expect(team.locator("option")).toHaveText(["Built-in (Allowed)", "Allowed", "Not allowed"]);
+  // A project only disallows them.
+  const site = keyRow.locator(`[data-defaults-cell="${SITE}"] select`);
+  await expect(site.locator("option")).toHaveText(["Default (Allowed)", "Not allowed"]);
+  await site.selectOption({ label: "Not allowed" });
+  await team.selectOption({ label: "Not allowed" });
+  await expect(site.locator("option").first()).toHaveText("Default (Not allowed)");
+  await page.locator("[data-defaults-save]").click();
+  await expect(page.locator("[data-defaults-bar]")).toHaveCount(0);
+  expect(sent).toEqual([
+    { path: "/api/owners/tm_1/settings", body: { key: "shared_characters", value: false } },
+    { path: `/api/projects/${SITE}/settings`, body: { key: "shared_characters", value: false } },
+  ]);
+
+  // An editor changes the other rows, and reads this one.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await open(page, "/settings/team/tm_1/defaults", { role: "editor", hub: answers });
+  await expect(keyRow.locator('[data-defaults-cell="owner"] select')).toHaveCount(0);
+  await expect(keyRow.locator('[data-defaults-cell="owner"]')).toHaveText("Allowed");
+  await expect(keyRow.locator(`[data-defaults-cell="${SITE}"]`)).toHaveText("Default (Allowed)");
+  await expect(section(page, "defaults").locator('[data-defaults-key="stall_minutes"] [data-defaults-cell="owner"] select')).toHaveCount(1);
+  await expect(section(page, "defaults")).toContainText("Only Acme's owners change Allow shared characters.");
+});
