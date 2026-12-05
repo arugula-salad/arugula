@@ -115,6 +115,7 @@ fn a_closed_sessions_watches_end_with_it() {
 
 /// A `claude` in front of a new terminal, as the daemon names its
 /// process: it reads what's typed, and does nothing else.
+#[cfg(unix)]
 fn terminal_with_claude(d: &Daemon) -> u64 {
     let root = d.state.join("fake-claude");
     std::fs::create_dir_all(&root).unwrap();
@@ -132,6 +133,7 @@ fn terminal_with_claude(d: &Daemon) -> u64 {
 
 /// Claude Code's hooks in `pane` say it holds conversation `id`, and a
 /// prompt starts its turn, as `arugula hook` would.
+#[cfg(unix)]
 fn claude_turn(d: &Daemon, pane: u64, id: &str) {
     for event in ["SessionStart", "UserPromptSubmit"] {
         d.post(&format!("/api/panes/{pane}/hook"), json!({ "hook_event_name": event, "session_id": id }));
@@ -141,6 +143,7 @@ fn claude_turn(d: &Daemon, pane: u64, id: &str) {
 /// Arugula #1925, in a terminal: Claude Code there, known by its hooks,
 /// holds its conversation, so its watch stays past the grace. A new
 /// conversation in the same pane (a takeover, `/clear`) ends it.
+#[cfg(unix)]
 #[test]
 fn a_terminals_conversation_keeps_its_watches_until_another_takes_its_pane() {
     let d = grace_daemon();
