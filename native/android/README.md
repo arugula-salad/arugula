@@ -105,8 +105,7 @@ Its screenshots land in the handoff directory.
 Until there's a Play developer account (it needs a D-U-N-S number, so the
 business incorporated first), test builds go out through Firebase App
 Distribution, in the Firebase project `arugula-dev` (push stays on
-`arugula-2bd0f`, #1436).
-`just native-android-release --firebase` builds a release APK
+`arugula-2bd0f`, #1436). `just native-android-release --firebase` builds a release APK
 (`:app:assembleRelease`; App Distribution installs APKs, not AABs), checks with
 `apksigner` that it's signed with the upload key and nothing else, and sends it
 to the tester group `testers` through the App Distribution API
@@ -120,10 +119,10 @@ notes, the distribution). Its notes are the commits since the last release tag.
   `ANDROID_FIREBASE_SERVICE_ACCOUNT_JSON` (the App Distribution service
   account's JSON key), from the environment or Infisical, where
   [Play](#play) says.
-- **The app** is `ANDROID_FIREBASE_APP` (default `arugula-dev`'s Android app,
-  `1:243774790365:android:bede3fcbb604c4b98c5934`, so it needn't be set), and
-  the groups
-  `ANDROID_FIREBASE_GROUPS` (aliases, comma-separated, default `testers`).
+- **The app** is `ANDROID_FIREBASE_APP` (default `arugula-dev`'s
+  `io.arugula.app`, `1:243774790365:android:bede3fcbb604c4b98c5934`, so it
+  needn't be set), and the groups `ANDROID_FIREBASE_GROUPS` (aliases,
+  comma-separated, default `testers`).
 - **versionCode** is the commit count, as for Play.
 - **`--dry-run`** signs with a throwaway key, prints the release notes and
   doesn't upload; it needs no secrets. **`--no-upload`** signs with the upload
@@ -132,7 +131,8 @@ notes, the distribution). Its notes are the commits since the last release tag.
 ### What Aaron does in Firebase
 
 1. **Start App Distribution:** Firebase console (`arugula-dev`) > Release &
-   Monitor > App Distribution > Get started, for its Android app.
+   Monitor > App Distribution > Get started, for the Android app
+   `io.arugula.app`.
 2. **Testers:** App Distribution > Testers & Groups > Add group, named
    `testers` (its alias must be `testers`), and add the testers' emails.
 3. **The service account:** Google Cloud console (`arugula-dev`) > IAM &
@@ -143,10 +143,9 @@ notes, the distribution). Its notes are the commits since the last release tag.
 4. **The upload key**, if `/android-release` doesn't have it yet: run
    `scripts/native-android-upload-key` once. It prints the key's SHA-1 and
    SHA-256.
-5. **Fingerprints:** Firebase (`arugula-dev`) > Project settings > its
-   Android app > Add fingerprint: the **upload key's** SHA-1 and
-   SHA-256. Without Play App Signing, the upload key is the key the app is
-   signed with.
+
+App Distribution needs no SHA fingerprints in `arugula-dev`. Push's stay in
+`arugula-2bd0f`.
 
 From then on, `just native-android-release --firebase` is the whole release.
 
