@@ -402,7 +402,7 @@ test.describe("Tags (Arugula #1522)", () => {
     await expect(page.getByText(/Nobody here called/)).toHaveCount(0);
   });
 
-  test("a board channel's post shows its lead only when it names the lead, not for leading the channel nor for reading it (#1560, Arugula #1739, #1751)", async ({ page }) => {
+  test("a board channel's post shows its lead when it names the lead or once the lead has read it, not for leading the channel (#1560, Arugula #1739, #1877)", async ({ page }) => {
     await open(page, `/p/${P}/chat/ob_00000002`);
     const card = (seq: number) => page.locator(`[data-msg="${seq}"] [data-receipt-card] .mention-line`);
     const icon = page.locator('[data-msg="1"] .receipt-icon');
@@ -412,11 +412,15 @@ test.describe("Tags (Arugula #1522)", () => {
     await page.keyboard.press("Escape");
     // The lead's own post went to nobody else: no icon.
     await expect(page.locator('[data-msg="2"] .receipt-icon')).toHaveCount(0);
-    // A plain post has no status: the lead got it by leading the channel, and no icon says so (Arugula #1739).
+    // A plain post on its way to the lead, which got it by leading the channel: no icon (Arugula #1739).
     await expect(page.locator('[data-msg="3"] .receipt-icon')).toHaveCount(0);
-    // Nor that the lead read it (Arugula #1751).
-    await expect(page.locator('[data-msg="5"]')).toBeVisible();
-    await expect(page.locator('[data-msg="5"] .receipt-icon')).toHaveCount(0);
+    // Once the lead has read one, its receipt says so (Arugula #1877).
+    const read = page.locator('[data-msg="5"] .receipt-icon');
+    await expect(read).toHaveAttribute("data-tone", "quiet");
+    await expect(read).toHaveAttribute("data-receipt", "1");
+    await read.click();
+    await expect(card(5)).toHaveText(["Design lift lead read"]);
+    await page.keyboard.press("Escape");
     // Working is a dim pulse, not the accent: geek's, alone.
     const working = page.locator('[data-msg="4"] .receipt-icon');
     await expect(working).toHaveAttribute("data-tone", "pending");
@@ -425,20 +429,39 @@ test.describe("Tags (Arugula #1522)", () => {
     await expect(card(4)).toHaveText(["lab working…"]);
   });
 
-  test("a staff room's or an issue thread's plain post shows no receipt for the lead the room tells, read or not; a mention does (Arugula #1751)", async ({ page }) => {
+  test("a staff room's or an issue thread's plain post shows the lead the room tells once it has read or answered it, or didn't get it, not on its way; a mention always (Arugula #1751, #1877)", async ({ page }) => {
     await open(page, `/p/${P}/chat/dm_00000003`);
     const staff = page.locator('[data-room-view="dm_00000003"]');
+    const card = (room: Locator, seq: number) => room.locator(`[data-msg="${seq}"] [data-receipt-card] .mention-line`);
     await expect(staff.locator('[data-msg="1"]')).toBeVisible();
+    // Working: on its way, no icon.
     await expect(staff.locator('[data-msg="1"] .receipt-icon')).toHaveCount(0);
     await expect(staff.locator('[data-msg="2"] .receipt-icon')).toHaveAttribute("data-receipt", "1");
-    await expect(staff.locator('[data-msg="3"] .receipt-icon')).toHaveCount(0);
+    for (const [seq, tone, words] of [
+      [3, "quiet", /read$/],
+      [4, "quiet", /answered ↗$/],
+      [6, "warn", /offline or didn't answer$/],
+    ] as const) {
+      const icon = staff.locator(`[data-msg="${seq}"] .receipt-icon`);
+      await expect(icon).toHaveAttribute("data-tone", tone);
+      await expect(icon).toHaveAttribute("data-receipt", "1");
+      await icon.click();
+      await expect(card(staff, seq)).toHaveText([words]);
+      await page.keyboard.press("Escape");
+    }
     await page.goto(`/p/${P}/chat/ob_00000009`);
     const issue = page.locator('[data-room-view="ob_00000009"]');
     await expect(issue.locator('[data-msg="1"]')).toBeVisible();
-    // A plain post reached the thread's lead, and the lead's own its starter: no icon.
+    // A plain post on its way to the thread's lead, and the lead's own read by its starter: no icon.
     await expect(issue.locator('[data-msg="1"] .receipt-icon')).toHaveCount(0);
     await expect(issue.locator('[data-msg="2"] .receipt-icon')).toHaveCount(0);
     await expect(issue.locator('[data-msg="3"] .receipt-icon')).toHaveAttribute("data-receipt", "1");
+    // Answered: the lead's row links its reply.
+    const answered = issue.locator('[data-msg="4"] .receipt-icon');
+    await expect(answered).toHaveAttribute("data-tone", "quiet");
+    await answered.click();
+    await expect(card(issue, 4)).toHaveText([/answered ↗$/]);
+    await expect(card(issue, 4).locator(".mention-link")).toHaveAttribute("title", "Reply 5");
   });
 
   test("a thread agent's read mark is a row in its reply's receipt, not a pill of its own (#1560)", async ({ page }) => {

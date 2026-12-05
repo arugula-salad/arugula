@@ -6,12 +6,13 @@
 // each when the machine's daemon answers, and again when its agent replies.
 // A thread's agents that have read this far (#646) read it. Whom the room
 // itself tells of every post (a board channel's lead, a staff room's chief
-// of staff, an issue thread's lead and its starter) gets it by the room: no
-// icon says so, nor that it read or answered it (Arugula #1739, #1751), or
-// every post, people's too, would carry one. A post that names it shows it.
+// of staff, an issue thread's lead) gets it by the room: no icon says so
+// while it's on its way (Arugula #1739, #1751), or every post, people's
+// too, would carry one, but one does once it has read or answered it, or
+// didn't get it (`leadRow`). A post that names it shows it as any mention.
 
 import { useRef, useState } from "preact/hooks";
-import type { ChatMentionStatus, ChatMessage, ChatRoom, ChatRoomLead, ChatThreadAgent } from "../proto";
+import type { ChatMentionStatus, ChatMessage, ChatRoom, ChatThreadAgent } from "../proto";
 import { chatAgentName, type LedBoard } from "../agent-name";
 import { usePlatformApi } from "../platform-api";
 import { CheckIcon, DotIcon, MachineIcon } from "../ui/icons";
@@ -19,7 +20,7 @@ import { Popover, pressedShut } from "../ui/menu";
 import { Chip } from "../ui/state-chip";
 import { isAgentRoom, isBoardChannel } from "./agent-rooms";
 import { machineHandle, sessionSlug } from "./agents";
-import { typesMachine } from "./mention-typed";
+import { leadRow, typesMachine } from "./mention-typed";
 import { useLedBoards, useProjectBoards } from "./project-boards";
 
 /** A row: an agent's status. */
@@ -113,9 +114,14 @@ export function MentionStatus({ room, m, seen = [], insert }: { room: ChatRoom; 
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const agents = isAgentRoom(room);
   const lead = room.lead ?? boardLead;
-  const lines: Row[] = (m.mention_status ?? []).filter((s) => (agents || !routed(s.state) || !s.machine_name || typesMachine(m.text ?? "", s.machine_name)) && !implied(lead, m, s));
+  // The lead's own rows show as `leadRow` says, routed or not: the room, not routing, told it.
+  const shows = (s: Row) => {
+    const r = leadRow(lead, m, s);
+    return r === "shown" || (r !== "hidden" && (agents || !routed(s.state) || !s.machine_name || typesMachine(m.text ?? "", s.machine_name)));
+  };
+  const lines: Row[] = (m.mention_status ?? []).filter(shows);
   for (const a of seen) {
-    if (implied(lead, m, { machine: a.id, machine_name: a.machine_name, session: a.name, state: "read" })) continue;
+    if (leadRow(lead, m, { machine: a.id, machine_name: a.machine_name, session: a.name, state: "read" }) === "hidden") continue;
     const i = lines.findIndex((s) => s.machine === a.id && sessionSlug(s.for_session || s.session || a.name) === sessionSlug(a.name));
     const was = lines[i];
     if (!was) lines.push({ machine: a.id, machine_name: a.machine_name, session: a.name, state: "read" });
@@ -176,18 +182,4 @@ export function MentionStatus({ room, m, seen = [], insert }: { room: ChatRoom; 
       )}
     </span>
   );
-}
-
-/** Whether `s` is a delivery the room implies (Arugula #1751): to its lead
- * (a board channel's, a staff room's chief of staff, an issue thread's), or,
- * for the lead's own post, to another session on its machine (the issue
- * thread's starter, #1678), and not to one the post names. Control puts the
- * lead's `machine:<id>` in the mentions of every post it tells the lead of,
- * and its status's session is the one the daemon routed to, renamed or not,
- * so neither says the post named it: the text (`@machine`, `@machine/session`)
- * or a tag (`@cos`, `@board`) does. */
-function implied(lead: ChatRoomLead | undefined, m: ChatMessage, s: Row): boolean {
-  if (!lead || lead.machine !== s.machine) return false;
-  if (m.tags?.some((t) => t.kind === "cos" || t.kind === "board")) return false;
-  return !typesMachine(m.text ?? "", s.machine_name || lead.machine_name);
 }

@@ -436,7 +436,7 @@ test.describe("on a computer", () => {
     await expect(panel.locator('[data-tab="chief"]')).toHaveAttribute("aria-selected", "true");
   });
 
-  test("a post from the chief of staff's composer shows no receipt for the chief of staff, as control sends it (machine mentioned, session renamed); one that names an agent does (Arugula #1751)", async ({ page }) => {
+  test("a post from the chief of staff's composer shows no receipt for the chief of staff while on its way, as control sends it (machine mentioned, session renamed), and one once it has read it; one that names an agent does (Arugula #1751, #1877)", async ({ page }) => {
     await staffRoomOn(page, { machine: "m_laptop", machine_name: "laptop", session: "Chief of staff" });
     // Control, for each post: the lead's `machine:<id>` in its mentions though the text has none,
     // and a status with no session named, its session the daemon's routed one (renamed since).
@@ -472,7 +472,7 @@ test.describe("on a computer", () => {
     }
     await expect(room.locator('[data-msg="3"]')).toBeVisible();
     await expect(room.locator('[data-msg="1"] .receipt-icon')).toHaveCount(0);
-    await expect(room.locator('[data-msg="2"] .receipt-icon')).toHaveCount(0);
+    await expect(room.locator('[data-msg="2"] .receipt-icon')).toHaveAttribute("data-tone", "quiet");
     await expect(room.locator('[data-msg="3"] .receipt-icon')).toHaveAttribute("data-receipt", "1");
   });
 

@@ -183,16 +183,22 @@ const messages: Record<string, ChatMessage[]> = {
   ],
   // The staff room and an issue's thread tell their lead of every post, and
   // the issue's starter of its lead's own (#1678): control keeps a status of
-  // each, shown only for a mention, never for a read (Arugula #1751).
+  // each. The lead's shows once it has read or answered the post, or didn't
+  // get it, not on its way (Arugula #1751, #1877); a mention shows always.
   dm_00000003: [
     msg(1, "Sam", "What's left before the cut?", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: COS.session, state: "working" }] }),
     msg(2, "Sam", "@dust/lab rerun the lab too.", { mentions: ["machine:m_dust"], mention_status: [{ machine: "m_dust", machine_name: "dust", for_session: "lab", session: "lab", state: "delivered" }] }),
     msg(3, "Sam", "Thanks.", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: COS.session, state: "read" }] }),
+    msg(4, "Sam", "Can the docs PRs skip the hold?", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: COS.session, state: "answered", reply: 5 }] }),
+    msg(5, "Chief of staff", "Yes: they merge now.", { agent: agent(COS.session) }),
+    msg(6, "Sam", "And the rest?", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: COS.session, state: "offline" }] }),
   ],
   ob_00000009: [
     msg(1, "Sam", "Is the copy final?", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: "1412", state: "delivered" }] }),
-    msg(2, "1412", "Yes: PR up.", { agent: agent("1412"), mention_status: [{ machine: "m_dust", machine_name: "dust", session: "Design lift", state: "working" }] }),
+    msg(2, "1412", "Yes: PR up.", { agent: agent("1412"), mention_status: [{ machine: "m_dust", machine_name: "dust", session: "Design lift", state: "read" }] }),
     msg(3, "Sam", "@dust/1412 rebase it, please.", { mentions: ["machine:m_dust"], mention_status: [{ machine: "m_dust", machine_name: "dust", for_session: "1412", session: "1412", state: "working" }] }),
+    msg(4, "Sam", "Is it green?", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: "1412", state: "answered", reply: 5 }] }),
+    msg(5, "1412", "Green.", { agent: agent("1412") }),
   ],
   // Design lift's channel: a post reaches its lead (#1536), shown as the lead (#1560).
   ob_00000002: [
@@ -203,10 +209,10 @@ const messages: Record<string, ChatMessage[]> = {
       mention_status: [{ machine: "m_dust", machine_name: "dust", session: "Design lift", state: "read" }],
     }),
     msg(2, "Design lift", "Rebased; budget is under by 2 kB.", { agent: agent("Design lift") }),
-    // A plain post: control keeps no status of the lead it reached by leading the channel, and shows none (Arugula #1739).
-    msg(3, "Jake", "Is the cut today or tomorrow?"),
+    // A plain post on its way to the lead it reached by leading the channel: no icon (Arugula #1739, #1877).
+    msg(3, "Jake", "Is the cut today or tomorrow?", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: "Design lift", state: "delivered" }] }),
     { ...msg(4, "Sam", "@geek rerun the lab, please."), mention_status: [{ machine: "m_geek", machine_name: "geek", state: "working", session: "lab" }] },
-    // The lead read a plain post: still no icon (Arugula #1751).
+    // The lead read a plain post: its receipt says so (Arugula #1877).
     { ...msg(5, "Jake", "Thanks."), mention_status: [{ machine: "m_dust", machine_name: "dust", session: "Design lift", state: "read" }] },
   ],
 };
