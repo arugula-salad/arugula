@@ -38,7 +38,7 @@ import { shortHost } from "../shell/fleet-model";
 import { staffSpots, type StaffSpot } from "../shell/fleet-overview";
 import { session } from "../platform/session";
 import { PERSONAL, ownerKey } from "../platform/owners";
-import { dmPowersMissing, type Grant } from "../platform/settings/grants";
+import { dmPowersMissing, projectPowersMissing, type Grant } from "../platform/settings/grants";
 
 /** What `start_agent` answers through `/api/mcp/call`: a tool's result. */
 interface ToolResult {
@@ -65,7 +65,26 @@ async function grants(): Promise<Grant[]> {
   return ((await r.json()) as { grants: Grant[] }).grants;
 }
 
-type Step = { at: "idle" } | { at: "confirm"; spot: StaffSpot } | { at: "starting" } | { at: "grant"; spot: StaffSpot; powers: string[] } | { at: "failed"; why: string };
+/** A grant Start gives the machine it starts on: a power over the reader's
+ * DMs (`account`) or over the project. */
+interface StaffGrant {
+  power: string;
+  scope: { kind: "account" } | { kind: "project"; id: string };
+}
+
+/** Whether Start also gives a team project's grants (Arugula #1944), as it
+ * does a personal project's. False: on a team's project it asks for the
+ * DM ones alone, and the start says what control refused. */
+const TEAM_PROJECT_GRANTS = true;
+
+type Step = { at: "idle" } | { at: "confirm"; spot: StaffSpot } | { at: "starting" } | { at: "grant"; spot: StaffSpot; grants: StaffGrant[] } | { at: "failed"; why: string };
+
+/** Whether Start asks for the project's grants: a personal project's
+ * always, a team's while `TEAM_PROJECT_GRANTS` says so. */
+function asksProject(project: string): boolean {
+  const p = session.project(project);
+  return TEAM_PROJECT_GRANTS || (p !== undefined && ownerKey(p) === PERSONAL);
+}
 
 /** Starting the chief of staff from the tab: where it can run, the one
  * chosen, and how the start stands. `except` is a machine left out (the
@@ -84,10 +103,16 @@ function useStaffStart(project: string, fleet: Fleet, hostedIn: (id: string | un
   async function start(spot: StaffSpot, ask = true) {
     setStep({ at: "starting" });
     try {
-      // Its lead needs the machine's conversation powers over your DMs: asked here, on a card, before it starts.
+      // Its lead needs the machine's conversation powers over your DMs, and
+      // over the project it starts in, which it reads as you (Arugula #1944):
+      // asked here, on one card, before it starts.
       if (ask && spot.id) {
-        const powers = dmPowersMissing(await grants(), spot.id);
-        if (powers.length) return setStep({ at: "grant", spot, powers });
+        const have = await grants();
+        const missing: StaffGrant[] = [
+          ...dmPowersMissing(have, spot.id).map((power) => ({ power, scope: { kind: "account" as const } })),
+          ...(asksProject(project) ? projectPowersMissing(have, spot.id, project) : []).map((power) => ({ power, scope: { kind: "project" as const, id: project } })),
+        ];
+        if (missing.length) return setStep({ at: "grant", spot, grants: missing });
       }
       await startOn(fleet, spot.name, project);
       // The hub's staff room, with its lead: the tab becomes it, and its head
@@ -99,11 +124,11 @@ function useStaffStart(project: string, fleet: Fleet, hostedIn: (id: string | un
     }
   }
 
-  async function allow(spot: StaffSpot, powers: string[]) {
+  async function allow(spot: StaffSpot, give: StaffGrant[]) {
     setStep({ at: "starting" });
     try {
-      for (const power of powers) {
-        const r = await platformFetch("/api/grants", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ daemon: spot.id, power, scope: { kind: "account" } }) });
+      for (const { power, scope } of give) {
+        const r = await platformFetch("/api/grants", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ daemon: spot.id, power, scope }) });
         if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `couldn't allow it (${r.status})`);
       }
     } catch (e) {
@@ -112,7 +137,7 @@ function useStaffStart(project: string, fleet: Fleet, hostedIn: (id: string | un
     await start(spot, false);
   }
 
-  return { can, cannot, on, step, setChosen, setStep, start, allow };
+  return { project, can, cannot, on, step, setChosen, setStep, start, allow };
 }
 type StaffStarting = ReturnType<typeof useStaffStart>;
 
@@ -167,12 +192,19 @@ function StaffCannot({ s }: { s: StaffStarting }) {
 }
 
 /** A question on a card: its words and two buttons. */
-function Ask({ label, title, why, yes, no, ...data }: { label: string; title: string; why: string; yes: [string, () => void, string]; no: [string, () => void, string] } & { [d: `data-${string}`]: unknown }) {
+function Ask({ label, title, why, list, yes, no, ...data }: { label: string; title: string; why: string; list?: string[]; yes: [string, () => void, string]; no: [string, () => void, string] } & { [d: `data-${string}`]: unknown }) {
   return (
     <Surface kind="card" role="group" aria-label={label} {...data}>
       <p>
         <b>{title}</b>
       </p>
+      {list && (
+        <ul data-ov-staff-gives>
+          {list.map((l) => (
+            <li key={l}>{l}</li>
+          ))}
+        </ul>
+      )}
       <p class="dim">{why}</p>
       <p>
         <Button kind="primary" {...{ [yes[2]]: "" }} onClick={yes[1]}>
@@ -186,6 +218,26 @@ function Ask({ label, title, why, yes, no, ...data }: { label: string; title: st
   );
 }
 
+/** What the grant card asks: to read and post in the project it starts
+ * in, or only in your DMs when the project's are given already. */
+function grantTitle(spot: StaffSpot, grants: StaffGrant[], project: string): string {
+  const where = grants.some((g) => g.scope.kind === "project") ? (session.project(project)?.name ?? "this project") : "your DMs";
+  return `Let ${shortHost(spot.name)}'s chief of staff read and post in ${where}?`;
+}
+
+/** Each grant the card gives, in words: exactly what Allow makes. */
+function grantList(grants: StaffGrant[], project: string): string[] {
+  const name = session.project(project)?.name ?? "this project";
+  return grants.map(({ power, scope }) => `${power === "threads.read" ? "Read" : "Post to"} threads in ${scope.kind === "project" ? name : "your DMs"} (${power})`);
+}
+
+function grantWhy(grants: StaffGrant[]): string {
+  const dms = grants.some((g) => g.scope.kind === "account");
+  const here = grants.some((g) => g.scope.kind === "project");
+  const what = [here && "It reads and posts in this project's threads as your agent.", dms && "It talks with you in a room only you and your agents read, one of your DMs."].filter(Boolean).join(" ");
+  return `${what} You can take it back in Settings.`;
+}
+
 /** The card asking for the machine's grant, and why a start failed. */
 function StaffAfter({ s }: { s: StaffStarting }) {
   const { step } = s;
@@ -195,9 +247,10 @@ function StaffAfter({ s }: { s: StaffStarting }) {
         <Ask
           label="Allow it"
           data-ov-staff-grant={step.spot.name}
-          title={`Let ${shortHost(step.spot.name)}'s agents read and post in your DMs?`}
-          why="Your chief of staff talks with you in a room only you and your agents read, one of your DMs. You can take it back in Settings."
-          yes={["Allow and start", () => void s.allow(step.spot, step.powers), "data-ov-staff-allow"]}
+          title={grantTitle(step.spot, step.grants, s.project)}
+          list={grantList(step.grants, s.project)}
+          why={grantWhy(step.grants)}
+          yes={["Allow and start", () => void s.allow(step.spot, step.grants), "data-ov-staff-allow"]}
           no={["Not now", () => s.setStep({ at: "idle" }), "data-ov-staff-not-now"]}
         />
       )}

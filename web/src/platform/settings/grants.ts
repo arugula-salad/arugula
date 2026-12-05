@@ -57,6 +57,14 @@ export function dmPowersMissing(grants: Grant[], machine: string): string[] {
   return powersFor("account").filter((p) => !grants.some((g) => g.live && g.subject.kind === "daemon" && g.subject.id === machine && g.power === p && g.scope.kind === "account"));
 }
 
+/** The conversation powers over `project` that `machine` hasn't been
+ * given: its chief of staff reads the project as its owner's agent when
+ * it starts there (Arugula #1944), so Start asks for them on the same card
+ * as the DM ones. Never more: no issues or Docs writes. */
+export function projectPowersMissing(grants: Grant[], machine: string, project: string): string[] {
+  return powersFor("account").filter((p) => !grants.some((g) => g.live && g.subject.kind === "daemon" && g.subject.id === machine && g.power === p && g.scope.kind === "project" && g.scope.id === project));
+}
+
 /** M218: an agent's power to plan a project's deploys and ask for their
  * approval. Its own switch, never given with the conversation ones. */
 export const DEPLOYS_PLAN = "deploys.plan";
