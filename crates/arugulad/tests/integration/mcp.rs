@@ -4818,6 +4818,74 @@ async fn start_agent_character_goes_by_its_row() {
     s.cancel().await.unwrap();
 }
 
+/// A chief of staff that nothing places (Arugula #1945: Start on the
+/// Overview names no session and no pane beside it) opens in a session of
+/// its room's project, never the machine's first one, whose project its
+/// pane would show: a personal one never in a team's session. One there
+/// already is reused, the one named after it first; with none, a new one by
+/// its title is put in the project by hand.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chief_of_staff_nothing_places_opens_in_its_own_projects_session() {
+    use futures_util::SinkExt;
+    let control = FakeStaff::default();
+    *control.rows.lock().unwrap() = Some("Chief of staff · chr_a".into());
+    let url = fake_staff(control.clone()).await;
+    let d = staff_daemon(&control, url);
+    let s = bridge(&d, Client::named("claude-code")).await;
+    let pane = |id: &Value| d.get("/api/panes").as_array().unwrap().iter().find(|p| &p["id"] == id).cloned().unwrap();
+    let wait_until = |what: &str, ok: &dyn Fn() -> bool| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !ok() {
+            assert!(std::time::Instant::now() < deadline, "never: {what}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+
+    // The machine's first session, put in the team's project by hand.
+    let shell = call(&s, "run", json!({ "session": "arugula" })).await["pane"].clone();
+    let team = pane(&shell)["session"].clone();
+    let (mut ws, _) = tokio_tungstenite::connect_async(d.ws("/ws")).await.unwrap();
+    let set = json!({ "op": "set_session_project", "session": team, "project": { "id": "prj_1", "name": "Launch crew", "team": "t1" } });
+    let msg = json!({ "type": "intent", "id": 1, "intent": set });
+    ws.send(tokio_tungstenite::tungstenite::Message::Text(msg.to_string().into())).await.unwrap();
+    tokio::task::block_in_place(|| {
+        wait_until("arugula in prj_1", &|| pane(&shell)["session_project"]["id"] == "prj_1")
+    });
+    let first = d.get("/api/panes").as_array().unwrap()[0]["session"].clone();
+
+    // A personal one: a session of its own, in the personal project, not
+    // the first session or the team's.
+    let mine = start_chief(&s, json!({ "project": "prj_me" })).await["block"].clone();
+    let p = pane(&mine);
+    assert_eq!(p["session_name"], "Chief of staff · Personal", "{p}");
+    assert!(p["session"] != team && p["session"] != first, "{p}");
+    tokio::task::block_in_place(|| {
+        wait_until("its session in prj_me", &|| pane(&mine)["session_project"]["id"] == "prj_me")
+    });
+    assert_eq!(pane(&mine)["session_project"]["team"], Value::Null, "no team sees it");
+    assert_eq!(pane(&shell)["session_project"]["id"], "prj_1", "the team's session stays the team's");
+
+    // The personal one again: its session, not another.
+    let again = start_chief(&s, json!({ "project": "prj_me" })).await["block"].clone();
+    assert_eq!(pane(&again)["session"], p["session"], "{}", pane(&again));
+    let named = d
+        .get("/api/panes")
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["session_name"] == "Chief of staff · Personal")
+        .count();
+    assert_eq!(named, 1, "one block, one session");
+
+    // A team's: the session in its project already. (The fake's rows share
+    // one session name, so this one replaces the personal block.)
+    let theirs = start_chief(&s, json!({ "project": "prj_1" })).await["block"].clone();
+    assert_eq!(pane(&theirs)["session"], team, "{}", pane(&theirs));
+    ws.close(None).await.ok();
+    s.cancel().await.unwrap();
+}
+
 /// A person's personal projects are one zone (Arugula #1909, aru-145): a
 /// chief of staff started in one of them goes by control's row for the
 /// account's zone, leads its one home, and is titled for Personal; started
