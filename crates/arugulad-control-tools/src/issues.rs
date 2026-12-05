@@ -97,8 +97,22 @@ pub struct CloseArgs {
     /// A comment to leave with it, posted once the close has landed.
     #[serde(default)]
     pub comment: Option<String>,
+    /// For its open ask: the option you went with, or your own words.
+    #[serde(default)]
+    pub picked: Option<String>,
     #[serde(default)]
     pub project: Option<String>,
+}
+
+impl CloseArgs {
+    fn patch(&self) -> IssuePatch {
+        IssuePatch {
+            state: Some("closed".into()),
+            reason: self.reason.clone(),
+            picked: self.picked.clone().filter(|p| !p.trim().is_empty()),
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -271,12 +285,11 @@ pub(crate) async fn issue_write(c: &Call<'_>, kind: &str, a: Value) -> Out {
         }
         "close" => {
             let a: CloseArgs = args(a)?;
-            if let Some(comment) = a.comment.filter(|t| !t.trim().is_empty()) {
+            if let Some(comment) = a.comment.clone().filter(|t| !t.trim().is_empty()) {
                 // Closed first: a refused close leaves no comment behind.
                 let i = c.native_issue(&native(&a.issue)?, a.project.as_deref()).await?;
                 let id = i["id"].as_str().unwrap_or_default().to_owned();
-                let p = IssuePatch { state: Some("closed".into()), reason: a.reason, ..Default::default() };
-                let mut closed = change(c, &id, patch(p)?).await?;
+                let mut closed = change(c, &id, patch(a.patch())?).await?;
                 let said = closed["summary"].as_str().unwrap_or_default().to_owned();
                 closed["summary"] = json!(match comment_on(c, &closed["issue"], comment).await {
                     Ok(v) => {
@@ -287,8 +300,8 @@ pub(crate) async fn issue_write(c: &Call<'_>, kind: &str, a: Value) -> Out {
                 });
                 return Ok(closed);
             }
-            let p = IssuePatch { state: Some("closed".into()), reason: a.reason, ..Default::default() };
-            (a.issue, a.project, patch(p)?)
+            let p = patch(a.patch())?;
+            (a.issue, a.project, p)
         }
         "reopen" => {
             let a: ReopenArgs = args(a)?;
@@ -357,5 +370,16 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(issue_query(&q), "state=all&q=dep*+fails&limit=5");
+    }
+
+    #[test]
+    fn a_close_says_what_it_picked_only_when_given() {
+        let close = |a: Value| serde_json::to_value(args::<CloseArgs>(a).unwrap().patch()).unwrap();
+        let picked = close(json!({ "issue": "#1", "picked": "You send its PR from its card" }));
+        assert_eq!(picked["state"], "closed");
+        assert_eq!(picked["picked"], "You send its PR from its card");
+        for a in [json!({ "issue": "#1" }), json!({ "issue": "#1", "picked": " " })] {
+            assert!(close(a).get("picked").is_none(), "an older control never sees it");
+        }
     }
 }
