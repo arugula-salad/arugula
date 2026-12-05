@@ -273,6 +273,10 @@ fn run<'a>(call: &'a Call<'a>, kind: Option<&'static str>, args: Value) -> BoxFu
                 Ok(a) => doc_share(call, a).await,
                 Err(e) => Err(e),
             },
+            Some("move") if args["doc"].as_str().is_some_and(|d| d.starts_with("pdc_")) => match parse(args) {
+                Ok(a) => doc_move_team(call, a).await,
+                Err(e) => Err(e),
+            },
             Some("move") => call_of::<DocMove, Docs>(call, args).await,
             _ => Err(format!("doc kind {} isn't wired up", kind.unwrap_or("?"))),
         }
@@ -526,6 +530,68 @@ fn made_in(chosen: &Chosen) -> String {
         "A Doc in your person's personal project {name}, the one you named: show kind place, place overview {}, puts it on its Overview",
         chosen.id
     )
+}
+
+/// `doc move` of a team Doc (`pdc_…`) into the owner's own personal project
+/// (Arugula #1946): copied there with a new id and thread. Control lets an
+/// agent delete no team Doc, so the original stays until the person
+/// deletes it from its page, which the answer has the agent ask for.
+async fn doc_move_team(call: &Call<'_>, a: crate::doc_ops::DocMoveArgs) -> Out {
+    call.owners_own("moving a Doc to a project").await?;
+    let owner = call.app().control.account();
+    let to = call.chosen_project(a.project.as_deref()).await?;
+    crate::doc_ops::holds_docs(&to, owner.as_deref())?;
+    let to_name = if to.name.is_empty() { to.id.clone() } else { to.name.clone() };
+    if to.team {
+        return Err(format!(
+            "{} is a team Doc: doc move copies one only into your person's own personal project, and {to_name} is a team's",
+            a.doc
+        ));
+    }
+    let from = match a.from.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+        Some(f) => call.chosen_project(Some(f)).await?,
+        None => match open_in(call, &a.doc).await {
+            Some(p) => call.chosen_project(Some(&p)).await?,
+            None => call.chosen_project(None).await?,
+        },
+    };
+    if from.id == to.id {
+        return Err(format!("{} is in {to_name} already", a.doc));
+    }
+    let from_name = if from.name.is_empty() { from.id.clone() } else { from.name.clone() };
+    let cloud: Arc<dyn Cloud> = call.app().control.clone();
+    let target = crate::docs::moving::Target { project: to.id.clone(), name: to_name.clone() };
+    let (copy, original) = crate::docs::copying::copy_doc(&*cloud, &from.id, &a.doc, &target)
+        .await
+        .map_err(|e| format!("can't copy {} from {from_name}: {e}", a.doc))?;
+    let title = copy.doc.title.clone();
+    let original = original.unwrap_or_else(|| a.doc.clone());
+    let todo = json!({
+        "what": format!("Delete the old \"{title}\" Doc in {from_name}"),
+        "why": format!("It was copied to {to_name}; an agent can't delete a project's Doc."),
+        "how": format!("Open {original}, then ⋯ → Delete."),
+    });
+    done(
+        format!(
+            "Copied Doc {} from {from_name} to {to_name}: the copy is {} there (a new id and thread; comments stay on the original). The original stays in {from_name} until your person deletes it: add a to-do with todo kind add, as `todo` here gives it.",
+            a.doc, copy.doc.id
+        ),
+        json!({ "doc": a.doc, "from": from.id, "project": to.id, "project_name": to_name, "id": copy.doc.id,
+                "link": copy.link, "original": original, "original_stays": true, "todo": todo }),
+    )
+}
+
+/// The project a block here that shows the team Doc `doc` names.
+async fn open_in(call: &Call<'_>, doc: &str) -> Option<String> {
+    let blocks = crate::doc_ops::open_blocks_all(call.app()).await.remove(doc).unwrap_or_default();
+    for block in blocks {
+        if let Some(b) = call.app().mux.api(|r| Api::Block(block, r)).await.flatten()
+            && let Some(p) = b.config()["project"].as_str().filter(|p| !p.is_empty())
+        {
+            return Some(p.to_owned());
+        }
+    }
+    None
 }
 
 /// `doc list`: the library, and the team Docs open in blocks on this

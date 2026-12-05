@@ -406,11 +406,14 @@ impl Handle<Docs> for DocMove {
 /// `doc move`'s arguments.
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 pub struct DocMoveArgs {
-    /// The Doc's id (doc list has them). Move one only when the user asks: its block, doc fill on it and doc open of this id go on with the project's Doc.
+    /// The Doc's id (doc list has them). Move one only when the user asks: its block, doc fill on it and doc open of this id go on with the project's Doc. A team Doc's pdc_ id is copied into your person's own personal project (a new id); the original stays until they delete it.
     pub doc: String,
     /// The project (a prj_ id): a team's, or the user's personal one. Default: the current project.
     #[serde(default)]
     pub project: Option<String>,
+    /// For a team Doc (pdc_…): the project it is in. Default: the one its block here names, else the current project.
+    #[serde(default)]
+    pub from: Option<String>,
 }
 
 /// `doc move` takes a Doc kept on this machine: a team Doc's `pdc_` id stays

@@ -837,3 +837,90 @@ fn a_doc_new_for_another_project_is_made_there_and_shown_on_its_overview() {
     assert_eq!(made_docs().last().map(String::as_str), Some("POST /api/daemon/projects/prj_a/docs?"));
     drop(rt);
 }
+
+/// Arugula #1946: `doc move` of a team Doc into the owner's personal
+/// project copies it there (a new id) and leaves the original, which no
+/// agent may delete: the answer says it stays and gives the to-do that asks
+/// the person to delete it. Into a team's project it is refused.
+#[test]
+fn doc_move_copies_a_team_doc_into_a_personal_project_and_leaves_the_original() {
+    use axum::{Router, routing::get};
+    use std::sync::{Arc, Mutex};
+
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let url = rt.block_on(async {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        let seen = asked.clone();
+        let app = Router::new()
+            .route("/control.json", get(|| async { axum::Json(json!({ "daemon_auth": 2 })) }))
+            .route("/api/daemon/trust", get(|| async { axum::Json(json!({ "certs": [], "revocations": [] })) }))
+            .route("/api/daemon/peers", get(|| async { axum::Json(json!({ "a1": { "name": "lex00" } })) }))
+            .route("/api/daemon/push-subs", get(|| async { axum::Json(json!({ "subs": [] })) }))
+            .fallback(move |req: axum::extract::Request| {
+                let seen = seen.clone();
+                async move {
+                    let (method, path) = (req.method().to_string(), req.uri().path().to_owned());
+                    let query = req.uri().query().unwrap_or_default().to_owned();
+                    seen.lock().unwrap().push(format!("{method} {path}"));
+                    let view = |p: &str, id: &str, body: Value| {
+                        let doc = json!({ "id": id, "project": p, "title": "Factorio stock-take", "author": "a1",
+                                          "agent": null, "sections": 1, "written": 1, "rev": 1, "created_at": 1, "updated_at": 1 });
+                        let s1 = json!({ "id": "s1", "heading": "Mods", "intent": "", "body": body, "rev": 1 });
+                        json!({ "doc": doc, "sections": [s1], "assets": [], "writer": true, "deleter": true,
+                                "link": format!("https://app.test/p/{p}/docs/{id}") })
+                    };
+                    match (method.as_str(), path.as_str()) {
+                        ("GET", "/api/daemon/issue-home") => axum::Json(if query.contains("project=prj_b") {
+                            json!({ "project": "prj_b", "name": "Factorio mods", "owner": { "kind": "personal", "account": "a1" } })
+                        } else {
+                            let owner = json!({ "kind": "team", "id": "tm_1", "name": "Arugula" });
+                            json!({ "project": "prj_a", "name": "Arugula", "owner": owner, "team": true })
+                        })
+                        .into_response(),
+                        ("GET", "/api/daemon/projects/prj_a/docs/pdc_old") => {
+                            axum::Json(view("prj_a", "pdc_old", json!("Krastorio 2"))).into_response()
+                        }
+                        ("POST", "/api/daemon/projects/prj_b/docs") => {
+                            axum::Json(view("prj_b", "pdc_new", Value::Null)).into_response()
+                        }
+                        ("PUT", "/api/daemon/projects/prj_b/docs/pdc_new") => {
+                            axum::Json(view("prj_b", "pdc_new", json!("Krastorio 2"))).into_response()
+                        }
+                        _ => axum::http::StatusCode::NOT_FOUND.into_response(),
+                    }
+                }
+            });
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        at
+    });
+    let args = ["--tailscale-socket", "/nonexistent/sock"];
+    let d = Daemon::child_in(&args, &[], |state| crate::doc_share_ask::enroll(state, &url));
+    let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": d.sessions, "prompt": "hello",
+                         "work": { "project": "prj_a" } });
+    let cos = d.open_with(json!({ "type": "agent", "config": config }));
+    d.wait(cos, "idle");
+
+    let moved = agent_mcp(&d, cos, "doc", json!({ "kind": "move", "doc": "pdc_old", "project": "prj_b" })).unwrap();
+    assert_eq!(
+        (moved["id"].as_str(), moved["project"].as_str(), moved["from"].as_str()),
+        (Some("pdc_new"), Some("prj_b"), Some("prj_a")),
+        "{moved}"
+    );
+    assert_eq!(moved["original_stays"], true);
+    assert_eq!(moved["original"], "https://app.test/p/prj_a/docs/pdc_old");
+    assert_eq!(moved["todo"]["what"], "Delete the old \"Factorio stock-take\" Doc in Arugula", "{moved}");
+    assert!(moved["todo"]["how"].as_str().unwrap().contains("https://app.test/p/prj_a/docs/pdc_old"), "{moved}");
+    let calls = asked.lock().unwrap().clone();
+    assert!(
+        calls.contains(&"PUT /api/daemon/projects/prj_b/docs/pdc_new".to_owned()),
+        "the section was written: {calls:?}"
+    );
+    assert!(calls.iter().all(|c| !c.starts_with("DELETE")), "the original is left: {calls:?}");
+
+    // Into a team's project: a Doc leaving its team is a person's call.
+    let why = agent_mcp(&d, cos, "doc", json!({ "kind": "move", "doc": "pdc_old", "project": "prj_x" })).unwrap_err();
+    assert!(why.contains("doc move copies one only into your person's own personal project"), "{why}");
+    drop(rt);
+}
