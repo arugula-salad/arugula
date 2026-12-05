@@ -37,6 +37,7 @@ use std::{
 };
 
 use arugula_control_wire::{
+    chat::MAX_FILES,
     events::{READ_LIMIT_MAX, page_text, read_types},
     project_docs::{DocView, DocWrite, NewDoc, NewSection},
     sessions::{PROPOSAL_CLOSE_MAX, PROPOSAL_PROMPT_MAX, PROPOSAL_WHY_MAX, Proposal},
@@ -45,8 +46,8 @@ use arugula_control_wire::{
         until_word_parse,
     },
     work::{
-        SessionIssuesAsk, SessionIssuesGiven, SessionIssuesOp, SessionWatchAsk, SessionWatchGiven, SessionWatchOp,
-        WORK_SESSION_ISSUES, WORK_SESSION_WATCH,
+        SESSION_FILE_MAX, SessionIssuesAsk, SessionIssuesGiven, SessionIssuesOp, SessionWatchAsk, SessionWatchGiven,
+        SessionWatchOp, WORK_SESSION_ISSUES, WORK_SESSION_WATCH,
     },
 };
 use axum::{
@@ -56,6 +57,7 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
+use base64::Engine as _;
 use rmcp::{
     ErrorData as McpError, RoleServer, ServerHandler,
     handler::server::common::schema_for_type,
@@ -73,6 +75,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tracing::{info, warn};
 
+use crate::agent::hosted::AsUser;
 use crate::mcp::{
     session::{
         ASK_APPROVAL, BOARD_READ, COMMENT, CREATE, CREATE_DOC, FILL_DOC, POST_THREAD, READ, READ_DOC, READ_THREAD,
@@ -86,7 +89,7 @@ use crate::server::App;
 const COMMENTS_IN_CHAT: &str =
     "its comments are in chat, which is off for the person who asked you, so they aren't shown";
 
-const INSTRUCTIONS: &str = "You are an agent session of an Arugula project. read_session_issues lists the project's own (native) issues, or reads one with its timeline and newest comments; comment_session_issue comments on one (mention a person by @login when you need them to decide or answer: a comment that names nobody reaches no one's inbox); create_session_issue opens one and returns its link. create_session_doc makes a Doc in the project (a title and its sections, each a heading and its markdown, or an intent for later) and returns its link; fill_session_doc writes a section of a Doc you made, or adds one; read_project_doc lists the project's Docs or reads one. read_session_thread reads a room (staff, the asker's own room with their agents, or one of the project's: a board's thread, a channel), and post_session_thread posts there as the asker's agent: a board's lead hears a post on its board's thread, and the asker is told of one in their staff room. board_read lists the project's boards, each with its lead and progress, or reads one (by brd_ id or title) with its lead, its rows and who is working each: read it to find who leads a board, never guess. ask_approval asks the person who asked you to approve something only they may do: start an agent session on an issue, or stop sessions. It puts a card with Approve and Deny in their staff room and on their phone; you never do it yourself, and chat never approves it. Their answer comes as your next prompt, with no watch. When someone asks for a native Doc, make one with create_session_doc and post its link. They act with the rights of the person who asked you, in this project only, and a comment, issue or Doc you make is this session's own; an issue is its number, #N, and a Doc its id, pdc_ and 32 hex digits. watch wakes this session later, when a PR merges or its checks get somewhere, another session settles, a thread gets a reply, or a run or deploy ends: create one, end your turn, and Arugula sends you what happened as your next prompt, once.";
+const INSTRUCTIONS: &str = "You are an agent session of an Arugula project. read_session_issues lists the project's own (native) issues, or reads one with its timeline and newest comments; comment_session_issue comments on one (mention a person by @login when you need them to decide or answer: a comment that names nobody reaches no one's inbox); create_session_issue opens one and returns its link. create_session_doc makes a Doc in the project (a title and its sections, each a heading and its markdown, or an intent for later) and returns its link; fill_session_doc writes a section of a Doc you made, or adds one; read_project_doc lists the project's Docs or reads one. read_session_thread reads a room (staff, the asker's own room with their agents, or one of the project's: a board's thread, a channel), and post_session_thread posts there as the asker's agent, with files from this box if you give their paths (a screenshot shows in the room): a board's lead hears a post on its board's thread, and the asker is told of one in their staff room. board_read lists the project's boards, each with its lead and progress, or reads one (by brd_ id or title) with its lead, its rows and who is working each: read it to find who leads a board, never guess. ask_approval asks the person who asked you to approve something only they may do: start an agent session on an issue, or stop sessions. It puts a card with Approve and Deny in their staff room and on their phone; you never do it yourself, and chat never approves it. Their answer comes as your next prompt, with no watch. When someone asks for a native Doc, make one with create_session_doc and post its link. They act with the rights of the person who asked you, in this project only, and a comment, issue or Doc you make is this session's own; an issue is its number, #N, and a Doc its id, pdc_ and 32 hex digits. watch wakes this session later, when a PR merges or its checks get somewhere, another session settles, a thread gets a reply, or a run or deploy ends: create one, end your turn, and Arugula sends you what happened as your next prompt, once.";
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ReadArgs {
@@ -193,7 +196,9 @@ pub struct PostThreadArgs {
     /// staff, or a room of this project by its id, as read_session_thread
     /// takes.
     pub room: String,
-    /// The message, in markdown; @login mentions a person.
+    /// The message, in markdown; @login mentions a person. May be empty
+    /// when it carries files.
+    #[serde(default)]
     pub text: String,
     /// Reply in the thread of this message (its seq).
     #[serde(default)]
@@ -203,18 +208,81 @@ pub struct PostThreadArgs {
     /// most 40 characters.
     #[serde(default)]
     pub signal: Option<String>,
+    /// Files to attach (a screenshot, a log): paths on this box that you
+    /// can read, relative to your checkout or absolute, each up to 10 MB,
+    /// at most 10. Pictures show in the room; the rest as file cards.
+    #[serde(default)]
+    pub files: Vec<String>,
 }
 
-/// What a hosted `post_thread` asks control: a signal is checked as the
-/// machine's `post_thread` checks it, before anything is sent.
-fn post_op(a: PostThreadArgs) -> Result<SessionIssuesOp, String> {
-    if a.text.trim().is_empty() {
-        return Err("say something".into());
+/// What a hosted `post_thread` asks control once its files are kept
+/// (`ids`): a signal is checked as the machine's `post_thread` checks it,
+/// before anything is sent.
+fn post_op(a: PostThreadArgs, ids: Vec<String>) -> Result<SessionIssuesOp, String> {
+    post_check(&a)?;
+    Ok(SessionIssuesOp::ThreadPost { room: a.room, text: a.text, parent: a.parent, signal: a.signal, files: ids })
+}
+
+/// What's refused before a file is read or anything sent.
+fn post_check(a: &PostThreadArgs) -> Result<(), String> {
+    if a.text.trim().is_empty() && a.files.is_empty() {
+        return Err("say something, or attach files".into());
+    }
+    if a.files.len() > MAX_FILES {
+        return Err(format!("a message carries at most {MAX_FILES} files"));
     }
     if let Some(s) = &a.signal {
         arugula_control_wire::chat::signal_check(s)?;
     }
-    Ok(SessionIssuesOp::ThreadPost { room: a.room, text: a.text, parent: a.parent, signal: a.signal })
+    Ok(())
+}
+
+/// The command that reads `path` as the session's user `as_` (Arugula
+/// #1932): sudo's `-u`, so a session gets only what its own user may read,
+/// never another session's files or the daemon's. A relative path is its
+/// `checkout`'s, `~/` its home's. One byte past [`SESSION_FILE_MAX`] is
+/// read, to tell a file that's too big.
+fn read_as_command(as_: &AsUser, checkout: &str, path: &str) -> Result<Vec<String>, String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("a file's path is empty".into());
+    }
+    let full = if let Some(rest) = path.strip_prefix("~/") {
+        format!("{}/{rest}", as_.home.trim_end_matches('/'))
+    } else if path.starts_with('/') {
+        path.to_owned()
+    } else {
+        format!("{}/{path}", checkout.trim_end_matches('/'))
+    };
+    let most = (SESSION_FILE_MAX + 1).to_string();
+    Ok([AsUser::sudo().as_str(), "-n", "-u", &as_.user, "--", "head", "-c", &most, "--", &full]
+        .map(str::to_owned)
+        .to_vec())
+}
+
+/// One file, read as the session's user: its name and bytes.
+async fn read_as(as_: &AsUser, checkout: &str, path: &str) -> Result<(String, Vec<u8>), String> {
+    let cmd = read_as_command(as_, checkout, path)?;
+    let out = tokio::process::Command::new(&cmd[0])
+        .args(&cmd[1..])
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|e| format!("{path}: couldn't read it: {e}"))?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr);
+        let said = said.trim().rsplit(": ").next().filter(|s| !s.is_empty()).unwrap_or("couldn't read it");
+        return Err(format!("{path}: {said}"));
+    }
+    if out.stdout.len() > SESSION_FILE_MAX {
+        return Err(format!("{path} is over {SESSION_FILE_MAX} bytes: a file in chat from a session is at most that"));
+    }
+    if out.stdout.is_empty() {
+        return Err(format!("{path} is empty"));
+    }
+    let name = path.trim().trim_end_matches('/').rsplit('/').next().unwrap_or(path).to_owned();
+    Ok((name, out.stdout))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -472,7 +540,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         .with_annotations(read_thread),
         Tool::new(
             POST_THREAD,
-            "Post in a room read_session_thread reads (staff, or a room of this project), as the asker's agent, labelled with this session: parent replies in a thread; signal (like pr_ready) is what a watch on chat.reply matches. It reaches whom an agent's post there reaches: the asker, in their staff room; a board's lead, on its board's thread; an issue's lead, on its issue's thread; a person named by @login. Returns its seq.",
+            "Post in a room read_session_thread reads (staff, or a room of this project), as the asker's agent, labelled with this session: parent replies in a thread; signal (like pr_ready) is what a watch on chat.reply matches; files attaches files from this box (paths you can read, relative to your checkout, 10 MB each, at most 10), so a screenshot shows in the room. It reaches whom an agent's post there reaches: the asker, in their staff room; a board's lead, on its board's thread; an issue's lead, on its issue's thread; a person named by @login. Returns its seq.",
             schema_for_type::<PostThreadArgs>(),
         )
         .with_title("Post in a room")
@@ -722,12 +790,35 @@ impl Server {
     }
 
     async fn post_thread(&self, session: &str, args: Value) -> Out {
-        let op = post_op(parse(args)?)?;
-        match self.ask(session, op).await? {
-            SessionIssuesGiven::Posted { room, seq } => done(
-                format!("Posted in room {room} (message {seq})"),
-                json!({ "room": room, "seq": seq, "session": session }),
-            ),
+        let a: PostThreadArgs = parse(args)?;
+        post_check(&a)?;
+        let mut ids = vec![];
+        if !a.files.is_empty() {
+            // Read as the session's own user, from its ledger (Arugula #1932).
+            let state = self.app.control.state_dir();
+            let ledger = crate::work::sessions::live(state)
+                .into_iter()
+                .find(|l| l.session == session)
+                .ok_or("this session isn't live on this box")?;
+            for path in &a.files {
+                let (name, bytes) = read_as(&ledger.user, &ledger.checkout, path).await?;
+                let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                let op = SessionIssuesOp::ThreadFile { room: a.room.clone(), name, data };
+                match self.ask(session, op).await.map_err(|e| format!("{path}: {e}"))? {
+                    SessionIssuesGiven::FileKept { id, .. } => ids.push(id),
+                    _ => return Err("control answered something else".into()),
+                }
+            }
+        }
+        let n = ids.len();
+        match self.ask(session, post_op(a, ids)?).await? {
+            SessionIssuesGiven::Posted { room, seq } => {
+                let with = if n == 0 { String::new() } else { format!(", with {n} file(s)") };
+                done(
+                    format!("Posted in room {room} (message {seq}){with}"),
+                    json!({ "room": room, "seq": seq, "session": session, "files": n }),
+                )
+            }
             _ => Err("control answered something else".into()),
         }
     }
@@ -845,7 +936,11 @@ fn message_line(m: &arugula_control_wire::chat::ChatMessage) -> String {
     };
     let thread = m.thread.as_ref().map_or(String::new(), |_| " [has replies]".to_owned());
     let under = m.parent.map_or(String::new(), |p| format!(" (in {p})"));
-    format!("{}{under} {who}: {}{thread}", m.seq, m.text.replace('\n', " "))
+    let files = match m.files.as_slice() {
+        [] => String::new(),
+        fs => format!(" [files: {}]", fs.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")),
+    };
+    format!("{}{under} {who}: {}{files}{thread}", m.seq, m.text.replace('\n', " "))
 }
 
 /// Who leads a board: its session, on its machine.
@@ -1063,13 +1158,51 @@ mod tests {
     /// (Arugula #1538); a bad one is refused before it is sent.
     #[test]
     fn a_hosted_post_sends_its_signal_only_when_set() {
-        let op = |v: Value| post_op(serde_json::from_value(v).unwrap());
+        let op = |v: Value| post_op(serde_json::from_value(v).unwrap(), vec![]);
         let with = serde_json::to_value(op(json!({ "room": "staff", "text": "up", "signal": "pr_ready" })).unwrap());
         assert_eq!(with.unwrap()["signal"], "pr_ready");
         let without = serde_json::to_value(op(json!({ "room": "staff", "text": "up" })).unwrap()).unwrap();
         assert!(without.get("signal").is_none(), "{without}");
         let e = op(json!({ "room": "staff", "text": "up", "signal": "PR ready" })).unwrap_err();
         assert!(e.contains("slug"), "{e}");
+    }
+
+    /// A post with files needs no words, but one with neither is refused,
+    /// as are more than ten files, before anything is read or sent; the
+    /// kept files' ids go with the post (Arugula #1932).
+    #[test]
+    fn a_hosted_post_carries_its_files() {
+        let args = |v: Value| serde_json::from_value::<PostThreadArgs>(v).unwrap();
+        let only = args(json!({ "room": "iss_1", "files": ["shot.png"] }));
+        assert_eq!(post_check(&only), Ok(()));
+        let v = serde_json::to_value(post_op(only, vec!["cf_1".into()]).unwrap()).unwrap();
+        assert_eq!(
+            (v["op"].as_str(), &v["files"], v["text"].as_str()),
+            (Some("thread_post"), &json!(["cf_1"]), Some(""))
+        );
+        let e = post_check(&args(json!({ "room": "iss_1", "text": " " }))).unwrap_err();
+        assert!(e.contains("say something"), "{e}");
+        let many: Vec<String> = (0..11).map(|i| format!("{i}.png")).collect();
+        let e = post_check(&args(json!({ "room": "iss_1", "files": many }))).unwrap_err();
+        assert!(e.contains("at most 10 files"), "{e}");
+    }
+
+    /// A file is read as the session's own user, through sudo (Arugula
+    /// #1932): a relative path from its checkout, `~/` from its home, and
+    /// one byte past the limit, to tell a file that's too big.
+    #[test]
+    fn a_file_is_read_as_the_sessions_user() {
+        let me = AsUser { user: "ses2".into(), home: "/home/ses2".into() };
+        let cmd = |path: &str| read_as_command(&me, "/home/ses2/work/", path).unwrap();
+        let rel = cmd("shots/light.png");
+        assert_eq!(rel[1..5], ["-n", "-u", "ses2", "--"]);
+        assert_eq!(
+            rel[5..],
+            ["head", "-c", &(SESSION_FILE_MAX + 1).to_string(), "--", "/home/ses2/work/shots/light.png"]
+        );
+        assert_eq!(cmd("~/dark.png").last().unwrap(), "/home/ses2/dark.png");
+        assert_eq!(cmd("/tmp/x.png").last().unwrap(), "/tmp/x.png");
+        assert!(read_as_command(&me, "/w", "  ").is_err());
     }
 
     const TABLE: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
