@@ -559,6 +559,21 @@ pub const CATALOG: &[EventType] = &[
         home: Home::Cloud,
         power: Some("boards.read"),
     },
+    // Cloud emits it when a project moves to another team or to its
+    // person's own projects (Arugula #1917): zones, never names. The old
+    // zone's characters that were members of it read it too, though the
+    // project is no longer theirs to read.
+    EventType {
+        name: "project.moved",
+        meaning: "A project moved to another owner: a team, or a person's own projects, so to another zone.",
+        matches: &[
+            PROJECT,
+            m("from", "the zone it left: team:… or account:…"),
+            m("to", "the zone it joined: team:… or account:…"),
+        ],
+        home: Home::Cloud,
+        power: Some("cloud.drive"),
+    },
     EventType {
         name: "board.closed",
         meaning: "A board was closed, its goal met.",
@@ -648,6 +663,43 @@ pub const AGENT_EVENTS: &str = "/api/daemon/events";
 /// is its asker's. The Overview counts its briefing line from it.
 pub const PROJECT_EVENTS: &str = "/api/projects/{project}/events";
 
+/// A read's `scope` (Arugula #1912) when it's the calling character's
+/// zone: every project of the zone its `project` is in (aru-145: the
+/// projects one team, or one account, owns) that the session's character
+/// is a member of, each one checked as a read of it alone is. Without a
+/// scope, or with [`SCOPE_PROJECT`], a read is of `project` alone.
+pub const SCOPE_ZONE: &str = "zone";
+/// A read's `scope` when it's `project` alone: what a read without one is.
+pub const SCOPE_PROJECT: &str = "project";
+
+/// A read's `scope` as the `watch` tools take it: `None` for one project
+/// (none given, or [`SCOPE_PROJECT`]), [`SCOPE_ZONE`] for the zone.
+pub fn scope_parse(scope: Option<&str>) -> Result<Option<&'static str>, String> {
+    match scope.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(s) if s.eq_ignore_ascii_case(SCOPE_PROJECT) => Ok(None),
+        Some(s) if s.eq_ignore_ascii_case(SCOPE_ZONE) => Ok(Some(SCOPE_ZONE)),
+        Some(s) => Err(format!("scope {s}: project (the default) or zone")),
+    }
+}
+
+/// A project a zone read covered (Arugula #1912): its id and name, so each
+/// line can say whose it is, and in a digest what runs in its
+/// environments.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ZoneProject {
+    /// `prj_…`.
+    pub id: String,
+    /// Its name as people read it.
+    pub name: String,
+    /// In a digest: what runs in each of its environments now, as
+    /// [`Digest::live`] says for one project's read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub live: Vec<crate::boards::LiveEnvironment>,
+}
+
 /// How many events a read returns when it isn't told.
 pub const READ_LIMIT_DEFAULT: u32 = 50;
 /// The most one read returns.
@@ -657,8 +709,19 @@ pub const READ_LIMIT_MAX: u32 = 200;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EventsQuery {
-    /// The project's id, `prj_…`.
+    /// The project's id, `prj_…`: with [`SCOPE_ZONE`], the project whose
+    /// zone it reads.
     pub project: String,
+    /// [`SCOPE_ZONE`] (Arugula #1912): every project of `project`'s zone
+    /// that the calling session's character is a member of. None: `project`
+    /// alone. A control from before reads `project` alone, and its answer
+    /// has no [`EventsPage::zone`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// With [`SCOPE_ZONE`]: the calling session's name, by which control
+    /// finds its character (the session of its room in the zone).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
     /// Events numbered after this: 0 for the oldest the log keeps, or a
     /// page's [`EventsPage::next_after`].
     #[serde(default)]
@@ -705,6 +768,15 @@ pub struct EventsPage {
     /// had them all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gone_before: Option<u64>,
+    /// The zone read, `team:…` or `account:…`, when it was asked with
+    /// [`SCOPE_ZONE`] (Arugula #1912); None for one project's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub zone: Option<String>,
+    /// With `zone`: the projects it covered, each event's
+    /// [`EventScope::project`] one of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<ZoneProject>,
 }
 
 /// A read's `types`, from a list joined by `,` or given one by one: each
@@ -774,6 +846,7 @@ pub const DIGEST_TYPES: &[&str] = &[
     "board.closed",
     "board.wait.changed",
     "session.needs_input",
+    "project.moved",
 ];
 
 /// How many items a digest returns when it isn't told.
@@ -787,8 +860,15 @@ pub const DIGEST_FIRST_MS: u64 = 60 * 60 * 1000;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DigestQuery {
-    /// The project's id, `prj_…`.
+    /// The project's id, `prj_…`: with [`SCOPE_ZONE`], the project whose
+    /// zone it reads.
     pub project: String,
+    /// [`SCOPE_ZONE`] (Arugula #1912): across every project of `project`'s
+    /// zone that the calling session's character (by `session`) is a
+    /// member of. None: `project` alone. A control from before reads
+    /// `project` alone, and its answer has no [`Digest::zone`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
     /// A digest's [`Digest::next`]. None: the last [`DIGEST_FIRST_MS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
@@ -860,6 +940,14 @@ pub struct Digest {
     /// this, as [`EventsPage::gone_before`] says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gone_before: Option<u64>,
+    /// The zone read, when it was asked with [`SCOPE_ZONE`] (Arugula
+    /// #1912); None for one project's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+    /// With `zone`: the projects it covered, each with what runs live in
+    /// it (`live` is then empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<ZoneProject>,
 }
 
 /// A message told to the session: a post that names it, one the bus sent
@@ -891,6 +979,10 @@ pub struct DigestTold {
     pub state: String,
     /// When it was told, in milliseconds.
     pub at_ms: u64,
+    /// In a zone's digest: the project its room is in, when it's one's
+    /// (a DM's is none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 /// An event from the log, with the title of what it's about.
@@ -913,6 +1005,9 @@ pub struct DigestEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
     pub at_ms: u64,
+    /// In a zone's digest: the project it happened in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 /// The catalog's entry for a type, by its name.
@@ -1034,6 +1129,16 @@ mod tests {
     }
 
     #[test]
+    fn a_projects_move_is_a_cloud_event_a_digest_reads() {
+        let t = lookup("project.moved").expect("in the catalog");
+        let fields: Vec<&str> = t.matches.iter().map(|f| f.name).collect();
+        assert_eq!(fields, ["project", "from", "to"]);
+        assert_eq!((t.home, t.power), (Home::Cloud, Some("cloud.drive")));
+        assert!(DIGEST_TYPES.contains(&"project.moved"), "#1917");
+        assert!(data_check(&json!({ "from": "team:t", "to": "account:a", "characters": ["chr_1"] })).is_ok());
+    }
+
+    #[test]
     fn the_catalogs_names_are_unique_and_well_formed() {
         let mut seen = std::collections::HashSet::new();
         for t in CATALOG {
@@ -1063,14 +1168,14 @@ mod tests {
         assert!(read_types(["", " "]).unwrap().is_empty());
         assert!(read_types(["issue.shut"]).unwrap_err().contains("no such type"));
         assert!(read_types(["pane.exited"]).unwrap_err().contains("never in the cloud's log"));
-        let q = EventsQuery { project: "prj_1".into(), after: 3, types: None, limit: None };
+        let q = EventsQuery { project: "prj_1".into(), after: 3, ..Default::default() };
         assert_eq!(serde_json::to_value(&q).unwrap(), json!({ "project": "prj_1", "after": 3 }));
     }
 
     #[test]
     fn a_page_reads_as_a_line_an_event_and_where_to_read_on() {
         let e: Event = serde_json::from_value(closed()).unwrap();
-        let p = EventsPage { events: vec![e], next_after: 42, head: 50, gone_before: Some(40) };
+        let p = EventsPage { events: vec![e], next_after: 42, head: 50, gone_before: Some(40), ..Default::default() };
         let text = page_text(&p);
         assert!(text.starts_with("The log no longer keeps events before #40"), "{text}");
         assert!(text.contains("#42 issue.closed iss_90dd by jdoe {"), "{text}");

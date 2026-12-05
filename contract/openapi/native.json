@@ -5229,6 +5229,55 @@
         }
       }
     },
+    "/api/projects/{project}/characters": {
+      "get": {
+        "operationId": "GET_api_projects_project_characters",
+        "x-arugula-clients": [
+          "page",
+          "native"
+        ],
+        "security": [
+          {
+            "deviceSignature": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectCharacters"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/projects/{project}/docs": {
       "get": {
         "operationId": "GET_api_projects_project_docs",
@@ -10629,6 +10678,13 @@
       "ChatRooms": {
         "description": "`GET /api/chat`: every room the reader sees.",
         "properties": {
+          "chat_off": {
+            "description": "Chat is off for the reader (Arugula #1935): `rooms` are only those\nin their own scope, their personal projects' home, which needs no\nteam's chat. Only to a reader who asked with `?home=1`, whose\n`GET /api/chat/live?home=1` then streams those rooms; to the rest,\nand from a server from before, chat off is a 403 `chat_off`.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "rooms": {
             "items": {
               "$ref": "#/components/schemas/ChatRoom"
@@ -10959,6 +11015,33 @@
               "kind",
               "board",
               "text"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "`@<handle>`: a character (Arugula #1905, aru-145), the poster's\nthat's a member of the room's project; with `account`\n(`@<person>/<handle>`), that person's. `Cos` is its twin for the\nchief of staff, whose handle is `cos`.",
+            "properties": {
+              "account": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "handle": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "character",
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text",
+              "handle"
             ],
             "type": "object"
           }
@@ -14183,6 +14266,69 @@
         "required": [
           "id",
           "name"
+        ],
+        "type": "object"
+      },
+      "ProjectCharacter": {
+        "description": "One member character of a project: its row as the owner's machine knows\nit from `AGENT_CHARACTERS` (Arugula #1907), the same fields by the same\nnames, and whose it is. Never its home room: that's a DM of its owner's.",
+        "properties": {
+          "id": {
+            "description": "`chr_…`, to its owner alone (`mine`); empty to anyone else, as a\nproject's Access view keeps a character's id from a viewer. Key a\nrow by its `session`.",
+            "type": "string"
+          },
+          "mine": {
+            "default": false,
+            "description": "Whether it's the reader's own.",
+            "type": "boolean"
+          },
+          "owner": {
+            "description": "Its owner: `account:…` or `team:…`.",
+            "type": "string"
+          },
+          "owner_name": {
+            "description": "Its owner's name as people read it: a person's, or a team's.",
+            "type": "string"
+          },
+          "project": {
+            "description": "The project asked about.",
+            "type": "string"
+          },
+          "session": {
+            "description": "Its session's name for this zone, as stored: `Chief of staff ·\nprj_…` for a chief of staff from before rows.",
+            "type": "string"
+          },
+          "template": {
+            "description": "Its template's word (`cos`): its title is the template's.",
+            "type": "string"
+          },
+          "zone": {
+            "description": "The zone its session for this project serves: the project's owner,\n`team:…` or `account:…`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "template",
+          "zone",
+          "project",
+          "session",
+          "owner",
+          "owner_name"
+        ],
+        "type": "object"
+      },
+      "ProjectCharacters": {
+        "description": "[`PROJECT_CHARACTERS`]' answer: the reader's own first, then by\ntemplate and owner.",
+        "properties": {
+          "characters": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectCharacter"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "characters"
         ],
         "type": "object"
       },

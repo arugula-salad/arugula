@@ -5,10 +5,11 @@
 # release APK signed with the same key instead and sends it to testers through
 # Firebase App Distribution, for while there's no Play account.
 #   scripts/native-android-release [--firebase] [--dry-run|--no-upload]
-# The secrets come from the environment, else from Infisical (project arugula,
-# env prod, ANDROID_SECRETS_PATH, default /illogical/release), under the same
-# names: ANDROID_UPLOAD_KEYSTORE_B64 (the keystore, base64),
-# ANDROID_UPLOAD_STORE_PASSWORD, ANDROID_UPLOAD_KEY_PASSWORD,
+# The secrets come from the environment, else from Infisical (project
+# ANDROID_INFISICAL_PROJECT, default Arugula's ccb05bfb-…; env
+# ANDROID_INFISICAL_ENV, default prod; path ANDROID_SECRETS_PATH, default
+# /android-release), under the same names: ANDROID_UPLOAD_KEYSTORE_B64 (the
+# keystore, base64), ANDROID_UPLOAD_STORE_PASSWORD, ANDROID_UPLOAD_KEY_PASSWORD,
 # ANDROID_UPLOAD_KEY_ALIAS, and ANDROID_PLAY_SERVICE_ACCOUNT_JSON (Play) or
 # ANDROID_FIREBASE_SERVICE_ACCOUNT_JSON (--firebase). The keystore goes to a
 # file only this user can read, removed when the script ends; no secret goes on
@@ -18,9 +19,9 @@
 # AAB, for an upload by hand: Play takes an app's first one only in its
 # Console, before the service account can release it. versionCode is the commit count of HEAD
 # (ARUGULA_VERSION_CODE overrides it). The track is internal (ANDROID_PLAY_TRACK).
-# --firebase distributes to the tester groups ANDROID_FIREBASE_GROUPS (aliases,
-# comma-separated, default testers), with the commits since the last release
-# tag as its notes.
+# --firebase distributes the app ANDROID_FIREBASE_APP (default arugula-dev's) to
+# the tester groups ANDROID_FIREBASE_GROUPS (aliases, comma-separated, default
+# testers), with the commits since the last release tag as its notes.
 set -euo pipefail
 dry=false upload=true firebase=false
 for arg in "$@"; do
@@ -34,10 +35,13 @@ done
 root=$(cd "$(dirname "$0")/.." && pwd)
 package=io.arugula.app
 track=${ANDROID_PLAY_TRACK:-internal}
-# The Firebase app io.arugula.app in arugula-2bd0f, as app/build.gradle.kts
-# names it for push (#1436). Not a secret.
-firebase_app=${ANDROID_FIREBASE_APP:-1:115570650995:android:f0dc97dc46b5f447345f06}
+# The Android app in the Firebase project arugula-dev, which test builds go to.
+# Push stays on arugula-2bd0f (app/build.gradle.kts, #1436). Not a secret.
+firebase_app=${ANDROID_FIREBASE_APP:-1:243774790365:android:bede3fcbb604c4b98c5934}
 firebase_groups=${ANDROID_FIREBASE_GROUPS:-testers}
+infisical_project=${ANDROID_INFISICAL_PROJECT:-ccb05bfb-23a7-48ae-bcab-b1e31e438aa2}
+infisical_env=${ANDROID_INFISICAL_ENV:-prod}
+secrets_path=${ANDROID_SECRETS_PATH:-/android-release}
 
 work=$(umask 077; mktemp -d -t arugula-android-release.XXXXXX)
 trap 'rm -rf "$work"' EXIT
@@ -45,8 +49,8 @@ trap 'rm -rf "$work"' EXIT
 secret() {
   if [ -n "${!1:-}" ]; then printf '%s' "${!1}"; return; fi
   command -v infisical >/dev/null || return 0
-  infisical secrets get "$1" --projectId 16bb0f03-4f52-4d75-aaa3-089323b66601 --env prod \
-    --path "${ANDROID_SECRETS_PATH:-/illogical/release}" --plain --silent 2>/dev/null || true
+  infisical secrets get "$1" --projectId "$infisical_project" --env "$infisical_env" \
+    --path "$secrets_path" --plain --silent 2>/dev/null || true
 }
 
 if $firebase; then account=ANDROID_FIREBASE_SERVICE_ACCOUNT_JSON; else account=ANDROID_PLAY_SERVICE_ACCOUNT_JSON; fi
@@ -77,7 +81,8 @@ else
     if $firebase; then section=firebase; else section=play; fi
     {
       echo "native-android-release: missing ${missing[*]}"
-      echo "  Set them in the environment, or in Infisical (project arugula, env prod, ${ANDROID_SECRETS_PATH:-/illogical/release})"
+      echo "  Set them in the environment, or in Infisical: project $infisical_project (ANDROID_INFISICAL_PROJECT),"
+      echo "  env $infisical_env (ANDROID_INFISICAL_ENV), path $secrets_path (ANDROID_SECRETS_PATH)"
       command -v infisical >/dev/null || echo "  (the infisical CLI isn't on PATH here)"
       echo "  native/android/README.md#$section says how to make them; --dry-run builds without them."
     } >&2

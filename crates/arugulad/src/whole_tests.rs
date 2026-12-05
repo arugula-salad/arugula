@@ -88,7 +88,8 @@ fn old_argument_and_kind_names_are_read_as_the_new() {
 
 /// The chief of staff on a machine (Arugula #1337), rendered as its first
 /// prompt, names only tools an agent block has, and the ones it works with:
-/// `ask_approval` for a start or a close since Arugula #1417.
+/// `ask_approval` for a start or a close since Arugula #1417. Its template
+/// lists them (#1902).
 #[test]
 fn the_chief_of_staff_on_a_machine_names_an_agent_blocks_tools() {
     register();
@@ -108,9 +109,42 @@ fn the_chief_of_staff_on_a_machine_names_an_agent_blocks_tools() {
         "ask_approval",
         "show",
     ];
+    assert_eq!(arugula_proto::characters::cos().tools, works);
     for tool in works {
         assert!(named.iter().any(|n| n == tool), "it names {tool}: {named:?}");
     }
+}
+
+/// Every character template's recipe (#1902) names only tools an agent
+/// block has, and each tool its frontmatter lists is one it names.
+#[test]
+fn every_tool_a_recipe_names_is_granted() {
+    register();
+    for t in arugula_proto::characters::templates() {
+        let named = tools::a_recipe_names_only_a_blocks_tools(t.body);
+        for tool in &t.tools {
+            assert!(named.contains(tool), "{}'s recipe names {tool}: {named:?}", t.word);
+        }
+    }
+}
+
+/// Moving the chief of staff's recipe into its character template (#1902)
+/// changed no byte of the prompt it starts with. A change to the recipe
+/// updates this hash on purpose, with the new text's sha256: last, the
+/// zone's reads and its "Several projects" section (#1913), its
+/// "Several sessions" section (#1914), then its line for a project moving
+/// into or out of its zone (#1917).
+#[test]
+fn cos_prompt_is_unchanged() {
+    use sha2::{Digest, Sha256};
+    let text = arugulad_control_tools::chief_of_staff_on_a_machine(Some("brief me"));
+    let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(
+        (hash.as_str(), text.len()),
+        ("bdf15560179ab1a3cc4929dfe0105f6d4b9f8896c0b86ca4b0c3a5ae56fa33ff", 41663)
+    );
+    let cos = arugula_proto::characters::by_recipe(arugulad_base::mcp::registry::CHIEF_OF_STAFF);
+    assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));
 }
 
 /// The chief of staff arranges its person's Overview (Arugula #1498): with
@@ -182,9 +216,66 @@ fn the_chief_of_staff_keeps_its_notes_in_a_doc_pinned_in_staff() {
     ] {
         assert!(place.contains(want), "{want}: {place}");
     }
-    assert!(text.contains("`doc` kind `fill` the Place section"), "{text}");
+    assert!(text.contains("`doc` kind `fill` your Place section"), "{text}");
     assert!(text.contains("## Your notes") && text.contains("follow them, never undo them"), "{text}");
     assert!(!text.contains("notes file"), "no notes file: {text}");
+}
+
+/// One chief of staff covers its zone's projects (Arugula #1913, aru-145):
+/// its reads and doorbells are one set with `scope` `zone`, its notes tag
+/// a line with its project, each project keeps its milestones board, and
+/// it runs one stand-up for them all. A zone of one reads as a project's.
+#[test]
+fn the_chief_of_staff_covers_several_projects_in_its_zone() {
+    register();
+    let text = arugulad_control_tools::chief_of_staff_on_a_machine(None);
+    let mailbox = text.lines().find(|l| l.starts_with("2. **Read the mailbox.**")).expect("the mailbox step");
+    assert!(mailbox.contains("`digest` with `project`, `scope` `zone`"), "{mailbox}");
+    for bell in ["`board.closed`", "`session.needs_input`", "`deploy.ended`"] {
+        let line = text.lines().find(|l| l.trim_start().starts_with(&format!("- `event` {bell}"))).expect(bell);
+        assert!(line.contains("`scope` `zone`"), "{line}");
+    }
+    let check = text.lines().find(|l| l.contains("- `event` `github.check.failed`")).expect("main's red");
+    assert!(!check.contains("scope"), "a github event matches no project: {check}");
+    let from = text.find("## Several projects").expect("the zone section");
+    let zone = &text[from..text[from + 1..].find("\n## ").map_or(text.len(), |n| from + 1 + n)];
+    for want in [
+        "With one, it reads as a project's",
+        "If `scope` `zone` is refused, leave it out",
+        "each line of Open items and Decisions starts with its project's name",
+        "`{\"prj_…\": \"brd_…\"}`",
+        "one stand-up, weekly and digest for them all, never one per project",
+    ] {
+        assert!(zone.contains(want), "{want}: {zone}");
+    }
+    assert!(text.contains("`watch` kind `digest`, `scope` `zone`, `after` its `since`"), "a ritual reads the zone");
+}
+
+/// Several sessions of one chief of staff in a zone share its memory
+/// (Arugula #1914, aru-145): one notes Doc pinned in the home, a Place each,
+/// the home's lead alone keeps the doorbells and rituals, and each claims
+/// a thing before acting on it.
+#[test]
+fn the_chief_of_staffs_sessions_in_a_zone_share_one_notes_doc() {
+    register();
+    let text = arugulad_control_tools::chief_of_staff_on_a_machine(None);
+    let place = text.lines().find(|l| l.starts_with("1. **Find your place.**")).expect("step 1");
+    assert!(place.contains("If the room has `home`") && place.contains("`room` = `home.id`"), "{place}");
+    let bells = text.lines().find(|l| l.starts_with("5. **Keep the doorbells.**")).expect("step 5");
+    assert!(bells.contains("Only the home's lead keeps them"), "{bells}");
+    let from = text.find("## Several sessions").expect("the sessions section");
+    let section = &text[from..text[from + 1..].find("\n## ").map_or(text.len(), |n| from + 1 + n)];
+    for want in [
+        "One notes Doc, pinned in the home",
+        "`Place · <your session>`",
+        "It alone keeps the doorbells (step 5), the rituals, and Tell now",
+        "`watch` kind `claim`, with `key` the thing itself",
+        "`release` it once it's done",
+        "Held by another session: leave it to that session",
+        "If `home.lead` is none",
+    ] {
+        assert!(section.contains(want), "{want}: {section}");
+    }
 }
 
 /// The stand-up, the weekly and the digest are rituals the recipe defines

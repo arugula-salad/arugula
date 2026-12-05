@@ -150,9 +150,11 @@ struct FeedbackSheet: View {
 /// control for a one-time code with its session, and the web view posts it,
 /// in the request's body, for a web session of its own and the page. Pages
 /// off control's and the platform's hosts open in the browser. Closing it
-/// ends that web session.
+/// ends that web session. An iPhone's More opens the web's Running in it too
+/// (Arugula #1928).
 struct SettingsScreen: View {
     let control: Control
+    var page = WebPage.settings
     let close: () -> Void
     @State private var start: SettingsWebView.Start?
     @State private var problem: String?
@@ -170,7 +172,7 @@ struct SettingsScreen: View {
                 if let problem { Problem(message: problem) }
             }
             .background(Palette.void)
-            .navigationTitle("Settings")
+            .navigationTitle(page.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: width == .regular ? .topBarTrailing : .topBarLeading) {
@@ -198,8 +200,7 @@ struct SettingsScreen: View {
             var request = URLRequest(url: base.appending(path: "auth/handoff"))
             request.httpMethod = "POST"
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-            // The code is hex: nothing in it to escape.
-            request.httpBody = Data("code=\(code)&to=%2Fsettings".utf8)
+            request.httpBody = Data(handoffBody(code: code, to: page.path).utf8)
             start = .init(request: request, control: host, hosts: Set([host, await platform?.host()].compactMap { $0 }))
         } catch {
             loading = false
@@ -208,7 +209,7 @@ struct SettingsScreen: View {
     }
 }
 
-/// The web's Settings in a WKWebView, from the hand-over's request.
+/// The web's Settings (or Running) in a WKWebView, from the hand-over's request.
 struct SettingsWebView: UIViewRepresentable {
     struct Start {
         /// The hand-over: `POST /auth/handoff`, the code in its body.

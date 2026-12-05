@@ -315,6 +315,7 @@ export function ProjectSettings({ id, link }: { id: string; link?: string }) {
         <CiAlertsSetting p={p} />
         <ClaudeSpend p={p} />
         <ProjectAgents p={p} show="tokens" />
+        <ProjectAgents p={p} show="characters" />
       </Section>
       <Section id="runs" title="Runs" lede="Commands on its cloud workspaces: start one, keep its specs and their triggers, and its standing grant.">
         <RunSettings p={p} />

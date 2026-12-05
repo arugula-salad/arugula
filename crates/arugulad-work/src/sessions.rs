@@ -20,7 +20,8 @@
 //!   `park` (idle 30 minutes, `SESSION_PARK_MS`) has its transcript
 //!   archived (`hosted.archive`'s path, [`crate::hosted::archive::flush`]),
 //!   then its agent block closed and what its user left killed: that frees
-//!   the memory, and a running slot. Its user, checkout and `~/.claude`
+//!   the memory, and a running slot. Its build dirs go too (Arugula #1879:
+//!   the box's disk is its sessions'). Its user, checkout and `~/.claude`
 //!   stay. When control lists prompts for it again (only while it has a
 //!   running slot for it), the box opens a block on the same user and
 //!   checkout with the agent's session id ([`unpark`]), which loads the
@@ -175,6 +176,9 @@ const TOOL_MAX: usize = 196;
 /// The most a session's clone of a linked repo no box has may take
 /// ([`push::clone_linked`]).
 const CLONE_MAX: Duration = Duration::from_secs(300);
+/// The most a session's checkout waits for its submodules ([`submodules`]),
+/// cloud's `open/` among them, before it goes on without them.
+const SUBMODULES_MAX: Duration = Duration::from_secs(300);
 /// What a session whose block went away fails with.
 pub const BLOCK_GONE: &str = "its agent block is gone";
 /// The most of a finish step's output a turn's report carries, and its fix
@@ -346,30 +350,46 @@ pub fn good_branch(id: &str, branch: &str) -> bool {
 /// Make session `l.session`'s ledger, once: `true` only for the call that
 /// made it (fsynced).
 pub fn claim(dir: &Path, l: &AgentSessionLedger) -> bool {
-    let Some(p) = path(dir, &l.session) else { return false };
+    match made(dir, l) {
+        Ok(made) => made,
+        Err(e) => {
+            warn!(session = l.session, error = %e, "hosted: can't make a session's ledger; it isn't taken");
+            false
+        }
+    }
+}
+
+/// [`claim`], saying why it couldn't write one: `Ok(false)` when it's
+/// there already. A ledger it began and couldn't finish (a full disk)
+/// goes, so it doesn't stay behind unreadable, the session neither taken
+/// nor ever taken again (Arugula #1886).
+fn made(dir: &Path, l: &AgentSessionLedger) -> std::io::Result<bool> {
+    let Some(p) = path(dir, &l.session) else { return Ok(false) };
     let _held = LEDGER.lock().unwrap_or_else(|e| e.into_inner());
-    let made = (|| -> std::io::Result<()> {
-        crate::store::private_dir(&dir.join(super::DIR))?;
-        crate::store::private_dir(&dir.join(super::DIR).join(DIR))?;
-        let mut o = std::fs::OpenOptions::new();
-        o.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-        let mut f = o.open(&p)?;
+    crate::store::private_dir(&dir.join(super::DIR))?;
+    crate::store::private_dir(&dir.join(super::DIR).join(DIR))?;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = match o.open(&p) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let written = (|| -> std::io::Result<()> {
         f.write_all(&serde_json::to_vec_pretty(l).map_err(std::io::Error::other)?)?;
         f.sync_all()?;
         #[cfg(unix)]
         std::fs::File::open(dir.join(super::DIR).join(DIR))?.sync_all()?;
         Ok(())
     })();
-    match made {
-        Ok(()) => true,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
-        Err(e) => {
-            warn!(session = l.session, error = %e, "hosted: can't make a session's ledger; it isn't taken");
-            false
-        }
+    if let Err(e) = written {
+        drop(f);
+        let _ = std::fs::remove_file(&p);
+        return Err(e);
     }
+    Ok(true)
 }
 
 /// Change session `id`'s ledger with `f`, written and fsynced, if it's
@@ -407,7 +427,17 @@ pub fn update<T>(
 /// How many of them run now: not parked, their agent block open or about
 /// to be.
 fn running(dir: &Path) -> usize {
-    live(dir).iter().filter(|l| l.parked.is_none()).count()
+    let latest = LATEST.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+    live(dir).iter().filter(|l| runs_now(l, latest.get(&l.session))).count()
+}
+
+/// Whether session `l` takes a running slot, as control counts them: not
+/// parked, and not listed to park (`listed`, its latest word). One control
+/// parked while this box was paused is still open here until its step
+/// parks it, after a take on the same pull would have counted it (Arugula
+/// #1886).
+fn runs_now(l: &AgentSessionLedger, listed: Option<&AgentSessionWork>) -> bool {
+    l.parked.is_none() && !listed.is_some_and(|w| w.park)
 }
 
 /// The project's standing grant lets the platform have session `w` start a
@@ -514,6 +544,7 @@ pub async fn pulled(app: &Arc<App>, sessions: Vec<AgentSessionWork>) {
             update(&dir, &l.session, |now| now.grant = Some(g));
         }
     }
+    owed_cleanups(app);
     for (id, w) in &listed {
         if w.state == State::Queued.as_str() && matches!(read(&dir, id), Ok(None)) {
             take(app, w).await;
@@ -755,14 +786,27 @@ fn model_for(w: &AgentSessionWork, harness: Option<&str>) -> Option<String> {
 /// A free slot: a session user no session this box runs holds.
 fn free_slot(dir: &Path) -> Option<(AsUser, bool)> {
     let slots = slots()?;
-    let sessions = all(dir);
-    let held: BTreeSet<&str> = sessions.iter().filter(|l| l.ended.is_none()).map(|l| l.user.user.as_str()).collect();
-    let user = slots.users.iter().find(|u| !held.contains(u.user.as_str()))?;
-    // What the session before it left goes first: it waits for that.
-    if sessions.iter().any(|l| l.cleanup_owed && l.user.user == user.user) {
-        return None;
+    Some((free_user(&slots.users, &all(dir))?.clone(), slots.real))
+}
+
+/// The first of `users` no session in `sessions` holds: none that hasn't
+/// ended, nor one whose cleanup is still owed (what it left goes first).
+/// One whose cleanup is owed is passed over for the next, not waited on:
+/// as the first free user, it held up every take on the box (Arugula
+/// #1886).
+fn free_user<'a>(users: &'a [AsUser], sessions: &[AgentSessionLedger]) -> Option<&'a AsUser> {
+    users.iter().find(|u| !sessions.iter().any(|l| l.user.user == u.user && (l.ended.is_none() || l.cleanup_owed)))
+}
+
+/// Queued sessions this box was listed and is leaving for now, said once
+/// each in its log: control saw room for them, so why they wait is said
+/// here (Arugula #1886).
+static WAITS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn waits(session: &str, why: &str) {
+    if WAITS.lock().unwrap_or_else(|e| e.into_inner()).insert(session.to_owned()) {
+        info!(session, why, "hosted: a queued session waits here");
     }
-    Some((user.clone(), slots.real))
 }
 
 /// Take queued session `w` if there's a slot: its ledger, its checkout,
@@ -784,11 +828,11 @@ async fn take(app: &Arc<App>, w: &AgentSessionWork) {
     }
     let Some((user, real)) = free_slot(&dir) else {
         // Every slot is taken: it waits, listed, until one ends.
-        return;
+        return waits(&w.session, "every session user is held, or its last session's cleanup is owed");
     };
     if running(&dir) >= MAX_SESSIONS_PER_BOX {
         // Three run: it waits, listed, until one ends or parks.
-        return;
+        return waits(&w.session, "three sessions run here");
     }
     let dest = Path::new(&user.home).join("work").join(&w.session).display().to_string();
     let mut l = AgentSessionLedger {
@@ -839,8 +883,13 @@ async fn take(app: &Arc<App>, w: &AgentSessionWork) {
             SessionDetail { reason: Some(why.clone()), ..Default::default() },
         );
         l.ended = Some(why);
-        if !claim(&dir, &l) {
-            let _ = update(&dir, &l.session, |now| *now = l.clone());
+        let kept = match made(&dir, &l) {
+            Ok(true) => true,
+            Ok(false) => update(&dir, &l.session, |now| *now = l.clone()).is_some(),
+            Err(_) => false,
+        };
+        if !kept {
+            tell_unkept(app, &l);
         }
     };
     match allowed(app, w).await {
@@ -858,8 +907,11 @@ async fn take(app: &Arc<App>, w: &AgentSessionWork) {
     {
         return fail(l, why);
     }
-    if !claim(&dir, &l) {
-        return;
+    match made(&dir, &l) {
+        Ok(true) => {}
+        Ok(false) => return,
+        // Said, not left queued for control to give up on (Arugula #1886).
+        Err(e) => return fail(l, ledger_why(&e)),
     }
     info!(session = l.session, user = l.user.user, "hosted: took a session");
     // A repo the box's setup didn't clone is one linked to the project:
@@ -897,6 +949,38 @@ async fn take(app: &Arc<App>, w: &AgentSessionWork) {
         return;
     }
     follow(app, &l.session);
+}
+
+/// Why a session's ledger couldn't be made, for its failure.
+fn ledger_why(e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::StorageFull {
+        format!("this box's disk is full: {e}")
+    } else {
+        format!("its ledger: {e}")
+    }
+}
+
+/// Send `l`'s last report (its failure) to control as it is, when no
+/// ledger could keep it to send (a full disk). Tried once; a pull that
+/// lists the session again tries again.
+fn tell_unkept(app: &Arc<App>, l: &AgentSessionLedger) {
+    let Some(r) = l.events.last().map(|k| k.report.clone()) else { return };
+    let app = app.clone();
+    let id = l.session.clone();
+    crate::task::spawn(async move {
+        let got: anyhow::Result<Reported> = app.control.post_signed(WORK_SESSION_REPORT, &r).await;
+        match got {
+            Ok(Reported::Taken | Reported::Already) => {
+                info!(session = id, "hosted: said why a session can't start here")
+            }
+            Ok(Reported::Refused { why, .. }) => {
+                warn!(session = id, %why, "hosted: control refused why a session can't start here")
+            }
+            Err(e) => {
+                info!(session = id, error = %format!("{e:#}"), "hosted: why a session can't start here didn't get through")
+            }
+        }
+    });
 }
 
 /// The workspace's clone of `repo` (`owner/name`), as its setup made it.
@@ -1030,6 +1114,17 @@ async fn checkout(
             })?,
         Source::Empty => here(&["git", "init", "-q", &s], false).await.map(|_| ())?,
     }
+    // Arugula #1879: a repo whose build needs its submodules (cloud's
+    // `open/`) can't build without them.
+    if stage.join(".gitmodules").is_file() {
+        let got = tokio::time::timeout(SUBMODULES_MAX, submodules(&s))
+            .await
+            .unwrap_or_else(|_| Err(format!("it took over {} s", SUBMODULES_MAX.as_secs())));
+        if let Err(why) = got {
+            warn!(session = l.session, error = why, "hosted: a session's checkout has no submodules");
+            stale = Some(stale.unwrap_or_default() + &submodules_note(&why));
+        }
+    }
     let notes = match (notes(&stage), stale) {
         (Some(n), Some(s)) => Some(format!("{s}{n}")),
         (n, s) => n.or(s),
@@ -1056,6 +1151,25 @@ async fn checkout(
     as_user(&l.user, &["git", "-C", &d, "config", "user.email", &email]).await?;
     as_user(&l.user, &["git", "-C", &d, "switch", "-q", "-c", &l.branch]).await?;
     Ok(notes)
+}
+
+/// Fetch the staging clone `stage`'s submodules at the commits it pins,
+/// one commit deep, by this daemon's user before the clone is handed over,
+/// with no credentials (and git's own rule that a submodule never comes
+/// over `file` or `ext`): a public one (cloud's `open/`) comes, a private
+/// one fails, and the checkout goes on without them ([`submodules_note`]).
+async fn submodules(stage: &str) -> Result<(), String> {
+    here(&["git", "-C", stage, "submodule", "update", "-q", "--init", "--recursive", "--depth", "1"], false)
+        .await
+        .map(|_| ())
+}
+
+/// What the first prompt says when the checkout's submodules didn't come.
+fn submodules_note(why: &str) -> String {
+    format!(
+        "\n\n---\nThis checkout's submodules couldn't be fetched ({why}), so what builds from them won't. Say so \
+         in your answer if the work needs them."
+    )
 }
 
 /// Move the staging clone `stage` to `repo`'s default branch as it is on
@@ -1680,6 +1794,17 @@ pub async fn park(app: &Arc<App>, l: &AgentSessionLedger, block: u32, b: &Arc<dy
     app.mux.api(|r| Api::Close(block, r)).await;
     if slots().is_some_and(|s| s.real) {
         super::kill_user(&l.user.user).await;
+        // Its build dirs go (Arugula #1879): gigabytes each, on a disk the
+        // box's sessions share, and a parked session may not build again.
+        // sccache and the registry stay, so its next build is quick.
+        #[cfg(unix)]
+        match tokio::time::timeout(SWEEP_MAX, crate::build_dirs::drop_user(&l.user, false)).await {
+            Ok(Ok(gone)) => {
+                info!(session = l.session, dirs = gone.len(), "hosted: dropped a parked session's build dirs")
+            }
+            Ok(Err(e)) => warn!(session = l.session, error = e, "hosted: can't drop a parked session's build dirs"),
+            Err(_) => warn!(session = l.session, "hosted: dropping a parked session's build dirs ran out of time"),
+        }
     }
     info!(session = l.session, user = l.user.user, "hosted: parked a session: its checkout and conversation kept");
 }
@@ -2091,11 +2216,33 @@ async fn wind_down(app: &Arc<App>, l: &AgentSessionLedger, polite: bool) {
 
 /// What an ended session leaves goes: its agent, then its slot's files. Only
 /// then does its ledger stop saying that's owed.
+/// One cleanup of a session at a time: a pull's ([`owed_cleanups`]) doesn't
+/// start beside `end`'s.
 async fn clean_up(app: &App, l: &AgentSessionLedger, polite: bool) {
+    if !CLEANING.lock().unwrap_or_else(|e| e.into_inner()).insert(l.session.clone()) {
+        return;
+    }
     stop_agent(app, l, polite).await;
     let dir = app.control.state_dir();
     clean_slot(dir, l).await;
     update(dir, &l.session, |now| now.cleanup_owed = false);
+    CLEANING.lock().unwrap_or_else(|e| e.into_inner()).remove(&l.session);
+}
+
+/// Sessions whose cleanup ([`clean_up`]) is under way.
+static CLEANING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Ended sessions whose cleanup is owed and isn't under way (one cut off
+/// part way) are cleaned again, so their users free without a restart
+/// (Arugula #1886).
+fn owed_cleanups(app: &Arc<App>) {
+    let dir = app.control.state_dir();
+    let cleaning = CLEANING.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for l in all(dir).into_iter().filter(|l| l.ended.is_some() && l.cleanup_owed && !cleaning.contains(&l.session)) {
+        info!(session = l.session, "hosted: cleaning again what an ended session left");
+        let app = app.clone();
+        crate::task::spawn(async move { clean_up(&app, &l, false).await });
+    }
 }
 
 /// Stop session `l`'s agent and what its user runs. `polite`: its agent is
@@ -2115,7 +2262,7 @@ async fn stop_agent(app: &App, l: &AgentSessionLedger, polite: bool) {
 /// (who owns it: never as root, through paths the agent could have made
 /// links of): everything in it goes, its agent's config and conversations,
 /// dotfiles, shell startup files, `~/.local`, the checkout, and then the
-/// system's skeleton files come back. With `keep_caches`, its build
+/// system's skeleton files come back ([`Slots::skel`]). With `keep_caches`, its build
 /// caches stay (`~/.cache`, where a setup puts sccache's and cargo's
 /// target, and `~/.cargo`'s registry and git, its downloaded crates), so a
 /// slot's next session of the same asker doesn't build its dependencies
@@ -2126,7 +2273,7 @@ async fn fresh_home(u: &AsUser, keep_caches: bool) -> Result<(), String> {
     // agent may have taken its own write bit away), then removed; `rm -rf`
     // and `chmod -R` follow no links.
     const SCRIPT: &str = r#"set -u
-home=$1; keep=$2; shift 2
+home=$1; keep=$2; skel=$3; shift 3
 [ -d "$home" ] || exit 0
 cd -- "$home" || exit 1
 gone() { chmod -R u+rwX -- "$1" 2>/dev/null; rm -rf -- "$1"; }
@@ -2142,10 +2289,11 @@ for e in .[!.]* ..?* *; do
   fi
   gone "$e"
 done
-if [ -d /etc/skel ]; then cp -R /etc/skel/. "$home"/ 2>/dev/null || true; fi
+if [ -d "$skel" ]; then cp -R -- "$skel"/. "$home"/ 2>/dev/null || true; fi
 "#;
     let keep = if keep_caches { "1" } else { "0" };
-    as_user(u, &["sh", "-c", SCRIPT, "sh", &u.home, keep]).await.map(|_| ())?;
+    let skel = slots().map_or_else(|| crate::work::sessions::SKEL.to_owned(), |s| s.skel);
+    as_user(u, &["sh", "-c", SCRIPT, "sh", &u.home, keep, &skel]).await.map(|_| ())?;
     // Its files in the shared temporary directories, by its own name: none
     // where there's no such user, or where the slots are a test's stand-ins
     // (they run as the test's user, whose files those aren't; and the

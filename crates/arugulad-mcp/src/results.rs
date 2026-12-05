@@ -222,10 +222,13 @@ pub struct BlockOnly {
 }
 
 /// A started agent block, and, when it was started on an issue, what became
-/// of its row (#372). Without an issue it is [`BlockOnly`].
+/// of its row (#372). Without an issue it is [`BlockOnly`]. A board's issue
+/// agent on a Cloud workspace is an agent session, not a block (Arugula
+/// #1878): no `block`, and `agent_session` instead.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct StartedAgent {
-    pub block: PaneId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block: Option<PaneId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issue: Option<StartedOn>,
     /// A chief of staff (`recipe` chief-of-staff): whether it leads the
@@ -236,6 +239,25 @@ pub struct StartedAgent {
     /// holds for its project (Arugula #836).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mcp: Option<StartedMcp>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_session: Option<StartedSession>,
+}
+
+/// A board's issue agent started as an agent session on a Cloud workspace
+/// (Arugula #1804, #1878): its `ses_…` (none: it didn't start, and `said`
+/// says why), the Cloud workspace's name, the row it's on (`board`, `issue`), the
+/// issue's thread (`room`), and how to follow it (`follow`).
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct StartedSession {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    pub cloud_workspace: String,
+    pub board: String,
+    pub issue: String,
+    pub room: String,
+    pub said: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follow: Option<String>,
 }
 
 /// A chief of staff just started (Arugula #1338): its project, the name of
@@ -243,6 +265,10 @@ pub struct StartedAgent {
 /// the project, said.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct StartedChief {
+    /// Its character's `chr_…` (Arugula #1907), when Arugula cloud gave its
+    /// row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub character: Option<String>,
     pub project: String,
     pub session: String,
     pub lead: bool,
@@ -555,7 +581,10 @@ mod tests {
             json!({ "pane": 7, "tab": "its tab", "chat": "c1", "position": null }),
         );
         shaped(BlockOnly { block: 9 }, json!({ "block": 9 }));
-        shaped(StartedAgent { block: 9, issue: None, chief_of_staff: None, mcp: None }, json!({ "block": 9 }));
+        shaped(
+            StartedAgent { block: Some(9), issue: None, chief_of_staff: None, mcp: None, agent_session: None },
+            json!({ "block": 9 }),
+        );
         same(PortOpened { block: 9, port: 3000 }, json!({ "block": 9, "port": 3000 }));
         same(Screen { pane: 7, text: "hi".into() }, json!({ "pane": 7, "text": "hi" }));
         shaped(

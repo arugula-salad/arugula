@@ -255,34 +255,84 @@ test.describe("on a computer", () => {
     await expect(head).toContainText("no one leads it");
   });
 
-  test("with no staff room in a personal project, the chief of staff's tab says what to do instead of Start; a team's project keeps Start (Arugula #1727)", async ({ page }) => {
+  test("with no staff room in a personal project, the chief of staff's tab is Start, for all of the person's personal projects; a team's project keeps its own (Arugula #1909)", async ({ page }) => {
     await overview(page);
     const panel = page.locator("[data-kit=panel]");
     const mine = { id: P, name: "Arugula", owner: { kind: "personal", account: "a1" } };
     await page.evaluate((mine) => (window as unknown as { __projects(p: unknown[]): void }).__projects([mine]), mine);
     await chatOn(page);
     const start = panel.locator("[data-ov-staff-start]");
-    await expect(start.locator("[data-ov-staff-personal]")).toHaveText(
-      "A chief of staff needs a team project, and this one is personal. Make a team with Make a team… in your account menu (one person is fine), move this project into it with Move… in its settings, then start the chief of staff again.",
-    );
-    await expect(start.locator("[data-ov-staff-go]")).toHaveCount(0);
-    // Make a team for this project… asks for its name, moving this one in (Arugula #1709).
-    await start.locator("[data-ov-staff-new-team]").click();
-    const make = page.locator("[data-new-team]");
-    await expect(make.locator("[data-new-team-move]")).toBeChecked();
-    await expect(make).toContainText("Move Arugula into it");
-    await make.getByRole("button", { name: "Cancel" }).click();
-    await expect(make).toHaveCount(0);
-    // Moved into a team: Start is back.
+    await expect(start.locator("[data-ov-staff-about]")).toContainText("An agent that keeps up with your personal projects for you");
+    await expect(start.locator("[data-ov-staff-go]")).toBeVisible();
+    // Its home is the one of all the reader's personal projects: its room
+    // is in place of Start.
+    await page.evaluate(() => {
+      const room = { id: "dm_home", kind: "dm", team: null, name: "Chief of staff · Personal", machine: null, machine_name: null, target: null, project: "personal", with: null, others: [], private: false, last: 1, read: 0, unread: 1, mentions: 0, wants: 1, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true };
+      const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+      const before = window.fetch;
+      window.fetch = async (input, init) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+        if (url.pathname === "/api/chat/rooms/dm_home/messages") return json({ room, messages: [], more: false });
+        return before(input, init);
+      };
+      const c = (window as unknown as { __chat: { rooms: unknown[]; emit(): void } }).__chat;
+      c.rooms = [...c.rooms, room];
+      c.emit();
+    });
+    await expect(panel.locator('[data-ov-staff="dm_home"]')).toBeVisible();
+    await expect(start).toHaveCount(0);
+    await page.evaluate(() => {
+      const c = (window as unknown as { __chat: { rooms: { id: string }[]; emit(): void } }).__chat;
+      c.rooms = c.rooms.filter((r) => r.id !== "dm_home");
+      c.emit();
+    });
+    // Moved into a team: still Start, for that project.
     const team = { ...mine, owner: { kind: "team", id: "t", name: "Crew" } };
     await page.evaluate((team) => {
       const w = window as unknown as { __projects(p: unknown[]): void; __chat: { emit(): void } };
       w.__projects([team]);
       w.__chat.emit();
     }, team);
-    await expect(start.locator("[data-ov-staff-personal]")).toHaveCount(0);
-    await expect(start.locator("[data-ov-staff-new-team]")).toHaveCount(0);
+    await expect(start.locator("[data-ov-staff-about]")).toContainText("An agent that keeps up with this project for you");
     await expect(start.locator("[data-ov-staff-go]")).toBeVisible();
+  });
+
+  test("with chat off, a personal project's chief of staff's tab is still Start, then the home's room control lists; a team's project says chat is off (Arugula #1935)", async ({ page }) => {
+    await overview(page);
+    const panel = page.locator("[data-kit=panel]");
+    const mine = { id: P, name: "Arugula", owner: { kind: "personal", account: "a1" } };
+    await page.evaluate((mine) => (window as unknown as { __projects(p: unknown[]): void }).__projects([mine]), mine);
+    await page.waitForFunction(() => (window as unknown as { __chat?: { on: boolean | null } }).__chat?.on === false);
+    const start = panel.locator("[data-ov-staff-start]");
+    await expect(start.locator("[data-ov-staff-go]")).toBeVisible();
+    await expect(panel.locator("[data-panel-chat-off]")).toHaveCount(0);
+    // Control says chat is off, and lists the reader's home all the same.
+    await page.evaluate(async () => {
+      const room = { id: "dm_home", kind: "dm", team: null, name: "Chief of staff · Personal", machine: null, machine_name: null, target: null, project: "personal", with: null, others: [], private: false, last: 1, read: 0, unread: 1, mentions: 0, wants: 1, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true };
+      const said = [{ seq: 1, at: Date.now() - 60_000, author: "acct_me", name: "Me's agent on geek", text: "Your personal projects are quiet.", quote: null, pane: null, mentions: [], edited: null, deleted: null, imported: null, agent: { machine: "m_geek", machine_name: "geek" }, reactions: [], files: [], pinned: false, also: false }];
+      const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+      const before = window.fetch;
+      window.fetch = async (input, init) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+        // Only a page that asks for it (`?home=1`): the rest still hear 403 `chat_off`.
+        if (url.pathname === "/api/chat" && url.searchParams.get("home") === "1") return json({ rooms: [room], threads_unread: 0, threads_mentions: 0, threads_by_room: [], chat_off: true });
+        if (url.pathname === "/api/chat/rooms/dm_home/messages") return json({ room, messages: said, more: false });
+        return before(input, init);
+      };
+      await (window as unknown as { __chat: { check(): Promise<void> } }).__chat.check();
+    });
+    await expect(panel.locator('[data-ov-staff="dm_home"]')).toContainText("Your personal projects are quiet.");
+    await expect(start).toHaveCount(0);
+    // Chat stays off for the rest.
+    expect(await page.evaluate(() => (window as unknown as { __chat: { on: boolean | null } }).__chat.on)).toBe(false);
+    // A team's project: the home isn't its room, and its chat is off.
+    await page.evaluate((team) => {
+      const w = window as unknown as { __projects(p: unknown[]): void; __chat: { emit(): void } };
+      w.__projects([team]);
+      w.__chat.emit();
+    }, { ...mine, owner: { kind: "team", id: "t", name: "Crew" } });
+    await expect(panel.locator("[data-panel-chat-off]")).toBeVisible();
+    await expect(start).toHaveCount(0);
   });
 
   test("with no staff room, the chief of staff's tab is Start: what it does and this computer to run it on; Start calls start_agent there, and the tab becomes its room with its head (Arugula #1341)", async ({ page }) => {
@@ -303,7 +353,7 @@ test.describe("on a computer", () => {
     const host = await suiteHost(page);
     await expect(start.locator("[data-ov-staff-machine-one]")).toHaveText(`On ${host} (this computer)`);
 
-    // Start asks the machine, over this page's connection to it, as its owner: start_agent, recipe chief-of-staff, in the project.
+    // Start asks the machine, over this page's connection to it, as its owner: start_agent, character cos, in the project.
     const calls: unknown[] = [];
     page.on("request", (r) => void (new URL(r.url()).pathname === "/api/mcp/call" && calls.push(r.postDataJSON())));
     // This daemon has joined no Arugula cloud, so it can't choose the project: it says so, and nothing starts.
@@ -312,7 +362,7 @@ test.describe("on a computer", () => {
     await start.locator("[data-ov-staff-go]").click();
     await expect(start.locator("[data-ov-staff-failed]")).toBeVisible();
     await expect(start.locator("[data-ov-staff-failed]")).not.toBeEmpty();
-    expect(calls).toEqual([{ tool: "start_agent", arguments: { agent: "claude", recipe: "chief-of-staff", project: P, prompt: "" }, client: "Overview" }]);
+    expect(calls).toEqual([{ tool: "start_agent", arguments: { agent: "claude", character: "cos", recipe: "chief-of-staff", project: P, prompt: "" }, client: "Overview" }]);
     expect(await paneCount()).toBe(before);
     await expect(start.locator("[data-ov-staff-go]")).toBeEnabled();
 
@@ -458,7 +508,7 @@ test.describe("on a computer", () => {
     await restart.locator("[data-ov-staff-restart-go]").click();
     await restart.locator("[data-ov-staff-allow]").click();
     await expect.poll(() => calls.map((c) => c.tool)).toEqual(["start_agent"]);
-    expect(calls[0].arguments).toEqual({ agent: "claude", recipe: "chief-of-staff", project: P, prompt: "" });
+    expect(calls[0].arguments).toEqual({ agent: "claude", character: "cos", recipe: "chief-of-staff", project: P, prompt: "" });
     expect(await page.evaluate(() => (window as unknown as { __asked: string[] }).__asked)).toEqual(["laptop"]);
     await expect.poll(lead).toEqual({ machine: "m_laptop", machine_name: "laptop", session: "Chief of staff · Arugula" });
     await expect(head).toHaveAttribute("data-panel-state", "idle");

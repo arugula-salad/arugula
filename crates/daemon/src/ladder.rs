@@ -168,9 +168,14 @@ pub async fn start_session(app: &Arc<App>, ask: Ask, workspace: &str) -> Result<
     let Some(machine) = w.machine.clone() else {
         return Err(format!("{} hasn't made its box yet ({}): wait until it's ready", w.name, w.state));
     };
+    // Asleep, the platform's job for the session wakes its box, and the
+    // box takes it once it's up (Arugula #1876): the start says so.
+    let mut asleep =
+        matches!(w.state.as_str(), "paused" | "waking") || (w.state == "ready" && !machine_online(app, &machine).await);
     // Opening it wakes one whose daemon didn't dial in once more, disk and
     // all; control answers `failed` still when that's not it.
     if w.state == "failed" {
+        asleep = true;
         let path = format!("/api/projects/{}/workspaces/{}", w.project, w.id);
         let v = app.control.cloud(Method::GET, &path, None).await.map_err(|e| e.to_string())?;
         if v["state"] == "failed" {
@@ -233,7 +238,42 @@ pub async fn start_session(app: &Arc<App>, ask: Ask, workspace: &str) -> Result<
             "Arugula cloud started it before it knew a board's ticket: it runs where the project's agents run, and isn't counted under the board's grant".into(),
         );
     }
+    if s.session.is_some() && s.workspace.is_some() && asleep {
+        said.push(waking(&w.name));
+    }
     Ok(SessionStarted { workspace: s.workspace.unwrap_or(w.name), session: s.session, room: s.room, said })
+}
+
+/// The Cloud workspace a board start's `to` names, by name or `hw_…` id
+/// (Arugula #1876): a board's issue agent there is an agent session, so
+/// the start takes [`start_session`]'s path, not a block on its box, which
+/// refuses another account's ticket. `None`: `to` is this machine, or no
+/// workspace of the person's (or control didn't answer).
+pub async fn workspace_named(app: &Arc<App>, to: &str) -> Option<String> {
+    let e = app.control.enrolled()?;
+    let to = to.trim();
+    if to.is_empty() || to == e.keys.id() || to == app.hosts.name() {
+        return None;
+    }
+    crate::mcp::hosted::find_workspace(&app.control, to).await.ok().map(|w| w.id)
+}
+
+/// Whether control says machine `id` is online now. Not known (control
+/// didn't answer, or doesn't list it) is online: it says nothing then.
+async fn machine_online(app: &Arc<App>, id: &str) -> bool {
+    match crate::peer::machines(&app.control).await {
+        Ok(ms) => ms.iter().find(|m| m.id == id).is_none_or(|m| m.online),
+        Err(_) => true,
+    }
+}
+
+/// What a start on workspace `name` says when its box was asleep (Arugula
+/// #1876): the session waits, queued, while the platform wakes the box,
+/// and a box that never takes it fails it, which frees its slot.
+fn waking(name: &str) -> String {
+    format!(
+        "{name} is waking: its session is queued and starts once the box is up, usually in a minute or two. Its thread says when; a box that doesn't take it in 15 minutes fails it, and its slot under the grant is freed"
+    )
 }
 
 /// Tell control the start with ticket `jti` for `board` opened no agent

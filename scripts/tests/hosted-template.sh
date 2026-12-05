@@ -2,8 +2,8 @@
 # Tests scripts/ci-hosted-template's dry run (M266, Arugula #201): a
 # release builds one E2B template per workspace size from one context,
 # `arugula-workspace` (small: 2 vCPU, 2048 MiB) and
-# `arugula-workspace-large` (8 vCPU, 8192 MiB), each tagged with the
-# release; ARUGULA_TEMPLATE_SIZES builds only some, and a size that isn't
+# `arugula-workspace-large` (8 vCPU, 8192 MiB, 25600 MiB free disk,
+# Arugula #1899), each tagged with the release; ARUGULA_TEMPLATE_SIZES builds only some, and a size that isn't
 # one stops it before anything is built.
 #
 # `node`, `npm` and `file` are stand-ins on PATH, so it needs no network,
@@ -46,19 +46,19 @@ dry() {
 dry env
 said=$(sed "s|^[^ ]* ||" "$work/node.log")
 want="arugula-workspace v0.0.1 --cpus 2 --memory-mb 2048 --dry-run
-arugula-workspace-large v0.0.1 --cpus 8 --memory-mb 8192 --dry-run"
+arugula-workspace-large v0.0.1 --cpus 8 --memory-mb 8192 --min-free-disk-mb 25600 --dry-run"
 if [ "$said" = "$want" ]; then
-  ok "a dry run builds both sizes: arugula-workspace 2/2048 and arugula-workspace-large 8/8192"
+  ok "a dry run builds both sizes: arugula-workspace 2/2048 and arugula-workspace-large 8/8192 with 25600 MiB free disk"
 else
   bad "a dry run asked: $said"
 fi
-grep -qF 'would build arugula-workspace-large:v0.0.1 (large: 8 vCPU, 8192 MiB) from:' "$work/err" ||
+grep -qF 'would build arugula-workspace-large:v0.0.1 (large: 8 vCPU, 8192 MiB, 25600 MiB free disk) from:' "$work/err" ||
   bad "it doesn't say what it would build: $(cat "$work/err")"
 [ "$(wc -l <"$work/out" | tr -d ' ')" = 2 ] || bad "not one answer per template: $(cat "$work/out")"
 
 dry env ARUGULA_TEMPLATE_SIZES=large ARUGULA_TEMPLATE_NAME=arugula-workspace-test
 said=$(sed "s|^[^ ]* ||" "$work/node.log")
-if [ "$said" = "arugula-workspace-test-large v0.0.1 --cpus 8 --memory-mb 8192 --dry-run" ]; then
+if [ "$said" = "arugula-workspace-test-large v0.0.1 --cpus 8 --memory-mb 8192 --min-free-disk-mb 25600 --dry-run" ]; then
   ok "ARUGULA_TEMPLATE_SIZES builds only some, under a test's name"
 else
   bad "large alone asked: $said"
@@ -81,11 +81,18 @@ if [ -n "$real_node" ] && [ -d "$here/node_modules/e2b" ] && command -v jq >/dev
   cp "$here/Dockerfile" "$here/ready" "$here/start" "$here/arugulad.service" "$here/arugulad.json" "$here/tools" "$work/ctx"/
   cp "$work/dist/arugulad" "$work/dist/arugula" "$work/ctx"/
   got=$(env -u E2B_API_KEY "$real_node" "$here/template.mjs" "$work/ctx" arugula-workspace-large v0.0.1 \
-    --cpus 8 --memory-mb 8192 --dry-run | jq -c '[.name, .tag, .cpuCount, .memoryMB, (.steps | type)]')
-  if [ "$got" = '["arugula-workspace-large","v0.0.1",8,8192,"object"]' ]; then
+    --cpus 8 --memory-mb 8192 --min-free-disk-mb 25600 --dry-run | jq -c '[.name, .tag, .cpuCount, .memoryMB, .minFreeDiskMb, (.steps | type)]')
+  if [ "$got" = '["arugula-workspace-large","v0.0.1",8,8192,25600,"object"]' ]; then
     ok "template.mjs's dry run says the size it builds"
   else
     bad "template.mjs's dry run: $got"
+  fi
+  got=$(env -u E2B_API_KEY "$real_node" "$here/template.mjs" "$work/ctx" arugula-workspace v0.0.1 \
+    --cpus 2 --memory-mb 2048 --dry-run | jq -c '.minFreeDiskMb')
+  if [ "$got" = null ]; then
+    ok "without --min-free-disk-mb it asks E2B for its default disk"
+  else
+    bad "template.mjs asked for disk unasked: $got"
   fi
   if "$real_node" "$here/template.mjs" "$work/ctx" x v1 --cpus two --dry-run >/dev/null 2>&1; then
     bad "template.mjs took --cpus two"

@@ -17,7 +17,7 @@ import { go, pathOf, useRoute, type Route } from "./router";
 import { usePlatformApi } from "../shared/platform-api";
 import { controlOrigin, session } from "./session";
 import { openStatusPage, statusPage } from "./status-page";
-import { signOut } from "./signin";
+import { signInAsSomeoneElse, signOut } from "./signin";
 import { openPlatformFeedback } from "./feedback";
 import { names, roomTitle } from "./links";
 import { settingsPlaces } from "./settings/scopes";
@@ -193,8 +193,10 @@ export function AccountButton() {
       // Arugula #1240: straight to control, as the person signed in.
       { label: "Send feedback…", run: openPlatformFeedback },
       "separator",
-      // This page only: the hub's session, on control's page, stays.
-      { label: "Sign out of this page", run: () => void signOut().then(() => location.reload()) },
+      // Arugula #1872: out of the hub too, and GitHub asks which account.
+      { label: "Sign in as someone else", attrs: { "data-switch-account": "" }, run: () => void signInAsSomeoneElse(controlOrigin()) },
+      // Out of the hub too (Arugula #1872): signing in again here asks.
+      { label: "Sign out", run: () => void signOut(true).then(() => location.reload()) },
     ];
     openMenu({ clientX: phone ? at.right : at.right + 4, clientY: phone ? at.bottom + 4 : at.top, preventDefault: () => e.preventDefault() }, items, e.currentTarget as HTMLElement);
   };

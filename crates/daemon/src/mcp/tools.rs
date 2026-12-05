@@ -518,11 +518,11 @@ impl<'a> Call<'a> {
             Err(e) => e,
         };
         let Some(me) = self.me() else { return Err(refused) };
-        let Some(chief) = crate::chief::of(self.app, me).await else { return Err(refused) };
+        let Some(chief) = crate::chief::of(self.app, me, crate::chief::Alone::Read).await else { return Err(refused) };
         let Some(p) = self.panes().await.into_iter().find(|p| p.info.id == pane) else { return Err(refused) };
         let key = format!("read:%{pane}");
         let dir = self.app.control.state_dir();
-        if crate::chief::allow(dir, crate::chief::Alone::Read, &key)? == crate::chief::Allowed::Yes {
+        if crate::chief::allow(dir, &chief, crate::chief::Alone::Read, &key)? == crate::chief::Allowed::Yes {
             let did = format!("read {}'s output", crate::chief::named(&p));
             crate::chief::record(self.app, &chief, crate::chief::Alone::Read, &key, &did).await;
         }

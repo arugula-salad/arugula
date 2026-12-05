@@ -509,19 +509,266 @@ pub fn chief_session(project: &str) -> String {
     format!("{CHIEF_OF_STAFF} · {project}")
 }
 
-/// The project a chief of staff's session name is by, or `None` for any
-/// other session's name (web's `chiefProject`).
-pub fn chief_project(session: &str) -> Option<&str> {
+/// The template every legacy character session name is of: only the chief
+/// of staff's was named before characters had rows.
+pub const LEGACY_TEMPLATE: &str = "cos";
+
+/// A character's session named before characters had rows (Arugula
+/// #1906): `Chief of staff · prj_…`, a chief of staff's, by its project.
+/// Its template's word ([`LEGACY_TEMPLATE`]) and its project, or `None`
+/// for any other session's name (web's `chiefProject`). Cloud backfilled
+/// a row for each (#1903), so such a name maps to that row's character.
+pub fn legacy_character(session: &str) -> Option<(&'static str, &str)> {
     let p = session.strip_prefix(CHIEF_OF_STAFF)?.strip_prefix(" · ")?;
     let id = p.strip_prefix("prj_")?;
-    (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())).then_some(p)
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())).then_some((LEGACY_TEMPLATE, p))
+}
+
+/// A character's row as its owner's machine starts it (Arugula #1907,
+/// aru-145): `POST` an [`AgentCharacterOpen`], through the owner's grant
+/// over their DMs as `chat::agent_staff_room` is, answered an
+/// [`AgentCharacter`]. The owner's live character of the template is found,
+/// or made the first time, with its home in the project, as the staff room
+/// is made for a chief of staff.
+pub const AGENT_CHARACTERS: &str = "/api/daemon/characters";
+
+/// [`AGENT_CHARACTERS`]' body: the template (`cos`) and the project it
+/// starts for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AgentCharacterOpen {
+    pub template: String,
+    pub project: String,
+}
+
+/// [`AGENT_CHARACTERS`]' answer: the character's row, what the daemon keys
+/// its session by, and the room it leads for the project, with its lead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AgentCharacter {
+    /// `chr_…`.
+    pub id: String,
+    /// Its template's word.
+    pub template: String,
+    /// The zone the room serves: its project's owner, `team:…` or
+    /// `account:…`.
+    pub zone: String,
+    /// The project its room is in.
+    pub project: String,
+    /// Its session's name there, as stored: `Chief of staff · prj_…` for a
+    /// chief of staff.
+    pub session: String,
+    pub room: crate::chat::AgentRoom,
+}
+
+/// A character's credential (Arugula #1910, aru-145): a short-lived token
+/// for one (character, zone), so the platform checks the character's
+/// grants on its session's calls, not the machine's. The machine that
+/// leads the character's room in the zone, under the session's name,
+/// `POST`s a [`CharacterCredentialAsk`], signed as itself, and is answered
+/// a [`CharacterCredential`]. One is live per (character, zone, session):
+/// a new one revokes the one before, wherever it was minted, so a session
+/// that moved leaves the old machine nothing, while the character's other
+/// sessions in the zone (Arugula #1914) keep theirs.
+pub const CHARACTER_CREDENTIALS: &str = "/api/daemon/characters/credentials";
+
+/// Revoke a (character, zone)'s live credential, minted for this machine:
+/// `POST` a [`CharacterCredentialRevoke`]. Its session stood down or
+/// closed. Again changes nothing.
+pub const CHARACTER_CREDENTIALS_REVOKE: &str = "/api/daemon/characters/credentials/revoke";
+
+/// The header a character's session's calls to control carry its
+/// credential in. It's only good on a request signed by the machine it was
+/// minted for, and control refuses a bad one ([`CHARACTER_REFUSED`]): it
+/// never falls back to the machine's grants.
+pub const CHARACTER_HEADER: &str = "x-arugula-character";
+
+/// Why control refused a call's character credential (401): unknown,
+/// expired, revoked, or minted for another machine. Mint again.
+pub const CHARACTER_REFUSED: &str = "character_credential";
+
+/// [`CHARACTER_CREDENTIALS`]' body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CharacterCredentialAsk {
+    /// `chr_…`.
+    pub character: String,
+    /// The zone its session serves: `team:…` or `account:…`.
+    pub zone: String,
+    /// Its session's name, as its row has it: this machine leads the
+    /// character's room in the zone by it.
+    pub session: String,
+}
+
+/// [`CHARACTER_CREDENTIALS`]' answer. The token is shown once: control
+/// keeps its hash.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CharacterCredential {
+    /// `chc_…`: what [`CHARACTER_HEADER`] carries.
+    pub token: String,
+    /// When it stops, in ms since the epoch.
+    pub expires_at: u64,
+}
+
+/// Never the token itself, in a log or a panic.
+impl std::fmt::Debug for CharacterCredential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CharacterCredential").field("token", &"chc_…").field("expires_at", &self.expires_at).finish()
+    }
+}
+
+/// [`CHARACTER_CREDENTIALS_REVOKE`]' body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CharacterCredentialRevoke {
+    pub character: String,
+    pub zone: String,
+    /// The session that stood down or closed (Arugula #1914): only its
+    /// credential goes. None from a daemon from before: the (character,
+    /// zone)'s that this machine holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+}
+
+/// A character's claim on a piece of work (Arugula #1914, aru-145): when it
+/// runs as several sessions in one zone, sharing its notes, one claims a
+/// thing (an issue, a PR, a board, a post) before it acts on it, so two of
+/// them never act on the same thing. `POST` a [`CharacterClaimAsk`] with the
+/// session's character credential ([`CHARACTER_HEADER`]), answered a
+/// [`CharacterClaim`]. Keyed by (character, key): the first session to
+/// claim it holds it until it lapses or lets it go, and the same session
+/// claiming again renews it. A call that isn't a character's is refused.
+pub const CHARACTER_CLAIMS: &str = "/api/daemon/characters/claims";
+
+/// The longest key a claim takes, in bytes.
+pub const CLAIM_KEY_MAX: usize = 200;
+
+/// How long a claim holds unless told: an hour.
+pub const CLAIM_FOR_DEFAULT_MS: u64 = 60 * 60 * 1000;
+
+/// The longest a claim holds: a day.
+pub const CLAIM_FOR_MAX_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// [`CHARACTER_CLAIMS`]' body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CharacterClaimAsk {
+    /// What it claims, trimmed, at most [`CLAIM_KEY_MAX`] bytes: the thing
+    /// itself, as `#12`, `owner/repo#34`, `brd_…` or a post's room and seq.
+    pub key: String,
+    /// How long it holds, in ms: [`CLAIM_FOR_DEFAULT_MS`] unless given, at
+    /// most [`CLAIM_FOR_MAX_MS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_ms: Option<u64>,
+    /// Let go of the session's own claim instead. Another session's is
+    /// left as it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub release: bool,
+}
+
+/// [`CHARACTER_CLAIMS`]' answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CharacterClaim {
+    pub key: String,
+    /// Whether the calling session holds it now: claimed or renewed. False
+    /// when another holds it, and after a release.
+    pub claimed: bool,
+    /// The session that holds it, the caller's own included; none once
+    /// it's let go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<crate::chat::ChatRoomLead>,
+    /// When the claim lapses, in ms since the epoch; 0 when none holds it.
+    #[serde(default)]
+    pub until: u64,
+}
+
+/// A claim's `for_ms`, as control holds it: the default when none is
+/// given, at least a minute and at most [`CLAIM_FOR_MAX_MS`].
+pub fn claim_for_ms(asked: Option<u64>) -> u64 {
+    asked.unwrap_or(CLAIM_FOR_DEFAULT_MS).clamp(60_000, CLAIM_FOR_MAX_MS)
+}
+
+/// A claim's `for` as an agent says it: a number and m or h, like `30m`,
+/// from a minute to [`CLAIM_FOR_MAX_MS`].
+pub fn claim_for_word(word: &str) -> Result<u64, String> {
+    let w = word.trim();
+    let (n, unit) = w.split_at(w.find(|c: char| !c.is_ascii_digit()).unwrap_or(w.len()));
+    let n: u64 = n.parse().map_err(|_| format!("for {w}: a number and m or h, like 30m"))?;
+    let ms = match unit.trim() {
+        "m" => n * 60_000,
+        "h" => n * 3_600_000,
+        _ => return Err(format!("for {w}: a number and m or h, like 30m")),
+    };
+    match ms {
+        ms if ms < 60_000 => Err(format!("for {w}: at least 1m")),
+        ms if ms > CLAIM_FOR_MAX_MS => Err(format!("for {w}: at most 24h")),
+        ms => Ok(ms),
+    }
+}
+
+/// A claim's key as control keeps it: trimmed, not empty, at most
+/// [`CLAIM_KEY_MAX`] bytes, or why not.
+pub fn claim_key(key: &str) -> Result<&str, String> {
+    match key.trim() {
+        "" => Err("give key: what you claim, as #12, owner/repo#34, brd_… or a room and seq".into()),
+        k if k.len() > CLAIM_KEY_MAX => Err(format!("key is {} bytes: at most {CLAIM_KEY_MAX}", k.len())),
+        k => Ok(k),
+    }
+}
+
+/// The characters that are members of a project (Arugula #1908, aru-145):
+/// `GET` answers a [`ProjectCharacters`], each a character that holds live
+/// grants over the project, to anyone who reads it. The Overview's tabs,
+/// the fleet's rows and a session's label read it, so none of them parses
+/// a session's name.
+pub const PROJECT_CHARACTERS: &str = "/api/projects/{project}/characters";
+
+/// [`PROJECT_CHARACTERS`]' answer: the reader's own first, then by
+/// template and owner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ProjectCharacters {
+    pub characters: Vec<ProjectCharacter>,
+}
+
+/// One member character of a project: its row as the owner's machine knows
+/// it from `AGENT_CHARACTERS` (Arugula #1907), the same fields by the same
+/// names, and whose it is. Never its home room: that's a DM of its owner's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ProjectCharacter {
+    /// `chr_…`, to its owner alone (`mine`); empty to anyone else, as a
+    /// project's Access view keeps a character's id from a viewer. Key a
+    /// row by its `session`.
+    pub id: String,
+    /// Its template's word (`cos`): its title is the template's.
+    pub template: String,
+    /// The zone its session for this project serves: the project's owner,
+    /// `team:…` or `account:…`.
+    pub zone: String,
+    /// The project asked about.
+    pub project: String,
+    /// Its session's name for this zone, as stored: `Chief of staff ·
+    /// prj_…` for a chief of staff from before rows.
+    pub session: String,
+    /// Its owner: `account:…` or `team:…`.
+    pub owner: String,
+    /// Its owner's name as people read it: a person's, or a team's.
+    pub owner_name: String,
+    /// Whether it's the reader's own.
+    #[serde(default)]
+    pub mine: bool,
 }
 
 /// A session's name as people read it (web's `sessionLabel`): a chief of
 /// staff's by its project's name, when `project_name` knows it; any other
 /// as it is. Display only: match and route by the name itself.
 pub fn session_label(session: &str, project_name: impl FnOnce(&str) -> Option<String>) -> String {
-    let name = chief_project(session).and_then(project_name);
+    let name = legacy_character(session).and_then(|(_, p)| project_name(p));
     match name.as_deref().map(str::trim) {
         Some(n) if !n.is_empty() => format!("{CHIEF_OF_STAFF} · {n}"),
         _ => session.to_owned(),
@@ -1518,17 +1765,35 @@ pub struct AgentSessionsWaited {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_claim_holds_a_minute_to_a_day() {
+        assert_eq!(claim_for_ms(None), CLAIM_FOR_DEFAULT_MS);
+        assert_eq!(claim_for_ms(Some(1)), 60_000);
+        assert_eq!(claim_for_ms(Some(u64::MAX)), CLAIM_FOR_MAX_MS);
+        assert_eq!(claim_for_word(" 30m "), Ok(30 * 60_000));
+        assert_eq!(claim_for_word("24h"), Ok(CLAIM_FOR_MAX_MS));
+        assert!(claim_for_word("25h").is_err());
+        assert!(claim_for_word("0m").is_err());
+        assert!(claim_for_word("2d").is_err());
+        assert_eq!(claim_key("  #12 "), Ok("#12"));
+        assert!(claim_key(" ").is_err());
+        assert!(claim_key(&"x".repeat(CLAIM_KEY_MAX + 1)).is_err());
+        // A release says only what it lets go.
+        let ask = CharacterClaimAsk { key: "#12".into(), for_ms: None, release: false };
+        assert_eq!(serde_json::to_value(&ask).unwrap(), serde_json::json!({ "key": "#12" }));
+    }
+
     /// As `web/src/shared/chief-of-staff.ts` reads it.
     #[test]
     fn a_chief_of_staff_shows_by_its_projects_name() {
         let named = |id: &str| (id == "prj_1").then(|| "Launch crew".to_owned());
         assert_eq!(chief_session("prj_1"), "Chief of staff · prj_1");
-        assert_eq!(chief_project("Chief of staff · prj_1"), Some("prj_1"));
+        assert_eq!(legacy_character("Chief of staff · prj_1"), Some(("cos", "prj_1")));
         assert_eq!(session_label("Chief of staff · prj_1", named), "Chief of staff · Launch crew");
         assert_eq!(session_label("Chief of staff · prj_2", named), "Chief of staff · prj_2", "a name it doesn't know");
         for other in ["Chief of staff", "Chief of staff · Launch crew", "Chief of staff · prj_", "board lead", "prj_1"]
         {
-            assert_eq!(chief_project(other), None, "{other}");
+            assert_eq!(legacy_character(other), None, "{other}");
             assert_eq!(session_label(other, named), other);
         }
     }

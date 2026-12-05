@@ -195,7 +195,7 @@ test.describe("on a computer", () => {
     await openApp(page, () => `/p/${P}/boards`);
     await page.locator("[data-rail] [data-signed-in-as]").click();
     const items = page.locator(".menu-item");
-    await expect(items).toHaveText(["Your settings", "Project settings", "Team settings", "Make a team…", "Send feedback…", "Sign out of this page"]);
+    await expect(items).toHaveText(["Your settings", "Project settings", "Team settings", "Make a team…", "Send feedback…", "Sign in as someone else", "Sign out"]);
     await expect(page.locator(".menu", { hasText: "Your presence" })).toHaveCount(0);
     await items.filter({ hasText: "Team settings" }).click();
     await expect(page).toHaveURL(/\/settings\/team\/tm_1[^/]*$/);

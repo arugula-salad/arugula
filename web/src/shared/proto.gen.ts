@@ -2196,7 +2196,15 @@ threads_unread: number, threads_mentions: number,
  * badge counts what its view shows. Empty from a server that doesn't
  * say; then the two totals are all there is.
  */
-threads_by_room: Array<ThreadsUnread>, };
+threads_by_room: Array<ThreadsUnread>, 
+/**
+ * Chat is off for the reader (Arugula #1935): `rooms` are only those
+ * in their own scope, their personal projects' home, which needs no
+ * team's chat. Only to a reader who asked with `?home=1`, whose
+ * `GET /api/chat/live?home=1` then streams those rooms; to the rest,
+ * and from a server from before, chat off is a 403 `chat_off`.
+ */
+chat_off?: boolean, };
 
 /**
  * `PUT /api/chat/rooms/{id}/messages/{seq}/saved`: save the message for
@@ -2308,7 +2316,7 @@ target: number | null, };
  * written (`text`, without the `@`) and as meant: a board's is its id,
  * so a rename keeps it.
  */
-export type ChatTag = { "kind": "channel", text: string, } | { "kind": "here", text: string, } | { "kind": "cos", text: string, account?: string, } | { "kind": "board", board: string, text: string, };
+export type ChatTag = { "kind": "channel", text: string, } | { "kind": "here", text: string, } | { "kind": "cos", text: string, account?: string, } | { "kind": "board", board: string, text: string, } | { "kind": "character", text: string, handle: string, account?: string, };
 
 /**
  * What a daemon's thread is about.
@@ -3166,7 +3174,17 @@ head: number,
  * this: they were older than it keeps them, and are gone. None when it
  * had them all.
  */
-gone_before?: number | null, };
+gone_before?: number | null, 
+/**
+ * The zone read, `team:…` or `account:…`, when it was asked with
+ * [`SCOPE_ZONE`] (Arugula #1912); None for one project's.
+ */
+zone?: string, 
+/**
+ * With `zone`: the projects it covered, each event's
+ * [`EventScope::project`] one of them.
+ */
+projects?: Array<ZoneProject>, };
 
 export type ExportedIssue = { issue: NativeIssue, events: Array<IssueEvent>, 
 /**
@@ -6146,6 +6164,55 @@ source?: BoardSource,
 lead?: BoardLead, };
 
 /**
+ * One member character of a project: its row as the owner's machine knows
+ * it from `AGENT_CHARACTERS` (Arugula #1907), the same fields by the same
+ * names, and whose it is. Never its home room: that's a DM of its owner's.
+ */
+export type ProjectCharacter = { 
+/**
+ * `chr_…`, to its owner alone (`mine`); empty to anyone else, as a
+ * project's Access view keeps a character's id from a viewer. Key a
+ * row by its `session`.
+ */
+id: string, 
+/**
+ * Its template's word (`cos`): its title is the template's.
+ */
+template: string, 
+/**
+ * The zone its session for this project serves: the project's owner,
+ * `team:…` or `account:…`.
+ */
+zone: string, 
+/**
+ * The project asked about.
+ */
+project: string, 
+/**
+ * Its session's name for this zone, as stored: `Chief of staff ·
+ * prj_…` for a chief of staff from before rows.
+ */
+session: string, 
+/**
+ * Its owner: `account:…` or `team:…`.
+ */
+owner: string, 
+/**
+ * Its owner's name as people read it: a person's, or a team's.
+ */
+owner_name: string, 
+/**
+ * Whether it's the reader's own.
+ */
+mine: boolean, };
+
+/**
+ * [`PROJECT_CHARACTERS`]' answer: the reader's own first, then by
+ * template and owner.
+ */
+export type ProjectCharacters = { characters: Array<ProjectCharacter>, };
+
+/**
  * `POST /api/projects` (Arugula #892): a new project. Only a team's owners
  * make one for the team; anyone makes their own. Who may read and write it
  * is its owner's: a team's roles, or only its person.
@@ -8341,6 +8408,26 @@ decisions: Array<string>,
  */
 pane: number | null, };
 
+/**
+ * A project a zone read covered (Arugula #1912): its id and name, so each
+ * line can say whose it is, and in a digest what runs in its
+ * environments.
+ */
+export type ZoneProject = { 
+/**
+ * `prj_…`.
+ */
+id: string, 
+/**
+ * Its name as people read it.
+ */
+name: string, 
+/**
+ * In a digest: what runs in each of its environments now, as
+ * [`Digest::live`] says for one project's read.
+ */
+live?: Array<LiveEnvironment>, };
+
 /** Each operation's method and path (`arugula_proto::op`), by name. */
 export const OPS = {
   "access.get": { method: "GET", path: "/api/access" },
@@ -8501,6 +8588,12 @@ export const KINDS = {
   "board": { word: "board", glyph: "board", work: "shell", view: true, closes_with_agent: false, only_shown: true, flag: null, place: "block" },
   "embed": { word: "embed", glyph: "embed", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: null, place: "block" },
 } as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null; place: LayoutPaneKind | null }>;
+
+/** What each character template is (`arugula_proto::characters`): its title, its
+ * `@handle`, what it does, who may own one, and what a machine needs to run it. */
+export const CHARACTERS = {
+  "cos": { title: "Chief of staff", handle: "cos", about: "Watches the project and tells you what matters.", owner: ["person"], speaks_for_owner: true, features: ["chief_of_staff"] },
+} as const satisfies Record<string, { title: string; handle: string; about: string; owner: readonly ("person" | "team")[]; speaks_for_owner: boolean; features: readonly string[] }>;
 
 /** Each typed block type's config, state and calls (`arugula_proto::block_wire`), by
  * its wire name. */

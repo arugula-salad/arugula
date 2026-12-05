@@ -5,6 +5,8 @@
 // on for the account; the page asks `GET /api/chat`, which says 403
 // `chat_off` otherwise. While it's off there is no chat: no machine keeps
 // threads of its own (M125), and the Chat page says chat is control's.
+// A control that says `chat_off` in a 200 instead lists the rooms that need
+// no team's chat, the person's own home (Arugula #1935), and streams them.
 //
 // No machine has to be up for any of it: a pane's quote is copied into
 // the message, and its chip says whether it opens for this reader.
@@ -222,7 +224,7 @@ export class ChatStore {
       // asks only for the rooms, and the sidebar follows once it's on.
       const sidebar = this.on === false ? undefined : this.fetchSidebar();
       await this.loadRooms(sidebar);
-      if (!sidebar) void this.loadSidebar();
+      if (!sidebar && this.on) void this.loadSidebar();
       if (!this.es) this.listen();
     } catch (e) {
       if (e instanceof ChatError && (e.reason === "chat_off" || e.status === 401 || e.status === 404)) this.turnOff(e.status === 401);
@@ -237,30 +239,42 @@ export class ChatStore {
     if (this.on !== true || failed) this.probe = window.setTimeout(() => void this.check(), failed ? 15_000 : 60_000);
   }
 
-  private turnOff(signedOut: boolean) {
+  /** Chat off; with `home`, control's word that it's off but these rooms
+   * in the reader's own scope need none (Arugula #1935): their personal
+   * projects' home, kept with its stream while the rest of chat is off. */
+  private turnOff(signedOut: boolean, home?: ChatRoom[]) {
     const was = this.on;
     const wasOut = this.signedOut;
     this.on = false;
     this.signedOut = signedOut;
-    this.es?.close();
-    this.es = null;
-    this.stream = null;
-    this.rooms = [];
-    this.sidebar = emptySidebar();
-    this.saved = null;
-    this.held.clear();
-    this.loaded.clear();
-    this.detail.clear();
-    presence.stop();
-    if (was !== false || wasOut !== signedOut) this.emit();
+    if (!home) {
+      this.es?.close();
+      this.es = null;
+      this.stream = null;
+    }
+    if (!home || was !== false) {
+      this.sidebar = emptySidebar();
+      this.saved = null;
+      this.held.clear();
+      this.loaded.clear();
+      this.detail.clear();
+      presence.stop();
+    }
+    this.rooms = home ?? [];
+    this.threadsUnread = { n: 0, mentions: 0 };
+    this.threadsByRoom = null;
+    if (was !== false || wasOut !== signedOut || home) this.emit();
   }
 
   /** The room list; with `sidebar` (a read of it already asked for), its
    * groups too, in the same draw. */
   async loadRooms(sidebar?: Promise<ChatSidebar | null>) {
-    const r = await call<ChatRooms>("GET", "/api/chat");
+    const r = await call<ChatRooms>("GET", "/api/chat?home=1");
+    if (r.chat_off) return this.turnOff(false, r.rooms);
     const s = sidebar ? await sidebar : null;
     if (s && !this.sidebarPending) this.sidebar = s;
+    // On again with the home's stream still open: what its hello skipped.
+    if (this.on === false && this.es) void this.loadSaved();
     this.on = true;
     this.signedOut = false;
     presence.start();
@@ -320,7 +334,8 @@ export class ChatStore {
 
   private listen() {
     if (typeof EventSource === "undefined") return;
-    const es = new EventSource("/api/chat/live");
+    // `home`: with chat off, the stream of the reader's home (Arugula #1935).
+    const es = new EventSource("/api/chat/live?home=1");
     this.es = es;
     es.onmessage = (e) => {
       let ev: ChatLive;
@@ -348,6 +363,13 @@ export class ChatStore {
       case "hello":
         this.stream = ev.stream;
         this.tellOpen(true);
+        // Chat off but for the reader's home (Arugula #1935): only its rooms.
+        if (this.on === false) {
+          this.roomsSoon();
+          for (const room of this.loaded.keys()) void this.newer(room);
+          for (const room of this.loading()) this.again.add(room);
+          return;
+        }
         void this.loadSaved();
         // Anything missed while there was no stream.
         this.roomsSoon();

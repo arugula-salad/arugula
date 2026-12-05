@@ -131,6 +131,26 @@ test.describe("on a computer", () => {
     await expect(page).toHaveURL(new RegExp(`/p/prj_[^/]+/machines.*pane=${pane}`));
   });
 
+  test("a pane whose link goes quiet without closing comes back on its own (Arugula #1874)", async ({ page }) => {
+    const lines: string[] = [];
+    page.on("console", (m) => lines.push(m.text()));
+    const pane = await openDrawer(page, "r_live");
+    await send(page, pane, "echo before-$((6*7))");
+    await expect.poll(() => shown(page, pane)).toContain("before-42");
+    // The link stays open and brings nothing more: a laptop that slept, a
+    // network that changed under it. Its drawer used to show the pane as
+    // it was, taking no keys, until a refresh.
+    await page.evaluate(() => {
+      const c = (window as unknown as { __live: { client(m: string): { link: { onText(): void; onBinary(): void } } } }).__live.client("m_suite");
+      c.link.onText = () => {};
+      c.link.onBinary = () => {};
+    });
+    await send(page, pane, "echo after-$((6*7))");
+    // Asked to answer, it doesn't: dropped, dialed again, and drawn.
+    await expect.poll(() => shown(page, pane), { timeout: 20_000 }).toContain("after-42");
+    expect(lines.some((l) => /arugula: link to .* closed after \d+ms up: no answer to a heartbeat/.test(l))).toBe(true);
+  });
+
   test("the session's question is at the top of the drawer, answered in place", async ({ page }) => {
     const pane = await openDrawer(page, "r_live");
     await send(page, pane, `out=$(${cli} ask < ${hookInput}); echo "$out" | grep -o '"Which [a-z ]*?":"[^"]*"'`);

@@ -1341,9 +1341,10 @@ fn a_chief_of_staff_closes_what_its_card_started_and_reads_any_pane_alone_until_
     f.send(json!({ "t": "op", "id": "alone-2", "op": op }));
     d.wait_for("its answer", || f.answer("alone-2").is_some());
     let theirs = f.answer("alone-2").unwrap()["block"].as_u64().unwrap();
+    // Arugula #1881: refused for that, not for its tab.
     for other in [theirs, w.chief] {
         let e = as_chief("close", json!({ "pane": other })).unwrap_err();
-        assert!(e.contains("another tab"), "{e}");
+        assert!(e.contains("isn't a block your own approved card started") && e.contains("ask_approval"), "{e}");
         assert!(pane(d, other).is_some());
     }
     // Nor may any other agent close the chief's card's block.
@@ -1362,11 +1363,14 @@ fn a_chief_of_staff_closes_what_its_card_started_and_reads_any_pane_alone_until_
     assert!(e.contains("another tab"), "only a chief of staff reads alone: {e}");
 
     // Arugula #1853: a block its card's agent opened is the chief's to
-    // close alone too, and no other agent's.
-    let file = w.work.join("opened.txt");
-    std::fs::write(&file, "one\n").unwrap();
-    let shown = super::mcp::agent_mcp(d, mine, "show", json!({ "kind": "file", "path": file })).unwrap();
-    let shown = shown["block"].as_u64().unwrap();
+    // close alone too, and no other agent's. Arugula #1881: a Doc, as the
+    // live test's were, in the card's own tab, not the chief's.
+    let sections = json!([{ "heading": "Findings", "intent": "what it found" }]);
+    let shown = super::mcp::agent_mcp(d, mine, "doc", json!({ "kind": "new", "title": "Look", "sections": sections }));
+    let shown = shown.unwrap()["block"].as_u64().unwrap();
+    let tab = |id: u64| pane(d, id).unwrap()["tab"].clone();
+    assert_eq!(tab(shown), tab(mine), "the Doc opens with its agent");
+    assert_ne!(tab(mine), tab(chief), "a card's blocks open in a tab of their own");
     let e = super::mcp::agent_mcp(d, w.chief, "close", json!({ "pane": shown })).unwrap_err();
     assert!(e.contains("another tab"), "{e}");
     as_chief("close", json!({ "pane": shown })).unwrap();

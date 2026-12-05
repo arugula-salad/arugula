@@ -76,6 +76,30 @@ pub enum ChatTag {
     },
     /// `@<board>`: that board's lead, by the board's id.
     Board { board: String, text: String },
+    /// `@<handle>`: a character (Arugula #1905, aru-145), the poster's
+    /// that's a member of the room's project; with `account`
+    /// (`@<person>/<handle>`), that person's. `Cos` is its twin for the
+    /// chief of staff, whose handle is `cos`.
+    Character {
+        text: String,
+        handle: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        account: Option<String>,
+    },
+}
+
+impl ChatTag {
+    /// The character this tag names, as its handle and whose it is
+    /// (`None`: the poster's). `Cos` names the one with handle `cos`
+    /// (`characters/cos.md`).
+    pub fn character(&self) -> Option<(&str, Option<&str>)> {
+        match self {
+            ChatTag::Cos { account, .. } => Some(("cos", account.as_deref())),
+            ChatTag::Character { handle, account, .. } => Some((handle, account.as_deref())),
+            _ => None,
+        }
+    }
 }
 
 /// Who a post in #agents or a board's channel reached (Arugula #1536), as
@@ -247,6 +271,17 @@ pub struct ChatRoomLead {
     pub session: String,
 }
 
+/// A character's home in its zone ([`AgentRoom::home`]): its room, its
+/// name and the session leading it, if one does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ChatRoomHome {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<ChatRoomLead>,
+}
+
 /// `POST`, no body: the reader's staff room in `project` (Arugula #1275),
 /// made the first time, answered a [`ChatRoom`]. A team's project only:
 /// chat is a team's.
@@ -273,6 +308,14 @@ pub struct ChatRooms {
     /// say; then the two totals are all there is.
     #[serde(default)]
     pub threads_by_room: Vec<ThreadsUnread>,
+    /// Chat is off for the reader (Arugula #1935): `rooms` are only those
+    /// in their own scope, their personal projects' home, which needs no
+    /// team's chat. Only to a reader who asked with `?home=1`, whose
+    /// `GET /api/chat/live?home=1` then streams those rooms; to the rest,
+    /// and from a server from before, chat off is a 403 `chat_off`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub chat_off: Option<bool>,
 }
 
 /// A room's unread followed-thread replies, and how many mention the reader
@@ -2016,6 +2059,12 @@ pub struct AgentRoom {
     /// The session leading a staff room or an issue's thread (Arugula #1439).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead: Option<ChatRoomLead>,
+    /// A character's room that isn't its home in its zone (Arugula #1914,
+    /// aru-145): the home, where the zone's notes Doc is pinned and whose
+    /// lead keeps the zone's doorbells and rituals. None for the home
+    /// itself, and for any room that isn't a character's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<ChatRoomHome>,
 }
 
 /// A scope a machine's agent grants reach.
@@ -2226,6 +2275,14 @@ mod tests {
             ]
         );
         assert_eq!(serde_json::to_value(&cos.tags[1]).unwrap(), json!({ "kind": "cos", "text": "cos" }));
+        // A character by its handle (Arugula #1905); `cos` is its twin.
+        let chr: ChatTag = serde_json::from_value(
+            json!({ "kind": "character", "text": "jake/cos", "handle": "cos", "account": "acc_j" }),
+        )
+        .unwrap();
+        assert_eq!(chr.character(), cos.tags[0].character());
+        assert_eq!(cos.tags[1].character(), Some(("cos", None)));
+        assert_eq!(ChatTag::Here { text: "here".into() }.character(), None);
         let r = ChatReached { leads: vec!["brd_1".into()], all: Some(true), ..Default::default() };
         assert_eq!(serde_json::to_value(&r).unwrap(), json!({ "leads": ["brd_1"], "all": true }));
     }

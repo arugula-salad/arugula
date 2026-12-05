@@ -1199,6 +1199,8 @@ fn save_reports(path: &Path, pending: &VecDeque<Pending>) {
 pub(crate) trait Daemon {
     fn state_dir(&self) -> &std::path::Path;
     fn mentions(&self) -> &State;
+    /// Which sessions are characters (Arugula #1906).
+    fn characters(&self) -> &crate::characters::Characters;
     /// The names of the sessions live in our panes (#429): an agent block's
     /// title, or the Claude Code conversation's in a terminal.
     async fn sessions(&self) -> Vec<(PaneId, String)>;
@@ -1272,6 +1274,10 @@ impl Daemon for App {
 
     fn mentions(&self) -> &State {
         &self.agent_mentions
+    }
+
+    fn characters(&self) -> &crate::characters::Characters {
+        &self.characters
     }
 
     async fn sessions(&self) -> Vec<(PaneId, String)> {
@@ -1520,13 +1526,6 @@ fn routed(step: RoutedStep, session: Option<String>, asked: Option<&str>, handed
 
 /// The most session names an answer lists when the one asked for isn't there.
 const NAMES_LISTED: usize = 10;
-
-/// Whether `name`, as [`slug`] spells it, is a chief of staff's (Arugula
-/// #1457): `chief-of-staff-prj-…`, by its project's id.
-fn is_chief(name: &str) -> bool {
-    let prefix = format!("{}-prj-", slug(arugula_control_wire::sessions::CHIEF_OF_STAFF));
-    name.strip_prefix(&prefix).is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()))
-}
 
 /// A chief of staff just started in `pane` as `name` (Arugula #1765): the
 /// mentions held for it while it wasn't running are its prompts now. How
@@ -1832,11 +1831,12 @@ async fn route(app: &impl Daemon, m: &AgentMention) -> OpAnswer {
         }
         state.keep(m);
         app.notice(inbox_notice(m)).await;
-        // A chief of staff that isn't running here (Arugula #1765) is held
-        // for: it gets the message when it starts ([`deliver_held`]). Not
-        // the asker's own, which never takes it.
+        // A character that isn't running here (a chief of staff, Arugula
+        // #1765; any character's session, #1906) is held for: it gets the
+        // message when it starts ([`deliver_held`]). Not the asker's own,
+        // which never takes it.
         let own = sessions.iter().any(|(p, n)| author.contains(p) && slug(n) == want);
-        if lead.is_none() && is_chief(&want) && !own {
+        if lead.is_none() && app.characters().named(&want) && !own {
             return OpAnswer::Done {
                 url: None,
                 routed: Some(Routed {
@@ -2137,6 +2137,7 @@ mod tests {
         /// one continued, with its first prompt.
         ended: Vec<String>,
         continued: Mutex<Vec<(String, String)>>,
+        characters: crate::characters::Characters,
     }
 
     impl Fake {
@@ -2161,6 +2162,7 @@ mod tests {
                 convos: vec![],
                 ended: vec![],
                 continued: Mutex::default(),
+                characters: Default::default(),
             }
         }
     }
@@ -2253,6 +2255,10 @@ mod tests {
 
         fn mentions(&self) -> &State {
             &self.state
+        }
+
+        fn characters(&self) -> &crate::characters::Characters {
+            &self.characters
         }
 
         async fn sessions(&self) -> Vec<(PaneId, String)> {
@@ -3214,14 +3220,11 @@ mod tests {
         assert!(d.notices.lock().unwrap().is_empty());
     }
 
-    /// A chief of staff's name is by its project's id, and nothing else is.
+    /// A chief of staff's name is by its project's id, and nothing else is
+    /// (`characters` knows the rest).
     #[test]
     fn a_chief_of_staffs_name_is_known_by_its_project() {
-        assert!(is_chief(CHIEF_SLUG));
-        assert!(is_chief(&slug(&arugula_control_wire::sessions::chief_session("prj_1"))));
-        assert!(!is_chief("chief-of-staff-protocol"));
-        assert!(!is_chief("chief-of-staff-prj-"));
-        assert!(!is_chief("billing"));
+        assert!(crate::characters::Characters::default().named(CHIEF_SLUG));
     }
 
     /// Naming one's own session isn't offered: it isn't in the names the

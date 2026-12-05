@@ -11,7 +11,7 @@ names the tools it has there:
 
 | Recipe | Runs as | Its tools |
 |---|---|---|
-| [`chief-of-staff.md`](../crates/arugulad-control-tools/src/recipes/chief-of-staff.md) | an agent block on one of your machines (a Cloud workspace is one more machine) | an agent block's: `post_thread`, `read_thread`, `forge_read`, `issue_write`, `doc`, `board_read`, `board_write`, `link`, `watch` |
+| [`characters/cos.md`](../crates/arugulad-control-tools/src/characters/cos.md) | an agent block on one of your machines (a Cloud workspace is one more machine) | an agent block's: `post_thread`, `read_thread`, `forge_read`, `issue_write`, `doc`, `board_read`, `board_write`, `link`, `watch`, `ask_approval`, `show` |
 | [`chief-of-staff-hosted.md`](../crates/arugulad-control-tools/src/recipes/chief-of-staff-hosted.md) | a hosted agent session on the project's Cloud workspace | a hosted session's: `post_session_thread`, `read_session_thread`, `read_session_issues`, `create_session_issue`, `read_project_doc`, `board_read`, `ask_approval`, `watch` |
 
 The machine's is the chief of staff from now on: it runs on whichever machine
@@ -20,6 +20,14 @@ stays while hosted chiefs of staff still run; `session_start` starts it. A
 test in the binary (`whole_tests.rs`) renders the machine's recipe and checks
 that each tool it names, and each `tool` kind `kind`, is listed for an agent
 block.
+
+The machine's recipe is the body of the chief of staff's character template
+(Arugula #1902): its frontmatter says what the chief of staff is once (its
+title, `@cos`, the tools it works with, its Alone tier, its rituals and the
+machine feature it needs), and `arugula_proto::characters` reads it for the
+daemon and the web client (`CHARACTERS` in `proto.gen.ts`). `recipe:
+chief-of-staff` starts it, as before, and `cos_prompt_is_unchanged` pins the
+prompt it renders.
 
 ## On a machine
 
@@ -93,8 +101,8 @@ The default is the machine the page is on, if it can. Start calls
 the machine's owner). Leading the staff room, one of your DMs, needs the
 machine's `threads.read` and `threads.post` over your DMs: if it lacks them,
 the tab asks you on a card first and grants them as you. Or ask an agent on
-the machine to call `start_agent` with `recipe: chief-of-staff`. Add `project` if it isn't the current
-project, and `prompt` for anything to tell it after its instructions (it may
+the machine to call `start_agent` with `character: cos` (or `recipe:
+chief-of-staff`, the same). Add `project` if it isn't the current project, and `prompt` for anything to tell it after its instructions (it may
 be empty). It needs no Labs flag, and runs the same on a Cloud workspace's
 daemon as on any machine. That call:
 
@@ -113,6 +121,16 @@ daemon as on any machine. That call:
    name routes. Starting one again for the project
    closes the one here by that name (or, from an older daemon, by the
    project's title), never another project's.
+
+Before any of that, the daemon asks Arugula cloud for your chief of staff's
+character row in the project (`POST /api/daemon/characters`, aru-145),
+making it the first time: its `chr_…`, its session's name as stored (today's
+"Chief of staff · prj_…") and the room it leads. The answer's
+`chief_of_staff.character` names the row. The daemon then knows that session
+as the character, and a move goes by the row: a block here it knows as the
+same character is the one it replaces, and the room it leads is the row's.
+A control from before rows answers nothing, and the staff room and the name
+by the project's id stand, as above.
 
 `start_agent` takes the lead itself rather than leaving it to the first
 wake: a post of yours in staff reaches it from the start, and the first wake
@@ -441,8 +459,8 @@ consent").
 ## Running a board
 
 A board's lead and the issue agents it starts run Arugula's own recipes
-(Arugula #1440), beside the chief of staff's in
-`crates/arugulad-control-tools/src/recipes/`:
+(Arugula #1440), in `crates/arugulad-control-tools/src/recipes/` (the chief
+of staff's is its character template, `characters/cos.md`):
 
 - **`board-lead.md`**: the lead reads the board, its Docs and the project's
   rules, and starts one issue agent per ready row with the ladder start

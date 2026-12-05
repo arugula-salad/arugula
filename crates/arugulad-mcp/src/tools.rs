@@ -13,7 +13,7 @@ use std::{ops::Deref, sync::Arc, time::Duration};
 
 use futures_util::future::BoxFuture;
 
-use arugula_control_wire::boards::IssueRef;
+use arugula_control_wire::{boards::IssueRef, sessions::AgentCharacter};
 use arugula_proto::{
     Attention, BlockType, PaneId, Policy,
     api::{ActRequest, HistoryEntry, HistoryKind, OpenRequest, RunRequest, WaitResult},
@@ -72,8 +72,19 @@ use arugulad_base::ladder::SKIPS_CHECKS;
 /// names another, with the project's name after it (Arugula #1340): for
 /// people to read. Nothing goes by it: see [`chief_session`].
 const CHIEF_TITLE: &str = arugula_control_wire::sessions::CHIEF_OF_STAFF;
-/// Control's refusal of a staff room in a personal project, word for word.
-const PERSONAL_CHIEF: &str = "A chief of staff needs a team project, and this one is personal. Make a team with Make a team… in your account menu (one person is fine), move this project into it with Move… in its settings, then start the chief of staff again.";
+/// What a person's personal projects are together (Arugula #1909, aru-145):
+/// one zone, the account's, with one chief of staff and one home for all
+/// of them. Its block's title and what it's said to lead name it so.
+const PERSONAL_ZONE: &str = "Personal";
+
+/// Where `project`'s chief of staff works, for people to read: its name,
+/// or [`PERSONAL_ZONE`] for a personal project's, which works them all.
+fn chief_place(project: &crate::mcp::issues::Chosen) -> &str {
+    match project.person {
+        Some(_) => PERSONAL_ZONE,
+        None => &project.name,
+    }
+}
 
 /// [`CHIEF_TITLE`] for the project named `project`.
 fn chief_title(project: &str) -> String {
@@ -89,6 +100,25 @@ fn chief_title(project: &str) -> String {
 /// renamed. It's the block's `session`, apart from its title.
 fn chief_session(project: &str) -> String {
     arugula_control_wire::sessions::chief_session(project)
+}
+
+/// The character a start names (Arugula #1907): `character`, a template's
+/// word, or a template's recipe name (`recipe` chief-of-staff, its name
+/// from before templates). Both, when they're one template: what Start on
+/// the Overview sends, so a daemon from before `character` starts it too.
+fn character_of_start(a: &StartAgentArgs) -> Result<Option<&'static arugula_proto::characters::Template>, String> {
+    use arugula_proto::characters::{by_recipe, template};
+    let recipe = a.recipe.as_deref().map(str::trim).filter(|r| !r.is_empty());
+    let Some(word) = a.character.as_deref().map(str::trim).filter(|c| !c.is_empty()) else {
+        return Ok(recipe.and_then(by_recipe));
+    };
+    let words: Vec<&str> = arugula_proto::characters::templates().iter().map(|t| t.word.as_str()).collect();
+    let t = template(word)
+        .ok_or_else(|| format!("character {word}: no such character here (there's {})", words.join(", ")))?;
+    match recipe {
+        Some(r) if by_recipe(r) != Some(t) => Err(format!("character {word} and recipe {r} are two agents: give one")),
+        _ => Ok(Some(t)),
+    }
 }
 
 /// How long a new chief of staff is given to start before the one it
@@ -477,6 +507,11 @@ pub struct StartAgentArgs {
     /// skills and MCP servers.
     #[serde(default)]
     pub recipe: Option<String>,
+    /// For claude: the character to start, by its template's word: `cos`
+    /// is your person's chief of staff, the same as recipe
+    /// `chief-of-staff` (giving both is the same).
+    #[serde(default)]
+    pub character: Option<String>,
     /// A model to switch to (`haiku`, ...).
     #[serde(default)]
     pub model: Option<String>,
@@ -536,6 +571,8 @@ pub struct StartAgentArgs {
     /// that Cloud workspace if the grant names it (woken if it's paused):
     /// it works in the issue's thread, where your posts are its prompts,
     /// and its PR is sent from its card. Only prompt, issue and take apply.
+    /// The answer has no block then: agent_session has its ses_…, and you
+    /// follow it in the issue's thread or with wait {agent_session}.
     #[serde(default)]
     pub board: Option<String>,
     /// With board and issue: the Cloud workspace to run the issue's agent
@@ -545,7 +582,7 @@ pub struct StartAgentArgs {
     pub cloud_workspace: Option<String>,
     /// With board: another of your machines to start it on, by name or id.
     /// Default: this one. One that's offline is refused, naming the grant's
-    /// machines that are online.
+    /// machines that are online. A Cloud workspace is as cloud_workspace.
     #[serde(default)]
     pub to: Option<String>,
     /// With issue (also with board): take the row over when another machine's agent works it, or another session holds it (the one that last started an agent on it, until the issue closes or it lets go with board_write release_row). Without it, the start is refused, naming who holds it; with it, that agent is folded under "earlier agents", this session holds the row, and the session that held it is told.
@@ -1903,7 +1940,24 @@ pub(crate) fn read_only_tool(tool: &str) -> bool {
 }
 
 impl ToolCall<'_, '_> {
-    pub async fn dispatch(&self, name: &str, mut args: Value) -> CallToolResult {
+    /// A tool's call. An agent block that is a character's makes its calls
+    /// to control as that character (Arugula #1910): its block is known by
+    /// its own MCP token, never by a header.
+    pub async fn dispatch(&self, name: &str, args: Value) -> CallToolResult {
+        let who = self.acting().await;
+        Box::pin(arugulad_base::acting::as_character(who, self.dispatch_as(name, args))).await
+    }
+
+    /// The character this call's agent block is, with its row: what its
+    /// calls to control carry the credential of.
+    async fn acting(&self) -> Option<arugulad_base::acting::Acting> {
+        let block = self.caller.scope.block()?;
+        let c = arugulad_base::characters::of_block(self.app, block).await?;
+        let (character, zone) = c.row?;
+        Some(arugulad_base::acting::Acting { character, zone, session: c.session })
+    }
+
+    async fn dispatch_as(&self, name: &str, mut args: Value) -> CallToolResult {
         let fail = |e: String| CallToolResult::error(vec![ContentBlock::text(e)]);
         // An old name of an argument or a kind is the new one (#668),
         // before anything reads the arguments.
@@ -2875,22 +2929,23 @@ impl ToolCall<'_, '_> {
     async fn rerun_checks(&self, a: RerunChecksArgs) -> Out {
         use arugulad_base::chief::{self, Alone};
         let chief = match self.me() {
-            Some(me) => Some(chief::of(self.app, me).await.ok_or(
+            Some(me) => Some(chief::of(self.app, me, Alone::Rerun).await.ok_or(
                 "only a chief of staff reruns checks alone: draft it on the PR's block (show kind pr) for the user to send",
             )?),
             None => None,
         };
         let pr = self.pr_ref(&a.pr).await?;
         let (named, key) = (format!("{}#{}", pr.repo, pr.number), format!("rerun:{}#{}", pr.repo, pr.number));
-        if chief.is_some() {
-            chief::allow(self.app.control.state_dir(), Alone::Rerun, &key)?;
+        if let Some(c) = &chief {
+            chief::allow(self.app.control.state_dir(), c, Alone::Rerun, &key)?;
         }
         let said = crate::forges::rerun_failed(self.app, &pr).await?;
         let spent = match &chief {
-            Some(c) => Some(chief::record(self.app, c, Alone::Rerun, &key, &format!("{said} on {named}")).await),
+            Some(c) => Some((chief::record(self.app, c, Alone::Rerun, &key, &format!("{said} on {named}")).await, c)),
             None => None,
         };
-        let budget = spent.map(|n| format!(" ({n} of {} today)", chief::BUDGET)).unwrap_or_default();
+        let budget = spent.map(|(n, c)| format!(" ({n} of {} today)", chief::budget(c))).unwrap_or_default();
+        let spent = spent.map(|(n, _)| n);
         done(format!("{named}: {said}{budget}"), json!({ "pr": named, "said": said, "spent_today": spent }))
     }
 
@@ -3586,7 +3641,8 @@ impl ToolCall<'_, '_> {
     }
 
     async fn start_agent(&self, mut a: StartAgentArgs) -> Out {
-        let chief = a.recipe.as_deref().map(str::trim) == Some(crate::mcp::registry::CHIEF_OF_STAFF);
+        let character = character_of_start(&a)?;
+        let chief = character.is_some();
         if a.prompt.trim().is_empty() && !chief {
             return Err("give the agent a prompt".into());
         }
@@ -3693,17 +3749,25 @@ impl ToolCall<'_, '_> {
             true => Some(self.chosen_project(a.project.as_deref()).await?),
             false => None,
         };
-        // Arugula #1727: control makes no staff room for a personal
-        // project (its 400 says this), so refuse before a pane opens.
-        if staff.as_ref().is_some_and(|p| p.person.is_some()) {
-            return Err(PERSONAL_CHIEF.into());
-        }
-        let (mut before, mut olds, mut chief_name) = (None, vec![], None);
-        if let Some(p) = &staff {
+        let (mut before, mut olds, mut chief_name, mut row) = (None, vec![], None, None);
+        if let (Some(p), Some(t)) = (&staff, character) {
             let title = a.title.take().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
-            let title = title.unwrap_or_else(|| chief_title(&p.name));
-            let session = chief_session(&p.id);
-            (before, olds) = self.chief_before(p, &session).await;
+            let title = title.unwrap_or_else(|| chief_title(chief_place(p)));
+            // Arugula #1907: its character's row names its session and the
+            // room it leads. A control from before rows gives none, and the
+            // staff room and the name by the project's id stand.
+            row = match self.character_row(t, p).await {
+                Ok(r) => Some(r),
+                // Arugula #1909: a personal project's home is its account's
+                // zone's, which only control's row names: none, and nothing
+                // starts, with control's reason.
+                Err(e) if p.person.is_some() => {
+                    return Err(format!("no chief of staff for your personal projects: {e}"));
+                }
+                Err(_) => None,
+            };
+            let session = row.as_ref().map(|r| r.session.clone()).unwrap_or_else(|| chief_session(&p.id));
+            (before, olds) = self.chief_before(p, &session, row.as_ref()).await;
             let prompt = match before.as_ref().map(handover) {
                 Some(h) if a.prompt.trim().is_empty() => h,
                 Some(h) => format!("{h}\n\n{}", a.prompt),
@@ -3752,6 +3816,11 @@ impl ToolCall<'_, '_> {
         }
         if let Some(s) = &chief_name {
             config["session"] = json!(s);
+        }
+        // Its row, so a restarted daemon still knows its character (Arugula
+        // #1910): its calls carry the character's credential. No secret.
+        if let Some(r) = &row {
+            config["character"] = json!({ "id": r.id, "template": r.template, "zone": r.zone, "project": r.project });
         }
         if let Some(c) = a.cwd.as_ref().filter(|_| a.worktree.is_none()) {
             config["cwd"] = json!(c);
@@ -3852,7 +3921,7 @@ impl ToolCall<'_, '_> {
             tail.push_str(&format!(". {}", on.said));
         }
         let chief_of_staff = match (&staff, &chief_name) {
-            (Some(p), Some(name)) => Some(self.lead_staff(block, p, name, before, olds).await),
+            (Some(p), Some(name)) => Some(self.lead_staff(block, p, name, row.as_ref(), before, olds).await),
             _ => None,
         };
         if let Some(c) = &chief_of_staff {
@@ -3869,7 +3938,13 @@ impl ToolCall<'_, '_> {
             format!(
                 "Started an agent in %{block}{tail}; wait on it (until needs_input or idle): the answer has its last message and the work it left; read_output for its transcript"
             ),
-            results::StartedAgent { block, issue: on, chief_of_staff, mcp: Some(self.started_mcp(block).await) },
+            results::StartedAgent {
+                block: Some(block),
+                issue: on,
+                chief_of_staff,
+                mcp: Some(self.started_mcp(block).await),
+                agent_session: None,
+            },
         )
     }
 
@@ -3889,6 +3964,7 @@ impl ToolCall<'_, '_> {
         block: arugula_proto::PaneId,
         project: &crate::mcp::issues::Chosen,
         name: &str,
+        row: Option<&AgentCharacter>,
         before: Option<(String, Before)>,
         olds: Vec<arugula_proto::PaneId>,
     ) -> results::StartedChief {
@@ -3900,20 +3976,18 @@ impl ToolCall<'_, '_> {
         // Its conversation, once the block has one (Arugula #1575): its
         // recipe takes the lead again on its first wake, with it.
         let conversation = arugulad_base::agent_mentions::conversation(self.app, block).await;
-        let (lead, said) =
-            match crate::mcp::registry::lead_staff(self.app, &project.id, &session, conversation.as_deref()).await {
-                Ok(_) => (
-                    true,
-                    format!("It leads your person's staff room in {}: their posts there are its prompts", project.name),
-                ),
-                Err(e) => (
-                    false,
-                    format!(
-                        "It doesn't lead your person's staff room in {} ({e}): it tries again on its first turn",
-                        project.name
-                    ),
-                ),
-            };
+        let led = match row {
+            Some(r) => crate::mcp::registry::lead_home(self.app, &r.room.id, &session, conversation.as_deref()).await,
+            None => crate::mcp::registry::lead_staff(self.app, &project.id, &session, conversation.as_deref()).await,
+        };
+        let place = chief_place(project);
+        let (lead, said) = match led {
+            Ok(_) => (true, format!("It leads your person's staff room in {place}: their posts there are its prompts")),
+            Err(e) => (
+                false,
+                format!("It doesn't lead your person's staff room in {place} ({e}): it tries again on its first turn"),
+            ),
+        };
         let mut said = match &moved_from {
             Some(m) => format!("{said}. {}", m.said),
             None => said,
@@ -3943,7 +4017,8 @@ impl ToolCall<'_, '_> {
         if let Some(me) = mine.filter(|m| closed.contains(m)) {
             said.push_str(&format!(" (%{me}, yours, in a moment: the new one carries on)"));
         }
-        results::StartedChief { project: project.id.clone(), session, lead, said, moved_from, closed }
+        let character = row.map(|r| r.id.clone());
+        results::StartedChief { character, project: project.id.clone(), session, lead, said, moved_from, closed }
     }
 
     /// Who leads the person's staff room in `project` now (Arugula #1340),
@@ -3956,13 +4031,24 @@ impl ToolCall<'_, '_> {
     /// by its name-based title, a chief of staff from before sessions went
     /// by the project's id (Arugula #1457). Another project's block is never
     /// one of them.
+    ///
+    /// With its character's `row` (Arugula #1907), the room is the row's, and
+    /// a block here is the one it replaces by the row, too: one whose session
+    /// this daemon knows as the same character.
     async fn chief_before(
         &self,
         project: &crate::mcp::issues::Chosen,
         session: &str,
+        row: Option<&AgentCharacter>,
     ) -> (Option<(String, Before)>, Vec<PaneId>) {
-        let (title, project) = (chief_title(&project.name), project.id.as_str());
-        let Ok(room) = crate::mcp::registry::staff_room(self.app, project).await else { return (None, vec![]) };
+        let (title, project) = (chief_title(chief_place(project)), project.id.as_str());
+        let room = match row {
+            Some(r) => serde_json::to_value(&r.room).unwrap_or_default(),
+            None => match crate::mcp::registry::staff_room(self.app, project).await {
+                Ok(room) => room,
+                Err(_) => return (None, vec![]),
+            },
+        };
         let Some(id) = room["id"].as_str().map(str::to_owned) else { return (None, vec![]) };
         let lead = &room["lead"];
         let led = lead["session"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
@@ -3970,17 +4056,24 @@ impl ToolCall<'_, '_> {
         let here = led.is_some() && me.is_some() && lead["machine"].as_str() == me.as_deref();
         let names = [Some(session), led.as_deref().filter(|_| here)];
         let mut olds = vec![];
+        let same = |name: &str| {
+            let of = self.app.characters.of(name).and_then(|c| c.row);
+            row.is_some_and(|r| of.is_some_and(|(id, _)| id == r.id))
+        };
         for (pane, name) in arugulad_base::agent_mentions::session_names(self.app, None).await {
-            let by_name = names.iter().flatten().any(|n| n.eq_ignore_ascii_case(&name));
+            let by_name = names.iter().flatten().any(|n| n.eq_ignore_ascii_case(&name)) || same(&name);
             if !(by_name || name.eq_ignore_ascii_case(&title)) {
                 continue;
             }
             let agent = self.app.mux.api(|r| Api::Block(pane, r)).await.flatten();
             let theirs = agent.as_ref().and_then(|b| b.config()["work"]["project"].as_str().map(str::to_owned));
-            // Another project's is never this one's; one with none goes by
-            // its session's name alone.
+            // Another project's is never this one's, unless it's the
+            // session of this zone's home, as for each of a person's
+            // personal projects (Arugula #1909); one with none goes by its
+            // session's name alone.
+            let home = row.is_some_and(|r| r.session.eq_ignore_ascii_case(&name));
             let ours = match theirs.as_deref().filter(|p| !p.is_empty()) {
-                Some(p) => p == project,
+                Some(p) => p == project || home,
                 None => by_name,
             };
             if agent.is_some_and(|b| b.kind() == BlockType::Agent) && ours {
@@ -3996,6 +4089,28 @@ impl ToolCall<'_, '_> {
             Before::Machine { machine_name: lead["machine_name"].as_str().unwrap_or_default().to_owned(), session }
         };
         (Some((id, before)), olds)
+    }
+
+    /// The person's character of template `t` for `project` (Arugula
+    /// #1907), as Arugula cloud has it, made the first time: what this
+    /// daemon now knows its session by. Why not when control can't say, or
+    /// is from before rows (no such route): a team project's session then
+    /// goes by the project's id, a legacy name control backfilled a row for.
+    async fn character_row(
+        &self,
+        t: &arugula_proto::characters::Template,
+        project: &crate::mcp::issues::Chosen,
+    ) -> Result<AgentCharacter, String> {
+        let v = crate::mcp::registry::character(self.app, &t.word, &project.id).await?;
+        let r: AgentCharacter = serde_json::from_value(v).map_err(|e| format!("control's character: {e}"))?;
+        let learned = arugulad_base::characters::Row {
+            id: r.id.clone(),
+            template: r.template.clone(),
+            zone: r.zone.clone(),
+            project: r.project.clone(),
+        };
+        self.app.characters.learn(&r.session, learned);
+        Ok(r)
     }
 
     /// Whether the chief of staff just opened in `block` started (Arugula
@@ -4084,6 +4199,7 @@ impl ToolCall<'_, '_> {
         let others = [
             (!matches!(a.agent, AgentKind::Claude), "agent"),
             (a.command.is_some(), "command"),
+            (a.character.is_some(), "character"),
             (a.model.is_some(), "model"),
             (a.title.is_some(), "title"),
             (a.beside.is_some(), "beside"),
@@ -4115,9 +4231,17 @@ impl ToolCall<'_, '_> {
         let blank = |o: Option<String>| o.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
         let ask_board = a.board.clone().unwrap_or_default().trim().to_owned();
         let ask_issue = blank(a.issue.clone());
-        let workspace = blank(a.cloud_workspace.clone());
+        let mut to = blank(a.to);
+        let mut workspace = blank(a.cloud_workspace.clone());
+        // `to` a Cloud workspace is a start on it (Arugula #1876).
+        if workspace.is_none()
+            && let Some(t) = &to
+            && let Some(w) = arugulad_base::ladder::workspace_named(self.app, t).await
+        {
+            (workspace, to) = (Some(w), None);
+        }
         let ask = arugulad_base::ladder::Ask {
-            machine: blank(a.to),
+            machine: to,
             board: ask_board.clone(),
             rung: None,
             issue: blank(a.issue),
@@ -4135,15 +4259,8 @@ impl ToolCall<'_, '_> {
         };
         if let Some(w) = workspace {
             let s = arugulad_base::ladder::start_session(self.app, ask, &w).await?;
-            let text = match &s.session {
-                Some(ses) => format!(
-                    "Started {ses}, the issue's agent session on Cloud workspace {}, under the board's grant: it works in the issue's thread, where your posts are its prompts, and its PR is sent from its card. {}",
-                    s.workspace,
-                    s.said.join(" ")
-                ),
-                None => format!("No agent session started on {}: {}", s.workspace, s.said.join(" ")),
-            };
-            return done(text, s);
+            let (text, started) = session_started(s, &ask_board, ask_issue.as_deref().unwrap_or_default());
+            return done(text, started);
         }
         let started = arugulad_base::ladder::start(self.app, ask).await?;
         // Opened here, it's this caller's: it reads and closes what it
@@ -4361,6 +4478,7 @@ impl ToolCall<'_, '_> {
             (!matches!(a.agent, AgentKind::Claude), "agent"),
             (a.command.is_some(), "command"),
             (a.recipe.is_some(), "recipe"),
+            (a.character.is_some(), "character"),
             (a.cwd.is_some(), "cwd"),
             (!a.allow.is_empty(), "allow"),
             (a.permission_mode.is_some(), "permission_mode"),
@@ -4404,10 +4522,11 @@ impl ToolCall<'_, '_> {
         done(
             format!("Started a chat in %{block}; wait on it (until idle), then read_output for its answer"),
             results::StartedAgent {
-                block,
+                block: Some(block),
                 issue: None,
                 chief_of_staff: None,
                 mcp: Some(self.started_mcp(block).await),
+                agent_session: None,
             },
         )
     }
@@ -4783,6 +4902,48 @@ fn started_on(issue: &str, how: &str, boards: Vec<arugulad_base::board_attach::W
     results::StartedOn { issue: issue.to_owned(), boards, said }
 }
 
+/// What a board's start on a Cloud workspace answers (Arugula #1878): the
+/// agent session it started, on the row of `issue` on `board`, and how the
+/// lead follows it.
+fn session_started(
+    s: arugulad_base::ladder::SessionStarted,
+    board: &str,
+    issue: &str,
+) -> (String, results::StartedAgent) {
+    let said = s.said.join(" ");
+    let (text, follow) = match &s.session {
+        Some(ses) => {
+            let follow = format!(
+                "Follow it in {issue}'s thread (read_thread room {}): your posts there are its prompts. wait {{agent_session: [\"{ses}\"]}} until it finishes a turn",
+                s.room
+            );
+            let text = format!(
+                "Started {ses}, {issue}'s agent session on Cloud workspace {}, on its row of board {board}, under the board's grant; its PR is sent from its card. {follow}. {said}",
+                s.workspace
+            );
+            (text, Some(follow))
+        }
+        None => (format!("No agent session started on {}: {said}", s.workspace), None),
+    };
+    let agent_session = results::StartedSession {
+        session: s.session,
+        cloud_workspace: s.workspace,
+        board: board.to_owned(),
+        issue: issue.to_owned(),
+        room: s.room,
+        said: s.said,
+        follow,
+    };
+    let started = results::StartedAgent {
+        block: None,
+        issue: None,
+        chief_of_staff: None,
+        mcp: None,
+        agent_session: Some(agent_session),
+    };
+    (text.trim_end().to_owned(), started)
+}
+
 /// The branch a worktree is made on when `start_agent` is given an issue and
 /// no branch: `feat/357-` and up to six words of `text` (the title, else the
 /// prompt).
@@ -4957,6 +5118,52 @@ mod tests {
         assert_eq!(suggest_branch(357, "Plane: the connect form's fields"), "feat/357-plane-the-connect-form-s-fields");
         assert_eq!(suggest_branch(12, "  Fix it!! "), "feat/12-fix-it");
         assert_eq!(suggest_branch(5, "???"), "feat/5");
+    }
+
+    /// Arugula #1878: a board's start on a Cloud workspace answers with the
+    /// agent session it started, no block, and fits start_agent's
+    /// `outputSchema`; it says how to follow the session. One that didn't
+    /// start fits too.
+    #[test]
+    fn a_session_start_fits_start_agents_schema() {
+        let schema = Value::Object((*output_schema::<results::StartedAgent>()).clone());
+        let fits = |text: String, started: results::StartedAgent| {
+            let sent = done(text, started).unwrap();
+            if let Err(e) = arugula_testkit::schema::conforms(&sent, &schema) {
+                panic!("{sent} doesn't fit start_agent's schema: {e}\n{schema:#}");
+            }
+            sent
+        };
+        let s = arugulad_base::ladder::SessionStarted {
+            workspace: "arugula-dev-2".into(),
+            session: Some("ses_f0864bb4".into()),
+            room: "iss_1871".into(),
+            said: vec![],
+        };
+        let (text, started) = session_started(s, "brd_1", "#1871");
+        let sent = fits(text, started);
+        assert!(sent.get("block").is_none(), "{sent}");
+        let ses = &sent["agent_session"];
+        assert_eq!(
+            (&ses["session"], &ses["cloud_workspace"], &ses["board"], &ses["issue"], &ses["room"]),
+            (&json!("ses_f0864bb4"), &json!("arugula-dev-2"), &json!("brd_1"), &json!("#1871"), &json!("iss_1871"))
+        );
+        let follow = ses["follow"].as_str().unwrap();
+        assert!(
+            follow.contains("read_thread room iss_1871") && follow.contains("wait {agent_session: [\"ses_f0864bb4\"]}")
+        );
+        assert!(sent["summary"].as_str().unwrap().contains(follow), "{sent}");
+
+        let s = arugulad_base::ladder::SessionStarted {
+            workspace: "arugula-dev-2".into(),
+            session: None,
+            room: "iss_1871".into(),
+            said: vec!["It asks the owner which repo.".into()],
+        };
+        let (text, started) = session_started(s, "brd_1", "#1871");
+        let sent = fits(text, started);
+        assert_eq!(sent["summary"], "No agent session started on arugula-dev-2: It asks the owner which repo.");
+        assert!(sent["agent_session"].get("follow").is_none());
     }
 
     /// #580: an `outputSchema` is an object at the root (MCP's rule) that

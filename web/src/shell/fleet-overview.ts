@@ -333,7 +333,7 @@ export function boardLead(
   const shown = sessionLabel(l.session, projectName);
   // A pane whose machine has no id here (a daemon's own page) is matched by its name.
   const on = (p: OvPane) => (p.machine ? p.machine === l.machine : !!l.machine_name && p.host === l.machine_name);
-  // Two projects of one name have chiefs of staff of one title: of those, its project's, where a pane says it.
+  // Two projects of one name have chiefs of staff of one title: of those, its project's (its character's row, else its name; Arugula #1908), where a pane says it.
   const chief = chiefProject(l.session);
   const titles = panes.filter((p) => on(p) && p.session && (p.title === l.session || p.title === shown));
   const ours = chief ? titles.filter((p) => p.project === chief) : [];

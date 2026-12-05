@@ -71,6 +71,10 @@
       "why": "Agent tokens stay on the web"
     },
     {
+      "match": "/characters/\\{id\\}/revoke$",
+      "why": "A project owner revokes a character's reach over the project on the web, as an agent token's (Arugula #1929)"
+    },
+    {
       "match": "/projects/\\{project\\}/grants$",
       "why": "A project's Access view is on the web and the CLI for now"
     },
@@ -694,6 +698,10 @@
       "handler": "crates/platform/src/boards.rs#create_route",
       "request": "NewBoard",
       "response": "BoardView"
+    },
+    "GET /api/projects/{project}/characters": {
+      "handler": "crates/platform-chat/src/chat/character_list.rs#list",
+      "response": "ProjectCharacters"
     },
     "GET /api/projects/{project}/docs": {
       "handler": "crates/platform/src/project_docs.rs#list_route",
