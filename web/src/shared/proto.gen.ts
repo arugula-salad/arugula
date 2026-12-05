@@ -4558,7 +4558,14 @@ state: string | null,
  * Why it's closed (with `state: closed`): `completed` (when not
  * given), `not_planned` or `duplicate`.
  */
-reason: string | null, labels: IssueListEdit | null, assignees: IssueListEdit | null, };
+reason: string | null, 
+/**
+ * What the closer went with for the issue's open ask (with `state:
+ * closed`): one of its options, or words of its own. Stored on the ask
+ * as it clears, and the line telling its person says it instead of the
+ * recommendation (Arugula #1871).
+ */
+picked?: string, labels: IssueListEdit | null, assignees: IssueListEdit | null, };
 
 /**
  * What a patch made of the issue, and the events it wrote (none when

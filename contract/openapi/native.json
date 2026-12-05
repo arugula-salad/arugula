@@ -11302,6 +11302,13 @@
         "properties": {
           "done_note": {
             "type": "string"
+          },
+          "picked": {
+            "description": "What the closer went with for the asks the close clears: one of an\nask's options, or words of its own. Stored on each as it clears, and\nthe line telling its person says it instead of the recommendation\n(Arugula #1871).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -12938,6 +12945,13 @@
               }
             ],
             "default": null
+          },
+          "picked": {
+            "description": "What the closer went with for the issue's open ask (with `state:\nclosed`): one of its options, or words of its own. Stored on the ask\nas it clears, and the line telling its person says it instead of the\nrecommendation (Arugula #1871).",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "reason": {
             "default": null,
