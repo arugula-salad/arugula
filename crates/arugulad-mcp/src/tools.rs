@@ -129,7 +129,8 @@ const CHIEF_START: Duration = Duration::from_secs(60);
 /// #1340), and what becomes of it.
 enum Before {
     /// An agent block on another machine: it's told, and hands over its
-    /// place in the log in staff.
+    /// place in the log in staff, and an older recipe's notes file too
+    /// (Arugula #1927).
     Machine { machine_name: String, session: String },
     /// A hosted agent session (`ses_…`): it's stopped.
     Hosted { session: String },
@@ -146,7 +147,7 @@ fn handover(before: &(String, Before)) -> String {
         Before::Machine { machine_name, session } => {
             let on = if machine_name.is_empty() { "another machine" } else { machine_name };
             format!(
-                "You take over from {session} on {on}, which led your person's staff room until now. It's told to stand down; its notes Doc, pinned in staff, is yours: see \"Taking over\"."
+                "You take over from {session} on {on}, which led your person's staff room until now. It's told to stand down; its notes Doc, pinned in staff, is yours, or with none, its stand-down post gives you its notes: see \"Taking over\"."
             )
         }
         Before::Hosted { session } => format!(
@@ -4142,7 +4143,7 @@ impl ToolCall<'_, '_> {
             Before::Machine { machine_name, session } => {
                 let on = if machine_name.is_empty() { "another machine".to_owned() } else { machine_name.clone() };
                 let notice = format!(
-                    "Your chief of staff moves here, to {by}. {session} on {on}: you no longer lead this room. Stand down, and post your place in the log here."
+                    "Your chief of staff moves here, to {by}. {session} on {on}: you no longer lead this room. Stand down, and post your place in the log here. If your notes are a file, post its JSON here too, whole, in a code block, before you delete it: your notes move to {by}."
                 );
                 let (how, said) = match registry(self.app, room, &session, &notice, by).await {
                     Ok(_) => (

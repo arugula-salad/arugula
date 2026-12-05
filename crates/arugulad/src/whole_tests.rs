@@ -132,8 +132,9 @@ fn every_tool_a_recipe_names_is_granted() {
 /// changed no byte of the prompt it starts with. A change to the recipe
 /// updates this hash on purpose, with the new text's sha256: last, the
 /// zone's reads and its "Several projects" section (#1913), its
-/// "Several sessions" section (#1914), then its line for a project moving
-/// into or out of its zone (#1917).
+/// "Several sessions" section (#1914), its line for a project moving
+/// into or out of its zone (#1917), then a takeover from an older recipe's
+/// notes file on another machine (#1927).
 #[test]
 fn cos_prompt_is_unchanged() {
     use sha2::{Digest, Sha256};
@@ -141,7 +142,7 @@ fn cos_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("bdf15560179ab1a3cc4929dfe0105f6d4b9f8896c0b86ca4b0c3a5ae56fa33ff", 41663)
+        ("f3e99cc9e0f9f89b08ba6a702d29896409691947638e20d2a72f6573f58aba8e", 43746)
     );
     let cos = arugula_proto::characters::by_recipe(arugulad_base::mcp::registry::CHIEF_OF_STAFF);
     assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));
@@ -302,6 +303,34 @@ fn the_chief_of_staff_keeps_its_rituals_on_schedules_its_person_times() {
     }
     assert!(text.contains("`Stand-up · 55 6 * * * · on`"), "its line in the notes: {text}");
     assert!(text.contains("each ritual's in `rituals`"), "a moved one cancels its rituals: {text}");
+}
+
+/// A takeover from an older recipe's chief of staff on another machine
+/// (Arugula #1927): it has no notes Doc, only a file there, so the first wake
+/// takes its Place from the stand-down post (the file's JSON), keeping
+/// `cursor` and `briefed` together, and catches up when that post is late.
+#[test]
+fn the_chief_of_staff_takes_an_older_ones_notes_from_its_stand_down_post() {
+    register();
+    let text = arugulad_control_tools::chief_of_staff_on_a_machine(None);
+    let first = text.lines().find(|l| l.contains("`~/.chief-of-staff/<project>.json` is there")).expect("the file");
+    assert!(first.contains("Keep its `cursor` and `briefed` as they are"), "{first}");
+    assert!(first.contains("your Place comes from its stand-down post"), "{first}");
+    let from = text.find("## Taking over").expect("the takeover section");
+    let section = &text[from..text[from + 1..].find("\n## ").map_or(text.len(), |n| from + 1 + n)];
+    for want in [
+        "**From another machine, with no notes Doc pinned:**",
+        "post that file's JSON in `staff`",
+        "A JSON code block in it is your Place",
+        "keeping its `cursor` and `briefed`",
+        "save `\"from\"`: your `briefed`",
+        "**Its post comes later:**",
+        "Set `briefed` to its M",
+        "**`briefed` and `cursor`:** take them from one place",
+        "`briefed` is never past `cursor`'s event number",
+    ] {
+        assert!(section.contains(want), "{want}: {section}");
+    }
 }
 
 /// A board's lead that asks for a wider grant hears the answer in the

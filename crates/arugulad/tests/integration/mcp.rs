@@ -4644,10 +4644,14 @@ async fn starting_a_chief_of_staff_where_one_leads_moves_it() {
     let text = post["text"].as_str().unwrap();
     assert!(text.contains(&format!("{name} on mini: you no longer lead this room")), "{text}");
     assert!(text.contains("post your place in the log here"), "{text}");
+    // An older recipe keeps its notes in a file on its machine: it hands
+    // that over too (Arugula #1927).
+    assert!(text.contains("If your notes are a file, post its JSON here too"), "{text}");
     let m = &c["moved_from"];
     assert_eq!((&m["machine_name"], &m["session"], &m["how"]), (&json!("mini"), &json!(name), &json!("told")), "{r}");
     let prompt = first_prompt(&d, first);
     assert!(prompt.contains(&format!("You take over from {name} on mini")), "{prompt}");
+    assert!(prompt.contains("with none, its stand-down post gives you its notes"), "{prompt}");
     assert!(prompt.contains("## Taking over") && prompt.contains("## When you're moved"), "{prompt}");
     assert!(prompt.ends_with("\n\nbrief me"), "{prompt}");
     assert!(control.stops.lock().unwrap().is_empty());
