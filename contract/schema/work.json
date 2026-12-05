@@ -5770,7 +5770,7 @@
           "type": "object"
         },
         {
-          "description": "A file from the session's box, kept in a room for the session's next\npost there, as a person's upload is (Arugula #1932): `room` as\n`ThreadRead` takes it, `name` the file's, `data` its bytes in\nstandard base64, at most [`SESSION_FILE_MAX`] of them. Answered\n[`SessionIssuesGiven::FileKept`].",
+          "description": "A file from the session's box, kept in a room for the session's next\npost there, as a person's upload is (Arugula #1932): `room` as\n`ThreadRead` takes it, `name` the file's, `data` its bytes in\nstandard base64, at most [`SESSION_FILE_MAX`] of them. Sent to\n[`WORK_SESSION_FILE`] alone. Answered [`SessionIssuesGiven::FileKept`].",
           "properties": {
             "data": {
               "type": "string"
@@ -6400,7 +6400,7 @@
           "type": "object"
         },
         {
-          "description": "A file from the session's box, kept in a room for the session's next\npost there, as a person's upload is (Arugula #1932): `room` as\n`ThreadRead` takes it, `name` the file's, `data` its bytes in\nstandard base64, at most [`SESSION_FILE_MAX`] of them. Answered\n[`SessionIssuesGiven::FileKept`].",
+          "description": "A file from the session's box, kept in a room for the session's next\npost there, as a person's upload is (Arugula #1932): `room` as\n`ThreadRead` takes it, `name` the file's, `data` its bytes in\nstandard base64, at most [`SESSION_FILE_MAX`] of them. Sent to\n[`WORK_SESSION_FILE`] alone. Answered [`SessionIssuesGiven::FileKept`].",
           "properties": {
             "data": {
               "type": "string"

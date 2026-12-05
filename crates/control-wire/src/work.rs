@@ -149,9 +149,16 @@ pub const WORK_SESSION_ISSUES: &str = "/api/hosted/work/session/issues";
 /// says of a machine's. Sent in base64, so its call is a third bigger.
 pub const SESSION_FILE_MAX: usize = 10 * 1024 * 1024;
 
-/// The most bytes of a [`WORK_SESSION_ISSUES`] call control reads: one
+/// `POST` [`SessionIssuesAsk`] with a [`SessionIssuesOp::ThreadFile`],
+/// signed as the hosted machine (Arugula #1932): a file from a session's
+/// box, kept in a room. The one route with room for a file in base64, up
+/// to [`WORK_SESSION_FILE_BODY_MAX`]; it takes no other op, and
+/// [`WORK_SESSION_ISSUES`] takes no file. Answered [`SessionIssuesGiven`].
+pub const WORK_SESSION_FILE: &str = "/api/hosted/work/session/file";
+
+/// The most bytes of a [`WORK_SESSION_FILE`] call control reads: one
 /// file of [`SESSION_FILE_MAX`] in base64, and room for the rest.
-pub const WORK_SESSION_ISSUES_BODY_MAX: usize = SESSION_FILE_MAX / 3 * 4 + 1024 * 1024;
+pub const WORK_SESSION_FILE_BODY_MAX: usize = SESSION_FILE_MAX / 3 * 4 + 1024 * 1024;
 
 /// `POST` [`SessionWatchAsk`], signed as the hosted machine (Arugula
 /// #1035): a session's agent makes, lists and cancels its watches. A watch
@@ -908,8 +915,8 @@ pub enum SessionIssuesOp {
     /// A file from the session's box, kept in a room for the session's next
     /// post there, as a person's upload is (Arugula #1932): `room` as
     /// `ThreadRead` takes it, `name` the file's, `data` its bytes in
-    /// standard base64, at most [`SESSION_FILE_MAX`] of them. Answered
-    /// [`SessionIssuesGiven::FileKept`].
+    /// standard base64, at most [`SESSION_FILE_MAX`] of them. Sent to
+    /// [`WORK_SESSION_FILE`] alone. Answered [`SessionIssuesGiven::FileKept`].
     ThreadFile { room: String, name: String, data: String },
     /// The project's boards, as the session's asker may read them (Arugula
     /// #1381); with `board` (`brd_…`, or an open board's exact title) that
@@ -1099,7 +1106,7 @@ mod tests {
         let kept: SessionIssuesGiven =
             serde_json::from_str(r#"{"kind":"file_kept","room":"iss_1","id":"cf_1"}"#).unwrap();
         assert_eq!(kept, SessionIssuesGiven::FileKept { room: "iss_1".into(), id: "cf_1".into() });
-        assert!(WORK_SESSION_ISSUES_BODY_MAX > SESSION_FILE_MAX.div_ceil(3) * 4, "a whole file fits");
+        assert!(WORK_SESSION_FILE_BODY_MAX > SESSION_FILE_MAX.div_ceil(3) * 4, "a whole file fits");
     }
 
     #[test]

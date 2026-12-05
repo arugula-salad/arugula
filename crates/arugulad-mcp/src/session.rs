@@ -47,7 +47,7 @@ use arugula_control_wire::{
     },
     work::{
         SESSION_FILE_MAX, SessionIssuesAsk, SessionIssuesGiven, SessionIssuesOp, SessionWatchAsk, SessionWatchGiven,
-        SessionWatchOp, WORK_SESSION_ISSUES, WORK_SESSION_WATCH,
+        SessionWatchOp, WORK_SESSION_FILE, WORK_SESSION_ISSUES, WORK_SESSION_WATCH,
     },
 };
 use axum::{
@@ -89,7 +89,7 @@ use crate::server::App;
 const COMMENTS_IN_CHAT: &str =
     "its comments are in chat, which is off for the person who asked you, so they aren't shown";
 
-const INSTRUCTIONS: &str = "You are an agent session of an Arugula project. read_session_issues lists the project's own (native) issues, or reads one with its timeline and newest comments; comment_session_issue comments on one (mention a person by @login when you need them to decide or answer: a comment that names nobody reaches no one's inbox); create_session_issue opens one and returns its link. create_session_doc makes a Doc in the project (a title and its sections, each a heading and its markdown, or an intent for later) and returns its link; fill_session_doc writes a section of a Doc you made, or adds one; read_project_doc lists the project's Docs or reads one. read_session_thread reads a room (staff, the asker's own room with their agents, or one of the project's: a board's thread, a channel), and post_session_thread posts there as the asker's agent, with files from this box if you give their paths (a screenshot shows in the room): a board's lead hears a post on its board's thread, and the asker is told of one in their staff room. board_read lists the project's boards, each with its lead and progress, or reads one (by brd_ id or title) with its lead, its rows and who is working each: read it to find who leads a board, never guess. ask_approval asks the person who asked you to approve something only they may do: start an agent session on an issue, or stop sessions. It puts a card with Approve and Deny in their staff room and on their phone; you never do it yourself, and chat never approves it. Their answer comes as your next prompt, with no watch. When someone asks for a native Doc, make one with create_session_doc and post its link. They act with the rights of the person who asked you, in this project only, and a comment, issue or Doc you make is this session's own; an issue is its number, #N, and a Doc its id, pdc_ and 32 hex digits. watch wakes this session later, when a PR merges or its checks get somewhere, another session settles, a thread gets a reply, or a run or deploy ends: create one, end your turn, and Arugula sends you what happened as your next prompt, once.";
+const INSTRUCTIONS: &str = "You are an agent session of an Arugula project. read_session_issues lists the project's own (native) issues, or reads one with its timeline and newest comments; comment_session_issue comments on one (mention a person by @login when you need them to decide or answer: a comment that names nobody reaches no one's inbox); create_session_issue opens one and returns its link. create_session_doc makes a Doc in the project (a title and its sections, each a heading and its markdown, or an intent for later) and returns its link; fill_session_doc writes a section of a Doc you made, or adds one; read_project_doc lists the project's Docs or reads one. read_session_thread reads a room (staff, the asker's own room with their agents, or one of the project's: a board's thread, a channel), and post_session_thread posts there as the asker's agent, with files from your checkout if you give their paths (a screenshot shows in the room): a board's lead hears a post on its board's thread, and the asker is told of one in their staff room. board_read lists the project's boards, each with its lead and progress, or reads one (by brd_ id or title) with its lead, its rows and who is working each: read it to find who leads a board, never guess. ask_approval asks the person who asked you to approve something only they may do: start an agent session on an issue, or stop sessions. It puts a card with Approve and Deny in their staff room and on their phone; you never do it yourself, and chat never approves it. Their answer comes as your next prompt, with no watch. When someone asks for a native Doc, make one with create_session_doc and post its link. They act with the rights of the person who asked you, in this project only, and a comment, issue or Doc you make is this session's own; an issue is its number, #N, and a Doc its id, pdc_ and 32 hex digits. watch wakes this session later, when a PR merges or its checks get somewhere, another session settles, a thread gets a reply, or a run or deploy ends: create one, end your turn, and Arugula sends you what happened as your next prompt, once.";
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ReadArgs {
@@ -208,9 +208,9 @@ pub struct PostThreadArgs {
     /// most 40 characters.
     #[serde(default)]
     pub signal: Option<String>,
-    /// Files to attach (a screenshot, a log): paths on this box that you
-    /// can read, relative to your checkout or absolute, each up to 10 MB,
-    /// at most 10. Pictures show in the room; the rest as file cards.
+    /// Files to attach (a screenshot, a log): paths in your checkout,
+    /// relative to it, each up to 10 MB, at most 10. Pictures show in the
+    /// room; the rest as file cards.
     #[serde(default)]
     pub files: Vec<String>,
 }
@@ -237,32 +237,36 @@ fn post_check(a: &PostThreadArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// The command that reads `path` as the session's user `as_` (Arugula
-/// #1932): sudo's `-u`, so a session gets only what its own user may read,
-/// never another session's files or the daemon's. A relative path is its
-/// `checkout`'s, `~/` its home's. One byte past [`SESSION_FILE_MAX`] is
-/// read, to tell a file that's too big.
-fn read_as_command(as_: &AsUser, checkout: &str, path: &str) -> Result<Vec<String>, String> {
+/// `args` run as the session's user `as_` (Arugula #1932): sudo's `-u`, so
+/// a session gets only what its own user may read, never another session's
+/// files or the daemon's.
+fn as_user(as_: &AsUser, args: &[&str]) -> Vec<String> {
+    [AsUser::sudo().as_str(), "-n", "-u", &as_.user, "--"].iter().chain(args).map(|w| (*w).to_owned()).collect()
+}
+
+/// Where `path` points from the session's `checkout`: a relative path is
+/// the checkout's. Nothing is resolved yet.
+fn joined(checkout: &str, path: &str) -> Result<String, String> {
     let path = path.trim();
     if path.is_empty() {
         return Err("a file's path is empty".into());
     }
-    let full = if let Some(rest) = path.strip_prefix("~/") {
-        format!("{}/{rest}", as_.home.trim_end_matches('/'))
-    } else if path.starts_with('/') {
-        path.to_owned()
-    } else {
-        format!("{}/{path}", checkout.trim_end_matches('/'))
-    };
-    let most = (SESSION_FILE_MAX + 1).to_string();
-    Ok([AsUser::sudo().as_str(), "-n", "-u", &as_.user, "--", "head", "-c", &most, "--", &full]
-        .map(str::to_owned)
-        .to_vec())
+    Ok(match path.starts_with('/') {
+        true => path.to_owned(),
+        false => format!("{}/{path}", checkout.trim_end_matches('/')),
+    })
 }
 
-/// One file, read as the session's user: its name and bytes.
-async fn read_as(as_: &AsUser, checkout: &str, path: &str) -> Result<(String, Vec<u8>), String> {
-    let cmd = read_as_command(as_, checkout, path)?;
+/// Whether `resolved`, a path with every link followed, is inside the
+/// checkout (`root`, resolved the same way).
+fn inside(root: &str, resolved: &str) -> bool {
+    let root = root.trim_end_matches('/');
+    resolved.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Runs `args` as the session's user: its output, or why not, with `path`.
+async fn run_as(as_: &AsUser, args: &[&str], path: &str) -> Result<Vec<u8>, String> {
+    let cmd = as_user(as_, args);
     let out = tokio::process::Command::new(&cmd[0])
         .args(&cmd[1..])
         .stdin(std::process::Stdio::null())
@@ -275,14 +279,40 @@ async fn read_as(as_: &AsUser, checkout: &str, path: &str) -> Result<(String, Ve
         let said = said.trim().rsplit(": ").next().filter(|s| !s.is_empty()).unwrap_or("couldn't read it");
         return Err(format!("{path}: {said}"));
     }
-    if out.stdout.len() > SESSION_FILE_MAX {
-        return Err(format!("{path} is over {SESSION_FILE_MAX} bytes: a file in chat from a session is at most that"));
+    Ok(out.stdout)
+}
+
+/// One file, read as the session's user (Arugula #1932): its name and
+/// bytes. Its links are followed first, as that user: a file outside the
+/// session's checkout (a link to another session's file, `..`, an absolute
+/// path elsewhere) is refused, and so is one over [`SESSION_FILE_MAX`],
+/// before a byte of it is read. Each path goes after `--`, so one that
+/// starts with `-` is never an option.
+async fn read_as(as_: &AsUser, checkout: &str, path: &str) -> Result<(String, Vec<u8>), String> {
+    let full = joined(checkout, path)?;
+    let resolved = run_as(as_, &["realpath", "-e", "--", checkout, &full], path).await?;
+    let resolved = String::from_utf8_lossy(&resolved);
+    let [root, file] = resolved.lines().collect::<Vec<_>>()[..] else {
+        return Err(format!("{path}: couldn't resolve it"));
+    };
+    if !inside(root, file) {
+        return Err(format!("{path} is outside your checkout: attach a file from your checkout"));
     }
-    if out.stdout.is_empty() {
+    let size = run_as(as_, &["stat", "-L", "-c", "%s", "--", file], path).await?;
+    let size: u64 = String::from_utf8_lossy(&size).trim().parse().map_err(|_| format!("{path}: no size"))?;
+    if size > SESSION_FILE_MAX as u64 {
+        return Err(format!("{path} is {size} bytes: a file a session posts is at most {SESSION_FILE_MAX}"));
+    }
+    let most = (SESSION_FILE_MAX + 1).to_string();
+    let bytes = run_as(as_, &["head", "-c", &most, "--", file], path).await?;
+    if bytes.len() > SESSION_FILE_MAX {
+        return Err(format!("{path} grew past {SESSION_FILE_MAX} bytes as it was read"));
+    }
+    if bytes.is_empty() {
         return Err(format!("{path} is empty"));
     }
-    let name = path.trim().trim_end_matches('/').rsplit('/').next().unwrap_or(path).to_owned();
-    Ok((name, out.stdout))
+    let name = file.rsplit('/').next().unwrap_or(file).to_owned();
+    Ok((name, bytes))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -540,7 +570,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         .with_annotations(read_thread),
         Tool::new(
             POST_THREAD,
-            "Post in a room read_session_thread reads (staff, or a room of this project), as the asker's agent, labelled with this session: parent replies in a thread; signal (like pr_ready) is what a watch on chat.reply matches; files attaches files from this box (paths you can read, relative to your checkout, 10 MB each, at most 10), so a screenshot shows in the room. It reaches whom an agent's post there reaches: the asker, in their staff room; a board's lead, on its board's thread; an issue's lead, on its issue's thread; a person named by @login. Returns its seq.",
+            "Post in a room read_session_thread reads (staff, or a room of this project), as the asker's agent, labelled with this session: parent replies in a thread; signal (like pr_ready) is what a watch on chat.reply matches; files attaches files from your checkout (paths relative to it, 10 MB each, at most 10), so a screenshot shows in the room. It reaches whom an agent's post there reaches: the asker, in their staff room; a board's lead, on its board's thread; an issue's lead, on its issue's thread; a person named by @login. Returns its seq.",
             schema_for_type::<PostThreadArgs>(),
         )
         .with_title("Post in a room")
@@ -637,11 +667,17 @@ impl Server {
     }
 
     async fn ask(&self, session: &str, op: SessionIssuesOp) -> Result<SessionIssuesGiven, String> {
+        self.ask_at(WORK_SESSION_ISSUES, session, op).await
+    }
+
+    /// [`Server::ask`] at `path`: a file goes to [`WORK_SESSION_FILE`], the
+    /// one route that takes one (Arugula #1932).
+    async fn ask_at(&self, path: &str, session: &str, op: SessionIssuesOp) -> Result<SessionIssuesGiven, String> {
         let ask = SessionIssuesAsk { session: session.to_owned(), op };
         let got: SessionIssuesGiven = self
             .app
             .control
-            .post_signed_for_agent(WORK_SESSION_ISSUES, &ask)
+            .post_signed_for_agent(path, &ask)
             .await
             .map_err(|e| format!("asking Arugula cloud: {e:#}"))?;
         match got {
@@ -804,7 +840,7 @@ impl Server {
                 let (name, bytes) = read_as(&ledger.user, &ledger.checkout, path).await?;
                 let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
                 let op = SessionIssuesOp::ThreadFile { room: a.room.clone(), name, data };
-                match self.ask(session, op).await.map_err(|e| format!("{path}: {e}"))? {
+                match self.ask_at(WORK_SESSION_FILE, session, op).await.map_err(|e| format!("{path}: {e}"))? {
                     SessionIssuesGiven::FileKept { id, .. } => ids.push(id),
                     _ => return Err("control answered something else".into()),
                 }
@@ -1187,22 +1223,29 @@ mod tests {
         assert!(e.contains("at most 10 files"), "{e}");
     }
 
-    /// A file is read as the session's own user, through sudo (Arugula
-    /// #1932): a relative path from its checkout, `~/` from its home, and
-    /// one byte past the limit, to tell a file that's too big.
+    /// A file is read as the session's own user, through sudo, each path
+    /// after `--`; a relative path is its checkout's (Arugula #1932).
     #[test]
     fn a_file_is_read_as_the_sessions_user() {
         let me = AsUser { user: "ses2".into(), home: "/home/ses2".into() };
-        let cmd = |path: &str| read_as_command(&me, "/home/ses2/work/", path).unwrap();
-        let rel = cmd("shots/light.png");
-        assert_eq!(rel[1..5], ["-n", "-u", "ses2", "--"]);
-        assert_eq!(
-            rel[5..],
-            ["head", "-c", &(SESSION_FILE_MAX + 1).to_string(), "--", "/home/ses2/work/shots/light.png"]
-        );
-        assert_eq!(cmd("~/dark.png").last().unwrap(), "/home/ses2/dark.png");
-        assert_eq!(cmd("/tmp/x.png").last().unwrap(), "/tmp/x.png");
-        assert!(read_as_command(&me, "/w", "  ").is_err());
+        let cmd = as_user(&me, &["head", "-c", "9", "--", "-rf.png"]);
+        assert_eq!(cmd[1..], ["-n", "-u", "ses2", "--", "head", "-c", "9", "--", "-rf.png"]);
+        assert_eq!(joined("/home/ses2/work/", "shots/light.png").unwrap(), "/home/ses2/work/shots/light.png");
+        assert_eq!(joined("/w", "/tmp/x.png").unwrap(), "/tmp/x.png");
+        assert!(joined("/w", "  ").is_err());
+    }
+
+    /// Only a file inside the checkout, links followed, is posted: not
+    /// another session's (a link resolves there), not `..`, not elsewhere.
+    #[test]
+    fn only_a_file_inside_the_checkout() {
+        let root = "/home/ses1/work/ses_a";
+        assert!(inside(root, "/home/ses1/work/ses_a/shots/light.png"));
+        assert!(!inside(root, "/home/ses2/work/ses_b/secret.png"), "another session's");
+        assert!(!inside(root, "/home/ses1/work/ses_ab/x.png"), "a sibling with the same start");
+        assert!(!inside(root, "/home/ses1/.ssh/id_ed25519"));
+        assert!(!inside(root, "/etc/hostname"));
+        assert!(!inside(root, root), "the checkout itself isn't a file in it");
     }
 
     const TABLE: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
