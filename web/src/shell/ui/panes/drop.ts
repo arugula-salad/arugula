@@ -3,7 +3,8 @@
 
 import { useEffect } from "preact/hooks";
 import type { Client } from "../../client";
-import type { Intent, TabId } from "../../../shared/proto";
+import type { Intent } from "../../../shared/proto";
+import { restToPick } from "../../../shared/kit/panes/drag-drop";
 import { drag, type Dragged, type Target } from "../drag";
 import { closeMenu } from "../../../shared/ui/menu";
 
@@ -37,19 +38,14 @@ export function drop(client: Client, what: Dragged, target: Target) {
 /** While dragging a pane, resting on a tab for a moment switches to it,
  * so a pane can be dropped into another tab's layout. */
 export function useHoverToSwitchTabs(client: Client) {
-  useEffect(() => {
-    let timer: number | undefined;
-    let over: TabId | null = null;
-    return drag.subscribe(() => {
-      const d = drag.current;
-      const el = d && document.elementFromPoint(d.x, d.y)?.closest<HTMLElement>("[data-tab-id]");
-      const id = el ? Number(el.dataset.tabId) : null;
-      if (id === over) return;
-      over = id;
-      clearTimeout(timer);
-      if (d?.what.kind === "pane" && id !== null && id !== client.tab) {
-        timer = window.setTimeout(() => client.selectTab(id), 500);
-      }
-    });
-  }, [client]);
+  useEffect(
+    () =>
+      restToPick(
+        drag.subscribe,
+        () => (drag.current?.what.kind === "pane" ? drag.current : null),
+        "data-tab-id",
+        (id) => Number(id) !== client.tab && client.selectTab(Number(id)),
+      ),
+    [client],
+  );
 }

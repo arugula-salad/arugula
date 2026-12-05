@@ -27,11 +27,11 @@ import { CHIEF_KEY, Panel, panelKey, usePanel, type PanelTarget } from "../kit/p
 import { PrMark, prMarkOf } from "../kit/pr-mark";
 import { Row } from "../kit/row";
 import { StateMark } from "../kit/state-mark";
-import { Tabs, type TabItem } from "../kit/tabs";
+import type { TabItem } from "../kit/tabs";
 import { play } from "../kit/news";
 import { win } from "../kit/win";
 import { boards } from "./store";
-import { boardPlace } from "./arranged";
+import { boardPlace, PlaceTabs } from "./arranged";
 import { boardItems, itemFor, itemWord, liveSessions, prWord, redLine, waitingOf, type OpenPr } from "./text";
 
 /** Wins on a board as its view changes: a row newly in Done, and the
@@ -60,7 +60,7 @@ export function useDeskWins(view: BoardView | null, id: string) {
 export function DeskTabs({ tabs, current, pick, close, children }: { tabs: TabItem[]; current: string; pick: (id: string) => void; close: (id: string) => void; children?: ComponentChildren }) {
   return (
     <div class="board-desk-tabs" data-board-tabs data-place-tabs>
-      <Tabs label="The board's tabs" tabs={tabs} current={current} onPick={pick} onClose={close} />
+      <PlaceTabs label="The board's tabs" tabs={tabs} current={current} onPick={pick} onClose={close} />
       {children}
     </div>
   );

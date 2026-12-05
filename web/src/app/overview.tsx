@@ -42,11 +42,11 @@ import { Surface } from "../shared/kit/surface";
 import { usePhone, useSubscribe } from "../shared/ui/hooks";
 import { ChevronIcon, IconButton, MoreIcon, PlusIcon } from "../shared/ui/icons";
 import { openMenu, type MenuItem } from "../shared/ui/menu";
-import { Tabs, type TabItem } from "../shared/kit/tabs";
+import type { TabItem } from "../shared/kit/tabs";
 import { InViewsRow } from "../shared/kit/frame/views-row";
 import { attachSwipe } from "../shared/ui/swipe";
 import { PlaceDragGhost, TreePanes, type PaneItem } from "../shared/kit/panes/tree";
-import { addPane, ChangedLine, layoutItems, PaneBody, paneItem, retargetPane, paneMeta, PromptAsk, tabTitle, useNextMorningTidy, usePlaceDesk } from "../shared/boards/arranged";
+import { addPane, ChangedLine, PlaceTabs, layoutItems, PaneBody, paneItem, retargetPane, paneMeta, PromptAsk, tabTitle, useNextMorningTidy, usePlaceDesk } from "../shared/boards/arranged";
 import { AddPaneSheet } from "../shared/boards/add-pane";
 import { openOnChannel } from "../shared/boards/phone-channel";
 import { EmptyLine, Shapes } from "../shared/ui/block-states";
@@ -833,7 +833,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   ) : (
     <Surface kind="section" as="section" class="ov-main" aria-label="Overview" tabIndex={-1} data-ov-main data-work>
       <div class="ov-tabs" data-ov-tabs>
-        <Tabs label="The Overview's tabs" tabs={tabs} current={tabNow.id} onPick={setTab} onClose={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))} bar={{ "data-place-tabs": "" }} />
+        <PlaceTabs label="The Overview's tabs" tabs={tabs} current={tabNow.id} onPick={setTab} onClose={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))} bar={{ "data-place-tabs": "" }} />
         <IconButton label="Add a pane" class="bar-btn sq" aria-haspopup="dialog" data-place-add onClick={() => openSheet(null)}>
           <PlusIcon size="sm" />
         </IconButton>

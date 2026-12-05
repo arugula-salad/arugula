@@ -212,6 +212,24 @@ export function arrangeNew(l: PlaceLayout, tab: string, id: string, o: { agent: 
   t.root = root;
 }
 
+/** The `place`s that put a tab's panes (its tree, `root`) at `edge` of
+ * `target`, keeping how they sit, as Machines' docking a tab does: the
+ * first pane goes there, then each split's other children after their
+ * sibling, outermost first, so each `place` splits a lone pane. Its splits
+ * come out even. */
+export function dockPlaces(root: LayoutNode, target: string, edge: Exclude<LayoutEdge, "center">): { pane: string; target: string; edge: LayoutEdge }[] {
+  const out = [{ pane: leaves(root)[0]!, target, edge }];
+  const open = (n: LayoutNode) => {
+    if (n.type === "pane") return;
+    const after: LayoutEdge = n.dir === "row" ? "right" : "bottom";
+    const firsts = n.children.map((c) => leaves(c.node)[0]!);
+    for (let i = 1; i < firsts.length; i++) out.push({ pane: firsts[i]!, target: firsts[i - 1]!, edge: after });
+    for (const c of n.children) open(c.node);
+  };
+  open(root);
+  return out;
+}
+
 /** `pane` at `edge` of `target` (any tab; center swaps within one), as the platform's `place` does. Mutates `l`; false if either isn't there. */
 export function placeIn(l: PlaceLayout, pane: string, target: string, edge: LayoutEdge): boolean {
   const s = settle(l);

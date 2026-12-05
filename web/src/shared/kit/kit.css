@@ -1303,12 +1303,17 @@ a.k-ref:hover {
 .k-tree-grip:hover {
   color: var(--ink);
 }
-.k-tree-drop {
+/* What a pane or tab drag shows, on a place and in Machines alike (Arugula
+   #1897): the part of a pane a drop would take, and the label following
+   the pointer. */
+.k-drop {
   position: absolute;
-  z-index: 2;
-  border: 1px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  z-index: 6;
   pointer-events: none;
+  background: color-mix(in srgb, var(--accent-fill) 22%, transparent);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-control);
 }
 .k-tree-drop.is-left {
   inset: 0 50% 0 0;
@@ -1325,15 +1330,18 @@ a.k-ref:hover {
 .k-tree-drop.is-center {
   inset: 0;
 }
-.k-tree-ghost {
+.k-drag-ghost {
   position: fixed;
-  z-index: 50;
-  padding: 2px 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 4px;
-  background: var(--section);
-  font-size: var(--text-meta);
+  z-index: 100;
   pointer-events: none;
+  padding: 4px 10px;
+  background: var(--card-raised);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-raised);
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---- 10. Composer: a field that glows on focus, a round send. */

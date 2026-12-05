@@ -4,8 +4,10 @@
 // Overview and Machines:
 //
 // - its title row drags it: to any edge of another pane (a split), onto
-//   its middle (a swap), or onto a tab (./place-drag.ts). A default pane
-//   (the board, Boards, Running) has no title row, so it drags by its grip;
+//   its middle (a swap), or onto the tab strip (a tab of its own), and a
+//   tab dragged onto its edge joins it there (./place-drag.ts, as
+//   Machines). A default pane (the board, Boards, Running) has no title
+//   row, so it drags by its grip;
 // - every divider drags, across or down, and the split is kept;
 // - its controls (+ beside it, ⤢, ×, and the place's own) are always shown:
 //   a pane is added by the layout, beside one, never by the place's header.
@@ -23,7 +25,8 @@ import { CloseIcon, ExpandIcon, IconButton, PanesIcon, PlusIcon, TabsIcon } from
 import { dragLine } from "./drag-line";
 import { len } from "./geometry";
 import { PaneHead } from "./pane-head";
-import { placeDrag, startPlaceDrag, type PlaceTarget } from "./place-drag";
+import { DragLabel } from "./ghost";
+import { placeDrag, placeDropAllowed, startPlaceDrag, type PlaceDragged, type PlaceTarget } from "./place-drag";
 import "../kit.css";
 
 export interface PaneItem {
@@ -69,8 +72,8 @@ export interface TreeProps {
   onWeights: (firsts: string[], weights: number[]) => void;
   /** Add a pane beside this one (its ⊞, as Machines' Split): the place's + Pane, there. */
   onSplit?: (id: string) => void;
-  /** A pane dropped on another, or on a tab (null: a tab of its own). */
-  onDrop: (pane: string, target: Exclude<PlaceTarget, null>) => void;
+  /** A pane dropped on another, or on the tab strip. */
+  onDrop: (what: PlaceDragged, target: Exclude<PlaceTarget, null>) => void;
 }
 
 /** Whether any leaf under `n` has an item. */
@@ -167,15 +170,15 @@ const half: Record<LayoutEdge, string> = { left: "is-left", right: "is-right", t
 
 function Frame({ p, focused, compact, onFocus, onDrop, onSplit }: TreeProps & { p: PaneItem; compact: boolean }) {
   const d = placeDrag.current;
-  const over = d && !d.pane.startsWith("tab:") && d.target?.kind === "pane" && d.target.pane === p.id ? d.target.edge : null;
+  const over = d?.target?.kind === "pane" && d.target.pane === p.id && placeDropAllowed(d.what, d.target) ? d.target.edge : null;
   const isFocused = focused === p.id;
   // No hover on a phone (Arugula #1550): a default pane keeps no grip row
   // (nothing drags under a finger; Reset puts it back), and an opened
   // pane's controls show once it's the focused one.
   const phone = usePhone();
   const small = !!p.default && compact;
-  const cls = ["k-pane", "k-tree-pane", p.default && "is-default", isFocused && "is-focused", small && "is-compact", p.dim && "is-dim", d?.pane === p.id && "is-dragged"].filter(Boolean).join(" ");
-  const drag = (e: PointerEvent) => startPlaceDrag(e, p.id, p.title, { drop: (t) => t && onDrop(p.id, t), click: () => onFocus(p.id) });
+  const cls = ["k-pane", "k-tree-pane", p.default && "is-default", isFocused && "is-focused", small && "is-compact", p.dim && "is-dim", d?.what.kind === "pane" && d.what.pane === p.id && "is-dragged"].filter(Boolean).join(" ");
+  const drag = (e: PointerEvent) => startPlaceDrag(e, { kind: "pane", pane: p.id }, p.title, { drop: (t) => onDrop({ kind: "pane", pane: p.id }, t), click: () => onFocus(p.id) });
   const controls = (
     <span class="k-pane-controls">
       {p.extra}
@@ -215,19 +218,13 @@ function Frame({ p, focused, compact, onFocus, onDrop, onSplit }: TreeProps & { 
       )}
       {p.above && <div class="k-pane-above">{p.above}</div>}
       <div class="k-pane-body">{p.body}</div>
-      {over && <div class={`k-tree-drop ${half[over]}`} data-drop-edge={over} />}
+      {over && <div class={`k-drop k-tree-drop ${half[over]}`} data-drop-edge={over} />}
     </section>
   );
 }
 
-/** The label that follows the pointer while a pane is dragged. */
+/** The label that follows the pointer while a pane or tab is dragged. */
 export function PlaceDragGhost() {
   useSubscribe(placeDrag.subscribe);
-  const d = placeDrag.current;
-  if (!d) return null;
-  return (
-    <div class="k-tree-ghost" style={{ left: len(d.x + 14), top: len(d.y + 14) }}>
-      {d.label}
-    </div>
-  );
+  return <DragLabel at={placeDrag.current} />;
 }

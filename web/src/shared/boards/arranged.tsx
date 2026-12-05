@@ -9,17 +9,20 @@
 
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { BoardRow, BoardView, InboxItem, LayoutNewPane, LayoutNode, LayoutPane, LayoutTab, PlaceLayout } from "../proto";
+import type { BoardRow, BoardView, InboxItem, LayoutEdge, LayoutNewPane, LayoutNode, LayoutPane, LayoutTab, PlaceLayout } from "../proto";
 import type { Where } from "./add-pane";
 import { usePlatformApi } from "../platform-api";
 import { HOME, type Arranged } from "../place-layout";
-import { treeOf } from "../place-tree";
-import { placeDrag, startPlaceDrag, type PlaceTarget } from "../kit/panes/place-drag";
+import { dockPlaces, treeOf } from "../place-tree";
+import { restToPick } from "../kit/panes/drag-drop";
+import { placeDrag, startPlaceDrag, type PlaceDragged, type PlaceTarget } from "../kit/panes/place-drag";
+import { useSubscribe } from "../ui/hooks";
 import { RoomPane, isRoomPane } from "../chat/room-pane";
 import { machineName } from "../chat/room";
 import { BellIcon, BoardsIcon, ChatIcon, DocsIcon, IssueIcon, PaneTypeIcon, PrIcon, PulseIcon, ExternalIcon } from "../ui/icons";
 import type { MenuItem } from "../ui/menu";
 import type { PaneItem } from "../kit/panes/tree";
+import { Tabs } from "../kit/tabs";
 import type { OpenPr } from "./text";
 import { BoardPanel } from "./view";
 import { IssuePane, issueRef } from "./issue-pane";
@@ -233,41 +236,56 @@ export function paneItem(p: LayoutPane, o: { body: ComponentChildren; above?: Co
   };
 }
 
-/** A place's tabs and panes, worked as Machines' are (Arugula #1589): the
- * tree its tab draws, a pane dropped on an edge, its middle or a tab, a
- * divider let go, and its tabs dragged into order and renamed (double-click
- * or F2). Resting on a tab while dragging a pane shows that tab. */
+/** A place's tabs and panes, worked as Machines' are (Arugula #1589,
+ * #1897): the tree its tab draws; a pane dropped on an edge or its middle,
+ * or on the tab strip (a tab of its own, where it's dropped); a tab
+ * dropped on another tab's pane's edge (its panes join that tab there) or
+ * along the strip (into order); a divider let go; its tabs renamed
+ * (double-click or F2). Resting on a tab while dragging a pane shows that
+ * tab. */
 export function usePlaceDesk(arranged: Arranged, tab: LayoutTab, o: { defaults: string[]; title: (t: LayoutTab) => string; setTab: (id: string) => void }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const change = arranged.change;
   const tabs = arranged.layout.tabs;
-  const onDrop = (pane: string, t: Exclude<PlaceTarget, null>) => {
-    if (pane.startsWith("tab:")) {
-      const moved = pane.slice(4);
-      const i = t.kind === "tab" ? (t.tab ? tabs.findIndex((x) => x.id === t.tab) : tabs.length - 1) : -1;
-      if (i > 0 && tabs[i]!.id !== moved) void change({ op: "move_tab", tab: moved, index: i });
-      return;
-    }
-    if (t.kind === "pane") void change({ op: "place", pane, target: t.pane, edge: t.edge });
-    else if (t.tab !== tab.id && !o.defaults.includes(pane)) void change({ op: "move", pane, tab: t.tab, index: null });
+  /** Tab `id` to `index` on the strip (as Machines': the place it's dropped, past itself); home stays first. */
+  const order = (id: string, index: number) => {
+    const from = tabs.findIndex((x) => x.id === id);
+    let to = Math.min(index, tabs.length);
+    if (from !== -1 && to > from) to -= 1;
+    to = Math.max(1, to);
+    if (from > 0 && to !== from) void change({ op: "move_tab", tab: id, index: to });
+  };
+  /** Tab `id`'s panes at `edge` of `target`, sitting as they did: one `place` each (the record has no op for a whole tab); the tab goes with its last pane. */
+  const dock = async (id: string, target: string, edge: LayoutEdge) => {
+    const t = tabs.find((x) => x.id === id);
+    const root = t && treeOf(t.root, [], t.panes.map((p) => p.id));
+    if (!root || edge === "center") return;
+    for (const c of dockPlaces(root, target, edge)) if (!(await change({ op: "place", ...c }))) return;
+  };
+  /** Pane `pane` in a tab of its own, at `index` on the strip, as Machines' pane dropped there. */
+  const breakOut = async (pane: string, index: number) => {
+    const from = tabs.find((x) => x.panes.some((p) => p.id === pane));
+    if (!from || o.defaults.includes(pane)) return;
+    // Alone in its tab already: it's that tab that moves.
+    if (from.id !== HOME && from.panes.length === 1) return order(from.id, index);
+    const before = tabs[Math.max(1, index)]?.id;
+    const r = await change({ op: "move", pane, tab: null, index: null });
+    if (!r || !before) return;
+    const now = r.layout.tabs;
+    const at = now.findIndex((x) => x.panes.some((p) => p.id === pane));
+    const to = now.findIndex((x) => x.id === before);
+    if (at > 0 && to > 0 && to < at) void change({ op: "move_tab", tab: now[at]!.id, index: to });
+  };
+  const onDrop = (what: PlaceDragged, t: Exclude<PlaceTarget, null>) => {
+    if (what.kind === "tab") void (t.kind === "pane" ? dock(what.tab, t.pane, t.edge) : order(what.tab, t.index));
+    else if (t.kind === "pane") void change({ op: "place", pane: what.pane, target: t.pane, edge: t.edge });
+    else void breakOut(what.pane, t.index);
   };
   const onWeights = (panes: string[], weights: number[]) => void change({ op: "weights", tab: tab.id, panes, weights });
   // While a pane is dragged, resting on a tab for half a second shows it, so it can be dropped there.
   const setTab = useRef(o.setTab);
   setTab.current = o.setTab;
-  useEffect(() => {
-    let timer: number | undefined;
-    let over: string | null = null;
-    const off = placeDrag.subscribe(() => {
-      const d = placeDrag.current;
-      const t = d && !d.pane.startsWith("tab:") && d.target?.kind === "tab" ? d.target.tab : null;
-      if (t === over) return;
-      over = t;
-      clearTimeout(timer);
-      if (t) timer = window.setTimeout(() => setTab.current(t), 500);
-    });
-    return () => (clearTimeout(timer), off());
-  }, []);
+  useEffect(() => restToPick(placeDrag.subscribe, () => (placeDrag.current?.what.kind === "pane" ? placeDrag.current : null), "data-place-tab", (t) => setTab.current(t)), []);
   const tabExtra = (t: LayoutTab) => ({
     rename: t.id === HOME ? undefined : () => setRenaming(t.id),
     renaming:
@@ -282,16 +300,24 @@ export function usePlaceDesk(arranged: Arranged, tab: LayoutTab, o: { defaults: 
         : undefined,
     attrs: {
       "data-place-tab": t.id,
+      "data-place-tab-index": tabs.indexOf(t),
       ...(t.id === HOME
         ? {}
         : {
-            onPointerDown: (e: PointerEvent) => startPlaceDrag(e, `tab:${t.id}`, o.title(t), { handle: true, drop: (to) => to && onDrop(`tab:${t.id}`, to) }),
+            onPointerDown: (e: PointerEvent) => startPlaceDrag(e, { kind: "tab", tab: t.id, panes: t.panes.map((p) => p.id) }, o.title(t), { handle: true, drop: (to) => onDrop({ kind: "tab", tab: t.id, panes: t.panes.map((p) => p.id) }, to) }),
             onDblClick: () => setRenaming(t.id),
           }),
     },
   });
   const root: LayoutNode | null = treeOf(tab.root, tab.id === HOME ? o.defaults.filter((d) => !arranged.layout.closed_defaults.includes(d)) : [], tab.panes.map((p) => p.id));
   return { root, onDrop, onWeights, tabExtra };
+}
+
+/** A place's tab strip: the kit's Tabs, with Machines' marker where a drop on it would land (after home, which stays first). */
+export function PlaceTabs(props: Omit<Parameters<typeof Tabs>[0], "marker">) {
+  useSubscribe(placeDrag.subscribe);
+  const t = placeDrag.current?.target;
+  return <Tabs {...props} marker={t?.kind === "tabbar" ? Math.max(1, Math.min(t.index, props.tabs.length)) : null} />;
 }
 
 /** Midnight today, here. */
