@@ -38,8 +38,6 @@ export interface PaneItem {
   default?: boolean;
   /** An agent opened it while you were busy: its dot, until you look. */
   dot?: boolean;
-  /** It just arrived: it slides in (not when it has a dot). */
-  arriving?: boolean;
   /** Its source is offline: its last state, dim. */
   dim?: boolean;
   /** Its share of the place's width, in thousandths. */
@@ -204,7 +202,7 @@ function Frame({ p, focused, compact, onFocus, onDrop, onSplit }: TreeProps & { 
     </span>
   );
   return (
-    <section class={cls} aria-label={p.title} data-pane-id={p.id} data-place-pane={p.id} data-pane-focused={isFocused ? "" : undefined} data-pane-compact={small ? "" : undefined} data-arrive={p.arriving && !p.dot ? "" : undefined} onPointerDown={() => onFocus(p.id)} {...p.data}>
+    <section class={cls} aria-label={p.title} data-pane-id={p.id} data-place-pane={p.id} data-pane-focused={isFocused ? "" : undefined} data-pane-compact={small ? "" : undefined} onPointerDown={() => onFocus(p.id)} {...p.data}>
       {p.default && phone ? null : p.default ? (
         <div class="k-pane-head k-tree-grip-head">
           <span class="k-tree-grip" title={`Drag ${p.title} to move it`} data-pane-grip onPointerDown={drag}>

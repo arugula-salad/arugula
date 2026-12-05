@@ -711,3 +711,69 @@ test("a Doc put in front of you clears from Needs you when you open the Doc itse
   await expect(tabs(page)).toHaveCount(2);
   await expect(tabs(page).nth(1).locator("[data-tab-dot]")).toHaveCount(0);
 });
+
+test("a Needs you row for a Doc put up for you lands on its board with its tab shown and its pane focused (Arugula #1882)", async ({ page }) => {
+  const l = await openBoard(page);
+  const r = await l.lead(LOOK, "for_you");
+  await page.addInitScript((item) => ((window as unknown as { __inbox: unknown[] }).__inbox = [item]), lookItem(r.tab));
+  // Away from the board: another Doc's page, with Needs you beside it.
+  await page.goto(`/p/${P}/docs/pdc_0d0e`);
+  await expect(page.locator('[data-doc-page="pdc_0d0e"]')).toBeVisible();
+  // Folded to its line there: opened.
+  await page.locator("[data-needs-list] [data-needs-unfold]").click();
+  const row = page.locator(`[data-needs-list] [data-need-item="tab:${PLACE}:${r.tab}"]`);
+  await row.locator("button[aria-expanded]").first().click();
+  await row.getByRole("button", { name: /^Open/ }).click();
+  await expect(page.locator(`[data-board-desk="${B}"]`)).toBeVisible();
+  await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
+  const d = pane(page, "Launch plan");
+  await expect(d).toBeVisible();
+  await expect(d).toHaveAttribute("data-pane-focused", "");
+  await expect.poll(() => l.posted).toContainEqual({ op: "seen", tab: r.tab });
+  // The address names the tab no more: a reload shows the board's own.
+  await expect.poll(() => page.evaluate(() => location.hash)).not.toContain("tab=");
+});
+
+test("a pane or tab the lead opens plays the news once, one you open never, nor with reduced motion (Arugula #1882)", async ({ page }) => {
+  const l = await openBoard(page);
+  // Each element the news played on, as it's put on.
+  await page.evaluate(() => {
+    const w = window as unknown as { __played: string[] };
+    w.__played = [];
+    new MutationObserver((ms) => {
+      for (const m of ms) {
+        const el = m.target as Element;
+        if (el.hasAttribute("data-arrive")) w.__played.push(el.getAttribute("data-place-pane") ?? `tab ${el.getAttribute("data-tab")}`);
+      }
+    }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["data-arrive"] });
+  });
+  const played = () => page.evaluate(() => (window as unknown as { __played: string[] }).__played);
+  // Yours, from the fold: no news.
+  await page.locator('[data-board-pr="fi_2868"] .k-row-line').click();
+  await expect(pane(page, "#2868")).toHaveAttribute("data-pane-by", "you");
+  await idle(page);
+  // The lead's, beside: its pane plays, once.
+  const beside = await l.lead(DOC);
+  await expect(pane(page, "Design pass")).toBeVisible();
+  await expect.poll(played).toEqual([beside.pane]);
+  await expect(pane(page, "Design pass")).not.toHaveAttribute("data-arrive", { timeout: 2000 });
+  // The lead's, in a tab for you: its chip plays.
+  const fy = await l.lead({ kind: "run", ref: "run_deploy", title: "Run · deploy-preview" }, "for_you");
+  await expect(tabs(page)).toHaveCount(2);
+  await expect.poll(played).toEqual([beside.pane, `tab ${fy.tab}`]);
+  // Looked at, and back: nothing plays again.
+  await tabs(page).nth(1).click();
+  await expect(pane(page, "Run · deploy-preview")).toBeVisible();
+  await tabs(page).nth(0).click();
+  await expect(pane(page, "Design pass")).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(await played()).toEqual([beside.pane, `tab ${fy.tab}`]);
+  expect(await page.locator("[data-arrive]").count()).toBe(0);
+  // With reduced motion, the lead's next pane comes still.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await idle(page);
+  await l.lead(doc(2));
+  await expect(pane(page, "Doc 2")).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(await played()).toEqual([beside.pane, `tab ${fy.tab}`]);
+});

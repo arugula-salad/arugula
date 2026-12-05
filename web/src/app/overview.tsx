@@ -51,7 +51,7 @@ import { AddPaneSheet } from "../shared/boards/add-pane";
 import { openOnChannel } from "../shared/boards/phone-channel";
 import { EmptyLine, Shapes } from "../shared/ui/block-states";
 import { roomChoices } from "../shared/chat/room-pane";
-import { busyNow, HOME, seenTab, usePlaceLayout } from "../shared/place-layout";
+import { busyNow, HOME, seenTab, useNamedTab, usePlaceLayout } from "../shared/place-layout";
 import { fillComposer } from "../shared/chat/room";
 import { control } from "../shared/controls";
 import { useBindings } from "../shared/keys";
@@ -571,6 +571,8 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     // A tab that waited on you, looked at: its Needs you item goes (Arugula #1680).
     if (tabNow.for_you) void seenTab(place, tabNow.id);
   }, [tabNow.id]);
+  // A link's tab (a Needs you row's, Arugula #1882): shown, its pane focused.
+  useNamedTab(arranged, (t, pane) => (setTab(t), pane && setFocused(pane)));
   // Its tabs and panes work as Machines' do (#1589): drag a pane to an edge or a tab, drag a divider, rename and order the tabs.
   const placeDesk = usePlaceDesk(arranged, tabNow, { defaults: [BOARDS], title: (t) => tabTitle(t, "Overview"), setTab });
   // A tab's count is its number key; a phone has none (as a board's, Arugula #1619).
@@ -616,7 +618,6 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       above: x.kind === "prompt" ? <PromptAsk p={x} /> : undefined,
       meta: paneMeta(x, defaultTitle, CHIEF_WORD),
       dot: arranged.quiet.has(x.id),
-      arriving: arranged.arrived.has(x.id),
       mine: !x.opened_by.machine,
       agent: CHIEF_WORD,
       move: tabNow.id === HOME ? () => void arranged.change({ op: "move", pane: x.id, tab: null, index: null }) : undefined,

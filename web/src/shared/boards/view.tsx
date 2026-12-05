@@ -56,7 +56,7 @@ import { AddRowSheet } from "./add-row";
 import { AlertStrip, BoardNeedsYou, BoardSide, DeskTabs, PrFold, workerOf, RowItems, rowItemWords, useBoardInbox, useDeskWins } from "./desk";
 import { addPane, boardPlace, ChangedLine, PromptAsk, LANES, layoutItems, PaneBody, paneItem, retargetPane, paneMeta, prOf, rowOf, tabTitle, useNextMorningTidy, usePlaceDesk } from "./arranged";
 import { AddPaneSheet, type Own } from "./add-pane";
-import { busyNow, HOME, seenTab, usePlaceLayout } from "../place-layout";
+import { busyNow, HOME, seenTab, useNamedTab, usePlaceLayout } from "../place-layout";
 import { PlaceDragGhost, TreePanes, type PaneItem } from "../kit/panes/tree";
 import { AgentsPaneKey, roomChoices } from "../chat/room-pane";
 import { control } from "../controls";
@@ -242,6 +242,8 @@ export function BoardPanel({
     // A tab that waited on you, looked at: its Needs you item goes (Arugula #1680).
     if (tabNow.for_you && desk && shown) void seenTab(boardPlace(id), tabNow.id);
   }, [tabNow.id]);
+  // A link's tab (a Needs you row's, Arugula #1882): shown, its pane focused.
+  useNamedTab(arranged, (t, pane) => (setTab(t), pane && setFocused(pane)));
   /** The desk's find bar is shown (Filter, `f`, `/`); a find in use keeps it. */
   const [filterOpen, setFilterOpen] = useState(false);
   /** Link a Doc's picker is open (the desk's ⋯). */
@@ -668,7 +670,6 @@ export function BoardPanel({
       above: p.kind === "prompt" ? <PromptAsk p={p} /> : undefined,
       meta: paneMeta(p, defaultTitle),
       dot: arranged.quiet.has(p.id),
-      arriving: arranged.arrived.has(p.id),
       mine: !p.opened_by.machine,
       move: tabNow.id === HOME ? () => void arranged.change({ op: "move", pane: p.id, tab: null, index: null }) : undefined,
       max: () => maxPane(p.id),
