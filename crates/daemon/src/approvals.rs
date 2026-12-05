@@ -11,7 +11,9 @@
 //!   the project's repo, the one the board's lead would use; none, and the
 //!   card isn't raised), in a tab of its own, attached
 //!   to the issue's row. A row another agent holds refuses it, and so does
-//!   an asking agent that's gone (moved or closed). Only on this
+//!   an asking agent that's gone (moved or closed). The asker is an agent
+//!   block or a terminal running Claude Code with Arugula's hooks (Arugula
+//!   #1934). Only on this
 //!   machine: a start on another of the person's machines is a ladder
 //!   start's, with control's start ticket (aru-143, #1415).
 //!   `agent: codex` (Arugula #1586) opens Codex there instead, in mode
@@ -21,7 +23,9 @@
 //!   *now*: removed since the card was asked, the card fails.
 //! - **`task`** (Arugula #1586): a prompt-only job, one agent block (Claude
 //!   or Codex) with no issue, in a worktree of its own of the asking
-//!   agent's repo (branch `task/<card>`; no repo: its directory), so it
+//!   agent's repo (branch `task/<card>`; no repo: its directory; no
+//!   directory of its own: this machine's clone of the project's repo,
+//!   Arugula #1934), so it
 //!   never edits the asker's checkout, in mode `auto`, in a tab of its own
 //!   (`task-<card>`). `close` removes the worktree if nothing is in it. It's
 //!   told its board or Doc, then the card's prompt, then to post its
@@ -142,9 +146,11 @@ async fn start(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId
     if let Some(held) = crate::board_attach::held(app, home.clone(), &item, Some(session.clone())).await {
         return Err(format!("{held}; no agent was started"));
     }
-    // Where the asking agent works: its repo, when it's in one. Gone (it
-    // was moved to another session, Arugula #1340, or closed), there's no
-    // telling where: the card fails, and the agent that leads now asks again.
+    // Where the asking agent works: its repo, when it's in one, else this
+    // machine's clone of the project's; neither, the card says so (Arugula
+    // #1934). Gone (it was moved to another session, Arugula #1340, or
+    // closed), there's no telling where: the card fails, and the agent that
+    // leads now asks again.
     let (dir, _) = start_place(app, &a.session, a.pane, &a.project, repos_of(a), false).await?;
     let runner = crate::worktree::local(app).await?;
     let branch = branch_of(issue.number, &issue.title);
@@ -361,9 +367,20 @@ async fn task(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId>
     ready(app, &agent).await?;
     // In a worktree of the asker's repo, as a start's: in mode `auto` it may
     // write, and the asker's own checkout is never a task's to edit. A
-    // directory that isn't a repo is the task's own. Gone, there's no
-    // telling where, as for a start.
-    let dir = asker_dir(app, &a.session, a.pane).await?;
+    // directory that isn't a repo is the task's own. An asker with no
+    // directory of its own uses this machine's clone of the project's repo,
+    // as a start does (Arugula #1934); with none, the card says so. Gone,
+    // there's no telling where, as for a start.
+    let dir = match asker_dir(app, &a.session, a.pane, &a.project).await? {
+        Some(dir) => dir,
+        None => {
+            let repos = if a.repos.is_empty() { project_repos(app, &a.project).await } else { repos_of(a) };
+            match crate::ladder::clone_among(app, &repos).await {
+                Some((_, dir)) => dir,
+                None => return Err(nowhere(app.hosts.name(), &a.session, None, &repos, "the task")),
+            }
+        }
+    };
     let session = task_session_of(&a.ask);
     let runner = crate::worktree::local(app).await?;
     let branch = format!("task/{}", a.ask);
@@ -675,52 +692,63 @@ fn no_clone_for_start(machine: &str, repos: &[String]) -> String {
 }
 
 /// The asking agent's directory: its pane's, whenever that is still an
-/// agent block here, whatever it's named now (a name drifts: a retitled tab,
-/// a machine renamed; a pane's id doesn't, Arugula #1742, #1776); else, its
-/// pane gone, a block's of that name, one whose agent still runs first (a
-/// chief of staff replaced by one of the same name, the old block left in
-/// its tab); none when there's neither. A directory that isn't a repo is
-/// still its directory.
-async fn asker_dir(app: &App, session: &str, pane: u32) -> Result<String, String> {
-    let gone = || {
-        format!(
-            "{session} isn't running on {} now (moved or closed), so there's no telling where: ask your chief of staff again",
-            app.hosts.name()
-        )
-    };
+/// agent block or a terminal here (Arugula #1934: a session in a terminal,
+/// with Arugula's hooks, asks too), whatever it's named now (a name drifts:
+/// a retitled tab, a machine renamed; a pane's id doesn't, Arugula #1742,
+/// #1776); else, its pane gone, a session's of that name here in the card's
+/// `project` (or in none yet: never another project's that shares the
+/// name), one still running first (a chief of staff replaced by one of the
+/// same name, the old block left in its tab). `Err` when there's neither: it's gone. `None` when it
+/// has no directory of its own: an agent block started with none (it runs
+/// in the agent's home), a terminal whose directory isn't known. A
+/// directory that isn't a repo is still its directory.
+async fn asker_dir(app: &App, session: &str, pane: u32, project: &str) -> Result<Option<String>, String> {
     let panes = app.mux.api(Api::Panes).await.unwrap_or_default();
-    let agents: Vec<PaneId> = panes
-        .into_iter()
-        .filter(|p| p.info.kind == BlockType::Agent && p.info.host.is_none())
-        .map(|p| p.info.id)
+    let askers: Vec<&arugula_proto::PaneInfo> = panes
+        .iter()
+        .map(|p| &p.info)
+        .filter(|i| matches!(i.kind, BlockType::Agent | BlockType::Terminal) && i.host.is_none())
         .collect();
-    let mut found = None;
-    if agents.contains(&pane) {
-        found = app.mux.api(|r| Api::Block(pane, r)).await.flatten().map(|b| (pane, b));
-    }
+    let mut found = askers.iter().find(|i| i.id == pane).copied();
     if found.is_none() {
-        let mut named = vec![];
-        for id in agents {
-            if crate::agent_mentions::session_name(app, id).await.as_deref() != Some(session) {
-                continue;
-            }
-            if let Some(b) = app.mux.api(|r| Api::Block(id, r)).await.flatten() {
-                named.push((id, b));
-            }
+        let named: Vec<PaneId> = crate::agent_mentions::session_names(app, None)
+            .await
+            .into_iter()
+            .filter(|(_, n)| n == session)
+            .map(|(id, _)| id)
+            .collect();
+        let mut by_name = vec![];
+        let in_project = |i: &&&arugula_proto::PaneInfo| i.session_project.as_ref().is_none_or(|p| p.id == project);
+        for i in askers.iter().filter(|i| named.contains(&i.id)).filter(in_project) {
+            by_name.push((*i, running(app, i).await));
         }
-        let runs = |(_, b): &&(PaneId, Arc<dyn crate::block::Block>)| {
-            !matches!(b.state()["status"].as_str(), Some("exited" | "stopped"))
-        };
-        found = named.iter().find(runs).or(named.first()).cloned();
+        found = by_name.iter().find(|(_, runs)| *runs).or(by_name.first()).map(|(i, _)| *i);
     }
-    let Some((id, b)) = found else { return Err(gone()) };
+    let Some(info) = found else {
+        return Err(format!(
+            "{session} isn't running on {} now (moved or closed), so there's no telling where: ask again from a session that's running",
+            app.hosts.name()
+        ));
+    };
+    if info.kind == BlockType::Terminal {
+        return Ok(info.cwd.clone().filter(|c| !c.trim().is_empty()));
+    }
     // An agent block's pane says no cwd: its agent's is in its state.
+    let Some(b) = app.mux.api(|r| Api::Block(info.id, r)).await.flatten() else { return Ok(None) };
     let (state, config) = (b.state(), b.config());
-    state["cwd"]
-        .as_str()
-        .or(config["cwd"].as_str())
-        .map(str::to_owned)
-        .ok_or_else(|| format!("{session} is running, but its block %{id} reports no directory to start in"))
+    Ok(state["cwd"].as_str().or(config["cwd"].as_str()).filter(|c| !c.trim().is_empty()).map(str::to_owned))
+}
+
+/// Whether an asker's agent, or its terminal's process, still runs.
+async fn running(app: &App, i: &arugula_proto::PaneInfo) -> bool {
+    if i.kind == BlockType::Terminal {
+        return i.running;
+    }
+    app.mux
+        .api(|r| Api::Block(i.id, r))
+        .await
+        .flatten()
+        .is_some_and(|b| !matches!(b.state()["status"].as_str(), Some("exited" | "stopped")))
 }
 
 /// The project's linked repos (`owner/name`) as control has them, for a
@@ -743,10 +771,11 @@ async fn project_repos(app: &App, project: &str) -> Vec<String> {
 /// Where a start works (Arugula #1787): its dir, and the repo (`owner/name`)
 /// when that dir is this machine's clone of the project's repo, not the
 /// asker's own. The asker's repo first; an asker with none (its directory
-/// isn't a repo, or it reports none) uses the clone the board's lead would
+/// isn't a repo, or it has none) uses the clone the board's lead would
 /// start in, from `sent` (the repos control sent) or the project's linked
-/// ones. `strict` (asking) refuses where there is no clone to start in; not
-/// strict (approving) falls back to the asker's own directory, as before.
+/// ones. Where there is no clone to start in, it's refused, saying what's
+/// missing: `strict` (asking) says no card was raised; not strict
+/// (approving, Arugula #1934) says there's nowhere for its worktree.
 pub async fn start_place(
     app: &App,
     session: &str,
@@ -755,20 +784,37 @@ pub async fn start_place(
     sent: Vec<String>,
     strict: bool,
 ) -> Result<(String, Option<String>), String> {
-    let asked = asker_dir(app, session, pane).await;
-    if let Ok(dir) = &asked
+    let asked = asker_dir(app, session, pane, project).await;
+    if let Ok(Some(dir)) = &asked
         && is_repo(dir).await
     {
-        return Ok((asked.unwrap_or_default(), None));
+        return Ok((dir.clone(), None));
     }
     let repos = if sent.is_empty() { project_repos(app, project).await } else { sent };
     if let Some((repo, dir)) = crate::ladder::clone_among(app, &repos).await {
         return Ok((dir, Some(repo)));
     }
-    if strict {
-        return Err(no_clone_for_start(app.hosts.name(), &repos));
+    match asked {
+        Err(gone) => Err(gone),
+        Ok(_) if strict => Err(no_clone_for_start(app.hosts.name(), &repos)),
+        Ok(dir) => Err(nowhere(app.hosts.name(), session, dir.as_deref(), &repos, "its worktree")),
     }
-    asked.map(|dir| (dir, None))
+}
+
+/// Why an approved card didn't start (Arugula #1934): its asker works in no
+/// repo, or in no directory of its own, and this machine has no clone of
+/// the project's repo to make `what` in.
+fn nowhere(machine: &str, session: &str, dir: Option<&str>, repos: &[String], what: &str) -> String {
+    let which = match repos {
+        [one] => one.clone(),
+        [first, rest @ ..] => format!("{first} (or the project's {} other repos)", rest.len()),
+        [] => "the project's repo".into(),
+    };
+    let asker = match dir {
+        Some(dir) => format!("{session} works in no repo ({dir})"),
+        None => format!("{session} has no directory of its own"),
+    };
+    format!("{asker}, and {machine} has no clone of {which} for {what}: clone it there, then ask again")
 }
 
 async fn is_repo(dir: &str) -> bool {
