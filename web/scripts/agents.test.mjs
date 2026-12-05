@@ -23,6 +23,7 @@ import {
   matrixOf,
   powersFor,
   dmPowersMissing,
+  projectPowersMissing,
   reaching,
   RUN_POWERS,
   SINGLE,
@@ -476,4 +477,17 @@ test("a machine's missing DM powers are the DMs switch's it isn't given, live, o
   assert.deepEqual(dmPowersMissing([g("threads.read", { scope: { kind: "project", id: "prj_1" } }), g("threads.post", { live: false })], "m_geek"), ["threads.read", "threads.post"]);
   assert.deepEqual(dmPowersMissing([g("threads.read")], "m_mini"), ["threads.read", "threads.post"]);
   assert.deepEqual(dmPowersMissing([g("threads.post")], "m_geek"), ["threads.read"]);
+});
+
+// Arugula #1944: what a machine is missing to start a chief of staff in a
+// project: threads.read and threads.post over that project, live, its own;
+// never its writes.
+test("a machine's missing project powers are the conversation ones over that project, live", () => {
+  const g = (power, more = {}) => ({ id: `g_${power}`, subject: { kind: "daemon", id: "m_geek", name: "geek" }, power, scope: { kind: "project", id: "prj_1" }, live: true, ...more });
+  assert.deepEqual(projectPowersMissing([], "m_geek", "prj_1"), ["threads.read", "threads.post"]);
+  assert.deepEqual(projectPowersMissing([g("threads.read"), g("threads.post")], "m_geek", "prj_1"), []);
+  // Over the DMs, another project, revoked, or another machine's: still missing.
+  assert.deepEqual(projectPowersMissing([g("threads.read", { scope: { kind: "account", id: "acct_a" } }), g("threads.post", { scope: { kind: "project", id: "prj_2" } })], "m_geek", "prj_1"), ["threads.read", "threads.post"]);
+  assert.deepEqual(projectPowersMissing([g("threads.read", { live: false }), g("threads.post")], "m_mini", "prj_1"), ["threads.read", "threads.post"]);
+  assert.deepEqual(projectPowersMissing([g("threads.post")], "m_geek", "prj_1"), ["threads.read"]);
 });
