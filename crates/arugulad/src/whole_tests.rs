@@ -142,7 +142,7 @@ fn cos_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("f3e99cc9e0f9f89b08ba6a702d29896409691947638e20d2a72f6573f58aba8e", 43746)
+        ("c358e5870f80d17e419fb2d51c135216489d6afe1c5c8787e69a896c81923948", 44978)
     );
     let cos = arugula_proto::characters::by_recipe(arugulad_base::mcp::registry::CHIEF_OF_STAFF);
     assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));
@@ -309,6 +309,8 @@ fn the_chief_of_staff_keeps_its_rituals_on_schedules_its_person_times() {
 /// (Arugula #1927): it has no notes Doc, only a file there, so the first wake
 /// takes its Place from the stand-down post (the file's JSON), keeping
 /// `cursor` and `briefed` together, and catches up when that post is late.
+/// A post that never comes, or can't be read, falls back to now, said in
+/// staff.
 #[test]
 fn the_chief_of_staff_takes_an_older_ones_notes_from_its_stand_down_post() {
     register();
@@ -328,6 +330,20 @@ fn the_chief_of_staff_takes_an_older_ones_notes_from_its_stand_down_post() {
         "Set `briefed` to its M",
         "**`briefed` and `cursor`:** take them from one place",
         "`briefed` is never past `cursor`'s event number",
+        // Arugula #1927: it never waits forever, and a bad post never
+        // wedges it: both start from now and say so in staff.
+        "`at` `in 30m`, job `handover check`",
+        "**Its post never comes:**",
+        "When `handover check` wakes you and Place still has `from`, stop waiting",
+        "never handed over its place: I started from now",
+        "A stand-down post after that is only news",
+        "**Its post is unreadable:**",
+        "isn't one JSON object you can read (cut off, say)",
+        "or its `briefed` is past `cursor`'s event number",
+        "take nothing from it, neither its place nor its notes",
+        "I couldn't read the notes <session> handed over",
+        "if it's unreadable, fall back as above and drop `from`",
+        "cancel `handover check`",
     ] {
         assert!(section.contains(want), "{want}: {section}");
     }
