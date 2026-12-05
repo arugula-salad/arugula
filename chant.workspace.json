@@ -234,6 +234,14 @@
         "key": "ARUGULA_CI_NOTIFY_KEY",
         "events": ["ci.red", "ci.culprit", "ci.green", "ci.stale"],
         "staleAfter": 6
+      },
+      "quarantine": {
+        "maxDays": 14,
+        "phases": {
+          "e2e": [
+            { "file": "doc-prototype-nav.spec.ts", "test": "a prototype goes to another of its Doc's by file name, and only to those", "issue": "1947", "until": "2026-12-19", "why": "Failed the merge queue's verdict in 2 groups within a day (run 47330722816 for #3310, run 47495542018 for #3339); each pull request merged later." }
+          ]
+        }
       }
     }
   },
