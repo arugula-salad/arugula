@@ -16,11 +16,16 @@ project=${ANDROID_INFISICAL_PROJECT:-ccb05bfb-23a7-48ae-bcab-b1e31e438aa2}
 env=${ANDROID_INFISICAL_ENV:-prod}
 path=${ANDROID_SECRETS_PATH:-/android-release}
 command -v infisical >/dev/null || { echo "native-android-upload-key: needs the infisical CLI, logged in" >&2; exit 1; }
-if infisical secrets get ANDROID_UPLOAD_KEYSTORE_B64 --projectId "$project" --env "$env" --path "$path" \
-  --plain --silent >/dev/null 2>&1; then
+# `secrets get --plain` exits 0 with nothing for a secret that doesn't exist,
+# so it's there only when it prints something. The value is never printed.
+existing=$(infisical secrets get ANDROID_UPLOAD_KEYSTORE_B64 --projectId "$project" --env "$env" \
+  --path "$path" --plain --silent 2>/dev/null || true)
+if [ -n "$existing" ]; then
+  unset existing
   echo "native-android-upload-key: Infisical already has ANDROID_UPLOAD_KEYSTORE_B64 at $path (project $project, env $env); not replacing it" >&2
   exit 1
 fi
+unset existing
 
 work=$(umask 077; mktemp -d -t arugula-upload-key.XXXXXX)
 trap 'rm -rf "$work"' EXIT
