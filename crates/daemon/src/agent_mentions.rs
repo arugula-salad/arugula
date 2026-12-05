@@ -2437,7 +2437,11 @@ mod tests {
 
         async fn thread_now(&self, room: &str, root: i64, from: i64) -> Option<Vec<ChatMessage>> {
             let t = self.thread.clone()?;
-            Some(t.into_iter().filter(|c| room == "ch_x" && (c.seq == root || c.seq >= from)).collect())
+            Some(
+                t.into_iter()
+                    .filter(|c| room == "ch_x" && (c.seq == root || c.parent == Some(root) && c.seq >= from))
+                    .collect(),
+            )
         }
     }
 
@@ -3398,6 +3402,47 @@ mod tests {
         // Its reply on a page not read: answered all the same.
         let notes = since_notes(&mention(), &thread[..1]);
         assert!(notes[0].starts_with("Already answered (message 12), while it was held."), "{notes:?}");
+    }
+
+    /// A held top-level post (Arugula #1926) is its own thread's root: only
+    /// replies under it answer it or say it's superseded. Later top-level
+    /// posts in the room, its author's too, may be about anything.
+    #[tokio::test]
+    async fn a_held_top_level_post_is_answered_only_under_it() {
+        let top = serde_json::json!({ "parent": null });
+        let mut d = Fake::new("chief-held-top", &[4]).named(&[(4, "Billing")]);
+        let m = AgentMention { session: Some(CHIEF_SLUG.into()), seq: 20, parent: None, ..mention() };
+        deliver(&d, &m).await;
+        d.thread = Some(vec![
+            said(20, 1, "Aaron", Some("mini"), top.clone()),
+            said(21, 2, "Ada", None, top.clone()),
+            said(22, 3, "Aaron", Some("mini"), top.clone()),
+        ]);
+        d.live.push(9);
+        assert_eq!(held_to(&d, 9, CHIEF).await, 1);
+        let got = d.got(9).remove(0);
+        assert!(!got.contains("Already answered") && !got.contains("posted again"), "{got}");
+        // A reply under it answers it.
+        let thread = d.thread.take();
+        let mut d = Fake::new("chief-held-top-answered", &[4, 9]).named(&[(4, "Billing")]);
+        deliver(&d, &m).await;
+        d.thread = thread;
+        d.thread.as_mut().unwrap().push(said(
+            23,
+            1_796_380_260_000,
+            "Jake",
+            Some("jake-mini"),
+            serde_json::json!({ "parent": 20 }),
+        ));
+        assert_eq!(held_to(&d, 9, CHIEF).await, 1);
+        let got = d.got(9).remove(0);
+        assert!(
+            got.contains(
+                "by Jake's agent on jake-mini (message 23), while it was held. read_thread with room ch_x and \
+                           thread 20"
+            ),
+            "{got}"
+        );
     }
 
     /// A held mention nobody answered goes in as it did before Arugula
