@@ -808,7 +808,31 @@ fn world_in(name: &str, codex: bool, clone: bool) -> World {
         git(&tmp, &["clone", "-q", bare.to_str().unwrap(), home.join("dev/acme/widgets").to_str().unwrap()]);
     }
     let home_dir = home.display().to_string();
-    let mut env = vec![("ARUGULA_AGENTS_DIR", agents_dir.as_str())];
+    // Arugula #1934: Claude Code's conversations, for a terminal's session's
+    // name: "Board lead" is `sess-lead`'s.
+    let claude = tmp.join("claude");
+    let projects = claude.join("projects/-work");
+    std::fs::create_dir_all(&projects).unwrap();
+    let line = |v: Value| format!("{v}\n");
+    std::fs::write(
+        projects.join("sess-lead.jsonl"),
+        line(json!({ "type": "user", "uuid": "u1", "parentUuid": null, "sessionId": "sess-lead", "cwd": work,
+                     "timestamp": "2026-12-04T10:00:00.000Z", "isSidechain": false,
+                     "message": { "role": "user", "content": "lead the board" } }))
+            + &line(json!({ "type": "ai-title", "aiTitle": "Board lead", "sessionId": "sess-lead" })),
+    )
+    .unwrap();
+    // Another project's session that shares the name.
+    std::fs::write(
+        projects.join("sess-twin.jsonl"),
+        line(json!({ "type": "user", "uuid": "u1", "parentUuid": null, "sessionId": "sess-twin", "cwd": work,
+                     "timestamp": "2026-12-04T10:00:00.000Z", "isSidechain": false,
+                     "message": { "role": "user", "content": "lead another board" } }))
+            + &line(json!({ "type": "ai-title", "aiTitle": "Board lead", "sessionId": "sess-twin" })),
+    )
+    .unwrap();
+    let claude_dir = claude.display().to_string();
+    let mut env = vec![("ARUGULA_AGENTS_DIR", agents_dir.as_str()), ("CLAUDE_CONFIG_DIR", claude_dir.as_str())];
     if clone {
         env.push(("HOME", home_dir.as_str()));
     }
@@ -1206,6 +1230,251 @@ fn a_task_from_a_session_that_is_gone_says_it_isnt_running() {
     let a = w.f.answer("t-gone").unwrap();
     assert_eq!(a["answer"], "failed", "{a}");
     assert!(a["error"].as_str().unwrap().contains("Closed long ago isn't running on "), "{a}");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
+
+/// Arugula #1934: a board's lead running in a terminal, Claude Code with
+/// Arugula's hooks, not an agent block. Its hooks name its conversation,
+/// whose title is its session's name.
+fn hooked_terminal(w: &World) -> u64 {
+    hooked_in(w, &w.work, "sess-lead", None)
+}
+
+/// A terminal in `cwd` whose hooks name conversation `sid`, in a tab of its
+/// own (`tab`).
+fn hooked_in(w: &World, cwd: &Path, sid: &str, tab: Option<&str>) -> u64 {
+    // Claude Code in front of the pane, as its hooks expect: one that's gone
+    // holds no conversation.
+    let claude = w.tmp.join("bin/claude");
+    if !claude.exists() {
+        std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+        std::fs::write(&claude, "#!/bin/bash\nwhile true; do sleep 1; done\n").unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let run = json!({ "command": "exec bash --norc", "cwd": cwd, "session": tab });
+    let pane = w.d.post("/api/run", run)["pane"].as_u64().unwrap();
+    w.d.wait_for("the shell", || pane_of(&w.d, pane)["running"] == true);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    w.d.post(&format!("/api/panes/{pane}/send"), json!({ "text": claude.display().to_string(), "enter": true }));
+    w.d.wait_for("claude in front", || pane_of(&w.d, pane)["unhooked"] == true);
+    let start = json!({ "hook_event_name": "SessionStart", "session_id": sid, "cwd": cwd });
+    let (status, body) = w.d.raw("POST", &format!("/api/panes/{pane}/hook"), Some(start));
+    assert_eq!(status, 200, "{body}");
+    w.d.wait_for("its cwd", || pane_of(&w.d, pane)["cwd"].as_str().is_some());
+    w.d.wait_for("hooked", || pane_of(&w.d, pane)["unhooked"] != true);
+    pane
+}
+
+fn pane_of(d: &Daemon, id: u64) -> Value {
+    pane(d, id).unwrap_or_default()
+}
+
+/// The person approves card `ask` that `session` in `pane` asked for.
+fn approve_from(w: &World, id: &str, session: &str, pane: u64, op: Value) -> Value {
+    let mut op = op;
+    op["op"] = json!("agents.approved");
+    op["project"] = json!("prj_1");
+    op["session"] = json!(session);
+    op["pane"] = json!(pane);
+    w.f.send(json!({ "t": "op", "id": id, "op": op }));
+    w.d.wait_for("its answer", || w.f.answer(id).is_some());
+    w.f.answer(id).unwrap()
+}
+
+#[test]
+fn a_task_and_a_start_asked_from_a_terminal_with_hooks_launch_when_approved() {
+    let w = world("hooked", true);
+    let lead = hooked_terminal(&w);
+    let ask = Mcp::bridge(&w.d, Some(lead));
+    let asked = ask
+        .call(
+            "ask_approval",
+            json!({ "action": "task", "prompt": "Look it over", "why": "a review", "project": "prj_1" }),
+        )
+        .unwrap();
+    assert_eq!(asked["ask"], "prp_0", "{asked}");
+    let card = &w.f.asked("POST /api/daemon/projects/prj_1/proposals")[0];
+    assert_eq!((&card["session"], &card["pane"]), (&json!("Board lead"), &json!(lead)), "{card}");
+
+    let a = approve_from(
+        &w,
+        "t-hooked",
+        "Board lead",
+        lead,
+        json!({ "ask": "prp_0", "action": "task",
+        "prompt": "Look it over" }),
+    );
+    assert_eq!(a["answer"], "approved", "{a}");
+    let block = a["block"].as_u64().unwrap();
+    let cwd = w.d.get(&format!("/api/blocks/{block}"))["state"]["cwd"].as_str().unwrap().to_owned();
+    let top = git(Path::new(&cwd), &["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    assert_eq!(Path::new(&top).canonicalize().unwrap(), w.work.join(".git").canonicalize().unwrap(), "{top}");
+    assert_eq!(git(Path::new(&cwd), &["branch", "--show-current"]), "task/prp_0");
+
+    // A start, and one asked under a name the session no longer goes by:
+    // its pane finds it.
+    let a = approve_from(
+        &w,
+        "s-hooked",
+        "Board lead on old-name",
+        lead,
+        json!({ "ask": "prp_1",
+        "action": "start", "issue": { "id": "iss_12", "number": 12, "title": "Fix the login" } }),
+    );
+    assert_eq!(a["answer"], "approved", "{a}");
+    let block = a["block"].as_u64().unwrap();
+    let cwd = w.d.get(&format!("/api/blocks/{block}"))["state"]["cwd"].as_str().unwrap().to_owned();
+    assert_eq!(git(Path::new(&cwd), &["branch", "--show-current"]), "feat/12-fix-the-login");
+
+    // Its pane gone (a card from before a restart, say): found by its name.
+    let a = approve_from(
+        &w,
+        "t-named",
+        "Board lead",
+        9999,
+        json!({ "ask": "prp_2", "action": "task",
+        "prompt": "Again" }),
+    );
+    assert_eq!(a["answer"], "approved", "{a}");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
+
+/// The tab of `pane` goes in `project`, as its session's menu puts it.
+fn put_in(w: &World, pane: u64, project: &str) {
+    let session = pane_of(&w.d, pane)["session"].clone();
+    let set = json!({ "op": "set_session_project", "session": session,
+        "project": { "id": project, "name": project } });
+    let msg = json!({ "type": "intent", "id": 1, "intent": set }).to_string();
+    w._rt.block_on(async {
+        let (mut ws, _) = tokio_tungstenite::connect_async(w.d.ws("/ws")).await.unwrap();
+        ws.send(tokio_tungstenite::tungstenite::Message::Text(msg.into())).await.unwrap();
+    });
+    w.d.wait_for("its project", || pane_of(&w.d, pane)["session_project"]["id"] == project);
+}
+
+/// Its pane gone, an asker is found by name only in the card's project:
+/// never another project's session that shares the name.
+#[test]
+fn an_asker_found_by_name_is_the_one_in_the_cards_project() {
+    let w = world("twins", true);
+    let other = w.tmp.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    // The other project's first, so a match by name alone would take it.
+    let twin = hooked_in(&w, &other, "sess-twin", Some("twin"));
+    put_in(&w, twin, "prj_2");
+    let lead = hooked_in(&w, &w.work, "sess-lead", Some("lead"));
+    put_in(&w, lead, "prj_1");
+    let a = approve_from(
+        &w,
+        "t-twins",
+        "Board lead",
+        9999,
+        json!({ "ask": "prp_0", "action": "task",
+        "prompt": "Look it over" }),
+    );
+    assert_eq!(a["answer"], "approved", "{a}");
+    let block = a["block"].as_u64().unwrap();
+    let cwd = w.d.get(&format!("/api/blocks/{block}"))["state"]["cwd"].as_str().unwrap().to_owned();
+    let top = git(Path::new(&cwd), &["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    assert_eq!(Path::new(&top).canonicalize().unwrap(), w.work.join(".git").canonicalize().unwrap(), "{top}");
+
+    // Only the other project's of that name: none to start for.
+    w.d.post(&format!("/api/panes/{lead}/close"), json!({}));
+    w.d.wait_for("the lead closed", || pane(&w.d, lead).is_none());
+    let a = approve_from(
+        &w,
+        "t-twin",
+        "Board lead",
+        9999,
+        json!({ "ask": "prp_1", "action": "task",
+        "prompt": "Look it over" }),
+    );
+    assert_eq!(a["answer"], "failed", "{a}");
+    assert!(a["error"].as_str().unwrap().contains("Board lead isn't running on "), "{a}");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
+
+/// A chief of staff started with no directory of its own (it runs in the
+/// agent's home).
+fn homeless_chief(w: &World, repos: &[&str]) -> u64 {
+    *w.f.repos.lock().unwrap() = repos.iter().map(|r| (*r).to_owned()).collect();
+    let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "title": "Chief of staff · prj_1",
+        "prompt": "hi" });
+    let chief = w.d.open_with(json!({ "type": "agent", "config": config }));
+    w.d.wait(chief, "idle");
+    chief
+}
+
+#[test]
+fn a_card_from_a_chief_of_staff_with_no_directory_says_whats_missing_or_starts_in_the_clone() {
+    let w = world("homeless", true);
+    let chief = homeless_chief(&w, &[]);
+    let a = approve_from(
+        &w,
+        "t-none",
+        "Chief of staff · prj_1",
+        chief,
+        json!({ "ask": "prp_0", "action": "task",
+        "prompt": "Look it over" }),
+    );
+    assert_eq!(a["answer"], "failed", "{a}");
+    let error = a["error"].as_str().unwrap();
+    assert!(
+        error.contains("Chief of staff · prj_1 has no directory of its own, and ")
+            && error.contains(" has no clone of the project's repo for the task: clone it there, then ask again"),
+        "{error}"
+    );
+    assert!(!error.contains("isn't running"), "{error}");
+    let a = approve_from(
+        &w,
+        "s-none",
+        "Chief of staff · prj_1",
+        chief,
+        json!({ "ask": "prp_1", "action": "start",
+        "issue": { "id": "iss_12", "number": 12, "title": "Fix the login" } }),
+    );
+    assert_eq!(a["answer"], "failed", "{a}");
+    let error = a["error"].as_str().unwrap();
+    assert!(error.contains("has no directory of its own") && error.contains("for its worktree"), "{error}");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+
+    // With this machine's clone of the project's repo, a task starts in a
+    // worktree of it.
+    let w = world_in("homeless-clone", true, true);
+    let chief = homeless_chief(&w, &["acme/widgets"]);
+    let a = approve_from(
+        &w,
+        "t-clone",
+        "Chief of staff · prj_1",
+        chief,
+        json!({ "ask": "prp_0", "action": "task",
+        "prompt": "Look it over" }),
+    );
+    assert_eq!(a["answer"], "approved", "{a}");
+    let block = a["block"].as_u64().unwrap();
+    let cwd = w.d.get(&format!("/api/blocks/{block}"))["state"]["cwd"].as_str().unwrap().to_owned();
+    let top = git(Path::new(&cwd), &["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    let clone = w.tmp.join("home/dev/acme/widgets/.git");
+    assert_eq!(Path::new(&top).canonicalize().unwrap(), clone.canonicalize().unwrap(), "{top}");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
+
+#[test]
+fn a_start_approved_from_outside_a_repo_with_no_clone_says_theres_nowhere_for_its_worktree() {
+    let w = world("start-nowhere", true);
+    let asker = scratch_asker(&w, &["acme/widgets"]);
+    let a = approve_from(
+        &w,
+        "s-nowhere",
+        "Scratch",
+        asker,
+        json!({ "ask": "prp_0", "action": "start",
+        "issue": { "id": "iss_12", "number": 12, "title": "Fix the login" } }),
+    );
+    assert_eq!(a["answer"], "failed", "{a}");
+    let error = a["error"].as_str().unwrap();
+    assert!(error.starts_with("Scratch works in no repo ("), "{error}");
+    assert!(error.contains(" has no clone of acme/widgets for its worktree"), "{error}");
     let _ = std::fs::remove_dir_all(&w.tmp);
 }
 
