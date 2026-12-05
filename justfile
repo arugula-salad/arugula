@@ -428,12 +428,14 @@ native-testflight mode="upload" rev="origin/main" host="jake-mini":
 
 # The Android app to Play's internal testing track (#1250): a release AAB of
 # this checkout, signed with the upload key and uploaded with the Play service
-# account, both from Infisical or the environment. `--dry-run` signs it with a
-# throwaway key and doesn't upload; `--no-upload` signs it with the upload key
-# and prints its path, for the first upload by hand (native/android/README.md#play).
+# account, both from the environment or Infisical (project Arugula, env prod,
+# /android-release; ANDROID_INFISICAL_PROJECT, ANDROID_INFISICAL_ENV and
+# ANDROID_SECRETS_PATH override them). `--dry-run` signs it with a throwaway key
+# and doesn't upload; `--no-upload` signs it with the upload key and prints its
+# path, for the first upload by hand (native/android/README.md#play).
 # `--firebase` builds a signed APK instead and sends it to the `testers` group
-# in Firebase App Distribution, until there's a Play account
-# (native/android/README.md#firebase).
+# in Firebase App Distribution (arugula-dev's Android app), until there's a
+# Play account (native/android/README.md#firebase).
 native-android-release *args:
     scripts/native-android-release {{args}}
 

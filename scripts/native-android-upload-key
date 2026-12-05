@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
 # Makes the Android app's upload key once (#1250) and stores it in Infisical
-# (project arugula, env prod, ANDROID_SECRETS_PATH, default /illogical/release)
-# as scripts/native-android-release reads it: ANDROID_UPLOAD_KEYSTORE_B64,
-# ANDROID_UPLOAD_STORE_PASSWORD, ANDROID_UPLOAD_KEY_PASSWORD and
-# ANDROID_UPLOAD_KEY_ALIAS. The keystore and its password are made in a
-# directory only this user can read, handed to Infisical in a file and removed;
-# nothing secret is printed or goes on a command line. It prints the upload
-# certificate's fingerprints, which aren't secret. It refuses when Infisical
-# already has a keystore: Play knows the upload key, and changing it is a
-# request to Play (native/android/README.md#play).
+# (project ANDROID_INFISICAL_PROJECT, default Arugula's ccb05bfb-…; env
+# ANDROID_INFISICAL_ENV, default prod; path ANDROID_SECRETS_PATH, default
+# /android-release) as scripts/native-android-release reads it:
+# ANDROID_UPLOAD_KEYSTORE_B64, ANDROID_UPLOAD_STORE_PASSWORD,
+# ANDROID_UPLOAD_KEY_PASSWORD and ANDROID_UPLOAD_KEY_ALIAS. The keystore and its
+# password are made in a directory only this user can read, handed to Infisical
+# in a file and removed; nothing secret is printed or goes on a command line.
+# It prints the upload certificate's fingerprints, which aren't secret. It
+# refuses when Infisical already has a keystore: Play knows the upload key, and
+# changing it is a request to Play (native/android/README.md#play).
 #   scripts/native-android-upload-key
 set -euo pipefail
-project=16bb0f03-4f52-4d75-aaa3-089323b66601
-path=${ANDROID_SECRETS_PATH:-/illogical/release}
+project=${ANDROID_INFISICAL_PROJECT:-ccb05bfb-23a7-48ae-bcab-b1e31e438aa2}
+env=${ANDROID_INFISICAL_ENV:-prod}
+path=${ANDROID_SECRETS_PATH:-/android-release}
 command -v infisical >/dev/null || { echo "native-android-upload-key: needs the infisical CLI, logged in" >&2; exit 1; }
-if infisical secrets get ANDROID_UPLOAD_KEYSTORE_B64 --projectId "$project" --env prod --path "$path" \
+if infisical secrets get ANDROID_UPLOAD_KEYSTORE_B64 --projectId "$project" --env "$env" --path "$path" \
   --plain --silent >/dev/null 2>&1; then
-  echo "native-android-upload-key: Infisical already has ANDROID_UPLOAD_KEYSTORE_B64 at $path; not replacing it" >&2
+  echo "native-android-upload-key: Infisical already has ANDROID_UPLOAD_KEYSTORE_B64 at $path (project $project, env $env); not replacing it" >&2
   exit 1
 fi
 
@@ -39,7 +41,7 @@ keytool -genkeypair -keystore "$work/upload.jks" -storetype PKCS12 -alias upload
     echo "ANDROID_UPLOAD_KEY_ALIAS=upload"
   } > "$work/secrets.env"
 )
-infisical secrets set --file "$work/secrets.env" --projectId "$project" --env prod --path "$path" >/dev/null
-echo "native-android-upload-key: stored in Infisical at $path. The upload certificate:"
+infisical secrets set --file "$work/secrets.env" --projectId "$project" --env "$env" --path "$path" >/dev/null
+echo "native-android-upload-key: stored in Infisical at $path (project $project, env $env). The upload certificate:"
 keytool -list -v -keystore "$work/upload.jks" -alias upload -storepass:env ANDROID_UPLOAD_STORE_PASSWORD |
   grep -E '^[[:space:]]*SHA(1|256):'

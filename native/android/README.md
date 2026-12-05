@@ -104,7 +104,8 @@ Its screenshots land in the handoff directory.
 
 Until there's a Play developer account (it needs a D-U-N-S number, so the
 business incorporated first), test builds go out through Firebase App
-Distribution, in the project `arugula-2bd0f` that already serves push (#1436).
+Distribution, in the Firebase project `arugula-dev` (push stays on
+`arugula-2bd0f`, #1436).
 `just native-android-release --firebase` builds a release APK
 (`:app:assembleRelease`; App Distribution installs APKs, not AABs), checks with
 `apksigner` that it's signed with the upload key and nothing else, and sends it
@@ -117,9 +118,11 @@ notes, the distribution). Its notes are the commits since the last release tag.
   place (see the end of this section).
 - **The secrets:** the four upload key ones in the Play table below, and
   `ANDROID_FIREBASE_SERVICE_ACCOUNT_JSON` (the App Distribution service
-  account's JSON key), from the environment or Infisical `/illogical/release`.
-- **The app** is `ANDROID_FIREBASE_APP` (default the Firebase app id of
-  `io.arugula.app`, as `app/build.gradle.kts` has it), and the groups
+  account's JSON key), from the environment or Infisical, where
+  [Play](#play) says.
+- **The app** is `ANDROID_FIREBASE_APP` (default `arugula-dev`'s Android app,
+  `1:243774790365:android:bede3fcbb604c4b98c5934`, so it needn't be set), and
+  the groups
   `ANDROID_FIREBASE_GROUPS` (aliases, comma-separated, default `testers`).
 - **versionCode** is the commit count, as for Play.
 - **`--dry-run`** signs with a throwaway key, prints the release notes and
@@ -128,21 +131,20 @@ notes, the distribution). Its notes are the commits since the last release tag.
 
 ### What Aaron does in Firebase
 
-1. **Start App Distribution:** Firebase console (`arugula-2bd0f`) > Release &
-   Monitor > App Distribution > Get started, for the Android app
-   `io.arugula.app`.
+1. **Start App Distribution:** Firebase console (`arugula-dev`) > Release &
+   Monitor > App Distribution > Get started, for its Android app.
 2. **Testers:** App Distribution > Testers & Groups > Add group, named
    `testers` (its alias must be `testers`), and add the testers' emails.
-3. **The service account:** Google Cloud console (`arugula-2bd0f`) > IAM &
+3. **The service account:** Google Cloud console (`arugula-dev`) > IAM &
    Admin > Service accounts > Create: give it the role **Firebase App
    Distribution Admin**, then Keys > Add key > JSON. Save the key in Infisical
-   `/illogical/release` as `ANDROID_FIREBASE_SERVICE_ACCOUNT_JSON`, and delete
-   the downloaded file.
-4. **The upload key**, if `/illogical/release` doesn't have it yet: run
+   (project Arugula, env `prod`, `/android-release`) as
+   `ANDROID_FIREBASE_SERVICE_ACCOUNT_JSON`, and delete the downloaded file.
+4. **The upload key**, if `/android-release` doesn't have it yet: run
    `scripts/native-android-upload-key` once. It prints the key's SHA-1 and
    SHA-256.
-5. **Fingerprints:** Firebase > Project settings > the Android app
-   `io.arugula.app` > Add fingerprint: the **upload key's** SHA-1 and
+5. **Fingerprints:** Firebase (`arugula-dev`) > Project settings > its
+   Android app > Add fingerprint: the **upload key's** SHA-1 and
    SHA-256. Without Play App Signing, the upload key is the key the app is
    signed with.
 
@@ -174,8 +176,9 @@ It needs the JDK on PATH (`mise exec java@temurin-21 -- just …`) and
 `ANDROID_HOME`, as `just native-android` does, and PyJWT, as the TestFlight
 script does.
 
-- **The secrets:** in Infisical (project arugula, env prod,
-  `/illogical/release`), or the environment under the same names, which win:
+- **The secrets:** in Infisical (project Arugula,
+  `ccb05bfb-23a7-48ae-bcab-b1e31e438aa2`, env `prod`, path `/android-release`),
+  or the environment under the same names, which win:
 
   | Name | What |
   |---|---|
@@ -187,7 +190,9 @@ script does.
 
   The keystore goes to a file only you can read while the build runs. No
   secret goes on a command line or into a log. Without one it stops, naming
-  what's missing. `ANDROID_SECRETS_PATH` reads another Infisical path.
+  what's missing, and where it looked. `ANDROID_INFISICAL_PROJECT`,
+  `ANDROID_INFISICAL_ENV` and `ANDROID_SECRETS_PATH` read another Infisical
+  project, env or path; `scripts/native-android-upload-key` reads them too.
 - **The upload key:** `scripts/native-android-upload-key` makes it once
   (keytool, RSA 4096) and puts the first four in Infisical. It prints only the
   certificate's fingerprints. It refuses when Infisical already has a
@@ -210,7 +215,7 @@ No CI job runs this yet.
 1. **The app:** Play Console > Create app: "Arugula", app, free. Its package
    is set by its first upload: `io.arugula.app`.
 2. **The upload key:** with Infisical access, run
-   `scripts/native-android-upload-key` once (it fills `/illogical/release`).
+   `scripts/native-android-upload-key` once (it fills `/android-release`).
 3. **Testers:** Test and release > Testing > Internal testing > Testers:
    create an email list (Jake and the tester), save, and copy the opt-in link
    for them.
@@ -229,7 +234,7 @@ No CI job runs this yet.
    listing.
 6. **The API's service account:** in Google Cloud (project `arugula-2bd0f` will
    do), enable the Google Play Android Developer API, create a service account
-   and a JSON key for it, and save the key in Infisical `/illogical/release`
+   and a JSON key for it, and save the key in Infisical `/android-release`
    as `ANDROID_PLAY_SERVICE_ACCOUNT_JSON`. Then Play Console > Users and
    permissions > Invite new users: its email, with access to Arugula and
    "Release apps to testing tracks". From then on, `just
