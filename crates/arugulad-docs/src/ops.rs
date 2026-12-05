@@ -358,13 +358,21 @@ async fn chosen(cx: &Cx<'_>, project: Option<&str>) -> Result<Chosen, OpError> {
 
 /// [`target`]'s rule: a team's project, or `owner`'s own personal one.
 fn may_take(chosen: Chosen, owner: Option<&str>) -> Result<Target, String> {
+    holds_docs(&chosen, owner)?;
+    Ok(Target { project: chosen.id, name: chosen.name })
+}
+
+/// Whether a project may hold the owner's Docs: a team's, or `owner`'s own
+/// personal one (Arugula #1026), as `doc move` and `doc new`'s `project`
+/// (Arugula #1946) say.
+pub(crate) fn holds_docs(chosen: &Chosen, owner: Option<&str>) -> Result<(), String> {
     if chosen.team || (owner.is_some() && chosen.person.as_deref() == owner) {
-        return Ok(Target { project: chosen.id, name: chosen.name });
+        return Ok(());
     }
-    let name = if chosen.name.is_empty() { chosen.id } else { chosen.name };
+    let name = if chosen.name.is_empty() { &chosen.id } else { &chosen.name };
     Err(match chosen.person {
         None => format!("Arugula cloud didn't say whose personal project {name} is, so the Doc stays here"),
-        Some(_) => format!("{name} is someone else's personal project: a Doc moves to a team's project or your own"),
+        Some(_) => format!("{name} is someone else's personal project: a Doc goes to a team's project or your own"),
     })
 }
 
@@ -485,7 +493,7 @@ mod tests {
         assert_eq!(may_take(chosen(false, Some("acct_a")), Some("acct_a")), Ok(to));
         assert_eq!(
             may_take(chosen(false, Some("acct_b")), Some("acct_a")),
-            Err("Rhythm is someone else's personal project: a Doc moves to a team's project or your own".into())
+            Err("Rhythm is someone else's personal project: a Doc goes to a team's project or your own".into())
         );
         assert_eq!(
             may_take(chosen(false, None), Some("acct_a")),
