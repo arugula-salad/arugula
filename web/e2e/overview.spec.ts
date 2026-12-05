@@ -12,7 +12,8 @@
 // room (#1341), and asleep or led by no one, run elsewhere (#1453, #1472,
 // #1500).
 // And on a phone, one column with Needs you on top.
-import { devices, expect, test } from "@playwright/test";
+import { devices, expect, test, type Page } from "@playwright/test";
+import { TEAM_PROJECT_GRANTS } from "../src/platform/settings/grants";
 import { B, chatOn, cli, hookInput, LATER, overview, OV_FIRST, ovView, P, proposing, RUN, spyOpened, opened, staffRoomOn, startsOnLaptop, START, suiteHost } from "./overview-fixture";
 
 // A page a route fulfils has no address of its own, so Chrome counts it as
@@ -298,63 +299,12 @@ test.describe("on a computer", () => {
   });
 
   test("Start in a personal project its machine has no grants over asks once to let it read and post there, gives just those, and starts it (Arugula #1944)", async ({ page }) => {
-    await page.route("**/api/hosts", async (r) => {
-      const list = (await (await r.fetch()).json()) as { this: string; hosts: unknown[] };
-      await r.fulfill({ json: { ...list, hosts: [...list.hosts, { name: list.this, id: "m_suite", urls: [], transport: "tailnet", added_ms: 0, last_seen_ms: null }] } });
-    });
-    await overview(page);
-    const host = await suiteHost(page);
-    const panel = page.locator("[data-kit=panel]");
-    const mine = { id: P, name: "Factorio mods", owner: { kind: "personal", account: "a1" } };
-    await page.evaluate((mine) => (window as unknown as { __projects(p: unknown[]): void }).__projects([mine]), mine);
-    // Its DM grants were given before (another personal project's Start); none over this project.
-    const dm = (power: string) => ({ id: `g_${power}`, subject: { kind: "daemon", id: "m_suite", name: host }, power, scope: { kind: "account", id: "a1" }, live: true });
-    const other = (power: string) => ({ ...dm(power), id: `g_o_${power}`, scope: { kind: "project", id: "prj_other" } });
-    const given: unknown[] = [];
-    await page.route("**/api/grants", (r) => {
-      if (r.request().method() !== "POST") return r.fulfill({ json: { grants: [dm("threads.read"), dm("threads.post"), other("threads.read"), other("threads.post")] } });
-      given.push(r.request().postDataJSON());
-      return r.fulfill({ json: {} });
-    });
-    const calls: unknown[] = [];
-    await page.route("**/api/mcp/call", (r) => {
-      calls.push(r.request().postDataJSON());
-      return r.fulfill({ json: { content: [{ type: "text", text: "Started an agent in %9" }], structuredContent: { block: 9, chief_of_staff: { project: P, session: "Chief of staff · Personal", lead: true, said: "It leads your person's staff room" } } } });
-    });
-    await page.evaluate(
-      ({ P, host }) => {
-        const room = { id: "dm_home", kind: "dm", team: null, name: "Chief of staff · Personal", machine: null, machine_name: null, target: null, project: P, with: null, others: [], private: false, last: 0, read: 0, unread: 0, mentions: 0, wants: 0, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true, lead: { machine: "m_suite", machine_name: host, session: "Chief of staff · Personal" } };
-        const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
-        const before = window.fetch;
-        window.fetch = async (input, init) => {
-          const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
-          if (url.pathname === `/api/chat/projects/${P}/staff` && init?.method === "POST") return json(room);
-          if (url.pathname === "/api/chat/rooms/dm_home/messages") return json({ room, messages: [], more: false });
-          return before(input, init);
-        };
-      },
-      { P, host },
-    );
-    await chatOn(page);
-    const start = panel.locator("[data-ov-staff-start]");
-    await start.locator("[data-ov-staff-go]").click();
-    // One card, in words: no command, no trip to Settings first.
-    const card = start.locator(`[data-ov-staff-grant="${host}"]`);
-    await expect(card).toContainText(`Let ${host}'s chief of staff read and post in Factorio mods?`);
-    await expect(card).not.toContainText("arugula grants");
-    // It lists exactly what Allow gives: this project's two, not the DMs' it has.
-    await expect(card.locator("[data-ov-staff-gives] li")).toHaveText(["Read threads in Factorio mods (threads.read)", "Post to threads in Factorio mods (threads.post)"]);
-    expect(calls).toHaveLength(0);
-    await card.locator("[data-ov-staff-allow]").click();
-    await expect.poll(() => calls).toEqual([{ tool: "start_agent", arguments: { agent: "claude", character: "cos", recipe: "chief-of-staff", project: P, prompt: "" }, client: "Overview" }]);
-    // Exactly the two conversation powers over this project, for this machine: nothing over other projects, no writes.
-    expect(given).toEqual([
-      { daemon: "m_suite", power: "threads.read", scope: { kind: "project", id: P } },
-      { daemon: "m_suite", power: "threads.post", scope: { kind: "project", id: P } },
-    ]);
-    await expect(panel.locator("[data-ov-staff-start]")).toHaveCount(0);
-    await expect(panel.locator('[data-ov-staff="dm_home"]')).toBeVisible();
-    await expect(panel.locator("[data-panel-head]")).toHaveAttribute("data-panel-state", "idle");
+    await startsWithProjectGrants(page, { kind: "personal", account: "a1" });
+  });
+
+  test("Start in a team project its machine has no grants over asks the same, while TEAM_PROJECT_GRANTS is on (Arugula #1944)", async ({ page }) => {
+    test.skip(!TEAM_PROJECT_GRANTS, "a team project's Start asks for the DM grants alone until that's decided");
+    await startsWithProjectGrants(page, { kind: "team", id: "t", name: "Crew" });
   });
 
   test("with chat off, a personal project's chief of staff's tab is still Start, then the home's room control lists; a team's project says chat is off (Arugula #1935)", async ({ page }) => {
@@ -755,3 +705,66 @@ test.describe("on a phone", () => {
     await page.screenshot({ path: info.outputPath("overview-phone.png") });
   });
 });
+
+/** #1944: Start in project P, `owner`'s, where the suite's machine holds its
+ * DM grants but none over P: one card listing exactly P's two conversation
+ * grants; Allow gives just those, then start_agent, and the tab is the room. */
+async function startsWithProjectGrants(page: Page, owner: unknown) {
+  await page.route("**/api/hosts", async (r) => {
+    const list = (await (await r.fetch()).json()) as { this: string; hosts: unknown[] };
+    await r.fulfill({ json: { ...list, hosts: [...list.hosts, { name: list.this, id: "m_suite", urls: [], transport: "tailnet", added_ms: 0, last_seen_ms: null }] } });
+  });
+  await overview(page);
+  const host = await suiteHost(page);
+  const panel = page.locator("[data-kit=panel]");
+  const mine = { id: P, name: "Factorio mods", owner };
+  await page.evaluate((mine) => (window as unknown as { __projects(p: unknown[]): void }).__projects([mine]), mine);
+  // Its DM grants were given before (another personal project's Start); none over this project.
+  const dm = (power: string) => ({ id: `g_${power}`, subject: { kind: "daemon", id: "m_suite", name: host }, power, scope: { kind: "account", id: "a1" }, live: true });
+  const other = (power: string) => ({ ...dm(power), id: `g_o_${power}`, scope: { kind: "project", id: "prj_other" } });
+  const given: unknown[] = [];
+  await page.route("**/api/grants", (r) => {
+    if (r.request().method() !== "POST") return r.fulfill({ json: { grants: [dm("threads.read"), dm("threads.post"), other("threads.read"), other("threads.post")] } });
+    given.push(r.request().postDataJSON());
+    return r.fulfill({ json: {} });
+  });
+  const calls: unknown[] = [];
+  await page.route("**/api/mcp/call", (r) => {
+    calls.push(r.request().postDataJSON());
+    return r.fulfill({ json: { content: [{ type: "text", text: "Started an agent in %9" }], structuredContent: { block: 9, chief_of_staff: { project: P, session: "Chief of staff · Personal", lead: true, said: "It leads your person's staff room" } } } });
+  });
+  await page.evaluate(
+    ({ P, host }) => {
+      const room = { id: "dm_home", kind: "dm", team: null, name: "Chief of staff · Personal", machine: null, machine_name: null, target: null, project: P, with: null, others: [], private: false, last: 0, read: 0, unread: 0, mentions: 0, wants: 0, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true, lead: { machine: "m_suite", machine_name: host, session: "Chief of staff · Personal" } };
+      const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+      const before = window.fetch;
+      window.fetch = async (input, init) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+        if (url.pathname === `/api/chat/projects/${P}/staff` && init?.method === "POST") return json(room);
+        if (url.pathname === "/api/chat/rooms/dm_home/messages") return json({ room, messages: [], more: false });
+        return before(input, init);
+      };
+    },
+    { P, host },
+  );
+  await chatOn(page);
+  const start = panel.locator("[data-ov-staff-start]");
+  await start.locator("[data-ov-staff-go]").click();
+  // One card, in words: no command, no trip to Settings first.
+  const card = start.locator(`[data-ov-staff-grant="${host}"]`);
+  await expect(card).toContainText(`Let ${host}'s chief of staff read and post in Factorio mods?`);
+  await expect(card).not.toContainText("arugula grants");
+  // It lists exactly what Allow gives: this project's two, not the DMs' it has.
+  await expect(card.locator("[data-ov-staff-gives] li")).toHaveText(["Read threads in Factorio mods (threads.read)", "Post to threads in Factorio mods (threads.post)"]);
+  expect(calls).toHaveLength(0);
+  await card.locator("[data-ov-staff-allow]").click();
+  await expect.poll(() => calls).toEqual([{ tool: "start_agent", arguments: { agent: "claude", character: "cos", recipe: "chief-of-staff", project: P, prompt: "" }, client: "Overview" }]);
+  // Exactly the two conversation powers over this project, for this machine: nothing over other projects, no writes.
+  expect(given).toEqual([
+    { daemon: "m_suite", power: "threads.read", scope: { kind: "project", id: P } },
+    { daemon: "m_suite", power: "threads.post", scope: { kind: "project", id: P } },
+  ]);
+  await expect(panel.locator("[data-ov-staff-start]")).toHaveCount(0);
+  await expect(panel.locator('[data-ov-staff="dm_home"]')).toBeVisible();
+  await expect(panel.locator("[data-panel-head]")).toHaveAttribute("data-panel-state", "idle");
+}

@@ -57,6 +57,11 @@ export function dmPowersMissing(grants: Grant[], machine: string): string[] {
   return powersFor("account").filter((p) => !grants.some((g) => g.live && g.subject.kind === "daemon" && g.subject.id === machine && g.power === p && g.scope.kind === "account"));
 }
 
+/** Whether the chief of staff's Start also asks for a team project's
+ * grants (Arugula #1944), as it does a personal project's. Off until that's
+ * decided: on a team's project it asks for the DM ones alone, as before. */
+export const TEAM_PROJECT_GRANTS = false;
+
 /** The conversation powers over `project` that `machine` hasn't been
  * given: its chief of staff reads the project as its owner's agent when
  * it starts there (Arugula #1944), so Start asks for them on the same card

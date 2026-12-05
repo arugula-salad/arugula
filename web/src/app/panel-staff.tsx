@@ -38,7 +38,7 @@ import { shortHost } from "../shell/fleet-model";
 import { staffSpots, type StaffSpot } from "../shell/fleet-overview";
 import { session } from "../platform/session";
 import { PERSONAL, ownerKey } from "../platform/owners";
-import { dmPowersMissing, projectPowersMissing, type Grant } from "../platform/settings/grants";
+import { dmPowersMissing, projectPowersMissing, TEAM_PROJECT_GRANTS, type Grant } from "../platform/settings/grants";
 
 /** What `start_agent` answers through `/api/mcp/call`: a tool's result. */
 interface ToolResult {
@@ -71,11 +71,6 @@ interface StaffGrant {
   power: string;
   scope: { kind: "account" } | { kind: "project"; id: string };
 }
-
-/** Whether Start also gives a team project's grants (Arugula #1944), as it
- * does a personal project's. False: on a team's project it asks for the
- * DM ones alone, and the start says what control refused. */
-const TEAM_PROJECT_GRANTS = true;
 
 type Step = { at: "idle" } | { at: "confirm"; spot: StaffSpot } | { at: "starting" } | { at: "grant"; spot: StaffSpot; grants: StaffGrant[] } | { at: "failed"; why: string };
 
