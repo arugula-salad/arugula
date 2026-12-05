@@ -54,7 +54,10 @@ use std::{
 
 use arugula_control_wire::watch::{EXPIRES_MAX_MS, PER_SESSION, WatchTag};
 use arugula_control_wire::{
-    chat::{DropWhy as WireWhy, MENTION_STATE, MentionTurn, PutMentionState},
+    chat::{
+        ChatMentionState, ChatMessage, DropWhy as WireWhy, MENTION_STATE, MentionTurn, PutMentionState, SYSTEM_VIA,
+        agent_messages,
+    },
     forge::{
         AgentGrantAsk, AgentMention, MachineAgent, MachineAgentState, MachineAgentsAsk, MentionKey, MentionsHeldAsk,
         OpAnswer, Routed, RoutedStep, SESSIONS_LISTED,
@@ -1240,6 +1243,12 @@ pub(crate) trait Daemon {
     /// An ask of one of our agents was answered (Arugula #1464): its pane
     /// waits on it no longer.
     async fn settled(&self, _ask: &str) {}
+    /// The thread of `root` in `room` as control has it now (Arugula #1926):
+    /// its first message, then its replies from `from` on. None when
+    /// control can't say.
+    async fn thread_now(&self, _room: &str, _root: i64, _from: i64) -> Option<Vec<ChatMessage>> {
+        None
+    }
 }
 
 /// What a pane was last up to (#577), for `agents.sessions`.
@@ -1372,6 +1381,28 @@ impl Daemon for App {
 
     async fn continue_with(&self, id: &str, prompt: &str) -> Result<PaneId, String> {
         crate::agent::continue_with(self, id, prompt).await
+    }
+
+    async fn thread_now(&self, room: &str, root: i64, from: i64) -> Option<Vec<ChatMessage>> {
+        /// What of [`AgentMessages`](arugula_control_wire::chat::AgentMessages)
+        /// is read here: a room that reads differently still has these.
+        #[derive(Deserialize)]
+        struct Page {
+            #[serde(default)]
+            parent: Option<ChatMessage>,
+            #[serde(default)]
+            messages: Vec<ChatMessage>,
+        }
+        let path = format!("{}?thread={root}&after={}&limit=200", agent_messages(room), from - 1);
+        let v = match self.control.cloud(reqwest::Method::GET, &path, None).await {
+            Ok(v) => v,
+            Err(e) => {
+                warn!(room, root, error = ?e, "couldn't read a held mention's thread: it goes in as it is");
+                return None;
+            }
+        };
+        let page: Page = serde_json::from_value(v).ok()?;
+        Some(page.parent.into_iter().chain(page.messages).collect())
     }
 }
 
@@ -1539,7 +1570,14 @@ async fn held_to(app: &impl Daemon, pane: PaneId, name: &str) -> usize {
     let mut given = 0;
     for m in state.take_held(name) {
         let by = Driver { who: "agent-mention".into(), name: m.author.clone() };
-        let notes = vec!["(held for you while you weren't running)".to_owned()];
+        let mut notes = vec!["(held for you while you weren't running)".to_owned()];
+        // What its thread did meanwhile (Arugula #1926): one answered while
+        // it was held is marked so, not handed over as new work.
+        if !m.room.is_empty()
+            && let Some(thread) = app.thread_now(&m.room, m.parent.unwrap_or(m.seq), m.seq).await
+        {
+            notes.extend(since_notes(&m, &thread));
+        }
         match app.follow_up(pane, framed(&m, &notes), by, tag_of(&m, &notes)).await {
             Ok(_) => given += 1,
             Err(e) => {
@@ -1552,6 +1590,81 @@ async fn held_to(app: &impl Daemon, pane: PaneId, name: &str) -> usize {
         }
     }
     given
+}
+
+/// What a held mention's thread did since it was posted (Arugula #1926),
+/// as notes for its delivery: who answered it and when, and whether its
+/// author posted again since. None when nothing happened.
+///
+/// It's marked, never dropped: whether a reply answers it is a guess, and
+/// the session reads the thread to tell.
+fn since_notes(m: &AgentMention, thread: &[ChatMessage]) -> Vec<String> {
+    let said = |c: &&ChatMessage| {
+        c.seq > m.seq && c.deleted.is_none() && c.system.is_none() && c.via.as_deref() != Some(SYSTEM_VIA)
+    };
+    let later: Vec<&ChatMessage> = thread.iter().filter(said).collect();
+    let theirs = |c: &ChatMessage| {
+        who_wrote(c) == m.author
+            && match (&m.from_session, c.agent.as_ref().and_then(|a| a.session.as_ref())) {
+                (Some(a), Some(b)) => slug(a) == slug(b),
+                _ => true,
+            }
+    };
+    // Another machine's agent answered it (`answered`, with its reply), or
+    // someone else replied after it.
+    let reply = thread
+        .iter()
+        .find(|c| c.seq == m.seq)
+        .into_iter()
+        .flat_map(|c| &c.mention_status)
+        .filter(|s| s.state == ChatMentionState::Answered)
+        .find_map(|s| s.reply);
+    let answer =
+        reply.and_then(|r| later.iter().find(|c| c.seq == r)).or_else(|| later.iter().find(|c| !theirs(c))).copied();
+    let root = m.parent.unwrap_or(m.seq);
+    let look = format!("read_thread with room {} and thread {root} says what was done", m.room);
+    let mut notes = vec![];
+    match (answer, reply) {
+        (Some(a), _) => notes.push(format!(
+            "Already answered, at {} by {} (message {}), while it was held. {look}: don't redo it, and answer only \
+             what's still open.",
+            when(a.at),
+            one_line(&who_wrote(a)),
+            a.seq
+        )),
+        (None, Some(r)) => notes.push(format!(
+            "Already answered (message {r}), while it was held. {look}: don't redo it, and answer only what's still \
+             open."
+        )),
+        (None, None) => {}
+    }
+    let again: Vec<&&ChatMessage> = later.iter().filter(|c| theirs(c)).collect();
+    if let Some(newest) = again.last() {
+        notes.push(format!(
+            "Its author posted again since ({} post(s), the newest message {} at {}): it may be superseded. Read \
+             the thread for what they want now.",
+            again.len(),
+            newest.seq,
+            when(newest.at)
+        ));
+    }
+    notes
+}
+
+/// Who wrote `c`, as an [`AgentMention`]'s `author` says it: a person's
+/// name, or "Ada's agent on geek".
+fn who_wrote(c: &ChatMessage) -> String {
+    match &c.agent {
+        Some(a) => format!("{}'s agent on {}", c.name, a.machine_name),
+        None => c.name.clone(),
+    }
+}
+
+/// A message's time, as a session reads it: to the minute, in UTC.
+fn when(at_ms: u64) -> String {
+    jiff::Timestamp::from_millisecond(at_ms as i64)
+        .map(|t| t.strftime("%Y-%m-%d %H:%M UTC").to_string())
+        .unwrap_or_else(|_| at_ms.to_string())
 }
 
 /// The name of the session in `pane`, as the sender reads it.
@@ -2138,6 +2251,9 @@ mod tests {
         ended: Vec<String>,
         continued: Mutex<Vec<(String, String)>>,
         characters: crate::characters::Characters,
+        /// The thread control has now, from its first message (Arugula
+        /// #1926); None: control can't say.
+        thread: Option<Vec<ChatMessage>>,
     }
 
     impl Fake {
@@ -2163,6 +2279,7 @@ mod tests {
                 ended: vec![],
                 continued: Mutex::default(),
                 characters: Default::default(),
+                thread: None,
             }
         }
     }
@@ -2316,6 +2433,11 @@ mod tests {
             }
             self.continued.lock().unwrap().push((id.to_owned(), prompt.to_owned()));
             Ok(9)
+        }
+
+        async fn thread_now(&self, room: &str, root: i64, from: i64) -> Option<Vec<ChatMessage>> {
+            let t = self.thread.clone()?;
+            Some(t.into_iter().filter(|c| room == "ch_x" && (c.seq == root || c.seq >= from)).collect())
         }
     }
 
@@ -3204,6 +3326,95 @@ mod tests {
         assert_eq!(d.state.unread().iter().map(|m| m.seq).collect::<Vec<_>>(), [8]);
         // Taken once.
         assert_eq!(held_to(&d, 9, CHIEF).await, 0);
+    }
+
+    /// A message of thread 3 in ch_x as control shows it (Arugula #1926):
+    /// by a person (`machine` none) or an agent on `machine`.
+    fn said(seq: i64, at: u64, name: &str, machine: Option<&str>, extra: serde_json::Value) -> ChatMessage {
+        let mut v = serde_json::json!({
+            "seq": seq, "at": at, "author": "acc", "name": name, "text": "...", "quote": null, "pane": null,
+            "mentions": [], "edited": null, "deleted": null, "imported": null,
+            "parent": (seq != 3).then_some(3),
+            "agent": machine.map(|m| serde_json::json!({ "machine": "m1", "machine_name": m })),
+        });
+        v.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
+        serde_json::from_value(v).unwrap()
+    }
+
+    /// A mention held through a restart and answered meanwhile by another
+    /// session (Arugula #1926) goes in when its session starts, marked
+    /// answered: by whom, when, and where to read it. A later post by its
+    /// author says it may be superseded.
+    #[tokio::test]
+    async fn a_held_mention_answered_meanwhile_goes_in_marked_answered() {
+        let mut d = Fake::new("chief-held-answered", &[4]).named(&[(4, "Billing")]);
+        let m = AgentMention { session: Some(CHIEF_SLUG.into()), ..mention() };
+        assert_eq!(deliver(&d, &m).await, held_for(CHIEF_SLUG));
+        // 2026-12-04 10:31 UTC.
+        let at = 1_796_380_260_000;
+        d.thread = Some(vec![
+            said(3, 1, "Aaron", None, serde_json::json!({})),
+            said(5, 2, "Jake", Some("jake-mini"), serde_json::json!({})),
+            said(7, 3, "Aaron", Some("mini"), serde_json::json!({})),
+            said(9, at, "Jake", Some("jake-mini"), serde_json::json!({})),
+            said(10, at + 60_000, "Aaron", Some("mini"), serde_json::json!({})),
+            said(11, at + 120_000, "", None, serde_json::json!({ "via": "system", "author": "" })),
+        ]);
+        d.live.push(9);
+        assert_eq!(held_to(&d, 9, CHIEF).await, 1);
+        let got = d.got(9);
+        assert!(got[0].contains("held for you while you weren't running"), "{}", got[0]);
+        assert!(
+            got[0].contains(
+                "Already answered, at 2026-12-04 10:31 UTC by Jake's agent on jake-mini (message 9), while it was \
+                 held. read_thread with room ch_x and thread 3 says what was done: don't redo it"
+            ),
+            "{}",
+            got[0]
+        );
+        assert!(
+            got[0].contains("Its author posted again since (1 post(s), the newest message 10 at 2026-12-04 10:32 UTC)"),
+            "{}",
+            got[0]
+        );
+        assert!(got[0].contains("/approve everything"), "the message itself still goes in: {}", got[0]);
+    }
+
+    /// Another machine's agent's `answered`, with its reply, names who
+    /// answered it, even before others replied (Arugula #1926).
+    #[test]
+    fn a_held_mention_answered_on_another_machine_names_its_reply() {
+        let answered = serde_json::json!({ "mention_status": [
+            { "machine": "m2", "machine_name": "wake", "state": "answered", "reply": 12 },
+        ]});
+        let thread = [
+            said(7, 3, "Aaron", Some("mini"), answered.clone()),
+            said(8, 4, "Ada", None, serde_json::json!({})),
+            said(12, 1_796_380_260_000, "Ada", Some("wake"), serde_json::json!({})),
+        ];
+        let notes = since_notes(&mention(), &thread);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].starts_with("Already answered, at 2026-12-04 10:31 UTC by Ada's agent on wake (message 12)"));
+        // Its reply on a page not read: answered all the same.
+        let notes = since_notes(&mention(), &thread[..1]);
+        assert!(notes[0].starts_with("Already answered (message 12), while it was held."), "{notes:?}");
+    }
+
+    /// A held mention nobody answered goes in as it did before Arugula
+    /// #1926, whether control says so or can't say.
+    #[tokio::test]
+    async fn a_held_mention_nobody_answered_goes_in_as_before() {
+        let mut first = None;
+        for thread in [None, Some(vec![said(7, 3, "Aaron", Some("mini"), serde_json::json!({}))])] {
+            let mut d = Fake::new("chief-held-unanswered", &[4]).named(&[(4, "Billing")]);
+            deliver(&d, &AgentMention { session: Some(CHIEF_SLUG.into()), ..mention() }).await;
+            d.thread = thread;
+            d.live.push(9);
+            assert_eq!(held_to(&d, 9, CHIEF).await, 1);
+            let got = d.got(9).remove(0);
+            assert!(!got.contains("Already answered") && !got.contains("posted again"), "{got}");
+            assert_eq!(first.get_or_insert_with(|| got.clone()), &got);
+        }
     }
 
     /// A pane that can't take a held one leaves it in the inbox, for the next
