@@ -21,13 +21,11 @@ const PANES: u64 = 50;
 /// 1.9 MB (most of it libghostty's ReleaseSafe page fill).
 const MAX_PER_PANE_KB: u64 = 2600;
 /// Most the daemon may keep, over its one-pane start, once 49 of the 50
-/// panes have closed. Without the malloc fixes it kept about 15 MB.
-/// On CI's pods (Arugula #1809, 2026-12-02) it kept 5.4-8.2 MB alone and
-/// 6.8-8.2 MB beside the suite, 76 runs across 11-26..12-02's main with no
-/// one commit moving it (one run's median from another's: up to 1 MB
-/// apart); test-2 under load saw 8.4-8.9 MB, over the 8 MB this was. 10 MB
-/// leaves 1.3 MB over the worst and still fails the 15 MB.
-const MAX_KEPT_KB: u64 = 10 * 1024;
+/// panes have closed and their threads have ended. Without the malloc
+/// fixes it kept about 15 MB. On CI's pods (Arugula #1848, 2026-12-05) it
+/// kept 3.2-5.9 MB, alone and beside the suite, 18 runs; read while the
+/// closed panes' threads were still alive, as before, it read 6.2-9.1 MB.
+const MAX_KEPT_KB: u64 = 8 * 1024;
 
 /// All the daemon keeps of the test's environment. Every pane copies the
 /// daemon's, and CI's job adds kilobytes: with 17 KB of it, the 49 closed
@@ -55,7 +53,9 @@ trait Measure {
     fn request(&self, method: &str, path: &str, body: Option<Value>) -> Value;
     fn panes(&self) -> Vec<Value>;
     fn rss(&self) -> u64;
+    fn threads(&self) -> u64;
     fn settled_rss(&self) -> u64;
+    fn open_and_close_one(&self);
 }
 
 impl Measure for Daemon {
@@ -81,6 +81,16 @@ impl Measure for Daemon {
             .unwrap()
     }
 
+    /// The daemon's threads.
+    fn threads(&self) -> u64 {
+        let status = std::fs::read_to_string(format!("/proc/{}/status", self.pid().unwrap())).unwrap();
+        status
+            .lines()
+            .find_map(|l| l.strip_prefix("Threads:"))
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap()
+    }
+
     /// RSS once it has stopped moving (as S9's bench.py waits).
     fn settled_rss(&self) -> u64 {
         let mut last = self.rss();
@@ -94,11 +104,29 @@ impl Measure for Daemon {
         }
         last
     }
+
+    /// Open a pane, wait for its prompt and close it.
+    fn open_and_close_one(&self) {
+        self.request("POST", "/api/run", Some(json!({})));
+        self.wait_for("the new pane's prompt", || {
+            let panes = self.panes();
+            panes.len() == 2 && panes.iter().all(|p| p["cwd"].is_string())
+        });
+        let id = &self.panes()[1]["id"];
+        self.request("POST", &format!("/api/panes/{id}/close"), Some(json!({})));
+        self.wait_for("the new pane to close", || self.panes().len() == 1);
+    }
 }
 
 #[test]
 fn idle_panes_stay_small_and_closed_ones_give_memory_back() {
     let d = start();
+    // The first pane to come and go leaves 1-2.4 MB that later ones don't
+    // add to (CI's pods, #1848): the baseline is the daemon after one has,
+    // so `kept` is what the 49 closed panes keep, not that.
+    let idle = d.threads();
+    d.open_and_close_one();
+    d.wait_for("the closed pane's threads to end", || d.threads() <= idle);
     let base = d.settled_rss();
     for _ in 1..PANES {
         d.request("POST", "/api/run", Some(json!({})));
@@ -118,6 +146,10 @@ fn idle_panes_stay_small_and_closed_ones_give_memory_back() {
         d.request("POST", &format!("/api/panes/{}/close", p["id"]), Some(json!({})));
     }
     d.wait_for("the panes to close", || d.panes().len() == 1);
+    // A closed pane's threads (its reader, its exit's waiter, the hangup's
+    // 3 s timer) outlive it by seconds, their stacks resident while RSS
+    // holds still: a reading then counted about 1.5 MB of them (#1848).
+    d.wait_for("the closed panes' threads to end", || d.threads() <= idle);
     let after = d.settled_rss();
     let kept = after.saturating_sub(base);
     eprintln!("daemon rss: {after} KiB after closing {} panes: {kept} KiB kept", PANES - 1);
