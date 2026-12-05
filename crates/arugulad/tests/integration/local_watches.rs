@@ -80,6 +80,32 @@ fn an_agent_with_no_account_is_woken_when_another_goes_idle() {
     assert_eq!(mcp.call("watch", json!({ "kind": "list" })).unwrap()["watches"], json!([]));
 }
 
+/// Arugula #1925: a session's watches end with it. The watching block's
+/// conversation is over when its pane closes, so its watch is gone, and
+/// nothing is left that no session could take or cancel.
+#[test]
+fn a_closed_sessions_watches_end_with_it() {
+    let d = Daemon::child();
+    let watcher = d.open("hello");
+    d.wait(watcher, "idle");
+    let worker = d.open("hello");
+    let mcp = Mcp::bridge(&d, Some(watcher));
+    // What the worker never does here, so it stays live.
+    let made = mcp
+        .call("watch", json!({ "kind": "create", "event": "agent.needs_input", "match": { "pane": worker } }))
+        .unwrap();
+    let id = made["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    drop(mcp);
+    let anyone = Mcp::bridge(&d, None);
+    let live = || anyone.call("watch", json!({ "kind": "list", "all": true })).unwrap()["watches"].clone();
+    assert_eq!(live()[0]["id"], id);
+
+    d.post(&format!("/api/panes/{watcher}/close"), json!({}));
+    d.wait_for("its watch to end", || live() == json!([]));
+    let kept = std::fs::read_to_string(d.state.join("local-watches.json")).unwrap_or_default();
+    assert!(!kept.contains(&id), "{kept}");
+}
+
 /// `wait` with one of this machine's events
 /// (https://app.arugula.io/issues/iss_1545620a176cab44b21084c27493241e): a
 /// short-lived watch, answered "still running" at its time with the watch
