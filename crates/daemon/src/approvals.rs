@@ -431,7 +431,7 @@ async fn task(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId>
 /// Arugula #1518: the tab a start opened is in the card's project, as set by
 /// hand, not where its clone or its owner's default would put it. A failure
 /// is logged: the agent is started either way.
-pub(crate) async fn put_in_project(app: &Arc<App>, session: &str, project: &str) {
+pub async fn put_in_project(app: &Arc<App>, session: &str, project: &str) {
     let Some(id) =
         app.mux.api(Api::Sessions).await.and_then(|all| all.iter().find(|s| s.name == session).map(|s| s.id))
     else {

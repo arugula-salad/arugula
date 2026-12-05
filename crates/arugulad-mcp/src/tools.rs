@@ -3779,6 +3779,18 @@ impl ToolCall<'_, '_> {
             chief_name = Some(session);
             project = Some(p.id.clone());
         }
+        // Arugula #1945: one nothing places (Start on the Overview names no
+        // session and no pane beside it) opens in its room's project, not
+        // the machine's first session, whose project the pane would show.
+        let chief_tab = match (&staff, beside, &a.session, &a.title) {
+            (Some(p), None, None, Some(title)) => {
+                let home = row.as_ref().map_or(p.id.clone(), |r| r.project.clone());
+                let (session, new) = self.chief_tab(&home, title).await;
+                a.session = Some(session.clone());
+                Some((session, new, home))
+            }
+            _ => None,
+        };
         // Any ACP agent server may have none of Arugula's tools, which
         // these name.
         let tooled = !matches!(a.agent, AgentKind::Acp);
@@ -3883,6 +3895,9 @@ impl ToolCall<'_, '_> {
                 return Err(e);
             }
         };
+        if let Some((session, true, home)) = &chief_tab {
+            arugulad_base::approvals::put_in_project(self.app, session, home).await;
+        }
         // Arugula #1501: the chief of staff it replaces still runs, and is
         // closed only once this one has started; one that couldn't start is
         // closed instead, leaving the project its chief of staff.
@@ -4112,6 +4127,26 @@ impl ToolCall<'_, '_> {
         };
         self.app.characters.learn(&r.session, learned);
         Ok(r)
+    }
+
+    /// The session a chief of staff that nothing places opens in (Arugula
+    /// #1945): one here in `project` already, the one named `title` first,
+    /// by its id; else a new one by `title` (numbered when another
+    /// project's session has it), to put in `project` once it's open.
+    /// Whether it's new.
+    async fn chief_tab(&self, project: &str, title: &str) -> (String, bool) {
+        let all = self.app.mux.api(Api::Sessions).await.unwrap_or_default();
+        let mut there: Vec<_> = all.iter().filter(|s| s.project.as_ref().is_some_and(|p| p.id == project)).collect();
+        there.sort_by_key(|s| s.name != title);
+        if let Some(s) = there.first() {
+            return (s.id.to_string(), false);
+        }
+        let taken = |n: &str| all.iter().any(|s| s.name == n || s.id.to_string() == n);
+        let name = (1..)
+            .map(|i| if i == 1 { title.to_owned() } else { format!("{title} ({i})") })
+            .find(|n| !taken(n))
+            .unwrap_or_else(|| title.to_owned());
+        (name, true)
     }
 
     /// Whether the chief of staff just opened in `block` started (Arugula
