@@ -234,6 +234,14 @@
         "key": "ARUGULA_CI_NOTIFY_KEY",
         "events": ["ci.red", "ci.culprit", "ci.green", "ci.stale"],
         "staleAfter": 6
+      },
+      "quarantine": {
+        "maxDays": 14,
+        "phases": {
+          "test": [
+            { "test": "hosted_sessions::three_tries_run_at_once_and_a_review_waits", "issue": "1941", "until": "2026-12-19", "why": "Failed the merge queue's verdict in 2 groups within a day (run 47296386196 for #3306, run 47313043655 for #3308); each pull request merged later." }
+          ]
+        }
       }
     }
   },
