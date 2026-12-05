@@ -55,6 +55,8 @@ data class ProposalRead(
     data class Proposal(
         val id: String, val action: String, val issue: Issue?, val repo: String?, val why: String?, val state: String,
         val answeredByName: String?, val outcome: String?, val run: Run? = null,
+        /** A start's prompt, Markdown: what the new session is told (Arugula #1885). */
+        val prompt: String? = null,
     ) {
         /** Its state in one word: waiting, approved, denied, failed or withdrawn (control's `cancelled`). */
         val word: String
@@ -100,7 +102,7 @@ data class ProposalRead(
             p.getString("id"), p.getString("action"),
             if (p.isNull("issue")) null else p.getJSONObject("issue").let { Issue(it.getInt("number"), it.getString("title")) },
             p.text("repo"), p.text("why"), p.getString("state"), p.text("answered_by_name"), p.text("outcome"),
-            p.optJSONObject("run")?.let(::runOf),
+            p.optJSONObject("run")?.let(::runOf), p.optText("prompt")?.takeIf { it.isNotBlank() },
         )
 
         private fun machine(m: JSONObject) = Machine(m.getString("id"), m.getString("name"))
@@ -116,6 +118,38 @@ data class ProposalRead(
 
         /** A key control may leave out, or send as null. */
         private fun JSONObject.optText(key: String): String? = if (has(key) && !isNull(key)) getString(key) else null
+    }
+}
+
+/**
+ * How a start's prompt shows on a phone (Arugula #1885), as the iPhone's
+ * PromptFold: folded under its Why at first; opened, in a box of about
+ * [LINES] lines that scrolls when it's longer, with Show all; then all of it.
+ */
+enum class PromptFold {
+    Folded, Capped, All;
+
+    /** Its button's words. */
+    val label: String
+        get() = when (this) {
+            Folded -> "Show prompt"
+            Capped -> "Show all"
+            All -> "Hide prompt"
+        }
+
+    /** What its button makes it, for [text]. */
+    fun next(text: String): PromptFold = when (this) {
+        Folded -> if (lines(text) > LINES) Capped else All
+        Capped -> All
+        All -> Folded
+    }
+
+    companion object {
+        /** The box's height, in lines. */
+        const val LINES = 12
+
+        /** [text]'s lines as a phone's card wraps them, at about [width] characters. */
+        fun lines(text: String, width: Int = 40): Int = text.split('\n').sumOf { maxOf(1, (it.length + width - 1) / width) }
     }
 }
 

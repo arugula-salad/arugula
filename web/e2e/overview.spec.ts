@@ -579,6 +579,68 @@ test.describe("on a computer", () => {
     await expect(done.locator("[data-proposal-approve]")).toHaveCount(0);
   });
 
+  test("a start's long prompt is chat's Markdown in a capped box that scrolls, after its Why, with Show all (Arugula #1885)", async ({ page }) => {
+    await overview(page);
+    const steps = Array.from({ length: 14 }, (_, i) => `${i + 1}. Step ${i + 1}: read \`crates/mux/src/pane.rs\` and say what the **${i + 1}th** check covers, then move on.`).join("\n");
+    const prompt = [
+      "**Goal:** fix the installer so `arugulad install` works on a fresh box.",
+      "",
+      "- Read [the issue](https://example.com/issues/12) first",
+      "- Keep the change small",
+      "",
+      steps,
+      "",
+      "```sh",
+      "just e2e-spec e2e/install.spec.ts",
+      "```",
+      "",
+      'Raw HTML stays text: <img src=x onerror="window.__pwned=1">',
+    ].join("\n");
+    expect(prompt.length).toBeGreaterThan(1500);
+    await proposing(page, { ...START, prompt } as unknown as typeof START);
+    const card = page.locator('[data-ov-staff="dm_cos"] [data-proposal="prp_start"]');
+    const why = card.locator("[data-proposal-why]");
+    const box = card.locator("[data-proposal-prompt] .proposal-prompt-box");
+    await expect(why).toHaveText("Why: Nobody works on it and the release waits on it.");
+    // Why first, outside the prompt's box.
+    await expect(box.locator("[data-proposal-why]")).toHaveCount(0);
+    expect((await why.boundingBox())!.y).toBeLessThan((await box.boundingBox())!.y);
+    // Chat's renderer, with its sanitising: no raw HTML.
+    await expect(box.locator(".md strong").first()).toHaveText("Goal:");
+    await expect(box.locator(".md ol > li")).toHaveCount(14);
+    await expect(box.locator('.md a[href="https://example.com/issues/12"]')).toHaveText("the issue");
+    await expect(box.locator(".md pre")).toContainText("just e2e-spec e2e/install.spec.ts");
+    await expect(box.locator("img")).toHaveCount(0);
+    await expect(box).toContainText('<img src=x onerror="window.__pwned=1">');
+    expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+    // Capped at about 12 lines, and it scrolls.
+    const sizes = () => box.evaluate((el) => ({ client: el.clientHeight, scroll: el.scrollHeight, line: parseFloat(getComputedStyle(el).fontSize) * 1.5, overflow: getComputedStyle(el).overflowY }));
+    const capped = await sizes();
+    expect(capped.overflow).toBe("auto");
+    expect(capped.client).toBeLessThan(capped.line * 13 + 14);
+    expect(capped.client).toBeGreaterThan(capped.line * 10);
+    expect(capped.scroll).toBeGreaterThan(capped.client);
+    // Show all lifts the cap; Show less puts it back.
+    const all = card.locator("[data-proposal-prompt-all]");
+    await expect(all).toHaveText("Show all");
+    await all.click();
+    await expect(all).toHaveText("Show less");
+    await expect(all).toHaveAttribute("aria-expanded", "true");
+    const open = await sizes();
+    expect(open.client).toBe(open.scroll);
+    await all.click();
+    await expect(all).toHaveText("Show all");
+    await expect(card.locator("[data-proposal-approve]")).toBeVisible();
+  });
+
+  test("a start's short prompt has no Show all (Arugula #1885)", async ({ page }) => {
+    await overview(page);
+    await proposing(page, { ...START, prompt: "Fix it with `just fix`." } as unknown as typeof START);
+    const card = page.locator('[data-ov-staff="dm_cos"] [data-proposal="prp_start"]');
+    await expect(card.locator("[data-proposal-prompt] .md code")).toHaveText("just fix");
+    await expect(card.locator("[data-proposal-prompt-all]")).toHaveCount(0);
+  });
+
   test("a card on a machine with remote input off says so before Approve, and what turns it on; Approve stays (Arugula #1860)", async ({ page }) => {
     await overview(page);
     const offStart = { ...START, remote_input_off: "geek" };

@@ -30,7 +30,7 @@
 //   receipt the row shows ("Done by you 3:41 PM · <note>"), read from its
 //   record: the note is its person's alone.
 
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { platformFetch, refusalOf } from "../maintenance";
 import { usePlatformApi } from "../platform-api";
 import type { ChatAsk, ChatMessage, ChatRoom, ProposalRun, SessionAct, SessionView } from "../proto";
@@ -40,6 +40,7 @@ import { Card } from "../ui/card";
 import { Button } from "../kit/button";
 import { receiptLine, type Receipt } from "../kit/need-row";
 import { Well } from "../kit/well";
+import { ChatMarkdown } from "./chat-markdown";
 import { TodoAnswer } from "./todo-answer";
 import { ChoiceForm, SessionAskForm, useSession } from "./session-card";
 
@@ -447,6 +448,32 @@ function TodoCard({ a, answered }: { a: ChatAsk; answered?: (a: ChatAsk) => void
   );
 }
 
+/** A start's prompt (Arugula #1885): what its agent is told, as chat's
+ * Markdown, in a box of about 12 lines that scrolls, with "Show all" while
+ * there's more than shows. */
+function ProposalPrompt({ text }: { text: string }) {
+  const [all, setAll] = useState(false);
+  const [long, setLong] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  // Capped, whether there's more than shows.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el && !all) setLong(el.scrollHeight > el.clientHeight + 1);
+  });
+  return (
+    <div class="proposal-prompt" data-proposal-prompt data-capped={all ? undefined : ""}>
+      <div ref={box} class="proposal-prompt-box" role="region" aria-label="Its prompt" tabIndex={long && !all ? 0 : undefined}>
+        <ChatMarkdown text={text} />
+      </div>
+      {long || all ? (
+        <button type="button" class="link" aria-expanded={all} data-proposal-prompt-all onClick={() => setAll(!all)}>
+          {all ? "Show less" : "Show all"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 /** A proposal (Arugula #1278) as a card: what its agent wants to do as
  * its person and why, with Approve and Deny for them (`a.mine`); anyone
  * else waits. Answered, one dim line, linking the session it started.
@@ -517,6 +544,13 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
   const issue = p.issue;
   // A native issue's page, in its project where the page knows it.
   const issueHref = issue && (project ? `/p/${enc(project)}/issues/${enc(issue.id)}` : `/issues/${enc(issue.id)}`);
+  // What its person decides on; a start's comes before its prompt (Arugula #1885).
+  const why = p.why && (
+    <p class="session-card-line" data-proposal-why>
+      <span class="dim">Why: </span>
+      {p.why}
+    </p>
+  );
   return (
     <Card
       class="session-card session-ask proposal-card"
@@ -577,11 +611,8 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
               in <code>{p.repo}</code>
             </p>
           )}
-          {p.prompt && (
-            <p class="session-card-line" data-proposal-prompt>
-              “{p.prompt}”
-            </p>
-          )}
+          {why}
+          {p.prompt && <ProposalPrompt text={p.prompt} />}
         </>
       ) : (
         <ul class="proposal-sessions" data-proposal-sessions>
@@ -596,12 +627,7 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
         </ul>
       )}
       {p.remote_input_off && <InputOff on={[p.remote_input_off]} />}
-      {p.why && (
-        <p class="session-card-line" data-proposal-why>
-          <span class="dim">Why: </span>
-          {p.why}
-        </p>
-      )}
+      {action !== "start" && why}
       {a.mine ? (
         <div class="session-ask-choices" role="group" aria-label={what}>
           <button type="button" class="primary small" disabled={!!busy} aria-busy={busy === "Approve" || undefined} data-proposal-approve onClick={() => void answer("Approve")}>
