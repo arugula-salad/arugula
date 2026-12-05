@@ -362,6 +362,14 @@ pub struct NewDoc {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub session: Option<String>,
+    /// That session's Claude Code conversation (Arugula #1933), over
+    /// [`AGENT_PROJECT_DOCS`]: kept with the Doc, so a comment on it reaches
+    /// the pane holding that conversation whatever its session is called by
+    /// then, as a board's lead is reached (Arugula #1563). A person's is
+    /// ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub conversation: Option<String>,
 }
 
 /// `POST` [`PROJECT_DOC_MOVE`]: move a Doc written on the platform to `to`.
@@ -493,9 +501,17 @@ mod tests {
         assert_eq!(serde_json::from_value::<OldDoc>(serde_json::to_value(&tabs).unwrap()).unwrap().title, "T");
         // The writes are omitted when none, so an older platform takes them.
         assert!(serde_json::to_value(DocWrite::default()).unwrap().get("layout").is_none());
-        let n = NewDoc { title: "T".into(), sections: vec![], layout: None, moved_from: None, session: None };
+        let n = NewDoc {
+            title: "T".into(),
+            sections: vec![],
+            layout: None,
+            moved_from: None,
+            session: None,
+            conversation: None,
+        };
         let n = serde_json::to_value(n).unwrap();
         assert!(n.get("layout").is_none() && n.get("moved_from").is_none() && n.get("session").is_none());
+        assert!(n.get("conversation").is_none());
     }
 
     #[test]

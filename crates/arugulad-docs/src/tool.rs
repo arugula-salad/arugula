@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Docs,
+    docs::comments,
     docs::team::{self, Cloud},
     mux::Api,
 };
@@ -176,7 +177,7 @@ pub static DOC: &[Kind] = &[
     kind_of::<DocsList, Docs>(),
     Kind {
         name: "open",
-        description: "Open a Doc from list in a block you can fill. Lists its sections, with their markdown.",
+        description: "Open a Doc from list in a block you can fill. Lists its sections' markdown and comments.",
         schema: schema_for_type::<DocOpenArgs>,
         flag: None,
     },
@@ -435,12 +436,16 @@ async fn doc_new_team(
     }
     let cloud: Arc<dyn Cloud> = call.app().control.clone();
     let plan: Vec<(String, String)> = sections.into_iter().map(|s| (s.heading, s.intent)).collect();
-    // The session making it, by name, for a comment to mention (#1258).
-    let session = match call.own_pane() {
-        Some(pane) => arugulad_base::agent_mentions::session_name(call.app(), pane).await,
-        None => None,
+    // The session making it, by name, for a comment to mention (#1258), and
+    // by its conversation, for a comment to reach it by (Arugula #1933).
+    let maker = match call.own_pane() {
+        Some(pane) => team::Maker {
+            session: arugulad_base::agent_mentions::session_name(call.app(), pane).await,
+            conversation: arugulad_base::agent_mentions::conversation(call.app(), pane).await,
+        },
+        None => team::Maker::default(),
     };
-    let view = team::make(&*cloud, &chosen.id, &title, &plan, layout.name(), session).await?;
+    let view = team::make(&*cloud, &chosen.id, &title, &plan, layout.name(), maker).await?;
     let id = view.doc.id.clone();
     let req = OpenRequest {
         kind: BlockType::Doc,
@@ -587,7 +592,39 @@ async fn doc_open(call: &Call<'_>, a: DocOpenArgs) -> Out {
         );
         out["markdown_cut_at"] = json!(from);
     }
+    // A team Doc's comments (Arugula #1933): what people said on it, which
+    // any agent reading it sees. One that can't be read leaves the Doc open.
+    if doc.starts_with("pdc_") {
+        let cloud: Arc<dyn Cloud> = call.app().control.clone();
+        match comments::read(&*cloud, &doc).await {
+            Ok((list, more)) => {
+                summary += &comments_said(&doc, &list, more);
+                out["comments"] = json!(list);
+            }
+            Err(e) => {
+                summary += &format!("\nIts comments couldn't be read: {e}");
+                out["comments_error"] = json!(e);
+            }
+        }
+    }
     done(summary, out)
+}
+
+/// The comments as `doc open` says them.
+fn comments_said(doc: &str, list: &[comments::Comment], more: bool) -> String {
+    if list.is_empty() {
+        return "\nNo comments.".to_owned();
+    }
+    let n = list.len();
+    let mut s = format!(
+        "\n{n} comment{} (read_thread room {doc} with thread <#> reads one's replies; post_thread parent <#> answers it):",
+        if n == 1 { "" } else { "s" }
+    );
+    s += &comments::lines(list);
+    if more {
+        s += "\nOlder comments than these: read_thread on the Doc's id pages them.";
+    }
+    s
 }
 
 /// How much of a Doc's Markdown `doc open` answers with (Arugula #1764):

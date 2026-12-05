@@ -5276,7 +5276,15 @@ moved_from?: ProjectDocMovedFrom,
  * [`AGENT_PROJECT_DOCS`]: kept as its [`Doc::agent`]'s `session`, so a
  * comment on the Doc can mention that session. A person's is ignored.
  */
-session?: string, };
+session?: string, 
+/**
+ * That session's Claude Code conversation (Arugula #1933), over
+ * [`AGENT_PROJECT_DOCS`]: kept with the Doc, so a comment on it reaches
+ * the pane holding that conversation whatever its session is called by
+ * then, as a board's lead is reached (Arugula #1563). A person's is
+ * ignored.
+ */
+conversation?: string, };
 
 /**
  * A new Doc's section: a heading, and its Markdown now or an intent for

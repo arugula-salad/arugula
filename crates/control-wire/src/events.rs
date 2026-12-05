@@ -348,6 +348,15 @@ pub const CATALOG: &[EventType] = &[
         home: Home::Cloud,
         power: Some("threads.read"),
     },
+    // A comment on a team Doc (Arugula #1574, #1933): a top-level message in
+    // the Doc's thread, so a lead waiting on a person's answers there wakes.
+    EventType {
+        name: "doc.commented",
+        meaning: "Someone commented on a team Doc: a message in its thread, not a reply. Its data names the Doc, the room and the comment's seq: doc open lists the comments, and read_thread with the Doc's id and that thread reads its replies.",
+        matches: &[m("doc", "the Doc, pdc_…"), PROJECT, m("by", "the login of who commented; `me` is your person")],
+        home: Home::Cloud,
+        power: Some("threads.read"),
+    },
     EventType {
         name: "draft.answered",
         meaning: "A forge draft was sent, discarded or failed.",
@@ -1197,6 +1206,9 @@ mod tests {
             assert_eq!(lookup(name).unwrap().power, Some("cloud.drive"), "{name}");
         }
         assert!(lookup("doc.share.answered").is_none(), "no producer yet");
+        let t = lookup("doc.commented").unwrap();
+        assert_eq!((t.home, t.power), (Home::Cloud, Some("threads.read")));
+        assert!(["doc", "project", "by"].iter().all(|f| t.matches.iter().any(|m| m.name == *f)));
         let t = lookup("ask.answered").unwrap();
         assert_eq!((t.home, t.power), (Home::Cloud, Some("threads.read")));
         assert!(

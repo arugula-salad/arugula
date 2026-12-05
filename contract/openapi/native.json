@@ -13976,6 +13976,13 @@
       "NewDoc": {
         "description": "`POST` [`PROJECT_DOCS`]: make a Doc.",
         "properties": {
+          "conversation": {
+            "description": "That session's Claude Code conversation (Arugula #1933), over\n[`AGENT_PROJECT_DOCS`]: kept with the Doc, so a comment on it reaches\nthe pane holding that conversation whatever its session is called by\nthen, as a board's lead is reached (Arugula #1563). A person's is\nignored.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "layout": {
             "description": "`doc`, `tabs` or `prototype`; missing is `doc`.",
             "type": [
