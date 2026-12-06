@@ -143,7 +143,7 @@ fn cos_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("760c5d88ecd991d56855b946dd21c636ec76ff2fb02d434135468d122a44618c", 45159)
+        ("734b2e41d6d006f22f02d99619b074ea734b7ab17625ade07f3ee8fa70294994", 45478)
     );
     let cos = arugula_proto::characters::by_recipe(arugulad_base::mcp::registry::CHIEF_OF_STAFF);
     assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));
@@ -162,6 +162,9 @@ fn the_chief_of_staff_puts_what_waits_on_its_person_in_a_tab_of_the_overview() {
     let prompt = section.lines().find(|l| l.contains("`session.needs_input`")).expect("the prompt line");
     assert!(prompt.contains("`pane` `prompt`") && prompt.contains("`intent` `for_you`"), "{prompt}");
     assert!(section.contains("`in_place_of` `boards`"), "{section}");
+    // A Doc about another project is made there and shown on its Overview (Arugula #1946).
+    let other = section.lines().find(|l| l.contains("A Doc about another project")).expect("the other project's line");
+    assert!(other.contains("`project` its `prj_…`") && other.contains("`place` `overview prj_…`"), "{other}");
 }
 
 /// The chief of staff uses what Arugula has (Arugula #1761): standing
