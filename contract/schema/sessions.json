@@ -534,12 +534,19 @@
     "CharacterCredentialAsk": {
       "description": "[`CHARACTER_CREDENTIALS`]' body.",
       "properties": {
+        "call": {
+          "description": "A call's talker's credential (Arugula #2003): the room (or the\nobject, `iss_…`, whose thread it is) whose call the character\njoins. It may only read what the character may read in the zone,\npost in that room alone, and ask for that room's call token; every\nother call is refused ([`CHARACTER_READ_ONLY`]). It's minted for\nthe machine running one of the character's sessions in the zone.\nNone: a session's own credential, as before.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "character": {
           "description": "`chr_…`.",
           "type": "string"
         },
         "session": {
-          "description": "Its session's name, as its row has it: this machine leads the\ncharacter's room in the zone by it.",
+          "description": "Its session's name, as its row has it: this machine leads the\ncharacter's room in the zone by it. For a call's talker\n(`call`), a name of its own that leads no room (`Chief · call`).",
           "type": "string"
         },
         "zone": {

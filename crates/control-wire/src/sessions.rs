@@ -596,9 +596,25 @@ pub struct CharacterCredentialAsk {
     /// The zone its session serves: `team:…` or `account:…`.
     pub zone: String,
     /// Its session's name, as its row has it: this machine leads the
-    /// character's room in the zone by it.
+    /// character's room in the zone by it. For a call's talker
+    /// (`call`), a name of its own that leads no room (`Chief · call`).
     pub session: String,
+    /// A call's talker's credential (Arugula #2003): the room (or the
+    /// object, `iss_…`, whose thread it is) whose call the character
+    /// joins. It may only read what the character may read in the zone,
+    /// post in that room alone, and ask for that room's call token; every
+    /// other call is refused ([`CHARACTER_READ_ONLY`]). It's minted for
+    /// the machine running one of the character's sessions in the zone.
+    /// None: a session's own credential, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
 }
+
+/// Why control refused a call's talker (Arugula #2003): its credential
+/// only reads, and posts in its call's room. 403; the reason says what it
+/// may do instead (hand the work to the character's session in the
+/// call's thread).
+pub const CHARACTER_READ_ONLY: &str = "character_read_only";
 
 /// [`CHARACTER_CREDENTIALS`]' answer. The token is shown once: control
 /// keeps its hash.
