@@ -258,6 +258,59 @@ pub struct ChatRoom {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
     pub tag_projects: Vec<String>,
+    /// The room's voice call (Arugula #1921, aru-146): present where the
+    /// reader may start or join one, so a page shows its call button only
+    /// then. Absent from a server without calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub call: Option<ChatRoomCall>,
+}
+
+/// A room's voice call as the reader sees it ([`ChatRoom::call`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatRoomCall {
+    /// Who's in it now, by account, each once however many tabs or devices
+    /// they joined from. Empty: nobody's on a call here.
+    #[serde(default)]
+    pub people: Vec<String>,
+}
+
+/// `POST`, no body: a token for `room`'s call (Arugula #1920), answered a
+/// [`ChatCallTicket`]. Only a reader of the room gets one (403 otherwise),
+/// and the call's limits answer 429.
+pub fn chat_room_call(room: &str) -> String {
+    format!("/api/chat/rooms/{room}/call")
+}
+
+/// What joins a room's call ([`chat_room_call`]): its LiveKit server and a
+/// short-lived token for that one room, microphone only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatCallTicket {
+    /// LiveKit's address, `wss://…`.
+    pub url: String,
+    /// The LiveKit room: one per chat room.
+    pub room: String,
+    pub token: String,
+    /// This join's identity in the call, a new one for each join
+    /// (`account:<account>:<8 hex>`, a character's `character:<chr_…>:<8
+    /// hex>`), so a person on two tabs or devices is two joins and neither
+    /// takes the other's place (LiveKit's DUPLICATE_IDENTITY, which #1900's
+    /// live test hit). Don't parse it: the token's metadata says whose it
+    /// is, `{"kind": "account" | "character", "id": …}` (with `account`
+    /// for a person, `owner` for a character), and a page groups joins by
+    /// that.
+    pub identity: String,
+    /// The name the join is shown by.
+    pub name: String,
+    /// When the token stops admitting a join, in ms since the epoch.
+    pub expires_at: i64,
+    /// What's said on the call is transcribed into the room (aru-146): the
+    /// page says so to everyone who joins.
+    pub transcribed: bool,
 }
 
 /// The session leading a room ([`ChatRoom::lead`]): its machine, the

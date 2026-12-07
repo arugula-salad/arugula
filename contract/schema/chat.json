@@ -380,6 +380,49 @@
       },
       "type": "object"
     },
+    "ChatCallTicket": {
+      "description": "What joins a room's call ([`chat_room_call`]): its LiveKit server and a\nshort-lived token for that one room, microphone only.",
+      "properties": {
+        "expires_at": {
+          "description": "When the token stops admitting a join, in ms since the epoch.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "identity": {
+          "description": "This join's identity in the call, a new one for each join\n(`account:<account>:<8 hex>`, a character's `character:<chr_…>:<8\nhex>`), so a person on two tabs or devices is two joins and neither\ntakes the other's place (LiveKit's DUPLICATE_IDENTITY, which #1900's\nlive test hit). Don't parse it: the token's metadata says whose it\nis, `{\"kind\": \"account\" | \"character\", \"id\": …}` (with `account`\nfor a person, `owner` for a character), and a page groups joins by\nthat.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name the join is shown by.",
+          "type": "string"
+        },
+        "room": {
+          "description": "The LiveKit room: one per chat room.",
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        },
+        "transcribed": {
+          "description": "What's said on the call is transcribed into the room (aru-146): the\npage says so to everyone who joins.",
+          "type": "boolean"
+        },
+        "url": {
+          "description": "LiveKit's address, `wss://…`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "room",
+        "token",
+        "identity",
+        "name",
+        "expires_at",
+        "transcribed"
+      ],
+      "type": "object"
+    },
     "ChatChannel": {
       "description": "A public channel in the browser (#118).",
       "properties": {
@@ -2236,6 +2279,17 @@
           "description": "A channel its team's owners archived: read, not written.",
           "type": "boolean"
         },
+        "call": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatRoomCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The room's voice call (Arugula #1921, aru-146): present where the\nreader may start or join one, so a page shows its call button only\nthen. Absent from a server without calls."
+        },
         "description": {
           "default": "",
           "type": "string"
@@ -2453,6 +2507,20 @@
         "machine_name",
         "powers"
       ],
+      "type": "object"
+    },
+    "ChatRoomCall": {
+      "description": "A room's voice call as the reader sees it ([`ChatRoom::call`]).",
+      "properties": {
+        "people": {
+          "default": [],
+          "description": "Who's in it now, by account, each once however many tabs or devices\nthey joined from. Empty: nobody's on a call here.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     },
     "ChatRoomChange": {

@@ -1,14 +1,14 @@
 {
   "max": {
     "duplicateComponentNames": 17,
-    "cssLines": 24192,
+    "cssLines": 24259,
     "cssFiles": 49,
     "customPropertiesDefined": 137,
     "customPropertiesReferenced": 151,
     "important": 9,
     "looks": 2,
     "htmlEntries": 5,
-    "dependencies": 17
+    "dependencies": 18
   },
   "headroom": {
     "duplicateComponentNames": 2,

@@ -91,7 +91,8 @@ const ISSUE_LEAD = { machine: "m_dust", machine_name: "dust", session: "1412" };
 
 const rooms: ChatRoom[] = [
   // A team channel tags its team's projects' boards (Arugula #1582).
-  room("ch_00000001", "general", { topic: "everyone on the team", tag_projects: [P] }),
+  // Calls are on here (Arugula #1921, call.spec.ts), and nobody's on one yet.
+  room("ch_00000001", "general", { topic: "everyone on the team", tag_projects: [P], call: { people: [] } }),
   room("ch_00000002", "design", { tag_projects: [P] }),
   room("ch_00000003", "launch", { unread: 2, mentions: 1, last: 5 }),
   // Unread on "mentions" with none of you: bold, no count; and a muted room's unread: dim (#1623).
@@ -216,8 +217,11 @@ const messages: Record<string, ChatMessage[]> = {
 
 let sidebar: unknown = { starred: [], sections: [], collapsed: [], sorts: {} };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const realFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+  // Another server's (a call's LiveKit, call.spec.ts): the real one.
+  if (url.origin !== location.origin) return realFetch(input, init);
   const path = url.pathname;
   const method = init?.method ?? "GET";
   if (path === "/api/projects")
@@ -256,6 +260,8 @@ window.fetch = async (input, init) => {
   if (m) {
     const r = rooms.find((x) => x.id === m[1]);
     if (!r) return json({ error: "not found" }, 404);
+    // A room's call (Arugula #1921): call.spec.ts mints its token, out of the page.
+    if (m[2] === "call" && method === "POST") return window.__fxCall ? json(await window.__fxCall(r.id)) : json({ error: "No calls on this page." }, 404);
     const list = (messages[r.id] ??= []);
     if (m[2] === "messages" && method === "POST") {
       const body = JSON.parse(String(init!.body)) as { text: string; tags?: ChatTag[]; parent?: number };
@@ -346,6 +352,8 @@ declare global {
       /** How the chief of staff stands, as the app's machines would say (Arugula #1880). */
       chief: (live: ChiefLive | undefined) => void;
     };
+    /** Control's answer to a room's call (call.spec.ts's, exposed per browser context). */
+    __fxCall?: (room: string) => Promise<unknown>;
   }
 }
 // The replies to Launch: engineering's post in #agents.

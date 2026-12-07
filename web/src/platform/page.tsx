@@ -8,6 +8,7 @@ import { chat } from "../shared/chat-store";
 import { usePhone, useSubscribe } from "../shared/ui/hooks";
 import { usePlatformApi } from "../shared/platform-api";
 import { MaintenanceNote } from "../shared/ui/maintenance-note";
+import { CallDock } from "../shared/chat/call-bar";
 import { PageGuard } from "../shared/ui/guard";
 import { PageHeader } from "../shared/ui/page-header";
 import { PlatformBar } from "./bar";
@@ -100,13 +101,19 @@ function Routed() {
   if (r.page === "chat")
     return (
       <PageGuard at={at} frame={inShell}>
-        <ChatPage project={r.project} route={{ room: r.room, msg: r.msg, thread: r.thread, view: r.view, q: r.q, all: r.all }}><Toast /></ChatPage>
+        <ChatPage project={r.project} route={{ room: r.room, msg: r.msg, thread: r.thread, view: r.view, q: r.q, all: r.all }}>
+          <Toast />
+          <PageCall />
+        </ChatPage>
       </PageGuard>
     );
   if (r.page === "dm")
     return (
       <PageGuard at={at} frame={inShell}>
-        <ChatPage project={r.project} route={{ room: r.room, msg: r.msg, thread: r.thread }}><Toast /></ChatPage>
+        <ChatPage project={r.project} route={{ room: r.room, msg: r.msg, thread: r.thread }}>
+          <Toast />
+          <PageCall />
+        </ChatPage>
       </PageGuard>
     );
   // A machine's page has its own header (Arugula #989): the rail, then it.
@@ -194,6 +201,13 @@ function Entering({ to }: { to: Entry }) {
   return <p class="platform-section dim">Finding it…</p>;
 }
 
+/** A thread's call, docked on the page while its room isn't on screen
+ * (Arugula #1921). */
+function PageCall() {
+  const { nav } = usePlatformApi();
+  return <CallDock open={(room) => nav.openRoom(room)} />;
+}
+
 /** `page`: the page's address, for its guard. */
 function Shell({ page, children }: { page?: string; children: preact.ComponentChildren }) {
   // On a phone the place takes the screen's width (Arugula #1550).
@@ -211,6 +225,7 @@ function Shell({ page, children }: { page?: string; children: preact.ComponentCh
         </main>
       </WithRail>
       <Toast />
+      <PageCall />
     </div>
   );
 }
@@ -235,6 +250,7 @@ function MachinesShell({ project, at, page }: { project: string; at: MachineAt; 
         </PageGuard>
       </WithRail>
       <Toast />
+      <PageCall />
     </div>
   );
 }

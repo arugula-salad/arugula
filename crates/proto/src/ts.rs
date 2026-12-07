@@ -141,6 +141,8 @@ fn generate() -> String {
         use arugula_control_wire::chat::*;
         c.visit::<ChatRooms>();
         c.visit::<ChatRoomDetail>();
+        // A room's call (Arugula #1921): ChatRoomCall comes with ChatRoom.
+        c.visit::<ChatCallTicket>();
         c.visit::<ChatThreadAgents>();
         // What a PR or a thread shows of agents' watches on it (Arugula #1036).
         c.visit::<arugula_control_wire::watch::WatchesOn>();

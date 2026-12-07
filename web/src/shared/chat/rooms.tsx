@@ -35,6 +35,7 @@ import { browseChannels, ChatDialogs, LeaveButton, leaveItem, MemberTools, newCh
 import { machineName, machineUp, roomLabel, roomSigil, RoomBody } from "./room";
 import { ChiefRowMark, ChiefState, useChiefLive } from "./chief-live";
 import { AgentsChip } from "./agents-chip";
+import { CallBar, CallButton } from "./call-bar";
 import { newSection, openGroupMenu, openRoomMenu, RoomOptionsButton, RoomStarButton, starItem, toggleGroup } from "./sections";
 import { inScope, ordered, place, placed, present, sortOf, STARRED, type ChatScope } from "./sidebar";
 import { BookmarkIcon, ChevronIcon, CloseIcon, IconButton, MoreIcon, SearchIcon, ThreadIcon } from "../ui/icons";
@@ -915,6 +916,8 @@ function RoomView({
                   Open as a pane <Kbd keys="o" />
                 </a>
               )}
+              {/* A call is on a thread (aru-146): control says where the reader may start or join one. */}
+              {room.call && <CallButton room={room.id} on={room.call.people.length} />}
               <AgentsChip room={room.id} />
               <RoomOptionsButton store={store} room={room} toast={toast} more={[...(oneMore ? fold.filter((f) => f.key !== "star").map((f) => f.item) : []), ...(leave ? [leave] : [])]} />
               {/* On a phone ‹ goes back; × was a second way (C3). */}
@@ -931,6 +934,7 @@ function RoomView({
             </>
           }
         />
+        <CallBar room={room.id} />
         <RoomBody room={room} phone={phone} focus={thread === undefined ? focus : undefined} name={name} chip target={isAgentRoom(room) ? composerLine(isAgentsRoom(room) ? "agents" : "board", false) : ""} still={still} />
       </section>
       )}
