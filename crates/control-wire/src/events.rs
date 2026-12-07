@@ -537,6 +537,7 @@ pub const CATALOG: &[EventType] = &[
             m("labels", "a label it has now, by name"),
             m("assignees", "the Plane user id of someone it is assigned to now"),
             m("by", "the Plane user id of who changed it"),
+            m("by_name", "the Plane display name of who changed it, when the project's members name them"),
         ],
         home: Home::Cloud,
         power: Some("cloud.drive"),
