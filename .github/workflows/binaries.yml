@@ -6,7 +6,8 @@ name: binaries
 # quick: the quick checks that otherwise first fail on main, after the
 # merge: check.yml's lint (.github/actions/lint: shellcheck, rustfmt, the
 # release scripts' tests, the generated files), gitleaks and THIRD_PARTY.md,
-# by the recipes check.yml runs.
+# by the recipes check.yml runs, and web's path tests (`pnpm run paths`,
+# #1989), which only `just check` ran.
 # desktop-xvfb: `just desktop-xvfb`, only for a pull request that changes
 # the desktop app or its Xvfb tests (#1677; #1616 broke it unseen).
 # notes: what the pull request means for people using Arugula (#722).
@@ -53,6 +54,12 @@ jobs:
         run: scripts/ci-gitleaks "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
       - name: web's packages
         run: cd web && pnpm install --frozen-lockfile
+      # `just check`'s web-paths, which no workflow ran (#1989): about 3 s.
+      # Left out of web/package.json's paths until their rows put them back:
+      # app-session and open-outside (#1990); machine-list, needs-you and
+      # local-key (#1991); chat-files and prototype-kit (#1992).
+      - name: web's path tests (pnpm run paths)
+        run: cd web && pnpm run paths
       - name: THIRD_PARTY.md is current
         run: just notices-check
 

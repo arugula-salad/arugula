@@ -207,6 +207,7 @@ test("a project's matrix on /settings: a row per machine, a switch per column, p
     g("g1", "d1", "threads.read"),
     g("g2", "d1", "threads.post"),
     g("g3", "d1", "issues.write"),
+    g("g12", "d1", "docs.write"),
     g("g4", "d1", "runs.read"),
     g("g5", "d1", "deploys.plan"),
     g("g6", "d2", "threads.read"),
@@ -218,7 +219,7 @@ test("a project's matrix on /settings: a row per machine, a switch per column, p
   ];
   const p = { kind: "project", id: "prj_1", name: "Acme" };
   assert.deepEqual(COLUMNS, ["threads", "runs", "commands", "deploys", "start", "reply", "boards", "plane"]);
-  // All three conversation powers is on; one of the two runs powers is partial.
+  // All four conversation powers (docs.write since #2397) is on; one of the two runs powers is partial.
   assert.deepEqual(cellOf(grants, "d1", p, "threads"), { on: true, only: null, limited: null, revoked: null });
   assert.deepEqual(cellOf(grants, "d1", p, "runs"), { on: true, only: ["runs.read"], limited: null, revoked: null });
   assert.deepEqual(cellOf(grants, "d1", p, "commands"), { on: false, only: null, limited: null, revoked: null });
@@ -261,7 +262,7 @@ test("a live grant on a viewer's says what it does under its switch, and the swi
   const idle = { label: "idle", why: "issues.write does nothing here" };
   const reads = { label: "reads only", why: "boards.write reads its boards" };
   const s = { kind: "project", id: "prj_1", name: "Acme" };
-  const grants = [g("g1", "threads.read"), g("g2", "threads.post"), g("g3", "issues.write", idle), g("g4", "boards.write", reads), g("g5", "deploys.plan", reads, false)];
+  const grants = [g("g1", "threads.read"), g("g2", "threads.post"), g("g3", "issues.write", idle), g("g6", "docs.write"), g("g4", "boards.write", reads), g("g5", "deploys.plan", reads, false)];
   assert.deepEqual(cellOf(grants, "d1", s, "threads"), { on: true, only: null, limited: idle, revoked: null });
   assert.deepEqual(cellOf(grants, "d1", s, "boards"), { on: true, only: null, limited: reads, revoked: null });
   assert.deepEqual(boardsLimit(grants, "d1", "prj_1"), reads);
@@ -274,7 +275,7 @@ test("a live grant on a viewer's says what it does under its switch, and the swi
 
 test("a viewer's switch gives what a viewer's machine is given, and isn't partial without the rest (Arugula #683)", () => {
   assert.deepEqual(powersFor("project", "viewer"), ["threads.read", "threads.post"]);
-  assert.deepEqual(powersFor("project", "editor"), ["threads.read", "threads.post", "issues.write"]);
+  assert.deepEqual(powersFor("project", "editor"), ["threads.read", "threads.post", "issues.write", "docs.write"]);
   assert.deepEqual(powersFor("account", "viewer"), ["threads.read", "threads.post"]);
   const g = (id, power) => ({ id, subject: { kind: "daemon", id: "d1", name: "geek" }, power, scope: { kind: "project", id: "prj_1" }, live: true });
   const grants = [g("g1", "threads.read"), g("g2", "threads.post"), g("g3", "runs.read")];
