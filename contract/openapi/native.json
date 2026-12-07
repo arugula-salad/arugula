@@ -14631,10 +14631,18 @@
         "description": "[`ChatProposal::issue`].",
         "properties": {
           "id": {
-            "description": "`iss_…`.",
+            "description": "`iss_…`; a Plane item's (`ident`) is its mirror's `fi_…`.",
             "type": "string"
           },
+          "ident": {
+            "description": "A Plane item (Arugula #1857): its `IDENT-N`, such as `ALL-2212`,\nwhich the card shows and the started agent works on. None: a\nnative issue.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "number": {
+            "description": "The native issue's number; a Plane item's is its sequence number\nin its Plane project (2212 of `ALL-2212`).",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"

@@ -6537,9 +6537,20 @@ why?: string, };
  */
 export type ProposalIssue = { 
 /**
- * `iss_…`.
+ * `iss_…`; a Plane item's (`ident`) is its mirror's `fi_…`.
  */
-id: string, number: number, title: string, };
+id: string, 
+/**
+ * The native issue's number; a Plane item's is its sequence number
+ * in its Plane project (2212 of `ALL-2212`).
+ */
+number: number, title: string, 
+/**
+ * A Plane item (Arugula #1857): its `IDENT-N`, such as `ALL-2212`,
+ * which the card shows and the started agent works on. None: a
+ * native issue.
+ */
+ident?: string, };
 
 /**
  * A "Lead this board" card's lines ([`ChatProposal::run`]).

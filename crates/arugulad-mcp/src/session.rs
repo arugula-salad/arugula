@@ -938,7 +938,7 @@ fn proposal(a: AskApprovalArgs) -> Result<Proposal, String> {
             if prompt.as_ref().is_some_and(|p| p.chars().count() > PROPOSAL_PROMPT_MAX) {
                 return Err(format!("prompt: at most {PROPOSAL_PROMPT_MAX} characters"));
             }
-            Ok(Proposal::Start { number, prompt, repo: trimmed(a.repo), agent: None, why })
+            Ok(Proposal::Start { number, item: None, prompt, repo: trimmed(a.repo), agent: None, why })
         }
         "close" => {
             if a.issue.is_some() || a.prompt.is_some() || a.repo.is_some() {
@@ -1318,12 +1318,20 @@ mod tests {
         let args = |v: Value| serde_json::from_value::<AskApprovalArgs>(v).unwrap();
         assert_eq!(
             proposal(args(json!({ "action": "start", "issue": "#1392", "why": "Jake asked" }))),
-            Ok(Proposal::Start { number: 1392, prompt: None, repo: None, agent: None, why: "Jake asked".into() })
+            Ok(Proposal::Start {
+                number: 1392,
+                item: None,
+                prompt: None,
+                repo: None,
+                agent: None,
+                why: "Jake asked".into()
+            })
         );
         assert_eq!(
             proposal(args(json!({ "action": "start", "issue": "7", "prompt": " fix it ", "repo": "o/r", "why": "w" }))),
             Ok(Proposal::Start {
                 number: 7,
+                item: None,
                 prompt: Some("fix it".into()),
                 repo: Some("o/r".into()),
                 agent: None,

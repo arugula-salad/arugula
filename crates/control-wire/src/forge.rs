@@ -907,7 +907,8 @@ mod tests {
     /// `agents.approved` and its answer on the relay (Arugula #1417).
     #[test]
     fn an_approved_card_on_the_wire() {
-        let issue = crate::sessions::ProposalIssue { id: "iss_1".into(), number: 12, title: "Fix it".into() };
+        let issue =
+            crate::sessions::ProposalIssue { id: "iss_1".into(), number: 12, title: "Fix it".into(), ident: None };
         let ask = OpAsk::new(
             "1".into(),
             DaemonOp::AskApproved(AskApproved {
@@ -929,6 +930,12 @@ mod tests {
         );
         assert_eq!(serde_json::from_value::<OpAsk>(v).unwrap(), ask);
         assert!(Ops::ours().ops.contains(&ask.op.name().to_owned()));
+        // Arugula #1857: a Plane item's start names its IDENT-N; a daemon
+        // from before reads the rest.
+        let plane = json!({ "id": "fi_1", "number": 2212, "title": "Fix it", "ident": "ALL-2212" });
+        let read: crate::sessions::ProposalIssue = serde_json::from_value(plane.clone()).unwrap();
+        assert_eq!(read.ident.as_deref(), Some("ALL-2212"));
+        assert_eq!(serde_json::to_value(&read).unwrap(), plane);
         let done = OpDone::new("1".into(), OpAnswer::Approved { said: "started %7".into(), block: Some(7) });
         let v = serde_json::to_value(&done).unwrap();
         assert_eq!(v["answer"], json!({ "answer": "approved", "said": "started %7", "block": 7 }));
