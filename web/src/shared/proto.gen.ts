@@ -1427,6 +1427,34 @@ export type ChatAsks = { asks: Array<ChatAsk>, };
 export type ChatBeat = { idle: boolean, gone: boolean, mode: PresenceMode | null, machines: Array<string>, };
 
 /**
+ * What joins a room's call ([`chat_room_call`]): its LiveKit server and a
+ * short-lived token for that one room, microphone only.
+ */
+export type ChatCallTicket = { 
+/**
+ * LiveKit's address, `wss://…`.
+ */
+url: string, token: string, 
+/**
+ * This join's identity in the call: `acct:<account>:<join id>` (a
+ * character's `chr:<character>:<join id>`), a new one for each join,
+ * so a person on two tabs or devices is two joins and neither takes
+ * the other's place (LiveKit's DUPLICATE_IDENTITY, which #1900's live
+ * test hit). The token's name is the person's, and its metadata
+ * `{"kind": "acct" | "chr", "id": …}`, so a page shows each one once.
+ */
+identity: string, 
+/**
+ * When the token stops admitting a join, in ms since the epoch.
+ */
+expires_at: number, 
+/**
+ * What's said on the call is transcribed into the room (aru-146): the
+ * page says so to everyone who joins.
+ */
+transcribed: boolean, };
+
+/**
  * A public channel in the browser (#118).
  */
 export type ChatChannel = { id: string, name: string, topic: string, 
@@ -2149,7 +2177,13 @@ lead?: ChatRoomLead,
  * its lead (Arugula #1582): the room's own project, or a team
  * channel's or DM's team's projects. Empty from a server before it.
  */
-tag_projects?: Array<string>, };
+tag_projects?: Array<string>, 
+/**
+ * The room's voice call (Arugula #1921, aru-146): present where the
+ * reader may start or join one, so a page shows its call button only
+ * then. Absent from a server without calls.
+ */
+call?: ChatRoomCall, };
 
 /**
  * A machine whose agents reach a room through its owner's grant (M197).
@@ -2175,6 +2209,16 @@ mentionable: boolean,
  * the room's detail fills it.
  */
 sessions: Array<string>, };
+
+/**
+ * A room's voice call as the reader sees it ([`ChatRoom::call`]).
+ */
+export type ChatRoomCall = { 
+/**
+ * Who's in it now, by account, each once however many tabs or devices
+ * they joined from. Empty: nobody's on a call here.
+ */
+people: Array<string>, };
 
 /**
  * `PATCH /api/chat/rooms/{id}`: a channel renamed or archived, by its

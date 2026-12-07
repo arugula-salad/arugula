@@ -224,3 +224,89 @@
 .thread-beside.phone .chat-details.chat-thread-panel {
   border-left: 0;
 }
+
+/* A thread's call (./call-bar, Arugula #1921): a strip under the room's
+   head while you're in its call, or a dock on the page away from it. Who's
+   talking is a ring and the words "… talking"; a disconnect is a fail edge
+   and its reason. */
+.chat-call {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px var(--gap);
+  border-bottom: 1px solid var(--line);
+  background: var(--section);
+  font-size: var(--text-meta);
+}
+.chat-call-line,
+.chat-call-banner,
+.chat-call.is-ended {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 6px var(--gap);
+  margin: 0;
+}
+.chat-call-banner,
+.chat-call.is-ended {
+  justify-content: space-between;
+}
+.chat-call.is-ended {
+  box-shadow: inset 2px 0 0 var(--fail);
+  color: var(--fail);
+}
+.chat-call-state,
+.chat-call-person,
+.chat-call-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.chat-call-room {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.chat-call-transcribed,
+.chat-call-talking,
+.chat-call-person {
+  color: var(--ink-dim);
+}
+.chat-call-people {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-call-person.is-speaking > .k-avatar {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.chat-call-talking {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-call-actions {
+  margin-left: auto;
+}
+.chat-call-dock {
+  position: fixed;
+  z-index: 40;
+  right: var(--gap);
+  bottom: var(--gap);
+  max-width: min(560px, calc(100vw - 2 * var(--gap)));
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-raised);
+}
+.chat-call-start.on {
+  color: var(--accent);
+}

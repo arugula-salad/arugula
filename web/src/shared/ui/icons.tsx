@@ -7,7 +7,7 @@
 // the callers move to the names, a number.
 //
 // The chevrons, check, close, expand, external link, command, copy, pencil,
-// star, reload, back arrow, trash and arrows are Lucide's paths
+// star, reload, back arrow, trash, arrows, phone and microphone are Lucide's paths
 // (https://lucide.dev, ISC licence; some derive from Feather, MIT; both
 // notices are in THIRD_PARTY.md), copied in and drawn at this file's stroke.
 
@@ -513,6 +513,39 @@ export const DotIcon = ({ on = true, size = "sm" }: { on?: boolean } & Sized) =>
     <circle cx="12" cy="12" r="4" fill={on ? "currentColor" : "none"} />
   </Svg>
 );
+
+// A thread's call (Arugula #1921): Lucide's phone, phone-off, mic and mic-off.
+export const PhoneIcon = ({ size = "sm" }: Sized) => (
+  <Svg size={size}>
+    <path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384" />
+  </Svg>
+);
+
+export const PhoneOffIcon = ({ size = "sm" }: Sized) => (
+  <Svg size={size}>
+    <path d="M10.1 13.9a14 14 0 0 0 3.732 2.668 1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2 18 18 0 0 1-12.728-5.272" />
+    <path d="M22 2 2 22" />
+    <path d="M4.76 13.582A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 .244.473" />
+  </Svg>
+);
+
+export const MicIcon = ({ off, size = "sm" }: { off?: boolean } & Sized) =>
+  off ? (
+    <Svg size={size}>
+      <path d="M12 19v3" />
+      <path d="M15 9.34V5a3 3 0 0 0-5.68-1.33" />
+      <path d="M16.95 16.95A7 7 0 0 1 5 12v-2" />
+      <path d="M18.89 13.23A7 7 0 0 0 19 12v-2" />
+      <path d="m2 2 20 20" />
+      <path d="M9 9v3a3 3 0 0 0 5.12 2.12" />
+    </Svg>
+  ) : (
+    <Svg size={size}>
+      <path d="M12 19v3" />
+      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+      <rect x="9" y="2" width="6" height="13" rx="3" />
+    </Svg>
+  );
 
 export const ReloadIcon = ({ size = "sm" }: Sized) => (
   <Svg size={size}>

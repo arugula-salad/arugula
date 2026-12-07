@@ -10385,6 +10385,17 @@
             "description": "A channel its team's owners archived: read, not written.",
             "type": "boolean"
           },
+          "call": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatRoomCall"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The room's voice call (Arugula #1921, aru-146): present where the\nreader may start or join one, so a page shows its call button only\nthen. Absent from a server without calls."
+          },
           "description": {
             "default": "",
             "type": "string"
@@ -10602,6 +10613,20 @@
           "machine_name",
           "powers"
         ],
+        "type": "object"
+      },
+      "ChatRoomCall": {
+        "description": "A room's voice call as the reader sees it ([`ChatRoom::call`]).",
+        "properties": {
+          "people": {
+            "default": [],
+            "description": "Who's in it now, by account, each once however many tabs or devices\nthey joined from. Empty: nobody's on a call here.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "ChatRoomChange": {

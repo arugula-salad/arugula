@@ -1,0 +1,252 @@
+// A thread's voice call (Arugula #1921): the 📞 in a room's head starts or
+// joins its call, and the call bar shows who's in it and who's talking,
+// mute, leave and "Transcribed", with a banner on joining. Two people in
+// one call, one person in two tabs (never a silent kick, #1900's live
+// test), and a disconnect that says why with Rejoin.
+//
+// On chat's fixture page (chat-page.tsx, a fake control) with a real
+// LiveKit: a local `livekit-server`, no real keys. It runs with a key and
+// secret made for the run, passed in its environment, and this spec mints
+// the tokens control would (#1920's: `acct:<account>:<join id>`, one per
+// join, and the kind and id in the metadata). Chrome's fake microphone (a beep) is each
+// browser's. Skipped where `livekit-server` isn't installed (`brew install
+// livekit`, or LIVEKIT_SERVER=path).
+
+import { spawn, execFileSync, type ChildProcess } from "node:child_process";
+import { createHmac, randomBytes } from "node:crypto";
+import { createSocket } from "node:dgram";
+import { existsSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join as joinPath } from "node:path";
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import { fixturePage } from "./fixture-page";
+import { closeContexts } from "./helpers";
+
+const P = "prj_aaaa0002";
+const GENERAL = "ch_00000001";
+
+function livekitServer(): string | null {
+  if (process.env.LIVEKIT_SERVER) return process.env.LIVEKIT_SERVER;
+  try {
+    return execFileSync("which", ["livekit-server"], { encoding: "utf8" }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+const BIN = livekitServer();
+
+test.skip(!BIN, "needs livekit-server (brew install livekit, or LIVEKIT_SERVER=path)");
+
+/** What every fake microphone says: a steady tone, loud enough that LiveKit
+ * hears someone talking (Chrome's own fake beeps are too short for that).
+ * Made before the browser starts, so at load; the same bytes every time. */
+function tone(): string {
+  const file = joinPath(tmpdir(), "arugula-e2e-call-tone.wav");
+  if (existsSync(file)) return file;
+  const rate = 16_000;
+  const n = rate * 4;
+  const wav = Buffer.alloc(44 + n * 2);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(36 + n * 2, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) wav.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 300 * i) / rate) * 20_000), 44 + i * 2);
+  writeFileSync(file, wav);
+  return file;
+}
+test.use({
+  launchOptions: {
+    env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent" },
+    // A fake microphone, allowed, and played without a click; and the page
+    // (served by the test daemon) may reach LiveKit on another loopback
+    // port, which Chrome's local network access check would refuse.
+    args: [
+      "--use-fake-ui-for-media-stream",
+      "--use-fake-device-for-media-stream",
+      ...(BIN ? [`--use-file-for-fake-audio-capture=${tone()}`] : []),
+      "--autoplay-policy=no-user-gesture-required",
+      "--disable-features=LocalNetworkAccessChecks",
+    ],
+  },
+});
+test.afterAll(closeContexts);
+
+const tcpPort = () =>
+  new Promise<number>((done) => {
+    const s = createServer().listen(0, "127.0.0.1", () => {
+      const port = (s.address() as { port: number }).port;
+      s.close(() => done(port));
+    });
+  });
+const udpPort = () =>
+  new Promise<number>((done) => {
+    const s = createSocket("udp4").bind(0, "127.0.0.1", () => {
+      const port = s.address().port;
+      s.close(() => done(port));
+    });
+  });
+
+let lk: ChildProcess | undefined;
+let url = "";
+let http = "";
+const KEY = `e2e${randomBytes(4).toString("hex")}`;
+const SECRET = randomBytes(32).toString("hex");
+// A LiveKit room name per run, as control would make one per thread.
+const RUN = randomBytes(3).toString("hex");
+
+test.beforeAll(async () => {
+  if (!BIN) return;
+  const [port, tcp, udp] = [await tcpPort(), await tcpPort(), await udpPort()];
+  const config = [`port: ${port}`, "rtc:", `  tcp_port: ${tcp}`, `  udp_port: ${udp}`, "  use_external_ip: false", "logging:", "  level: warn"].join("\n");
+  // The key pair in its environment, never its arguments.
+  lk = spawn(BIN, ["--bind", "127.0.0.1", "--node-ip", "127.0.0.1", "--config-body", config], { env: { ...process.env, LIVEKIT_KEYS: `${KEY}: ${SECRET}` }, stdio: ["ignore", "ignore", process.env.E2E_LIVEKIT_LOG ? "inherit" : "ignore"] });
+  url = `ws://127.0.0.1:${port}`;
+  http = `http://127.0.0.1:${port}`;
+  await expect.poll(async () => (await fetch(http).catch(() => null))?.ok ?? false, { timeout: 15_000 }).toBe(true);
+});
+
+test.afterAll(() => {
+  lk?.kill();
+});
+
+const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+function jwt(claims: Record<string, unknown>): string {
+  const now = Math.floor(Date.now() / 1000);
+  const head = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ iss: KEY, nbf: now - 5, exp: now + 600, ...claims })}`;
+  return `${head}.${createHmac("sha256", SECRET).update(head).digest("base64url")}`;
+}
+
+const lkRoom = (room: string) => `e2e-${RUN}-${room}`;
+
+/** A browser signed in as `account`: control's answer to a room's call is
+ * minted here, one identity per join. */
+async function person(browser: Browser, account: string, name: string, joins: string[] = []): Promise<Page> {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ["microphone"] });
+  await context.exposeFunction("__fxCall", (room: string) => {
+    const identity = `acct:${account}:${randomBytes(4).toString("hex")}`;
+    joins.push(identity);
+    const token = jwt({
+      sub: identity,
+      name,
+      metadata: JSON.stringify({ kind: "acct", id: account, zone: "tm_1" }),
+      video: { room: lkRoom(room), roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: false, canPublishSources: ["microphone"] },
+    });
+    return { url, token, identity, expires_at: Date.now() + 600_000, transcribed: true };
+  });
+  const page = await context.newPage();
+  const body = await fixturePage("./chat-page.tsx", { appLast: true });
+  await page.route(/\/p\/prj_aaaa0002/, (r) => r.fulfill({ contentType: "text/html", body }));
+  await page.goto(`/p/${P}/chat/${GENERAL}`);
+  await expect(page.locator(`[data-room-view="${GENERAL}"]`)).toBeVisible();
+  return page;
+}
+
+const bar = (page: Page) => page.locator(`[data-room-view] [data-call="${GENERAL}"]`);
+const who = (page: Page, account: string) => bar(page).locator(`[data-call-person="${account}"]`);
+
+/** Control's RoomService, as an admin: what a server-side kick looks like. */
+async function removeFromRoom(room: string, identity: string) {
+  const res = await fetch(`${http}/twirp/livekit.RoomService/RemoveParticipant`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${jwt({ video: { room, roomAdmin: true } })}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ room, identity }),
+  });
+  expect(res.ok).toBe(true);
+}
+
+async function join(page: Page) {
+  await page.locator(`[data-room-view="${GENERAL}"] [data-call-start]`).click();
+  await expect(bar(page)).toHaveAttribute("data-call-phase", "on", { timeout: 15_000 });
+}
+
+test("two people in one call: each hears the other, sees who's talking, mute and leave, and the call says it's transcribed", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const sam = await person(browser, "acct_a", "Sam");
+  const jake = await person(browser, "acct_b", "Jake");
+  await join(sam);
+  // The banner says the call is transcribed until it's closed; the bar keeps saying so.
+  await expect(bar(sam).locator("[data-call-banner]")).toContainText("transcribed");
+  await expect(bar(sam).locator("[data-call-transcribed]")).toHaveText(/Transcribed/);
+  await bar(sam).locator("[data-call-banner-ok]").click();
+  await expect(bar(sam).locator("[data-call-banner]")).toHaveCount(0);
+  await expect(sam.locator(`[data-call-start="${GENERAL}"]`)).toHaveAttribute("aria-pressed", "true");
+
+  await join(jake);
+  await expect(bar(jake).locator("[data-call-banner]")).toBeVisible();
+  for (const page of [sam, jake]) {
+    await expect(bar(page).locator("[data-call-people]")).toHaveAttribute("data-call-people", "2", { timeout: 15_000 });
+    // Everyone else's audio plays: one element for the one other person.
+    await expect(page.locator("audio[data-call-audio]")).toHaveCount(1, { timeout: 15_000 });
+  }
+  await expect(who(jake, "acct_a")).toHaveAttribute("title", /^Sam/);
+  // Chrome's fake microphone beeps: Jake sees Sam talking, a ring and in words.
+  await expect(who(jake, "acct_a")).toHaveAttribute("data-speaking", "true", { timeout: 20_000 });
+  await expect(bar(jake).locator("[data-call-talking]")).toContainText("Sam");
+
+  // Sam mutes: Jake sees it.
+  await bar(sam).locator("[data-call-mute]").click();
+  await expect(bar(sam).locator("[data-call-mute]")).toHaveAttribute("data-call-mute", "muted");
+  await expect(who(jake, "acct_a")).toHaveAttribute("data-muted", "true");
+  await bar(sam).locator("[data-call-mute]").click();
+  await expect(who(jake, "acct_a")).toHaveAttribute("data-muted", "false");
+
+  // Away from the room, the call is a dock on the page, which goes back to it.
+  await sam.locator('[data-chat-room="ch_00000002"]').click();
+  await expect(sam.locator(`[data-call-dock="${GENERAL}"]`)).toBeVisible();
+  await sam.locator("[data-call-dock] [data-call-open]").click();
+  await expect(bar(sam)).toBeVisible();
+  await expect(sam.locator("[data-call-dock]")).toHaveCount(0);
+
+  // Jake leaves: his bar goes, and Sam's call has one.
+  await bar(jake).locator("[data-call-leave]").click();
+  await expect(bar(jake)).toHaveCount(0);
+  await expect(jake.locator("audio[data-call-audio]")).toHaveCount(0);
+  await expect(bar(sam).locator("[data-call-people]")).toHaveAttribute("data-call-people", "1");
+  await expect(sam.locator("audio[data-call-audio]")).toHaveCount(0);
+  await bar(sam).locator("[data-call-leave]").click();
+});
+
+test("one person in two tabs is two joins, shown once, and neither is kicked", async ({ browser }) => {
+  test.setTimeout(60_000);
+  const laptop = await person(browser, "acct_a", "Sam");
+  const phone = await person(browser, "acct_a", "Sam");
+  await join(laptop);
+  await join(phone);
+  for (const page of [laptop, phone]) {
+    await expect(bar(page).locator("[data-call-people]")).toHaveAttribute("data-call-people", "1");
+    await expect(who(page, "acct_a")).toHaveAttribute("data-joins", "2", { timeout: 15_000 });
+  }
+  // A moment later both are still on: no DUPLICATE_IDENTITY.
+  await laptop.waitForTimeout(1_000);
+  await expect(bar(laptop)).toHaveAttribute("data-call-phase", "on");
+  await expect(bar(phone)).toHaveAttribute("data-call-phase", "on");
+  await bar(phone).locator("[data-call-leave]").click();
+  await expect(who(laptop, "acct_a")).toHaveAttribute("data-joins", "1");
+  await bar(laptop).locator("[data-call-leave]").click();
+});
+
+test("a disconnect is loud: it says why, and Rejoin joins again", async ({ browser }) => {
+  test.setTimeout(60_000);
+  // The identities control gave Sam's joins.
+  const joins: string[] = [];
+  const sam = await person(browser, "acct_a", "Sam", joins);
+  await join(sam);
+  await removeFromRoom(lkRoom(GENERAL), joins.at(-1)!);
+  const ended = sam.locator(`[data-room-view] [data-call="${GENERAL}"][data-call-phase="ended"]`);
+  await expect(ended).toBeVisible({ timeout: 15_000 });
+  await expect(ended).toHaveAttribute("role", "alert");
+  await expect(ended.locator("[data-call-ended]")).toHaveText("You were removed from the call.");
+  await ended.locator("[data-call-rejoin]").click();
+  await expect(bar(sam)).toHaveAttribute("data-call-phase", "on", { timeout: 15_000 });
+  await bar(sam).locator("[data-call-leave]").click();
+  await expect(bar(sam)).toHaveCount(0);
+});
