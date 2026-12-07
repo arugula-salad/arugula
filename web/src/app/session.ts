@@ -15,7 +15,7 @@ import type { E2ETarget } from "../shell/client";
 import type { DirDaemon, ForeignEntry, Phase, Team } from "../shell/control";
 import { controlBlockGrants, controlTokens, gatedTokens, NoTokenError, tokenEntry, type BlockGrants, type MachineTokens } from "../shell/e2e/machine-token.ts";
 import type { MachineSource } from "../shell/machines";
-import { whileVisible } from "../shared/while-visible";
+import { whileVisible } from "../shared/while-visible.ts";
 
 type Send = typeof fetch;
 
