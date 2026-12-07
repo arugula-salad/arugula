@@ -13353,6 +13353,17 @@
             "minimum": 0,
             "type": "integer"
           },
+          "plane_hint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaneHint"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A Plane item whose state disagrees with the row's work (Arugula\n#1857): Plane says started with nothing attached, or a PR merged\nwhile Plane still has it open. The cloud works it out; a reader\nshows it as a muted chip beside the row's note, never in its place."
+          },
           "provider": {
             "description": "`plane` for a tracker's item; absent for GitHub, native issues and runs.",
             "type": [
@@ -14066,6 +14077,29 @@
             "type": "string"
           }
         ]
+      },
+      "PlaneHint": {
+        "description": "What a row's Plane item says that its work doesn't (Arugula #1857).\n`kind` is a string, not an enum, so a reader from before a new kind\nstill reads the board: it shows `text` for a kind it doesn't know.",
+        "properties": {
+          "kind": {
+            "description": "`nothing_attached` or `merged_open`.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The chip: `Plane says In Progress · nothing attached`.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Its hover: Plane's state and what's attached, `Plane: In Progress\n(started). Attached: nothing.`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "text",
+          "title"
+        ],
+        "type": "object"
       },
       "Pointer": {
         "description": "What a row points at. `None` is free text. The ids are the platform's:\n`fi_…` (a mirrored PR or issue), `iss_…`, `run_…`, `hw_…`, `pdc_…` (a\nproject Doc).",

@@ -712,7 +712,14 @@ draft?: boolean,
  * An open PR's checks on its head (Arugula #1570); absent for every
  * other kind, a merged or closed PR, and a platform from before it.
  */
-checks?: BoardChecks, };
+checks?: BoardChecks, 
+/**
+ * A Plane item whose state disagrees with the row's work (Arugula
+ * #1857): Plane says started with nothing attached, or a PR merged
+ * while Plane still has it open. The cloud works it out; a reader
+ * shows it as a muted chip beside the row's note, never in its place.
+ */
+plane_hint?: BoardPlaneHint, };
 
 /**
  * A row whose merged work an environment runs (Arugula #1769): its
@@ -795,6 +802,26 @@ strip: boolean,
  * How many rows carry it as a reference.
  */
 rows: number, };
+
+/**
+ * What a row's Plane item says that its work doesn't (Arugula #1857).
+ * `kind` is a string, not an enum, so a reader from before a new kind
+ * still reads the board: it shows `text` for a kind it doesn't know.
+ */
+export type BoardPlaneHint = { 
+/**
+ * `nothing_attached` or `merged_open`.
+ */
+kind: string, 
+/**
+ * The chip: `Plane says In Progress · nothing attached`.
+ */
+text: string, 
+/**
+ * Its hover: Plane's state and what's attached, `Plane: In Progress
+ * (started). Attached: nothing.`
+ */
+title: string, };
 
 /**
  * What a row points at. `None` is free text. The ids are the platform's:

@@ -33,7 +33,7 @@ import { boards, type ForgeChecks } from "./store";
 import { DocLink, DocPicker } from "./docs";
 import { rowSessions, type RowSession } from "./row-sessions";
 import type { SessionsByCard } from "../project-sessions";
-import { LANES, closedWithLine, asCheck, liveTone, liveInOf, prsOf, assigneesLine, blockFacts, BLOCK_LABEL, chipOf, settledFacts, holdsRow, isCard, liveWord, queueChip, marksOf, waitingOf, type NotFinished, pointerHref, pointerLabel, relationLine, RELATION_KINDS, liveSessions, type LiveSession, tileState, topAndMore } from "./text";
+import { LANES, closedWithLine, planeHint, asCheck, liveTone, liveInOf, prsOf, assigneesLine, blockFacts, BLOCK_LABEL, chipOf, settledFacts, holdsRow, isCard, liveWord, queueChip, marksOf, waitingOf, type NotFinished, pointerHref, pointerLabel, relationLine, RELATION_KINDS, liveSessions, type LiveSession, tileState, topAndMore } from "./text";
 
 export type Act = (write: () => Promise<BoardView>) => Promise<boolean>;
 
@@ -336,6 +336,7 @@ export function Drawer({ r, platform, close, project, others, write, act, id, wh
   const external = r.pointer.kind === "forge_item" || r.pointer.kind === "link";
   const marks = marksOf(r);
   const live = liveInOf(r);
+  const plane = planeHint(r);
   const waiting = waitingOf(r);
   const holding = r.attachments.some(holdsRow);
   const api = usePlatformApi();
@@ -415,6 +416,13 @@ export function Drawer({ r, platform, close, project, others, write, act, id, wh
               {l.words}
             </StateChip>
           ))}
+        </div>
+      )}
+      {plane && (
+        <div class="board-line" data-board-drawer-plane>
+          <Chip tone="muted" data-board-plane-hint={plane.kind} title={plane.title}>
+            {plane.text}
+          </Chip>
         </div>
       )}
       {r.note && <p class="dim">{r.note}</p>}
