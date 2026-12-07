@@ -431,7 +431,7 @@ function useThread(t: Extract<PanelTarget, { kind: "thread" }> | null): { shown:
       flush: true,
       body: (
         <div class="chat-thread" data-panel-room={room.id}>
-          <RoomBody key={room.id} room={room} phone={false} embedded target={`room · ${t.title}`} name={t.title} empty={{ title: "Nothing said here yet.", why: "Everyone in the project reads it. Write @name to notify someone." }} />
+          <RoomBody key={room.id} room={room} phone={false} embedded autofocus={t.autofocus} target={`room · ${t.title}`} name={t.title} empty={{ title: "Nothing said here yet.", why: "Everyone in the project reads it. Write @name to notify someone." }} />
         </div>
       ),
     },
