@@ -232,3 +232,56 @@ export async function addPaneAndBack(page: Page, size: Size, info: TestInfo) {
   await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*$`));
   await expect(page.locator("[data-overview]")).toBeVisible();
 }
+
+/** New idea where Arugula cloud can't take it (iPhone's `onMachine`, Arugula #1818): "Run it on one of your machines?" lists your online ones (`machines`, as app-frame-page's `__machines`); picking one starts a Claude Code agent block there on the idea's issue and opens its thread. With none online it says so. `refuse`: cloud's answer, no session (the thread says why) or an error. */
+export async function newIdeaOnMachine(page: Page, info: TestInfo, machines: { machine: string; name: string }[], refuse: "no-session" | "error") {
+  await page.addInitScript((m) => void ((window as unknown as { __machines: unknown }).__machines = m), machines);
+  await openHome(page);
+  await page.route(`**/api/projects/${P}/issues`, (r) => {
+    if (r.request().method() !== "POST") return r.fallback();
+    const f = r.request().postDataJSON();
+    return r.fulfill({ json: { id: "iss_idea", number: 99, project: P, title: f.title, body: f.body, state: "open", labels: [], assignees: [], author: "acct_a", created_at: 1, updated_at: 1 } });
+  });
+  await page.route("**/api/issues/iss_idea/agent", (r) => (refuse === "error" ? r.fulfill({ status: 409, json: { error: "no hosted box" } }) : r.fulfill({ json: { room: "ob_idea", seq: 1, session: null } })));
+  let block: { type: string; config: { agent: string; prompt: string; title: string; work: unknown } } | null = null;
+  await page.route("**/api/blocks", (r) => {
+    if (r.request().method() !== "POST") return r.fallback();
+    block = r.request().postDataJSON();
+    return r.fulfill({ json: { block: 42 } });
+  });
+  // The fixture page answers chat in the page: the idea's thread, as control makes it.
+  await page.evaluate(() => {
+    const c = (window as unknown as { __chat: { openObject(t: string): Promise<unknown> } }).__chat;
+    c.openObject = async (target) => ({ id: "ob_idea", kind: "object", target });
+  });
+
+  await place(page, SIZES[0], "new").click();
+  await page.locator("[data-new-idea]").click();
+  const idea = page.getByRole("dialog", { name: "New idea" });
+  await idea.locator("[data-new-idea-words]").fill("A weekly digest");
+  await idea.locator("[data-new-idea-start]").click();
+  await expect(idea.getByText(refuse === "error" ? /^Arugula cloud can't run it for you: .+\. Run it on one of your machines\?$/ : "Arugula cloud can't run it for you. Run it on one of your machines?", { exact: refuse !== "error" })).toBeVisible();
+  if (machines.length === 0) {
+    await expect(idea.locator("[data-new-idea-none]")).toHaveText("No machine is online");
+    await expect(idea.locator("[data-new-idea-on]")).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("idea-no-machine.png") });
+    return;
+  }
+  const m = machines[0]!;
+  const row = idea.locator(`[data-new-idea-on="${m.machine}"]`);
+  await expect(row).toContainText(m.name);
+  await expect(row.locator(".k-row-meta")).toHaveText(["Agent block", "#99"]);
+  // Whole at 390px, not cut short with an ellipsis.
+  expect(await row.evaluate((r) => [...r.querySelectorAll("*")].every((e) => e.scrollWidth <= e.clientWidth || e.clientWidth === 0))).toBe(true);
+  await page.screenshot({ path: info.outputPath(`idea-on-machine-${refuse}.png`) });
+  await row.click();
+  await expect.poll(() => block?.type).toBe("agent");
+  expect(block!.config.agent).toBe("claude");
+  expect(block!.config.title).toBe("Idea: A weekly digest");
+  expect(block!.config.work).toEqual({ issue: "#99", project: P });
+  expect(block!.config.prompt).toContain("A weekly digest");
+  expect(block!.config.prompt).toContain(`This is Arugula issue #99 (iss_idea) in project ${P}.`);
+  expect(block!.config.prompt).toContain(`You're an agent block on ${m.name}`);
+  await expect(idea).toHaveCount(0);
+  await expect(page).toHaveURL(/ob_idea/);
+}
