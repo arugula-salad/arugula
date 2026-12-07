@@ -207,7 +207,9 @@ ask, no clock.
   (once when it recovers, so nothing polls for it), `github.pr.ready`,
   `board.closed`, `session.needs_input` for your sessions, `deploy.ended` (a release is an
   `arugula-release` deploy), and `board.wait.changed` on its milestones
-  board once it has one. It makes them when its conversation starts (a watch
+  board once it has one. Each takes `scope` `zone`, so one watch covers
+  every project of its zone, and the GitHub ones only the repos linked to
+  them, not another team's (Arugula #1957). It makes them when its conversation starts (a watch
   belongs to the session that made it) or when one says it expired, never
   after one fires. `exclude_self` keeps its own block's asks and idles out;
   it's written for the per-session behaviour of Arugula #1762.
