@@ -129,7 +129,7 @@ const lkRoom = (room: string) => `e2e-${RUN}-${room}`;
 
 /** A browser signed in as `account`: control's answer to a room's call is
  * minted here, one identity per join. */
-async function person(browser: Browser, account: string, name: string, joins: string[] = []): Promise<Page> {
+async function person(browser: Browser, account: string, name: string, joins: string[] = [], transcribed = true): Promise<Page> {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ["microphone"] });
   await context.exposeFunction("__fxCall", (room: string) => {
     const identity = `acct:${account}:${randomBytes(4).toString("hex")}`;
@@ -140,7 +140,7 @@ async function person(browser: Browser, account: string, name: string, joins: st
       metadata: JSON.stringify({ kind: "acct", id: account, zone: "tm_1" }),
       video: { room: lkRoom(room), roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: false, canPublishSources: ["microphone"] },
     });
-    return { url, token, identity, expires_at: Date.now() + 600_000, transcribed: true };
+    return { url, token, identity, expires_at: Date.now() + 600_000, transcribed };
   });
   const page = await context.newPage();
   const body = await fixturePage("./chat-page.tsx", { appLast: true });
@@ -249,4 +249,13 @@ test("a disconnect is loud: it says why, and Rejoin joins again", async ({ brows
   await expect(bar(sam)).toHaveAttribute("data-call-phase", "on", { timeout: 15_000 });
   await bar(sam).locator("[data-call-leave]").click();
   await expect(bar(sam)).toHaveCount(0);
+});
+
+test("a call that isn't transcribed says nothing of it: no banner, no indicator", async ({ browser }) => {
+  test.setTimeout(60_000);
+  const sam = await person(browser, "acct_a", "Sam", [], false);
+  await join(sam);
+  await expect(bar(sam).locator("[data-call-people]")).toHaveAttribute("data-call-people", "1");
+  await expect(bar(sam).locator("[data-call-banner], [data-call-transcribed]")).toHaveCount(0);
+  await bar(sam).locator("[data-call-leave]").click();
 });

@@ -40,6 +40,8 @@ export interface CallState {
   noMic: boolean;
   /** The browser won't play the call until a click (`startAudio`). */
   blocked: boolean;
+  /** What's said is transcribed into the thread: the ticket's word, false
+   * until it comes. Only then does the bar say so. */
   transcribed: boolean;
   /** You've closed the join banner saying the call is transcribed. */
   bannerSeen: boolean;
@@ -76,7 +78,7 @@ export async function joinCall(room: string): Promise<void> {
   if (state && state.room === room && state.phase !== "ended") return;
   await leaveCall();
   const attempt = ++attempts;
-  state = { room, phase: "joining", people: [], muted: false, noMic: false, blocked: false, transcribed: true, bannerSeen: false };
+  state = { room, phase: "joining", people: [], muted: false, noMic: false, blocked: false, transcribed: false, bannerSeen: false };
   tell();
   const latest = () => attempt === attempts && state !== null;
   let ticket: ChatCallTicket;
