@@ -5601,6 +5601,13 @@
               },
               {
                 "type": "null"
+              },
+              {
+                "default": null,
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             ],
             "description": "port, file, pr, issue, conversation, chat, board, embed, app, workspace: Beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). changes: The pane whose repository it is (its directory, on its machine). Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). place: Next to this pane, in its tab: the ref of one on the place, or its own (lanes, boards, running). Default: under your own panes, a column of yours. Where they moved a pane is theirs: don't undo it."
@@ -5867,6 +5874,13 @@
               },
               {
                 "type": "null"
+              },
+              {
+                "default": null,
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             ],
             "description": "port, file, pr, issue, conversation, chat, board, embed: Beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). changes: The pane whose repository it is (its directory, on its machine). Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). place: Next to this pane, in its tab: the ref of one on the place, or its own (lanes, boards, running). Default: under your own panes, a column of yours. Where they moved a pane is theirs: don't undo it."
@@ -7554,12 +7568,22 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
           "after": {
-            "default": null,
-            "description": "events: Events numbered after this: 0 for the oldest kept, or the last\nread's next_after. digest: The last digest's next. Without it: the last hour.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "anyOf": [
+              {
+                "default": 0,
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "default": null,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ],
+            "description": "events: Events numbered after this: 0 for the oldest kept, or the last\nread's next_after. digest: The last digest's next. Without it: the last hour."
           },
           "all": {
             "default": false,

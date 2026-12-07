@@ -1717,12 +1717,24 @@ fn grouped_schema(kinds: &[&Kind], default: Option<&str>) -> Schema {
                 None => {
                     props.insert(name.clone(), p);
                 }
+                Some(was) if was == &p => {}
                 // The same argument, optional for one kind and needed by
                 // another: the schema that allows null.
-                Some(was) if was != &p && nullable(&p) => {
+                Some(was) if covers(&p, was) => {
                     props.insert(name.clone(), p);
                 }
-                Some(_) => {}
+                Some(was) if covers(was, &p) => {}
+                // Different things in different kinds, like watch's after
+                // (a number for events, a cursor for digest, #1985): either,
+                // so a client that checks the schema can send each.
+                Some(was) => {
+                    let mut either = match was.get("anyOf").and_then(Value::as_array) {
+                        Some(a) if was.as_object().is_some_and(|o| o.len() == 1) => a.clone(),
+                        _ => vec![was.clone()],
+                    };
+                    either.push(p);
+                    props.insert(name.clone(), json!({ "anyOf": either }));
+                }
             }
             let at = match said.iter().position(|(n, _)| n == name) {
                 Some(i) => i,
@@ -1767,13 +1779,33 @@ fn grouped_schema(kinds: &[&Kind], default: Option<&str>) -> Schema {
 /// An argument's descriptions in a group, each with the kinds that give it.
 type Said<'a> = Vec<(String, Vec<&'a str>)>;
 
-/// Whether an argument's schema allows null (an optional one).
-fn nullable(p: &Value) -> bool {
-    let null = |t: &Value| t == "null" || t.as_array().is_some_and(|a| a.iter().any(|t| t == "null"));
-    p.get("type").is_some_and(null)
-        || ["anyOf", "oneOf"].iter().any(|k| {
-            p.get(*k).and_then(Value::as_array).is_some_and(|a| a.iter().any(|s| s.get("type").is_some_and(null)))
-        })
+/// What an argument's schema lets through, coarsely: its JSON types and the
+/// `$ref`s it names, or `any` for a schema that says neither.
+fn shapes(p: &Value) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    match p.get("type") {
+        Some(Value::String(t)) => {
+            out.insert(t.clone());
+        }
+        Some(Value::Array(ts)) => out.extend(ts.iter().filter_map(Value::as_str).map(str::to_owned)),
+        _ => {}
+    }
+    if let Some(r) = p.get("$ref").and_then(Value::as_str) {
+        out.insert(r.to_owned());
+    }
+    for k in ["anyOf", "oneOf"] {
+        out.extend(p.get(k).and_then(Value::as_array).into_iter().flatten().flat_map(shapes));
+    }
+    if out.is_empty() {
+        out.insert("any".into());
+    }
+    out
+}
+
+/// Whether everything `b` lets through, `a` does too.
+fn covers(a: &Value, b: &Value) -> bool {
+    let a = shapes(a);
+    a.contains("any") || a.is_superset(&shapes(b))
 }
 
 /// A kind's arguments as its line in the tool's description shows them,
@@ -5367,12 +5399,7 @@ mod tests {
                             v
                         };
                         if strip(merged) != strip(p) {
-                            assert!(
-                                nullable(merged) && !nullable(p),
-                                "{} {name}: {merged} vs {p} ({})",
-                                d.name,
-                                k.name
-                            );
+                            assert!(covers(merged, p), "{} {name}: {merged} vs {p} ({})", d.name, k.name);
                         }
                     }
                     // The refs it uses are there.
@@ -5391,6 +5418,48 @@ mod tests {
         assert!(text.contains("\n- file {path, beside?, line?}: "), "{text}");
         let text = kinds_text("", &table(LIST), Some("panes"));
         assert!(text.contains("\n- panes (the default) {tab?}: "), "{text}");
+    }
+
+    /// An argument that's a number for one kind and text for another, as
+    /// watch's after is for events and digest (#1985): the schema takes
+    /// either, whichever kind comes first, and says what each kind means.
+    #[test]
+    fn an_argument_kinds_type_differently_is_either() {
+        #[derive(Deserialize, JsonSchema)]
+        struct Events {
+            /// A number.
+            #[serde(default)]
+            #[allow(dead_code)]
+            after: u64,
+        }
+        #[derive(Deserialize, JsonSchema)]
+        struct Digest {
+            /// A cursor.
+            #[serde(default)]
+            #[allow(dead_code)]
+            after: Option<String>,
+        }
+        let events = Kind { name: "events", description: "", schema: schema_for_type::<Events>, flag: None };
+        let digest = Kind { name: "digest", description: "", schema: schema_for_type::<Digest>, flag: None };
+        let either: std::collections::BTreeSet<String> = ["integer", "null", "string"].map(String::from).into();
+        for kinds in [[&events, &digest], [&digest, &events]] {
+            let after = &grouped_schema(&kinds, None)["properties"]["after"];
+            assert_eq!(shapes(after), either, "{after}");
+            assert!(covers(after, &json!({ "type": "integer" })) && covers(after, &json!({ "type": "string" })));
+            let what = after["description"].as_str().unwrap();
+            assert!(what.contains("events: A number.") && what.contains("digest: A cursor."), "{what}");
+        }
+        // Optional in one kind and needed in another is still one schema,
+        // the one that allows null.
+        let opt = Kind { name: "b", description: "", schema: schema_for_type::<Digest>, flag: None };
+        #[derive(Deserialize, JsonSchema)]
+        struct Needed {
+            #[allow(dead_code)]
+            after: String,
+        }
+        let needed = Kind { name: "a", description: "", schema: schema_for_type::<Needed>, flag: None };
+        let after = &grouped_schema(&[&needed, &opt], None)["properties"]["after"];
+        assert!(after.get("anyOf").is_none() && shapes(after).contains("null"), "{after}");
     }
 
     /// What a stranger can't use isn't in the instructions or in the tools'
