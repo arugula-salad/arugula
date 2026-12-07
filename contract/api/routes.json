@@ -32,6 +32,7 @@
     {"method":"POST","path":"/api/chat/projects/{project}/staff","auth":"session","clients":["page","native"]},
     {"method":"GET","path":"/api/chat/rooms/{id}","auth":"session","clients":["page","native"]},
     {"method":"PATCH","path":"/api/chat/rooms/{id}","auth":"session","clients":["page","native"]},
+    {"method":"POST","path":"/api/chat/rooms/{id}/call","auth":"session","clients":["page"]},
     {"method":"POST","path":"/api/chat/rooms/{id}/files","auth":"session","clients":["page","native"]},
     {"method":"GET","path":"/api/chat/rooms/{id}/files/{file}","auth":"session","clients":["page","native"]},
     {"method":"POST","path":"/api/chat/rooms/{id}/grant-never","auth":"session","clients":["page","native"]},
