@@ -138,6 +138,20 @@ and `post_signed`).
   (`crates/daemon/src/control.rs`, `relay_once`; `crates/daemon/src/lib.rs`).
   `--no-relay` leaves it closed (`crates/daemon/src/args.rs`).
 
+### Nothing has to come in
+
+A joined machine needs only outbound HTTPS: no port opened to it and no
+VPN. The daemon listens on loopback, `127.0.0.1:7681` unless `--listen`
+says otherwise (`crates/daemon/src/args.rs`, `RunArgs::listen`). Clients
+reach it through the relay socket above, which the daemon dials out to
+control's `https://` URL as `wss://` at `/api/relay/dial` and redials with
+backoff (`crates/daemon/src/control.rs`, `keep_relay` and `relay_once`). A
+join takes only an `https://` control, or `http://` to a private address
+for testing (`join_url` there). A direct path (`--direct-url`, or the
+tailnet through `tailscale serve`) and guest ssh (`--guest-ssh`, on
+`0.0.0.0:7684` only while a guest invite exists) are other ways in that
+you turn on; the relay doesn't need them.
+
 ### Your terminals: relayed, and control can read them
 
 Control decides who reaches a joined machine
