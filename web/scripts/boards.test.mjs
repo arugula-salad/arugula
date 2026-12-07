@@ -3,7 +3,7 @@
 // the board routes' paths. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { closedWithLine, holdsRow, stalledFor, settledFacts, LANE_GLYPH, asCheck, groupMove, liveTone, prsOf, assigneesLine, chipOf, counted, debounced, epicLine, firstLine, groupLine, isCard, laneCount, liveWord, marksOf, waitingOf, notFinishedLine, readyCount, relationLine, UNSEEN_BLOCKER, needsDot, needsYou, needsYouLine, parsePointer, pointerHref, pointerLabel, pointerToSend, proofMark, rowGlyph, sections, stepActive, workLabel, rowRef, workChip, onIssueChip, boardGroup, NO_BOARD, sourceLine, sourceLinked, leftOutLine, docWords, docHref, onBoardWords, pointerText, rowMatches, findLine, boardMatches, rowHasLabel, rowHasPerson, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, NO_GROUP, topAndMore, liveSessions, LANES, openPrs, prWord, redLine, deskLine, progressWords, tileState, tileMeta, liveInOf, needsFirst, boardItems, itemFor, itemNeed, itemWord, answeredWords, leadReachWords } from "../src/shared/boards/text.ts";
+import { closedWithLine, planeHint, holdsRow, stalledFor, settledFacts, LANE_GLYPH, asCheck, groupMove, liveTone, prsOf, assigneesLine, chipOf, counted, debounced, epicLine, firstLine, groupLine, isCard, laneCount, liveWord, marksOf, waitingOf, notFinishedLine, readyCount, relationLine, UNSEEN_BLOCKER, needsDot, needsYou, needsYouLine, parsePointer, pointerHref, pointerLabel, pointerToSend, proofMark, rowGlyph, sections, stepActive, workLabel, rowRef, workChip, onIssueChip, boardGroup, NO_BOARD, sourceLine, sourceLinked, leftOutLine, docWords, docHref, onBoardWords, pointerText, rowMatches, findLine, boardMatches, rowHasLabel, rowHasPerson, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, NO_GROUP, topAndMore, liveSessions, LANES, openPrs, prWord, redLine, deskLine, progressWords, tileState, tileMeta, liveInOf, needsFirst, boardItems, itemFor, itemNeed, itemWord, answeredWords, leadReachWords } from "../src/shared/boards/text.ts";
 import { parse, pathOf } from "../src/platform/paths.ts";
 
 const P = "prj_8f2ec0ffee00112233445566778899aa";
@@ -113,6 +113,18 @@ test("a Done row says how it is proven, or that it isn't yet; others say nothing
   assert.equal(proofMark({ lane: "done", pointer: { kind: "none" } }), null, "a note has nothing to prove");
   assert.equal(counted({ pointer: { kind: "forge_item", id: "fi_a" } }), true);
   assert.equal(counted({ pointer: { kind: "link", url: "https://x.example/1" } }), false);
+});
+
+test("a Plane item that disagrees with its row is a chip with Plane's state as its hover (Arugula #1857)", () => {
+  const nothing = { kind: "nothing_attached", text: "Plane says In Progress · nothing attached", title: "Plane: In Progress (started). Attached: nothing." };
+  assert.deepEqual(planeHint({ live: { plane_hint: nothing } }), nothing);
+  const merged = { kind: "merged_open", text: "merged; Plane still open", title: "Plane: In Review (started). Attached: acme/app#12, merged." };
+  assert.deepEqual(planeHint({ live: { plane_hint: merged } }), merged);
+  // A kind this client doesn't know still shows its text.
+  assert.deepEqual(planeHint({ live: { plane_hint: { kind: "later", text: "Plane says Done", title: "" } } }), { kind: "later", text: "Plane says Done", title: "Plane says Done" });
+  assert.equal(planeHint({ live: {} }), null);
+  assert.equal(planeHint({ live: null }), null);
+  assert.equal(planeHint({}), null);
 });
 
 test("an attachment's chip is its label and its state, and says nothing of what the reader can't see", () => {

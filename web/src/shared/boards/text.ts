@@ -157,6 +157,17 @@ export function closedWithLine(live: Pick<BoardLive, "closed_with" | "closed_by"
   return `closed with ${live.closed_with}${live.closed_by ? `, by ${live.closed_by}` : ""}`;
 }
 
+/** What a row's Plane item says that its work doesn't (Arugula #1857), as a
+ * muted chip beside its note: `Plane says In Progress · nothing attached`, or
+ * `merged; Plane still open`, with Plane's state and what's attached as its
+ * hover. A kind this client doesn't know shows its text all the same. Null
+ * when there's none. */
+export function planeHint(r: { live?: Pick<BoardLive, "plane_hint"> | null }): { kind: string; text: string; title: string } | null {
+  const h = r.live?.plane_hint;
+  if (!h?.text) return null;
+  return { kind: h.kind, text: h.text, title: h.title || h.text };
+}
+
 /** How long ago a stall began, to the minute, as the wire's `ago` says it: `42m`, `3h5m`, `2d` (#404). */
 export function stalledFor(since: number, now: number): string {
   const m = Math.max(0, Math.floor((now - since) / 60_000));
