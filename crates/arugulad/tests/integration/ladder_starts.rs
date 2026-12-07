@@ -416,9 +416,12 @@ async fn serve(f: Fake) -> String {
 
 /// A daemon started once to make its key, its certificate under the
 /// account's root, and the daemon (stopped).
-fn machine(name: &str, root: &DeviceKeys) -> (Daemon, DeviceKeys, Cert) {
-    let mut d =
-        arugulad!(name).no_provider().no_tailscale().args(["--direct-url", "http://127.0.0.1:0"]).wait_secs(30).start();
+fn machine(name: &str, root: &DeviceKeys, home_in_state: bool) -> (Daemon, DeviceKeys, Cert) {
+    let mut b = arugulad!(name).no_provider().no_tailscale().args(["--direct-url", "http://127.0.0.1:0"]).wait_secs(30);
+    if home_in_state {
+        b = b.home_in_state();
+    }
+    let mut d = b.start();
     let keys = DeviceKeys::load_or_create(&d.state.join("daemon.key")).unwrap();
     let mut cert = Cert::new(&keys, ACCOUNT, Kind::Daemon, name);
     cert.sign_with(root);
@@ -536,11 +539,17 @@ struct Pair {
 }
 
 async fn pair(cap: usize) -> Pair {
+    pair_with(cap, false).await
+}
+
+/// [`pair`], each machine with a `$HOME` of its own in its state dir when
+/// `home_in_state`.
+async fn pair_with(cap: usize, home_in_state: bool) -> Pair {
     let root = DeviceKeys::generate();
     let mut root_cert = Cert::new(&root, ACCOUNT, Kind::Browser, "laptop");
     root_cert.sign_with(&root);
-    let (mut a, a_keys, a_cert) = machine("alpha", &root);
-    let (mut b, b_keys, b_cert) = machine("bravo", &root);
+    let (mut a, a_keys, a_cert) = machine("alpha", &root, home_in_state);
+    let (mut b, b_keys, b_cert) = machine("bravo", &root, home_in_state);
     let (a_id, b_id) = (a_keys.id(), b_keys.id());
     let certs = vec![root_cert, a_cert.clone(), b_cert.clone()];
 
@@ -804,6 +813,46 @@ async fn a_start_that_fails_frees_its_slot_under_the_grant() {
     assert_eq!(r.structured_content.clone().unwrap()["id"], b_id.as_str());
     assert_eq!(f.running(), 1);
     assert_eq!(f.failed.lock().unwrap().len(), 1, "a start that worked frees nothing");
+}
+
+/// Arugula #1984: with no pane in a clone of its repo, a board start finds
+/// one under the home folder, and answers at once: on macOS it never reads
+/// the home folder's guarded folders (Desktop and the like), where a read
+/// waits on a privacy prompt that nobody at a headless machine answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_board_start_with_no_pane_in_its_clone_finds_one_under_home_at_once() {
+    let Pair { a, b: _b, a_id: _, b_id: _, f: _, url: _ } = pair_with(1, true).await;
+    let home = a.state.join("home");
+    // A clone three folders down, as `~/dev/acme/widgets` is; on macOS, a
+    // nearer one in `~/Desktop`, which the start must pass by.
+    let work = home.join("dev").join("acme");
+    std::fs::create_dir_all(&work).unwrap();
+    let clone = clone_in(&work, "widgets");
+    let guarded = clone_in(&home.join("Desktop"), "widgets");
+    // The caller names its repo by a folder that's no pane's.
+    let caller = a.state.join("caller");
+    std::fs::create_dir_all(&caller).unwrap();
+    let elsewhere = clone_in(&caller, "widgets");
+    let s = bridge(&a).await;
+
+    let asked = std::time::Instant::now();
+    let r = tokio::time::timeout(
+        Duration::from_secs(60),
+        call(&s, json!({ "prompt": "Fix #5", "board": BOARD, "issue": "#5", "cwd": elsewhere })),
+    )
+    .await
+    .expect("a board start answers");
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    assert!(asked.elapsed() < Duration::from_secs(30), "it took {:?}", asked.elapsed());
+    let wt = r.structured_content.clone().unwrap()["cwd"].as_str().unwrap().to_owned();
+    let real_wt = std::fs::canonicalize(&wt).unwrap();
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap();
+    if cfg!(target_os = "macos") {
+        assert!(real_wt.starts_with(real(&clone)), "{wt} isn't in {}", clone.display());
+    } else {
+        // Elsewhere nothing is guarded: the nearer clone is the one.
+        assert!(real_wt.starts_with(real(&guarded)), "{wt} isn't in {}", guarded.display());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

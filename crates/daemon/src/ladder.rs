@@ -757,7 +757,17 @@ pub(crate) async fn clone_among(app: &App, repos: &[String]) -> Option<(String, 
     for home in [false, true] {
         if home {
             let home = arugula_mux::sys::home();
-            let found = tokio::task::spawn_blocking(move || repos_under(&home)).await.unwrap_or_default();
+            // Arugula #1984: a folder the scan can't read at once (one macOS
+            // guards, a stalled mount) costs the start its home clones, never
+            // the start itself.
+            let scan = tokio::task::spawn_blocking(move || repos_under(&home, HOME_GUARDED));
+            let found = match tokio::time::timeout(HOME_SCAN_LIMIT, scan).await {
+                Ok(found) => found.unwrap_or_default(),
+                Err(_) => {
+                    tracing::warn!(limit = ?HOME_SCAN_LIMIT, "looking for clones in the home folder took too long");
+                    vec![]
+                }
+            };
             dirs = found.into_iter().map(|d| d.display().to_string()).collect();
         }
         for d in std::mem::take(&mut dirs) {
@@ -788,9 +798,23 @@ pub(crate) async fn clone_among(app: &App, repos: &[String]) -> Option<(String, 
 const HOME_DEPTH: usize = 3;
 const HOME_DIRS_MAX: usize = 4000;
 
+/// How long a start waits on the home folder's scan before it goes on
+/// without its clones (Arugula #1984).
+const HOME_SCAN_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The home folder's folders macOS guards (Arugula #1984): reading one
+/// waits on a privacy prompt that nobody at a headless machine answers, so
+/// a board start hung. A clone in one is still found by a pane working in
+/// it.
+#[cfg(target_os = "macos")]
+const HOME_GUARDED: &[&str] = &["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"];
+#[cfg(not(target_os = "macos"))]
+const HOME_GUARDED: &[&str] = &[];
+
 /// The git repositories under `home`, nearest first: folders holding a
-/// `.git`, up to [`HOME_DEPTH`] down, past hidden folders and build output.
-fn repos_under(home: &std::path::Path) -> Vec<std::path::PathBuf> {
+/// `.git`, up to [`HOME_DEPTH`] down, past hidden folders, build output and
+/// the home folder's own `guarded` ones.
+fn repos_under(home: &std::path::Path, guarded: &[&str]) -> Vec<std::path::PathBuf> {
     const SKIP: &[&str] = &["node_modules", "target", "Library", "vendor", "go"];
     let (mut found, mut read) = (vec![], 0);
     let mut level = vec![home.to_path_buf()];
@@ -802,10 +826,12 @@ fn repos_under(home: &std::path::Path) -> Vec<std::path::PathBuf> {
             }
             read += 1;
             let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            let at_home = dir == home;
             let mut subs: Vec<std::path::PathBuf> = entries
                 .flatten()
                 .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
                 .filter(|e| e.file_name().to_str().is_some_and(|n| !n.starts_with('.') && !SKIP.contains(&n)))
+                .filter(|e| !(at_home && e.file_name().to_str().is_some_and(|n| guarded.contains(&n))))
                 .map(|e| e.path())
                 .collect();
             subs.sort();
@@ -851,7 +877,26 @@ mod tests {
         }
         // A repo's own folders aren't looked in.
         std::fs::create_dir_all(home.join("src/site/inner/.git")).unwrap();
-        assert_eq!(repos_under(&home), [home.join("src").join("site"), home.join("dev").join("acme").join("widgets")]);
+        assert_eq!(
+            repos_under(&home, &[]),
+            [home.join("src").join("site"), home.join("dev").join("acme").join("widgets")]
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Arugula #1984: the home folder's guarded folders aren't read, there
+    /// only: a folder of that name deeper down is.
+    #[test]
+    fn repos_under_home_skip_its_guarded_folders() {
+        let home = std::env::temp_dir().join(format!("arugula-repos-guarded-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        for d in ["Desktop/w/.git", "Documents/x/.git", "dev/Desktop/.git", "src/y/.git"] {
+            std::fs::create_dir_all(home.join(d)).unwrap();
+        }
+        assert_eq!(
+            repos_under(&home, &["Desktop", "Documents"]),
+            [home.join("dev").join("Desktop"), home.join("src").join("y")]
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 
