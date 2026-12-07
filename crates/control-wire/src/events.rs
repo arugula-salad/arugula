@@ -209,6 +209,9 @@ const ISSUE: MatchField = m("issue", "the issue, iss_… or its #N in the projec
 const PROJECT: MatchField = m("project", "the project, prj_…");
 const PANE: MatchField = m("pane", "the pane or agent block, by its id");
 const REPO: MatchField = m("repo", "the linked repo, owner/name");
+/// A GitHub event's project is its repo's (Arugula #1957), so `scope` `zone`
+/// takes a github type: the repos linked to the zone's projects.
+const REPO_PROJECT: MatchField = m("project", "the project the repo is linked to, prj_…");
 const PR: MatchField = m("pr", "the pull request's number");
 const BRANCH: MatchField = m("branch", "the branch: a PR's head, or the one pushed to");
 const BY: MatchField = m("by", "the GitHub login of who did it");
@@ -216,8 +219,8 @@ const OUTSIDE: MatchField =
     m("outside", "true for a fork's PR or a non-member's: such an event matches only a watch that asks for it");
 const IDENT: MatchField = m("ident", "the Plane work item, as IDENT-N (such as ALL-2212)");
 const BOARD: MatchField = m("board", "the board, brd_…");
-const GITHUB_PR: &[MatchField] = &[REPO, PR, BRANCH, BY, OUTSIDE];
-const GITHUB_CHECKS: &[MatchField] = &[REPO, PR, BRANCH, OUTSIDE];
+const GITHUB_PR: &[MatchField] = &[REPO, REPO_PROJECT, PR, BRANCH, BY, OUTSIDE];
+const GITHUB_CHECKS: &[MatchField] = &[REPO, REPO_PROJECT, PR, BRANCH, OUTSIDE];
 const BASE: MatchField = m("base", "the branch it's to merge into");
 const BLOCK: MatchField = m("session", "the agent block, as <machine>/<pane>");
 const MACHINE: MatchField = m("machine", "the machine, by its id");
@@ -393,7 +396,7 @@ pub const CATALOG: &[EventType] = &[
     EventType {
         name: "github.pr.opened",
         meaning: "A pull request was opened on a linked GitHub repo.",
-        matches: &[REPO, PR, BRANCH, BASE, BY, OUTSIDE],
+        matches: &[REPO, REPO_PROJECT, PR, BRANCH, BASE, BY, OUTSIDE],
         home: Home::Cloud,
         power: Some("cloud.drive"),
     },
@@ -428,14 +431,19 @@ pub const CATALOG: &[EventType] = &[
     EventType {
         name: "github.merge_queue.added",
         meaning: "A pull request joined a linked repo's merge queue.",
-        matches: &[REPO, PR, m("position", "its place in the queue, when GitHub says")],
+        matches: &[REPO, REPO_PROJECT, PR, m("position", "its place in the queue, when GitHub says")],
         home: Home::Cloud,
         power: Some("cloud.drive"),
     },
     EventType {
         name: "github.merge_queue.removed",
         meaning: "A pull request left a linked repo's merge queue without merging, with GitHub's reason.",
-        matches: &[REPO, PR, m("reason", "GitHub's own word for why, such as failed_checks, merge_conflict or manual")],
+        matches: &[
+            REPO,
+            REPO_PROJECT,
+            PR,
+            m("reason", "GitHub's own word for why, such as failed_checks, merge_conflict or manual"),
+        ],
         home: Home::Cloud,
         power: Some("cloud.drive"),
     },
@@ -451,6 +459,7 @@ pub const CATALOG: &[EventType] = &[
         meaning: "A check run or commit status failed on a linked repo's commit, on any branch. A merge-group run's failure is one too, with the queued PR(s) in prs.",
         matches: &[
             REPO,
+            REPO_PROJECT,
             m("prs", "a pull request a merge-group run was for: its number"),
             m("sha", "the commit it ran on"),
             m("branches", "a branch it's on: its head's, or one of its PRs' bases"),
@@ -470,6 +479,7 @@ pub const CATALOG: &[EventType] = &[
         meaning: "A branch's checks pass again on its head after a check failed there: once per recovery, not on every green commit after it.",
         matches: &[
             REPO,
+            REPO_PROJECT,
             m("branch", "the branch, such as main"),
             m("sha", "its head, the commit that's green"),
             m("from", "the commit it went red on"),
@@ -481,21 +491,28 @@ pub const CATALOG: &[EventType] = &[
     EventType {
         name: "github.pr.reviewed",
         meaning: "A review was submitted on a linked repo's pull request.",
-        matches: &[REPO, PR, m("state", "approved, changes_requested, commented or dismissed"), BY, OUTSIDE],
+        matches: &[
+            REPO,
+            REPO_PROJECT,
+            PR,
+            m("state", "approved, changes_requested, commented or dismissed"),
+            BY,
+            OUTSIDE,
+        ],
         home: Home::Cloud,
         power: Some("cloud.drive"),
     },
     EventType {
         name: "github.pr.review_commented",
         meaning: "An inline review comment was made on a linked repo's pull request.",
-        matches: &[REPO, PR, BY, OUTSIDE],
+        matches: &[REPO, REPO_PROJECT, PR, BY, OUTSIDE],
         home: Home::Cloud,
         power: Some("cloud.drive"),
     },
     EventType {
         name: "github.push",
         meaning: "A branch of a linked GitHub repo was pushed to: its new head.",
-        matches: &[REPO, BRANCH, BY],
+        matches: &[REPO, REPO_PROJECT, BRANCH, BY],
         home: Home::Cloud,
         power: Some("cloud.drive"),
     },
@@ -504,6 +521,7 @@ pub const CATALOG: &[EventType] = &[
         meaning: "A release of a linked GitHub repo was published, a draft's included (once per release).",
         matches: &[
             REPO,
+            REPO_PROJECT,
             m("tag", "the release's tag, such as v1.2.0"),
             m("prerelease", "true for a release marked as a pre-release"),
             BY,
@@ -1218,6 +1236,10 @@ mod tests {
         assert!(lookup("github.pr.merged").unwrap().matches.iter().any(|f| f.name == "outside"));
         assert!(lookup("github.push").unwrap().matches.iter().any(|f| f.name == "branch"));
         assert!(lookup("github.pr.reopened").is_none());
+        // A GitHub event is its repo's project's, so a zone takes it (Arugula #1957).
+        for t in CATALOG.iter().filter(|t| t.name.starts_with("github.")) {
+            assert!(t.matches.iter().any(|f| f.name == "project"), "{}", t.name);
+        }
         assert_eq!(lookup("plane.issue.updated").unwrap().home, Home::Cloud);
         assert_eq!(lookup("board.closed").unwrap().power, Some("boards.read"));
         for name in ["session.needs_input", "session.idle"] {

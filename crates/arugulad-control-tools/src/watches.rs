@@ -618,6 +618,12 @@ fn wants_project(body: &WatchCreate) -> bool {
     {
         return false;
     }
+    // A GitHub event is its repo's project's (Arugula #1957): a watch on
+    // one follows every repo its owner can read, as it did before, unless
+    // it asks for a zone's, the zone of this project.
+    if t.name.starts_with("github.") {
+        return body.scope.is_some();
+    }
     // A subject named by its id (`iss_…`, `run_…`) is anywhere the owner can
     // read: limiting it to this project would keep it from ever firing. An
     // issue's `#N` means this project's, and no subject at all means the
@@ -1858,7 +1864,7 @@ mod tests {
         );
         assert_eq!(
             err(json!({ "event": "github.push", "match": { "pr": "1" } })),
-            "match pr: github.push matches on repo, branch, by"
+            "match pr: github.push matches on repo, project, branch, by"
         );
         let release = json!({ "event": "github.release.published", "match": { "repo": "o/r", "tag": "v1.2.0" } });
         assert_eq!(create_body(args(release)).unwrap().event.as_deref(), Some("github.release.published"));
@@ -1899,6 +1905,11 @@ mod tests {
         assert!(wants(json!({ "event": "board.wait.changed", "match": { "board": "brd_1" } })));
         assert!(!wants(json!({ "event": "board.wait.changed", "match": { "project": "prj_2" } })));
         assert!(!wants(json!({ "run": "run_1" })));
+        // GitHub's follow every repo its owner reads, unless a zone's (Arugula #1957).
+        assert!(!wants(json!({ "event": "github.pr.ready" })), "every linked repo, as before");
+        assert!(!wants(json!({ "event": "github.check.failed", "match": { "heads": "main" } })));
+        assert!(wants(json!({ "event": "github.pr.ready", "scope": "zone" })), "the zone is this project's");
+        assert!(!wants(json!({ "event": "github.pr.ready", "scope": "zone", "match": { "project": "prj_2" } })));
     }
 
     /// after is a number for events and a cursor for digest, and the watch
@@ -2023,6 +2034,15 @@ mod tests {
                 .starts_with("scope zone: match issue names one thing")
         );
         assert!(refused(json!({ "event": "machine.updated", "scope": "zone" })).contains("isn't matched by project"));
+        // A chief of staff's doorbells on GitHub take a zone: its projects' repos (Arugula #1957).
+        for (event, m) in [
+            ("github.pr.ready", json!({})),
+            ("github.check.failed", json!({ "heads": "main" })),
+            ("github.branch.green", json!({ "branch": "main" })),
+        ] {
+            let made = body(json!({ "event": event, "match": m, "standing": true, "scope": "zone" })).unwrap();
+            assert_eq!(made.scope.as_deref(), Some("zone"), "{event}");
+        }
         // Sent only with a zone, so a control from before takes the rest.
         let plain = serde_json::to_value(body(json!({ "event": "issue.closed" })).unwrap()).unwrap();
         assert!(plain.get("scope").is_none(), "{plain}");
