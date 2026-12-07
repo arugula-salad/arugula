@@ -327,12 +327,13 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
         )
         .unwrap();
     assert_eq!(asked["ask"], "prp_0", "{asked}");
-    // Arugula #1855: it names no machine, so the card names this one, the
-    // asking block's, for its lead: not the board's old lead's.
+    // Arugula #1988: it names no machine and no session, so the card names
+    // none either: control keeps a running lead where it is, and starts a
+    // board's first on the asking machine.
     let card = &f.asked("POST /api/daemon/projects/prj_1/proposals")[0];
     assert_eq!(
         card["proposal"],
-        json!({ "action": "run_board", "board": BOARD, "machine": here, "machines": ["mini"], "cap": 2,
+        json!({ "action": "run_board", "board": BOARD, "machines": ["mini"], "cap": 2,
             "why": "its plan is ready" })
     );
     assert_eq!((&card["session"], &card["pane"]), (&json!("Chief of staff"), &json!(chief)), "{card}");
@@ -387,7 +388,8 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
     assert_eq!(a["answer"], "approved", "{a}");
     let lead_block = a["block"].as_u64().unwrap();
     let said = a["said"].as_str().unwrap();
-    assert!(said.starts_with(&format!("started the board's lead %{lead_block}")), "{a}");
+    // Arugula #1988: by the name a run_board's session takes, and its slug.
+    assert!(said.starts_with(&format!("started the board's lead Lead · Launch (%{lead_block}, @lead-launch)")), "{a}");
     assert!(said.contains("it leads the board"), "{a}");
 
     // Under a start ticket for this machine's lead, and the board's lead now.
@@ -425,7 +427,7 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
     // Arugula #1788: the name the answer gives the lead is one an @mention
     // reaches it by, and so is the name it was started under; one that was
     // never its own reaches no one.
-    let given = said.split_once(" (").and_then(|(_, r)| r.split_once(") ")).map(|(n, _)| n).unwrap().to_owned();
+    let given = said.split_once(", @").and_then(|(_, r)| r.split_once(") ")).map(|(n, _)| n).unwrap().to_owned();
     assert_eq!(given, "lead-launch", "{a}");
     for (i, name) in [given.as_str(), "lead-brd1"].into_iter().enumerate() {
         let note = format!("Reach by name {i}?");
@@ -459,7 +461,9 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
         .unwrap();
     assert_eq!(asked["ask"], "prp_1", "{asked}");
     let card = &f.asked("POST /api/daemon/projects/prj_1/proposals")[1];
-    assert_eq!((&card["proposal"]["cap"], &card["proposal"]["machine"]), (&json!(3), &json!(here)), "{card}");
+    // A cap change names no machine (Arugula #1988): the lead stays where it
+    // runs.
+    assert_eq!((&card["proposal"]["cap"], card["proposal"].get("machine")), (&json!(3), None), "{card}");
     // The chief of staff tells the lead in the board's thread, which reaches
     // whoever leads the board, and its next prompt carries the approval.
     let told = "Jake approved the wider grant: 3 issue agents at once. Start the waiting rows.";
@@ -557,6 +561,8 @@ fn lead_this_board_makes_a_running_session_the_lead_and_a_new_one_takes_the_old_
     .unwrap();
     let card = &f.asked("POST /api/daemon/projects/prj_1/proposals")[0];
     assert_eq!(card["proposal"]["session"], "Feedback", "{card}");
+    // Arugula #1855: `me` leads from this machine, which the card names.
+    assert!(card["proposal"]["machine"].as_str().is_some_and(|m| !m.is_empty()), "{card}");
 
     // Approved: the grant is in, and it leads by its own pane, told so.
     f.granted.store(true, Ordering::SeqCst);
