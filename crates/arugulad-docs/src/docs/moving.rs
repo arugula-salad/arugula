@@ -50,6 +50,8 @@ struct Content {
     title: String,
     layout: DocLayout,
     entries: Vec<Entry>,
+    /// Each section's id as a number (`s3` is 3), in the outline's order.
+    numbers: Vec<u64>,
     /// Each picture's name and bytes.
     pictures: Vec<(String, Vec<u8>)>,
 }
@@ -168,16 +170,31 @@ fn read(dir: &Path) -> Result<Content, String> {
             .map_err(|e| format!("can't read the picture {}: {e}", a.name))?;
         pictures.push((a.name, bytes));
     }
-    Ok(Content { title, layout: meta.layout, entries, pictures })
+    let numbers = numbers(&entries)?;
+    Ok(Content { title, layout: meta.layout, entries, numbers, pictures })
 }
 
-/// The Doc's section ids as numbers (`s3` is 3), when they are s1…sN in
-/// some order, as `doc_outline` and `doc_add_section` leave them.
-fn numbers(entries: &[Entry]) -> Option<Vec<u64>> {
-    let n: Vec<u64> = entries.iter().map(|e| e.id.strip_prefix('s')?.parse().ok()).collect::<Option<_>>()?;
-    let mut sorted = n.clone();
+/// The Doc's section ids as numbers (`s3` is 3). They are s1…sN in some
+/// order, as `doc_outline` and `doc_add_section` leave them, since control
+/// numbers a team Doc's sections that way: ids that skip a number (from a
+/// `doc.json` edited by hand) are refused before control is asked anything
+/// (Arugula #1986), as the team Doc couldn't have them.
+fn numbers(entries: &[Entry]) -> Result<Vec<u64>, String> {
+    let n: Option<Vec<u64>> = entries.iter().map(|e| e.id.strip_prefix('s')?.parse().ok()).collect();
+    let mut sorted = n.clone().unwrap_or_default();
     sorted.sort_unstable();
-    sorted.iter().copied().eq(1..=n.len() as u64).then_some(n)
+    match n {
+        Some(n) if sorted.iter().copied().eq(1..=n.len() as u64) => Ok(n),
+        _ => {
+            let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+            Err(format!(
+                "its sections' ids ({}) skip a number, and a project's Doc numbers them s1 to s{}: \
+                 copy it into a new Doc (doc new) and move that; the Doc is as it was",
+                ids.join(", "),
+                ids.len()
+            ))
+        }
+    }
 }
 
 /// How many sections the POST makes (Arugula #1986): s1…sk, the longest
@@ -185,15 +202,14 @@ fn numbers(entries: &[Entry]) -> Option<Vec<u64>> {
 /// sections s1…sN in order and each one added next, so the rest are added
 /// one by one in id order, each at its place ([`place`]), and the team Doc
 /// ends with the Doc's ids: a section added with `add_section` after s1
-/// (an outline s1, s8, s2…s7) moves too. Ids of another form: all.
-fn made_first(entries: &[Entry]) -> usize {
-    let Some(n) = numbers(entries) else { return entries.len() };
+/// (an outline s1, s8, s2…s7) moves too.
+fn made_first(n: &[u64]) -> u64 {
     let at = |k: u64| n.iter().position(|&m| m == k);
     let mut k = 1;
-    while k < n.len() && at(k as u64 + 1) > at(k as u64) {
+    while (k as usize) < n.len() && at(k + 1) > at(k) {
         k += 1;
     }
-    k.min(n.len())
+    k.min(n.len() as u64)
 }
 
 /// Where section `i` of the outline goes among those made before it (the
@@ -211,15 +227,14 @@ fn place(entries: &[Entry], n: &[u64], i: usize) -> (Option<String>, Option<Stri
 /// answer. With its ids out of order, only the first sections
 /// ([`made_first`]): [`fill`] adds the rest.
 async fn make(cloud: &dyn Cloud, machine: &str, id: &str, to: &Target, c: &Content) -> Result<Value, String> {
-    let first = made_first(&c.entries) as u64;
-    let n = numbers(&c.entries);
+    let first = made_first(&c.numbers);
     let new = NewDoc {
         title: c.title.clone(),
         sections: c
             .entries
             .iter()
             .enumerate()
-            .filter(|(i, _)| n.as_ref().is_none_or(|n| n[*i] <= first))
+            .filter(|(i, _)| c.numbers[*i] <= first)
             .map(|(_, e)| NewSection { heading: e.heading.clone(), intent: e.intent.clone(), markdown: None })
             .collect(),
         layout: (!c.layout.is_doc()).then(|| c.layout.as_str().to_owned()),
@@ -237,27 +252,25 @@ async fn fill(cloud: &dyn Cloud, to: &Target, c: &Content, got: Value) -> Result
     let parse =
         |v: Value| serde_json::from_value::<DocView>(v).map_err(|e| format!("control's answer isn't a Doc: {e}"));
     let mut view = parse(got)?;
-    if let Some(n) = numbers(&c.entries) {
-        let first = made_first(&c.entries) as u64;
-        let mut rest: Vec<usize> = (0..n.len()).filter(|&i| n[i] > first).collect();
-        rest.sort_by_key(|&i| n[i]);
-        for i in rest {
-            let (before, after) = place(&c.entries, &n, i);
-            let e = &c.entries[i];
-            let w = DocWrite {
-                heading: Some(e.heading.clone()),
-                intent: Some(e.intent.clone()),
-                before,
-                after,
-                ..Default::default()
-            };
-            let body = serde_json::to_value(w).map_err(|e| e.to_string())?;
-            let got = cloud
-                .call("PUT", agent_project_doc(&to.project, &view.doc.id), Body::Json(body))
-                .await
-                .map_err(|err| format!("section {}: {}", e.id, err.sentence()))?;
-            view = parse(got)?;
-        }
+    let (n, first) = (&c.numbers, made_first(&c.numbers));
+    let mut rest: Vec<usize> = (0..n.len()).filter(|&i| n[i] > first).collect();
+    rest.sort_by_key(|&i| n[i]);
+    for i in rest {
+        let (before, after) = place(&c.entries, n, i);
+        let e = &c.entries[i];
+        let w = DocWrite {
+            heading: Some(e.heading.clone()),
+            intent: Some(e.intent.clone()),
+            before,
+            after,
+            ..Default::default()
+        };
+        let body = serde_json::to_value(w).map_err(|e| e.to_string())?;
+        let got = cloud
+            .call("PUT", agent_project_doc(&to.project, &view.doc.id), Body::Json(body))
+            .await
+            .map_err(|err| format!("section {}: {}", e.id, err.sentence()))?;
+        view = parse(got)?;
     }
     // A block's fills name sections by the ids it had, so the team Doc's
     // must be the same.
@@ -627,17 +640,40 @@ mod tests {
         let entries = |ids: &[u64]| -> Vec<Entry> { ids.iter().map(|n| entry(&format!("s{n}"))).collect() };
         let e = entries(&[1, 8, 2, 3, 4, 5, 6, 7]);
         let n = numbers(&e).unwrap();
-        assert_eq!(made_first(&e), 7);
+        assert_eq!(made_first(&n), 7);
         assert_eq!(place(&e, &n, 1), (None, Some("s1".into())));
         let e = entries(&[3, 1, 2]);
         let n = numbers(&e).unwrap();
-        assert_eq!(made_first(&e), 2);
+        assert_eq!(made_first(&n), 2);
         assert_eq!(place(&e, &n, 0), (Some("s1".into()), None));
-        assert_eq!(made_first(&entries(&[1, 2, 3])), 3);
-        assert_eq!(made_first(&entries(&[])), 0);
-        let odd = vec![entry("intro")];
-        assert!(numbers(&odd).is_none());
-        assert_eq!(made_first(&odd), 1, "ids of another form: all made with the Doc");
+        assert_eq!(made_first(&[1, 2, 3]), 3);
+        assert_eq!(made_first(&[]), 0);
+    }
+
+    /// Ids that skip a number (s1, s2, s5: a `doc.json` edited by hand) are
+    /// refused before control is asked anything, and the Doc stays as it was.
+    #[tokio::test]
+    async fn a_doc_whose_ids_skip_a_number_is_refused_before_control_is_asked() {
+        let state = temp("gap");
+        let (id, doc) = shown(&state).await;
+        doc.call("doc_add_section", json!({ "heading": "Later" })).await.unwrap();
+        let dir = library::dir(&state, &id).unwrap();
+        let outline = dir.join(crate::docs::OUTLINE);
+        let text = std::fs::read_to_string(&outline).unwrap().replace("\"s3\"", "\"s5\"");
+        std::fs::write(&outline, text).unwrap();
+        let before = tree(&dir);
+        let fake = Arc::new(Fake::default());
+
+        let e = move_doc(&state, fake.clone(), "dev_m", &id, &acme()).await.unwrap_err();
+        assert_eq!(
+            e,
+            "its sections' ids (s1, s2, s5) skip a number, and a project's Doc numbers them s1 to s3: \
+             copy it into a new Doc (doc new) and move that; the Doc is as it was"
+        );
+        assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+        assert_eq!(tree(&dir), before);
+        assert!(library::read_meta(&dir).unwrap().moved.is_none());
+        std::fs::remove_dir_all(state).unwrap();
     }
 
     /// A step that fails partway takes the half-made team Doc back down, and
