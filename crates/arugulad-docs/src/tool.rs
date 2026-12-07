@@ -79,6 +79,9 @@ pub struct DocNewArgs {
     /// Only your person sees it: kept on this machine, never the team's, even in a team's project.
     #[serde(default)]
     pub private: bool,
+    /// The project it is about, when that isn't the current one (a prj_ id): a team's, or your person's own personal one. The Doc is made there on Arugula and shows on its Overview.
+    #[serde(default)]
+    pub project: Option<String>,
 }
 
 fn default_layout() -> DocLayoutArg {
@@ -170,7 +173,7 @@ Every fence is checked before anything is written: a bad chart, tile, drawing or
 pub static DOC: &[Kind] = &[
     Kind {
         name: "new",
-        description: "Make a Doc and its outline (sections: heading, intent). Layout: tabs, or prototype (whole screen). When the current project (your block's, else your session's, else your clone's repo's, else the default) is a team's, a new Doc goes in it on Arugula; else it stays here. private: true keeps it here, for your person only.",
+        description: "Make a Doc and its outline. Layout: tabs, or prototype (whole screen). When the current project (your block's, else your session's, else your clone's repo's, else the default) is a team's, a new Doc goes in it on Arugula; else it stays here. private: true keeps it here, for your person only.",
         schema: schema_for_type::<DocNewArgs>,
         flag: None,
     },
@@ -270,6 +273,10 @@ fn run<'a>(call: &'a Call<'a>, kind: Option<&'static str>, args: Value) -> BoxFu
                 Ok(a) => doc_share(call, a).await,
                 Err(e) => Err(e),
             },
+            Some("move") if args["doc"].as_str().is_some_and(|d| d.starts_with("pdc_")) => match parse(args) {
+                Ok(a) => doc_move_team(call, a).await,
+                Err(e) => Err(e),
+            },
             Some("move") => call_of::<DocMove, Docs>(call, args).await,
             _ => Err(format!("doc kind {} isn't wired up", kind.unwrap_or("?"))),
         }
@@ -290,6 +297,9 @@ enum Home {
     /// A team machine that can't tell its project: its Docs are the team's,
     /// so none is made (the sentence says why).
     Refused(&'static str),
+    /// The project named can't hold it, or control couldn't say: none is
+    /// made (Arugula #1946).
+    Named(String),
 }
 
 /// Said when a team machine can't reach control to choose its project.
@@ -317,11 +327,30 @@ fn private_home(team_machine: bool) -> Home {
     if team_machine { Home::Refused(TEAM_PRIVATE) } else { Home::Library(None) }
 }
 
+/// A project `doc new` was given (Arugula #1946): the Doc is made in it, a
+/// team's or the owner's own personal one, never kept here instead.
+fn named_home(chosen: Result<Chosen, String>, owner: Option<&str>) -> Home {
+    match chosen.and_then(|c| crate::doc_ops::holds_docs(&c, owner).map(|()| c)) {
+        Ok(c) => Home::Team(c),
+        Err(why) => Home::Named(why),
+    }
+}
+
 /// `doc new`'s home for this call. Only the owner's own agents act as the
 /// owner in a team's project.
-async fn home(call: &Call<'_>, private: bool) -> Home {
+async fn home(call: &Call<'_>, private: bool, project: Option<&str>) -> Home {
+    let project = project.map(str::trim).filter(|p| !p.is_empty());
     if private {
+        if project.is_some() {
+            return Home::Refused("a private Doc is kept on this machine: leave project out");
+        }
         return private_home(call.app().control.is_team());
+    }
+    if let Some(p) = project {
+        if let Err(why) = call.owners_own("a project's Doc").await {
+            return Home::Named(why);
+        }
+        return named_home(call.chosen_project(Some(p)).await, call.app().control.account().as_deref());
     }
     if call.owners_own("a team's Doc").await.is_err() {
         return Home::Library(None);
@@ -344,10 +373,11 @@ async fn doc_new(call: &Call<'_>, a: DocNewArgs) -> Out {
         }
     }
     let (beside, host) = call.beside(a.beside.as_ref()).await?;
-    let kept = match home(call, a.private).await {
+    let kept = match home(call, a.private, a.project.as_deref()).await {
         Home::Team(chosen) => return doc_new_team(call, a.title, sections, layout, beside, host, chosen).await,
         Home::Library(why) => why,
         Home::Refused(why) => return Err(why.into()),
+        Home::Named(why) => return Err(format!("no Doc was made: {why}")),
     };
     let state = call.app().control.state_dir().to_owned();
     // Two doc new make two Docs: each is made here, before its block.
@@ -480,13 +510,88 @@ async fn doc_new_team(
     done(
         format!(
             "{}. Doc block %{block} with {} sections ({}): fill them in order with doc fill",
-            chosen.team_doc(),
+            made_in(&chosen),
             ids.len(),
             ids.join(", ")
         ),
         json!({ "block": block, "doc": id, "sections": sections, "home": "team", "project": chosen.id,
                 "link": view.link }),
     )
+}
+
+/// Where `doc new` made a project's Doc: a team's says its rule; the
+/// owner's personal one was named (Arugula #1946).
+fn made_in(chosen: &Chosen) -> String {
+    if chosen.team {
+        return chosen.team_doc();
+    }
+    let name = if chosen.name.is_empty() { &chosen.id } else { &chosen.name };
+    format!(
+        "A Doc in your person's personal project {name}, the one you named: show kind place, place overview {}, puts it on its Overview",
+        chosen.id
+    )
+}
+
+/// `doc move` of a team Doc (`pdc_…`) into the owner's own personal project
+/// (Arugula #1946): copied there with a new id and thread. Control lets an
+/// agent delete no team Doc, so the original stays until the person
+/// deletes it from its page, which the answer has the agent ask for.
+async fn doc_move_team(call: &Call<'_>, a: crate::doc_ops::DocMoveArgs) -> Out {
+    call.owners_own("moving a Doc to a project").await?;
+    let owner = call.app().control.account();
+    let to = call.chosen_project(a.project.as_deref()).await?;
+    crate::doc_ops::holds_docs(&to, owner.as_deref())?;
+    let to_name = if to.name.is_empty() { to.id.clone() } else { to.name.clone() };
+    if to.team {
+        return Err(format!(
+            "{} is a team Doc: doc move copies one only into your person's own personal project, and {to_name} is a team's",
+            a.doc
+        ));
+    }
+    let from = match a.from.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+        Some(f) => call.chosen_project(Some(f)).await?,
+        None => match open_in(call, &a.doc).await {
+            Some(p) => call.chosen_project(Some(&p)).await?,
+            None => call.chosen_project(None).await?,
+        },
+    };
+    if from.id == to.id {
+        return Err(format!("{} is in {to_name} already", a.doc));
+    }
+    let from_name = if from.name.is_empty() { from.id.clone() } else { from.name.clone() };
+    let cloud: Arc<dyn Cloud> = call.app().control.clone();
+    let target = crate::docs::moving::Target { project: to.id.clone(), name: to_name.clone() };
+    let (copy, original) = crate::docs::copying::copy_doc(&*cloud, &from.id, &a.doc, &target)
+        .await
+        .map_err(|e| format!("can't copy {} from {from_name}: {e}", a.doc))?;
+    let title = copy.doc.title.clone();
+    let original = original.unwrap_or_else(|| a.doc.clone());
+    let todo = json!({
+        "what": format!("Delete the old \"{title}\" Doc in {from_name}"),
+        "why": format!("It was copied to {to_name}; an agent can't delete a project's Doc."),
+        "how": format!("Open {original}, then ⋯ → Delete."),
+    });
+    done(
+        format!(
+            "Copied Doc {} from {from_name} to {to_name}: the copy is {} there (a new id and thread; comments stay on the original). The original stays in {from_name} until your person deletes it: add a to-do with todo kind add, as `todo` here gives it.",
+            a.doc, copy.doc.id
+        ),
+        json!({ "doc": a.doc, "from": from.id, "project": to.id, "project_name": to_name, "id": copy.doc.id,
+                "link": copy.link, "original": original, "original_stays": true, "todo": todo }),
+    )
+}
+
+/// The project a block here that shows the team Doc `doc` names.
+async fn open_in(call: &Call<'_>, doc: &str) -> Option<String> {
+    let blocks = crate::doc_ops::open_blocks_all(call.app()).await.remove(doc).unwrap_or_default();
+    for block in blocks {
+        if let Some(b) = call.app().mux.api(|r| Api::Block(block, r)).await.flatten()
+            && let Some(p) = b.config()["project"].as_str().filter(|p| !p.is_empty())
+        {
+            return Some(p.to_owned());
+        }
+    }
+    None
 }
 
 /// `doc list`: the library, and the team Docs open in blocks on this
@@ -682,7 +787,8 @@ async fn open_team(
     }
     call.owners_own("a team's Doc").await?;
     let chosen = call.chosen_project(None).await?;
-    if !chosen.team {
+    // A team's, or the owner's personal project's (Arugula #1946).
+    if crate::doc_ops::holds_docs(&chosen, call.app().control.account().as_deref()).is_err() {
         return Err(format!(
             "no Doc {doc} in the library: a team Doc opens in its team's context (a repo or issue of a team project, or a team machine)"
         ));
@@ -929,6 +1035,32 @@ mod tests {
         assert!(matches!(home_of(Ok(chosen(true, Rule::Linked("acme/app".into()))), false), Home::Team(_)));
         assert!(matches!(home_of(Ok(chosen(false, Rule::Personal)), false), Home::Library(None)));
         assert!(matches!(home_of(Ok(chosen(false, Rule::Linked("acme/app".into()))), false), Home::Library(None)));
+    }
+
+    /// Arugula #1946: a project `doc new` names is the Doc's home when it's a
+    /// team's or the owner's own personal one; another account's, or no
+    /// answer, makes nothing (never the library instead).
+    #[test]
+    fn a_named_project_holds_the_doc_when_its_a_team_or_the_owners_own() {
+        use arugulad_base::mcp::issues::Rule;
+        let personal = |person: Option<&str>| Chosen {
+            name: "Factorio mods".into(),
+            person: person.map(Into::into),
+            ..chosen(false, Rule::Asked)
+        };
+        assert!(matches!(named_home(Ok(chosen(true, Rule::Asked)), Some("a1")), Home::Team(_)));
+        let Home::Team(c) = named_home(Ok(personal(Some("a1"))), Some("a1")) else { panic!("the owner's own refused") };
+        assert_eq!(
+            made_in(&c),
+            "A Doc in your person's personal project Factorio mods, the one you named: show kind place, place overview prj_1, puts it on its Overview"
+        );
+        let Home::Named(why) = named_home(Ok(personal(Some("a2"))), Some("a1")) else { panic!("another's taken") };
+        assert!(why.contains("Factorio mods is someone else's personal project"), "{why}");
+        assert!(matches!(named_home(Ok(personal(Some("a1"))), None), Home::Named(_)), "a machine with no owner");
+        let Home::Named(why) = named_home(Ok(personal(None)), Some("a1")) else { panic!("an unknown person taken") };
+        assert!(why.contains("didn't say whose personal project"), "{why}");
+        let Home::Named(why) = named_home(Err("can't reach control".into()), Some("a1")) else { panic!("fell back") };
+        assert_eq!(why, "can't reach control");
     }
 
     /// Arugula #1649: `private` keeps a Doc in the library whatever the

@@ -252,6 +252,18 @@ export async function newShell(id: string, session: AppSession | null, place?: s
   return pane;
 }
 
+/** A Claude Code agent block on the reader's own machine `id`, with
+ * `config` (its prompt, title and work): its pane, or why not. As iPhone's
+ * New idea starts one there (Arugula #1818). */
+export async function newAgent(id: string, session: AppSession | null, config: Record<string, unknown>): Promise<number> {
+  const h = hostById(id, session);
+  if (!h || !up || h.owner || h.state !== "connected") throw new Error("its machine is offline");
+  const res = await up.machines.fleet.request(h.name, "POST", "/api/blocks", { type: "agent", config: { agent: "claude", ...config } });
+  const v = await res.json<{ block?: number; error?: string }>().catch(() => null);
+  if (!res.ok || typeof v?.block !== "number") throw new Error(v?.error ?? `${h.name} said ${res.status}`);
+  return v.block;
+}
+
 /** Whether machine `id` still has pane `pane` (a place's terminal pane,
  * Arugula #1863): null while the page doesn't hear from that machine. */
 export function shellHere(id: string, pane: number, session: AppSession | null): boolean | null {

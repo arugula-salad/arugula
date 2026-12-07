@@ -218,8 +218,10 @@ export interface PlatformApi {
    * go together (Arugula #1863), as a tab and its panes do in Machines:
    * `here` says whether a machine still has a pane (null while the page
    * doesn't hear from it), and `end` ends a shell of the reader's own
-   * machine that `place` started. */
-  machinePanes?: { watch(fn: () => void): () => void; list(): MachinePanes[]; newShell(machine: string, place?: string): Promise<number>; here?(machine: string, pane: number): boolean | null; end?(machine: string, pane: number, place: string): Promise<void> };
+   * machine that `place` started. `newAgent` starts a Claude Code agent
+   * block on one (its pane), as iPhone's New idea does on a machine
+   * (Arugula #1818). */
+  machinePanes?: { watch(fn: () => void): () => void; list(): MachinePanes[]; newShell(machine: string, place?: string): Promise<number>; newAgent?(machine: string, config: Record<string, unknown>): Promise<number>; here?(machine: string, pane: number): boolean | null; end?(machine: string, pane: number, place: string): Promise<void> };
   /** A pull request (`owner/repo#N`) opened as a forge block on one of the
    * reader's machines, to review it there (Arugula #1800): its machine and
    * pane; throws why not. A page with no machines leaves it out. */

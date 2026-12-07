@@ -151,7 +151,8 @@ watchKeyboard();
 // Your machines for Open anything (Arugula #1713), when a spec names them
 // (`window.__machines`): each is the suite's daemon, this page's origin, so
 // "New shell on …" starts a real shell as the app does, marked as its
-// place's; whether a shell is still there, and ending one, are the app's
+// place's, and New idea's agent block goes there too (#1818); whether a
+// shell is still there, and ending one, are the app's
 // own too (#1863).
 const named = (window as unknown as { __machines?: { machine: string; name: string }[] }).__machines;
 const app = appMachinePanes(() => null);
@@ -161,6 +162,7 @@ const machinePanes: PlatformApi["machinePanes"] = named && {
   end: app.end,
   list: () => named.map((m) => ({ ...m, panes: [] })),
   newShell: app.newShell,
+  newAgent: app.newAgent,
 };
 
 // In the frame, as app.html's root is (shared/frame.css).
