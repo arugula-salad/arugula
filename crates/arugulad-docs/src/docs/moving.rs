@@ -171,15 +171,56 @@ fn read(dir: &Path) -> Result<Content, String> {
     Ok(Content { title, layout: meta.layout, entries, pictures })
 }
 
+/// The Doc's section ids as numbers (`s3` is 3), when they are s1…sN in
+/// some order, as `doc_outline` and `doc_add_section` leave them.
+fn numbers(entries: &[Entry]) -> Option<Vec<u64>> {
+    let n: Vec<u64> = entries.iter().map(|e| e.id.strip_prefix('s')?.parse().ok()).collect::<Option<_>>()?;
+    let mut sorted = n.clone();
+    sorted.sort_unstable();
+    sorted.iter().copied().eq(1..=n.len() as u64).then_some(n)
+}
+
+/// How many sections the POST makes (Arugula #1986): s1…sk, the longest
+/// run from s1 that the outline has in order. Control numbers a Doc's
+/// sections s1…sN in order and each one added next, so the rest are added
+/// one by one in id order, each at its place ([`place`]), and the team Doc
+/// ends with the Doc's ids: a section added with `add_section` after s1
+/// (an outline s1, s8, s2…s7) moves too. Ids of another form: all.
+fn made_first(entries: &[Entry]) -> usize {
+    let Some(n) = numbers(entries) else { return entries.len() };
+    let at = |k: u64| n.iter().position(|&m| m == k);
+    let mut k = 1;
+    while k < n.len() && at(k as u64 + 1) > at(k as u64) {
+        k += 1;
+    }
+    k.min(n.len())
+}
+
+/// Where section `i` of the outline goes among those made before it (the
+/// ones numbered lower): after the nearest one above it, else before the
+/// nearest one below. `(before, after)`, as [`DocWrite`] takes them.
+fn place(entries: &[Entry], n: &[u64], i: usize) -> (Option<String>, Option<String>) {
+    let made = |j: &usize| n[*j] < n[i];
+    if let Some(j) = (0..i).rev().find(made) {
+        return (None, Some(entries[j].id.clone()));
+    }
+    ((i + 1..entries.len()).find(made).map(|j| entries[j].id.clone()), None)
+}
+
 /// The team Doc, made with its outline and where it's from: control's
-/// answer.
+/// answer. With its ids out of order, only the first sections
+/// ([`made_first`]): [`fill`] adds the rest.
 async fn make(cloud: &dyn Cloud, machine: &str, id: &str, to: &Target, c: &Content) -> Result<Value, String> {
+    let first = made_first(&c.entries) as u64;
+    let n = numbers(&c.entries);
     let new = NewDoc {
         title: c.title.clone(),
         sections: c
             .entries
             .iter()
-            .map(|e| NewSection { heading: e.heading.clone(), intent: e.intent.clone(), markdown: None })
+            .enumerate()
+            .filter(|(i, _)| n.as_ref().is_none_or(|n| n[*i] <= first))
+            .map(|(_, e)| NewSection { heading: e.heading.clone(), intent: e.intent.clone(), markdown: None })
             .collect(),
         layout: (!c.layout.is_doc()).then(|| c.layout.as_str().to_owned()),
         moved_from: Some(MovedFrom { machine: machine.to_owned(), doc: id.to_owned() }),
@@ -190,11 +231,34 @@ async fn make(cloud: &dyn Cloud, machine: &str, id: &str, to: &Target, c: &Conte
     cloud.call("POST", agent_project_docs(&to.project), Body::Json(body)).await.map_err(|e| e.sentence())
 }
 
-/// Its pictures, then each written section.
+/// The sections [`make`] left out, in id order, then its pictures, then
+/// each written section.
 async fn fill(cloud: &dyn Cloud, to: &Target, c: &Content, got: Value) -> Result<DocView, String> {
     let parse =
         |v: Value| serde_json::from_value::<DocView>(v).map_err(|e| format!("control's answer isn't a Doc: {e}"));
     let mut view = parse(got)?;
+    if let Some(n) = numbers(&c.entries) {
+        let first = made_first(&c.entries) as u64;
+        let mut rest: Vec<usize> = (0..n.len()).filter(|&i| n[i] > first).collect();
+        rest.sort_by_key(|&i| n[i]);
+        for i in rest {
+            let (before, after) = place(&c.entries, &n, i);
+            let e = &c.entries[i];
+            let w = DocWrite {
+                heading: Some(e.heading.clone()),
+                intent: Some(e.intent.clone()),
+                before,
+                after,
+                ..Default::default()
+            };
+            let body = serde_json::to_value(w).map_err(|e| e.to_string())?;
+            let got = cloud
+                .call("PUT", agent_project_doc(&to.project, &view.doc.id), Body::Json(body))
+                .await
+                .map_err(|err| format!("section {}: {}", e.id, err.sentence()))?;
+            view = parse(got)?;
+        }
+    }
     // A block's fills name sections by the ids it had, so the team Doc's
     // must be the same.
     let ids: Vec<&str> = view.sections.iter().map(|s| s.id.as_str()).collect();
@@ -370,8 +434,20 @@ mod tests {
                     ("PUT", Body::Json(v)) => {
                         let w: DocWrite = serde_json::from_value(v).unwrap();
                         let view = held.as_mut().unwrap();
-                        let s = view.sections.iter_mut().find(|s| Some(&s.id) == w.section.as_ref()).unwrap();
-                        (s.body, s.rev) = (w.markdown, s.rev + 1);
+                        if let Some(heading) = w.heading {
+                            // As the platform does: numbered next, at the place or the end.
+                            let id = format!("s{}", view.sections.len() + 1);
+                            let at = match (&w.before, &w.after) {
+                                (Some(b), _) => view.sections.iter().position(|s| &s.id == b).unwrap(),
+                                (_, Some(a)) => view.sections.iter().position(|s| &s.id == a).unwrap() + 1,
+                                _ => view.sections.len(),
+                            };
+                            let intent = w.intent.unwrap_or_default();
+                            view.sections.insert(at, Section { id, heading, intent, body: None, rev: 0 });
+                        } else {
+                            let s = view.sections.iter_mut().find(|s| Some(&s.id) == w.section.as_ref()).unwrap();
+                            (s.body, s.rev) = (w.markdown, s.rev + 1);
+                        }
                         view.doc.rev += 1;
                         Ok(serde_json::to_value(view.clone()).unwrap())
                     }
@@ -505,6 +581,63 @@ mod tests {
         assert_eq!(move_doc(&state, fake.clone(), "dev_m", &id, &acme()).await.unwrap(), at);
         assert_eq!(fake.calls().len(), n);
         std::fs::remove_dir_all(state).unwrap();
+    }
+
+    /// Arugula #1986: a section added after s1 makes the outline s1, s3, s2.
+    /// The team Doc has the same outline, ids and content, so the old
+    /// block's next fill by id lands in the section it named.
+    #[tokio::test]
+    async fn a_doc_whose_ids_are_out_of_order_moves_with_its_ids() {
+        let state = temp("order");
+        let (id, doc) = shown(&state).await;
+        let added = doc.call("doc_add_section", json!({ "heading": "Middle", "intent": "how", "after": "s1" })).await;
+        assert_eq!(added.unwrap()["section"], "s3");
+        doc.call("doc_fill", json!({ "section": "s3", "markdown": "Mid" })).await.unwrap();
+        let fake = Arc::new(Fake::default());
+
+        move_doc(&state, fake.clone(), "dev_m", &id, &acme()).await.unwrap();
+        let new = fake.new.lock().unwrap().clone().unwrap();
+        let made: Vec<_> = new.sections.iter().map(|s| s.heading.as_str()).collect();
+        assert_eq!(made, ["Goal", "Risks"], "s1 and s2 made with the Doc, s3 added");
+        let view = fake.view.lock().unwrap().clone().unwrap();
+        let got: Vec<_> = view
+            .sections
+            .iter()
+            .map(|s| (s.id.as_str(), s.heading.as_str(), s.intent.as_str(), s.body.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("s1", "Goal", "why", Some("First ![a dot](assets/dot.png)")),
+                ("s3", "Middle", "how", Some("Mid")),
+                ("s2", "Risks", "", None),
+            ]
+        );
+        doc.call("doc_fill", json!({ "section": "s2", "markdown": "Late" })).await.unwrap();
+        assert_eq!(fake.body(2).as_deref(), Some("Late"), "Risks, as the agent knew it");
+        std::fs::remove_dir_all(state).unwrap();
+    }
+
+    /// The issue's outline, s1, s8, s2…s7: s1…s7 made with the Doc, then s8
+    /// added after s1. Lower ids added later go before the first one made
+    /// when nothing made is above them.
+    #[test]
+    fn sections_out_of_order_are_added_in_id_order_at_their_place() {
+        let entry = |id: &str| Entry { id: id.into(), heading: id.into(), intent: String::new(), body: None, rev: 0 };
+        let entries = |ids: &[u64]| -> Vec<Entry> { ids.iter().map(|n| entry(&format!("s{n}"))).collect() };
+        let e = entries(&[1, 8, 2, 3, 4, 5, 6, 7]);
+        let n = numbers(&e).unwrap();
+        assert_eq!(made_first(&e), 7);
+        assert_eq!(place(&e, &n, 1), (None, Some("s1".into())));
+        let e = entries(&[3, 1, 2]);
+        let n = numbers(&e).unwrap();
+        assert_eq!(made_first(&e), 2);
+        assert_eq!(place(&e, &n, 0), (Some("s1".into()), None));
+        assert_eq!(made_first(&entries(&[1, 2, 3])), 3);
+        assert_eq!(made_first(&entries(&[])), 0);
+        let odd = vec![entry("intro")];
+        assert!(numbers(&odd).is_none());
+        assert_eq!(made_first(&odd), 1, "ids of another form: all made with the Doc");
     }
 
     /// A step that fails partway takes the half-made team Doc back down, and
