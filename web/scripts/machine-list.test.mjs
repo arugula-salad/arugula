@@ -93,9 +93,12 @@ test("pinned sessions first, in pin order, and not again under their machine", (
   assert.deepEqual(pinnedCards(machines, [], (m) => m.id).machines, machines);
 });
 
+// "Needs you" is Needs you's own count, passed in, so the line and the
+// list below it agree (Arugula #1718).
 test("the stats line", () => {
   const h = host("mini", [[1, null, [[10, [1, 2]]]], [2, null, [[11, [3]]]]]);
-  const { machines } = machineSections([h], [pane("mini", 1, { attention: "needs_input" }), pane("mini", 2), pane("mini", 3)]);
-  assert.equal(statsLine(1, machines[0].sessions), "1 machine · 2 sessions · 3 panes · 1 needs you");
-  assert.equal(statsLine(2, []), "2 machines · 0 sessions · 0 panes");
+  const { machines } = machineSections([h], [pane("mini", 1), pane("mini", 2), pane("mini", 3)]);
+  assert.equal(statsLine(1, machines[0].sessions, 1), "1 machine · 2 sessions · 3 panes · 1 needs you");
+  assert.equal(statsLine(1, machines[0].sessions, 2), "1 machine · 2 sessions · 3 panes · 2 need you");
+  assert.equal(statsLine(2, [], 0), "2 machines · 0 sessions · 0 panes");
 });
