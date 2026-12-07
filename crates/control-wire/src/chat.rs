@@ -292,14 +292,20 @@ pub fn chat_room_call(room: &str) -> String {
 pub struct ChatCallTicket {
     /// LiveKit's address, `wss://…`.
     pub url: String,
+    /// The LiveKit room: one per chat room.
+    pub room: String,
     pub token: String,
-    /// This join's identity in the call: `acct:<account>:<join id>` (a
-    /// character's `chr:<character>:<join id>`), a new one for each join,
-    /// so a person on two tabs or devices is two joins and neither takes
-    /// the other's place (LiveKit's DUPLICATE_IDENTITY, which #1900's live
-    /// test hit). The token's name is the person's, and its metadata
-    /// `{"kind": "acct" | "chr", "id": …}`, so a page shows each one once.
+    /// This join's identity in the call, a new one for each join
+    /// (`account:<account>:<8 hex>`, a character's `character:<chr_…>:<8
+    /// hex>`), so a person on two tabs or devices is two joins and neither
+    /// takes the other's place (LiveKit's DUPLICATE_IDENTITY, which #1900's
+    /// live test hit). Don't parse it: the token's metadata says whose it
+    /// is, `{"kind": "account" | "character", "id": …}` (with `account`
+    /// for a person, `owner` for a character), and a page groups joins by
+    /// that.
     pub identity: String,
+    /// The name the join is shown by.
+    pub name: String,
     /// When the token stops admitting a join, in ms since the epoch.
     pub expires_at: i64,
     /// What's said on the call is transcribed into the room (aru-146): the

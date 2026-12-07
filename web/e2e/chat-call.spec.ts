@@ -7,8 +7,8 @@
 // On chat's fixture page (chat-page.tsx, a fake control) with a real
 // LiveKit: a local `livekit-server`, no real keys. It runs with a key and
 // secret made for the run, passed in its environment, and this spec mints
-// the tokens control would (#1920's: `acct:<account>:<join id>`, one per
-// join, and the kind and id in the metadata). Chrome's fake microphone (a beep) is each
+// the tokens control would (cloud#521's: an identity per join, and whose it
+// is in the metadata, `{kind, id, account, zone, chat_room}`). Chrome's fake microphone (a beep) is each
 // browser's. Skipped where `livekit-server` isn't installed (`brew install
 // livekit`, or LIVEKIT_SERVER=path).
 
@@ -132,15 +132,15 @@ const lkRoom = (room: string) => `e2e-${RUN}-${room}`;
 async function person(browser: Browser, account: string, name: string, joins: string[] = [], transcribed = true): Promise<Page> {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ["microphone"] });
   await context.exposeFunction("__fxCall", (room: string) => {
-    const identity = `acct:${account}:${randomBytes(4).toString("hex")}`;
+    const identity = `account:${account}:${randomBytes(4).toString("hex")}`;
     joins.push(identity);
     const token = jwt({
       sub: identity,
       name,
-      metadata: JSON.stringify({ kind: "acct", id: account, zone: "tm_1" }),
+      metadata: JSON.stringify({ kind: "account", id: account, account, zone: "team:tm_1", chat_room: room }),
       video: { room: lkRoom(room), roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: false, canPublishSources: ["microphone"] },
     });
-    return { url, token, identity, expires_at: Date.now() + 600_000, transcribed };
+    return { url, room: lkRoom(room), token, identity, name, expires_at: Date.now() + 600_000, transcribed };
   });
   const page = await context.newPage();
   const body = await fixturePage("./chat-page.tsx", { appLast: true });

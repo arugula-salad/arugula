@@ -16,25 +16,21 @@ export interface CallPerson {
   joins: number;
 }
 
-/** Whose a participant is: an account, or a character (`agent`). Control
- * (#1920) names each join `acct:<account>:<join id>` or `chr:<character>:<join
- * id>`, with the kind and id in its metadata; an older or other token may
- * say `{"account": …}`, or have only `<account>:<join id>`. */
-export function whoseJoin(identity: string, metadata?: string, attributes?: Record<string, string>): { id: string; agent: boolean } {
-  if (attributes?.account) return { id: attributes.account, agent: false };
+/** Whose a participant is: an account, or a character (`agent`), as its
+ * token's metadata says (#1920: `{"kind": "account" | "character", "id":
+ * …}`). The identity is never parsed: one without metadata is a join of
+ * its own. */
+export function whoseJoin(identity: string, metadata?: string): { id: string; agent: boolean } {
   if (metadata) {
     try {
-      const m = JSON.parse(metadata) as { account?: unknown; kind?: unknown; id?: unknown };
+      const m = JSON.parse(metadata) as { kind?: unknown; id?: unknown; account?: unknown };
+      if (typeof m.id === "string" && m.id && (m.kind === "account" || m.kind === "character")) return { id: m.id, agent: m.kind === "character" };
       if (typeof m.account === "string" && m.account) return { id: m.account, agent: false };
-      if (typeof m.id === "string" && m.id && (m.kind === "acct" || m.kind === "chr")) return { id: m.id, agent: m.kind === "chr" };
     } catch {
-      // Not ours: the identity says.
+      // Not ours: a join of its own.
     }
   }
-  const parts = identity.split(":");
-  if (parts.length >= 3 && (parts[0] === "acct" || parts[0] === "chr")) return { id: parts.slice(1, -1).join(":"), agent: parts[0] === "chr" };
-  const at = identity.lastIndexOf(":");
-  return { id: at > 0 ? identity.slice(0, at) : identity, agent: false };
+  return { id: identity, agent: false };
 }
 
 /** One join, as LiveKit says it. */

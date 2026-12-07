@@ -4,25 +4,23 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { endedWords, peopleOf, whoseJoin } from "../src/shared/chat/call-people.ts";
 
-const join = (identity, name, more = {}) => ({ identity, account: whoseJoin(identity).id, agent: whoseJoin(identity).agent, name, me: false, muted: false, speaking: false, ...more });
+const meta = (kind, id) => JSON.stringify({ kind, id, zone: "team:tm_1", chat_room: "ch_1" });
+const join = (identity, name, metadata, more = {}) => ({ identity, account: whoseJoin(identity, metadata).id, agent: whoseJoin(identity, metadata).agent, name, me: false, muted: false, speaking: false, ...more });
 
-test("a join is whose its metadata says, else its identity's", () => {
-  assert.deepEqual(whoseJoin("acct:acct_a:1f2e", JSON.stringify({ kind: "acct", id: "acct_a", zone: "tm_1" })), { id: "acct_a", agent: false });
-  assert.deepEqual(whoseJoin("chr:chr_9:1f2e", JSON.stringify({ kind: "chr", id: "chr_9", owner: "acct_a" })), { id: "chr_9", agent: true });
-  assert.deepEqual(whoseJoin("acct:acct_a:1f2e"), { id: "acct_a", agent: false });
-  assert.deepEqual(whoseJoin("chr:chr_9:1f2e", "not json"), { id: "chr_9", agent: true });
-  assert.deepEqual(whoseJoin("x:1f2e", JSON.stringify({ account: "acct_z" })), { id: "acct_z", agent: false });
-  assert.deepEqual(whoseJoin("x:1f2e", "", { account: "acct_y" }), { id: "acct_y", agent: false });
-  assert.deepEqual(whoseJoin("acct_a:1f2e"), { id: "acct_a", agent: false });
-  assert.deepEqual(whoseJoin("acct_a"), { id: "acct_a", agent: false });
+test("a join is whose its metadata says; the identity is never parsed", () => {
+  assert.deepEqual(whoseJoin("account:acct_a:1f2e3d4c", JSON.stringify({ kind: "account", id: "acct_a", account: "acct_a", zone: "team:tm_1" })), { id: "acct_a", agent: false });
+  assert.deepEqual(whoseJoin("character:chr_9:1f2e3d4c", JSON.stringify({ kind: "character", id: "chr_9", owner: "acct_a" })), { id: "chr_9", agent: true });
+  assert.deepEqual(whoseJoin("x", JSON.stringify({ account: "acct_z" })), { id: "acct_z", agent: false });
+  assert.deepEqual(whoseJoin("account:acct_a:1f2e3d4c"), { id: "account:acct_a:1f2e3d4c", agent: false });
+  assert.deepEqual(whoseJoin("account:acct_a:1f2e3d4c", "not json"), { id: "account:acct_a:1f2e3d4c", agent: false });
 });
 
 test("one person on two tabs is one person with two joins: muted only if both are, talking if either is", () => {
   const people = peopleOf([
-    join("acct:acct_b:1", "Jake"),
-    join("acct:acct_a:1", "Sam", { me: true, muted: true }),
-    join("acct:acct_a:2", "Sam", { speaking: true }),
-    join("chr:chr_c:1", "Ava", { muted: true }),
+    join("account:acct_b:00000001", "Jake", meta("account", "acct_b")),
+    join("account:acct_a:00000001", "Sam", meta("account", "acct_a"), { me: true, muted: true }),
+    join("account:acct_a:00000002", "Sam", meta("account", "acct_a"), { speaking: true }),
+    join("character:chr_c:00000001", "Ava", meta("character", "chr_c"), { muted: true }),
   ]);
   assert.deepEqual(
     people.map((p) => [p.account, p.me, p.joins, p.muted, p.speaking]),

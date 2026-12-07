@@ -8,8 +8,8 @@
 //
 // What #1900's live test asked of it:
 // - one person on two tabs or devices is two joins, never a silent kick:
-//   control gives each join its own identity (`acct:<account>:<join id>`), and
-//   the bar shows the person once (`people`);
+//   control gives each join its own identity, and the bar shows the person
+//   once, by the token's metadata (`people`);
 // - a disconnect is loud: its reason in words and a Rejoin (`ended`);
 // - a browser that blocks playback until a click says so (`blocked`), and
 //   `startAudio` from that click plays the call;
@@ -99,7 +99,7 @@ export async function joinCall(room: string): Promise<void> {
   let connected = false;
   const joinOf = (p: Participant, me: boolean, speaking: Set<string>): CallJoin => {
     const mic = p.getTrackPublication(Track.Source.Microphone);
-    const whose = whoseJoin(p.identity, p.metadata, p.attributes);
+    const whose = whoseJoin(p.identity, p.metadata);
     return {
       identity: p.identity,
       account: whose.id,
