@@ -600,10 +600,17 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
       ) : action === "start" ? (
         <>
           {issue && (
-            <p class="session-card-line session-ask-question" data-proposal-issue={issue.number}>
-              <a href={issueHref!}>
-                #{issue.number} {issue.title}
-              </a>
+            <p class="session-card-line session-ask-question" data-proposal-issue={issue.ident ?? issue.number}>
+              {/* A Plane item (Arugula #1857) by its IDENT-N: no issue page here draws it. */}
+              {issue.ident ? (
+                <>
+                  {issue.ident} {issue.title}
+                </>
+              ) : (
+                <a href={issueHref!}>
+                  #{issue.number} {issue.title}
+                </a>
+              )}
             </p>
           )}
           {p.repo && (

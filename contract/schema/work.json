@@ -4221,7 +4221,7 @@
       "description": "What an agent session asks its asker to approve (Arugula #1278): it\ndoes nothing itself. The proposal is an ask in their staff room\n(`via` `ask:prp_…`) that mentions them, so it's under Needs you and\npushed to their phone; **Approve** does it as them, through the same\npath their own press would take, and **Deny** drops it. Either way\n`ask.answered` tells the session. Chat never approves it.",
       "oneOf": [
         {
-          "description": "An agent session on one of the project's native issues, as\n**Agent on this** starts one: on the box the project's pool picks,\nin `repo` when it's given, told `prompt` (by default, to work on\nthe issue).",
+          "description": "An agent session on one of the project's native issues, as\n**Agent on this** starts one: on the box the project's pool picks,\nin `repo` when it's given, told `prompt` (by default, to work on\nthe issue). Or (Arugula #1857) on a Plane item of the project,\nnamed by `item`.",
           "properties": {
             "action": {
               "const": "start",
@@ -4234,7 +4234,15 @@
                 "null"
               ]
             },
+            "item": {
+              "description": "What control finds instead of `number` (Arugula #1857): a Plane\nitem, as `IDENT-N` in capitals (`ALL-2212`) or its `fi_…` id, or\na native issue by its `iss_…` id. None: the native issue\n`number`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "number": {
+              "description": "The native issue, `#N`. 0 with `item`: a control from before\n`item` finds no #0 and refuses the card, so it never starts on\nanother issue.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"

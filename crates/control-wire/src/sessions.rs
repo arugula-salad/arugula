@@ -788,9 +788,19 @@ pub enum Proposal {
     /// An agent session on one of the project's native issues, as
     /// **Agent on this** starts one: on the box the project's pool picks,
     /// in `repo` when it's given, told `prompt` (by default, to work on
-    /// the issue).
+    /// the issue). Or (Arugula #1857) on a Plane item of the project,
+    /// named by `item`.
     Start {
+        /// The native issue, `#N`. 0 with `item`: a control from before
+        /// `item` finds no #0 and refuses the card, so it never starts on
+        /// another issue.
         number: u64,
+        /// What control finds instead of `number` (Arugula #1857): a Plane
+        /// item, as `IDENT-N` in capitals (`ALL-2212`) or its `fi_…` id, or
+        /// a native issue by its `iss_…` id. None: the native issue
+        /// `number`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<String>,
         #[serde(default)]
         prompt: Option<String>,
         #[serde(default)]
@@ -1196,10 +1206,18 @@ pub struct RunCheckout {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ProposalIssue {
-    /// `iss_…`.
+    /// `iss_…`; a Plane item's (`ident`) is its mirror's `fi_…`.
     pub id: String,
+    /// The native issue's number; a Plane item's is its sequence number
+    /// in its Plane project (2212 of `ALL-2212`).
     pub number: u64,
     pub title: String,
+    /// A Plane item (Arugula #1857): its `IDENT-N`, such as `ALL-2212`,
+    /// which the card shows and the started agent works on. None: a
+    /// native issue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ident: Option<String>,
 }
 
 /// One of [`ChatProposal::sessions`].
@@ -1823,7 +1841,24 @@ mod tests {
     #[test]
     fn a_proposal_says_what_it_would_do() {
         let p: Proposal = serde_json::from_value(serde_json::json!({ "action": "start", "number": 1392 })).unwrap();
-        assert_eq!(p, Proposal::Start { number: 1392, prompt: None, repo: None, agent: None, why: String::new() });
+        assert_eq!(
+            p,
+            Proposal::Start { number: 1392, item: None, prompt: None, repo: None, agent: None, why: String::new() }
+        );
+        assert_eq!(serde_json::to_value(&p).unwrap().get("item"), None, "a native start says no item");
+        // Arugula #1857: a Plane item's start, number 0 for a control that
+        // reads no item.
+        let plane = Proposal::Start {
+            number: 0,
+            item: Some("ALL-2212".into()),
+            prompt: None,
+            repo: None,
+            agent: None,
+            why: "next".into(),
+        };
+        let v = serde_json::to_value(&plane).unwrap();
+        assert_eq!((v["number"].as_u64(), v["item"].as_str()), (Some(0), Some("ALL-2212")));
+        assert_eq!(serde_json::from_value::<Proposal>(v).unwrap(), plane);
         let p: Proposal =
             serde_json::from_value(serde_json::json!({ "action": "close", "sessions": ["ses_a"], "why": "idle" }))
                 .unwrap();
