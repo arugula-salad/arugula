@@ -1,6 +1,6 @@
 ---
 section: Fixed
 title: Raising a board's cap keeps its lead where it runs
-line: When an agent asks to change a board's cap or machines and names no lead or machine, the board's lead keeps running where it is, rather than a new lead starting on the asking agent's machine. A new lead is called by the name run_board takes, like "Lead · Launch".
+line: An agent's card that only changes a board's cap or machines keeps its lead running where it is, instead of starting a new one on the agent's machine.
 headline: no
 ---
