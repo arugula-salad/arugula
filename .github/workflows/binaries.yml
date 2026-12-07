@@ -56,8 +56,8 @@ jobs:
         run: cd web && pnpm install --frozen-lockfile
       # `just check`'s web-paths, which no workflow ran (#1989): about 3 s.
       # Left out of web/package.json's paths until their rows put them back:
-      # app-session and open-outside (#1990); machine-list, needs-you and
-      # local-key (#1991); chat-files and prototype-kit (#1992).
+      # machine-list, needs-you and local-key (#1991); chat-files and
+      # prototype-kit (#1992).
       - name: web's path tests (pnpm run paths)
         run: cd web && pnpm run paths
       - name: THIRD_PARTY.md is current

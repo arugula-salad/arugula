@@ -15,7 +15,7 @@
 //   *Attach file…* (M70). They're in ui/keys.ts's table.
 
 import type { ChatRoom } from "./proto.gen";
-import { dockBadge } from "./chat/unread";
+import { dockBadge } from "./chat/unread.ts";
 
 /** `signedIn`: whether the app is signed in to the machine's control
  * (#1580); absent from apps before it. `platform`: "windows" since DK5
