@@ -302,7 +302,7 @@ test.describe("on a computer", () => {
     await startsWithProjectGrants(page, { kind: "personal", account: "a1" });
   });
 
-  test("Start in a team project its machine has no grants over asks the same, while TEAM_PROJECT_GRANTS is on (Arugula #1944)", async ({ page }) => {
+  test("Start in a team project its machine has no grants over asks the same, for that project only (Arugula #1944, #1978)", async ({ page }) => {
     test.skip(!TEAM_PROJECT_GRANTS, "a team project's Start asks for the DM grants alone until that's decided");
     await startsWithProjectGrants(page, { kind: "team", id: "t", name: "Crew" });
   });

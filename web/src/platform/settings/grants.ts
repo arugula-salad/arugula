@@ -58,9 +58,9 @@ export function dmPowersMissing(grants: Grant[], machine: string): string[] {
 }
 
 /** Whether the chief of staff's Start also asks for a team project's
- * grants (Arugula #1944), as it does a personal project's. Off until that's
- * decided: on a team's project it asks for the DM ones alone, as before. */
-export const TEAM_PROJECT_GRANTS = false;
+ * grants (Arugula #1944), as it does a personal project's: on the same
+ * card, over that team project only (Arugula #1978). */
+export const TEAM_PROJECT_GRANTS = true;
 
 /** The conversation powers over `project` that `machine` hasn't been
  * given: its chief of staff reads the project as its owner's agent when
