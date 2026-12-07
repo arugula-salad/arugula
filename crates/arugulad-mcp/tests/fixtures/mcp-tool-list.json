@@ -489,7 +489,7 @@
           },
           "machine": {
             "default": null,
-            "description": "run_board: the machine its lead runs on, by name or id. Default:\nthis one.",
+            "description": "run_board: the machine its lead runs on, by name or id. Default:\nthis one for session me or new; the board's lead's for the lead\n(session left out, or its name); else this one.",
             "type": [
               "string",
               "null"

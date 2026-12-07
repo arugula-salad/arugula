@@ -95,7 +95,8 @@ pub struct AskApprovalArgs {
     #[serde(default)]
     pub board: Option<String>,
     /// run_board: the machine its lead runs on, by name or id. Default:
-    /// this one.
+    /// this one for session me or new; the board's lead's for the lead
+    /// (session left out, or its name); else this one.
     #[serde(default)]
     pub machine: Option<String>,
     /// run_board: who leads: `me` (you), another session running on its
@@ -537,9 +538,13 @@ pub(crate) async fn ask_approval(c: &Call<'_>, a: AskApprovalArgs) -> Out {
     if let Proposal::Start { repo, .. } = &mut proposal {
         *repo = arugulad_base::approvals::start_place(c.app(), &session, me, &project, vec![], true).await?.1;
     }
-    // Arugula #1855: a run_board naming no machine leads from this one, as
-    // its card then says, never the board's old lead's machine.
-    if let Proposal::RunBoard { machine: m @ None, .. } = &mut proposal {
+    // Arugula #1855: a run_board that makes this block or a new session the
+    // lead, naming no machine, leads from this one, as its card then says.
+    // One that keeps the board's lead, or names another session, names none
+    // (Arugula #1988): control keeps a running lead where it is.
+    if let Proposal::RunBoard { machine: m @ None, session: Some(s), .. } = &mut proposal
+        && (*s == session || s == RUN_BOARD_NEW)
+    {
         *m = c.app().control.enrolled().map(|e| e.saved.cert.device.clone());
     }
     let conversation = arugulad_base::agent_mentions::asking(c.app(), me).await;

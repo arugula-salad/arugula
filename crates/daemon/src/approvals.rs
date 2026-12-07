@@ -639,16 +639,19 @@ async fn new_lead(
         user_settings: true,
         ..Default::default()
     };
-    // Arugula #1788: the name an @mention of the lead reaches it by is its
-    // title's slug, not the session name it was started under.
-    let mention = crate::agent_mentions::slug(ask.title.as_deref().unwrap_or_default());
+    // Arugula #1788, #1988: the lead is named by its title, the name a
+    // run_board's `session` takes, with the slug an @mention reaches it by;
+    // never the session name it was started under (a worktree's slug).
     let ask_title = ask.title.clone();
     let started = crate::ladder::start(app, ask).await?;
     let session = ask_title.unwrap_or_else(|| started.session.clone());
-    let name = if mention.is_empty() { started.session.clone() } else { mention };
     let said = format!(
-        "started the board's lead %{} ({name}) on {} in {}: {}",
-        started.block, started.machine, started.cwd, started.said
+        "started the board's lead {session} (%{}, @{}) on {} in {}: {}",
+        started.block,
+        crate::agent_mentions::slug(&session),
+        started.machine,
+        started.cwd,
+        started.said
     );
     Ok((said, started.block, session))
 }
