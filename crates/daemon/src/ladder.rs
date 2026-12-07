@@ -61,6 +61,9 @@ pub struct Ask {
     pub issue: Option<String>,
     pub recipe: Option<String>,
     pub repo: Option<String>,
+    /// The caller's folder, in a clone of `repo` (Arugula #1984): a start
+    /// here works in that clone, before it looks anywhere else.
+    pub cwd: Option<String>,
     pub prompt: String,
     pub session: Option<String>,
     /// Its block's title, which its lead and its row's hold go by; default
@@ -295,6 +298,7 @@ async fn send(
     target: Option<crate::peer::Machine>,
     here: &str,
 ) -> Result<LadderStarted, String> {
+    let cwd = ask.cwd;
     let start = LadderStart {
         ticket: ticket.ticket,
         board: ask.board,
@@ -313,7 +317,7 @@ async fn send(
     };
     let Some(m) = target else {
         let claims = app.control.check_start_ticket(&start.ticket).await.map_err(|why| format!("the ticket: {why}"))?;
-        return start_here(app, claims, start, here, app.hosts.name()).await.map_err(|(_, why)| why);
+        return start_here(app, claims, start, here, app.hosts.name(), cwd.as_deref()).await.map_err(|(_, why)| why);
     };
     let body = serde_json::to_value(&start).map_err(|e| e.to_string())?;
     let (status, bytes) = crate::peer::request(&app.control, &m, "POST", START_PATH, Some(&body), &[])
@@ -364,7 +368,7 @@ pub async fn start_post(
         Some(_) => machine_name(&app, &from).await.unwrap_or(from_name),
         None => from_name,
     };
-    match start_here(&app, claims, s, &from, &name).await {
+    match start_here(&app, claims, s, &from, &name, None).await {
         Ok(started) => Json(started).into_response(),
         Err((status, why)) => refuse(status, why),
     }
@@ -376,13 +380,15 @@ async fn machine_name(app: &App, id: &str) -> Option<String> {
 }
 
 /// The start `s`, under its checked ticket `claims`, sent by machine `from`
-/// (`from_name` to show): checked against the ticket, then opened here.
+/// (`from_name` to show): checked against the ticket, then opened here, in
+/// the clone `cwd` is in when it's one of the repo's (a caller here).
 pub async fn start_here(
     app: &Arc<App>,
     claims: StartClaims,
     s: LadderStart,
     from: &str,
     from_name: &str,
+    cwd: Option<&str>,
 ) -> Result<LadderStarted, (StatusCode, String)> {
     let forbid = |why: &str| (StatusCode::FORBIDDEN, why.to_owned());
     let e = app.control.enrolled().ok_or_else(|| forbid("this machine hasn't joined Arugula cloud"))?;
@@ -426,9 +432,24 @@ pub async fn start_here(
     }
     let (cwd, worktree) = match blank(&s.repo) {
         Some(repo) => {
-            let clone = clone_of(app, &repo)
-                .await
-                .ok_or_else(|| (StatusCode::NOT_FOUND, format!("{} has no clone of {repo}", app.hosts.name())))?;
+            // The caller's own clone first (Arugula #1984): a given `cwd`
+            // never waits on a look through the panes or the home folder.
+            let given = match cwd {
+                Some(d) => clone_at(d, &repo).await,
+                None => None,
+            };
+            let clone = match given {
+                Some(c) => c,
+                None => clone_of(app, &repo).await.ok_or_else(|| {
+                    (
+                        StatusCode::NOT_FOUND,
+                        format!(
+                            "{} has no clone of {repo} that it found: start it there with cwd, a folder in its clone",
+                            app.hosts.name()
+                        ),
+                    )
+                })?,
+            };
             let runner = crate::worktree::local(app).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
             let mut branch = format!("ladder/{session}");
             if git_ok(&clone, &["show-ref", "--verify", "-q", &format!("refs/heads/{branch}")]).await {
@@ -742,6 +763,25 @@ pub(crate) async fn clone_of(app: &App, repo: &str) -> Option<String> {
     clone_among(app, &[repo.to_owned()]).await.map(|(_, dir)| dir)
 }
 
+/// The clone folder `dir` is in, when its origin is `repo` (`owner/name`).
+async fn clone_at(dir: &str, repo: &str) -> Option<String> {
+    let (top, origin) = clone_with_origin(dir).await?;
+    remote_is(&origin, repo).then_some(top)
+}
+
+/// The clone folder `dir` is in (a worktree's is its main clone's), and its
+/// origin's URL (empty when it has none).
+async fn clone_with_origin(dir: &str) -> Option<(String, String)> {
+    let top = git_out(dir, &["rev-parse", "--show-toplevel"]).await?;
+    // A worktree's clone is the one its common dir belongs to.
+    let top = match git_out(&top, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).await {
+        Some(common) if common.ends_with("/.git") => common.trim_end_matches("/.git").to_owned(),
+        _ => top,
+    };
+    let origin = git_out(&top, &["remote", "get-url", "origin"]).await.unwrap_or_default();
+    Some((top, origin))
+}
+
 /// The first of `repos` (`owner/name`) with a clone here, and that clone: a
 /// repository a hosted box's setup cloned or this machine's panes work in,
 /// else one in the home folder (Arugula #1458), whose origin is it. The
@@ -760,27 +800,29 @@ pub(crate) async fn clone_among(app: &App, repos: &[String]) -> Option<(String, 
             // Arugula #1984: a folder the scan can't read at once (one macOS
             // guards, a stalled mount) costs the start its home clones, never
             // the start itself.
-            let scan = tokio::task::spawn_blocking(move || repos_under(&home, HOME_GUARDED));
-            let found = match tokio::time::timeout(HOME_SCAN_LIMIT, scan).await {
+            let (limit, stall) =
+                (home_scan_ms("ARUGULA_HOME_SCAN_LIMIT_MS"), home_scan_ms("ARUGULA_HOME_SCAN_STALL_MS"));
+            let scan = tokio::task::spawn_blocking(move || {
+                if let Some(ms) = stall {
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                }
+                repos_under(&home, HOME_GUARDED)
+            });
+            let limit = limit.map_or(HOME_SCAN_LIMIT, std::time::Duration::from_millis);
+            let found = match tokio::time::timeout(limit, scan).await {
                 Ok(found) => found.unwrap_or_default(),
                 Err(_) => {
-                    tracing::warn!(limit = ?HOME_SCAN_LIMIT, "looking for clones in the home folder took too long");
+                    tracing::warn!(?limit, "looking for clones in the home folder took too long");
                     vec![]
                 }
             };
             dirs = found.into_iter().map(|d| d.display().to_string()).collect();
         }
         for d in std::mem::take(&mut dirs) {
-            let Some(top) = git_out(&d, &["rev-parse", "--show-toplevel"]).await else { continue };
-            // A worktree's clone is the one its common dir belongs to.
-            let top = match git_out(&top, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).await {
-                Some(common) if common.ends_with("/.git") => common.trim_end_matches("/.git").to_owned(),
-                _ => top,
-            };
+            let Some((top, origin)) = clone_with_origin(&d).await else { continue };
             if clones.iter().any(|(t, _)| *t == top) {
                 continue;
             }
-            let origin = git_out(&top, &["remote", "get-url", "origin"]).await.unwrap_or_default();
             if remote_is(&origin, first) {
                 return Some((first.clone(), top));
             }
@@ -799,8 +841,14 @@ const HOME_DEPTH: usize = 3;
 const HOME_DIRS_MAX: usize = 4000;
 
 /// How long a start waits on the home folder's scan before it goes on
-/// without its clones (Arugula #1984).
+/// without its clones (Arugula #1984). In a debug build,
+/// `ARUGULA_HOME_SCAN_LIMIT_MS` sets it, and `ARUGULA_HOME_SCAN_STALL_MS`
+/// stalls the scan as a guarded folder does (for tests).
 const HOME_SCAN_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+fn home_scan_ms(var: &str) -> Option<u64> {
+    cfg!(debug_assertions).then(|| std::env::var(var).ok()?.parse().ok()).flatten()
+}
 
 /// The home folder's folders macOS guards (Arugula #1984): reading one
 /// waits on a privacy prompt that nobody at a headless machine answers, so

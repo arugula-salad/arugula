@@ -4256,8 +4256,8 @@ impl ToolCall<'_, '_> {
             (None, Some(p)) => self.readable(p).await.ok().and_then(|p| p.info.cwd),
             (None, None) => None,
         };
-        let repo = match dir {
-            Some(d) => origin_repo(&d).await,
+        let repo = match &dir {
+            Some(d) => origin_repo(d).await,
             None => None,
         };
         let by_session = match self.own_pane() {
@@ -4283,6 +4283,7 @@ impl ToolCall<'_, '_> {
             issue: blank(a.issue),
             recipe: blank(a.recipe),
             repo,
+            cwd: dir,
             prompt: a.prompt,
             session: blank(a.session),
             title: None,
