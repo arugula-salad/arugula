@@ -3641,6 +3641,7 @@ impl Control {
             character: a.character.clone(),
             zone: a.zone.clone(),
             session: a.session.clone(),
+            call: None,
         };
         let body = serde_json::to_vec(&ask).unwrap_or_default();
         let path = wire::sessions::CHARACTER_CREDENTIALS;
