@@ -3,7 +3,7 @@
   "commit": "a9c30dc686a73a06dee8372fdc790ef9bf1f9fcf",
   "branch": "main",
   "state": "pending",
-  "at": "2026-12-08T15:57:20Z",
+  "at": "2026-12-08T16:01:17Z",
   "phases": {
     "lint": {
       "verdict": "pass",
@@ -198,7 +198,7 @@
         {
           "name": "workspace-clippy",
           "id": 147593051112,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/48098932605/job/147593051112"
         }
       ]
