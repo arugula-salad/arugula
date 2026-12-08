@@ -18,7 +18,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command},
     sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
@@ -77,6 +77,15 @@ fn connect(sock: &Path) -> std::io::Result<std::fs::File> {
 
 /// How long a daemon has to come up.
 const START: Duration = Duration::from_secs(15);
+
+/// How long a request waits for its answer beyond a `timeout=` it asks
+/// the daemon to wait itself (#2035): a failure limit, never a wait. A
+/// request nothing answers fails naming itself, with the daemon's log,
+/// rather than hanging the test until nextest kills it, saying nothing.
+const ANSWER: Duration = Duration::from_secs(90);
+
+/// Where a test daemon's output goes, in its state dir.
+const LOG: &str = "daemon.log";
 
 /// How a test daemon starts. Every one gets `--listen 127.0.0.1:0`,
 /// `--no-manager-env` and a `--state-dir` of its own, its output goes
@@ -445,10 +454,12 @@ impl Daemon {
         }
         let at = |p: u16| if p == 0 { listen::ANY.to_owned() } else { format!("127.0.0.1:{p}") };
         let mut c = command(&self.b.bin);
+        std::fs::create_dir_all(&self.state).unwrap();
+        let log = std::fs::OpenOptions::new().create(true).append(true).open(self.state.join(LOG)).unwrap();
         c.args(self.args(&at(self.port), &at(self.block_port)))
             .env_remove("NOTIFY_SOCKET")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stdout(log.try_clone().unwrap())
+            .stderr(log);
         for (k, v) in &self.b.env {
             match v {
                 Some(v) => c.env(k, v),
@@ -723,6 +734,19 @@ impl Daemon {
             Ok(s) => s,
             Err(e) => return (0, self.no_answer(&format!("connect: {e}"))),
         };
+        // Its own `timeout=` (seconds), and then some.
+        let asked = path.split(['?', '&']).find_map(|kv| kv.strip_prefix("timeout=")?.parse().ok()).unwrap_or(0);
+        let within = ANSWER + Duration::from_secs(asked);
+        #[cfg(unix)]
+        let _ = s.set_read_timeout(Some(within));
+        let no_answer = |e: std::io::Error| {
+            let e = if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
+                format!("{method} {path}: nothing in {}s", within.as_secs())
+            } else {
+                format!("{method} {path}: {e}")
+            };
+            (0, self.no_answer(&e))
+        };
         let body = body.map(|b| b.to_string()).unwrap_or_default();
         let wrote = s.write_all(
             format!(
@@ -734,7 +758,7 @@ impl Daemon {
         let mut r = BufReader::new(s);
         let mut line = String::new();
         match r.read_line(&mut line) {
-            Err(e) => return (0, self.no_answer(&format!("read: {e} (write: {wrote:?})"))),
+            Err(e) => return no_answer(std::io::Error::new(e.kind(), format!("read: {e} (write: {wrote:?})"))),
             Ok(0) => return (0, self.no_answer(&format!("EOF before a status line (write: {wrote:?})"))),
             Ok(_) if !line.starts_with("HTTP/") => return (0, self.no_answer(&format!("not a status line: {line:?}"))),
             Ok(_) => {}
@@ -743,7 +767,9 @@ impl Daemon {
         let mut chunked = false;
         loop {
             line.clear();
-            r.read_line(&mut line).unwrap();
+            if let Err(e) = r.read_line(&mut line) {
+                return no_answer(e);
+            }
             if line.trim().is_empty() {
                 break;
             }
@@ -753,17 +779,21 @@ impl Daemon {
         if chunked {
             loop {
                 line.clear();
-                r.read_line(&mut line).unwrap();
+                if let Err(e) = r.read_line(&mut line) {
+                    return no_answer(e);
+                }
                 let n = usize::from_str_radix(line.trim(), 16).unwrap_or(0);
                 if n == 0 {
                     break;
                 }
                 let mut chunk = vec![0; n + 2];
-                r.read_exact(&mut chunk).unwrap();
+                if let Err(e) = r.read_exact(&mut chunk) {
+                    return no_answer(e);
+                }
                 out.extend_from_slice(&chunk[..n]);
             }
-        } else {
-            r.read_to_end(&mut out).unwrap();
+        } else if let Err(e) = r.read_to_end(&mut out) {
+            return no_answer(e);
         }
         (status, String::from_utf8_lossy(&out).into_owned())
     }
@@ -797,7 +827,11 @@ impl Daemon {
         };
         #[cfg(not(unix))]
         let alive = "";
-        format!("no answer: {why}; {alive}")
+        // The end of what it logged, to say where it was.
+        let log = std::fs::read_to_string(self.state.join(LOG)).unwrap_or_default();
+        let tail: Vec<&str> = log.lines().rev().take(40).collect();
+        let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+        format!("no answer: {why}; {alive}\nthe end of its log:\n{tail}")
     }
 
     /// GET over the socket, which must answer 200: its JSON, or its text as
