@@ -537,6 +537,9 @@ struct OnPlatform {
 pub struct ForgeBlock {
     ctx: BlockCtx,
     me: Weak<ForgeBlock>,
+    /// Taken after `state` when both are held, never before: the mux's
+    /// [`Block::summary`] holds `state` and takes `config`, and the other
+    /// way round deadlocks it, and the whole daemon with it (#2035).
     config: Mutex<Config>,
     state: Mutex<ForgeState>,
     runner: tokio::sync::OnceCell<Result<Runner, String>>,

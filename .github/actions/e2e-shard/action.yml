@@ -79,6 +79,24 @@ runs:
     - name: Playwright's browsers
       shell: bash
       run: just browsers
+    # The LiveKit server the voice-call specs start (Arugula #2026): the
+    # image's (packaging/ci-e2e), or scripts/ci-livekit-server's pinned
+    # release, kept here for a run on the runner.
+    - name: Does the image have LiveKit's server
+      id: livekit
+      shell: bash
+      run: |
+        if [ "$(livekit-server --version 2>/dev/null)" = "livekit-server version $(sed -n 's/^v=//p' scripts/ci-livekit-server)" ]; then
+          echo have=true >> "$GITHUB_OUTPUT"
+        fi
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      if: steps.livekit.outputs.have != 'true'
+      with:
+        path: ${{ runner.temp }}/livekit-server
+        key: livekit-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-livekit-server') }}
+    - name: LiveKit's server
+      shell: bash
+      run: echo "LIVEKIT_SERVER=$(scripts/ci-livekit-server)" >> "$GITHUB_ENV"
     - name: The Playwright specs, shard ${{ inputs.shard }} of ${{ inputs.total }}
       shell: bash
       run: |
@@ -99,6 +117,8 @@ runs:
         E2E_ONLY: ${{ inputs.only }}
         E2E_CHROMIUM: "1"
         E2E_SET: rest
+        # The call specs fail, not skip, without LiveKit's server (#2026).
+        ARUGULA_REQUIRE_LIVEKIT: "1"
         E2E_TIMINGS: ${{ runner.temp }}/e2e-timings.json
     - name: The shard's times
       if: always()

@@ -23,9 +23,17 @@
 //! read-only credential ([`Talkers`], registered by
 //! `arugulad-control-tools`), and hands the worker the pack and the token
 //! (`talker.start`). It makes the talker's reads (`talker.read`) the same
-//! way. If this machine already transcribes the call, the running worker
+//! way, and its hand-offs to the character's session (`talker.act`,
+//! Arugula #2006): a request heard on the call, posted in the call's room
+//! as the talker. It then watches that post's thread for the session's
+//! reply, and sends it down (`talker.say`) to be spoken, while that talker
+//! is on. If this machine already transcribes the call, the running worker
 //! takes the new lease and starts talking; `calls.quiet` stops the talker
 //! and leaves the transcript running.
+//!
+//! When it left because everyone had (`ended`), control answers that batch
+//! with the whole call's transcript, and this machine writes the call's
+//! summary ([`summary`], Arugula #1923).
 
 use std::{
     collections::HashMap,
@@ -37,7 +45,7 @@ use std::{
 
 use arugula_control_wire::{
     chat::{
-        CallTranscriberAsk, CallTranscript, ChatCallTicket, TranscriptItem, agent_room_call,
+        CallTranscriberAsk, CallTranscript, ChatCallTicket, ChatPosted, TranscriptItem, agent_room_call,
         agent_room_call_transcriber, agent_room_call_transcript,
     },
     forge::{CallStopAsk, CallTalkAsk, CallTranscribeAsk, OpAnswer},
@@ -56,6 +64,8 @@ use crate::{
     control::CloudRefused,
     server::App,
 };
+
+mod summary;
 
 /// The worker, written next to the state dir's other files when it runs.
 const SCRIPT: &str = include_str!("calls/transcriber.py");
@@ -149,6 +159,13 @@ pub trait TalkerSession: Send + Sync + 'static {
     /// Answer a `talker.read` (`{id, tool, args}`) with its
     /// `talker.read.done`.
     fn read<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value>;
+    /// Hand a `talker.act` (`{id, request, reading, who, name, said}`) to
+    /// the character's session, and answer its `talker.act.done`: what the
+    /// talker says now.
+    fn act<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value>;
+    /// The character's session's reply to the hand-off at `seq`, as words
+    /// to say, once it comes; None if it doesn't in time.
+    fn reply<'a>(&'a self, app: &'a App, seq: i64) -> BoxFuture<'a, Option<String>>;
 }
 
 static TALKERS: OnceLock<Box<dyn Talkers>> = OnceLock::new();
@@ -292,6 +309,12 @@ enum Said {
         #[serde(flatten)]
         ask: Value,
     },
+    /// Its talker hands a request to the character's session (#2006).
+    #[serde(rename = "talker.act")]
+    TalkerAct {
+        #[serde(flatten)]
+        ask: Value,
+    },
 }
 
 /// A batch of a call's transcript on its way to control.
@@ -368,11 +391,19 @@ fn said(e: &CloudRefused) -> String {
     }
 }
 
-/// Post `items` (and whether it's the last) under `lease`.
-async fn post(app: &App, room: &str, lease: &str, items: Vec<TranscriptItem>, last: bool) -> Result<(), CloudRefused> {
-    let batch = CallTranscript { lease: lease.to_owned(), items, last };
+/// Post `items` under `lease`: whether it's the last, and whether the call
+/// is over. Control's answer.
+async fn post(
+    app: &App,
+    room: &str,
+    lease: &str,
+    items: Vec<TranscriptItem>,
+    last: bool,
+    ended: bool,
+) -> Result<serde_json::Value, CloudRefused> {
+    let batch = CallTranscript { lease: lease.to_owned(), items, last, ended };
     let body = serde_json::to_value(&batch).unwrap_or_default();
-    app.control.cloud(reqwest::Method::POST, &agent_room_call_transcript(room), Some(&body)).await.map(|_| ())
+    app.control.cloud(reqwest::Method::POST, &agent_room_call_transcript(room), Some(&body)).await
 }
 
 /// Write the worker where `uv` can run it, with its talker beside it, if
@@ -490,6 +521,11 @@ async fn run(
     let mut talker: Option<Arc<dyn TalkerSession>> = None;
     let mut talk_n = 0u64;
     let (back, mut came) = mpsc::unbounded_channel::<(u64, Result<Ready, Value>)>();
+    // Its hand-offs' threads being watched for a reply: let go when the
+    // talker leaves, so a reply is never said by the next one.
+    let mut watching: Vec<tokio::task::AbortHandle> = Vec::new();
+    // It left because everyone had: the call is over.
+    let mut over = false;
     loop {
         let mut post_now = false;
         let mut tell_worker: Option<Value> = None;
@@ -499,6 +535,7 @@ async fn run(
                     Ok(Said::Item { item }) => post_now = batch.push(item, Instant::now()),
                     Ok(Said::Leaving { why }) => {
                         tracing::info!("call transcriber for {room} leaves: {why}");
+                        over = why == "empty";
                         ended = true;
                     }
                     Ok(Said::Error { error }) => tracing::warn!("call transcriber for {room}: {error}"),
@@ -513,6 +550,28 @@ async fn run(
                         None => {
                             tell_worker = Some(json!({ "type": "talker.read.done", "id": ask["id"], "ok": false,
                                 "error": "no talker is on" }));
+                        }
+                    },
+                    Ok(Said::TalkerAct { ask }) => match &talker {
+                        Some(t) => {
+                            let (t, app, back) = (t.clone(), app.clone(), back.clone());
+                            watching.retain(|w| !w.is_finished());
+                            let task = crate::task::spawn(async move {
+                                let done = t.act(&app, ask).await;
+                                let seq = done["seq"].as_i64().filter(|_| done["ok"] == json!(true));
+                                let _ = back.send((0, Err(done)));
+                                if let Some(text) = match seq {
+                                    Some(seq) => t.reply(&app, seq).await,
+                                    None => None,
+                                } {
+                                    let _ = back.send((0, Err(json!({ "type": "talker.say", "text": text }))));
+                                }
+                            });
+                            watching.push(task.abort_handle());
+                        }
+                        None => {
+                            tell_worker = Some(json!({ "type": "talker.act.done", "id": ask["id"], "ok": false,
+                                "say": "", "error": "no talker is on" }));
                         }
                     },
                     Ok(Said::Joined | Said::Talking {} | Said::Quiet {}) => {}
@@ -537,6 +596,7 @@ async fn run(
                     // A talker still beginning is dropped when it's ready.
                     talk_n += 1;
                     talker = None;
+                    watching.drain(..).for_each(|w| w.abort());
                     tell_worker = Some(json!({ "type": "talker.stop" }));
                 }
                 Some(Down::Stop) | None => {
@@ -548,6 +608,7 @@ async fn run(
                 Err(read_done) => tell_worker = Some(read_done),
                 Ok(_) if n != talk_n => {}
                 Ok(Ok((session, start))) => {
+                    watching.drain(..).for_each(|w| w.abort());
                     talker = Some(session);
                     tell_worker = Some(start);
                 }
@@ -568,7 +629,7 @@ async fn run(
         }
         if post_now && !batch.is_empty() {
             let items = batch.take();
-            if let Err(e) = post(app, room, &lease, items.clone(), false).await {
+            if let Err(e) = post(app, room, &lease, items.clone(), false, false).await {
                 if gone(&e) {
                     tracing::info!("call transcriber for {room}: control says {}", said(&e));
                     let _ = stdin.write_all(b"{\"type\":\"stop\"}\n").await;
@@ -580,9 +641,15 @@ async fn run(
             }
         }
     }
+    watching.drain(..).for_each(|w| w.abort());
     let items = batch.take();
     let _ = child.start_kill();
-    post(app, room, &lease, items, true).await.map_err(|e| format!("its last batch: {}", said(&e)))
+    let posted =
+        post(app, room, &lease, items, true, over).await.map_err(|e| format!("its last batch: {}", said(&e)))?;
+    if let Some(ticket) = serde_json::from_value::<ChatPosted>(posted).ok().and_then(|p| p.call_summary) {
+        summary::summarise(app, room, ticket).await;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -661,6 +728,12 @@ mod tests {
         let Said::TalkerRead { ask } = read else { panic!("{read:?}") };
         assert_eq!(ask["id"], "r1");
         assert_eq!(ask["tool"], "notes");
+        let act: Said = serde_json::from_str(
+            r#"{"type": "talker.act", "id": "a1", "request": "File it", "reading": "", "who": {"kind": "account", "id": "a"}, "name": "Ada", "said": "Chief, file it."}"#,
+        )
+        .unwrap();
+        let Said::TalkerAct { ask } = act else { panic!("{act:?}") };
+        assert_eq!((&ask["id"], &ask["who"]["id"]), (&json!("a1"), &json!("a")));
         let talking: Said = serde_json::from_str(r#"{"type": "talking", "llm": "cli", "speaker": "say"}"#).unwrap();
         assert!(matches!(talking, Said::Talking {}));
         let people: Said =

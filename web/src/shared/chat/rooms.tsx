@@ -917,7 +917,7 @@ function RoomView({
                 </a>
               )}
               {/* A call is on a thread (aru-146): control says where the reader may start or join one. */}
-              {room.call && <CallButton room={room.id} on={room.call.people.length} />}
+              {room.call && <CallButton room={room.id} now={room.call} />}
               <AgentsChip room={room.id} />
               <RoomOptionsButton store={store} room={room} toast={toast} more={[...(oneMore ? fold.filter((f) => f.key !== "star").map((f) => f.item) : []), ...(leave ? [leave] : [])]} />
               {/* On a phone ‹ goes back; × was a second way (C3). */}

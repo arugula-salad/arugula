@@ -580,10 +580,7 @@ async fn the_remote_sessions_log_is_the_owners_to_read() {
 /// The CLI, built next to the daemon (cargo builds only this package's
 /// binaries for its tests).
 fn cli_bin() -> std::path::PathBuf {
-    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_arugulad")).with_file_name("arugula");
-    let status = std::process::Command::new(env!("CARGO")).args(["build", "-q", "-p", "arugula"]).status().unwrap();
-    assert!(status.success(), "building the CLI");
-    bin
+    arugula_testkit::arugula_cli!().to_path_buf()
 }
 
 /// What the CLI's control does for these tests.

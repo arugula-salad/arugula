@@ -227,6 +227,29 @@ const messages: Record<string, ChatMessage[]> = {
     // The lead read a plain post: still no icon (Arugula #1751).
     { ...msg(5, "Jake", "Thanks."), mention_status: [{ machine: "m_dust", machine_name: "dust", session: "Design lift", state: "read" }] },
   ],
+  // A call's transcript and its summary (Arugula #1923), posted for Sam by
+  // their machine: what was decided, what's open, and two proposals, one
+  // an ask, which a channel has no row for.
+  ch_00000004: [
+    msg(1, "Sam", "**Jake:** Ship it Thursday.\n\n**Sam:** Agreed. Jake, file an issue to write the notes.", { agent: agent("transcriber"), via: "transcript" }),
+    msg(2, "Sam", "**Call summary** · Jake, Sam", {
+      agent: agent("transcriber"),
+      via: "summary",
+      summary: {
+        from: 1,
+        to: 1,
+        started_at: T0,
+        ended_at: T0 + 14 * 60_000,
+        people: ["Jake", "Sam"],
+        decisions: [{ text: "Ship it Thursday.", at: T0 }],
+        questions: [{ text: "Who tells support?" }],
+        proposals: [
+          { id: "p1", kind: "issue", title: "Write the release notes", body: "For Thursday's release.", said_by: "Sam" },
+          { id: "p2", kind: "ask", title: "Do we need a flag?", body: "", who: "Mira", options: ["Yes", "No"], said_by: "Jake" },
+        ],
+      },
+    }),
+  ],
 };
 
 let sidebar: unknown = { starred: [], sections: [], collapsed: [], sorts: {} };
@@ -276,6 +299,14 @@ window.fetch = async (input, init) => {
     if (!r) return json({ error: "not found" }, 404);
     // A room's call (Arugula #1921): call.spec.ts mints its token, out of the page.
     if (m[2] === "call" && method === "POST") return window.__fxCall ? json(await window.__fxCall(r.id)) : json({ error: "No calls on this page." }, 404);
+    // A call's characters (Arugula #2002): the spec answers them, out of the page.
+    const chars = m[2] ? /^call\/characters(?:\/(.+))?$/.exec(m[2]) : null;
+    if (chars) {
+      if (!window.__fxCharacters) return json({ characters: [] });
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      const [status, answer] = await window.__fxCharacters(method, r.id, chars[1] ? decodeURIComponent(chars[1]) : (body?.character ?? null));
+      return json(answer, status);
+    }
     const list = (messages[r.id] ??= []);
     if (m[2] === "messages" && method === "POST") {
       const body = JSON.parse(String(init!.body)) as { text: string; tags?: ChatTag[]; parent?: number };
@@ -316,6 +347,17 @@ window.fetch = async (input, init) => {
       });
     if (m[2]?.endsWith("/agents")) return json({ agents: [] });
     if (m[2] === "pins") return json({ pins: [] });
+    // A summary's proposal, made or dismissed as Sam (Arugula #1923).
+    const prop = /^summaries\/(\d+)\/proposals\/(\w+)$/.exec(m[2] ?? "");
+    if (prop && method === "POST") {
+      const body = JSON.parse(String(init!.body)) as { make: boolean; who?: string };
+      window.__fx.proposed.push({ room: r.id, seq: Number(prop[1]), id: prop[2]!, ...body });
+      const p = list.find((x) => x.seq === Number(prop[1]))?.summary?.proposals.find((x) => x.id === prop[2]);
+      if (!p) return json({ error: "no such proposal" }, 404);
+      if (p.done) return json({ error: "someone has made or dismissed that already" }, 409);
+      p.done = { made: body.make, by: "acct_a", name: "Sam", at: Date.now(), ...(body.make ? { item: "#77", url: "/issues/iss_77" } : {}) };
+      return json(p);
+    }
     // #design's agents (Arugula #1653): Sam's chief of staff on dust, Jake's
     // in a cloud workspace, and a machine of Mira's called `jake`.
     const hears = (owner: string, owner_name: string, machine: string, machine_name: string, sessions: string[]) => ({ owner, owner_name, machine, machine_name, powers: ["threads.read"], mentionable: true, sessions });
@@ -361,6 +403,8 @@ declare global {
       boards: ProjectBoard[];
       replies: Record<string, ChatMessage[]>;
       posted: { text: string; tags?: ChatTag[] }[];
+      /** The proposals clicked (Arugula #1923). */
+      proposed: { room: string; seq: number; id: string; make: boolean; who?: string }[];
       layouts: Record<string, PlaceLayout>;
       layoutsPosted: { place: string; change: LayoutChange }[];
       /** How the chief of staff stands, as the app's machines would say (Arugula #1880). */
@@ -368,6 +412,8 @@ declare global {
     };
     /** Control's answer to a room's call (call.spec.ts's, exposed per browser context). */
     __fxCall?: (room: string) => Promise<unknown>;
+    /** Control's answer to a call's characters' routes: GET, POST (its key) or DELETE (its key). */
+    __fxCharacters?: (method: string, room: string, key: string | null) => Promise<[number, unknown]>;
   }
 }
 // The replies to Launch: engineering's post in #agents.
@@ -384,7 +430,7 @@ let chief: ChiefLive | undefined;
 const chiefHeard = new Set<() => void>();
 const api = { ...platformApi, chiefLive: { watch: (fn: () => void) => (chiefHeard.add(fn), () => void chiefHeard.delete(fn)), of: () => chief } };
 const setChief = (live: ChiefLive | undefined) => ((chief = live), chiefHeard.forEach((fn) => fn()));
-window.__fx = { chat, rooms, boards: boardList, replies, posted: [], layouts: {}, layoutsPosted: [], chief: setChief };
+window.__fx = { chat, rooms, boards: boardList, replies, posted: [], proposed: [], layouts: {}, layoutsPosted: [], chief: setChief };
 
 setSeenBackend(localBackend());
 applyAppearance();

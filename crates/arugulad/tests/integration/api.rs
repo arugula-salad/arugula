@@ -497,13 +497,12 @@ fn an_upload_lands_on_the_host_and_its_path_pastes_bracketed() {
     d.wait_for("the bracketed path", || screen().contains(&want));
 
     // `arugula upload`: 5 MB, in two chunks, from wherever the CLI runs.
-    let cli = std::path::Path::new(env!("CARGO_BIN_EXE_arugulad")).with_file_name("arugula");
-    assert!(Command::new(env!("CARGO")).args(["build", "-q", "-p", "arugula"]).status().unwrap().success());
+    let cli = arugula_testkit::arugula_cli!();
     let big: Vec<u8> = (0..5_000_000u32).map(|i| (i * 13 % 251) as u8).collect();
     let local = tmp.join("big shot.JPG");
     std::fs::write(&local, &big).unwrap();
     let upload = |extra: &[&str]| {
-        Command::new(&cli)
+        Command::new(cli)
             .arg("--socket")
             .arg(d.sock())
             .args(["upload", &pane.to_string()])

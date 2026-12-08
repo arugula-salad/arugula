@@ -451,6 +451,10 @@ panics if it exits first. A `Daemon` has its `port`, `block_port` and
 - `raw`, `get`, `post`: requests over the socket (the owner's, so no
   credential); `tcp`: one over TCP with exactly the headers given; `ws`: a
   WebSocket request with the local token; `token`, `bearer`, `url`, `sock`.
+  A request with no answer in 90 s (plus the `timeout=` it asks the daemon
+  to wait) fails naming itself, with the end of the daemon's log
+  (`state/daemon.log`, where its output goes), rather than hanging until
+  nextest's timeout says nothing (#2035).
 - `wait_for(what, f)`, and `arugula_testkit::wait_for` with a timeout of
   its own.
 - `stop` (SIGTERM, as systemd stops it), `kill` (SIGKILL), `signal`, then
@@ -470,6 +474,12 @@ taken before the daemon binds it, #66); `strays`, the cleanup above; and
 `Scratch`, a temp dir removed on drop. `crates/arugulad/tests/integration/agentd/` builds
 on it for agent block tests: a sessions dir for the fake agent, and helpers
 to open blocks and wait on them.
+
+A test that runs the `arugula` CLI gets it from `arugula_cli!()`, never
+`target/debug/arugula`: any `cargo build` (another test's too) replaces that
+file, and a test that ran it then found nothing there (#2034).
+`arugula_cli!()` builds the CLI under a lock and gives this test process its
+own link to it, removed when the process exits.
 
 ### Waiting
 

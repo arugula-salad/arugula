@@ -255,7 +255,7 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
       onView={shown.onView}
       views={shown.views}
       more={shown.more}
-      tools={room?.call ? <CallButton room={room.id} on={room.call.people.length} keyed={false} class="k-panel-tool" /> : undefined}
+      tools={room?.call ? <CallButton room={room.id} now={room.call} keyed={false} class="k-panel-tool" /> : undefined}
       floors={surfacesFor().floor}
       lede={note || shown.lede || callBar ? (
         <>

@@ -41,10 +41,10 @@ pub const HOOKS_SNIPPET: &str = r#"{
     "Notification": [{ "hooks": [{ "type": "command", "command": "arugula attention needs-input" }] }],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "arugula attention done" }] },
-      { "hooks": [{ "type": "command", "command": "arugula inbox", "asyncRewake": true, "timeout": 86400 }] }
+      { "hooks": [{ "type": "command", "command": "arugula inbox", "asyncRewake": true, "timeout": 604800 }] }
     ],
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "arugula inbox", "asyncRewake": true, "timeout": 86400 }] },
+      { "hooks": [{ "type": "command", "command": "arugula inbox", "asyncRewake": true, "timeout": 604800 }] },
       { "hooks": [{ "type": "command", "command": "arugula hook" }] }
     ],
     "PreToolUse": [
@@ -387,11 +387,14 @@ struct Merged {
     added: bool,
     /// Permission rules that weren't there (#655).
     allowed: bool,
+    /// Hooks there with a shorter timeout than ours, raised to it (Arugula
+    /// #2022: the inbox hook's waiter ends at its timeout).
+    raised: bool,
 }
 
 impl Merged {
     fn changed(&self) -> bool {
-        self.added || self.allowed
+        self.added || self.allowed || self.raised
     }
 }
 
@@ -461,7 +464,7 @@ fn merge_for(settings: &mut Value, allow_acting: bool, plugin: bool) -> anyhow::
             bail!("`hooks.{event}` in settings.json isn't an array; leaving it alone");
         }
     }
-    let mut changed = false;
+    let (mut changed, mut raised) = (false, false);
     for (event, wanted) in want.into_iter().filter(|_| !plugin) {
         let groups = hooks.entry(event.clone()).or_insert_with(|| json!([]));
         let Some(groups) = groups.as_array_mut() else {
@@ -471,11 +474,35 @@ fn merge_for(settings: &mut Value, allow_acting: bool, plugin: bool) -> anyhow::
             if !has_group(groups, want) {
                 groups.push(want.clone());
                 changed = true;
+            } else {
+                raised |= raise_timeouts(groups, want);
             }
         }
     }
     let allowed = add_rules(allow_list(root)?, allow_acting, plugin);
-    Ok(Merged { added: changed, allowed })
+    Ok(Merged { added: changed, allowed, raised })
+}
+
+/// Our hooks in `groups` (with `want`'s matcher and one of its commands)
+/// whose timeout is shorter than `want`'s, given its timeout (Arugula
+/// #2022): an older install's `arugula inbox` ended its wait after a day,
+/// and the session heard no mention after it. A longer timeout someone set
+/// stays. Whether any was raised.
+fn raise_timeouts(groups: &mut [Value], want: &Value) -> bool {
+    let mut raised = false;
+    for wanted in want["hooks"].as_array().into_iter().flatten() {
+        let (Some(command), Some(timeout)) = (wanted["command"].as_str(), wanted["timeout"].as_u64()) else {
+            continue;
+        };
+        let ours = groups.iter_mut().filter(|g| g.get("matcher") == want.get("matcher"));
+        for hook in ours.filter_map(|g| g["hooks"].as_array_mut()).flatten() {
+            if hook["command"].as_str() == Some(command) && hook["timeout"].as_u64().is_some_and(|t| t < timeout) {
+                hook["timeout"] = timeout.into();
+                raised = true;
+            }
+        }
+    }
+    raised
 }
 
 fn read_settings(path: &Path) -> anyhow::Result<Value> {
@@ -524,7 +551,7 @@ fn install(path: &Path, dry_run: bool, allow_acting: bool) -> anyhow::Result<()>
 /// with Arugula" runs it and says so in its own words.
 fn said_json(path: &Path, merged: &Merged, plugin: Option<&str>) -> Value {
     json!({
-        "settings": path, "hooks_added": merged.added, "rules_added": merged.allowed, "plugin": plugin,
+        "settings": path, "hooks_added": merged.added || merged.raised, "rules_added": merged.allowed, "plugin": plugin,
         "blocked": blocked_json(path),
     })
 }
@@ -585,6 +612,9 @@ fn install_for(
     let mut said = vec![];
     if merged.added {
         said.push("hooks added");
+    }
+    if merged.raised {
+        said.push("the inbox hook's timeout raised to a week");
     }
     if merged.allowed {
         said.push(if allow_acting {
@@ -925,7 +955,7 @@ mod tests {
             said,
             json!({ "settings": path, "hooks_added": false, "rules_added": false, "plugin": null, "blocked": blocked_json(&path) })
         );
-        let fresh = said_json(&path, &Merged { added: true, allowed: true }, Some("arugula@arugula"));
+        let fresh = said_json(&path, &Merged { added: true, allowed: true, raised: false }, Some("arugula@arugula"));
         assert_eq!((fresh["hooks_added"].clone(), fresh["plugin"].clone()), (json!(true), json!("arugula@arugula")));
     }
 
@@ -1480,11 +1510,38 @@ mod tests {
         assert!(!is_our_plugin(&std::env::temp_dir()));
     }
 
+    /// Arugula #2022: an older install's inbox hook ended its wait after a
+    /// day. `install` raises it to the snippet's, once, and leaves a longer
+    /// one someone set, and other hooks' timeouts, alone.
+    #[test]
+    fn install_raises_an_older_inbox_timeout() {
+        let inbox = |t: u64| json!([{ "hooks": [{ "type": "command", "command": "arugula inbox", "asyncRewake": true, "timeout": t }] }]);
+        let timeout = |v: &Value, event: &str| {
+            v["hooks"][event]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|g| g["hooks"].as_array().unwrap().iter())
+                .find(|h| h["command"] == "arugula inbox")
+                .unwrap()["timeout"]
+                .as_u64()
+        };
+        let mut v = json!({ "hooks": { "Stop": inbox(86400), "SessionStart": inbox(9_999_999) } });
+        let m = merge(&mut v, false).unwrap();
+        assert!(m.raised, "{m:?}");
+        assert_eq!((timeout(&v, "Stop"), timeout(&v, "SessionStart")), (Some(604800), Some(9_999_999)));
+        assert_eq!(
+            v["hooks"]["Stop"].as_array().unwrap().iter().filter(|g| g.to_string().contains("inbox")).count(),
+            1
+        );
+        assert!(!merge(&mut v, false).unwrap().changed(), "again: nothing");
+    }
+
     #[test]
     fn with_the_plugin_install_adds_rules_not_hooks() {
         let mut v: Value = serde_json::from_str(MINE).unwrap();
         let m = merge_for(&mut v, false, true).unwrap();
-        assert_eq!(m, Merged { added: false, allowed: true });
+        assert_eq!(m, Merged { added: false, allowed: true, raised: false });
         let mine: Value = serde_json::from_str(MINE).unwrap();
         assert_eq!(v["hooks"], mine["hooks"]);
         let allow = allowed(&v);

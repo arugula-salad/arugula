@@ -18,7 +18,14 @@ const whose = (p: RemoteParticipant): { kind?: string; id?: string } => {
   }
 };
 
+/** Push-to-ask packets heard (Arugula #2002), by whom. */
+const asks: string[] = [];
+
 room.on(RoomEvent.DataReceived, (data, from, _kind, topic) => {
+  if (topic === "ptt" && from && whose(from).kind === "account") {
+    asks.push(`${from.name}:${JSON.parse(new TextDecoder().decode(data)).state}`);
+    return;
+  }
   if (topic !== "transcript.control" || !from || whose(from).kind !== "account") return;
   const pause = !!JSON.parse(new TextDecoder().decode(data)).pause;
   void room.localParticipant.setAttributes({ paused: pause ? "1" : "", paused_by: pause ? from.name || "" : "" });
@@ -26,7 +33,14 @@ room.on(RoomEvent.DataReceived, (data, from, _kind, topic) => {
 
 declare global {
   interface Window {
-    __transcriber: { join(url: string, token: string): Promise<void>; say(account: string, text: string): Promise<void>; paused(): string };
+    __transcriber: {
+      join(url: string, token: string): Promise<void>;
+      say(account: string, text: string): Promise<void>;
+      paused(): string;
+      asks(): string[];
+      connect(url: string, token: string): Promise<void>;
+      leave(): Promise<void>;
+    };
   }
 }
 
@@ -47,5 +61,9 @@ window.__transcriber = {
     });
   },
   paused: () => room.localParticipant.attributes.paused_by ?? "",
+  asks: () => [...asks],
+  /** Join as something else, a character's talker: no attributes of its own. */
+  connect: (url, token) => room.connect(url, token),
+  leave: () => room.disconnect(),
 };
 document.body.dataset.ready = "1";

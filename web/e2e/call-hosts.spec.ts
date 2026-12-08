@@ -1,6 +1,7 @@
 // A thread's call outside Chat (Arugula #1921): the 📞 sits in the head of
 // an issue's page and the agent panel's room where control says the reader
-// may call (`ChatRoom.call`), says how many are on the call, and a click puts
+// may call (`ChatRoom.call`), says how many are on the call before you join
+// (people and characters, Arugula #2016), and a click puts
 // the call bar under that head, not in the page's dock. Nothing here reaches
 // LiveKit: control's answer is a refusal, so the bar says why, loud, and
 // Close takes it away. The call itself is chat-call.spec.ts's.
@@ -28,8 +29,10 @@ test("an issue's page has its thread's 📞 in its head, and the call bar under 
   await page.route("**/api/chat/rooms/ob_call/call", (r) => r.fulfill({ status: 503, json: { error: REFUSAL } }));
   await page.goto("/native-issue.html#call");
   const call = page.locator('.issue-head .issue-actions [data-call-start="ob_call"]');
-  await expect(call).toHaveAttribute("aria-label", "Join the call (1 in it)");
-  await expect(call).toHaveAttribute("data-call-on", "1");
+  // Ada and her character, Chief (Arugula #2016).
+  await expect(call).toHaveAttribute("aria-label", "Join the call (2 in it)");
+  await expect(call).toHaveAttribute("data-call-on", "2");
+  await expect(call).toHaveAttribute("title", "Join the call (2 in it): Ada, Chief");
   // No key outside Chat: `p` there is the page's own.
   await expect(call).not.toHaveAttribute("aria-keyshortcuts", /./);
   await call.click();

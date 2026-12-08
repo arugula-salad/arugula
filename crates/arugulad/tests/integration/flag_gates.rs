@@ -266,10 +266,7 @@ async fn a_call_message_from_an_older_page_is_dropped() {
 }
 
 fn cli_bin() -> PathBuf {
-    let bin = Path::new(env!("CARGO_BIN_EXE_arugulad")).with_file_name("arugula");
-    let status = std::process::Command::new(env!("CARGO")).args(["build", "-q", "-p", "arugula"]).status().unwrap();
-    assert!(status.success(), "building the CLI");
-    bin
+    arugula_testkit::arugula_cli!().to_path_buf()
 }
 
 /// A command `--help` hides without its flag still runs, and against a

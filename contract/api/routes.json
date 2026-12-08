@@ -60,6 +60,7 @@
     {"method":"GET","path":"/api/chat/rooms/{id}/pins","auth":"session","clients":["page","native"]},
     {"method":"GET","path":"/api/chat/rooms/{id}/previews","auth":"session","clients":["page","native"]},
     {"method":"POST","path":"/api/chat/rooms/{id}/read","auth":"session","clients":["page","native"]},
+    {"method":"POST","path":"/api/chat/rooms/{id}/summaries/{seq}/proposals/{proposal}","auth":"session","clients":["page"]},
     {"method":"GET","path":"/api/chat/rooms/{id}/threads/{seq}/agents","auth":"session","clients":["page"]},
     {"method":"POST","path":"/api/chat/rooms/{id}/threads/{seq}/follow","auth":"session","clients":["page","native"]},
     {"method":"POST","path":"/api/chat/rooms/{id}/threads/{seq}/read","auth":"session","clients":["page","native"]},

@@ -2,14 +2,20 @@
 //! on and `uv` here, the daemon lists the calls' ops when it connects; asked
 //! `calls.transcribe`, it gets the transcriber's token from control with its
 //! own credential, hands the worker only that, and posts what the worker
-//! heard as batches, a pause at once, and a last one when it leaves. Against
+//! heard as batches, a pause at once, and a last one when it leaves. Once
+//! everyone has left, control answers that one with the call's transcript,
+//! and the daemon posts its summary (Arugula #1923, with the fake model). Against
 //! a fake control and a fake `uv` that stands in for the Python worker; the
 //! worker itself is tested by hand against a local LiveKit (its docs say
-//! how), and control's side in the cloud's `chat_calls_tests`.
+//! how), and control's side in the cloud's `chat_calls_tests`. Turning the
+//! flag on or off lists or drops the ops without a reconnect (Arugula #2025).
 
 use std::{
     os::unix::fs::PermissionsExt,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use arugula_e2e::{Cert, DeviceKeys, Kind};
@@ -34,6 +40,11 @@ struct Fake {
     /// The token asks, and the transcript batches, by room.
     tokens: Arc<Mutex<Vec<(String, Value)>>>,
     batches: Arc<Mutex<Vec<(String, Value)>>>,
+    summaries: Arc<Mutex<Vec<(String, Value)>>>,
+    /// How often the daemon dialled the relay.
+    dials: Arc<AtomicUsize>,
+    /// Only listen: never ask it to transcribe.
+    quiet: bool,
 }
 
 async fn about(State(f): State<Fake>) -> Json<Value> {
@@ -43,7 +54,8 @@ async fn about(State(f): State<Fake>) -> Json<Value> {
 
 /// Once the daemon lists `calls.transcribe`, ask it to transcribe a call.
 async fn dial(State(f): State<Fake>, up: WebSocketUpgrade) -> Response {
-    up.on_upgrade(|ws| async move {
+    f.dials.fetch_add(1, Ordering::SeqCst);
+    up.on_upgrade(move |ws| async move {
         let (mut tx, mut rx) = ws.split();
         while let Some(Ok(m)) = rx.next().await {
             let Message::Text(t) = m else { continue };
@@ -51,7 +63,7 @@ async fn dial(State(f): State<Fake>, up: WebSocketUpgrade) -> Response {
             let knows =
                 v["t"] == "ops" && v["ops"].as_array().is_some_and(|o| o.iter().any(|x| x == "calls.transcribe"));
             f.said.lock().unwrap().push(v);
-            if knows {
+            if knows && !f.quiet {
                 let ask = json!({ "t": "op", "id": "t1", "op": { "op": "calls.transcribe", "room": "ch_general",
                     "lease": "cwk_1", "hint": ["Jake"] } });
                 let _ = tx.send(Message::Text(ask.to_string().into())).await;
@@ -67,8 +79,28 @@ async fn token(State(f): State<Fake>, Path(room): Path<String>, Json(b): Json<Va
 }
 
 async fn transcript(State(f): State<Fake>, Path(room): Path<String>, Json(b): Json<Value>) -> Json<Value> {
+    let ended = b["ended"] == true;
     f.batches.lock().unwrap().push((room, b));
-    Json(json!({ "seq": 1, "mentions": [], "unreached": [], "pushed": [] }))
+    let mut posted = json!({ "seq": 1, "mentions": [], "unreached": [], "pushed": [] });
+    if ended {
+        let line = |n: u64, name: &str, text: &str| {
+            json!({ "kind": "line", "speaker": { "kind": "account", "id": name }, "name": name, "text": text,
+                "at": n * 1000, "end": n * 1000 + 500 })
+        };
+        let mut items = vec![
+            line(1, "Jake", "Ship it Thursday."),
+            line(2, "Ada", "So we decided to ship it Thursday."),
+            line(3, "Jake", "Ada, file an issue to write the release notes."),
+        ];
+        items.extend((4..12).map(|n| line(n, "Ada", "Right.")));
+        posted["call_summary"] = json!({ "ticket": "cst_1", "from": 1, "to": 2, "items": items });
+    }
+    Json(posted)
+}
+
+async fn summary(State(f): State<Fake>, Path(room): Path<String>, Json(b): Json<Value>) -> Json<Value> {
+    f.summaries.lock().unwrap().push((room, b));
+    Json(json!({ "seq": 3, "mentions": [], "unreached": [], "pushed": [] }))
 }
 
 fn serve(rt: &tokio::runtime::Runtime, f: Fake) -> String {
@@ -82,6 +114,7 @@ fn serve(rt: &tokio::runtime::Runtime, f: Fake) -> String {
             .route("/api/relay/dial", get(dial))
             .route("/api/daemon/chat/rooms/{room}/call/transcriber", post(token))
             .route("/api/daemon/chat/rooms/{room}/call/transcript", post(transcript))
+            .route("/api/daemon/chat/rooms/{room}/call/summary", post(summary))
             .with_state(f.clone());
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = format!("http://{}", l.local_addr().unwrap());
@@ -138,6 +171,7 @@ fn a_machine_transcribes_a_call_when_control_asks() {
     let bin = d.state.join("bin");
     d.set_env("PATH", uv(&bin));
     d.set_env("ARUGULA_TRANSCRIBER_STT", "fake");
+    d.set_env("ARUGULA_SUMMARY_LLM", "fake");
     arugula_proto::flags::set(&d.state, arugula_proto::flags::CALL_TRANSCRIBER, true).unwrap();
     enroll(&d.state, &url);
     d.start();
@@ -169,5 +203,63 @@ fn a_machine_transcribes_a_call_when_control_asks() {
             { "kind": "paused", "by": { "kind": "account", "id": "a1" }, "name": "Jake", "at": 3 },
         ] })
     );
-    assert_eq!(batches[1].1, json!({ "lease": "cwk_1", "items": [], "last": true }));
+    // It left because everyone had: the call is over.
+    assert_eq!(batches[1].1, json!({ "lease": "cwk_1", "items": [], "last": true, "ended": true }));
+
+    // Control's answer carried the call's transcript, and the daemon posts
+    // its summary under the ticket, with a proposal nobody has made yet.
+    d.wait_for("its summary", || !f.summaries.lock().unwrap().is_empty());
+    let (room, posted) = f.summaries.lock().unwrap()[0].clone();
+    assert_eq!(room, "ch_general");
+    assert_eq!(posted["ticket"], "cst_1");
+    let s = &posted["summary"];
+    assert_eq!(s["people"], json!(["Jake", "Ada"]));
+    assert_eq!(s["decisions"], json!([{ "text": "So we decided to ship it Thursday.", "at": 2000 }]));
+    assert_eq!(
+        s["proposals"],
+        json!([{ "id": "p1", "kind": "issue", "title": "write the release notes",
+            "body": "Ada, file an issue to write the release notes.", "said_by": "Jake", "at": 3000 }])
+    );
+}
+
+/// Arugula #2025: the flag turned on in Developer settings lists the calls'
+/// ops to control at once, and turned off with `arugulad flags` (which
+/// writes the file, not asking the daemon) drops them, on the same socket.
+#[test]
+fn turning_the_flag_on_and_off_tells_control_without_a_reconnect() {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let f = Fake { quiet: true, ..Fake::default() };
+    let url = serve(&rt, f.clone());
+    let mut d = arugulad!("callopsflag")
+        .no_provider()
+        .no_tailscale()
+        .args(["--direct-url", "http://127.0.0.1:0"])
+        .wait_secs(30)
+        .start();
+    d.stop();
+    let bin = d.state.join("bin");
+    d.set_env("PATH", uv(&bin));
+    enroll(&d.state, &url);
+    d.start();
+
+    // Each ops list it sent: whether it named `calls.transcribe`.
+    let lists = || -> Vec<bool> {
+        let said = f.said.lock().unwrap();
+        let ops = said.iter().filter(|v| v["t"] == "ops");
+        ops.map(|v| v["ops"].as_array().unwrap().iter().any(|o| o == "calls.transcribe")).collect()
+    };
+    d.wait_for("its ops", || !lists().is_empty());
+    assert_eq!(lists(), [false]);
+
+    let on = d.put("/api/flags/call-transcriber", json!({ "on": true }));
+    assert_eq!(on["on"], true, "{on}");
+    d.wait_for("calls.transcribe listed", || lists().last() == Some(&true));
+    let ops = f.said.lock().unwrap().iter().rev().find(|v| v["t"] == "ops").cloned().unwrap();
+    assert!(ops["ops"].as_array().unwrap().iter().any(|o| o == "calls.stop"), "{ops}");
+
+    arugula_proto::flags::set(&d.state, arugula_proto::flags::CALL_TRANSCRIBER, false).unwrap();
+    d.wait_for("calls.transcribe dropped", || lists().last() == Some(&false));
+
+    assert_eq!(lists(), [false, true, false], "sent only when it changed");
+    assert_eq!(f.dials.load(Ordering::SeqCst), 1, "one connection throughout");
 }

@@ -316,6 +316,15 @@ worker fetches Kokoro's model and voices from Hugging Face
 (`crates/daemon/src/calls.rs`,
 `crates/daemon/src/calls/talker.py`).
 
+A request it hears that needs doing (Arugula #2006) goes to **Arugula
+cloud** as one post in the call's thread, for the character's session:
+who asked, their line as transcribed, and the request as the model read
+it. The thread's members see it, as any post there. It's posted with the
+call's read-only credential, which may post only in that room, so control
+marks it `via` `talker:<chr_…>`, the character it speaks for. While the call is on, this machine then reads that
+thread for the session's reply, to say it on the call
+(`crates/arugulad-control-tools/src/call_acts.rs`).
+
 ## Cloud workspaces
 
 ### From your machine
@@ -400,6 +409,13 @@ These run only there; a person's machine doesn't send them
   call's transcript, posted in its thread by speaker. The first time, `uv`
   fetches the worker's Python packages from PyPI and Whisper's model from
   Hugging Face (`crates/daemon/src/calls.rs`, `calls/transcriber.py`).
+  When everyone has left, the machine that transcribed the call's end gets
+  the whole call's transcript back from control and summarises it
+  (Arugula #1923): the transcript goes to Anthropic's API when
+  `ANTHROPIC_API_KEY` is set in the daemon's environment, or else through
+  Claude Code's `claude -p`, and the summary (decisions, open questions,
+  proposals) goes to control, posted in the call's thread
+  (`crates/daemon/src/calls/summary.rs`).
 
 ## What never leaves
 

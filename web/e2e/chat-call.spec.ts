@@ -4,7 +4,9 @@
 // one call, one person in two tabs (never a silent kick, #1900's live
 // test), and a disconnect that says why with Rejoin. A transcribed call
 // (Arugula #1922): its transcriber is nobody in it, its lines show live by
-// speaker, and anyone pauses and resumes it for everyone.
+// speaker, and anyone pauses and resumes it for everyone. A character on
+// the call (Arugula #2002): its owner adds it, everyone sees it, push-to-ask
+// reaches the worker, and anyone removes it.
 //
 // On chat's fixture page (chat-page.tsx, a fake control) with a real
 // LiveKit: a local `livekit-server`, no real keys. It runs with a key and
@@ -12,7 +14,8 @@
 // the tokens control would (cloud#521's: an identity per join, and whose it
 // is in the metadata, `{kind, id, account, zone, chat_room}`). Chrome's fake microphone (a beep) is each
 // browser's. Skipped where `livekit-server` isn't installed (`brew install
-// livekit`, or LIVEKIT_SERVER=path).
+// livekit`, or LIVEKIT_SERVER=path), except in CI: the e2e shards install
+// one and set ARUGULA_REQUIRE_LIVEKIT, so there it fails (Arugula #2026).
 
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
@@ -38,7 +41,9 @@ function livekitServer(): string | null {
 }
 const BIN = livekitServer();
 
-test.skip(!BIN, "needs livekit-server (brew install livekit, or LIVEKIT_SERVER=path)");
+const REQUIRED = !!process.env.ARUGULA_REQUIRE_LIVEKIT;
+
+test.skip(!BIN && !REQUIRED, "needs livekit-server (brew install livekit, or LIVEKIT_SERVER=path)");
 
 /** What every fake microphone says: a steady tone, loud enough that LiveKit
  * hears someone talking (Chrome's own fake beeps are too short for that).
@@ -106,7 +111,7 @@ const SECRET = randomBytes(32).toString("hex");
 const RUN = randomBytes(3).toString("hex");
 
 test.beforeAll(async () => {
-  if (!BIN) return;
+  if (!BIN) throw new Error("ARUGULA_REQUIRE_LIVEKIT is set and there's no livekit-server (scripts/ci-livekit-server)");
   const [port, tcp, udp] = [await tcpPort(), await tcpPort(), await udpPort()];
   const config = [`port: ${port}`, "rtc:", `  tcp_port: ${tcp}`, `  udp_port: ${udp}`, "  use_external_ip: false", "logging:", "  level: warn"].join("\n");
   // The key pair in its environment, never its arguments.
@@ -131,8 +136,11 @@ const lkRoom = (room: string) => `e2e-${RUN}-${room}`;
 
 /** A browser signed in as `account`: control's answer to a room's call is
  * minted here, one identity per join. */
-async function person(browser: Browser, account: string, name: string, joins: string[] = [], transcribed = true): Promise<Page> {
+type Characters = (method: string, room: string, key: string | null) => Promise<[number, unknown]>;
+
+async function person(browser: Browser, account: string, name: string, joins: string[] = [], transcribed = true, characters?: Characters): Promise<Page> {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ["microphone"] });
+  if (characters) await context.exposeFunction("__fxCharacters", characters);
   await context.exposeFunction("__fxCall", (room: string) => {
     const identity = `account:${account}:${randomBytes(4).toString("hex")}`;
     joins.push(identity);
@@ -319,4 +327,83 @@ test("a transcribed call: its transcriber is nobody in it, lines show live by sp
   }
   await bar(jake).locator("[data-call-leave]").click();
   await bar(sam).locator("[data-call-leave]").click();
+  // Its stand-in leaves too: a later call in the room has its own.
+  await worker.context().close();
+});
+
+test("a character on the call: its owner adds it, everyone sees it, push-to-ask reaches the worker, it can't hear while paused, and anyone removes it", async ({ browser }) => {
+  test.setTimeout(90_000);
+  type Row = { key: string; name: string; template: string; owner_name: string; mine: boolean; on: boolean };
+  let on = false;
+  let talker: Page | undefined;
+  const asked: string[] = [];
+  // Control, as cloud#531 answers: Sam's own Chief to Sam; to anyone, the
+  // character on the call. Adding brings its talker into the call.
+  const control =
+    (account: string): Characters =>
+    async (method, _room, key) => {
+      asked.push(`${account} ${method}${key ? ` ${key}` : ""}`);
+      const chief = (mine: boolean): Row => ({ key: "chr_1", name: "Chief", template: "cos", owner_name: "Sam", mine, on });
+      if (method === "GET") return [200, { characters: account === "acct_a" ? [chief(true)] : on ? [chief(false)] : [] }];
+      if (method === "POST") {
+        if (account !== "acct_a") return [404, { error: "not yours to add" }];
+        talker = await (await browser.newContext()).newPage();
+        const body = await fixturePage("./call-transcriber-page.tsx");
+        await talker.route(/\/call-transcriber-fixture$/, (r) => r.fulfill({ contentType: "text/html", body }));
+        await talker.goto("/call-transcriber-fixture");
+        const token = jwt({
+          sub: `character:chr_1:${randomBytes(4).toString("hex")}`,
+          name: "Chief",
+          metadata: JSON.stringify({ kind: "character", id: "chr_1", owner: "acct_a", zone: "team:tm_1", chat_room: GENERAL }),
+          video: { room: lkRoom(GENERAL), roomJoin: true, canPublish: true, canPublishSources: ["microphone"], canSubscribe: true, canPublishData: false },
+        });
+        await talker.evaluate(([u, t]) => (window as unknown as { __transcriber: { connect(u: string, t: string): Promise<void> } }).__transcriber.connect(u!, t!), [url, token]);
+        on = true;
+        return [200, chief(true)];
+      }
+      on = false;
+      await talker?.evaluate(() => (window as unknown as { __transcriber: { leave(): Promise<void> } }).__transcriber.leave());
+      return [200, chief(account === "acct_a")];
+    };
+  const sam = await person(browser, "acct_a", "Sam", [], true, control("acct_a"));
+  const jake = await person(browser, "acct_b", "Jake", [], true, control("acct_b"));
+  await join(sam);
+  await join(jake);
+  const worker = await transcriber(browser);
+  await expect(bar(sam).locator("[data-call-transcript]")).toBeVisible({ timeout: 15_000 });
+
+  // Only Sam, its owner, is offered it.
+  await expect(bar(sam).locator('[data-call-add="chr_1"]')).toHaveText("Add Chief");
+  await expect(bar(jake).locator("[data-call-add]")).toHaveCount(0);
+  await bar(sam).locator('[data-call-add="chr_1"]').click();
+  expect(asked).toContain("acct_a POST chr_1");
+  for (const page of [sam, jake]) await expect(bar(page).locator('[data-call-character="chr_1"]')).toBeVisible({ timeout: 15_000 });
+  await expect(bar(sam).locator("[data-call-add]")).toHaveCount(0);
+
+  // Holding "Hold to ask Chief" tells the worker, down then up.
+  const ask = bar(jake).locator("[data-call-ask]");
+  await expect(ask).toHaveText("Hold to ask Chief");
+  await ask.hover();
+  await jake.mouse.down();
+  await expect(ask).toHaveAttribute("data-call-ask", "held");
+  await jake.mouse.up();
+  const asks = () => worker.evaluate(() => (window as unknown as { __transcriber: { asks(): string[] } }).__transcriber.asks());
+  await expect.poll(asks, { timeout: 10_000 }).toEqual(["Jake:down", "Jake:up"]);
+
+  // Paused, Chief hears nothing, and the bar says so.
+  await bar(sam).locator("[data-call-pause]").click();
+  for (const page of [sam, jake]) await expect(bar(page).locator('[data-call-unheard="chr_1"]')).toHaveText("Chief can't hear you while paused");
+  await expect(bar(jake).locator("[data-call-ask]")).toHaveCount(0);
+  await bar(sam).locator("[data-call-pause]").click();
+
+  // Jake, not its owner, removes it from its face's menu.
+  await bar(jake).locator('[data-call-character="chr_1"]').click();
+  await jake.locator('[data-call-remove="chr_1"]').click();
+  expect(asked).toContain("acct_b DELETE chr_1");
+  for (const page of [sam, jake]) await expect(bar(page).locator('[data-call-character="chr_1"]')).toHaveCount(0, { timeout: 15_000 });
+  await expect(bar(sam).locator('[data-call-add="chr_1"]')).toBeVisible();
+  await bar(jake).locator("[data-call-leave]").click();
+  await bar(sam).locator("[data-call-leave]").click();
+  await worker.context().close();
+  await talker?.context().close();
 });

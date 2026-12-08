@@ -56,3 +56,32 @@ test("the live transcript keeps the newest lines, a line sent again once", () =>
   assert.equal(lines.length, LINES_KEPT);
   assert.equal(lines.at(-1).text, "again");
 });
+
+test("the add control offers only your own characters off the call: one by name, several in a menu", async () => {
+  const { addControl, onCall, pttPacket } = await import("../src/shared/chat/call-people.ts");
+  const chief = { key: "chr_1", name: "Chief", mine: true, on: false };
+  const scout = { key: "chr_2", name: "Scout", mine: true, on: false, cant: "its machine is offline" };
+  const theirs = { key: "chr_9", name: "Ava", mine: false, on: true };
+  assert.equal(addControl([]), null);
+  assert.equal(addControl([theirs]), null, "another's, on the call: nothing to add");
+  assert.deepEqual(addControl([chief, theirs]), { label: "Add Chief", menu: false, rows: [chief] });
+  assert.deepEqual(addControl([chief, scout]), { label: "Add a character", menu: true, rows: [chief, scout] });
+  assert.equal(addControl([{ ...chief, on: true }]), null, "already on");
+  assert.equal(onCall([chief, theirs]), theirs);
+  assert.equal(onCall([chief]), null);
+  assert.deepEqual(JSON.parse(pttPacket(true)), { state: "down" });
+  assert.deepEqual(JSON.parse(pttPacket(false)), { state: "up" });
+});
+
+test("a call's summary says how long it ran and who spoke, and what each proposal makes (Arugula #1923)", async () => {
+  const { callLength, makeLabel, summaryHeading } = await import("../src/shared/chat/call-summary-words.ts");
+  const at = (min) => ({ started_at: 1_000, ended_at: 1_000 + min * 60_000 });
+  assert.equal(callLength(at(0.2)), "under a minute");
+  assert.equal(callLength(at(14)), "14 min");
+  assert.equal(callLength(at(60)), "1 h");
+  assert.equal(callLength(at(65)), "1 h 5 min");
+  assert.equal(summaryHeading({ ...at(14), people: ["Ada", "Bo"] }), "Call summary · 14 min · Ada, Bo");
+  assert.equal(summaryHeading({ ...at(14), people: [] }), "Call summary · 14 min");
+  assert.equal(makeLabel({ kind: "issue" }), "Make this issue");
+  assert.equal(makeLabel({ kind: "ask" }), "Make this ask");
+});

@@ -1,7 +1,8 @@
 //! A character's talker on a call (Arugula #2002), as the base's calls
 //! need it ([`arugulad_base::calls::Talkers`]): its pack ([`call_pack`],
-//! #2004) and its reads ([`call_reads`], #2005), each made as the talker
-//! with the call's read-only credential. The base runs the worker and
+//! #2004), its reads ([`call_reads`], #2005) and its hand-offs to the
+//! character's session ([`call_acts`], #2006), each made as the talker with
+//! the call's read-only credential. The base runs the worker and
 //! hands it what these answer; it never holds a control credential.
 
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
 use crate::{
+    call_acts::{self, ActAsk, ActDone, Acts},
     call_pack::{self, CallPerson, PackAsk, TalkerPack},
     call_reads::{self, ReadAsk, ReadDone, Talker},
     server::App,
@@ -35,8 +37,10 @@ impl Talkers for Hooks {
         Box::pin(async move {
             let ask = PackAsk::of(c, owner, room, people_of(people))?;
             let pack = call_pack::build(app, &ask).await?;
+            let (machine, id) =
+                app.control.enrolled().map(|e| (e.saved.cert.name.clone(), e.keys.id())).unwrap_or_default();
             let talker = Talker::new(ask, arugula_e2e::now_ms());
-            Ok(Arc::new(Session { pack, talker }) as Arc<dyn TalkerSession>)
+            Ok(Arc::new(Session { pack, talker, acts: Acts::new(&machine, &id) }) as Arc<dyn TalkerSession>)
         })
     }
 }
@@ -51,10 +55,20 @@ pub fn people_of(people: Vec<Value>) -> Vec<CallPerson> {
         .collect()
 }
 
-/// One talker: its pack, and its reads.
+/// One talker: its pack, its reads and its hand-offs.
 struct Session {
     pack: TalkerPack,
     talker: Talker,
+    acts: Acts,
+}
+
+/// What the talker may call: its reads, then [`call_acts::ACT`].
+pub fn tools() -> Value {
+    let mut all = call_reads::tools();
+    if let Value::Array(a) = &mut all {
+        a.push(call_acts::tool());
+    }
+    all
 }
 
 impl TalkerSession for Session {
@@ -63,7 +77,7 @@ impl TalkerSession for Session {
     }
 
     fn pack(&self) -> Value {
-        json!({ "prefix": self.pack.prefix, "tokens": self.pack.tokens, "tools": call_reads::tools() })
+        json!({ "prefix": self.pack.prefix, "tokens": self.pack.tokens, "tools": tools() })
     }
 
     fn read<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value> {
@@ -82,6 +96,28 @@ impl TalkerSession for Session {
             };
             serde_json::to_value(done).unwrap_or_default()
         })
+    }
+
+    fn act<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value> {
+        Box::pin(async move {
+            let id = ask["id"].as_str().unwrap_or_default().to_owned();
+            let done = match serde_json::from_value::<ActAsk>(ask) {
+                Ok(ask) => self.acts.answer(app, &self.talker.ask, ask).await,
+                Err(e) => ActDone {
+                    kind: call_acts::ACT_DONE.into(),
+                    id,
+                    ok: false,
+                    say: call_acts::SAY_FAILED.into(),
+                    seq: None,
+                    error: Some(format!("that hand-off isn't one: {e}")),
+                },
+            };
+            serde_json::to_value(done).unwrap_or_default()
+        })
+    }
+
+    fn reply<'a>(&'a self, app: &'a App, seq: i64) -> BoxFuture<'a, Option<String>> {
+        Box::pin(self.acts.reply(app, &self.talker.ask, seq))
     }
 }
 
@@ -102,5 +138,14 @@ mod tests {
         let kinds: Vec<&str> = people.iter().map(|p| p.kind.as_str()).collect();
         assert_eq!(kinds, ["account", "character"]);
         assert_eq!(people[0].name, "Aaron");
+    }
+
+    /// The worker is offered its reads and, last, the hand-off.
+    #[test]
+    fn the_talker_may_read_and_hand_on() {
+        let names: Vec<String> =
+            tools().as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(names.len(), call_reads::TOOLS.len() + 1);
+        assert_eq!(names.last().map(String::as_str), Some(call_acts::ACT));
     }
 }

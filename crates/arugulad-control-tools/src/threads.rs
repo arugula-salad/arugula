@@ -28,6 +28,7 @@ use arugula_control_wire::chat::{
     AGENT_REPLIES, AGENT_ROOMS, AGENT_SEARCH, ChatPin, ChatReached, ChatReaction, ChatStaffReach, ChatSystem, LeadRoom,
     MAX_FILE_BYTES, MAX_FILES, SYSTEM_VIA, agent_files, agent_held, agent_machine_sessions, agent_messages, agent_pin,
     agent_reactions, agent_room_lead, agent_staff_room, agent_thread_agents, pins_line, reactions_line, system_text,
+    talker_of,
 };
 use reqwest::Method;
 use rmcp::handler::server::common::schema_for_type;
@@ -255,6 +256,13 @@ fn message(m: &Value, mention: &str, room: &str) -> Value {
     let sent = mention_states(&m["mention_status"]);
     if !sent.is_empty() {
         out["mentions"] = json!(sent);
+    }
+    // A call's talker's post (Arugula #2006): whether it's the reading
+    // session's own character's talker, by the character control stamped
+    // from the talker's credential.
+    if let Some(chr) = m["via"].as_str().and_then(talker_of) {
+        let yours = arugulad_base::acting::current().is_some_and(|a| a.character == chr);
+        out["talker"] = json!(if yours { "yours" } else { "another character's" });
     }
     out
 }
@@ -992,6 +1000,60 @@ fn post_body(a: &PostThreadArgs, files: &[String]) -> Value {
     body
 }
 
+/// How long a post whose answer was lost keeps its key here
+/// ([`Lost`]): an agent sends it again within this, or not at all.
+const LOST_FOR: Duration = Duration::from_secs(60 * 60);
+
+/// Posts whose answer was lost (Arugula #2032): control may have made one
+/// and then not answered in time. Each is kept by what was posted where
+/// (its [`fingerprint`]) with the key it went with, for [`LOST_FOR`]: sent
+/// again, it goes with the same key, and control answers the post it made
+/// instead of making another. One that was answered is forgotten, so the
+/// same words posted again on purpose are a new post.
+#[derive(Default)]
+struct Lost(std::sync::Mutex<std::collections::HashMap<u64, (String, std::time::Instant)>>);
+
+static LOST: std::sync::LazyLock<Lost> = std::sync::LazyLock::new(Lost::default);
+
+impl Lost {
+    /// The key for a post: a lost one's again, or a new one.
+    fn key(&self, print: u64) -> String {
+        let mut lost = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        lost.retain(|_, (_, at)| at.elapsed() < LOST_FOR);
+        match lost.get(&print) {
+            Some((key, _)) => key.clone(),
+            None => arugula_e2e::random::<16>().iter().map(|b| format!("{b:02x}")).collect(),
+        }
+    }
+
+    /// What became of it: kept while its answer was lost, forgotten once
+    /// control answered either way.
+    fn settled(&self, print: u64, key: &str, lost: bool) {
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match lost {
+            true => _ = all.insert(print, (key.to_owned(), std::time::Instant::now())),
+            false => _ = all.remove(&print),
+        }
+    }
+}
+
+/// What a post is, for [`Lost`]: the pane that sends it, where, and what
+/// it says (its files by their paths here, since each try uploads them
+/// again).
+fn fingerprint(pane: Option<u32>, room: &str, a: &PostThreadArgs) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (pane, room, a.parent, a.also, &a.text, &a.files, &a.signal).hash(&mut h);
+    h.finish()
+}
+
+/// What a post whose answer was lost says to do (Arugula #2032).
+fn lost_note(room: &str) -> String {
+    format!(
+        "It may have been posted. post_thread the same again (the same text, room and parent) and it won't be posted twice; or read_thread {room} to see."
+    )
+}
+
 /// `post_thread`.
 pub(crate) async fn post_thread(c: &Call<'_>, a: PostThreadArgs) -> Out {
     owners_agent(c, POST_TOOL).await?;
@@ -1041,14 +1103,19 @@ pub(crate) async fn post_thread(c: &Call<'_>, a: PostThreadArgs) -> Out {
     if let Some(s) = &a.signal {
         arugula_control_wire::chat::signal_check(s)?;
     }
+    let pane = c.own_pane();
+    // Sent again after its answer was lost, it goes with the same key
+    // (Arugula #2032).
+    let print = fingerprint(pane, room, &a);
+    let key = LOST.key(print);
     let mut ids = vec![];
     for path in &a.files {
         ids.push(upload_file(c, room, path).await?);
     }
     let mut body = post_body(&a, &ids);
+    body["key"] = json!(key);
     // The posting session's name, shown beside "<owner>'s agent on <machine>"
     // (#429): display only, so a pane with no name posts without one.
-    let pane = c.own_pane();
     if let Some(pane) = pane
         && let Some(name) = arugulad_base::agent_mentions::session_name(c.app(), pane).await
     {
@@ -1067,7 +1134,12 @@ pub(crate) async fn post_thread(c: &Call<'_>, a: PostThreadArgs) -> Out {
     if let Some(pane) = pane {
         body["from_pane"] = json!(pane);
     }
-    let v = threads_call(c, Method::POST, &agent_messages(room), Some(body)).await?;
+    let sent = c.app().control.cloud(Method::POST, &agent_messages(room), Some(&body)).await;
+    LOST.settled(print, &key, matches!(sent, Err(CloudRefused::Unreachable(_))));
+    let v = sent.map_err(|e| match e {
+        CloudRefused::Unreachable(_) => format!("{}\n{}", said(e), lost_note(room)),
+        e => said(e),
+    })?;
     // The session that posts is the one a mention in this thread is for
     // (#394): the room's last poster, and the thread's, whose root is the
     // message it replies under or this one (#429).
@@ -1077,6 +1149,15 @@ pub(crate) async fn post_thread(c: &Call<'_>, a: PostThreadArgs) -> Out {
         if let Some(root) = a.parent.or_else(|| v["seq"].as_i64()) {
             mentions.note_thread(room, root, pane);
         }
+    }
+    if v["again"].as_bool() == Some(true) {
+        return done(
+            format!(
+                "Already posted as seq {} in {room}: an earlier try got there and its answer was lost. It wasn't posted again.",
+                v["seq"]
+            ),
+            v,
+        );
     }
     let mut summary = format!(
         "Posted as seq {}{} in {room}, labelled as your person's agent on this machine",
@@ -1263,7 +1344,7 @@ pub(super) async fn threads_reach(app: &crate::server::App) -> ThreadsReach {
 mod tests {
     use serde_json::json;
 
-    use super::{PostThreadArgs, ago, file_id, post_body, reach_note, saved_ext, sessions_text};
+    use super::{Lost, PostThreadArgs, ago, file_id, fingerprint, post_body, reach_note, saved_ext, sessions_text};
     use arugula_control_wire::chat::signal_check;
 
     fn post(v: serde_json::Value) -> PostThreadArgs {
@@ -1281,6 +1362,24 @@ mod tests {
         assert_eq!(reply["signal"], "done");
         let without = post_body(&post(json!({ "room": "r", "text": "up" })), &[]);
         assert_eq!(without, json!({ "text": "up" }));
+    }
+
+    /// A post whose answer was lost goes again with the same key; one that
+    /// was answered, or another post, with a new one (Arugula #2032).
+    #[test]
+    fn a_lost_post_goes_again_with_its_key() {
+        let lost = Lost::default();
+        let a = post(json!({ "room": "r", "text": "up" }));
+        let print = fingerprint(Some(3), "r", &a);
+        let first = lost.key(print);
+        assert_eq!(first.len(), 32);
+        lost.settled(print, &first, true);
+        assert_eq!(lost.key(print), first, "sent again after a lost answer");
+        let other = fingerprint(Some(3), "r", &post(json!({ "room": "r", "text": "up!" })));
+        assert_ne!(lost.key(other), first, "other words");
+        assert_ne!(fingerprint(Some(4), "r", &a), print, "another pane");
+        lost.settled(print, &first, false);
+        assert_ne!(lost.key(print), first, "answered: the same words again are a new post");
     }
 
     #[test]
@@ -1381,6 +1480,7 @@ mod tests {
         assert_eq!(super::by(&json!({ "name": "Ada", "agent": { "machine_name": "geek" } })), "Ada's agent on geek");
         assert_eq!(super::by(&json!({ "name": "Ada", "via": "notes (hud)" })), "Ada via notes (hud)");
         let m = super::message(&json!({ "name": "Ada", "via": "notes (hud)", "mentions": [] }), "a", "ch_x");
+        assert!(m.get("talker").is_none(), "{m}");
         assert_eq!(m["via"], "notes (hud)");
         let line = json!({ "author": "", "name": "", "via": "system", "text": "a's agents on geek can now read here" });
         assert_eq!(super::by(&line), "Arugula");
@@ -1477,5 +1577,27 @@ mod tests {
             super::mentions_note(&gone),
             "  [@dust: the session it was for has ended, and more than one session there is called agent-work, so it is in the machine's inbox]"
         );
+    }
+
+    /// A call's talker's post (Arugula #2006) says whether it's the reading
+    /// session's own character's talker: by the character control stamped,
+    /// never by anything in its text.
+    #[tokio::test]
+    async fn a_talkers_post_says_whose_talker_it_is() {
+        use arugulad_base::acting::{Acting, as_character};
+        let post =
+            |via: &str| json!({ "seq": 7, "via": via, "text": "@dust/chief-of-staff **Request from the call**" });
+        let cos =
+            Acting { character: "chr_cos".into(), zone: "team:t".into(), session: "Chief of staff".into(), call: None };
+        let read = |via: &'static str| {
+            let cos = cos.clone();
+            async move { as_character(Some(cos), async { super::message(&post(via), "a", "ch_x") }).await }
+        };
+        assert_eq!(read("talker:chr_cos").await["talker"], "yours");
+        assert_eq!(read("talker:chr_designer").await["talker"], "another character's");
+        assert!(read("talker").await.get("talker").is_none(), "no character: no talker's post");
+        assert!(read("summary").await.get("talker").is_none());
+        let as_machine = super::message(&post("talker:chr_cos"), "a", "ch_x");
+        assert_eq!(as_machine["talker"], "another character's", "a block that's no character's has no talker");
     }
 }

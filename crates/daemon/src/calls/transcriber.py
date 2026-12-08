@@ -30,10 +30,12 @@ call's names as a hint (mlx-whisper on an Apple GPU, faster-whisper on a
 CPU elsewhere). Audio is kept in memory for one turn and never written.
 
 In: `join` {url, token, hint, paused, stt}; `stop`; and for a talker,
-`talker.start`, `talker.stop` and `talker.read.done` (below).
+`talker.start`, `talker.stop`, `talker.read.done`, `talker.act.done` and
+`talker.say` (below).
 Out: `joined`; `item` {item: a TranscriptItem}; `people` {people}; `leaving`
-{why}; `error` {error}; and a talker's `talking`, `quiet` and
-`talker.read`.
+{why}; `error` {error}; and a talker's `talking`, `quiet`, `talker.read` and
+`talker.act` (a request handed to the character's session, #2006), whose
+reply comes back as `talker.say` {text}, said at a gap in the talk.
 
 Anyone on the call (a person's join) may pause it with a data packet on
 `transcript.control`, `{"pause": true}`, and resume it with `false`. While
@@ -52,7 +54,8 @@ owner, voice, prefix (its pack, #2004), tools (its reads, #2005), llm,
 speaker} turns it on, at join or later, and `talker.stop` off; the
 transcript goes on either way. Its own track isn't transcribed: it writes
 its lines itself. Push-to-ask is a person's data packet on `ptt`. While
-transcription is paused, the talker hears nothing either.
+transcription is paused, the talker hears nothing either: the call so far
+that it keeps (#2007) only says there was a pause.
 """
 
 import asyncio
@@ -180,6 +183,10 @@ class Transcriber:
         return ", ".join(names) + "." if names else ""
 
     def people(self):
+        if self.talker:  # whom a line may be said to instead (#2031)
+            for p in self.room.remote_participants.values():
+                if whose(p)["kind"] == "account":
+                    self.talker.gate.met(p.name)
         say(
             {
                 "type": "people",
@@ -238,6 +245,8 @@ class Transcriber:
             while not self.turns.empty():
                 self.turns.get_nowait()
         say({"type": "item", "item": {"kind": "paused" if pause else "resumed", **mark}})
+        if self.talker:
+            self.talker.paused(pkt.participant.name, pause)
         asyncio.ensure_future(self.show_pause())
 
     def on_track(self, track, pub, participant):
@@ -263,9 +272,12 @@ class Transcriber:
                 self.listening.discard(track.sid)
 
         asyncio.ensure_future(pump())
+        who = whose(participant)["id"]
         async for ev in vs:
             if ev.type == vad.VADEventType.START_OF_SPEECH and self.talker and not self.paused:
-                self.talker.barge()  # anyone talking over the talker stops it
+                self.talker.barge(who)  # anyone talking over the talker stops it
+            if ev.type == vad.VADEventType.END_OF_SPEECH and self.talker:
+                self.talker.stopped(who)
             if ev.type != vad.VADEventType.END_OF_SPEECH or self.paused:
                 continue
             pcm = np.concatenate([np.frombuffer(f.data, dtype=np.int16) for f in ev.frames])
@@ -323,6 +335,7 @@ class Transcriber:
             if n and n not in self.hint:
                 self.hint.append(n)
         self.talker = t
+        self.people()
         say({"type": "talking", "llm": t.llm.name, "speaker": t.speaker.name if t.speaker else "none"})
         log(f"{t.name} is on the call: llm={t.llm.name} speaker={t.speaker.name if t.speaker else 'none'}")
 
@@ -381,6 +394,10 @@ async def main():
                 asyncio.ensure_future(t.quiet())
             elif kind == "talker.read.done" and t.talker:
                 t.talker.read_done(msg)
+            elif kind == "talker.act.done" and t.talker:
+                t.talker.act_done(msg)
+            elif kind == "talker.say" and t.talker and msg.get("text"):
+                asyncio.ensure_future(t.talker.later(str(msg["text"])))
         stop.set()
 
     asyncio.ensure_future(read())

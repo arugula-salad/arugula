@@ -41,6 +41,7 @@ mod crash;
 mod doc;
 mod doc_library;
 mod doc_share_ask;
+mod early_stop;
 #[cfg(feature = "editor")]
 mod editor_swarm;
 #[cfg(feature = "editor")]
@@ -119,6 +120,8 @@ mod mention_card;
 #[cfg(unix)]
 mod mention_held;
 mod mention_merge;
+#[cfg(unix)]
+mod mention_restart;
 mod mention_tool_call;
 mod pane_asks;
 mod pipe;

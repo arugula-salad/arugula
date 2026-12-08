@@ -26,7 +26,7 @@ use crate::{
     docs::team::{self, Cloud},
     mux::Api,
 };
-use arugulad_base::mcp::issues::Chosen;
+use arugulad_base::mcp::issues::{Chosen, Rule};
 
 #[derive(Deserialize, JsonSchema)]
 pub struct DocShareArgs {
@@ -374,7 +374,23 @@ async fn home(call: &Call<'_>, private: bool, project: Option<&str>) -> Home {
     if call.owners_own("a team's Doc").await.is_err() {
         return Home::Library(None);
     }
-    home_of(call.chosen_project(None).await, call.app().control.is_team())
+    let chosen = call.chosen_project(None).await;
+    if is_character(call).await {
+        return named_home(chosen, call.app().control.account().as_deref());
+    }
+    home_of(chosen, call.app().control.is_team())
+}
+
+/// Whether the caller's block is a character's, the chief of staff's: its
+/// Docs are its person's projects' (Arugula #2033). The current project
+/// holds them as if named, a personal one too, so a Doc it makes there is
+/// the one `show kind place`, `place overview` puts on that Overview, never
+/// kept on this machine under another project.
+async fn is_character(call: &Call<'_>) -> bool {
+    match call.me() {
+        Some(me) => arugulad_base::characters::of_block(call.app(), me).await.is_some(),
+        None => false,
+    }
 }
 
 /// `doc new`: a Doc in the library, or the team's in its project; its block
@@ -539,14 +555,19 @@ async fn doc_new_team(
 }
 
 /// Where `doc new` made a project's Doc: a team's says its rule; the
-/// owner's personal one was named (Arugula #1946).
+/// owner's personal one was named (Arugula #1946), or is a character's
+/// current project (Arugula #2033).
 fn made_in(chosen: &Chosen) -> String {
     if chosen.team {
         return chosen.team_doc();
     }
     let name = if chosen.name.is_empty() { &chosen.id } else { &chosen.name };
+    let which = match chosen.rule {
+        Rule::Asked => "the one you named",
+        _ => "your current project",
+    };
     format!(
-        "A Doc in your person's personal project {name}, the one you named: show kind place, place overview {}, puts it on its Overview",
+        "A Doc in your person's personal project {name}, {which}: show kind place, place overview {}, puts it on its Overview",
         chosen.id
     )
 }
@@ -694,7 +715,13 @@ async fn doc_open(call: &Call<'_>, a: DocOpenArgs) -> Out {
     let what = if made { "Opened" } else { "It was already open:" };
     let mut summary =
         format!("{what} Doc {} in block %{block} ({} sections); doc fill goes on with it", a.doc, outline.len());
-    if let Some(m) = others.first() {
+    // Only a block whose agent still runs is driven by one: a block left by
+    // an agent that exited or closed is nobody's (Arugula #1987).
+    let driven = |o: &arugula_core::PaneId| {
+        let starter = panes.iter().find(|p| p.info.id == *o).and_then(|p| p.info.started_by.as_ref()?.block);
+        starter.is_some_and(|s| panes.iter().any(|p| p.info.id == s && p.info.running))
+    };
+    if let Some(m) = others.iter().find(|o| driven(o)) {
         summary += &format!("; it's also open in %{m}, which another agent drives");
     }
     for s in &outline {
@@ -1158,6 +1185,24 @@ mod tests {
         assert!(why.contains("didn't say whose personal project"), "{why}");
         let Home::Named(why) = named_home(Err("can't reach control".into()), Some("a1")) else { panic!("fell back") };
         assert_eq!(why, "can't reach control");
+    }
+
+    /// Arugula #2033: a chief of staff's current project holds its Doc as a
+    /// named one does, a personal one too, and the answer says it was the
+    /// current one, not one it named.
+    #[test]
+    fn a_chief_of_staffs_current_personal_project_holds_its_doc() {
+        use arugulad_base::mcp::issues::Rule;
+        let current = Chosen {
+            name: "Factorio mods".into(),
+            person: Some("a1".into()),
+            ..chosen(false, Rule::Started(String::new()))
+        };
+        let Home::Team(c) = named_home(Ok(current), Some("a1")) else { panic!("kept on the machine") };
+        assert_eq!(
+            made_in(&c),
+            "A Doc in your person's personal project Factorio mods, your current project: show kind place, place overview prj_1, puts it on its Overview"
+        );
     }
 
     /// Arugula #1649: `private` keeps a Doc in the library whatever the

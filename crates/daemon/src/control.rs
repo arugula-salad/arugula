@@ -3038,7 +3038,10 @@ impl Control {
         let Some(f) = flags else { return };
         let pushed = arugula_proto::flags::Pushed { account: f.account.clone(), team: f.team.clone() };
         match arugula_proto::flags::write_control(&self.state_dir, &pushed) {
-            Ok(true) => info!(account = ?f.account, team = ?f.team, "Labs flags from control changed"),
+            Ok(true) => {
+                info!(account = ?f.account, team = ?f.team, "Labs flags from control changed");
+                crate::forges::flags_changed();
+            }
             Ok(false) => {}
             Err(e) => warn!(error = %e, "can't keep the Labs flags control sent"),
         }

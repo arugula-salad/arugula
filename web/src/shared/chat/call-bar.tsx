@@ -6,17 +6,38 @@
 // page (`CallDock`), so the call is never on without a way to leave it.
 // A transcribed call (Arugula #1922) shows its live transcript under the
 // bar, and anyone in it can pause and resume it for everyone.
+// A character's owner adds it to the call ("Add Chief", Arugula #2002);
+// anyone on the call removes it from its face's menu, and holds "Hold to
+// ask" to speak to it without its name.
 // The call itself is ./call's.
 
-import { useEffect } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
+import type { ChatRoomCall } from "../proto.gen";
 import { Avatar } from "../kit/avatar";
 import { Button } from "../kit/button";
 import { control } from "../controls";
 import { useBinding } from "../keys";
 import { useSubscribe } from "../ui/hooks";
-import { MicIcon, PhoneIcon, PhoneOffIcon } from "../ui/icons";
+import { ChevronIcon, MicIcon, PhoneIcon, PhoneOffIcon } from "../ui/icons";
+import { openMenu } from "../ui/menu";
 import "./threads.css";
-import { currentCall, joinCall, leaveCall, rejoinCall, seeCallBanner, setCallMuted, setTranscriptPaused, startCallAudio, subscribeCall, type CallPerson, type CallState } from "./call";
+import {
+  addCallCharacter,
+  currentCall,
+  joinCall,
+  leaveCall,
+  rejoinCall,
+  removeCallCharacter,
+  seeCallBanner,
+  setAsking,
+  setCallMuted,
+  setTranscriptPaused,
+  startCallAudio,
+  subscribeCall,
+  type CallPerson,
+  type CallState,
+} from "./call";
+import { addControl, onCall } from "./call-people.ts";
 
 /** Rooms whose bar is on screen now: the dock shows only for a call whose
  * room isn't. */
@@ -40,21 +61,24 @@ export function useInCall(room: string | undefined): boolean {
   return !!room && call?.room === room;
 }
 
-/** The room head's 📞: starts or joins `room`'s call; `on` is how many
- * people control says are in it now. In it, says so. Chat's binds `p`
- * (`chat.call`); a head elsewhere (an issue's, a board's, the agent
- * panel's) has no key of its own (`keyed`), and its look is its head's
- * (`class`). */
-export function CallButton({ room, on, keyed = true, class: cls = "bar-btn sq" }: { room: string; on: number; keyed?: boolean; class?: string }) {
+/** The room head's 📞: starts or joins `room`'s call; `now` is who control
+ * says is in it now (Arugula #2016), people and characters, counted and
+ * named (its title) before you join. In it, says so. Chat's binds `p` (`chat.call`); a head
+ * elsewhere (an issue's, a board's, the agent panel's) has no key of its
+ * own (`keyed`), and its look is its head's (`class`). */
+export function CallButton({ room, now, keyed = true, class: cls = "bar-btn sq" }: { room: string; now: ChatRoomCall; keyed?: boolean; class?: string }) {
   const call = useCall();
+  const on = now.people.length + (now.characters?.length ?? 0);
   const here = call?.room === room && call.phase !== "ended";
   useBinding(keyed ? { ...control("chat.call"), run: () => void joinCall(room) } : null, [room, keyed]);
   const label = here ? "In the call" : on ? `Join the call (${on} in it)` : "Start a call";
+  const names = here ? [] : (now.names ?? []).filter(Boolean);
+  const title = `${label}${names.length ? `: ${names.join(", ")}` : ""}${keyed ? " (p)" : ""}`;
   return (
     <button
       type="button"
       class={`chat-call-start ${cls}${here ? " on" : ""}`}
-      title={keyed ? `${label} (p)` : label}
+      title={title}
       aria-label={label}
       aria-pressed={here}
       aria-keyshortcuts={keyed ? "p" : undefined}
@@ -106,6 +130,12 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
   useBinding(on ? { ...control("chat.call-mute"), run: () => void setCallMuted(!call.muted) } : null, [on, call.muted]);
   useBinding(call.phase !== "ended" ? { ...control("chat.call-leave"), run: () => void leaveCall() } : null, [call.phase]);
   const talking = call.people.filter((p) => p.speaking);
+  const character = onCall(call.characters);
+  const [failed, setFailed] = useState("");
+  const act = (run: () => Promise<void>) => {
+    setFailed("");
+    run().catch((e: Error) => setFailed(e.message));
+  };
   if (call.phase === "ended")
     return (
       <div class="chat-call is-ended" role="alert" data-call={call.room} data-call-phase="ended">
@@ -155,7 +185,13 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
             <span class="chat-call-transcribed m-meta" title="Nothing said now is written into the thread" data-call-paused={call.transcriber.pausedBy}>
               ⏸ Transcript paused by {call.transcriber.pausedBy}
             </span>
-          ) : (
+          ) : null}
+          {call.transcriber?.pausedBy && character ? (
+            <span class="chat-call-transcribed m-meta" data-call-unheard={character.key}>
+              {character.name} can't hear you while paused
+            </span>
+          ) : null}
+          {call.transcriber?.pausedBy ? null : (
             call.transcribed && (
               <span class="chat-call-transcribed m-meta" title="What's said on this call is written into the thread" data-call-transcribed>
                 ● Transcribed
@@ -165,13 +201,29 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
         </span>
         <ul class="chat-call-people" aria-label="In the call" data-call-people={call.people.length}>
           {call.people.map((p) => (
-            <CallFace key={p.account} p={p} />
+            <CallFace key={p.account} p={p} remove={p.agent && on ? () => act(() => removeCallCharacter(p.account)) : undefined} />
           ))}
         </ul>
         <span class="chat-call-talking m-meta" aria-live="polite" data-call-talking={talking.map((p) => p.account).join(" ")}>
           {talking.length ? `${talking.map((p) => (p.me ? "You" : p.name)).join(", ")} talking` : ""}
         </span>
         <span class="chat-call-actions">
+          {on && <AddCharacter call={call} act={act} />}
+          {on && character && call.transcriber && !call.transcriber.pausedBy && (
+            <Button
+              aria-pressed={call.asking}
+              title={`While you hold it, what you say is for ${character.name}`}
+              data-call-ask={call.asking ? "held" : "up"}
+              onPointerDown={() => void setAsking(true)}
+              onPointerUp={() => void setAsking(false)}
+              onPointerLeave={() => call.asking && void setAsking(false)}
+              onKeyDown={(e) => (e.key === " " || e.key === "Enter") && !e.repeat && (e.preventDefault(), void setAsking(true))}
+              onKeyUp={(e) => (e.key === " " || e.key === "Enter") && (e.preventDefault(), void setAsking(false))}
+              onBlur={() => call.asking && void setAsking(false)}
+            >
+              Hold to ask {character.name}
+            </Button>
+          )}
           {on && call.transcriber && (
             <Button
               aria-pressed={!!call.transcriber.pausedBy}
@@ -199,6 +251,12 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           </Button>
         </span>
       </div>
+      {failed && (
+        <p class="chat-call-banner" role="alert" data-call-character-failed>
+          <span>{failed}</span>
+          <Button onClick={() => setFailed("")}>OK</Button>
+        </p>
+      )}
       {on && call.transcriber && <CallTranscript call={call} />}
     </div>
   );
@@ -230,8 +288,63 @@ function CallTranscript({ call }: { call: CallState }) {
   );
 }
 
-function CallFace({ p }: { p: CallPerson }) {
+/** "Add Chief" (Arugula #2002): your character that isn't on the call,
+ * or a menu of them when you have several. One that can't join now is
+ * offered disabled, with why. */
+function AddCharacter({ call, act }: { call: CallState; act: (run: () => Promise<void>) => void }) {
+  const add = addControl(call.characters);
+  if (!add) return null;
+  if (!add.menu) {
+    const c = add.rows[0];
+    return (
+      <Button disabled={!!c.cant} title={c.cant ?? `${c.name} joins the call, and answers when it's addressed`} data-call-add={c.key} onClick={() => act(() => addCallCharacter(c.key))}>
+        {add.label}
+      </Button>
+    );
+  }
+  return (
+    <Button
+      aria-haspopup="menu"
+      data-call-add="menu"
+      onClick={(e) => {
+        const at = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        openMenu(
+          { clientX: at.left, clientY: at.bottom + 4, preventDefault: () => e.preventDefault() },
+          add.rows.map((c) => ({ label: c.name, disabled: !!c.cant, hint: c.cant, run: () => act(() => addCallCharacter(c.key)), attrs: { "data-call-add-item": c.key } })),
+          { from: e.currentTarget as HTMLElement, label: "Add a character" },
+        );
+      }}
+    >
+      {add.label}
+      <ChevronIcon />
+    </Button>
+  );
+}
+
+function CallFace({ p, remove }: { p: CallPerson; remove?: () => void }) {
   const words = [p.me ? "you" : "", p.joins > 1 ? `${p.joins} devices` : "", p.speaking ? "talking" : "", p.muted ? "muted" : ""].filter(Boolean).join(", ");
+  if (remove)
+    return (
+      <li class={p.speaking ? "chat-call-person is-speaking" : "chat-call-person"} data-call-person={p.account} data-speaking={p.speaking} data-muted={p.muted} data-joins={p.joins}>
+        <button
+          type="button"
+          class="chat-call-room"
+          title={words ? `${p.name} (${words})` : p.name}
+          aria-haspopup="menu"
+          data-call-character={p.account}
+          onClick={(e) => {
+            const at = (e.currentTarget as HTMLElement).getBoundingClientRect();
+            openMenu(
+              { clientX: at.left, clientY: at.bottom + 4, preventDefault: () => e.preventDefault() },
+              [{ header: p.name, name: true }, { label: `Remove ${p.name} from the call`, run: remove, attrs: { "data-call-remove": p.account } }],
+              { from: e.currentTarget as HTMLElement, label: p.name },
+            );
+          }}
+        >
+          <Avatar name={p.name} id={p.account} agent />
+        </button>
+      </li>
+    );
   return (
     <li
       class={p.speaking ? "chat-call-person is-speaking" : "chat-call-person"}
