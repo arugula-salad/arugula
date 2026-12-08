@@ -9,7 +9,8 @@ to be seen by its name), and:
 - **speaks only when addressed** (#1900's approach (d)): its spoken name,
   fuzzily (`Gate`); the same speaker again within `FOLLOWUP_S` of its
   answer; or a turn said while that person holds push-to-ask (a data packet
-  on `ptt`, `{"state": "down" | "up"}`);
+  on `ptt`, `{"state": "down" | "up"}`); never a line said by name to
+  someone else on the call ("Aaron, did Chief file it?", #2031);
 - **answers with one streaming LLM call** whose reply starts `NO` (it wasn't
   for it: stop) or goes straight into what it says (`decide`), with the
   daemon's pack as the cached system prompt;
@@ -71,6 +72,9 @@ GAP_S = 1.0
 # How long a reply waits for a gap before it's left to the thread.
 LATER_WAIT_S = 120.0
 
+# Words that may come before a name said to someone: "Thanks Chief, …".
+OPENERS = {"hey", "hi", "hello", "ok", "okay", "so", "and", "right", "thanks", "well", "morning", "yes", "yeah", "no", "sorry"}
+
 # What Whisper makes of some names (from #1900's runs), and short forms.
 SOUNDS_LIKE = {
     "chief": ["chiefs", "chief's", "cheap", "cheat", "chef"],
@@ -105,7 +109,7 @@ def near(a, b):
 
 class Gate:
     """Whether a turn is for the talker: its name, a follow-up, or
-    push-to-ask."""
+    push-to-ask; never a line said by name to someone else (`elsewhere`)."""
 
     def __init__(self, names, now=time.monotonic):
         self.now = now
@@ -118,6 +122,7 @@ class Gate:
                 if words(alt) not in self.phrases:
                     self.phrases.append(words(alt))
         self.until = {}  # speaker id -> follow-up window's end
+        self.others = set()  # the first names of the people on the call
         self.held = {}  # speaker id -> [down, up]
 
     def named(self, text):
@@ -149,11 +154,43 @@ class Gate:
     def answered(self, who):
         self.until[who] = self.now() + FOLLOWUP_S
 
+    def met(self, name):
+        """Someone on the call, by the name they're shown by."""
+        w = words(name or "")
+        if w and not any(w[:1] == p[:1] for p in self.phrases):
+            self.others.add(w[0])
+
+    def called(self, said, i, n):
+        """Whether the talker's name at `said[i:i+n]` is said to it: at the
+        line's start (after a word like "Thanks", or another name: "Jake,
+        Chief, …"), or its end."""
+        return i == 0 or (i == 1 and (said[0] in OPENERS or said[0] in self.others)) or i + n >= len(said)
+
+    def elsewhere(self, text):
+        """A line said by name to someone else on the call: opening
+        "Aaron, …" or ending "…, Aaron." (#2031), with the talker's name,
+        if it's there at all, not said to it ("Jake, Chief, what's left?"
+        is for both)."""
+        head = re.match(r"\s*(?:(?:" + "|".join(OPENERS) + r")[\s,]+)?([A-Za-z']+)\s*,", text, re.I)
+        tail = re.search(r",\s*([A-Za-z']+)\s*[.!?]*\s*$", text)
+        if not any(m and m.group(1).lower() in self.others for m in (head, tail)):
+            return False
+        # "Chief's notes …" is about it, never said to it.
+        said = words(re.sub(r"[\w']+'s\b(?=\s+\w)", "_", text))
+        for p in self.phrases:
+            n = len(p)
+            for i in range(len(said) - n + 1):
+                if all(near(a, b) for a, b in zip(said[i : i + n], p)) and self.called(said, i, n):
+                    return False
+        return True
+
     def check(self, who, text):
         """Why the turn is for the talker (`push`, `name`, `follow`), or
         None."""
         if self.pushed(who):
             return "push"
+        if self.elsewhere(text):
+            return None
         if self.named(text):
             return "name"
         if self.now() <= self.until.get(who, 0):
@@ -182,6 +219,46 @@ def sentences(buf):
     """Whole sentences in `buf`, and what's left after them."""
     parts = SENTENCE_END.split(buf)
     return [p.strip() for p in parts[:-1] if p.strip()], parts[-1]
+
+
+# The LLM's reasoning about the turn, never to be said (#2031): Haiku once
+# said "Aaron's line is a thanks, not a request, … NO". The prompt forbids
+# it; this drops what gets through, a sentence at a time.
+ASIDE = re.compile(
+    r"\b(line|turn) (is|isn't|is not|was) (a|an|just|not|only|addressed|for)\b"
+    r"|\bcurrent (line|turn)\b|\baddressed to me\b"
+    r"|\b(is|isn't|is not|not) (a request|a question)\b(?!\s+(for|about|from|to|on|of|in)\b)"
+    r"|\bnot (meant )?for me\b(?! to)"
+    r"|\bact tool\b|\banswer (exactly|in words)\b|\bsay nothing\b"
+    r"|\bthe (speaker|user)\b"
+    r"|\bI (should|will|'ll|must) (say|answer|respond|reply) (with|in|nothing|NO)\b"
+    r"|\bno (reply|response|answer) (is )?needed\b",
+    re.I,
+)
+
+
+def aside(sentence, speaker):
+    """Whether a sentence of a reply is the LLM's reasoning about the turn,
+    not words for the call: about the line, the rules, or the speaker in
+    the third person ("Aaron's line…", "Aaron is thanking…")."""
+    if ASIDE.search(sentence):
+        return True
+    first = (speaker or "").split(" ")[0]
+    if not first:
+        return False
+    about = re.compile(
+        rf"^{re.escape(first)}('s (line|turn|question|request|message|words)\b"
+        r"|\s+(is|isn't|was) (asking|thanking|testing|checking|greeting|making|addressing|just|not)\b"
+        r"|\s+(asked|asks|wants|wanted|said|says|thanked|thanks me|greeted|is checking)\b)",
+        re.I,
+    )
+    return bool(about.search(sentence.strip()))
+
+
+def says_no(sentence):
+    """A sentence with NO in it ("NO", "Answer NO."): the LLM's no, which
+    after words ends the reply. Nobody on a call says it in capitals."""
+    return re.search(r"\bNO\b", sentence) is not None
 
 
 # ---- the LLM: one streaming call, either NO or the reply ----
@@ -553,6 +630,7 @@ class Talker:
 
     async def heard(self, who, name, text):
         """A person's line, as the transcriber wrote it."""
+        self.gate.met(name)
         why = self.gate.check(who.get("id", ""), text)
         if not why:
             self.history.append((self.label(who, name), text))
@@ -569,6 +647,23 @@ class Talker:
         said, buf, decided, tool = "", "", None, None
         queue = asyncio.Queue()
         speak = None
+        kept = []  # what's said: the reply less its reasoning (`aside`)
+        ended = False
+
+        def put(s):
+            """Say a sentence of the LLM's, unless it's reasoning; a NO
+            after words ends the reply."""
+            nonlocal ended
+            if ended or not s.strip():
+                return
+            if says_no(s):
+                ended = True
+            elif aside(s, name):
+                log("reasoning in the reply: not said")
+            else:
+                kept.append(s.strip())
+                queue.put_nowait(s.strip())
+
         try:
             async for chunk in self.llm.stream(prompt, tools):
                 if isinstance(chunk, dict):
@@ -588,27 +683,31 @@ class Talker:
                     buf += chunk
                     done, buf = sentences(buf)
                     for s in done:
-                        queue.put_nowait(s)
-            if tool is not None:
-                extra = await self.tool(tool)
-                buf += (" " if buf else "") + (extra or LATER)
-                said += (" " if said else "") + (extra or LATER)
-                decided = True
+                        put(s)
+                    if ended:
+                        break
             if decided is None:
                 decided = decide(said + "   ") is True
-            if not decided:
+            if decided:
+                put(buf)
+            if tool is not None and not ended:
+                # The daemon's words, said as they are.
+                extra = (await self.tool(tool)) or LATER
+                kept.append(extra)
+                queue.put_nowait(extra)
+            if not kept:
+                if speak is not None:
+                    speak.cancel()
                 return
             if speak is None:
                 speak = self.speaking = asyncio.ensure_future(self.say(queue))
-            if buf.strip():
-                queue.put_nowait(buf.strip())
             queue.put_nowait(None)
             start = now_ms()
             try:
                 await speak
             except asyncio.CancelledError:
                 log("talked over: stopped")
-            reply = said.strip()
+            reply = " ".join(kept)
             self.history.append((f"{self.name} (you)", reply))
             self.gate.answered(who.get("id", ""))
             await self.written(reply, start)
@@ -792,6 +891,32 @@ def _tests():
     clock[0] += 1
     assert g.check("b", "what's the plan") is None
     assert near("chief", "chiefs") and not near("chief", "thief s") and not near("cos", "cot")
+    # A line said by name to someone else on the call isn't for it (#2031).
+    g = Gate(["Chief", "Chief of staff"], now=lambda: clock[0])
+    for n in ["Aaron Biller", "Jake", "Chief"]:
+        g.met(n)
+    assert g.others == {"aaron", "jake"}, g.others
+    for line in [
+        "Aaron, did Chief already file that one?",
+        "The chief of staff thing is pretty neat, Aaron.",
+        "Jake, I'll ask Chief later, let's keep going.",
+        "Hey Jake, is Chief still on the call?",
+        "I think Chief's notes are out of date, Aaron.",
+        "Chief's been great on these calls, Aaron.",
+    ]:
+        assert g.check("a", line) is None, line
+    for line in [
+        "Chief, can you hear me?",
+        "Thanks Chief, that's helpful.",
+        "Okay Chief, go ahead and kick off the work.",
+        "Jake, Chief, what's left on the board?",
+        "Aaron, Jake, can you hear me? Chief?",
+        "Can you hear us okay, Chief?",
+        "Chief, ask Jake about it, Aaron.",
+        "Sam, did Chief file it?",
+        "Chief's, can you hear me, Aaron?",
+    ]:
+        assert g.check("a", line) == "name", line
 
     assert decide("") is None and decide("N") is None and decide("NO") is None
     assert decide("NO.") is False and decide("NO ") is False and decide("No") is None
@@ -799,6 +924,33 @@ def _tests():
     assert decide("Now that") is True and decide("Sure") is True and decide("I") is True
     assert decide("I'm") is True
     assert sentences("One. Two? Thr") == (["One.", "Two?"], "Thr")
+    # Reasoning, as Haiku said it (#2031), and the like.
+    for s in [
+        "Aaron's line is a thanks, not a request, and it isn't addressed to me as a question, so I answer in words and say nothing else.",
+        "Aaron is thanking me.",
+        "Aaron asked whether I can hear him.",
+        "The line is just a check.",
+        "This turn is not for me.",
+        "That's not a request, so no tool.",
+        "I should answer with NO.",
+        "The speaker is testing the audio.",
+    ]:
+        assert aside(s, "Aaron"), s
+    for s in [
+        "Yes, I can hear you.",
+        "You're welcome.",
+        "Aaron, yes, loud and clear.",
+        "Jake asked for that yesterday.",
+        "Releases go out on Tuesdays and Thursdays.",
+        "The line's clear on my end.",
+        "Not as far as my notes show: the fix is still in review.",
+        "I'll put that in the thread.",
+        "The one open item is a question for the Site lead about its copy.",
+        "That's not for me to decide.",
+    ]:
+        assert not aside(s, "Aaron"), s
+    assert says_no("NO") and says_no(" NO.") and says_no("Answer NO.") and says_no("So the answer is NO.")
+    assert not says_no("No problem.") and not says_no("Nope") and not says_no("NOW") and not says_no("Not yet.")
     assert speaker_of("auto", "kokoro:af_heart") is None, "no voice by default until Kokoro"
     assert speaker_of("fake", None).name == "fake"
     if not (sys.platform == "darwin" and shutil.which("say")):
@@ -819,6 +971,9 @@ def _tests():
         assert not said and not t.llm.prompts, "not for it: no LLM call"
         await t.heard(me, "Aaron", "Chief, did it?")
         assert len(t.llm.prompts) == 1
+        await t.heard(jake, "Jake", "Aaron, did Chief already file that?")
+        assert len(t.llm.prompts) == 1, "said to Aaron, whom it has heard: no LLM call"
+        t.history.pop()
         p = t.llm.prompts[0]
         assert 'Jake: "Did the export fix land?"' in p and 'from Aaron (your owner):\n"Chief, did it?"' in p, p
         line = said[-1]["item"]
@@ -838,6 +993,29 @@ def _tests():
         t.llm = ToolLlm()
         await t.heard(me, "Aaron", "Chief, what's on the board?")
         assert said[-1]["item"]["text"] == f"Let me look. {LATER}", said[-1]
+
+        # Its reasoning is never said (#2031): before a NO, nothing at all;
+        # before an answer, only the answer.
+        class Says(FakeLlm):
+            def __init__(self, reply):
+                super().__init__()
+                self.reply = reply
+
+            async def stream(self, prompt, tools=None):
+                for i in range(0, len(self.reply), 6):
+                    yield self.reply[i : i + 6]
+
+        n = len(said)
+        t.llm = Says("Aaron's line is a thanks, not a request, so I answer in words and say nothing else.\n\nNO")
+        await t.heard(me, "Aaron", "Thanks Chief, that's helpful.")
+        assert len(said) == n, "reasoning, then NO: nothing said or written"
+        t.llm = Says("Jake's line is a comment for Aaron. Answer NO.")
+        await t.heard(jake, "Jake", "The chief of staff thing is neat, Aaron.")
+        assert len(said) == n, "a NO in a sentence is a NO"
+        t.llm = Says("Aaron is checking the audio. Yes, I can hear you.")
+        await t.heard(me, "Aaron", "Chief, can you hear me?")
+        assert said[-1]["item"]["text"] == "Yes, I can hear you.", said[-1]
+        assert t.history[-1] == ("Chief (you)", "Yes, I can hear you."), t.history[-1]
         # Reads go up the pipe and come back by id.
         task = asyncio.ensure_future(t.read("notes", {}))
         await asyncio.sleep(0)
