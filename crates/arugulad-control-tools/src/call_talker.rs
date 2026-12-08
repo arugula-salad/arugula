@@ -62,11 +62,13 @@ struct Session {
     acts: Acts,
 }
 
-/// What the talker may call: its reads, then [`call_acts::ACT`].
+/// What the talker may call: its reads, then [`call_acts::ACT`] and
+/// [`call_acts::LATER`].
 pub fn tools() -> Value {
     let mut all = call_reads::tools();
     if let Value::Array(a) = &mut all {
         a.push(call_acts::tool());
+        a.push(call_acts::later_tool());
     }
     all
 }
@@ -140,12 +142,12 @@ mod tests {
         assert_eq!(people[0].name, "Aaron");
     }
 
-    /// The worker is offered its reads and, last, the hand-off.
+    /// The worker is offered its reads and, last, the hand-offs.
     #[test]
     fn the_talker_may_read_and_hand_on() {
         let names: Vec<String> =
             tools().as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
-        assert_eq!(names.len(), call_reads::TOOLS.len() + 1);
-        assert_eq!(names.last().map(String::as_str), Some(call_acts::ACT));
+        assert_eq!(names.len(), call_reads::TOOLS.len() + 2);
+        assert_eq!(names[names.len() - 2..], [call_acts::ACT, call_acts::LATER]);
     }
 }

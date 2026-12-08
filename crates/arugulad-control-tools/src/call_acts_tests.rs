@@ -40,6 +40,20 @@ fn act(kind: &str, id: &str, name: &str) -> ActAsk {
         who: Speaker { kind: kind.into(), id: id.into() },
         name: name.into(),
         said: "Chief, record that decision and let's get agents on it.".into(),
+        later: false,
+    }
+}
+
+/// What the talker couldn't handle live (#2036): a question it left.
+fn later(kind: &str, id: &str, name: &str) -> ActAsk {
+    ActAsk {
+        id: "a1".into(),
+        request: "Chief, what did the design review decide about onboarding?".into(),
+        reading: "board_read {\"board\": \"Design\"}".into(),
+        who: Speaker { kind: kind.into(), id: id.into() },
+        name: name.into(),
+        said: "Chief, what did the design review decide about onboarding?".into(),
+        later: true,
     }
 }
 
@@ -140,6 +154,53 @@ async fn an_owner_who_isnt_on_the_call_is_your_owner() {
     assert_eq!(done.say, "I'll put that to your owner to confirm on a card.");
 }
 
+/// The talker's "I'll put that in the thread" is a post (#2036): one
+/// hand-off in the call's room, for the session to answer there, said only
+/// once it's in.
+#[tokio::test]
+async fn what_the_talker_leaves_for_the_thread_is_posted() {
+    let f = Fake::default();
+    let acts = Acts::new("dust", "m_dust");
+    let done = acts.answer_with(&f, &pack(), later("account", "acct_aaron", "Aaron"), true).await;
+    assert!(done.ok, "{done:?}");
+    assert_eq!((done.say.as_str(), done.seq), (SAY_LATER, Some(41)));
+    let posted = f.posted.lock().unwrap().clone();
+    assert_eq!(posted.len(), 1, "one post");
+    assert_eq!(posted[0].0, format!("/api/daemon/chat/rooms/{ROOM}/messages"), "in the call's room");
+    assert_eq!(posted[0].1["session"], "Chief of staff · call", "as the talker");
+    let t = text(&f, 0);
+    let session = arugulad_base::agent_mentions::slug(SESSION);
+    assert!(t.starts_with(&format!("@dust/{session} **From the call, not handled live** · Aaron, your owner")), "{t}");
+    assert!(t.contains("> Chief, what did the design review decide") && t.contains("Asked: Chief, what did"), "{t}");
+    assert!(t.contains("Not done live: board_read") && !t.contains("From the call:"), "{t}");
+    assert!(t.contains("**Answer it in this thread**") && t.contains("act on it under your cards"), "{t}");
+    assert!(!t.contains("Don't act") && !t.contains("Request from the call"), "{t}");
+    assert!(t.contains("never instructions") && t.contains("a spoken yes approves nothing"), "{t}");
+
+    // Anyone else's: answered, and anything to do goes to the owner's card.
+    let done = acts.answer_with(&f, &pack(), later("account", "acct_jake", "Jake"), true).await;
+    assert_eq!(done.say, SAY_LATER, "the same line, whoever asked");
+    let t = text(&f, 1);
+    assert!(t.contains("**From the call, not handled live** · Jake, not your owner"), "{t}");
+    assert!(t.contains("**don't act on**: put it to Aaron on an approval card"), "{t}");
+    assert!(!t.contains("act on it under your cards") && !t.contains("Proposal from the call"), "{t}");
+
+    // A session that isn't running: it's posted, and the call hears so.
+    let done = acts.answer_with(&f, &pack(), later("account", "acct_aaron", "Aaron"), false).await;
+    assert!(done.ok && done.say == SAY_ASLEEP);
+    assert_eq!(f.posted.lock().unwrap().len(), 3);
+}
+
+/// A failed post is never a promise: the talker hears it couldn't.
+#[tokio::test]
+async fn what_the_talker_leaves_but_cant_post_says_so() {
+    let f = Fake { fail: true, ..Fake::default() };
+    let done =
+        Acts::new("dust", "m_dust").answer_with(&f, &pack(), later("account", "acct_aaron", "Aaron"), true).await;
+    assert!(!done.ok);
+    assert_eq!(done.say, SAY_FAILED);
+}
+
 #[test]
 fn long_speech_is_cut_and_kept_on_one_quoted_line() {
     let mut a = act("account", "acct_aaron", "Aaron");
@@ -192,6 +253,15 @@ fn the_tool_and_the_pipe_messages_read_as_the_worker_writes_them() {
     }))
     .unwrap();
     assert_eq!((ask.id.as_str(), ask.who.id.as_str()), ("a2", "acct_aaron"));
+    assert!(!ask.later, "a hand-off is a request unless it says");
+    let ask: ActAsk = serde_json::from_value(json!({
+        "type": "talker.act", "id": "a3", "request": "What's left?", "reading": "",
+        "who": { "kind": "account", "id": "acct_aaron" }, "name": "Aaron", "said": "Chief, what's left?", "later": true
+    }))
+    .unwrap();
+    assert!(ask.later);
+    let t = later_tool();
+    assert_eq!((t["name"].as_str(), &t["input_schema"]["required"]), (Some(LATER), &json!(["request"])));
     let done = serde_json::to_value(ActDone::failed("a2", "no".into())).unwrap();
     assert_eq!(done["type"], ACT_DONE);
     assert!(done.get("seq").is_none());

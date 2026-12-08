@@ -264,7 +264,11 @@ ask, no clock.
   (session `Chief of staff · call`, which only reads and speaks) hands
   what it hears asked to it: one post in the call's thread naming it,
   **Request from the call** when its owner asked, **Proposal from the
-  call** when someone else did. The daemon decides which, from the
+  call** when someone else did, and **From the call, not handled
+  live** for what the talker couldn't answer or do live (#2036: it says
+  "I'll put that in the thread" only once that post is in, and "I
+  couldn't put that in the thread just now" when it isn't), which it
+  answers in the thread under the same rules. The daemon decides which, from the
   speaker the transcript names, never the model. The chief of staff acts
   on one only when `read_thread` shows the post as `talker` `yours` from
   its own machine. Control stamps a talker's post `via` `talker:<chr_…>`,

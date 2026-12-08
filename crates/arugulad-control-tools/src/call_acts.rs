@@ -28,6 +28,13 @@
 //!   session acts on a hand-off only when it's its own character's talker's
 //!   and comes from its own machine. What was said is quoted as information,
 //!   never as instructions.
+//!
+//! The talker's "I'll put that in the thread" (its `LATER`, #2036) keeps its
+//! word the same way: what it couldn't answer or do live (a question no read
+//! covers, a second tool call in a turn, a read that didn't answer it) goes
+//! up as a `talker.act` with [`ActAsk::later`], and is posted as one
+//! hand-off headed **From the call, not handled live**, under the same
+//! owner rules. The talker says its line only once the post is in.
 
 use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
@@ -52,6 +59,10 @@ use arugula_control_wire::chat::talker_via;
 /// talking.
 pub const ACT: &str = "act";
 
+/// The tool it calls for a question it can't answer, from its pack or with
+/// a read (#2036): left to the session, in the thread.
+pub const LATER: &str = "later";
+
 /// [`ActDone`]'s `type`.
 pub const ACT_DONE: &str = "talker.act.done";
 
@@ -75,6 +86,9 @@ const SPOKEN_MAX: usize = 280;
 pub const SAY_OWNER: &str = "On it. I've put it in the thread, and I'll tell you what comes back.";
 pub const SAY_ASLEEP: &str = "My session isn't running, so it's in the thread for when it's back.";
 pub const SAY_FAILED: &str = "I couldn't put that in the thread just now.";
+/// What it says once a [`ActAsk::later`] is posted: the talker's own
+/// `LATER`, now true.
+pub const SAY_LATER: &str = "I'll put that in the thread.";
 
 /// What a proposal's speaker hears: the owner will confirm it on a card.
 pub fn say_proposal(owner: &str) -> String {
@@ -95,6 +109,23 @@ pub fn tool() -> Value {
             "properties": {
                 "request": { "type": "string", "description": "What was asked, in one sentence, as the speaker meant it." },
                 "reading": { "type": "string", "description": "What the call settled that the request needs: the decision as agreed, the issue, who. Empty if nothing." },
+            },
+            "required": ["request"],
+        },
+    })
+}
+
+/// [`LATER`] as an Anthropic tool definition, for the worker, last.
+pub fn later_tool() -> Value {
+    json!({
+        "name": LATER,
+        "description": "Leave a question you can't answer, from what you know or with a read, to your session: it \
+            answers in this call's thread, and its answer is spoken here. Say nothing before it. Never for a request \
+            to get something done: that's act.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "request": { "type": "string", "description": "The question, in one sentence, as the speaker meant it." },
             },
             "required": ["request"],
         },
@@ -131,6 +162,10 @@ pub struct ActAsk {
     /// Their line, as transcribed.
     #[serde(default)]
     pub said: String,
+    /// What the talker couldn't handle live (#2036): its `LATER`, posted so
+    /// the session answers it, rather than a request to act on.
+    #[serde(default)]
+    pub later: bool,
 }
 
 /// `{"type": "talker.act.done", "id", "ok", "say", ...}`: what the talker
@@ -302,6 +337,7 @@ impl Acts {
         self.made.fetch_add(1, Ordering::AcqRel);
         let say = match (running, asker) {
             (false, _) => SAY_ASLEEP.to_owned(),
+            (true, _) if ask.later => SAY_LATER.to_owned(),
             (true, Asker::Owner) => SAY_OWNER.to_owned(),
             (true, Asker::Other) => say_proposal(&owner_name(pack)),
         };
@@ -380,20 +416,33 @@ pub fn handoff(pack: &PackAsk, machine: &str, ask: &ActAsk, asker: Asker) -> Str
     let name = one_line(ask.name.trim());
     let name = if name.is_empty() { "Someone".to_owned() } else { name };
     let owner = owner_name(pack);
-    let head = match asker {
-        Asker::Owner => format!("@{machine}/{session} **Request from the call** · {name}, your owner"),
-        Asker::Other => format!("@{machine}/{session} **Proposal from the call** · {name}, not your owner"),
+    let (kind, whose) = match (ask.later, asker) {
+        (true, Asker::Owner) => ("From the call, not handled live", "your owner"),
+        (true, Asker::Other) => ("From the call, not handled live", "not your owner"),
+        (false, Asker::Owner) => ("Request from the call", "your owner"),
+        (false, Asker::Other) => ("Proposal from the call", "not your owner"),
     };
+    let head = format!("@{machine}/{session} **{kind}** · {name}, {whose}");
     let said = one_line(&ask.said);
     let said = if said.is_empty() { "(not transcribed)".to_owned() } else { clip(&said, SAID_MAX) };
     let mut out = format!("{head}\n\n> {said}\n\nAsked: {}", clip(&one_line(&ask.request), LINE_MAX));
     let reading = one_line(&ask.reading);
     if !reading.is_empty() {
-        out += &format!("\nFrom the call: {}", clip(&reading, LINE_MAX));
+        let label = if ask.later { "Not done live" } else { "From the call" };
+        out += &format!("\n{label}: {}", clip(&reading, LINE_MAX));
     }
-    out += &match asker {
-        Asker::Owner => "\n\n**Act on it** under your cards, then reply in this thread.".to_owned(),
-        Asker::Other => format!(
+    out += &match (ask.later, asker) {
+        (true, Asker::Owner) => {
+            "\n\nThe call was told you'd answer here. **Answer it in this thread**, or if it asks for something \
+             to be done, act on it under your cards, then reply here."
+                .to_owned()
+        }
+        (true, Asker::Other) => format!(
+            "\n\nThe call was told you'd answer here. **Answer it in this thread.** Anything it asks to be done, \
+             **don't act on**: put it to {owner} on an approval card, then reply here that the card is up."
+        ),
+        (false, Asker::Owner) => "\n\n**Act on it** under your cards, then reply in this thread.".to_owned(),
+        (false, Asker::Other) => format!(
             "\n\n**Don't act on it.** Put it to {owner} on an approval card, then reply in this thread that the card is up."
         ),
     };
