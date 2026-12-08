@@ -770,6 +770,9 @@ class Talker:
                     turn.left = True
                     turn.add(await self.act(call.get("args") or {}))
                 else:
+                    # The read keeps a promise before it ("Let me find
+                    # out."); only one in its answer is left (#2037).
+                    turn.promised = False
                     rest += await self.look(turn, prompt, call)
                 if rest:
                     # One tool call a turn: the rest are left to the thread.
@@ -1342,6 +1345,16 @@ def _tests():
         llm = Script(["I'll put it in the thread. ", board, act], ["Two rows."])
         up, lines = await turn(llm, {"ok": True, "text": "x"})
         assert [m["type"] for m in up].count("talker.act") == 1, up
+        # A promise before a read: the read keeps it, nothing's left (#2037).
+        for said in ["Let me find out. ", "I'll look into that. ", "I'll find out and let you know. "]:
+            llm = Script([said, board], ["Two rows."])
+            up, lines = await turn(llm, {"ok": True, "text": "x"})
+            assert [m["type"] for m in up] == ["talker.read", "item"] and lines == ["Two rows."], (said, up, lines)
+        # One in the read's answer is.
+        llm = Script(["Let me find out. ", board], ["That's not there. ", "I'll get back to you on that."])
+        up, lines = await turn(llm, {"ok": True, "text": "x"})
+        assert [m["type"] for m in up] == ["talker.read", "talker.act", "item"] and up[1]["later"], up
+        assert lines == [f"That's not there. {LATER}"], lines
         # A promise and an act: the act's post keeps it.
         llm = Script(["I'll put it in the thread. ", act])
         up, lines = await turn(llm)
