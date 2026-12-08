@@ -14,7 +14,8 @@
 // the tokens control would (cloud#521's: an identity per join, and whose it
 // is in the metadata, `{kind, id, account, zone, chat_room}`). Chrome's fake microphone (a beep) is each
 // browser's. Skipped where `livekit-server` isn't installed (`brew install
-// livekit`, or LIVEKIT_SERVER=path).
+// livekit`, or LIVEKIT_SERVER=path), except in CI: the e2e shards install
+// one and set ARUGULA_REQUIRE_LIVEKIT, so there it fails (Arugula #2026).
 
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
@@ -40,7 +41,9 @@ function livekitServer(): string | null {
 }
 const BIN = livekitServer();
 
-test.skip(!BIN, "needs livekit-server (brew install livekit, or LIVEKIT_SERVER=path)");
+const REQUIRED = !!process.env.ARUGULA_REQUIRE_LIVEKIT;
+
+test.skip(!BIN && !REQUIRED, "needs livekit-server (brew install livekit, or LIVEKIT_SERVER=path)");
 
 /** What every fake microphone says: a steady tone, loud enough that LiveKit
  * hears someone talking (Chrome's own fake beeps are too short for that).
@@ -108,7 +111,7 @@ const SECRET = randomBytes(32).toString("hex");
 const RUN = randomBytes(3).toString("hex");
 
 test.beforeAll(async () => {
-  if (!BIN) return;
+  if (!BIN) throw new Error("ARUGULA_REQUIRE_LIVEKIT is set and there's no livekit-server (scripts/ci-livekit-server)");
   const [port, tcp, udp] = [await tcpPort(), await tcpPort(), await udpPort()];
   const config = [`port: ${port}`, "rtc:", `  tcp_port: ${tcp}`, `  udp_port: ${udp}`, "  use_external_ip: false", "logging:", "  level: warn"].join("\n");
   // The key pair in its environment, never its arguments.
