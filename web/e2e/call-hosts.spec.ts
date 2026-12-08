@@ -32,6 +32,7 @@ test("an issue's page has its thread's 📞 in its head, and the call bar under 
   // Ada and her character, Chief (Arugula #2016).
   await expect(call).toHaveAttribute("aria-label", "Join the call (2 in it)");
   await expect(call).toHaveAttribute("data-call-on", "2");
+  await expect(call).toHaveAttribute("title", "Join the call (2 in it): Ada, Chief");
   // No key outside Chat: `p` there is the page's own.
   await expect(call).not.toHaveAttribute("aria-keyshortcuts", /./);
   await call.click();

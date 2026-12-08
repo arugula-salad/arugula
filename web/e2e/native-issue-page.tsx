@@ -75,7 +75,7 @@ const callRoom = {
   pins: 0,
   topic_writable: false,
   staff: false,
-  call: { people: ["acc_ada"], characters: ["chr_chief"] },
+  call: { people: ["acc_ada"], characters: ["chr_chief"], names: ["Ada", "Chief"] },
 } as ChatRoom;
 
 applyAppearance();

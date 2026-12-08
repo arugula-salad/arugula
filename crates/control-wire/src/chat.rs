@@ -287,6 +287,11 @@ pub struct ChatRoomCall {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
     pub characters: Vec<String>,
+    /// Their names, `people`'s then `characters`', in order, so the call
+    /// button says who's on before you join. Empty from a server before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub names: Vec<String>,
 }
 
 /// `POST`, no body: a token for `room`'s call (Arugula #1920), answered a

@@ -2453,7 +2453,12 @@ people: Array<string>,
  * The characters in it now (`chr_…`, Arugula #2002, #2016), each once.
  * Never its transcriber. Empty from a server before it.
  */
-characters?: Array<string>, };
+characters?: Array<string>, 
+/**
+ * Their names, `people`'s then `characters`', in order, so the call
+ * button says who's on before you join. Empty from a server before it.
+ */
+names?: Array<string>, };
 
 /**
  * `PATCH /api/chat/rooms/{id}`: a channel renamed or archived, by its

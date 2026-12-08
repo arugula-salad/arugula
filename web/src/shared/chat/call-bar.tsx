@@ -62,8 +62,8 @@ export function useInCall(room: string | undefined): boolean {
 }
 
 /** The room head's 📞: starts or joins `room`'s call; `now` is who control
- * says is in it now (Arugula #2016), people and characters, counted before
- * you join. In it, says so. Chat's binds `p` (`chat.call`); a head
+ * says is in it now (Arugula #2016), people and characters, counted and
+ * named (its title) before you join. In it, says so. Chat's binds `p` (`chat.call`); a head
  * elsewhere (an issue's, a board's, the agent panel's) has no key of its
  * own (`keyed`), and its look is its head's (`class`). */
 export function CallButton({ room, now, keyed = true, class: cls = "bar-btn sq" }: { room: string; now: ChatRoomCall; keyed?: boolean; class?: string }) {
@@ -72,11 +72,13 @@ export function CallButton({ room, now, keyed = true, class: cls = "bar-btn sq" 
   const here = call?.room === room && call.phase !== "ended";
   useBinding(keyed ? { ...control("chat.call"), run: () => void joinCall(room) } : null, [room, keyed]);
   const label = here ? "In the call" : on ? `Join the call (${on} in it)` : "Start a call";
+  const names = here ? [] : (now.names ?? []).filter(Boolean);
+  const title = `${label}${names.length ? `: ${names.join(", ")}` : ""}${keyed ? " (p)" : ""}`;
   return (
     <button
       type="button"
       class={`chat-call-start ${cls}${here ? " on" : ""}`}
-      title={keyed ? `${label} (p)` : label}
+      title={title}
       aria-label={label}
       aria-pressed={here}
       aria-keyshortcuts={keyed ? "p" : undefined}
