@@ -45,7 +45,7 @@ pub struct TrustAnswer {
 /// this is `arugula_proto::flags`'s `local_only` rows, and `guest-ssh`,
 /// which is a sharing setting now (native #205) that control never writes:
 /// still refused, for daemons from before that.
-pub const LOCAL_ONLY_FLAGS: &[&str] = &["guest-ssh", "agent-delegation"];
+pub const LOCAL_ONLY_FLAGS: &[&str] = &["guest-ssh", "agent-delegation", "call-transcriber"];
 
 /// Labs flags that were renamed (aru-117): the old name, then the new.
 /// Control stores and pushes the new name, takes the old one from an older

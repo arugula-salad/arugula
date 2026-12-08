@@ -4112,7 +4112,7 @@ async fn relay_once(
             crate::forges::from_control(t);
         }
     };
-    let mut out = vec![crate::forges::ops_message(), control.activity.subscribe()];
+    let mut out = vec![crate::forges::ops_message(control.state_dir()), control.activity.subscribe()];
     out.extend(crate::lab_hooks::labs().control_out());
     out.extend(crate::forges::watch_messages());
     let texts = crate::relay_ws::Texts { on_text: &on_text, out, queue: Some(queue) };

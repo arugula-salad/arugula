@@ -117,6 +117,7 @@ test("a team's owner: a flat list; the roster, saying so when the hub's teams fa
   await expect(row(page, "labs")).toHaveAttribute("data-settings-summary", "1 set");
   await expect(labs.locator('[data-labs-flag="sandbox-providers"] select')).toHaveValue("off");
   await expect(labs.locator('[data-labs-flag="agent-delegation"]')).toHaveCount(0);
+  await expect(labs.locator('[data-labs-flag="call-transcriber"]')).toHaveCount(0);
   const sent: unknown[] = [];
   await page.route(/\/api\/flags$/, (r) =>
     r.request().method() === "POST"

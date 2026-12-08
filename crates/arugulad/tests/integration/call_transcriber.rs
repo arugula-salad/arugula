@@ -1,0 +1,173 @@
+//! A call's transcriber (Arugula #1922): with the `call-transcriber` flag
+//! on and `uv` here, the daemon lists the calls' ops when it connects; asked
+//! `calls.transcribe`, it gets the transcriber's token from control with its
+//! own credential, hands the worker only that, and posts what the worker
+//! heard as batches, a pause at once, and a last one when it leaves. Against
+//! a fake control and a fake `uv` that stands in for the Python worker; the
+//! worker itself is tested by hand against a local LiveKit (its docs say
+//! how), and control's side in the cloud's `chat_calls_tests`.
+
+use std::{
+    os::unix::fs::PermissionsExt,
+    sync::{Arc, Mutex},
+};
+
+use arugula_e2e::{Cert, DeviceKeys, Kind};
+use arugula_testkit::arugulad;
+use axum::{
+    Json, Router,
+    extract::{
+        Path, State,
+        ws::{Message, WebSocketUpgrade},
+    },
+    response::Response,
+    routing::{get, post},
+};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+
+#[derive(Clone, Default)]
+struct Fake {
+    url: Arc<Mutex<String>>,
+    /// What the daemon said on its relay socket.
+    said: Arc<Mutex<Vec<Value>>>,
+    /// The token asks, and the transcript batches, by room.
+    tokens: Arc<Mutex<Vec<(String, Value)>>>,
+    batches: Arc<Mutex<Vec<(String, Value)>>>,
+}
+
+async fn about(State(f): State<Fake>) -> Json<Value> {
+    let url = f.url.lock().unwrap().clone();
+    Json(json!({ "control": true, "daemon_auth": 2, "url": url }))
+}
+
+/// Once the daemon lists `calls.transcribe`, ask it to transcribe a call.
+async fn dial(State(f): State<Fake>, up: WebSocketUpgrade) -> Response {
+    up.on_upgrade(|ws| async move {
+        let (mut tx, mut rx) = ws.split();
+        while let Some(Ok(m)) = rx.next().await {
+            let Message::Text(t) = m else { continue };
+            let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else { continue };
+            let knows =
+                v["t"] == "ops" && v["ops"].as_array().is_some_and(|o| o.iter().any(|x| x == "calls.transcribe"));
+            f.said.lock().unwrap().push(v);
+            if knows {
+                let ask = json!({ "t": "op", "id": "t1", "op": { "op": "calls.transcribe", "room": "ch_general",
+                    "lease": "cwk_1", "hint": ["Jake"] } });
+                let _ = tx.send(Message::Text(ask.to_string().into())).await;
+            }
+        }
+    })
+}
+
+async fn token(State(f): State<Fake>, Path(room): Path<String>, Json(b): Json<Value>) -> Json<Value> {
+    f.tokens.lock().unwrap().push((room, b));
+    Json(json!({ "url": "wss://lk.test", "room": "arugula-x", "token": "lk-token", "identity": "transcriber:m:00",
+        "name": "Transcript · m", "expires_at": 1, "transcribed": true }))
+}
+
+async fn transcript(State(f): State<Fake>, Path(room): Path<String>, Json(b): Json<Value>) -> Json<Value> {
+    f.batches.lock().unwrap().push((room, b));
+    Json(json!({ "seq": 1, "mentions": [], "unreached": [], "pushed": [] }))
+}
+
+fn serve(rt: &tokio::runtime::Runtime, f: Fake) -> String {
+    rt.block_on(async {
+        let app = Router::new()
+            .route("/control.json", get(about))
+            .route("/api/daemon/trust", get(|| async { Json(json!({ "certs": [], "revocations": [] })) }))
+            .route("/api/daemon/peers", get(|| async { Json(json!({})) }))
+            .route("/api/daemon/push-subs", get(|| async { Json(json!({ "subs": [] })) }))
+            .route("/api/daemon/access", post(|| async { Json(json!({})) }))
+            .route("/api/relay/dial", get(dial))
+            .route("/api/daemon/chat/rooms/{room}/call/transcriber", post(token))
+            .route("/api/daemon/chat/rooms/{room}/call/transcript", post(transcript))
+            .with_state(f.clone());
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        *f.url.lock().unwrap() = at.clone();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        at
+    })
+}
+
+fn enroll(state: &std::path::Path, control: &str) {
+    let keys = DeviceKeys::load_or_create(&state.join("daemon.key")).unwrap();
+    let mut cert = Cert::new(&keys, "a1", Kind::Daemon, "test");
+    cert.sign_with(&keys);
+    let saved =
+        json!({ "url": control, "trust": { "account": "a1", "root": keys.id() }, "cert": cert, "login": "jake" });
+    std::fs::write(state.join("control.json"), saved.to_string()).unwrap();
+}
+
+/// A `uv` that is the worker: it keeps the join it was told, hears a line
+/// and a pause, and leaves.
+fn uv(dir: &std::path::Path) -> String {
+    std::fs::create_dir_all(dir).unwrap();
+    let uv = dir.join("uv");
+    let script = format!(
+        r#"#!/bin/sh
+read join
+printf '%s\n' "$join" > "{}/join.json"
+echo '{{"type":"joined"}}'
+echo '{{"type":"people","people":[]}}'
+echo '{{"type":"item","item":{{"kind":"line","speaker":{{"kind":"account","id":"a1"}},"name":"Jake","text":"Ship it Thursday.","at":1,"end":2}}}}'
+echo '{{"type":"item","item":{{"kind":"paused","by":{{"kind":"account","id":"a1"}},"name":"Jake","at":3}}}}'
+sleep 1
+echo '{{"type":"leaving","why":"empty"}}'
+"#,
+        dir.display()
+    );
+    std::fs::write(&uv, script).unwrap();
+    std::fs::set_permissions(&uv, std::fs::Permissions::from_mode(0o755)).unwrap();
+    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap_or_default())
+}
+
+#[test]
+fn a_machine_transcribes_a_call_when_control_asks() {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let f = Fake::default();
+    let url = serve(&rt, f.clone());
+    let mut d = arugulad!("calltranscriber")
+        .no_provider()
+        .no_tailscale()
+        .args(["--direct-url", "http://127.0.0.1:0"])
+        .wait_secs(30)
+        .start();
+    d.stop();
+    let bin = d.state.join("bin");
+    d.set_env("PATH", uv(&bin));
+    d.set_env("ARUGULA_TRANSCRIBER_STT", "fake");
+    arugula_proto::flags::set(&d.state, arugula_proto::flags::CALL_TRANSCRIBER, true).unwrap();
+    enroll(&d.state, &url);
+    d.start();
+
+    d.wait_for("its last batch", || f.batches.lock().unwrap().iter().any(|(_, b)| b["last"] == true));
+    let answer = f.said.lock().unwrap().iter().find(|v| v["t"] == "op.done" && v["id"] == "t1").cloned().unwrap();
+    assert_eq!(answer["answer"], json!({ "answer": "done", "url": null }), "{answer}");
+
+    // Its token, asked under the lease with the machine's credential, and
+    // only the token handed on.
+    assert_eq!(f.tokens.lock().unwrap().clone(), [("ch_general".to_owned(), json!({ "lease": "cwk_1" }))]);
+    let join: Value = serde_json::from_str(&std::fs::read_to_string(bin.join("join.json")).unwrap()).unwrap();
+    assert_eq!(
+        join,
+        json!({ "type": "join", "url": "wss://lk.test", "token": "lk-token", "hint": ["Jake"], "paused": null,
+            "stt": "fake" })
+    );
+
+    // The pause posts at once, with the line before it; leaving posts the
+    // last, which ends the lease.
+    let batches = f.batches.lock().unwrap().clone();
+    assert_eq!(batches.len(), 2, "{batches:?}");
+    assert_eq!(batches[0].0, "ch_general");
+    assert_eq!(
+        batches[0].1,
+        json!({ "lease": "cwk_1", "items": [
+            { "kind": "line", "speaker": { "kind": "account", "id": "a1" }, "name": "Jake",
+              "text": "Ship it Thursday.", "at": 1, "end": 2 },
+            { "kind": "paused", "by": { "kind": "account", "id": "a1" }, "name": "Jake", "at": 3 },
+        ] })
+    );
+    assert_eq!(batches[1].1, json!({ "lease": "cwk_1", "items": [], "last": true }));
+}
