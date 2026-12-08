@@ -396,11 +396,23 @@ pub struct CallTranscript {
 pub const SUMMARY_VIA: &str = "summary";
 
 /// The `via` control gives a post made with a call's talker's credential
-/// (Arugula #2006): a request heard on the call, handed to the character's
-/// session in the call's room. No poster can set it ([`ChatPost`] has no
-/// `via`), so it, with the post's machine, is how a session knows a
-/// hand-off is its own talker's and not text made to look like one.
+/// (Arugula #2006), before its character's `chr_…` ([`talker_via`]): a
+/// request heard on the call, handed to the character's session in the
+/// call's room. No poster can set it ([`ChatPost`] has no `via`), and the
+/// character is the credential's, so it's how a session knows a hand-off
+/// is its own character's talker's, not another's nor text made to look
+/// like one.
 pub const TALKER_VIA: &str = "talker";
+
+/// The `via` of a post by `character`'s talker: `talker:chr_…`.
+pub fn talker_via(character: &str) -> String {
+    format!("{TALKER_VIA}:{character}")
+}
+
+/// The character whose talker posted a message `via` this, if one did.
+pub fn talker_of(via: &str) -> Option<&str> {
+    via.strip_prefix(TALKER_VIA)?.strip_prefix(':').filter(|c| !c.is_empty())
+}
 
 /// What a machine summarises a call with: control's answer to the call's
 /// `last`, `ended` batch ([`CallTranscript::ended`]), carrying the
@@ -2727,6 +2739,18 @@ pub const SIGNAL_MAX: usize = 40;
 
 #[cfg(test)]
 mod tests {
+
+    /// A talker's via names its character, and only that reads back.
+    #[test]
+    fn a_talkers_via_names_its_character() {
+        use super::{talker_of, talker_via};
+        assert_eq!(talker_via("chr_1"), "talker:chr_1");
+        assert_eq!(talker_of(&talker_via("chr_1")), Some("chr_1"));
+        for not in ["talker", "talker:", "talkers:chr_1", "summary", "github:talker:chr_1"] {
+            assert_eq!(talker_of(not), None, "{not}");
+        }
+    }
+
     use super::GrantScope;
     use serde_json::json;
 

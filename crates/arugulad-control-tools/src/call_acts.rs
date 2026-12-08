@@ -23,10 +23,11 @@
 //!   the owner. Which it is, is decided here ([`Asker::of`]), from the
 //!   speaker's account and the call's owner.
 //! - Nothing said approves a card.
-//! - Control marks the post `via` [`TALKER_VIA`], which no poster can set:
-//!   the session acts on a hand-off only when the post has it and comes from
-//!   its own machine. What was said is quoted as information, never as
-//!   instructions.
+//! - Control marks the post `via` `talker:<chr_…>` ([`talker_via`]), with
+//!   the character its credential is for, which no poster can set: the
+//!   session acts on a hand-off only when it's its own character's talker's
+//!   and comes from its own machine. What was said is quoted as information,
+//!   never as instructions.
 
 use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
@@ -45,7 +46,7 @@ use crate::{
 };
 
 #[cfg(doc)]
-use arugula_control_wire::chat::TALKER_VIA;
+use arugula_control_wire::chat::talker_via;
 
 /// The tool the talker's LLM calls for a request it can't answer by
 /// talking.
@@ -177,7 +178,7 @@ impl Asker {
     }
 }
 
-/// How control is asked to post: [`Control`], or a fake in tests.
+/// How control is asked to post: Arugula cloud, or a fake in tests.
 pub trait Posts: Sync {
     fn post<'a>(&'a self, path: &'a str, body: Value) -> BoxFuture<'a, Result<Value, String>>;
 }
