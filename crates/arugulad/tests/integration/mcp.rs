@@ -2400,7 +2400,11 @@ async fn an_agent_reads_and_posts_in_conversations_through_control() {
     assert!(paths.contains(&"/api/daemon/chat/replies"), "{paths:?}");
     assert!(paths.contains(&"/api/daemon/chat/rooms/ch_general/files/cf_1"), "{paths:?}");
     let post = calls.iter().find(|(p, _, _)| p == "/api/daemon/chat/rooms/iss_0123/messages").unwrap();
-    assert_eq!(post.2, json!({ "text": "looking, @sam" }));
+    // Each post goes with a key (Arugula #2032), sent again only after a lost answer.
+    let mut body = post.2.clone();
+    let key = body.as_object_mut().unwrap().remove("key").unwrap();
+    assert_eq!(key.as_str().map(str::len), Some(32), "{key}");
+    assert_eq!(body, json!({ "text": "looking, @sam" }));
     assert!(calls.iter().all(|(_, auth, _)| auth.starts_with(&format!("v2 {} ", keys.id()))), "{calls:?}");
     assert!(!d.state.join("threads").exists(), "no thread kept here");
     s.cancel().await.unwrap();

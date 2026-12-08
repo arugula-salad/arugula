@@ -23,11 +23,12 @@ call's names as a hint (mlx-whisper on an Apple GPU, faster-whisper on a
 CPU elsewhere). Audio is kept in memory for one turn and never written.
 
 In: `join` {url, token, hint, paused, stt}; `stop`; and for a talker,
-`talker.start`, `talker.stop`, `talker.read.done` and `talker.act.done`
-(below).
+`talker.start`, `talker.stop`, `talker.read.done`, `talker.act.done` and
+`talker.say` (below).
 Out: `joined`; `item` {item: a TranscriptItem}; `people` {people}; `leaving`
 {why}; `error` {error}; and a talker's `talking`, `quiet`, `talker.read` and
-`talker.act` (a request handed to the character's session, #2006).
+`talker.act` (a request handed to the character's session, #2006), whose
+reply comes back as `talker.say` {text}, said at a gap in the talk.
 
 Anyone on the call (a person's join) may pause it with a data packet on
 `transcript.control`, `{"pause": true}`, and resume it with `false`. While
@@ -236,9 +237,12 @@ class Transcriber:
                 self.listening.discard(track.sid)
 
         asyncio.ensure_future(pump())
+        who = whose(participant)["id"]
         async for ev in vs:
             if ev.type == vad.VADEventType.START_OF_SPEECH and self.talker and not self.paused:
-                self.talker.barge()  # anyone talking over the talker stops it
+                self.talker.barge(who)  # anyone talking over the talker stops it
+            if ev.type == vad.VADEventType.END_OF_SPEECH and self.talker:
+                self.talker.stopped(who)
             if ev.type != vad.VADEventType.END_OF_SPEECH or self.paused:
                 continue
             pcm = np.concatenate([np.frombuffer(f.data, dtype=np.int16) for f in ev.frames])
@@ -355,6 +359,8 @@ async def main():
                 t.talker.read_done(msg)
             elif kind == "talker.act.done" and t.talker:
                 t.talker.act_done(msg)
+            elif kind == "talker.say" and t.talker and msg.get("text"):
+                asyncio.ensure_future(t.talker.later(str(msg["text"])))
         stop.set()
 
     asyncio.ensure_future(read())
