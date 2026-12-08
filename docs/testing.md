@@ -451,6 +451,10 @@ panics if it exits first. A `Daemon` has its `port`, `block_port` and
 - `raw`, `get`, `post`: requests over the socket (the owner's, so no
   credential); `tcp`: one over TCP with exactly the headers given; `ws`: a
   WebSocket request with the local token; `token`, `bearer`, `url`, `sock`.
+  A request with no answer in 90 s (plus the `timeout=` it asks the daemon
+  to wait) fails naming itself, with the end of the daemon's log
+  (`state/daemon.log`, where its output goes), rather than hanging until
+  nextest's timeout says nothing (#2035).
 - `wait_for(what, f)`, and `arugula_testkit::wait_for` with a timeout of
   its own.
 - `stop` (SIGTERM, as systemd stops it), `kill` (SIGKILL), `signal`, then

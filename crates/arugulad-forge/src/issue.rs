@@ -334,7 +334,8 @@ impl ForgeBlock {
             }
             Err(e) => warn!(pane = self.ctx.id, error = e, "couldn't open the agent's PR"),
         }
-        self.state.lock().unwrap().link = self.config.lock().unwrap().link.clone();
+        let link = self.config.lock().unwrap().link.clone();
+        self.state.lock().unwrap().link = link;
     }
 
     /// *Agent on this*: a worktree and branch for the issue, the block in a
@@ -538,12 +539,15 @@ impl ForgeBlock {
             }
             AskReply::Decline => {
                 crate::review::log(&self.ctx, &json!({ "e": "dropped", "id": NEW, "by": name }));
-                let mut c = self.config.lock().unwrap();
-                if let Some(x) = c.new.as_mut() {
-                    x.status = DraftStatus::Dropped;
-                    x.settled_by = name;
-                }
-                self.state.lock().unwrap().new = c.new.clone();
+                let new = {
+                    let mut c = self.config.lock().unwrap();
+                    if let Some(x) = c.new.as_mut() {
+                        x.status = DraftStatus::Dropped;
+                        x.settled_by = name;
+                    }
+                    c.new.clone()
+                };
+                self.state.lock().unwrap().new = new;
             }
             _ => {}
         }
@@ -630,13 +634,14 @@ impl ForgeBlock {
     }
 
     fn set_new(&self, f: impl FnOnce(&mut NewIssue)) {
-        {
+        let new = {
             let mut c = self.config.lock().unwrap();
             if let Some(x) = c.new.as_mut() {
                 f(x);
             }
-            self.state.lock().unwrap().new = c.new.clone();
-        }
+            c.new.clone()
+        };
+        self.state.lock().unwrap().new = new;
         self.ctx.changed();
         self.reassert();
     }
