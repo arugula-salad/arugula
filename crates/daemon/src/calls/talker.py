@@ -322,7 +322,8 @@ class FakeSpeaker:
 
 
 class SaySpeaker:
-    """macOS `say`, until Kokoro (#2009) takes the character's voice."""
+    """macOS `say`, to try a talker by hand (`ARUGULA_TALKER_SPEAKER=say`):
+    never the default."""
 
     name = "say"
     rate = 24000
@@ -344,14 +345,17 @@ class SaySpeaker:
 
 
 def speaker_of(kind, voice):
-    """A speaker for the character's `voice`: `say` on a Mac, else none (its
-    lines are only written), unless `kind` says which."""
-    if kind == "auto":
-        kind = "say" if sys.platform == "darwin" and shutil.which("say") else "none"
+    """A speaker for the character's `voice`. `auto` is none for now: its
+    lines are only written, into the transcript and the live panel, until
+    Kokoro (#2009) gives it the character's voice. `say` (macOS's, for
+    trying it by hand) only where there is one: elsewhere it's none too,
+    never a failure. `fake` is for tests."""
     if kind == "fake":
         return FakeSpeaker()
     if kind == "say":
-        return SaySpeaker(voice)
+        if sys.platform == "darwin" and shutil.which("say"):
+            return SaySpeaker(voice)
+        log("no `say` here: the talker's lines are only written")
     return None
 
 
@@ -589,6 +593,10 @@ def _tests():
     assert decide("Now that") is True and decide("Sure") is True and decide("I") is True
     assert decide("I'm") is True
     assert sentences("One. Two? Thr") == (["One.", "Two?"], "Thr")
+    assert speaker_of("auto", "kokoro:af_heart") is None, "no voice by default until Kokoro"
+    assert speaker_of("fake", None).name == "fake"
+    if not (sys.platform == "darwin" and shutil.which("say")):
+        assert speaker_of("say", None) is None, "no `say`: written only, never a failure"
 
     async def run():
         said = []

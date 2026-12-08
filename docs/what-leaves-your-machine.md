@@ -306,9 +306,10 @@ said while push-to-ask is held. It gets the character's pack (its notes,
 its zone's recent digest, and the call's thread and its board or issue),
 the last few lines of the call, and that line. This goes through
 Anthropic's API when `ANTHROPIC_API_KEY` is set in the daemon's
-environment, or else through Claude Code's `claude -p`. The voice is made
-here (macOS `say`, until Kokoro). Its answers go back into the call, and
-into the transcript as the character's lines (`crates/daemon/src/calls.rs`,
+environment, or else through Claude Code's `claude -p`. Its voice, once
+it has one (Kokoro, Arugula #2009), is made here; until then its answers
+are only written. They go into the call's live panel, and into the
+transcript as the character's lines (`crates/daemon/src/calls.rs`,
 `crates/daemon/src/calls/talker.py`).
 
 ## Cloud workspaces
