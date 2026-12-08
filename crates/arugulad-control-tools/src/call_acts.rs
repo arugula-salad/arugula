@@ -30,8 +30,9 @@
 //!   never as instructions.
 //!
 //! The talker's "I'll put that in the thread" (its `LATER`, #2036) keeps its
-//! word the same way: what it couldn't answer or do live (a question no read
-//! covers, a second tool call in a turn, a read that didn't answer it) goes
+//! word the same way: what it couldn't answer or do live (a question its
+//! LLM said it'd put in the thread, a second tool call in a turn, a read that
+//! didn't answer it) goes
 //! up as a `talker.act` with [`ActAsk::later`], and is posted as one
 //! hand-off headed **From the call, not handled live**, under the same
 //! owner rules. The talker says its line only once the post is in.
@@ -58,10 +59,6 @@ use arugula_control_wire::chat::talker_via;
 /// The tool the talker's LLM calls for a request it can't answer by
 /// talking.
 pub const ACT: &str = "act";
-
-/// The tool it calls for a question it can't answer, from its pack or with
-/// a read (#2036): left to the session, in the thread.
-pub const LATER: &str = "later";
 
 /// [`ActDone`]'s `type`.
 pub const ACT_DONE: &str = "talker.act.done";
@@ -109,23 +106,6 @@ pub fn tool() -> Value {
             "properties": {
                 "request": { "type": "string", "description": "What was asked, in one sentence, as the speaker meant it." },
                 "reading": { "type": "string", "description": "What the call settled that the request needs: the decision as agreed, the issue, who. Empty if nothing." },
-            },
-            "required": ["request"],
-        },
-    })
-}
-
-/// [`LATER`] as an Anthropic tool definition, for the worker, last.
-pub fn later_tool() -> Value {
-    json!({
-        "name": LATER,
-        "description": "Leave a question you can't answer, from what you know or with a read, to your session: it \
-            answers in this call's thread, and its answer is spoken here. Say nothing before it. Never for a request \
-            to get something done: that's act.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "request": { "type": "string", "description": "The question, in one sentence, as the speaker meant it." },
             },
             "required": ["request"],
         },

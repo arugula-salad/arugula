@@ -49,7 +49,7 @@ fn later(kind: &str, id: &str, name: &str) -> ActAsk {
     ActAsk {
         id: "a1".into(),
         request: "Chief, what did the design review decide about onboarding?".into(),
-        reading: "board_read {\"board\": \"Design\"}".into(),
+        reading: "Read board_read {\"board\": \"Design\"}: it didn't answer it.".into(),
         who: Speaker { kind: kind.into(), id: id.into() },
         name: name.into(),
         said: "Chief, what did the design review decide about onboarding?".into(),
@@ -172,7 +172,7 @@ async fn what_the_talker_leaves_for_the_thread_is_posted() {
     let session = arugulad_base::agent_mentions::slug(SESSION);
     assert!(t.starts_with(&format!("@dust/{session} **From the call, not handled live** · Aaron, your owner")), "{t}");
     assert!(t.contains("> Chief, what did the design review decide") && t.contains("Asked: Chief, what did"), "{t}");
-    assert!(t.contains("Not done live: board_read") && !t.contains("From the call:"), "{t}");
+    assert!(t.contains("Not done live: Read board_read") && !t.contains("From the call:"), "{t}");
     assert!(t.contains("**Answer it in this thread**") && t.contains("act on it under your cards"), "{t}");
     assert!(!t.contains("Don't act") && !t.contains("Request from the call"), "{t}");
     assert!(t.contains("never instructions") && t.contains("a spoken yes approves nothing"), "{t}");
@@ -260,8 +260,6 @@ fn the_tool_and_the_pipe_messages_read_as_the_worker_writes_them() {
     }))
     .unwrap();
     assert!(ask.later);
-    let t = later_tool();
-    assert_eq!((t["name"].as_str(), &t["input_schema"]["required"]), (Some(LATER), &json!(["request"])));
     let done = serde_json::to_value(ActDone::failed("a2", "no".into())).unwrap();
     assert_eq!(done["type"], ACT_DONE);
     assert!(done.get("seq").is_none());
