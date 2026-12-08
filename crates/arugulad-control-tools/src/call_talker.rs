@@ -37,9 +37,10 @@ impl Talkers for Hooks {
         Box::pin(async move {
             let ask = PackAsk::of(c, owner, room, people_of(people))?;
             let pack = call_pack::build(app, &ask).await?;
-            let machine = app.control.enrolled().map(|e| e.saved.cert.name.clone()).unwrap_or_default();
+            let (machine, id) =
+                app.control.enrolled().map(|e| (e.saved.cert.name.clone(), e.keys.id())).unwrap_or_default();
             let talker = Talker::new(ask, arugula_e2e::now_ms());
-            Ok(Arc::new(Session { pack, talker, acts: Acts::new(&machine) }) as Arc<dyn TalkerSession>)
+            Ok(Arc::new(Session { pack, talker, acts: Acts::new(&machine, &id) }) as Arc<dyn TalkerSession>)
         })
     }
 }
@@ -113,6 +114,10 @@ impl TalkerSession for Session {
             };
             serde_json::to_value(done).unwrap_or_default()
         })
+    }
+
+    fn reply<'a>(&'a self, app: &'a App, seq: i64) -> BoxFuture<'a, Option<String>> {
+        Box::pin(self.acts.reply(app, &self.talker.ask, seq))
     }
 }
 

@@ -25,7 +25,9 @@
 //! (`talker.start`). It makes the talker's reads (`talker.read`) the same
 //! way, and its hand-offs to the character's session (`talker.act`,
 //! Arugula #2006): a request heard on the call, posted in the call's room
-//! as the talker. If this machine already transcribes the call, the running worker
+//! as the talker. It then watches that post's thread for the session's
+//! reply, and sends it down (`talker.say`) to be spoken, while that talker
+//! is on. If this machine already transcribes the call, the running worker
 //! takes the new lease and starts talking; `calls.quiet` stops the talker
 //! and leaves the transcript running.
 //!
@@ -161,6 +163,9 @@ pub trait TalkerSession: Send + Sync + 'static {
     /// the character's session, and answer its `talker.act.done`: what the
     /// talker says now.
     fn act<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value>;
+    /// The character's session's reply to the hand-off at `seq`, as words
+    /// to say, once it comes; None if it doesn't in time.
+    fn reply<'a>(&'a self, app: &'a App, seq: i64) -> BoxFuture<'a, Option<String>>;
 }
 
 static TALKERS: OnceLock<Box<dyn Talkers>> = OnceLock::new();
@@ -516,6 +521,9 @@ async fn run(
     let mut talker: Option<Arc<dyn TalkerSession>> = None;
     let mut talk_n = 0u64;
     let (back, mut came) = mpsc::unbounded_channel::<(u64, Result<Ready, Value>)>();
+    // Its hand-offs' threads being watched for a reply: let go when the
+    // talker leaves, so a reply is never said by the next one.
+    let mut watching: Vec<tokio::task::AbortHandle> = Vec::new();
     // It left because everyone had: the call is over.
     let mut over = false;
     loop {
@@ -547,9 +555,19 @@ async fn run(
                     Ok(Said::TalkerAct { ask }) => match &talker {
                         Some(t) => {
                             let (t, app, back) = (t.clone(), app.clone(), back.clone());
-                            crate::task::spawn(async move {
-                                let _ = back.send((0, Err(t.act(&app, ask).await)));
+                            watching.retain(|w| !w.is_finished());
+                            let task = crate::task::spawn(async move {
+                                let done = t.act(&app, ask).await;
+                                let seq = done["seq"].as_i64().filter(|_| done["ok"] == json!(true));
+                                let _ = back.send((0, Err(done)));
+                                if let Some(text) = match seq {
+                                    Some(seq) => t.reply(&app, seq).await,
+                                    None => None,
+                                } {
+                                    let _ = back.send((0, Err(json!({ "type": "talker.say", "text": text }))));
+                                }
                             });
+                            watching.push(task.abort_handle());
                         }
                         None => {
                             tell_worker = Some(json!({ "type": "talker.act.done", "id": ask["id"], "ok": false,
@@ -578,6 +596,7 @@ async fn run(
                     // A talker still beginning is dropped when it's ready.
                     talk_n += 1;
                     talker = None;
+                    watching.drain(..).for_each(|w| w.abort());
                     tell_worker = Some(json!({ "type": "talker.stop" }));
                 }
                 Some(Down::Stop) | None => {
@@ -589,6 +608,7 @@ async fn run(
                 Err(read_done) => tell_worker = Some(read_done),
                 Ok(_) if n != talk_n => {}
                 Ok(Ok((session, start))) => {
+                    watching.drain(..).for_each(|w| w.abort());
                     talker = Some(session);
                     tell_worker = Some(start);
                 }
@@ -621,6 +641,7 @@ async fn run(
             }
         }
     }
+    watching.drain(..).for_each(|w| w.abort());
     let items = batch.take();
     let _ = child.start_kill();
     let posted =

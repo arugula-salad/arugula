@@ -22,7 +22,9 @@ credential. It writes nothing: a request to act goes up as `talker.act`
 (#2006), with who said it as the transcript has them, and the daemon hands
 it to the character's session in the call's thread; `talker.act.done` says
 what to say now. The talker handles its `act` tool itself; any other tool
-goes to `Talker.on_tool` (#2005's reads).
+goes to `Talker.on_tool` (#2005's reads). When the session replies in the
+thread, the daemon sends `talker.say` {text}, and the talker says it at the
+next gap in the talk (`Talker.later`), never over anyone.
 
 The LLM and the speaker are each one of several (`llm_of`, `speaker_of`),
 with fakes for tests. The LLM's key, when there is one, is
@@ -63,6 +65,10 @@ ACT = "act"
 # How long the daemon has to post a hand-off, and what's said if it didn't.
 ACT_WAIT_S = 8.0
 ACT_FAILED = "I couldn't put that in the thread just now."
+# A gap in the talk, for the session's reply: nobody talking for this long.
+GAP_S = 1.0
+# How long a reply waits for a gap before it's left to the thread.
+LATER_WAIT_S = 120.0
 
 # What Whisper makes of some names (from #1900's runs), and short forms.
 SOUNDS_LIKE = {
@@ -402,6 +408,9 @@ class Talker:
         self.acts = {}  # id -> future, for talker.act
         self.n_acts = 0
         self.turn = None  # (who, name, text) of the turn being answered
+        self.now = now
+        self.talking = set()  # who's mid-turn now
+        self.last_voice = now()  # when someone last started or stopped
         # Any tool call in the reply but `act` (#2005's reads): an async
         # function of (talker, call) answering what to say, or None.
         # Without it the talker offers only `act`.
@@ -438,10 +447,18 @@ class Talker:
 
     def barge(self, who=None):
         """Someone started talking: stop."""
+        if who is not None:
+            self.talking.add(who)
+            self.last_voice = self.now()
         if self.speaking and not self.speaking.done():
             self.speaking.cancel()
             if self.source is not None:
                 self.source.clear_queue()
+
+    def stopped(self, who):
+        """Someone's turn ended."""
+        self.talking.discard(who)
+        self.last_voice = self.now()
 
     def ptt(self, who, state):
         self.gate.ptt(who, state)
@@ -559,6 +576,44 @@ class Talker:
             )
         except Exception as e:
             log(f"the live line didn't go: {e!r}")
+
+    # -- the session's reply, said at a gap (#2006) --
+
+    def gap(self):
+        """Nobody talking, for a while, and the talker not answering."""
+        return not self.talking and self.now() - self.last_voice >= GAP_S and not self.replying.locked()
+
+    async def later(self, text, wait=LATER_WAIT_S, poll=0.1):
+        """Say `text` (`talker.say`) at the next gap in the talk; after
+        `wait` without one, leave it to the thread."""
+        until = self.now() + wait
+        while True:
+            while not self.gap():
+                if self.now() >= until:
+                    log("no gap in the talk: the reply is left to the thread")
+                    return False
+                await asyncio.sleep(poll)
+            async with self.replying:
+                if not self.gap_but_mine():
+                    continue
+                queue = asyncio.Queue()
+                done, rest = sentences(text.strip() + " ")
+                for s in done + ([rest.strip()] if rest.strip() else []):
+                    queue.put_nowait(s)
+                queue.put_nowait(None)
+                start = now_ms()
+                speak = self.speaking = asyncio.ensure_future(self.say(queue))
+                try:
+                    await speak
+                except asyncio.CancelledError:
+                    log("talked over: stopped")
+                self.history.append((f"{self.name} (you)", text))
+                await self.written(text, start)
+                return True
+
+    def gap_but_mine(self):
+        """`gap`, inside the talker's own turn."""
+        return not self.talking and self.now() - self.last_voice >= GAP_S
 
     # -- tools: its hand-off (#2006), and the rest through `on_tool` --
 
@@ -757,6 +812,32 @@ def _tests():
         assert [x["name"] for x in t.offered()] == ["notes", ACT]
         assert await t.tool({"tool": "notes", "args": {}}) == "read notes"
         os.environ.pop("ARUGULA_TALKER_FAKE_ACT")
+
+        # The session's reply is said at a gap, never over anyone.
+        clock = [0.0]
+        t2 = Talker({"name": "Chief", "character": "chr_1", "owner": "acc_a"}, FakeLlm(), FakeSpeaker(), said.append, now=lambda: clock[0])
+        t2.barge("acc_j")  # Jake is talking
+        task = asyncio.ensure_future(t2.later("Decision's in my notes. The card is up.", poll=0))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        n = len(said)
+        assert not task.done() and len(said) == n, "Jake is mid-turn"
+        t2.stopped("acc_j")
+        clock[0] += 0.5
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert not task.done(), "not a gap yet"
+        clock[0] += 0.6
+        assert await task is True
+        assert said[-1]["item"]["text"] == "Decision's in my notes. The card is up."
+        assert t2.history[-1] == ("Chief (you)", "Decision's in my notes. The card is up.")
+        # With no gap in time, it's left to the thread.
+        t2.barge("acc_j")
+        task = asyncio.ensure_future(t2.later("Never said.", wait=1.0, poll=0))
+        await asyncio.sleep(0)
+        clock[0] += 2
+        assert await task is False
+        assert said[-1]["item"]["text"] != "Never said."
 
     asyncio.run(run())
     print("talker: ok")

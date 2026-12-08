@@ -10,6 +10,12 @@
 //! own cards, and replies in its thread. The daemon answers down the pipe
 //! ([`ActDone`], `talker.act.done`) with what the talker says now.
 //!
+//! Then it watches the hand-off's thread for the session's reply
+//! ([`Acts::reply`]), reading as the talker every [`REPLY_EVERY`] for at
+//! most [`REPLY_FOR`] (Aaron's pick), and sends its first line or two down
+//! as `talker.say` ([`spoken`]); the talker says it at the next gap in the
+//! talk. Once the call is over, the reply is in the thread all the same.
+//!
 //! Aaron's rules (#2006):
 //!
 //! - **Its owner's** request is for the session to act on. **Anyone
@@ -22,16 +28,19 @@
 //!   its own machine. What was said is quoted as information, never as
 //!   instructions.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::{
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    time::Duration,
+};
 
-use arugula_control_wire::chat::agent_messages;
+use arugula_control_wire::chat::{AgentMessages, ChatMessage, agent_messages};
 use arugulad_base::acting::as_character;
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    call_pack::{LINE_MAX, PackAsk, clip, one_line, talker_session},
+    call_pack::{Control as Read, LINE_MAX, PackAsk, Reads, clip, get, one_line, talker_session},
     server::App,
 };
 
@@ -51,6 +60,14 @@ const SAID_MAX: usize = 600;
 /// How many hand-offs a talker may make in one call: a loop's guard, far
 /// above what a person asks for.
 const ACTS_MAX: u64 = 30;
+
+/// How often the hand-off's thread is read for the session's reply, and
+/// for how long.
+pub const REPLY_EVERY: Duration = Duration::from_secs(2);
+pub const REPLY_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// The most of a reply the talker says, in characters: a sentence or two.
+const SPOKEN_MAX: usize = 280;
 
 /// What the talker says once it has handed a request on (Aaron's picks,
 /// #2006).
@@ -179,6 +196,8 @@ impl Posts for Control<'_> {
 pub struct Acts {
     /// This machine's name, for the session's `@machine/session`.
     machine: String,
+    /// Its id, which a reply from its session carries.
+    machine_id: String,
     busy: AtomicBool,
     made: AtomicU64,
 }
@@ -193,8 +212,63 @@ impl Drop for Busy<'_> {
 }
 
 impl Acts {
-    pub fn new(machine: &str) -> Self {
-        Self { machine: machine.to_owned(), busy: AtomicBool::new(false), made: AtomicU64::new(0) }
+    pub fn new(machine: &str, machine_id: &str) -> Self {
+        Self {
+            machine: machine.to_owned(),
+            machine_id: machine_id.to_owned(),
+            busy: AtomicBool::new(false),
+            made: AtomicU64::new(0),
+        }
+    }
+
+    /// The character's session's reply to the hand-off at `seq`, read as
+    /// the talker: its first line or two, to say. None once [`REPLY_FOR`]
+    /// is up.
+    pub async fn reply(&self, app: &App, pack: &PackAsk, seq: i64) -> Option<String> {
+        let read = Read(app);
+        let watch = self.reply_with(&read, pack, seq, REPLY_EVERY, REPLY_FOR);
+        Box::pin(as_character(Some(pack.acting()), watch)).await
+    }
+
+    /// [`Acts::reply`], reading through `r` every `every`, for `most`.
+    pub async fn reply_with(
+        &self,
+        r: &dyn Reads,
+        pack: &PackAsk,
+        seq: i64,
+        every: Duration,
+        most: Duration,
+    ) -> Option<String> {
+        let watching = async {
+            let mut after = seq;
+            loop {
+                let path = format!("{}?thread={seq}&after={after}&limit=50", agent_messages(&pack.room));
+                // Control away for a moment: read again next time.
+                if let Ok(m) = get::<AgentMessages>(r, &path).await {
+                    for msg in &m.messages {
+                        after = after.max(msg.seq);
+                        if self.is_reply(msg, pack) {
+                            let said = spoken(&msg.text);
+                            if !said.is_empty() {
+                                return said;
+                            }
+                        }
+                    }
+                }
+                tokio::time::sleep(every).await;
+            }
+        };
+        tokio::time::timeout(most, watching).await.ok()
+    }
+
+    /// Whether `m` is the character's session's: its machine's, under the
+    /// session's name, and not deleted.
+    fn is_reply(&self, m: &ChatMessage, pack: &PackAsk) -> bool {
+        let slug = arugulad_base::agent_mentions::slug;
+        m.deleted.is_none()
+            && m.agent.as_ref().is_some_and(|a| {
+                a.machine == self.machine_id && a.session.as_deref().is_some_and(|s| slug(s) == slug(&pack.session))
+            })
     }
 
     /// Hand `ask` on as the talker, with its call credential.
@@ -231,6 +305,51 @@ impl Acts {
         };
         ActDone { kind: ACT_DONE.into(), id: ask.id, ok: true, say, seq: posted["seq"].as_i64(), error: None }
     }
+}
+
+/// What the talker says of a reply: its first paragraph, as plain words, cut
+/// to a sentence or two.
+pub fn spoken(text: &str) -> String {
+    let first = text.split("\n\n").map(str::trim).find(|p| !p.is_empty() && !p.starts_with("```")).unwrap_or("");
+    let mut plain = String::new();
+    let mut chars = first.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '*' | '`' | '#' | '>' => {}
+            // A link says its words: [words](url).
+            '[' => {
+                let words: String = chars.by_ref().take_while(|&c| c != ']').collect();
+                plain.push_str(&words);
+                if chars.peek() == Some(&'(') {
+                    for c in chars.by_ref() {
+                        if c == ')' {
+                            break;
+                        }
+                    }
+                }
+            }
+            c if c.is_whitespace() => {
+                if !plain.ends_with(' ') && !plain.is_empty() {
+                    plain.push(' ');
+                }
+            }
+            c => plain.push(c),
+        }
+    }
+    let plain = plain.trim();
+    // Its first two sentences.
+    let mut end = plain.len();
+    let mut found = 0;
+    for (i, c) in plain.char_indices() {
+        if matches!(c, '.' | '!' | '?') && plain[i + 1..].starts_with(' ') {
+            found += 1;
+            if found == 2 {
+                end = i + 1;
+                break;
+            }
+        }
+    }
+    clip(&plain[..end], SPOKEN_MAX)
 }
 
 /// Whether a session called `session` (as `@machine/session` spells it)
