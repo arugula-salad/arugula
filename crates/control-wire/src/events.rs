@@ -883,6 +883,9 @@ pub const DIGEST_LIMIT_DEFAULT: u32 = 100;
 pub const DIGEST_LIMIT_MAX: u32 = 200;
 /// How far back a digest without a cursor reads: an hour.
 pub const DIGEST_FIRST_MS: u64 = 60 * 60 * 1000;
+/// How far back [`DigestQuery::since`] reaches at most: a day. An earlier
+/// `since` reads from a day ago.
+pub const DIGEST_SINCE_MAX_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// `GET /api/daemon/digest`: whose, and since when.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -897,9 +900,16 @@ pub struct DigestQuery {
     /// `project` alone, and its answer has no [`Digest::zone`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
-    /// A digest's [`Digest::next`]. None: the last [`DIGEST_FIRST_MS`].
+    /// A digest's [`Digest::next`]. None: the last [`DIGEST_FIRST_MS`], or
+    /// from [`since`](Self::since).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
+    /// With no `after`: read from this time (ms since the epoch) instead of
+    /// the last hour, at most [`DIGEST_SINCE_MAX_MS`] back (Arugula #2004:
+    /// a call's talker reads the zone's last four hours at join). A
+    /// control from before reads the last hour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
     /// The calling session's name on this machine, as `@machine/name`
     /// spells it: what was told to it, or to the machine and taken by it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

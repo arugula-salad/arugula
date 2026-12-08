@@ -20,7 +20,8 @@
 //!   of its own, is the machine's.
 //! - **Fail closed.** A character's call that can't get its credential is
 //!   refused, never sent as the machine. Only a control from before
-//!   credentials (the route's 404) is sent as the machine, as before.
+//!   credentials (the route's 404) is sent as the machine, as before; a
+//!   call's talker's ([`Acting::call`]) never is.
 //! - **Revoked** when its block closes ([`closed`]), and refused by control
 //!   once expired, revoked, or presented by another machine; a refusal
 //!   forgets it here, so the next call mints again.
@@ -51,8 +52,15 @@ pub struct Acting {
     pub character: String,
     /// The zone its session serves: `team:…` or `account:…`.
     pub zone: String,
-    /// Its session's name: this machine leads its room by it.
+    /// Its session's name: this machine leads its room by it. A call's
+    /// talker's is a name of its own that leads no room (`Chief of staff ·
+    /// call`).
     pub session: String,
+    /// A call's talker's (Arugula #2003, #2004): the room whose call it
+    /// joins. Its credential only reads, and posts in that room; it's
+    /// never sent as the machine, even to a control from before
+    /// credentials. None: a session's own.
+    pub call: Option<String>,
 }
 
 /// Run `f` with its calls to control made for `who`, when it's a
@@ -171,7 +179,7 @@ mod tests {
     use super::*;
 
     fn a(session: &str) -> Acting {
-        Acting { character: "chr_1".into(), zone: "team:t".into(), session: session.into() }
+        Acting { character: "chr_1".into(), zone: "team:t".into(), session: session.into(), call: None }
     }
 
     fn cred(token: &str, expires_at: u64) -> CharacterCredential {
@@ -196,7 +204,12 @@ mod tests {
     fn a_closed_session_forgets_its_credentials() {
         let c = Credentials::default();
         c.keep(&a("Chief of staff · chr_1"), cred("chc_x", 10), 0);
-        let other = Acting { character: "chr_2".into(), zone: "account:a".into(), session: "Scribe · chr_2".into() };
+        let other = Acting {
+            character: "chr_2".into(),
+            zone: "account:a".into(),
+            session: "Scribe · chr_2".into(),
+            call: None,
+        };
         c.keep(&other, cred("chc_y", 10), 0);
         assert_eq!(c.forget_session(" chief of staff · chr_1 "), vec![a("Chief of staff · chr_1")]);
         assert_eq!(c.fresh(&a("Chief of staff · chr_1"), 1), None);
