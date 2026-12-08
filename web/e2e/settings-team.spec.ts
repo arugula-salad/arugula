@@ -215,7 +215,7 @@ test("Calls: a team's owner turns calls and transcription on and off and keeps t
   await expect(row(page, "calls")).toHaveAttribute("data-settings-summary", "On · Transcribed");
   const stt = s.locator('[data-calls-stt="tm_1"]');
   await expect(stt).toHaveValue("local");
-  await expect(stt.locator('option[value="cloud"]')).toBeDisabled();
+  await expect(stt.locator('option[value="cloud"]')).toHaveJSProperty("disabled", true);
 
   await s.locator('[data-calls-keep="tm_1"]').selectOption("30");
   await expect(row(page, "calls")).toHaveAttribute("data-settings-summary", "On · Transcribed · Kept 30 days");
