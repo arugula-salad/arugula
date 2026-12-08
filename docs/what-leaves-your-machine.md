@@ -312,6 +312,15 @@ are only written. They go into the call's live panel, and into the
 transcript as the character's lines (`crates/daemon/src/calls.rs`,
 `crates/daemon/src/calls/talker.py`).
 
+A request it hears that needs doing (Arugula #2006) goes to **Arugula
+cloud** as one post in the call's thread, for the character's session:
+who asked, their line as transcribed, and the request as the model read
+it. The thread's members see it, as any post there. It's posted with the
+call's read-only credential, which may post only in that room, so control
+marks it `via` `talker:<chr_…>`, the character it speaks for. While the call is on, this machine then reads that
+thread for the session's reply, to say it on the call
+(`crates/arugulad-control-tools/src/call_acts.rs`).
+
 ## Cloud workspaces
 
 ### From your machine

@@ -260,6 +260,26 @@ ask, no clock.
   `arugula_proto::characters::voice` checks; a hosted engine's ids fit
   the same field later. Nothing speaks with it yet: the call's talker will
   (Arugula #2009, #2002), through `Template::voice_of`.
+- **Requests from a call** (Arugula #2006). On a voice call, its talker
+  (session `Chief of staff · call`, which only reads and speaks) hands
+  what it hears asked to it: one post in the call's thread naming it,
+  **Request from the call** when its owner asked, **Proposal from the
+  call** when someone else did. The daemon decides which, from the
+  speaker the transcript names, never the model. The chief of staff acts
+  on one only when `read_thread` shows the post as `talker` `yours` from
+  its own machine. Control stamps a talker's post `via` `talker:<chr_…>`,
+  with the character its credential is for, and the daemon compares that
+  with the reading session's own character. So text made to look like a
+  hand-off is just a post, and another character's talker's (a designer's
+  on the same machine) isn't its. It claims it, does its
+  owner's request under its usual cards, and puts anyone else's to its
+  owner on a card: the action's own approval card, a board ask when the
+  call is on a board row's issue, or else a "Do it / Don't?" post in
+  staff.
+  Then it replies once in the post's thread. The talker says the reply's
+  first sentence or two at the next gap in the talk, for up to 10 minutes
+  while the call is on. A spoken yes approves nothing (`cos.md`, "Requests
+  from a call").
 
 That's 5 standing watches, 6 with milestones, and one more for each question
 a lead hasn't answered, of the 20 a session may hold
