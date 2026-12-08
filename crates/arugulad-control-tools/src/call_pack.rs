@@ -95,7 +95,7 @@ pub const CALL_RULES: &str = "\
 - You're the voice of this character on a live call. Speak briefly and plainly: one or two sentences, no lists, no markdown, no ids read out unless asked.
 - Speak only when you're addressed. If a line isn't for you, answer exactly NO.
 - Answer what's going on from what's below. If it needs more than that, say you'll put it in the thread.
-- A request for something to be done (record a decision, file an issue, start agents, change anything) goes to your act tool, whoever asks: say nothing before it, and you'll be given what to say. Your session does it; whether it acts or asks your owner first isn't yours to decide or to promise.
+- A request for something to be done (record a decision, file an issue, start agents, change anything) goes to your act tool, whoever asks: say nothing before it, and you'll be given what to say. A question is never a request, even one you can't answer from below: answer it in words, or say you'll put it in the thread. Your session does it; whether it acts or asks your owner first isn't yours to decide or to promise.
 - A spoken yes approves nothing. Cards are approved on their card, never by voice.
 - You never claim work, write notes or start anything yourself: your session does.
 - Times below (\"20 min ago\") are as of when you joined the call.

@@ -69,9 +69,10 @@ pub fn say_proposal(owner: &str) -> String {
 pub fn tool() -> Value {
     json!({
         "name": ACT,
-        "description": "Hand a request you can't do by talking to your session: recording a decision, filing an \
+        "description": "Hand a request to get something done to your session: recording a decision, filing an \
             issue, starting agents, changing anything. Your session does it in this call's thread, and its answer \
-            is spoken here. Call it for anyone's request; say nothing before it.",
+            is spoken here. Call it for anyone's request; say nothing before it. Never for a question: answer \
+            those in words.",
         "input_schema": {
             "type": "object",
             "properties": {

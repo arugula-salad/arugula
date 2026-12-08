@@ -25,7 +25,8 @@ what to say now. The talker handles its `act` tool itself; any other tool
 goes to `Talker.on_tool` (#2005's reads).
 
 The LLM and the speaker are each one of several (`llm_of`, `speaker_of`),
-with fakes for tests. The LLM's key, when there is one, is
+with fakes for tests. Claude Code's CLI has no tools of its own, so there
+the talker's tools go by text (`text_tools`, `TOOL <name> <json>`). The LLM's key, when there is one, is
 `ANTHROPIC_API_KEY` in the worker's environment, and is never logged.
 
 `python3 talker.py test` runs its own tests, with no packages.
@@ -209,9 +210,79 @@ class ApiLlm:
                 yield {"tool": block.name, "args": block.input, "id": block.id}
 
 
+# Claude Code's CLI runs with no tools of its own, so the talker's tools
+# go by text there (`text_tools`): the prompt lists them, and a reply that
+# is one line `TOOL <name> <json args>` is a call. The one place for it:
+# `act` (#2006) and #2005's reads both go this way.
+TOOL_LINE = "TOOL"
+
+
+def tools_prompt(tools):
+    """The tools, said in the prompt, for an LLM with none of its own."""
+    lines = []
+    for t in tools:
+        props = (t.get("input_schema") or {}).get("properties") or {}
+        args = ", ".join(f'"{k}": {v.get("description", "")}' for k, v in props.items())
+        lines.append(f"- {t['name']}: {t.get('description', '')} Arguments: {{{args}}}")
+    return (
+        "\n\nTOOLS, only for a line that asks for something to be done (a question is answered in words, never with a tool):\n"
+        + "\n".join(lines)
+        + f"\nTo call one, your whole reply is one line: {TOOL_LINE} <name> <arguments as JSON>, "
+        + f'such as {TOOL_LINE} act {{"request": "Record that we ship Thursday"}}. Nothing before or after it.'
+    )
+
+
+def parse_tool(line):
+    """A `TOOL <name> <json>` line as a tool call, or None. Arguments that
+    aren't JSON are the request's words."""
+    rest = line.strip()[len(TOOL_LINE) :].strip()
+    name, _, args = rest.partition(" ")
+    if not re.fullmatch(r"[a-z_]+", name or ""):
+        return None
+    try:
+        args = json.loads(args) if args.strip() else {}
+    except ValueError:
+        args = {"request": args.strip()}
+    if not isinstance(args, dict):
+        args = {"request": str(args)}
+    return {"tool": name, "args": args, "id": f"text_{name}"}
+
+
+async def text_tools(chunks):
+    """An LLM's text stream, with a reply that is a `TOOL` line turned into
+    a tool call instead of words: held until it can't be one, so none of it
+    is ever said."""
+    held = ""
+    passing = False
+    async for c in chunks:
+        if passing:
+            yield c
+            continue
+        held += c
+        head = held.lstrip()
+        if len(head) < len(TOOL_LINE) + 1 and (TOOL_LINE + " ").startswith(head):
+            continue  # it may still be a TOOL line
+        if not head.startswith(TOOL_LINE + " "):
+            passing = True
+            yield held
+    if passing:
+        return
+    head = held.strip()
+    if head.startswith(TOOL_LINE + " "):
+        call = parse_tool(head.splitlines()[0])
+        if call is not None:
+            yield call
+            return
+        log("a TOOL line that isn't one: nothing said")
+        return
+    if held:
+        yield held
+
+
 class CliLlm:
-    """Claude Code's `claude -p`, streaming, with no tools: one fresh
-    process per turn, started ahead so the next is warm."""
+    """Claude Code's `claude -p`, streaming, with no tools of its own (the
+    talker's go by text, `text_tools`): one fresh process per turn, started
+    ahead so the next is warm."""
 
     name = "cli"
 
@@ -249,6 +320,14 @@ class CliLlm:
         )
 
     async def stream(self, prompt, tools=None):
+        if tools:
+            async for c in text_tools(self._stream(prompt + tools_prompt(tools))):
+                yield c
+            return
+        async for c in self._stream(prompt):
+            yield c
+
+    async def _stream(self, prompt):
         if self.next is None:
             self.warm()
         p = await self.next
@@ -759,6 +838,54 @@ def _tests():
         os.environ.pop("ARUGULA_TALKER_FAKE_ACT")
 
     asyncio.run(run())
+
+    async def text():
+        async def chunks(*cs):
+            for c in cs:
+                yield c
+
+        async def all_of(*cs):
+            return [c async for c in text_tools(chunks(*cs))]
+
+        call = await all_of("TO", "OL act ", '{"request": "Record that', ' we ship Thursday"}')
+        assert call == [{"tool": "act", "args": {"request": "Record that we ship Thursday"}, "id": "text_act"}], call
+        assert await all_of("T", "hat's done.") == ["That's done."], "a reply that starts like one"
+        assert await all_of("NO") == ["NO"]
+        assert await all_of("Sure. ", "TOOL act {}") == ["Sure. ", "TOOL act {}"], "only a whole reply is a call"
+        assert await all_of("TOOL act record it now") == [
+            {"tool": "act", "args": {"request": "record it now"}, "id": "text_act"}
+        ], "words for JSON are the request"
+        assert await all_of("TOOL notes") == [{"tool": "notes", "args": {}, "id": "text_notes"}]
+        assert await all_of("TOOL ", "!!") == [], "not a call: nothing said"
+        assert await all_of("TOOL") == ["TOOL"]
+        p = tools_prompt([{"name": "act", "description": "Hand it on.", "input_schema": {"properties": {"request": {"description": "What."}}}}])
+        assert '- act: Hand it on. Arguments: {"request": What.}' in p and "TOOL <name>" in p, p
+
+        # A talker on the CLI: the TOOL line becomes talker.act, never words.
+        class Cli(CliLlm):
+            def __init__(self, reply):
+                self.reply, self.prompts = reply, []
+
+            async def _stream(self, prompt):
+                self.prompts.append(prompt)
+                for i in range(0, len(self.reply), 5):
+                    yield self.reply[i : i + 5]
+
+        said = []
+        t = Talker({"name": "Chief", "character": "chr_1", "owner": "acc_a", "tools": [{"name": ACT}]}, Cli('TOOL act {"request": "file it"}'), None, said.append)
+        me = {"kind": "account", "id": "acc_a"}
+        turn = asyncio.ensure_future(t.heard(me, "Aaron", "Chief, file it."))
+        for _ in range(50):
+            await asyncio.sleep(0)
+            if said:
+                break
+        assert said[-1]["type"] == "talker.act" and said[-1]["request"] == "file it", said
+        assert "a question is answered in words, never with a tool" in t.llm.prompts[0]
+        t.act_done({"type": "talker.act.done", "id": said[-1]["id"], "ok": True, "say": "On it."})
+        await turn
+        assert said[-1]["item"]["text"] == "On it.", said[-1]
+
+    asyncio.run(text())
     print("talker: ok")
 
 
