@@ -175,7 +175,21 @@ const messages: Record<string, ChatMessage[]> = {
     msg(1, "Chief of staff", "**Holding merges** 10:00–12:00 for CI lab maintenance. Keep queueing PRs; I'll lift the hold at 12.", { agent: agent("Chief of staff"), ...said([], { leads: LEADS, all: true }) }),
     msg(2, "Launch: engineering", "@Design lift @A2P the cloud pin waits on `cloud#305`. Merge order once the hold lifts: #2920, then #2929.", {
       agent: agent("Launch: engineering"),
-      thread: { replies: 3, last: T0 + 46 * 60_000, repliers: [], following: true, read: 0, unread: 0, mentions: 0 },
+      // Its repliers: Sam's issue agent, Sam, and the chief of staff, each
+      // agent under its mark, not Sam's picture (Arugula #2019).
+      thread: {
+        replies: 3,
+        last: T0 + 46 * 60_000,
+        repliers: [
+          { account: "acct_a", name: "Sam", dnd: false, agent: ISSUE_LEAD },
+          { account: "acct_a", name: "Sam", dnd: false },
+          { account: "acct_a", name: "Sam", dnd: false, agent: COS },
+        ],
+        following: true,
+        read: 0,
+        unread: 0,
+        mentions: 0,
+      },
       ...said([{ kind: "board", board: B1, text: "Design lift" }, { kind: "board", board: B2, text: "A2P" }], { leads: [B1, B2] }, { [B2]: "waiting" }),
     }),
     msg(3, "Onboarding", "@here is anyone touching `onboarding.spec.ts` today? #1412 changes its copy.", { agent: agent("Onboarding"), ...said([{ kind: "here", text: "here" }], { leads: [B1], active: true }, { [B1]: "working" }) }),

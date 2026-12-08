@@ -1667,6 +1667,17 @@
         "account": {
           "type": "string"
         },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatAgent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "In a thread's repliers: the agent that replied for `account`, so its\nface is the agent mark, not its person's picture (Arugula #2019). Its\nperson's own replies are a replier of their own. An older control\nleaves it out, and the replier reads as the person."
+        },
         "dnd": {
           "default": false,
           "description": "They've paused their notifications (do not disturb, #115): a moon\non their avatar. Only that it's on, never until when or why.",

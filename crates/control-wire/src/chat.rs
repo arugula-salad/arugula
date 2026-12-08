@@ -169,6 +169,13 @@ pub struct ChatPerson {
     /// on their avatar. Only that it's on, never until when or why.
     #[serde(default)]
     pub dnd: bool,
+    /// In a thread's repliers: the agent that replied for `account`, so its
+    /// face is the agent mark, not its person's picture (Arugula #2019). Its
+    /// person's own replies are a replier of their own. An older control
+    /// leaves it out, and the replier reads as the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub agent: Option<ChatAgent>,
 }
 
 /// A room as one person sees it.

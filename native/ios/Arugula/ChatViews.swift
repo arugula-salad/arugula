@@ -285,8 +285,9 @@ struct DayRule: View {
 }
 
 /// Someone's square: their initials on a color their name picks, the same
-/// every time, or their picture when there is one. An agent's has a chip in
-/// the corner.
+/// every time, or their picture when there is one. An agent's is the agent
+/// mark ✻, never its person's initials or picture (Arugula #2019), with a chip
+/// in the corner.
 struct Avatar: View {
     let name: String
     var size: CGFloat = 36
@@ -305,7 +306,11 @@ struct Avatar: View {
             .fill(Avatar.tones[Int(hash % UInt32(Avatar.tones.count))])
             .frame(width: size, height: size)
             .overlay {
-                if let picture {
+                if agent {
+                    Text("✻")
+                        .font(Face.display(size * 0.55, "Black"))
+                        .foregroundStyle(Palette.void)
+                } else if let picture {
                     Image(uiImage: picture).renderingMode(.original).resizable().scaledToFill()
                         .frame(width: size, height: size)
                         .clipShape(RoundedRectangle(cornerRadius: size * 0.22))

@@ -513,8 +513,9 @@ test.describe("Board tags everywhere, agents by what they are (Arugula #1582)", 
     }
   });
 
-  // Arugula #1715: an agent's role is its face, its person's picture the corner.
-  test("a lead's face is ✻ on its board's color, the chief of staff's ✦, each with its person's picture in the corner; other agents keep the robot", async ({ page }) => {
+  // Arugula #1715: an agent's role is its face, its person's picture the
+  // corner; any other agent is ✻, never its person's picture (#2019).
+  test("a lead's face is ✻ on its board's color, the chief of staff's ✦, any other agent's ✻, each with its person's picture in the corner", async ({ page }) => {
     await open(page, `/p/${P}/chat/ob_00000002`);
     const lead = page.locator('[data-room-view="ob_00000002"] .avatar-wrap.by-agent').first();
     await expect(lead).toHaveAttribute("data-agent-face", "✻");
@@ -529,9 +530,28 @@ test.describe("Board tags everywhere, agents by what they are (Arugula #1582)", 
     await expect(faces.first()).toHaveAttribute("data-agent-face", "✦");
     await expect(faces.first().locator("[data-agent-mark]")).toHaveAttribute("data-agent-person", /./);
     await expect(page.locator('.chat-about-who .k-avatar[aria-label="Chief of staff"]')).toHaveText("✦");
-    await expect(faces.nth(1)).not.toHaveAttribute("data-agent-face", /./);
-    await expect(faces.nth(1).locator("[data-agent-mark]")).not.toHaveAttribute("data-agent-person", /./);
+    await expect(faces.nth(1)).toHaveAttribute("data-agent-face", "✻");
+    await expect(faces.nth(1).locator(".msg-avatar")).toHaveText("✻");
+    await expect(faces.nth(1).locator(".msg-avatar img")).toHaveCount(0);
+    await expect(faces.nth(1).locator("[data-agent-mark]")).toHaveAttribute("data-agent-person", /./);
   });
+
+  // Arugula #2019: a thread's faces draw an agent's reply under its mark, apart
+  // from its person's own, in light and dark.
+  for (const scheme of ["light", "dark"] as const) {
+    test(`a thread's repliers: an agent under its mark, its person under their picture (${scheme})`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await open(page, `/p/${P}/chat/${AGENTS}`);
+      const faces = page.locator(`[data-room-view="${AGENTS}"] [data-thread-footer="2"] .thread-footer-faces > *`);
+      await expect(faces).toHaveCount(3);
+      // The newest first on the wire, drawn oldest first: the chief, Sam, Sam's issue agent.
+      await expect(faces.nth(0)).toHaveAttribute("data-agent-face", "✦");
+      await expect(faces.nth(1)).not.toHaveClass(/by-agent/);
+      await expect(faces.nth(2)).toHaveAttribute("data-agent-face", "✻");
+      await expect(faces.nth(2).locator(".msg-avatar img")).toHaveCount(0);
+      await page.locator(`[data-room-view="${AGENTS}"] [data-thread-footer="2"]`).screenshot({ path: test.info().outputPath(`thread-faces-${scheme}.png`) });
+    });
+  }
 
   // Arugula #1569: a person starts a thread in #agents and a board's channel
   // from a message's hover tools, as in any channel.
