@@ -1520,7 +1520,18 @@ pub struct ChatPost {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<ChatTag>>"))]
     pub tags: Vec<ChatTag>,
+    /// The poster's own name for this post (Arugula #2032), at most
+    /// [`POST_KEY_MAX`] characters: sent again with the same key, by the
+    /// same poster in the same room, it answers the post already made
+    /// (`again`) instead of making another. A post whose answer was lost (a
+    /// timeout) can be sent again safely.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub key: Option<String>,
 }
+
+/// The longest [`ChatPost::key`].
+pub const POST_KEY_MAX: usize = 64;
 
 /// Why control pushed someone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1631,6 +1642,12 @@ pub struct ChatPosted {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub call_summary: Option<CallSummaryTicket>,
+    /// The post was made before, by a send with the same `key` whose answer
+    /// was lost (Arugula #2032): `seq` is that one's, and nobody was told
+    /// again. Only `seq` and `mention_status` are said then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub again: bool,
 }
 
 /// A comment on an exported native issue, on its way to GitHub (M205): a

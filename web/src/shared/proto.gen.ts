@@ -2055,7 +2055,15 @@ from_pane?: number,
  * for, by id. An agent's are read from its text instead (`@<board>`,
  * `@here`, `@channel`, `@cos`).
  */
-tags?: Array<ChatTag>, };
+tags?: Array<ChatTag>, 
+/**
+ * The poster's own name for this post (Arugula #2032), at most
+ * [`POST_KEY_MAX`] characters: sent again with the same key, by the
+ * same poster in the same room, it answers the post already made
+ * (`again`) instead of making another. A post whose answer was lost (a
+ * timeout) can be sent again safely.
+ */
+key?: string, };
 
 /**
  * An agent a message is for (#647), as [`ChatThreadAgent`] names it.
@@ -2124,7 +2132,13 @@ staff?: ChatStaffReach,
  * A call's `last`, `ended` transcript batch (Arugula #1923): what to
  * summarise it with, when there's a transcript. `None` anywhere else.
  */
-call_summary?: CallSummaryTicket, };
+call_summary?: CallSummaryTicket, 
+/**
+ * The post was made before, by a send with the same `key` whose answer
+ * was lost (Arugula #2032): `seq` is that one's, and nobody was told
+ * again. Only `seq` and `mention_status` are said then.
+ */
+again?: boolean, };
 
 /**
  * Who's around, for one reader: themselves and everyone who shares a team
