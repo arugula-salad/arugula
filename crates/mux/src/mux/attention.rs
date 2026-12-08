@@ -938,10 +938,10 @@ impl Daemon {
             "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
                 if self.panes.contains_key(&pane) =>
             {
-                self.turn_heard.insert(pane, now_ms());
+                self.turn_heard.insert(pane, (now_ms(), true));
             }
-            "Stop" | "StopFailure" => {
-                self.turn_heard.remove(&pane);
+            "Stop" | "StopFailure" if self.panes.contains_key(&pane) => {
+                self.turn_heard.insert(pane, (now_ms(), false));
             }
             _ => {}
         }
@@ -989,7 +989,7 @@ impl Daemon {
         let hand = Hand { session: session.as_deref(), acks, now: now_ms() };
         if let Some((text, by, id)) = self.queued.take_for(pane, hand, &*self.config.followups) {
             let _ = tx.send(InboxReply::FollowUp { text, by, id });
-            self.turn_heard.insert(pane, now_ms());
+            self.turn_heard.insert(pane, (now_ms(), true));
             self.emit(Some(pane), EventKind::Prompted);
             self.refresh_held(pane);
             return Ok((token, rx));
@@ -1073,7 +1073,7 @@ impl Daemon {
                 let (text, by, id) = self.queued.hand_now(pane, entry.clone(), hand);
                 match w.reply.send(InboxReply::FollowUp { text, by, id }) {
                     Ok(()) => {
-                        self.turn_heard.insert(pane, now_ms());
+                        self.turn_heard.insert(pane, (now_ms(), true));
                         self.emit(Some(pane), EventKind::Prompted);
                         self.queued.started(pane, entry.tag, &*self.config.followups);
                         true
@@ -1122,7 +1122,19 @@ impl Daemon {
     /// that's been quiet that long is taken as over.
     fn in_turn(&self, pane: PaneId) -> bool {
         self.asks.contains_key(&pane)
-            || self.turn_heard.get(&pane).is_some_and(|at| now_ms().saturating_sub(*at) < TURN_QUIET_MS)
+            || self.turn_heard.get(&pane).is_some_and(|(at, on)| *on && now_ms().saturating_sub(*at) < TURN_QUIET_MS)
+    }
+
+    /// Why a hooked session's follow-ups are held (Arugula #2022), for its
+    /// card: nothing listens, and for how long it's been idle when known
+    /// (not across a restart).
+    fn no_listener(&self, pane: PaneId) -> String {
+        match self.turn_heard.get(&pane) {
+            Some((at, _)) => {
+                format!("no listener on this session, idle for {}", super::human_took(now_ms().saturating_sub(*at)))
+            }
+            None => "no listener on this session".to_owned(),
+        }
     }
 
     /// Keep the card for follow-ups held on `pane` true to its queue
@@ -1132,14 +1144,20 @@ impl Daemon {
     /// listen, the inbox hook takes it as for any session, and the card
     /// goes.
     pub(super) fn refresh_held(&mut self, pane: PaneId) {
+        // Hooks that were heard but don't listen now: the card says so, as a
+        // nudge, not a decision (Arugula #2022).
         let held = match self.panes.get(&pane) {
-            Some(p) if self.deaf(p) => self.queued.held(pane),
+            Some(p) if self.deaf(p) => {
+                let why = (!self.pane_info(p).unhooked).then(|| self.no_listener(pane));
+                self.queued.held(pane).map(|(headline, n)| (headline, n, why))
+            }
             _ => None,
         };
         match held {
-            Some((headline, n)) => {
+            Some((headline, n, why)) => {
                 let more = if n > 1 { format!(" (+{} more)", n - 1) } else { String::new() };
-                let mut reason = plain_reason(ReasonKind::Input, &format!("{headline}{more}"));
+                let why = why.map(|w| format!(" ({w})")).unwrap_or_default();
+                let mut reason = plain_reason(ReasonKind::Input, &format!("{headline}{more}{why}"));
                 reason.actions = vec![Action::Deliver, Action::Dismiss];
                 // The card holds whatever the screen says next: a session
                 // mid-turn flips to working, and the follow-up is still held.

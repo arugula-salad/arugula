@@ -578,11 +578,12 @@ struct Daemon {
     midturn_told: HashMap<PaneId, String>,
     /// The tool each pane's session last ran (#645).
     last_tools: HashMap<PaneId, String>,
-    /// When each terminal's Claude Code was last heard inside a turn (a
-    /// prompt, a tool call, a follow-up handed to its waiter), until the
-    /// turn's `Stop` (Arugula #2022): a follow-up queued meanwhile is taken
-    /// at its next tool call or its end.
-    turn_heard: HashMap<PaneId, u64>,
+    /// When each terminal's Claude Code was last heard, and whether that
+    /// was inside a turn (a prompt, a tool call, a follow-up handed to its
+    /// waiter) or its end (`Stop`) (Arugula #2022): a follow-up queued
+    /// mid-turn is taken at its next tool call or its end, and a held one's
+    /// card says how long the session has been idle.
+    turn_heard: HashMap<PaneId, (u64, bool)>,
     /// The card for the follow-ups held on each terminal whose hooks aren't
     /// listening (#579): typed only when the owner taps deliver.
     held: HashMap<PaneId, Reason>,

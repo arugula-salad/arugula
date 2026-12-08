@@ -195,6 +195,8 @@ fn a_session_gets_its_mentions_across_a_restart_and_delivered_means_it_took_them
     let reason = || info(&d, pane)["reason"].clone();
     d.wait_for("the card", || reason()["kind"] == "input");
     assert_eq!(reason()["actions"], json!(["deliver", "dismiss"]), "{}", reason());
+    let headline = reason()["headline"].as_str().unwrap_or_default().to_owned();
+    assert!(headline.contains("(no listener on this session, idle for "), "it says why: {headline}");
     assert!(!took(&root).contains("look at build 9"), "{}", took(&root));
     assert!(!states(&f).iter().any(|(seq, _)| *seq == 9), "queued is not working: {:?}", states(&f));
 
