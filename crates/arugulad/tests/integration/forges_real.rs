@@ -292,14 +292,20 @@ fn through_door(mut from: TcpStream, port: u16) -> std::io::Result<()> {
     }
     let mut body = vec![0; len];
     from.read_exact(&mut body)?;
-    // One request, then closed: nothing else rides in behind it.
+    // One request, then closed: nothing else rides in behind it. Its Host
+    // is the daemon's own, as serve's or a direct URL's would be: the
+    // daemon refuses a host it doesn't know (421), and
+    // host.docker.internal is only the test's ARUGULA_FORGE_HOOK_BASE.
     let mut out: String = head
         .trim_end()
         .lines()
-        .filter(|l| !l.split_once(':').is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case("connection")))
+        .filter(|l| {
+            !l.split_once(':')
+                .is_some_and(|(k, _)| ["connection", "host"].contains(&k.trim().to_ascii_lowercase().as_str()))
+        })
         .map(|l| format!("{l}\r\n"))
         .collect();
-    out.push_str("Connection: close\r\n\r\n");
+    out.push_str(&format!("Host: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"));
     let mut to = TcpStream::connect(("127.0.0.1", port))?;
     to.write_all(out.as_bytes())?;
     to.write_all(&body)?;
@@ -1004,7 +1010,8 @@ fn gitlab_live_updates_make_a_real_hook_the_forge_delivers_to() {
 #[test]
 fn the_hook_door_lets_only_a_hook_delivery_through() {
     let daemon = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let door = hook_door(std::net::Ipv4Addr::LOCALHOST.into(), daemon.local_addr().unwrap().port());
+    let daemon_at = daemon.local_addr().unwrap();
+    let door = hook_door(std::net::Ipv4Addr::LOCALHOST.into(), daemon_at.port());
     let send = |req: &str| {
         let mut s = TcpStream::connect(("127.0.0.1", door)).unwrap();
         s.write_all(req.as_bytes()).unwrap();
@@ -1028,7 +1035,8 @@ fn the_hook_door_lets_only_a_hook_delivery_through() {
     );
     assert!(out.starts_with("HTTP/1.1 200 OK") && out.ends_with("ok"), "{out}");
     let got = got.join().unwrap();
-    assert!(got.starts_with("POST /api/forge/hooks/gitlab?k=x HTTP/1.1\r\nHost: h\r\n"), "{got}");
+    assert!(got.starts_with("POST /api/forge/hooks/gitlab?k=x HTTP/1.1\r\n"), "{got}");
+    assert!(got.contains(&format!("\r\nHost: {}\r\n", daemon_at)) && !got.contains("Host: h\r\n"), "{got}");
     assert!(got.contains("Connection: close\r\n\r\n{\"a\":1}") && !got.contains("keep-alive"), "{got}");
     for req in [
         "GET /api/panes HTTP/1.1\r\nHost: h\r\n\r\n",
