@@ -270,7 +270,7 @@ export function BoardSide({ view, id, phone, above, peek, onPeekClose }: { view:
 export function LeadPanel({ view, id, phone }: { view: BoardView; id: string; phone: boolean }) {
   const api = usePlatformApi();
   useSubscribe((fn) => chat.subscribe(fn));
-  useSubscribe((fn) => api.ownPane?.watch(fn) ?? (() => {}));
+  useSubscribe((fn) => api.ownPane?.watch(fn) ?? (() => {}), [api.ownPane]);
   const lead = view.board.lead;
   const machine = lead ? lead.machine_name || api.machine(lead.machine)?.name || "" : "";
   const name = lead ? shownSession(lead.session) : "No lead yet";

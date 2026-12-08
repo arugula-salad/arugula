@@ -24,7 +24,7 @@ test.describe("on a computer", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
   test("two thirds and one third: the title line, Boards as a ledger with the still ones in view, Running; Needs you over the panel on the right", async ({ page }, info) => {
-    await overview(page);
+    const { term } = await overview(page);
     const main = page.locator("[data-ov-main]");
     await expect(main.locator("h1")).toHaveText("Arugula");
     await expect(main.locator("[data-ov-stats]")).toHaveText(/^\d+ working · 0 failing · 0 done today$/);
@@ -48,6 +48,9 @@ test.describe("on a computer", () => {
     const here = [...said.matchAll(/(\d+) (?:agent|server|shell|app)s?/g)].reduce((n, m) => n + Number(m[1]), 0);
     const elsewhere = Number(/(\d+) elsewhere/.exec(said)?.[1] ?? 0);
     await expect(page.locator("[data-open-running]")).toHaveAttribute("data-open-running", String(here + elsewhere));
+    // A pane that starts after the page has its fleet counts there too: the top bar hears the fleet that boot hands it late (Arugula #2017).
+    await page.evaluate((pane) => (window as unknown as { __app: { client: { intent(i: unknown): void } } }).__app.client.intent({ op: "split", pane, edge: "right" }), term);
+    await expect(page.locator("[data-open-running]")).toHaveAttribute("data-open-running", String(here + elsewhere + 1));
     // The ledger's last column holds a day with its year (the fixture's boards are from 1970), unclipped (Arugula #1735).
     const last = launch.locator("[data-ov-board-last]");
     await expect(last).toHaveText(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
