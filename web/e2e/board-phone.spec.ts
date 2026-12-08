@@ -49,6 +49,30 @@ async function openDesk(page: Page, at?: string) {
   if (!at) await expect(page.locator(`[data-board-desk="${B}"]`)).toBeVisible();
 }
 
+/** Chat on, with the board's channel (`ob_board`) among its rooms, empty. */
+async function boardRoom(page: Page) {
+  await page.waitForFunction(() => (window as unknown as { __chat?: { on: boolean | null } }).__chat?.on === false);
+  await page.evaluate(
+    ({ P, B }) => {
+      const id = "ob_board";
+      const room = { id, kind: "object", team: "t", name: "Product improvements", machine: null, machine_name: null, target: B, project: P, with: null, others: [], private: false, last: 0, read: 0, unread: 0, mentions: 0, wants: 0, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true };
+      const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+      const before = window.fetch;
+      window.fetch = async (input, init) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+        if (url.pathname === "/api/chat/targets") return json(room);
+        if (url.pathname === `/api/chat/rooms/${id}/messages`) return json({ room, messages: [], more: false });
+        return before(input, init);
+      };
+      const c = (window as unknown as { __chat: { on: boolean | null; rooms: unknown[]; emit(): void } }).__chat;
+      c.on = true;
+      c.rooms = [...c.rooms, room];
+      c.emit();
+    },
+    { P, B },
+  );
+}
+
 // Arugula #1611: Go to… had no way in on a phone. A ⌕ before the bell opens
 // it over the whole screen, its field taking the keys, and a row goes there.
 test("the top bar's ⌕ opens Go to… over the whole screen, and a row goes to its board, portrait and landscape", async ({ page }, info) => {
@@ -201,7 +225,7 @@ test("a card on a phone: sentence-case labels, its state as a mark and a word, R
 });
 
 // Arugula #1813: opened from Home's board row, a board opens on its Channel
-// view; from New's Tell a board too (with its box to write in, where chat is on).
+// view; from New's Tell a board too, with its box to write in focused (#1819).
 test("from Home a board opens on its channel; from ＋ New's Tell a board too", async ({ page }, info) => {
   for (const size of SIZES) {
     await page.setViewportSize(size);
@@ -219,12 +243,14 @@ test("from Home a board opens on its channel; from ＋ New's Tell a board too", 
     await expect(page.locator(".board-desk-main")).toBeVisible();
 
     await openDesk(page, `/p/${P}/docs`);
+    await boardRoom(page);
     await page.locator("[data-tab-new], [data-phone-rail] [data-open-new]").first().tap();
     await page.locator("[data-new-board]").tap();
     await page.locator(`[data-new-tell="${B}"]`).tap();
-    // On its channel (this fixture's chat is off, so there's no box to be in).
+    // On its channel, its box taking the keys as it opens (#1819).
     await expect(page.locator("[data-board-channel-view]")).toHaveAttribute("aria-selected", "true");
     await expect(page.locator(".board-desk-main")).toBeHidden();
+    await expect(page.locator(`.board-desk-side [data-kit=panel] [data-panel-room="ob_board"] textarea`)).toBeFocused();
     await page.screenshot({ path: info.outputPath(`tell-a-board-${size.name}.png`) });
   }
 });
