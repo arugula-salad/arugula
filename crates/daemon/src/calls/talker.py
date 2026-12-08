@@ -101,9 +101,9 @@ LATER = "I'll put that in the thread."
 # A hand-off the daemon didn't post, a left one too.
 ACT_FAILED = "I couldn't put that in the thread just now."
 # A read that's slow to answer.
-FILLER = "Let me look."
+FILLER = "One sec."
 # A read that failed or timed out.
-READ_FAILED = "I couldn't look that up just now."
+READ_FAILED = "I couldn't find that."
 # A gap in the talk, for the session's reply: nobody talking for this long.
 GAP_S = 1.0
 # How long a reply waits for a gap before it's left to the thread.
@@ -362,9 +362,20 @@ def aside(sentence, speaker):
 
 # The LLM's promise to put something in the thread, which the pack tells it
 # to make when no read covers a question: the talker posts it before saying
-# so (`LATER`), never on the LLM's word (#2036).
+# so (`LATER`), never on the LLM's word (#2036). Any words for it: "put the
+# question there", "pass that on", "note that", "get back to you" (#2037).
+# A pattern, not a meaning check: it runs on every sentence said, and an
+# LLM call there would cost a call's worth of time.
 PROMISE = re.compile(
-    r"\b(I'll|I will|I'm going to|I can|let me)\s+(put|post|leave|add|drop|raise|pass|take|ask)\b[^.!?]*\bthread\b",
+    r"\b(I['’]ll|I will|I['’]m going to|I['’]m gonna|I can|let me)\s+(?:also\s+|just\s+)?(?:"
+    r"(put|post|leave|add|drop|raise|pass|take|ask|write|send|flag|bring|log|share)\b[^.!?]*"
+    r"\b(thread|chat|channel|there\b(?!['’]s| is| are| was))"
+    r"|(pass|send|hand)\b[^.!?]*\b(on|along)\b"
+    r"|(write|jot|note|take|put)\b[^.!?]*\bdown\b"
+    r"|note\s+(that|it|this|the)\b|make\s+(a\s+)?note"
+    r"|look\s+into\s+(it|that|this)\b|find\s+out\b"
+    r"|[^.!?]*\b(get|come|circle)\s+back\b|[^.!?]*\bfollow\s+up\b|[^.!?]*\blet\s+(you|you all|everyone)\s+know\b"
+    r")",
     re.I,
 )
 
@@ -901,7 +912,9 @@ class Talker:
             if warm:
                 warm()
 
-    async def leave(self):
+    async def hang_up(self):
+        """Off the call (`talker.stop`, or the call's end): stop talking
+        and disconnect. Not `leave`, which leaves a request to the thread."""
         self.barge()
         close = getattr(self.llm, "close", None)
         if close:
@@ -979,6 +992,9 @@ class Talker:
                     turn.left = True
                     turn.add(await self.act(call.get("args") or {}))
                 else:
+                    # The read keeps a promise before it ("Let me find
+                    # out."); only one in its answer is left (#2037).
+                    turn.promised = False
                     rest += await self.look(turn, prompt, call)
                 if rest:
                     # One tool call a turn: the rest are left to the thread.
@@ -1518,6 +1534,7 @@ def _tests():
         assert said[-1]["item"]["text"] != "Never said."
 
     asyncio.run(run())
+    _worker_tests()
 
     async def reads():
         """A read on demand (#2005): one read, one more LLM call, said."""
@@ -1649,15 +1666,39 @@ def _tests():
         llm = Script(["I'll put it in the thread. ", board, act], ["Two rows."])
         up, lines = await turn(llm, {"ok": True, "text": "x"})
         assert [m["type"] for m in up].count("talker.act") == 1, up
+        # A promise before a read: the read keeps it, nothing's left (#2037).
+        for said in ["Let me find out. ", "I'll look into that. ", "I'll find out and let you know. "]:
+            llm = Script([said, board], ["Two rows."])
+            up, lines = await turn(llm, {"ok": True, "text": "x"})
+            assert [m["type"] for m in up] == ["talker.read", "item"] and lines == ["Two rows."], (said, up, lines)
+        # One in the read's answer is.
+        llm = Script(["Let me find out. ", board], ["That's not there. ", "I'll get back to you on that."])
+        up, lines = await turn(llm, {"ok": True, "text": "x"})
+        assert [m["type"] for m in up] == ["talker.read", "talker.act", "item"] and up[1]["later"], up
+        assert lines == [f"That's not there. {LATER}"], lines
         # A promise and an act: the act's post keeps it.
         llm = Script(["I'll put it in the thread. ", act])
         up, lines = await turn(llm)
         acts = [m for m in up if m["type"] == "talker.act"]
         assert len(acts) == 1 and "later" not in acts[0], up
         # Its words about a thread are no promise.
-        for s in ["Jake's last post in the thread says the fix is ready.", "Your reply is in the thread.", "I can't see that thread."]:
+        for s in [
+            "Jake's last post in the thread says the fix is ready.", "Your reply is in the thread.", "I can't see that thread.",
+            "Let me look.", "Yes, I can hear you.", "I'll keep an eye on the board and the open items.",
+            "I can't tell what's left on the pricing page from that.", "The thread only shows Jake's note about the export fix.",
+            "Let me check the board.", "I'll add that there's one row in review.", "Jake will get back to you on that.",
+            "Let me take a look at the notes.", "Aaron put it down as a hazard.", "Releases go out Tuesdays and Thursdays.",
+            "The chat shows two posts.", "I can see it in the channel.", "Your note says the keys rotate Friday.",
+        ]:
             assert not PROMISE.search(s), s
-        for s in ["I'll put that in the thread.", "I'll put it in the thread for my session.", "Let me post that in the thread.", "I will leave it in the call's thread."]:
+        for s in [
+            "I'll put that in the thread.", "I'll put it in the thread for my session.", "Let me post that in the thread.",
+            "I will leave it in the call's thread.", "I'll put the question there for Aaron.", "I'll put that question there for you.",
+            "I don't have that, so I'll put the question in the thread.", "I’ll put it in our thread.", "I'll post it in the chat.",
+            "I'll note that.", "I'll pass that on.", "I'll pass it along to my session.", "I'll get back to you on that.",
+            "I'll write that down.", "Let me make a note of it.", "I'll find out and let you know.", "I'll look into that.",
+            "I'm going to flag it in the channel.", "I'll follow up on that after the call.", "I'll check and come back to you.",
+        ]:
             assert PROMISE.search(s), s
         # What was read may say what the speaker said: that's no aside.
         llm = Script([board], ["Aaron said it's ready."])
@@ -1740,6 +1781,77 @@ def _tests():
 
     asyncio.run(text())
     print("talker: ok")
+
+
+def _methods_once(path):
+    """Every class in `path` defines each method once: a second `def` of a
+    name hides the first (#2038: two `leave`s, one never called)."""
+    import ast
+
+    for node in ast.walk(ast.parse(open(path).read())):
+        if isinstance(node, ast.ClassDef):
+            names = [f.name for f in node.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            twice = {n for n in names if names.count(n) > 1}
+            assert not twice, f"{os.path.basename(path)}: {node.name} defines {sorted(twice)} twice"
+
+
+def _worker_tests():
+    """The worker's side of a talker (`transcriber.py`, when it's beside
+    this file): `quiet`, as `talker.stop` and a call's end run it, takes
+    the talker off the call. Its packages are stubbed: only `quiet` runs."""
+    import types
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    _methods_once(os.path.join(here, "talker.py"))
+    path = os.path.join(here, "transcriber.py")
+    if not os.path.exists(path):
+        return
+    _methods_once(path)
+
+    class Stub(types.ModuleType):
+        def __getattr__(self, name):
+            if name.startswith("__"):
+                raise AttributeError(name)
+            return sys.modules.get(f"{self.__name__}.{name}") or Stub(f"{self.__name__}.{name}")
+
+    saved = {}
+    for name in ["numpy", "livekit", "livekit.rtc", "livekit.agents", "livekit.agents.vad", "livekit.plugins", "livekit.plugins.silero"]:
+        saved[name] = sys.modules.get(name)
+        sys.modules[name] = Stub(name)
+    try:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("transcriber_under_test", path)
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
+    finally:
+        for name, mod in saved.items():
+            if mod is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = mod
+
+    async def run():
+        said = []
+        worker.say = said.append
+
+        class Room:
+            disconnected = False
+
+            async def disconnect(self):
+                self.disconnected = True
+
+        tr = worker.Transcriber.__new__(worker.Transcriber)
+        t = worker.talking.Talker({"name": "Chief"}, worker.talking.FakeLlm(), None, said.append)
+        t.room = room = Room()
+        tr.talker = t
+        await tr.quiet()  # a TypeError here fails the test, as it should
+        assert room.disconnected and t.room is None, "the talker left the room"
+        assert tr.talker is None and said == [{"type": "quiet"}], said
+        await tr.quiet()
+        assert said == [{"type": "quiet"}], "quiet twice says it once"
+
+    asyncio.run(run())
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["test"]:
