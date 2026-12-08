@@ -235,6 +235,9 @@ pub fn op_from_control(app: &Arc<App>, text: &str, answers: &tokio::sync::mpsc::
             DaemonOp::SessionProject(p) => crate::session_project::set(&app.mux, &app.control, &p).await,
             DaemonOp::AskApproved(a) => crate::approvals::approved(&app, &a).await,
             DaemonOp::Checkouts(c) => crate::approvals::checkouts(&app, &c).await,
+            // This build lists no CALL_OPS, so control never asks them; the
+            // transcriber comes with Arugula #1922's daemon part.
+            DaemonOp::CallTranscribe(_) | DaemonOp::CallStop(_) => OpAnswer::Unknown,
         };
         let _ = answers.send(serde_json::to_string(&OpDone::new(ask.id, answer)).unwrap_or_default());
     });

@@ -1535,6 +1535,7 @@ mod tests {
             mention_status: vec![],
             files: vec![],
             pinned: false,
+            transcript: vec![],
             system: None,
             parent: None,
             also: false,

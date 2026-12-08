@@ -310,6 +310,83 @@
       ],
       "type": "object"
     },
+    "CallPause": {
+      "description": "Who paused or resumed a call's transcription, and when.",
+      "properties": {
+        "at": {
+          "description": "In ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "$ref": "#/$defs/CallSpeaker"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "by",
+        "name",
+        "at"
+      ],
+      "type": "object"
+    },
+    "CallSpeaker": {
+      "description": "Whose a call's join is, as its token's metadata says (`kind` and `id`\nof [`ChatCallTicket`]'s metadata): `account` and the account, or\n`character` and the character. LiveKit vouches for it, since the token\nis control's.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "CallTranscriberAsk": {
+      "description": "What a transcriber asks its token with ([`agent_room_call_transcriber`]).",
+      "properties": {
+        "lease": {
+          "description": "The call's lease, as `calls.transcribe` gave it: a machine whose\nlease has moved on (to a character's machine, or after the call\nended) is refused.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lease"
+      ],
+      "type": "object"
+    },
+    "CallTranscript": {
+      "description": "A batch of a call's transcript, about 30 seconds of it, ended at a\npause in the talk; or sooner, when someone pauses or resumes, or the\ntranscriber leaves.",
+      "properties": {
+        "items": {
+          "default": [],
+          "description": "What happened, oldest first. Control keeps the last pause or resume\nas the call's, so a later ticket says whether it's transcribed.",
+          "items": {
+            "$ref": "#/$defs/TranscriptItem"
+          },
+          "type": "array"
+        },
+        "last": {
+          "description": "The transcriber is leaving (everyone left, or it was stopped): the\nlease ends with this batch.",
+          "type": "boolean"
+        },
+        "lease": {
+          "description": "The call's lease ([`CallTranscriberAsk::lease`]).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lease"
+      ],
+      "type": "object"
+    },
     "ChatAddMembers": {
       "description": "`POST /api/chat/rooms/{id}/members`: a channel's creator or its team's\nowners add people of the team.",
       "properties": {
@@ -1415,6 +1492,13 @@
             }
           ],
           "description": "The thread of replies this message starts, once it has any."
+        },
+        "transcript": {
+          "description": "A call's transcript ([`TRANSCRIPT_VIA`], Arugula #1922): the batch's\nlines by speaker, and its pauses, for a page to draw. `text` has the\nsame as Markdown. Empty for any other message.",
+          "items": {
+            "$ref": "#/$defs/TranscriptItem"
+          },
+          "type": "array"
         },
         "via": {
           "description": "Posted for the author by a product (M237): a hud box's name, for a\nreview written there. Shown as \"<name> via <via>\". [`SYSTEM_VIA`]\nwith no author: a line the platform wrote (#122), shown apart, as\nplain text.",
@@ -3845,6 +3929,87 @@
         "room",
         "unread",
         "mentions"
+      ],
+      "type": "object"
+    },
+    "TranscriptItem": {
+      "description": "One thing in a call's transcript ([`CallTranscript`]).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/TranscriptLine",
+          "description": "Something one speaker said: one turn of theirs, transcribed from\ntheir own track.",
+          "properties": {
+            "kind": {
+              "const": "line",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CallPause",
+          "description": "Someone on the call paused transcription: from here until a\n`resumed`, nothing was heard.",
+          "properties": {
+            "kind": {
+              "const": "paused",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CallPause",
+          "description": "Someone resumed it.",
+          "properties": {
+            "kind": {
+              "const": "resumed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "TranscriptLine": {
+      "description": "A turn on a call ([`TranscriptItem::Line`]).",
+      "properties": {
+        "at": {
+          "description": "When the turn started and ended, in ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "end": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "The name their join was shown by.",
+          "type": "string"
+        },
+        "speaker": {
+          "$ref": "#/$defs/CallSpeaker"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "speaker",
+        "name",
+        "text",
+        "at",
+        "end"
       ],
       "type": "object"
     },

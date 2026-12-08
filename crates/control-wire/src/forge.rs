@@ -211,6 +211,12 @@ pub const DOC_OPS: &[&str] = &["docs.list"];
 /// The sessions' ops (Arugula #1019, #1166) every daemon of this build knows.
 pub const SESSION_OPS: &[&str] = &["sessions.set_card", "sessions.set_project"];
 
+/// The calls' ops (Arugula #1922). Not in [`Ops::ours`]: a daemon lists
+/// them only while it can transcribe a call (it can run the transcriber,
+/// and its owner hasn't turned that off), so control never picks a machine
+/// that can't.
+pub const CALL_OPS: &[&str] = &["calls.transcribe", "calls.stop"];
+
 /// `{"t": "ops", "ops": [...]}`, daemon to control, on connecting: the
 /// [`DaemonOp`]s it knows. A daemon that never says knows none, and control
 /// answers [`OpAnswer::Unknown`] for it without asking.
@@ -370,6 +376,24 @@ pub enum DaemonOp {
     /// answers `unknown`.
     #[serde(rename = "agents.checkouts")]
     Checkouts(CheckoutsAsk),
+    /// Transcribe a room's voice call (Arugula #1922, aru-146): someone
+    /// joined a call nobody transcribes yet, and control picked this
+    /// machine, one of the joiners'. The daemon starts its transcriber,
+    /// which joins with [`crate::chat::agent_room_call_transcriber`]'s
+    /// token and posts what it hears with
+    /// [`crate::chat::agent_room_call_transcript`]. It answers `done` once
+    /// the worker is starting, `cant` with why when it won't (one already
+    /// runs for the room, or there's no transcriber here); control then
+    /// asks another machine. Only a daemon that listed it ([`CALL_OPS`]) is
+    /// asked.
+    #[serde(rename = "calls.transcribe")]
+    CallTranscribe(CallTranscribeAsk),
+    /// Stop transcribing a room's call (Arugula #1922): its lease moved to
+    /// another machine (a character's talker, #2002) or ended. The worker
+    /// posts what it has, then leaves. It answers `done`, also when it
+    /// wasn't running.
+    #[serde(rename = "calls.stop")]
+    CallStop(CallStopAsk),
 }
 
 impl DaemonOp {
@@ -390,8 +414,37 @@ impl DaemonOp {
             DaemonOp::SessionProject(_) => "sessions.set_project",
             DaemonOp::AskApproved(_) => "agents.approved",
             DaemonOp::Checkouts(_) => "agents.checkouts",
+            DaemonOp::CallTranscribe(_) => "calls.transcribe",
+            DaemonOp::CallStop(_) => "calls.stop",
         }
     }
+}
+
+/// `calls.transcribe` (Arugula #1922): the room whose call to transcribe.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CallTranscribeAsk {
+    /// The chat room the call is on.
+    pub room: String,
+    /// The call's lease, which this machine holds until `calls.stop` or
+    /// its transcript's `last` batch: the token and the transcript give it.
+    pub lease: String,
+    /// Names Whisper should expect (the room's people and characters), as
+    /// a hint for spelling them.
+    #[serde(default)]
+    pub hint: Vec<String>,
+    /// The call's transcription is paused, and by whom, as its last
+    /// transcriber left it: the new one starts paused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<crate::chat::CallPause>,
+}
+
+/// `calls.stop` (Arugula #1922).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CallStopAsk {
+    pub room: String,
+    pub lease: String,
 }
 
 /// A message in a thread for a machine's agents (Arugula #394).
@@ -902,6 +955,42 @@ mod tests {
                 "docs": [{ "id": "0123456789abcdef", "title": "Plan", "project": null }] } })
         );
         assert_eq!(serde_json::from_value::<OpDone>(v).unwrap(), done);
+    }
+
+    /// `calls.transcribe` and `calls.stop` on the relay (Arugula #1922),
+    /// which a daemon lists only while it can transcribe.
+    #[test]
+    fn the_call_ops_on_the_wire() {
+        use crate::chat::{CallPause, CallSpeaker};
+        let by = CallSpeaker { kind: "account".into(), id: "acc_1".into() };
+        let paused = CallPause { by, name: "Jake".into(), at: 5 };
+        let ask = OpAsk::new(
+            "1".into(),
+            DaemonOp::CallTranscribe(CallTranscribeAsk {
+                room: "room_1".into(),
+                lease: "cwk_1".into(),
+                hint: vec!["Aaron".into(), "Chief".into()],
+                paused: Some(paused),
+            }),
+        );
+        let v = serde_json::to_value(&ask).unwrap();
+        assert_eq!(
+            v,
+            json!({ "t": "op", "id": "1", "op": { "op": "calls.transcribe", "room": "room_1", "lease": "cwk_1",
+                "hint": ["Aaron", "Chief"],
+                "paused": { "by": { "kind": "account", "id": "acc_1" }, "name": "Jake", "at": 5 } } })
+        );
+        assert_eq!(serde_json::from_value::<OpAsk>(v).unwrap(), ask);
+
+        let stop = DaemonOp::CallStop(CallStopAsk { room: "room_1".into(), lease: "cwk_1".into() });
+        let v = serde_json::to_value(&stop).unwrap();
+        assert_eq!(v, json!({ "op": "calls.stop", "room": "room_1", "lease": "cwk_1" }));
+        assert_eq!(serde_json::from_value::<DaemonOp>(v).unwrap(), stop);
+
+        for op in [ask.op.name(), stop.name()] {
+            assert!(CALL_OPS.contains(&op), "{op}");
+            assert!(!Ops::ours().ops.iter().any(|o| o == op), "{op} is listed only by a daemon that can transcribe");
+        }
     }
 
     /// `agents.approved` and its answer on the relay (Arugula #1417).
