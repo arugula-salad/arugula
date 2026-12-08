@@ -5,7 +5,7 @@
 //! (`GET /api/setup?part=agents`, `claude.hooks`) follows, and a partial
 //! install (`claude.hooks_partial`, #906) is said and finished.
 
-use std::{path::Path, process::Command};
+use std::path::Path;
 
 use arugula_testkit::arugulad;
 use serde_json::{Value, json};
@@ -21,7 +21,7 @@ fn script(path: &Path, body: &str) {
 #[test]
 fn use_claude_code_installs_the_hooks_and_says_where() {
     // The daemon runs the `arugula` beside it.
-    assert!(Command::new(env!("CARGO")).args(["build", "-q", "-p", "arugula"]).status().unwrap().success());
+    arugula_testkit::arugula_cli!();
     let state = std::env::temp_dir().join(format!("ilg-setup-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&state);
     let bin = state.join("bin");
@@ -96,7 +96,7 @@ fn use_claude_code_installs_the_hooks_and_says_where() {
 #[cfg(target_os = "linux")]
 #[test]
 fn use_claude_code_finds_node_installed_after_the_daemon_started() {
-    assert!(Command::new(env!("CARGO")).args(["build", "-q", "-p", "arugula"]).status().unwrap().success());
+    arugula_testkit::arugula_cli!();
     let Some(bash) = ["/bin/bash", "/usr/bin/bash"].into_iter().find(|p| Path::new(p).is_file()) else {
         eprintln!("skipped: no bash");
         return;
