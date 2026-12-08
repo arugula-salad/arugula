@@ -299,6 +299,14 @@ window.fetch = async (input, init) => {
     if (!r) return json({ error: "not found" }, 404);
     // A room's call (Arugula #1921): call.spec.ts mints its token, out of the page.
     if (m[2] === "call" && method === "POST") return window.__fxCall ? json(await window.__fxCall(r.id)) : json({ error: "No calls on this page." }, 404);
+    // A call's characters (Arugula #2002): the spec answers them, out of the page.
+    const chars = m[2] ? /^call\/characters(?:\/(.+))?$/.exec(m[2]) : null;
+    if (chars) {
+      if (!window.__fxCharacters) return json({ characters: [] });
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      const [status, answer] = await window.__fxCharacters(method, r.id, chars[1] ? decodeURIComponent(chars[1]) : (body?.character ?? null));
+      return json(answer, status);
+    }
     const list = (messages[r.id] ??= []);
     if (m[2] === "messages" && method === "POST") {
       const body = JSON.parse(String(init!.body)) as { text: string; tags?: ChatTag[]; parent?: number };
@@ -404,6 +412,8 @@ declare global {
     };
     /** Control's answer to a room's call (call.spec.ts's, exposed per browser context). */
     __fxCall?: (room: string) => Promise<unknown>;
+    /** Control's answer to a call's characters' routes: GET, POST (its key) or DELETE (its key). */
+    __fxCharacters?: (method: string, room: string, key: string | null) => Promise<[number, unknown]>;
   }
 }
 // The replies to Launch: engineering's post in #agents.
