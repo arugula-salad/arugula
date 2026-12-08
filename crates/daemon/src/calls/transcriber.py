@@ -154,6 +154,10 @@ class Transcriber:
         return ", ".join(names) + "." if names else ""
 
     def people(self):
+        if self.talker:  # whom a line may be said to instead (#2031)
+            for p in self.room.remote_participants.values():
+                if whose(p)["kind"] == "account":
+                    self.talker.gate.met(p.name)
         say(
             {
                 "type": "people",
@@ -300,6 +304,7 @@ class Transcriber:
             if n and n not in self.hint:
                 self.hint.append(n)
         self.talker = t
+        self.people()
         say({"type": "talking", "llm": t.llm.name, "speaker": t.speaker.name if t.speaker else "none"})
         log(f"{t.name} is on the call: llm={t.llm.name} speaker={t.speaker.name if t.speaker else 'none'}")
 

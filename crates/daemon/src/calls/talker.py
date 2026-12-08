@@ -9,7 +9,8 @@ to be seen by its name), and:
 - **speaks only when addressed** (#1900's approach (d)): its spoken name,
   fuzzily (`Gate`); the same speaker again within `FOLLOWUP_S` of its
   answer; or a turn said while that person holds push-to-ask (a data packet
-  on `ptt`, `{"state": "down" | "up"}`);
+  on `ptt`, `{"state": "down" | "up"}`); never a line said by name to
+  someone else on the call ("Aaron, did Chief file it?", #2031);
 - **answers with one streaming LLM call** whose reply starts `NO` (it wasn't
   for it: stop) or goes straight into what it says (`decide`), with the
   daemon's pack as the cached system prompt;
@@ -71,6 +72,9 @@ GAP_S = 1.0
 # How long a reply waits for a gap before it's left to the thread.
 LATER_WAIT_S = 120.0
 
+# Words that may come before a name said to someone: "Thanks Chief, …".
+OPENERS = {"hey", "hi", "hello", "ok", "okay", "so", "and", "right", "thanks", "well", "morning", "yes", "yeah", "no", "sorry"}
+
 # What Whisper makes of some names (from #1900's runs), and short forms.
 SOUNDS_LIKE = {
     "chief": ["chiefs", "chief's", "cheap", "cheat", "chef"],
@@ -105,7 +109,7 @@ def near(a, b):
 
 class Gate:
     """Whether a turn is for the talker: its name, a follow-up, or
-    push-to-ask."""
+    push-to-ask; never a line said by name to someone else (`elsewhere`)."""
 
     def __init__(self, names, now=time.monotonic):
         self.now = now
@@ -118,6 +122,7 @@ class Gate:
                 if words(alt) not in self.phrases:
                     self.phrases.append(words(alt))
         self.until = {}  # speaker id -> follow-up window's end
+        self.others = set()  # the first names of the people on the call
         self.held = {}  # speaker id -> [down, up]
 
     def named(self, text):
@@ -149,11 +154,43 @@ class Gate:
     def answered(self, who):
         self.until[who] = self.now() + FOLLOWUP_S
 
+    def met(self, name):
+        """Someone on the call, by the name they're shown by."""
+        w = words(name or "")
+        if w and not any(w[:1] == p[:1] for p in self.phrases):
+            self.others.add(w[0])
+
+    def called(self, said, i, n):
+        """Whether the talker's name at `said[i:i+n]` is said to it: at the
+        line's start (after a word like "Thanks", or another name: "Jake,
+        Chief, …"), or its end."""
+        return i == 0 or (i == 1 and (said[0] in OPENERS or said[0] in self.others)) or i + n >= len(said)
+
+    def elsewhere(self, text):
+        """A line said by name to someone else on the call: opening
+        "Aaron, …" or ending "…, Aaron." (#2031), with the talker's name,
+        if it's there at all, not said to it ("Jake, Chief, what's left?"
+        is for both)."""
+        head = re.match(r"\s*(?:(?:" + "|".join(OPENERS) + r")[\s,]+)?([A-Za-z']+)\s*,", text, re.I)
+        tail = re.search(r",\s*([A-Za-z']+)\s*[.!?]*\s*$", text)
+        if not any(m and m.group(1).lower() in self.others for m in (head, tail)):
+            return False
+        # "Chief's notes …" is about it, never said to it.
+        said = words(re.sub(r"[\w']+'s\b(?=\s+\w)", "_", text))
+        for p in self.phrases:
+            n = len(p)
+            for i in range(len(said) - n + 1):
+                if all(near(a, b) for a, b in zip(said[i : i + n], p)) and self.called(said, i, n):
+                    return False
+        return True
+
     def check(self, who, text):
         """Why the turn is for the talker (`push`, `name`, `follow`), or
         None."""
         if self.pushed(who):
             return "push"
+        if self.elsewhere(text):
+            return None
         if self.named(text):
             return "name"
         if self.now() <= self.until.get(who, 0):
@@ -593,6 +630,7 @@ class Talker:
 
     async def heard(self, who, name, text):
         """A person's line, as the transcriber wrote it."""
+        self.gate.met(name)
         why = self.gate.check(who.get("id", ""), text)
         if not why:
             self.history.append((self.label(who, name), text))
@@ -853,6 +891,32 @@ def _tests():
     clock[0] += 1
     assert g.check("b", "what's the plan") is None
     assert near("chief", "chiefs") and not near("chief", "thief s") and not near("cos", "cot")
+    # A line said by name to someone else on the call isn't for it (#2031).
+    g = Gate(["Chief", "Chief of staff"], now=lambda: clock[0])
+    for n in ["Aaron Biller", "Jake", "Chief"]:
+        g.met(n)
+    assert g.others == {"aaron", "jake"}, g.others
+    for line in [
+        "Aaron, did Chief already file that one?",
+        "The chief of staff thing is pretty neat, Aaron.",
+        "Jake, I'll ask Chief later, let's keep going.",
+        "Hey Jake, is Chief still on the call?",
+        "I think Chief's notes are out of date, Aaron.",
+        "Chief's been great on these calls, Aaron.",
+    ]:
+        assert g.check("a", line) is None, line
+    for line in [
+        "Chief, can you hear me?",
+        "Thanks Chief, that's helpful.",
+        "Okay Chief, go ahead and kick off the work.",
+        "Jake, Chief, what's left on the board?",
+        "Aaron, Jake, can you hear me? Chief?",
+        "Can you hear us okay, Chief?",
+        "Chief, ask Jake about it, Aaron.",
+        "Sam, did Chief file it?",
+        "Chief's, can you hear me, Aaron?",
+    ]:
+        assert g.check("a", line) == "name", line
 
     assert decide("") is None and decide("N") is None and decide("NO") is None
     assert decide("NO.") is False and decide("NO ") is False and decide("No") is None
@@ -907,6 +971,9 @@ def _tests():
         assert not said and not t.llm.prompts, "not for it: no LLM call"
         await t.heard(me, "Aaron", "Chief, did it?")
         assert len(t.llm.prompts) == 1
+        await t.heard(jake, "Jake", "Aaron, did Chief already file that?")
+        assert len(t.llm.prompts) == 1, "said to Aaron, whom it has heard: no LLM call"
+        t.history.pop()
         p = t.llm.prompts[0]
         assert 'Jake: "Did the export fix land?"' in p and 'from Aaron (your owner):\n"Chief, did it?"' in p, p
         line = said[-1]["item"]

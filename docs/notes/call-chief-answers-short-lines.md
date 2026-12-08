@@ -10,5 +10,6 @@ reasoning about the line aloud ("Aaron's line is a thanks, not a
 request…"). Now it answers those in a few words ("Yes, I can hear you.",
 "Glad it helped."), and the talker drops any sentence of its reply that
 talks about the line, the rules or the speaker in the third person, so
-reasoning is never spoken. Lines said to someone else still get silence,
-and requests still go to the character's session.
+reasoning is never spoken. A line said by name to someone else on the call
+("Aaron, did Chief file that?", "…pretty neat, Aaron.") never reaches
+the character at all, and requests still go to its session.
