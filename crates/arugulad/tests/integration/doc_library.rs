@@ -924,3 +924,79 @@ fn doc_move_copies_a_team_doc_into_a_personal_project_and_leaves_the_original() 
     assert!(why.contains("doc move copies one only into your person's own personal project"), "{why}");
     drop(rt);
 }
+
+/// Arugula #2005: `doc read` gives an agent a Doc's markdown with no block
+/// opened, a team Doc's from control (the route a call's talker reads too)
+/// and a library Doc's from this machine.
+#[test]
+fn doc_read_gives_the_markdown_and_opens_no_block() {
+    use axum::{Router, routing::get};
+
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let url = rt.block_on(async {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        let app = Router::new()
+            .route("/control.json", get(|| async { axum::Json(json!({ "daemon_auth": 2 })) }))
+            .route("/api/daemon/trust", get(|| async { axum::Json(json!({ "certs": [], "revocations": [] })) }))
+            .route("/api/daemon/peers", get(|| async { axum::Json(json!({ "a1": { "name": "lex00" } })) }))
+            .route("/api/daemon/push-subs", get(|| async { axum::Json(json!({ "subs": [] })) }))
+            .fallback(|req: axum::extract::Request| async move {
+                match (req.method().as_str(), req.uri().path()) {
+                    ("GET", "/api/daemon/issue-home") => {
+                        let owner = json!({ "kind": "team", "id": "tm_1", "name": "Arugula" });
+                        axum::Json(json!({ "project": "prj_a", "name": "Arugula", "owner": owner, "team": true }))
+                            .into_response()
+                    }
+                    ("GET", "/api/daemon/projects/prj_a/docs/pdc_notes") => {
+                        let doc = json!({ "id": "pdc_notes", "project": "prj_a", "title": "Chief notes", "author": "a1",
+                                          "agent": null, "sections": 2, "written": 1, "rev": 1, "created_at": 1, "updated_at": 1 });
+                        let s1 = json!({ "id": "s1", "heading": "Open items", "intent": "", "body": "- Ship #2005", "rev": 1 });
+                        let s2 = json!({ "id": "s2", "heading": "Hazards", "intent": "what could go wrong", "body": null, "rev": 1 });
+                        axum::Json(json!({ "doc": doc, "sections": [s1, s2], "assets": [], "writer": true, "deleter": true,
+                                           "link": "https://app.test/p/prj_a/docs/pdc_notes" }))
+                        .into_response()
+                    }
+                    _ => axum::http::StatusCode::NOT_FOUND.into_response(),
+                }
+            });
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        at
+    });
+    let args = ["--tailscale-socket", "/nonexistent/sock"];
+    let d = Daemon::child_in(&args, &[], |state| crate::doc_share_ask::enroll(state, &url));
+    let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": d.sessions, "prompt": "hello",
+                         "work": { "project": "prj_a" } });
+    let a = d.open_with(json!({ "type": "agent", "config": config }));
+    d.wait(a, "idle");
+    let panes = || d.get("/api/panes").as_array().unwrap().len();
+    let before = panes();
+
+    let read = agent_mcp(&d, a, "doc", json!({ "kind": "read", "doc": "pdc_notes" })).unwrap();
+    let text = read["text"].as_str().unwrap();
+    assert!(text.starts_with("# Chief notes\n\n## Open items [s1]\n\n- Ship #2005\n"), "{text}");
+    assert!(text.contains("## Hazards [s2]\n\n_(pending: what could go wrong)_"), "{text}");
+    assert_eq!(read["outline"][0]["markdown"], "- Ship #2005");
+    assert_eq!(panes(), before, "no block was opened");
+
+    // A library Doc: made, filled and closed, then read.
+    let made = agent_mcp(
+        &d,
+        a,
+        "doc",
+        json!({ "kind": "new", "title": "Report", "private": true,
+                                                "sections": [{ "heading": "Plan" }] }),
+    )
+    .unwrap();
+    let (block, id) = (made["block"].as_u64().unwrap(), made["doc"].as_str().unwrap().to_owned());
+    agent_mcp(&d, a, "doc", json!({ "kind": "fill", "block": block, "section": "s1", "markdown": "Do it." })).unwrap();
+    d.post(&format!("/api/panes/{block}/close"), json!({}));
+    d.wait_for("the Doc's block to close", || d.raw("GET", &format!("/api/blocks/{block}"), None).0 == 404);
+    let before = panes();
+    let read = agent_mcp(&d, a, "doc", json!({ "kind": "read", "doc": id })).unwrap();
+    assert_eq!(read["text"], "# Report\n\n## Plan [s1]\n\nDo it.\n", "{read}");
+    assert_eq!(panes(), before, "no block was opened");
+    let e = agent_mcp(&d, a, "doc", json!({ "kind": "read", "doc": id, "project": "prj_a" })).unwrap_err();
+    assert!(e.contains("leave project out"), "{e}");
+    drop(rt);
+}

@@ -98,6 +98,15 @@ pub struct DocOpenArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct DocReadArgs {
+    /// The Doc's id: a team Doc's pdc_ id, or a library Doc's (doc list has them).
+    pub doc: String,
+    /// A team Doc's project (a prj_ id), when it isn't the current one.
+    #[serde(default)]
+    pub project: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct DocFillArgs {
     /// The Doc block (from doc new).
     pub block: PaneArg,
@@ -180,8 +189,14 @@ pub static DOC: &[Kind] = &[
     kind_of::<DocsList, Docs>(),
     Kind {
         name: "open",
-        description: "Open a Doc from list in a block you can fill. Lists its sections' markdown and comments.",
+        description: "Open a Doc in a block you can fill, with its sections' markdown and comments.",
         schema: schema_for_type::<DocOpenArgs>,
+        flag: None,
+    },
+    Kind {
+        name: "read",
+        description: "Its markdown, opening no block.",
+        schema: schema_for_type::<DocReadArgs>,
         flag: None,
     },
     Kind {
@@ -205,7 +220,7 @@ pub static DOC: &[Kind] = &[
     },
     Kind {
         name: "asset",
-        description: r##"Put a picture in a Doc: PNG, JPEG, GIF or WebP, up to 2 MB. path is absolute (an agent on its own machine sends base64 data). The name ends in the file's real extension; no SVG (use a ```svg fence). Put it before the fill naming it."##,
+        description: r##"Put a picture in a Doc: PNG, JPEG, GIF or WebP, up to 2 MB. path is absolute (or send base64 data). The name ends in the file's real extension; no SVG (use a ```svg fence). Put it before the fill naming it."##,
         schema: schema_for_type::<DocAssetArgs>,
         flag: None,
     },
@@ -250,6 +265,10 @@ fn run<'a>(call: &'a Call<'a>, kind: Option<&'static str>, args: Value) -> BoxFu
             Some("list") => doc_list(call, args).await,
             Some("open") => match parse(args) {
                 Ok(a) => doc_open(call, a).await,
+                Err(e) => Err(e),
+            },
+            Some("read") => match parse(args) {
+                Ok(a) => doc_read(call, a).await,
                 Err(e) => Err(e),
             },
             Some("fill") => match parse(args) {
@@ -715,6 +734,59 @@ async fn doc_open(call: &Call<'_>, a: DocOpenArgs) -> Out {
     done(summary, out)
 }
 
+/// `doc read` (Arugula #2005): a Doc's sections as markdown, with no block
+/// opened, so an agent (or a call's talker, whose credential reads the same
+/// route) answers from it. A team Doc is read from control as the owner,
+/// which says whether this caller may; a library Doc from this machine.
+async fn doc_read(call: &Call<'_>, a: DocReadArgs) -> Out {
+    let doc = a.doc.trim();
+    let project = a.project.as_deref().map(str::trim).filter(|p| !p.is_empty());
+    let (title, entries) = if doc.starts_with("pdc_") {
+        call.owners_own("a team's Doc").await?;
+        let chosen = call.chosen_project(project).await?;
+        let cloud: Arc<dyn Cloud> = call.app().control.clone();
+        let view = team::read(&*cloud, &chosen.id, doc).await?;
+        (view.doc.title.clone(), serde_json::to_value(&view.sections).map_err(|e| e.to_string())?)
+    } else {
+        if project.is_some() {
+            return Err("a library Doc is this machine's: leave project out".into());
+        }
+        let state = call.app().control.state_dir();
+        if let Some(to) = crate::docs::library::moved_to(state, doc) {
+            return Err(format!("Doc {doc} moved to project {} as {}: read that", to.project, to.id));
+        }
+        let got = crate::docs::read(state.to_owned(), doc.to_owned()).await?;
+        (got["title"].as_str().unwrap_or_default().to_owned(), got["entries"].clone())
+    };
+    let entries = entries.as_array().map(Vec::as_slice).unwrap_or_default();
+    let (outline, cut) = open_outline(entries);
+    let text = read_text(&title, &outline, cut.as_deref());
+    let mut out = json!({ "doc": doc, "title": title, "outline": outline, "text": text });
+    if let Some(from) = cut {
+        out["markdown_cut_at"] = json!(from);
+    }
+    done(text, out)
+}
+
+/// What `doc read` says: the title, then each section's heading (with its
+/// id) and markdown, or what a pending one is meant to hold.
+fn read_text(title: &str, outline: &[Value], cut: Option<&str>) -> String {
+    let mut out = format!("# {title}\n");
+    for s in outline {
+        let (id, heading) = (s["id"].as_str().unwrap_or_default(), s["heading"].as_str().unwrap_or_default());
+        let body = match (s["markdown"].as_str(), s["pending"].as_bool()) {
+            (Some(m), _) => m.trim_end().to_owned(),
+            (None, Some(true)) => format!("_(pending: {})_", s["intent"].as_str().unwrap_or_default()),
+            (None, _) => "_(left out: too long)_".to_owned(),
+        };
+        out += &format!("\n## {heading} [{id}]\n\n{body}\n");
+    }
+    if let Some(from) = cut {
+        out += &format!("\nThe markdown stops before {from} ({} KB at most).\n", OPEN_MARKDOWN_MAX / 1024);
+    }
+    out
+}
+
 /// The comments as `doc open` says them.
 fn comments_said(doc: &str, list: &[comments::Comment], more: bool) -> String {
     if list.is_empty() {
@@ -980,6 +1052,31 @@ async fn doc_asset(call: &Call<'_>, a: DocAssetArgs) -> Out {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Arugula #2005: `doc read` says each section's markdown, what a
+    /// pending one is for, and where a long Doc stops.
+    #[test]
+    fn doc_read_says_the_markdown() {
+        let entries = [
+            json!({ "id": "s1", "heading": "Open items", "body": "- Ship it\n", "intent": "" }),
+            json!({ "id": "s2", "heading": "Hazards", "body": null, "intent": "what could go wrong" }),
+        ];
+        let (outline, cut) = open_outline(&entries);
+        let text = read_text("Chief notes", &outline, cut.as_deref());
+        assert_eq!(
+            text,
+            "# Chief notes\n\n## Open items [s1]\n\n- Ship it\n\n## Hazards [s2]\n\n_(pending: what could go wrong)_\n"
+        );
+
+        let long = [
+            json!({ "id": "s1", "heading": "A", "body": "x".repeat(OPEN_MARKDOWN_MAX), "intent": "" }),
+            json!({ "id": "s2", "heading": "B", "body": "y", "intent": "" }),
+        ];
+        let (outline, cut) = open_outline(&long);
+        let text = read_text("Long", &outline, cut.as_deref());
+        assert!(text.contains("## B [s2]\n\n_(left out: too long)_"), "{text}");
+        assert!(text.ends_with("The markdown stops before s2 (64 KB at most).\n"), "{text}");
+    }
 
     /// #256: `doc fences` names the Doc's colours, and its drawing, which
     /// uses them, passes the check.
