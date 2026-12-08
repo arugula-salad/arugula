@@ -13,7 +13,8 @@ to be seen by its name), and:
 - **answers with one streaming LLM call** whose reply starts `NO` (it wasn't
   for it: stop) or goes straight into what it says (`decide`), with the
   daemon's pack as the cached system prompt;
-- **speaks a sentence at a time**, and stops when anyone talks over it.
+- **speaks a sentence at a time**, starting at the first clause, making
+  the next while one plays, and stops when anyone talks over it.
 
 Its own lines go into the transcript as the character's. It reads nothing
 itself: a read on demand (#2005) goes up the pipe as `talker.read` and comes
@@ -22,13 +23,17 @@ credential. It writes nothing: acting goes to the character's session
 (#2006). Both hook in through `Talker.on_tool`.
 
 The LLM and the speaker are each one of several (`llm_of`, `speaker_of`),
-with fakes for tests. The LLM's key, when there is one, is
+with fakes for tests. The character's voice (#2008) is `<engine>:<id>`;
+the speaker for `kokoro` is Kokoro-82M (#2009), made here on an Apple GPU
+with mlx-audio. A hosted engine is one more speaker, chosen by its engine
+word. The LLM's key, when there is one, is
 `ANTHROPIC_API_KEY` in the worker's environment, and is never logged.
 
 `python3 talker.py test` runs its own tests, with no packages.
 """
 
 import asyncio
+import importlib.util
 import json
 import math
 import os
@@ -40,6 +45,7 @@ import sys
 import tempfile
 import time
 import wave
+from concurrent.futures import ThreadPoolExecutor
 
 # The same speaker within this long after the talker answered them needn't
 # say its name again.
@@ -54,6 +60,16 @@ LINES_TOPIC = "lk.transcription"
 PTT_TOPIC = "ptt"
 # What the talker says when it's asked for more than it can do on a call.
 LATER = "I'll put that in the thread."
+# The first clause of a reply is spoken on its own once it has this many
+# words, so the voice starts sooner.
+CLAUSE_WORDS = 4
+# Kokoro-82M, as mlx-audio loads it, and the voice when none is given.
+KOKORO_REPO = "prince-canuma/Kokoro-82M"
+KOKORO_VOICE = "af_heart"
+
+# One thread for the Apple GPU: Whisper and Kokoro (both MLX) take turns
+# on it, never at once.
+GPU = ThreadPoolExecutor(1, thread_name_prefix="gpu")
 
 # What Whisper makes of some names (from #1900's runs), and short forms.
 SOUNDS_LIKE = {
@@ -166,6 +182,18 @@ def sentences(buf):
     """Whole sentences in `buf`, and what's left after them."""
     parts = SENTENCE_END.split(buf)
     return [p.strip() for p in parts[:-1] if p.strip()], parts[-1]
+
+
+CLAUSE_END = re.compile(r"(?<=[,;:\u2014])\s+")
+
+
+def first_clause(buf):
+    """The first clause of `buf`, once it has `CLAUSE_WORDS` words, and
+    what's left after it; or None and `buf`."""
+    m = CLAUSE_END.search(buf)
+    if m and len(buf[: m.start()].split()) >= CLAUSE_WORDS:
+        return buf[: m.start()].strip(), buf[m.end() :]
+    return None, buf
 
 
 # ---- the LLM: one streaming call, either NO or the reply ----
@@ -344,19 +372,119 @@ class SaySpeaker:
         return await asyncio.to_thread(self._pcm, text)
 
 
+def voice_of(voice):
+    """A voice id (`kokoro:af_heart`, a blend `kokoro:af_heart,bf_emma`) as
+    its engine and its presets. None is Kokoro's default."""
+    engine, _, rest = (voice or f"kokoro:{KOKORO_VOICE}").partition(":")
+    return engine, [v for v in rest.split(",") if v]
+
+
+def to_pcm(audio):
+    """Float samples in -1..1 as 16-bit PCM."""
+    import numpy as np
+
+    a = np.clip(np.asarray(audio, dtype=np.float32).reshape(-1), -1.0, 1.0)
+    return (a * 32767).astype("<i2").tobytes()
+
+
+class KokoroSpeaker:
+    """Kokoro-82M (Apache 2.0) on the Apple GPU through mlx-audio: one
+    sentence or clause at a time, in the character's voice or blend of
+    voices. Its model and voices come from Hugging Face the first time
+    (like Whisper's) and load while the talker joins; until then, or if
+    they can't, its lines are only written."""
+
+    name = "kokoro"
+    rate = 24000
+    model = None  # one per worker, kept across talkers: a future
+    langs = set()  # the accents warmed: each has its own pipeline
+
+    def __init__(self, voices):
+        self.voice = ",".join(voices)
+        self.lang = voices[0][0]  # `a` American, `b` British English
+        self.failed = False
+
+    def warm(self):
+        """Start loading (once per worker), and say a word to warm this
+        accent, so the first line isn't slow."""
+        if KokoroSpeaker.model is None:
+            KokoroSpeaker.model = asyncio.get_running_loop().run_in_executor(GPU, self._load)
+        if self.lang not in KokoroSpeaker.langs:
+            KokoroSpeaker.langs.add(self.lang)
+            asyncio.ensure_future(self.pcm("Ready."))
+
+    @staticmethod
+    def _load():
+        from mlx_audio.tts.utils import load_model
+
+        t0 = time.monotonic()
+        model = load_model(KOKORO_REPO)
+        log(f"kokoro loaded in {time.monotonic() - t0:.1f} s")
+        return model
+
+    def _pcm(self, model, text):
+        return b"".join(to_pcm(r.audio) for r in model.generate(text=text, voice=self.voice, lang_code=self.lang))
+
+    async def pcm(self, text):
+        """`text` said, or nothing when Kokoro can't: never the call's end."""
+        if self.failed:
+            return b""
+        self.warm()
+        try:
+            model = await asyncio.shield(KokoroSpeaker.model)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            self.failed = True
+            log(f"kokoro didn't load, so lines are only written: {e!r}")
+            return b""
+        try:
+            return await asyncio.get_running_loop().run_in_executor(GPU, self._pcm, model, text)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log(f"kokoro couldn't say a line: {e!r}")
+            return b""
+
+
+def kokoro_here():
+    """Whether Kokoro can run here: on an Apple GPU, with mlx-audio (the
+    worker's packages have it there). A CPU Kokoro elsewhere would need
+    PyTorch or another model: not yet."""
+    return (
+        sys.platform == "darwin"
+        and os.uname().machine == "arm64"
+        and importlib.util.find_spec("mlx_audio") is not None
+    )
+
+
 def speaker_of(kind, voice):
-    """A speaker for the character's `voice`. `auto` is none for now: its
-    lines are only written, into the transcript and the live panel, until
-    Kokoro (#2009) gives it the character's voice. `say` (macOS's, for
-    trying it by hand) only where there is one: elsewhere it's none too,
-    never a failure. `fake` is for tests."""
+    """A speaker for the character's `voice`. `auto` is its engine's:
+    Kokoro where it can run, else none, and its lines are only written
+    (into the transcript and the live panel), never a failure. `say`
+    (macOS's, for trying it by hand) only where there is one. `fake` is
+    for tests."""
     if kind == "fake":
         return FakeSpeaker()
     if kind == "say":
         if sys.platform == "darwin" and shutil.which("say"):
             return SaySpeaker(voice)
         log("no `say` here: the talker's lines are only written")
-    return None
+        return None
+    engine, voices = voice_of(voice)
+    if kind not in ("auto", engine):
+        log(f"no {kind} speaker: the talker's lines are only written")
+        return None
+    if engine != "kokoro":
+        log(f"no {engine} voice yet: the talker's lines are only written")
+        return None
+    if not voices or any(v[:1] not in "ab" for v in voices):
+        log(f"{voice} isn't an English Kokoro voice: the talker's lines are only written")
+        return None
+    if not kokoro_here():
+        log("Kokoro needs an Apple GPU for now: the talker's lines are only written")
+        return None
+    return KokoroSpeaker(voices)
 
 
 # ---- the talker ----
@@ -374,6 +502,7 @@ class Talker:
         self.gate = Gate([self.name, *start.get("names", [])], now=now)
         self.history = []  # (who, text)
         self.speaking = None  # the reply being said
+        self.turn_at = 0.0  # when the line it's answering came in
         self.replying = asyncio.Lock()
         self.room = None
         self.source = None
@@ -400,9 +529,10 @@ class Talker:
                 track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
             )
             self.track_sid = pub.sid
-        warm = getattr(self.llm, "warm", None)
-        if warm:
-            warm()
+        for part in (self.speaker, self.llm):
+            warm = getattr(part, "warm", None)
+            if warm:
+                warm()
 
     async def leave(self):
         self.barge()
@@ -444,11 +574,11 @@ class Talker:
             await self.reply(who, name, text, why)
 
     async def reply(self, who, name, text, why):
-        t0 = time.monotonic()
+        t0 = self.turn_at = time.monotonic()
         prompt = self.prompt(who, name, text, why)
         self.history.append((self.label(who, name), text))
         tools = self.tools if self.on_tool else None
-        said, buf, decided, tool = "", "", None, None
+        said, buf, decided, tool, queued = "", "", None, None, 0
         queue = asyncio.Queue()
         speak = None
         try:
@@ -469,8 +599,12 @@ class Talker:
                 if decided:
                     buf += chunk
                     done, buf = sentences(buf)
+                    if not done and not queued:
+                        clause, buf = first_clause(buf)
+                        done = [clause] if clause else []
                     for s in done:
                         queue.put_nowait(s)
+                        queued += 1
             if tool is not None:
                 extra = await self.on_tool(self, tool) if self.on_tool else LATER
                 buf += (" " if buf else "") + (extra or LATER)
@@ -500,7 +634,7 @@ class Talker:
                 speak.cancel()
 
     async def say(self, queue):
-        """Speak each sentence as it comes, making the next while one plays."""
+        """Speak each piece as it comes, making the next while one plays."""
         if self.speaker is None or self.source is None:
             while await queue.get() is not None:
                 pass
@@ -509,12 +643,26 @@ class Talker:
 
         rate = self.speaker.rate
         frame = rate // 50 * 2  # 20 ms, in bytes
-        while (s := await queue.get()) is not None:
-            pcm = await self.speaker.pcm(s)
-            for i in range(0, len(pcm), frame):
-                chunk = pcm[i : i + frame].ljust(frame, b"\0")
-                await self.source.capture_frame(rtc.AudioFrame(chunk, rate, 1, frame // 2))
-        await self.source.wait_for_playout()
+        made = asyncio.Queue(maxsize=2)
+
+        async def make():
+            while (s := await queue.get()) is not None:
+                await made.put(await self.speaker.pcm(s))
+            await made.put(None)
+
+        maker = asyncio.ensure_future(make())
+        first = True
+        try:
+            while (pcm := await made.get()) is not None:
+                if pcm and first:
+                    first = False
+                    log(f"first audio {(time.monotonic() - self.turn_at) * 1000:.0f} ms after the line came in")
+                for i in range(0, len(pcm), frame):
+                    chunk = pcm[i : i + frame].ljust(frame, b"\0")
+                    await self.source.capture_frame(rtc.AudioFrame(chunk, rate, 1, frame // 2))
+            await self.source.wait_for_playout()
+        finally:
+            maker.cancel()
 
     async def written(self, text, at):
         """Its line in the transcript, as the character's, and on the
@@ -593,8 +741,27 @@ def _tests():
     assert decide("Now that") is True and decide("Sure") is True and decide("I") is True
     assert decide("I'm") is True
     assert sentences("One. Two? Thr") == (["One.", "Two?"], "Thr")
-    assert speaker_of("auto", "kokoro:af_heart") is None, "no voice by default until Kokoro"
+    assert first_clause("Sure, I") == (None, "Sure, I"), "too short to say alone"
+    assert first_clause("The export fix landed, and Jake") == ("The export fix landed,", "and Jake")
+    assert first_clause("Three things: the") == (None, "Three things: the")
+    assert voice_of("kokoro:af_heart,bf_emma") == ("kokoro", ["af_heart", "bf_emma"])
+    assert voice_of(None) == ("kokoro", [KOKORO_VOICE])
     assert speaker_of("fake", None).name == "fake"
+    global kokoro_here
+    here = kokoro_here
+    try:
+        kokoro_here = lambda: False
+        assert speaker_of("auto", "kokoro:af_heart") is None, "no Apple GPU: written only, never a failure"
+        kokoro_here = lambda: True
+        k = speaker_of("auto", "kokoro:af_heart,bf_emma")
+        assert k.name == "kokoro" and k.voice == "af_heart,bf_emma" and k.lang == "a", "the blend, as Kokoro reads it"
+        assert speaker_of("auto", "kokoro:bm_george").lang == "b"
+        assert speaker_of("kokoro", None).voice == KOKORO_VOICE
+        assert speaker_of("auto", "inworld:ashley") is None, "a hosted engine isn't here yet"
+        assert speaker_of("auto", "kokoro:jf_alpha") is None, "English voices only"
+        assert speaker_of("auto", "kokoro:") is None
+    finally:
+        kokoro_here = here
     if not (sys.platform == "darwin" and shutil.which("say")):
         assert speaker_of("say", None) is None, "no `say`: written only, never a failure"
 
@@ -632,6 +799,18 @@ def _tests():
         t.llm = ToolLlm()
         await t.heard(me, "Aaron", "Chief, what's on the board?")
         assert said[-1]["item"]["text"] == f"Let me look. {LATER}", said[-1]
+        # The first clause is said alone, then whole sentences.
+        os.environ["ARUGULA_TALKER_FAKE_REPLY"] = "The export fix landed this morning, and Jake merged it. Anything else?"
+        t.llm, pieces = FakeLlm(), []
+
+        async def collect(queue):
+            while (s := await queue.get()) is not None:
+                pieces.append(s)
+
+        t.say = collect
+        await t.heard(me, "Aaron", "Chief, did the export fix land?")
+        assert pieces == ["The export fix landed this morning,", "and Jake merged it.", "Anything else?"], pieces
+        del t.say
         # Reads go up the pipe and come back by id.
         task = asyncio.ensure_future(t.read("notes", {}))
         await asyncio.sleep(0)
