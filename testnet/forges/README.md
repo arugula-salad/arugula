@@ -40,7 +40,10 @@ Nothing in it is a real account.
 A test daemon listens on the host's loopback. The forge reaches it as
 `http://host.docker.internal:<port>` (Docker Desktop's name for the host;
 on Linux the `host-gateway` entry in compose.yaml), which the test passes as
-`ARUGULA_FORGE_HOOK_BASE`. Each forge allows that host and nothing else
+`ARUGULA_FORGE_HOOK_BASE`. On Linux that name is the bridge's address,
+never loopback, so the port is a door the test opens on every interface
+(`hook_door` in forges_real.rs): it carries one `POST /api/forge/hooks/…`
+per connection to the daemon and refuses anything else (#2039). Each forge allows that host and nothing else
 private: Forgejo by `ALLOWED_HOST_LIST`, GitLab by its outbound allowlist.
 That was the open question in #93's last Forgejo box.
 
