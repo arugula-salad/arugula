@@ -324,6 +324,8 @@ test("a transcribed call: its transcriber is nobody in it, lines show live by sp
   }
   await bar(jake).locator("[data-call-leave]").click();
   await bar(sam).locator("[data-call-leave]").click();
+  // Its stand-in leaves too: a later call in the room has its own.
+  await worker.context().close();
 });
 
 test("a character on the call: its owner adds it, everyone sees it, push-to-ask reaches the worker, it can't hear while paused, and anyone removes it", async ({ browser }) => {
@@ -399,4 +401,6 @@ test("a character on the call: its owner adds it, everyone sees it, push-to-ask 
   await expect(bar(sam).locator('[data-call-add="chr_1"]')).toBeVisible();
   await bar(jake).locator("[data-call-leave]").click();
   await bar(sam).locator("[data-call-leave]").click();
+  await worker.context().close();
+  await talker?.context().close();
 });

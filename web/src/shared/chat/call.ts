@@ -330,15 +330,18 @@ export async function removeCallCharacter(key: string): Promise<void> {
 }
 
 /** Hold push-to-ask (`down`), or let go: what you say while holding is for
- * the character on the call. A word to the worker, which hears for it. */
+ * the character on the call. A word to the worker, which hears for it: to
+ * each transcriber in the call, since while the call moves to the
+ * character's machine the old one may not have left yet. */
 export async function setAsking(down: boolean): Promise<void> {
   const r = live?.room;
-  const to = state?.transcriber?.identity;
-  if (!r || !to || state?.asking === down) return;
+  if (!r || state?.asking === down) return;
+  const to = [...r.remoteParticipants.values()].filter((p) => whoseJoin(p.identity, p.metadata).transcriber).map((p) => p.identity);
+  if (!to.length) return;
   set({ asking: down });
   await r.localParticipant.publishData(new TextEncoder().encode(pttPacket(down)), {
     reliable: true,
     topic: PTT_TOPIC,
-    destinationIdentities: [to],
+    destinationIdentities: to,
   });
 }
