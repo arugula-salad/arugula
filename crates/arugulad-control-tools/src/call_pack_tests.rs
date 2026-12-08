@@ -210,7 +210,7 @@ async fn the_pack_holds_persona_people_notes_digest_thread_and_issue() {
     assert!(s.starts_with("# You are Chief of staff, on a voice call"), "{s}");
     assert!(s.contains("You act for Aaron, your owner."), "{s}");
     assert!(s.contains("A spoken yes approves nothing"), "{s}");
-    assert!(s.contains("Anyone else's request is a proposal"), "{s}");
+    assert!(s.contains("goes to your act tool, whoever asks"), "{s}");
     // Who's on the call.
     assert!(
         s.contains("- Aaron (your owner)\n- Jake\n- Chief of staff (you)\n- Transcript · dust (the call's transcript)"),

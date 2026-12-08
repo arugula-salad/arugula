@@ -23,10 +23,11 @@ call's names as a hint (mlx-whisper on an Apple GPU, faster-whisper on a
 CPU elsewhere). Audio is kept in memory for one turn and never written.
 
 In: `join` {url, token, hint, paused, stt}; `stop`; and for a talker,
-`talker.start`, `talker.stop` and `talker.read.done` (below).
+`talker.start`, `talker.stop`, `talker.read.done` and `talker.act.done`
+(below).
 Out: `joined`; `item` {item: a TranscriptItem}; `people` {people}; `leaving`
-{why}; `error` {error}; and a talker's `talking`, `quiet` and
-`talker.read`.
+{why}; `error` {error}; and a talker's `talking`, `quiet`, `talker.read` and
+`talker.act` (a request handed to the character's session, #2006).
 
 Anyone on the call (a person's join) may pause it with a data packet on
 `transcript.control`, `{"pause": true}`, and resume it with `false`. While
@@ -352,6 +353,8 @@ async def main():
                 asyncio.ensure_future(t.quiet())
             elif kind == "talker.read.done" and t.talker:
                 t.talker.read_done(msg)
+            elif kind == "talker.act.done" and t.talker:
+                t.talker.act_done(msg)
         stop.set()
 
     asyncio.ensure_future(read())

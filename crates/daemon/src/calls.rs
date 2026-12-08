@@ -23,7 +23,9 @@
 //! read-only credential ([`Talkers`], registered by
 //! `arugulad-control-tools`), and hands the worker the pack and the token
 //! (`talker.start`). It makes the talker's reads (`talker.read`) the same
-//! way. If this machine already transcribes the call, the running worker
+//! way, and its hand-offs to the character's session (`talker.act`,
+//! Arugula #2006): a request heard on the call, posted in the call's room
+//! as the talker. If this machine already transcribes the call, the running worker
 //! takes the new lease and starts talking; `calls.quiet` stops the talker
 //! and leaves the transcript running.
 //!
@@ -155,6 +157,10 @@ pub trait TalkerSession: Send + Sync + 'static {
     /// Answer a `talker.read` (`{id, tool, args}`) with its
     /// `talker.read.done`.
     fn read<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value>;
+    /// Hand a `talker.act` (`{id, request, reading, who, name, said}`) to
+    /// the character's session, and answer its `talker.act.done`: what the
+    /// talker says now.
+    fn act<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value>;
 }
 
 static TALKERS: OnceLock<Box<dyn Talkers>> = OnceLock::new();
@@ -295,6 +301,12 @@ enum Said {
     /// Its talker asks for one read (#2005).
     #[serde(rename = "talker.read")]
     TalkerRead {
+        #[serde(flatten)]
+        ask: Value,
+    },
+    /// Its talker hands a request to the character's session (#2006).
+    #[serde(rename = "talker.act")]
+    TalkerAct {
         #[serde(flatten)]
         ask: Value,
     },
@@ -532,6 +544,18 @@ async fn run(
                                 "error": "no talker is on" }));
                         }
                     },
+                    Ok(Said::TalkerAct { ask }) => match &talker {
+                        Some(t) => {
+                            let (t, app, back) = (t.clone(), app.clone(), back.clone());
+                            crate::task::spawn(async move {
+                                let _ = back.send((0, Err(t.act(&app, ask).await)));
+                            });
+                        }
+                        None => {
+                            tell_worker = Some(json!({ "type": "talker.act.done", "id": ask["id"], "ok": false,
+                                "say": "", "error": "no talker is on" }));
+                        }
+                    },
                     Ok(Said::Joined | Said::Talking {} | Said::Quiet {}) => {}
                     Err(_) => {}
                 },
@@ -683,6 +707,12 @@ mod tests {
         let Said::TalkerRead { ask } = read else { panic!("{read:?}") };
         assert_eq!(ask["id"], "r1");
         assert_eq!(ask["tool"], "notes");
+        let act: Said = serde_json::from_str(
+            r#"{"type": "talker.act", "id": "a1", "request": "File it", "reading": "", "who": {"kind": "account", "id": "a"}, "name": "Ada", "said": "Chief, file it."}"#,
+        )
+        .unwrap();
+        let Said::TalkerAct { ask } = act else { panic!("{act:?}") };
+        assert_eq!((&ask["id"], &ask["who"]["id"]), (&json!("a1"), &json!("a")));
         let talking: Said = serde_json::from_str(r#"{"type": "talking", "llm": "cli", "speaker": "say"}"#).unwrap();
         assert!(matches!(talking, Said::Talking {}));
         let people: Said =
