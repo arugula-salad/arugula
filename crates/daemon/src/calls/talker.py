@@ -13,7 +13,9 @@ to be seen by its name), and:
   someone else on the call ("Aaron, did Chief file it?", #2031);
 - **answers with one streaming LLM call** whose reply starts `NO` (it wasn't
   for it: stop) or goes straight into what it says (`decide`), with the
-  daemon's pack as the cached system prompt;
+  daemon's pack as the cached system prompt, then the call so far
+  (`Window`, #2007: every line heard and said, by speaker, newest kept
+  within `WINDOW_TOKENS`), then the turn;
 - **speaks a sentence at a time**, and stops when anyone talks over it.
 
 Its own lines go into the transcript as the character's. It reads nothing
@@ -62,8 +64,15 @@ import wave
 FOLLOWUP_S = 8.0
 # A turn that ends this soon after push-to-ask is let go still counts.
 PTT_GRACE_S = 1.5
-# The turns before the current one the LLM sees (the pack has the rest).
-HISTORY = 6
+# The call so far that each LLM turn sees (#2007, `Window`), in tokens
+# estimated as the pack's are (3.5 characters each, high): about 20 minutes
+# of steady talk, on top of the pack's 6,000.
+WINDOW_TOKENS = 4000
+# Past that, the oldest lines go until it's this size: its head then stays
+# the same for a while, so the API's cache keeps it (`api_content`).
+WINDOW_KEEP_TOKENS = 3000
+# The most of one line it keeps, in characters.
+WINDOW_LINE_MAX = 1000
 MAX_TOKENS = 200
 MODEL = os.environ.get("ARUGULA_TALKER_MODEL", "claude-haiku-4-5")
 LINES_TOPIC = "lk.transcription"
@@ -220,6 +229,52 @@ class Gate:
         return None
 
 
+def tokens(s):
+    """Tokens in `s`, estimated high, as `call_pack::tokens` does."""
+    return -(-len(s) * 2 // 7)
+
+
+class Window:
+    """The call so far (#2007): its finished lines by speaker, oldest first,
+    newest kept within `WINDOW_TOKENS`. It's what each LLM turn sees after
+    the cached pack, so it's only ever added to, and cut from the front in
+    one go (to `WINDOW_KEEP_TOKENS`), never edited."""
+
+    HEAD = "The call so far, oldest first (what was said aloud on this call):"
+
+    def __init__(self, budget=WINDOW_TOKENS, keep=WINDOW_KEEP_TOKENS):
+        self.budget, self.keep = budget, keep
+        self.lines = []
+        self.size = 0  # the lines' tokens
+        self.dropped = 0  # lines cut from the front
+
+    def add(self, label, text):
+        """A line someone said."""
+        text = " ".join(text.split())
+        if len(text) > WINDOW_LINE_MAX:
+            text = text[: WINDOW_LINE_MAX - 1] + "…"
+        self._put(f'{label}: "{text}"')
+
+    def note(self, text):
+        """Something about the call, such as a pause."""
+        self._put(f"({text})")
+
+    def _put(self, line):
+        self.lines.append(line)
+        self.size += tokens(line) + 1
+        if self.size <= self.budget:
+            return
+        while len(self.lines) > 1 and self.size > self.keep:
+            self.size -= tokens(self.lines.pop(0)) + 1
+            self.dropped += 1
+
+    def render(self):
+        if not self.lines:
+            return f"{self.HEAD}\n(nothing yet)"
+        cut = [f"({self.dropped} earlier lines aren't kept here.)"] if self.dropped else []
+        return "\n".join([self.HEAD, *cut, *self.lines])
+
+
 def decide(reply):
     """Whether a reply so far is a NO (False), something to say (True), or
     too short to tell (None)."""
@@ -324,7 +379,7 @@ class ApiLlm:
             model=self.model,
             max_tokens=MAX_TOKENS,
             system=self.system,
-            messages=[{"role": "user", "content": prompt}],
+            messages=[{"role": "user", "content": api_content(prompt)}],
             **kw,
         ) as s:
             async for text in s.text_stream:
@@ -333,6 +388,24 @@ class ApiLlm:
         for block in final.content:
             if block.type == "tool_use":
                 yield {"tool": block.name, "args": block.input, "id": block.id}
+
+
+CURRENT = "\n\nCURRENT turn"
+
+
+def api_content(prompt):
+    """A turn's prompt as the API's blocks: the call so far (`Window`) a
+    line a block, cached up to its last, then the turn. Lines are only
+    added between turns, so the next turn finds this one's in the cache
+    (the API looks back 20 blocks); only a cut from the front writes it
+    again. The pack alone may be under Haiku's 4,096-token minimum to
+    cache; with the call so far it soon isn't."""
+    head, sep, rest = prompt.partition(CURRENT)
+    if not sep or not head:
+        return prompt
+    blocks = [{"type": "text", "text": line + "\n"} for line in head.split("\n")]
+    blocks[-1]["cache_control"] = {"type": "ephemeral"}
+    return blocks + [{"type": "text", "text": sep[1:] + rest}]
 
 
 # Claude Code's CLI runs with no tools of its own, so the talker's tools
@@ -671,7 +744,8 @@ class Talker:
         self.tools = start.get("tools") or None
         self.llm, self.speaker, self.out = llm, speaker, out
         self.gate = Gate([self.name, *start.get("names", [])], now=now)
-        self.history = []  # (who, text)
+        self.window = Window()  # the call so far (#2007)
+        self.labels = {}  # a name on the call -> whose it is ({kind, id})
         self.speaking = None  # the reply being said
         self.replying = asyncio.Lock()
         self.room = None
@@ -735,20 +809,33 @@ class Talker:
         self.gate.ptt(who, state)
 
     def label(self, who, name):
-        mine = who.get("kind") == "account" and who.get("id") == self.owner
-        return f"{name} (your owner)" if mine else name
+        """Who said a line, by the name they're shown by, from their join's
+        signed `{kind, id}`: the owner marked, and a second join by the same
+        name told apart."""
+        whose = (who.get("kind", ""), who.get("id", ""))
+        name = name or "Someone"
+        n, shown = 1, name
+        while self.labels.setdefault(shown, whose) != whose:
+            n += 1
+            shown = f"{name} ({n})"
+        mine = whose == ("account", self.owner)
+        return f"{shown} (your owner)" if mine else shown
+
+    def paused(self, name, pause):
+        """Transcription paused or resumed: what's said meanwhile is never
+        heard, so the call so far says there's a gap."""
+        self.window.note(f"Transcript paused by {name}: nothing said until it resumed is here" if pause else "Transcript resumed")
 
     def prompt(self, who, name, text, why):
-        before = "\n".join(f'{n}: "{t}"' for n, t in self.history[-HISTORY:]) or "(nothing yet)"
         push = " [push-to-ask]" if why == "push" else ""
-        return f'Recent turns:\n{before}\n\nCURRENT turn, from {self.label(who, name)}:\n"{text}"{push}'
+        return f'{self.window.render()}{CURRENT}, from {self.label(who, name)}:\n"{text}"{push}'
 
     async def heard(self, who, name, text):
         """A person's line, as the transcriber wrote it."""
         self.gate.met(name)
         why = self.gate.check(who.get("id", ""), text)
         if not why:
-            self.history.append((self.label(who, name), text))
+            self.window.add(self.label(who, name), text)
             return
         async with self.replying:
             await self.reply(who, name, text, why)
@@ -756,7 +843,7 @@ class Talker:
     async def reply(self, who, name, text, why):
         t0 = time.monotonic()
         prompt = self.prompt(who, name, text, why)
-        self.history.append((self.label(who, name), text))
+        self.window.add(self.label(who, name), text)
         self.turn = (who, name, text)
         turn = Turn(self, name, t0)
         try:
@@ -789,7 +876,7 @@ class Talker:
                 log("talked over: stopped")
             log(f"answered in {time.monotonic() - t0:.2f} s")
             reply = " ".join(turn.kept)
-            self.history.append((f"{self.name} (you)", reply))
+            self.window.add(f"{self.name} (you)", reply)
             self.gate.answered(who.get("id", ""))
             await self.written(reply, turn.at)
         except Exception as e:  # one bad turn mustn't end the call
@@ -866,7 +953,7 @@ class Talker:
                     await speak
                 except asyncio.CancelledError:
                     log("talked over: stopped")
-                self.history.append((f"{self.name} (you)", text))
+                self.window.add(f"{self.name} (you)", text)
                 await self.written(text, start)
                 return True
 
@@ -1090,6 +1177,36 @@ def _tests():
     if not (sys.platform == "darwin" and shutil.which("say")):
         assert speaker_of("say", None) is None, "no `say`: written only, never a failure"
 
+    # The call so far (#2007): newest kept, cut from the front in one go.
+    w = Window(budget=100, keep=60)
+    assert w.render() == f"{Window.HEAD}\n(nothing yet)"
+    w.add("Jake", "The export bug is the CSV one,\n  it times out.")
+    assert w.lines == ['Jake: "The export bug is the CSV one, it times out."'], "one line each"
+    for i in range(20):
+        w.add("Aaron", f"line {i}")
+        assert w.size <= 100, w.size
+    assert w.size <= 100 and w.dropped and w.lines[-1] == 'Aaron: "line 19"', (w.size, w.lines)
+    assert w.render().startswith(f"{Window.HEAD}\n({w.dropped} earlier lines aren't kept here.)\n"), w.render()
+    # Between cuts, lines are only added: the head stays put.
+    w = Window(budget=100, keep=60)
+    heads, dropped = [], []
+    for i in range(40):
+        w.add("Aaron", f"line {i}")
+        if w.dropped not in dropped:
+            dropped.append(w.dropped)
+        heads.append(w.lines[0])
+    assert len(set(heads)) == len(dropped), "the first line changes only at a cut"
+    w.add("Jake", "x" * 5000)
+    assert w.lines == [f'Jake: "{"x" * (WINDOW_LINE_MAX - 1)}…"'], "cut, and the newest is always kept"
+    assert tokens("") == 0 and tokens("1234567") == 2 and tokens("12345678") == 3
+    # The API's blocks: a line each, cached to the last, then the turn.
+    p = f'{Window.HEAD}\nJake: "a"\nAaron: "b"{CURRENT}, from Aaron:\n"c"'
+    blocks = api_content(p)
+    assert "".join(b["text"] for b in blocks) == p, blocks
+    assert [b.get("cache_control") for b in blocks] == [None, None, {"type": "ephemeral"}, None], blocks
+    assert blocks[-1]["text"].startswith("\nCURRENT turn, from Aaron"), blocks
+    assert api_content("no window here") == "no window here"
+
     async def run():
         said = []
         os.environ["ARUGULA_TALKER_FAKE_WORD"] = "chief"
@@ -1107,16 +1224,38 @@ def _tests():
         assert len(t.llm.prompts) == 1
         await t.heard(jake, "Jake", "Aaron, did Chief already file that?")
         assert len(t.llm.prompts) == 1, "said to Aaron, whom it has heard: no LLM call"
-        t.history.pop()
         p = t.llm.prompts[0]
         assert 'Jake: "Did the export fix land?"' in p and 'from Aaron (your owner):\n"Chief, did it?"' in p, p
         line = said[-1]["item"]
         assert said[-1]["type"] == "item" and line["speaker"] == {"kind": "character", "id": "chr_1"}
         assert line["name"] == "Chief" and line["text"] == "I'm here. What do you need?"
-        assert t.history[-1] == ("Chief (you)", "I'm here. What do you need?")
+        assert t.window.lines[-2:] == ['Chief (you): "I\'m here. What do you need?"', 'Jake: "Aaron, did Chief already file that?"'], t.window.lines
         # A follow-up inside the window reaches the LLM, which says NO.
         await t.heard(me, "Aaron", "Thanks, good.")
         assert len(t.llm.prompts) == 2 and len(said) == 1, "NO: nothing said"
+
+        # Every turn sees the whole call so far, not only the last few
+        # lines (#2007): the first line, many lines later.
+        t.gate.until.clear()
+        for i in range(30):
+            await t.heard(jake if i % 2 else me, "Jake" if i % 2 else "Aaron", f"Talking among ourselves, {i}.")
+        assert len(t.llm.prompts) == 2
+        await t.heard(me, "Aaron", "Chief, what did Jake say about the export?")
+        p = t.llm.prompts[-1]
+        assert p.index('Jake: "Did the export fix land?"') < p.index('Aaron (your owner): "Talking among ourselves, 0."'), p
+        assert p.rindex("Talking among ourselves, 29.") < p.index("CURRENT turn"), "the current line isn't in it twice"
+        # Speakers are who joined, by their signed kind and id: two joins
+        # by one name are told apart, and only the owner's id is the owner.
+        assert t.label({"kind": "account", "id": "acc_x"}, "Jake") == "Jake (2)"
+        assert t.label(jake, "Jake") == "Jake"
+        assert t.label({"kind": "account", "id": "acc_y"}, "Aaron") == "Aaron (2)", "not the owner by name"
+        # A pause is a gap in it.
+        t.paused("Jake", True)
+        t.paused("Jake", False)
+        assert t.window.lines[-2:] == [
+            "(Transcript paused by Jake: nothing said until it resumed is here)",
+            "(Transcript resumed)",
+        ], t.window.lines
 
         # Its reasoning is never said (#2031): before a NO, nothing at all;
         # before an answer, only the answer.
@@ -1139,7 +1278,7 @@ def _tests():
         t.llm = Says("Aaron is checking the audio. Yes, I can hear you.")
         await t.heard(me, "Aaron", "Chief, can you hear me?")
         assert said[-1]["item"]["text"] == "Yes, I can hear you.", said[-1]
-        assert t.history[-1] == ("Chief (you)", "Yes, I can hear you."), t.history[-1]
+        assert t.window.lines[-1] == 'Chief (you): "Yes, I can hear you."', t.window.lines
         # Reads go up the pipe and come back by id.
         task = asyncio.ensure_future(t.read("notes", {}))
         await asyncio.sleep(0)
@@ -1204,7 +1343,7 @@ def _tests():
         clock[0] += 0.6
         assert await task is True
         assert said[-1]["item"]["text"] == "Decision's in my notes. The card is up."
-        assert t2.history[-1] == ("Chief (you)", "Decision's in my notes. The card is up.")
+        assert t2.window.lines[-1] == 'Chief (you): "Decision\'s in my notes. The card is up."'
         # With no gap in time, it's left to the thread.
         t2.barge("acc_j")
         task = asyncio.ensure_future(t2.later("Never said.", wait=1.0, poll=0))

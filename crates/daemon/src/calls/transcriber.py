@@ -44,7 +44,8 @@ owner, voice, prefix (its pack, #2004), tools (its reads, #2005), llm,
 speaker} turns it on, at join or later, and `talker.stop` off; the
 transcript goes on either way. Its own track isn't transcribed: it writes
 its lines itself. Push-to-ask is a person's data packet on `ptt`. While
-transcription is paused, the talker hears nothing either.
+transcription is paused, the talker hears nothing either: the call so far
+that it keeps (#2007) only says there was a pause.
 """
 
 import asyncio
@@ -216,6 +217,8 @@ class Transcriber:
             while not self.turns.empty():
                 self.turns.get_nowait()
         say({"type": "item", "item": {"kind": "paused" if pause else "resumed", **mark}})
+        if self.talker:
+            self.talker.paused(pkt.participant.name, pause)
         asyncio.ensure_future(self.show_pause())
 
     def on_track(self, track, pub, participant):
