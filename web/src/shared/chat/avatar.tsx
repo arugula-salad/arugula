@@ -1,7 +1,8 @@
 // A person's picture in chat: their GitHub avatar as control serves it
 // (never github's own host), or their initials on their identity tint
-// (kit/identity.ts) while it loads and when they have none. An agent shows its owner's, with the agent
-// icon in a teal-ringed circle on its corner. A dot says who's around (#110).
+// (kit/identity.ts) while it loads and when they have none. An agent shows
+// the agent mark on a rounded square, with its owner's picture in a
+// teal-ringed circle on its corner (#2019). A dot says who's around (#110).
 
 import { useState } from "preact/hooks";
 import { useSubscribe } from "../ui/hooks";
@@ -23,6 +24,9 @@ export function colorOf(who: string): string {
 export function avatarUrl(account: string): string {
   return `/api/chat/avatar/${encodeURIComponent(account)}`;
 }
+
+/** An agent's face when its role isn't known: the agent mark. */
+const AGENT: { glyph: string; id?: string } = { glyph: "✻" };
 
 /** Accounts control had no picture for, so a list of them doesn't ask again. */
 const none = new Set<string>();
@@ -46,10 +50,10 @@ function Dot({ account, machine }: { account?: string; machine?: string }) {
 
 /** A message's picture: the account's (`account`; none for a deleted one),
  * or their initials on their color. `agent` is the machine of an agent's
- * message: the owner's picture, a machine badge, and the machine's dot.
- * `face` is an agent's by its role (../agent-name.ts `agentFace`, Arugula
- * #1715): its mark on its color, with the owner's picture in the corner.
- * `dot` shows presence (a person's; an agent's machine's). */
+ * message: its mark on its color, the owner's picture in the corner, and
+ * the machine's dot. `face` is the mark by its role (../agent-name.ts
+ * `agentFace`, Arugula #1715); without it ✻, never the owner's picture
+ * (#2019). `dot` shows presence (a person's; an agent's machine's). */
 export function MsgAvatar({
   who,
   name,
@@ -63,7 +67,7 @@ export function MsgAvatar({
   /** Whose picture. None: letters only. */
   account?: string;
   agent?: string;
-  face?: { glyph: string; id?: string } | null;
+  face?: { glyph: string; id?: string };
   dot?: boolean;
 }) {
   // The picture sits over the letters and shows once it has loaded, so the
@@ -88,7 +92,7 @@ export function MsgAvatar({
         }}
       />
     );
-  const role = agent ? mark : null;
+  const role = agent ? (mark ?? AGENT) : null;
   // The chief of staff's ✦ wears Joy on a well, not its owner's tint, so
   // it stands apart from a lead's ✻ (Arugula #1880).
   const chief = role?.glyph === "✦";

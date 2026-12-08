@@ -1761,7 +1761,14 @@ export type ChatPerson = { account: string, name: string,
  * They've paused their notifications (do not disturb, #115): a moon
  * on their avatar. Only that it's on, never until when or why.
  */
-dnd: boolean, };
+dnd: boolean, 
+/**
+ * In a thread's repliers: the agent that replied for `account`, so its
+ * face is the agent mark, not its person's picture (Arugula #2019). Its
+ * person's own replies are a replier of their own. An older control
+ * leaves it out, and the replier reads as the person.
+ */
+agent?: ChatAgent, };
 
 /**
  * One pinned message, in `GET /api/chat/rooms/{id}/pins` (#119).
