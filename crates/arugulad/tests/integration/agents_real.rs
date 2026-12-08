@@ -214,10 +214,7 @@ fn claude_code_in_a_terminal_asks_through_the_hook() {
         return;
     }
     let d = Daemon::child();
-    let cli = std::path::Path::new(env!("CARGO_BIN_EXE_arugulad")).with_file_name("arugula");
-    assert!(
-        std::process::Command::new(env!("CARGO")).args(["build", "-q", "-p", "arugula"]).status().unwrap().success()
-    );
+    let cli = arugula_testkit::arugula_cli!();
     // Under target/ (inside a repo you trust), so there's no trust dialog.
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/m6c-tui");
     std::fs::create_dir_all(&dir).unwrap();
@@ -283,10 +280,7 @@ fn claude_code_permission_and_follow_up_through_the_hooks() {
         return;
     }
     let d = Daemon::child();
-    let cli = std::path::Path::new(env!("CARGO_BIN_EXE_arugulad")).with_file_name("arugula");
-    assert!(
-        std::process::Command::new(env!("CARGO")).args(["build", "-q", "-p", "arugula"]).status().unwrap().success()
-    );
+    let cli = arugula_testkit::arugula_cli!();
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/m29-tui");
     std::fs::create_dir_all(&dir).unwrap();
     let settings = d.sessions.join("team-settings.json");
@@ -341,10 +335,7 @@ fn claude_code_takes_a_mention_at_its_next_tool_call() {
     d.stop();
     enroll(&d.state, &url);
     d.start();
-    let cli = std::path::Path::new(env!("CARGO_BIN_EXE_arugulad")).with_file_name("arugula");
-    assert!(
-        std::process::Command::new(env!("CARGO")).args(["build", "-q", "-p", "arugula"]).status().unwrap().success()
-    );
+    let cli = arugula_testkit::arugula_cli!();
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/midturn-tui");
     std::fs::create_dir_all(&dir).unwrap();
     let settings = d.sessions.join("midturn-settings.json");
@@ -474,10 +465,7 @@ fn claude_code_outside_runs_a_build_through_mcp() {
         return;
     }
     let d = Daemon::child();
-    let cli = std::path::Path::new(env!("CARGO_BIN_EXE_arugulad")).with_file_name("arugula");
-    assert!(
-        std::process::Command::new(env!("CARGO")).args(["build", "-q", "-p", "arugula"]).status().unwrap().success()
-    );
+    let cli = arugula_testkit::arugula_cli!();
     let repo = scratch(&d);
     let config = d.sessions.join("mcp.json");
     let server = json!({ "mcpServers": { "arugula": { "command": cli, "args": ["--socket", d.sock(), "mcp"] } } });

@@ -432,9 +432,7 @@ impl rmcp::ClientHandler for McpClient {
 impl Mcp {
     pub fn bridge(d: &Daemon, pane: Option<u64>) -> Self {
         use rmcp::ServiceExt;
-        let bin = std::path::Path::new(env!("CARGO_BIN_EXE_arugulad")).with_file_name("arugula");
-        let status = Command::new(env!("CARGO")).args(["build", "-q", "-p", "arugula"]).status().unwrap();
-        assert!(status.success(), "building the CLI");
+        let bin = arugula_testkit::arugula_cli!();
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         let mut cmd = tokio::process::Command::new(bin);
         cmd.arg("--socket").arg(d.sock()).arg("mcp").env_remove("ARUGULA_PANE");

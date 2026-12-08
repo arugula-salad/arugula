@@ -1349,6 +1349,9 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
         let _ = tcp.set_nodelay(true);
     });
     info!(addr = %args.listen, "listening");
+    // Listened for before anything answers (#2034): a SIGTERM once the
+    // socket answers saves, even before the last select first polls.
+    let signalled = signalled()?;
     #[cfg(unix)]
     {
         // The CLI's socket: replace a stale one from a previous run.
@@ -1379,10 +1382,17 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
         crate::task::spawn(axum::serve(local, server::local_router(app.clone())).into_future());
     }
     info!(socket = %socket.display(), "listening");
+    // In a debug build, `ARUGULA_SERVE_PAUSE_MS` holds it here, answering
+    // on its socket before the select below (for tests: a stop then, #2034).
+    if cfg!(debug_assertions)
+        && let Some(ms) = std::env::var("ARUGULA_SERVE_PAUSE_MS").ok().and_then(|v| v.parse::<u64>().ok())
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    }
     sys::notify("READY=1");
     tokio::select! {
         r = axum::serve(listener, server::router(app).into_make_service_with_connect_info::<SocketAddr>()) => r?,
-        _ = signalled() => {
+        _ = signalled => {
             sys::notify("STOPPING=1");
             info!("shutting down: saving every pane");
             mux.shutdown().await;
@@ -1397,32 +1407,37 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
 /// `POST /api/daemon/stop` (on the local socket): stop as on a signal.
 static STOP: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
-/// Windows: Ctrl-C, the console closing, logoff or shutdown.
+/// Windows: Ctrl-C, the console closing, logoff or shutdown. Listened
+/// for from the call; the future waits for one.
 #[cfg(windows)]
-async fn signalled() {
+fn signalled() -> std::io::Result<impl std::future::Future<Output = ()>> {
     use tokio::signal::windows;
-    let (mut close, mut shutdown, mut logoff) = (
-        windows::ctrl_close().expect("ctrl_close"),
-        windows::ctrl_shutdown().expect("ctrl_shutdown"),
-        windows::ctrl_logoff().expect("ctrl_logoff"),
-    );
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        _ = STOP.notified() => {}
-        _ = close.recv() => {}
-        _ = shutdown.recv() => {}
-        _ = logoff.recv() => {}
-    }
+    let (mut c, mut close, mut shutdown, mut logoff) =
+        (windows::ctrl_c()?, windows::ctrl_close()?, windows::ctrl_shutdown()?, windows::ctrl_logoff()?);
+    Ok(async move {
+        tokio::select! {
+            _ = c.recv() => {}
+            _ = STOP.notified() => {}
+            _ = close.recv() => {}
+            _ = shutdown.recv() => {}
+            _ = logoff.recv() => {}
+        }
+    })
 }
 
+/// SIGTERM or SIGINT, handled from the call (their default kills the
+/// daemon unsaved); the future waits for one.
 #[cfg(unix)]
-async fn signalled() {
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM");
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        _ = STOP.notified() => {}
-        _ = term.recv() => {}
-    }
+fn signalled() -> std::io::Result<impl std::future::Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let (mut term, mut int) = (signal(SignalKind::terminate())?, signal(SignalKind::interrupt())?);
+    Ok(async move {
+        tokio::select! {
+            _ = int.recv() => {}
+            _ = STOP.notified() => {}
+            _ = term.recv() => {}
+        }
+    })
 }
 
 /// Checks of the whole daemon, with every feature crate registered: the

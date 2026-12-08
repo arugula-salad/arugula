@@ -11,7 +11,6 @@
 
 use std::{
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 
@@ -32,10 +31,7 @@ fn info(d: &arugula_testkit::Daemon, pane: u64) -> Value {
 }
 
 fn cli_bin() -> PathBuf {
-    let bin = Path::new(env!("CARGO_BIN_EXE_arugulad")).with_file_name("arugula");
-    let status = Command::new(env!("CARGO")).args(["build", "-q", "-p", "arugula"]).status().unwrap();
-    assert!(status.success(), "building the CLI");
-    bin
+    arugula_testkit::arugula_cli!().to_path_buf()
 }
 
 /// A hook's input for session `sess-1`, as a file.

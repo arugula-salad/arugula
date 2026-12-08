@@ -471,6 +471,12 @@ taken before the daemon binds it, #66); `strays`, the cleanup above; and
 on it for agent block tests: a sessions dir for the fake agent, and helpers
 to open blocks and wait on them.
 
+A test that runs the `arugula` CLI gets it from `arugula_cli!()`, never
+`target/debug/arugula`: any `cargo build` (another test's too) replaces that
+file, and a test that ran it then found nothing there (#2034).
+`arugula_cli!()` builds the CLI under a lock and gives this test process its
+own link to it, removed when the process exits.
+
 ### Waiting
 
 Waiting on something that takes as long as the machine is busy (a flood

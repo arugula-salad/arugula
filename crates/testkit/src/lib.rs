@@ -315,6 +315,77 @@ pub fn command(bin: impl AsRef<OsStr>) -> Command {
     c
 }
 
+/// The `arugula` CLI beside the calling package's `arugulad`, built
+/// for this test process.
+#[macro_export]
+macro_rules! arugula_cli {
+    () => {
+        $crate::cli(env!("CARGO_BIN_EXE_arugulad"))
+    };
+}
+
+/// The `arugula` CLI beside `arugulad`, built (`cargo build -p arugula`)
+/// once per process, and a path of this process's own (#2034). Even a
+/// build that changes nothing unlinks and relinks `target/debug/arugula`,
+/// and nextest runs each test in its own process: a test running that
+/// path while another builds found nothing there. Every build takes a lock
+/// and, holding it, links the binary to `test-cli/arugula-<pid>`. That
+/// link is to the file that was built, and no build removes it. It goes
+/// when the process exits; the next build removes those of processes that
+/// were killed, so `target/` keeps none of them.
+pub fn cli(arugulad: impl AsRef<Path>) -> &'static Path {
+    BIN.get_or_init(|| {
+        let shared = arugulad.as_ref().with_file_name(format!("arugula{}", std::env::consts::EXE_SUFFIX));
+        let dir = shared.with_file_name("test-cli");
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = std::fs::File::create(dir.join(".lock")).unwrap();
+        lock.lock().unwrap();
+        let status = Command::new(env!("CARGO")).args(["build", "-q", "-p", "arugula"]).status().unwrap();
+        assert!(status.success(), "building the CLI");
+        // Those of processes that have ended go (their builds' old binaries
+        // with them).
+        for e in std::fs::read_dir(&dir).unwrap().flatten() {
+            let pid = e.file_name().to_str().and_then(|n| n.strip_prefix("arugula-")?.split('.').next()?.parse().ok());
+            if pid.is_some_and(|pid: u32| pid != std::process::id() && !alive(pid)) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+        let own = dir.join(format!("arugula-{}{}", std::process::id(), std::env::consts::EXE_SUFFIX));
+        let _ = std::fs::remove_file(&own);
+        if std::fs::hard_link(&shared, &own).is_err() {
+            std::fs::copy(&shared, &own).unwrap();
+        }
+        #[cfg(unix)]
+        // SAFETY: `remove_own` is an `extern "C" fn()` that doesn't unwind.
+        unsafe {
+            libc::atexit(remove_own);
+        }
+        own
+    })
+}
+
+/// This process's CLI, once [`cli`] made it.
+static BIN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(unix)]
+extern "C" fn remove_own() {
+    if let Some(own) = BIN.get() {
+        let _ = std::fs::remove_file(own);
+    }
+}
+
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    nix::sys::signal::kill(Pid::from_raw(pid as i32), None) != Err(nix::errno::Errno::ESRCH)
+}
+
+/// Windows: a running program's file can't be removed, so the removal
+/// itself is the check.
+#[cfg(windows)]
+fn alive(_: u32) -> bool {
+    false
+}
+
 enum Run {
     /// A child of the test: what it started goes with it.
     Child(Option<Child>),
