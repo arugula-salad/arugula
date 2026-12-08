@@ -1227,9 +1227,10 @@ pub(crate) trait Daemon {
     /// session's hook, #571). `tag` is the mention it is: the mux says when
     /// the turn that takes it starts and ends (#540).
     async fn follow_up(&self, pane: PaneId, text: String, by: Driver, tag: MentionTag) -> Result<bool, String>;
-    /// Whether Claude Code runs in `pane` and none of its hooks were ever
-    /// heard (#571): a follow-up queued for it won't be read.
-    async fn unhooked(&self, pane: PaneId) -> bool;
+    /// Whether Claude Code runs in `pane` and nothing of its hooks would
+    /// read a follow-up queued for it now (#571, Arugula #2022): none were
+    /// ever heard, or no inbox hook waits and no turn runs.
+    async fn deaf(&self, pane: PaneId) -> bool;
     /// Raise a card in the owner's swarm that belongs to no pane (#551).
     async fn notice(&self, notice: Notice);
     /// Take it away by its key.
@@ -1266,10 +1267,12 @@ pub(crate) struct Activity {
 
 /// Whether a follow-up that [`Daemon::follow_up`] answered with `now` went
 /// in, or is queued for a session that will read it (#571). Only a queue no
-/// hook reads is not handed over: a hooked session mid-turn takes it when
-/// its turn ends.
+/// hook reads is not handed over: a hooked session mid-turn takes it at its
+/// next tool call or when its turn ends, but one idle with no inbox hook
+/// waiting (Claude Code ended it at its timeout) takes nothing until
+/// someone prompts it (Arugula #2022).
 async fn handed(app: &impl Daemon, pane: PaneId, now: bool) -> bool {
-    now || !app.unhooked(pane).await
+    now || !app.deaf(pane).await
 }
 
 impl Daemon for App {
@@ -1362,8 +1365,8 @@ impl Daemon for App {
         }
     }
 
-    async fn unhooked(&self, pane: PaneId) -> bool {
-        unhooked(self, pane).await
+    async fn deaf(&self, pane: PaneId) -> bool {
+        deaf(self, pane).await
     }
 
     async fn notice(&self, notice: Notice) {
@@ -2157,6 +2160,12 @@ pub(crate) async fn unhooked(app: &App, pane: PaneId) -> bool {
     panes.iter().any(|p| p.info.id == pane && p.info.unhooked)
 }
 
+/// Whether `pane` runs Claude Code and nothing of its hooks would read a
+/// follow-up queued now (Arugula #2022): it waits, held behind a card.
+pub(crate) async fn deaf(app: &App, pane: PaneId) -> bool {
+    app.mux.api(|r| Api::Deaf(pane, r)).await.unwrap_or(false)
+}
+
 /// The answer for a mention that waits in the inbox because the session it
 /// was for is silenced (#579): `session` is its name.
 fn silenced_answer(session: Option<String>) -> OpAnswer {
@@ -2236,8 +2245,8 @@ mod tests {
         tagged: Mutex<Vec<(PaneId, MentionTag)>>,
         /// Live panes whose hook isn't listening now: a follow-up only queues.
         queueing: Vec<PaneId>,
-        /// Panes whose hooks were never heard.
-        unhooked: Vec<PaneId>,
+        /// Panes whose hooks wouldn't read a follow-up now.
+        deaf: Vec<PaneId>,
         /// What each pane was last up to (#577).
         acts: Vec<(PaneId, Activity)>,
         /// The cards raised in the owner's swarm, as the mux counts them (#551).
@@ -2271,7 +2280,7 @@ mod tests {
                 sent: Mutex::default(),
                 tagged: Mutex::default(),
                 queueing: vec![],
-                unhooked: vec![],
+                deaf: vec![],
                 acts: vec![],
                 notices: Mutex::default(),
                 silenced: vec![],
@@ -2320,9 +2329,10 @@ mod tests {
             self
         }
 
-        /// Panes whose hooks were never heard (#571).
-        fn unhooked(mut self, panes: &[PaneId]) -> Self {
-            self.unhooked = panes.to_vec();
+        /// Panes whose hooks wouldn't read a follow-up now (#571,
+        /// Arugula #2022).
+        fn deaf(mut self, panes: &[PaneId]) -> Self {
+            self.deaf = panes.to_vec();
             self
         }
 
@@ -2407,8 +2417,8 @@ mod tests {
             Ok(!self.queueing.contains(&pane))
         }
 
-        async fn unhooked(&self, pane: PaneId) -> bool {
-            self.unhooked.contains(&pane)
+        async fn deaf(&self, pane: PaneId) -> bool {
+            self.deaf.contains(&pane)
         }
 
         async fn notice(&self, notice: Notice) {
@@ -3666,18 +3676,18 @@ mod tests {
             OpAnswer::Done { routed: Some(r), .. } => r.queued,
             other => panic!("not routed: {other:?}"),
         };
-        let d = Fake::new("queued-named", &[4, 9]).named(&names).queueing(&[4, 9]).unhooked(&[9]);
+        let d = Fake::new("queued-named", &[4, 9]).named(&names).queueing(&[4, 9]).deaf(&[9]);
         let m = AgentMention { session: Some("ux-improvements".into()), ..mention() };
         assert!(queued(deliver(&d, &m).await), "a named session without hooks");
         let m = AgentMention { session: Some("billing".into()), ..mention() };
         assert!(!queued(deliver(&d, &m).await), "a named session with hooks, mid-turn");
-        let d = Fake::new("queued-taken", &[9]).named(&names).unhooked(&[9]);
+        let d = Fake::new("queued-taken", &[9]).named(&names).deaf(&[9]);
         let m = AgentMention { session: Some("ux-improvements".into()), ..mention() };
         assert!(!queued(deliver(&d, &m).await), "a named session that took it");
-        let d = Fake::new("queued-thread", &[9]).named(&names).queueing(&[9]).unhooked(&[9]);
+        let d = Fake::new("queued-thread", &[9]).named(&names).queueing(&[9]).deaf(&[9]);
         d.state.note_thread("ch_x", 3, 9);
         assert!(queued(deliver(&d, &mention()).await), "the thread's session");
-        let d = Fake::new("queued-room", &[9]).named(&names).queueing(&[9]).unhooked(&[9]);
+        let d = Fake::new("queued-room", &[9]).named(&names).queueing(&[9]).deaf(&[9]);
         d.state.note_post("ch_x", 9);
         assert!(queued(deliver(&d, &mention()).await), "the room's last poster");
         let d = Fake::new("queued-room-hooked", &[9]).named(&names).queueing(&[9]);

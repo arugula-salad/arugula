@@ -293,8 +293,12 @@ pub enum Api {
     /// follow-up. One waiter per pane; a newer one replaces it. The reply
     /// carries a token (to drop exactly this one) and where it will come.
     Inbox(PaneId, serde_json::Value, oneshot::Sender<Result<(u64, oneshot::Receiver<InboxReply>), String>>),
-    /// The waiter went away (Claude Code exited).
+    /// The waiter went away (Claude Code exited, or ended it at its
+    /// hook's timeout).
     InboxGone(PaneId, u64),
+    /// Whether nothing of Claude Code's hooks in the pane would take a
+    /// follow-up queued now (Arugula #2022): see `Mux::deaf`.
+    Deaf(PaneId, oneshot::Sender<bool>),
     /// A follow-up for Claude Code in a terminal, from `by`: delivered at
     /// once if it waits, else queued for when it does. `Ok(true)`: it
     /// went straight in. With the tag the binary gave it (#540, #675),
@@ -574,6 +578,12 @@ struct Daemon {
     midturn_told: HashMap<PaneId, String>,
     /// The tool each pane's session last ran (#645).
     last_tools: HashMap<PaneId, String>,
+    /// When each terminal's Claude Code was last heard, and whether that
+    /// was inside a turn (a prompt, a tool call, a follow-up handed to its
+    /// waiter) or its end (`Stop`) (Arugula #2022): a follow-up queued
+    /// mid-turn is taken at its next tool call or its end, and a held one's
+    /// card says how long the session has been idle.
+    turn_heard: HashMap<PaneId, (u64, bool)>,
     /// The card for the follow-ups held on each terminal whose hooks aren't
     /// listening (#579): typed only when the owner taps deliver.
     held: HashMap<PaneId, Reason>,
@@ -798,6 +808,7 @@ pub fn start(
         tagged_off: Default::default(),
         midturn_told: Default::default(),
         last_tools: Default::default(),
+        turn_heard: Default::default(),
         held: Default::default(),
         waits: Default::default(),
         live: HashMap::new(),
