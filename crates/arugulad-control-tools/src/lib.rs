@@ -24,6 +24,7 @@
 mod agent_sessions;
 mod approvals;
 mod boards;
+pub mod call_acts;
 pub mod call_pack;
 pub mod call_reads;
 pub mod call_talker;

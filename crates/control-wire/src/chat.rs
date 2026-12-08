@@ -395,6 +395,13 @@ pub struct CallTranscript {
 /// (Arugula #1924) keeps it.
 pub const SUMMARY_VIA: &str = "summary";
 
+/// The `via` control gives a post made with a call's talker's credential
+/// (Arugula #2006): a request heard on the call, handed to the character's
+/// session in the call's room. No poster can set it ([`ChatPost`] has no
+/// `via`), so it, with the post's machine, is how a session knows a
+/// hand-off is its own talker's and not text made to look like one.
+pub const TALKER_VIA: &str = "talker";
+
 /// What a machine summarises a call with: control's answer to the call's
 /// `last`, `ended` batch ([`CallTranscript::ended`]), carrying the
 /// whole call's transcript, whichever machines posted it.

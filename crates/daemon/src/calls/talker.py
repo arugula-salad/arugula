@@ -18,8 +18,11 @@ to be seen by its name), and:
 Its own lines go into the transcript as the character's. It reads nothing
 itself: a read on demand (#2005) goes up the pipe as `talker.read` and comes
 back as `talker.read.done`, made by the daemon with the call's read-only
-credential. It writes nothing: acting goes to the character's session
-(#2006). Both hook in through `Talker.on_tool`.
+credential. It writes nothing: a request to act goes up as `talker.act`
+(#2006), with who said it as the transcript has them, and the daemon hands
+it to the character's session in the call's thread; `talker.act.done` says
+what to say now. The talker handles its `act` tool itself; any other tool
+goes to `Talker.on_tool` (#2005's reads).
 
 The LLM and the speaker are each one of several (`llm_of`, `speaker_of`),
 with fakes for tests. The LLM's key, when there is one, is
@@ -54,6 +57,12 @@ LINES_TOPIC = "lk.transcription"
 PTT_TOPIC = "ptt"
 # What the talker says when it's asked for more than it can do on a call.
 LATER = "I'll put that in the thread."
+# The tool for a request the talker can't do by talking (#2006): the daemon
+# hands it to the character's session.
+ACT = "act"
+# How long the daemon has to post a hand-off, and what's said if it didn't.
+ACT_WAIT_S = 8.0
+ACT_FAILED = "I couldn't put that in the thread just now."
 
 # What Whisper makes of some names (from #1900's runs), and short forms.
 SOUNDS_LIKE = {
@@ -272,7 +281,9 @@ class CliLlm:
 
 class FakeLlm:
     """For tests: `NO` unless the turn names `ARUGULA_TALKER_FAKE_WORD`
-    (default: any gated turn), then `ARUGULA_TALKER_FAKE_REPLY`."""
+    (default: any gated turn), then `ARUGULA_TALKER_FAKE_REPLY`. A turn
+    that also names `ARUGULA_TALKER_FAKE_ACT` (and offers `act`) calls it
+    with the turn's words as the request."""
 
     name = "fake"
 
@@ -281,11 +292,18 @@ class FakeLlm:
         self.prompts = []
         self.reply = os.environ.get("ARUGULA_TALKER_FAKE_REPLY", "I'm here. What do you need?")
         self.word = os.environ.get("ARUGULA_TALKER_FAKE_WORD", "")
+        self.act = os.environ.get("ARUGULA_TALKER_FAKE_ACT", "")
 
     async def stream(self, prompt, tools=None):
         self.prompts.append(prompt)
         current = prompt.rsplit("CURRENT turn", 1)[-1]
-        out = self.reply if self.word.lower() in current.lower() else "NO"
+        named = self.word.lower() in current.lower()
+        offered = any(t.get("name") == ACT for t in tools or [])
+        if named and self.act and self.act.lower() in current.lower() and offered:
+            said = current.split('"', 1)[-1].rsplit('"', 1)[0]
+            yield {"tool": ACT, "args": {"request": said, "reading": ""}, "id": "fake_act"}
+            return
+        out = self.reply if named else "NO"
         for i in range(0, len(out), 7):
             await asyncio.sleep(0)
             yield out[i : i + 7]
@@ -381,9 +399,12 @@ class Talker:
         self.segment = 0
         self.reads = {}  # id -> future, for talker.read
         self.n_reads = 0
-        # A tool call in the reply (#2005's reads, #2006's hand-off): an
-        # async function of (talker, call) answering what to say, or None.
-        # Without it the talker offers no tools.
+        self.acts = {}  # id -> future, for talker.act
+        self.n_acts = 0
+        self.turn = None  # (who, name, text) of the turn being answered
+        # Any tool call in the reply but `act` (#2005's reads): an async
+        # function of (talker, call) answering what to say, or None.
+        # Without it the talker offers only `act`.
         self.on_tool = None
 
     # -- its own connection, to speak --
@@ -447,7 +468,8 @@ class Talker:
         t0 = time.monotonic()
         prompt = self.prompt(who, name, text, why)
         self.history.append((self.label(who, name), text))
-        tools = self.tools if self.on_tool else None
+        self.turn = (who, name, text)
+        tools = self.offered()
         said, buf, decided, tool = "", "", None, None
         queue = asyncio.Queue()
         speak = None
@@ -472,7 +494,7 @@ class Talker:
                     for s in done:
                         queue.put_nowait(s)
             if tool is not None:
-                extra = await self.on_tool(self, tool) if self.on_tool else LATER
+                extra = await self.tool(tool)
                 buf += (" " if buf else "") + (extra or LATER)
                 said += (" " if said else "") + (extra or LATER)
                 decided = True
@@ -537,6 +559,56 @@ class Talker:
             )
         except Exception as e:
             log(f"the live line didn't go: {e!r}")
+
+    # -- tools: its hand-off (#2006), and the rest through `on_tool` --
+
+    def offered(self):
+        """The tools the LLM may call: `act` always, the rest with a hook."""
+        tools = [t for t in self.tools or [] if t.get("name") == ACT or self.on_tool]
+        return tools or None
+
+    async def tool(self, call):
+        """What to say for a tool call in the reply."""
+        if call.get("tool") == ACT:
+            return await self.act(call.get("args") or {})
+        if self.on_tool:
+            return await self.on_tool(self, call)
+        return LATER
+
+    async def act(self, args, timeout=ACT_WAIT_S):
+        """Hand the request to the character's session, through the daemon
+        (`talker.act`), with who said it as the transcript has them: what
+        to say now (`talker.act.done`)."""
+        who, name, text = self.turn or ({}, "", "")
+        self.n_acts += 1
+        aid = f"a{self.n_acts}"
+        fut = asyncio.get_running_loop().create_future()
+        self.acts[aid] = fut
+        self.out(
+            {
+                "type": "talker.act",
+                "id": aid,
+                "request": str(args.get("request") or ""),
+                "reading": str(args.get("reading") or ""),
+                "who": {"kind": who.get("kind", ""), "id": who.get("id", "")},
+                "name": name,
+                "said": text,
+            }
+        )
+        try:
+            done = await asyncio.wait_for(fut, timeout)
+        except asyncio.TimeoutError:
+            return ACT_FAILED
+        finally:
+            self.acts.pop(aid, None)
+        if not done.get("ok"):
+            log(f"a hand-off didn't go: {done.get('error')}")
+        return done.get("say") or ACT_FAILED
+
+    def act_done(self, msg):
+        fut = self.acts.get(msg.get("id"))
+        if fut is not None and not fut.done():
+            fut.set_result(msg)
 
     # -- reads, through the daemon (#2005) --
 
@@ -639,6 +711,52 @@ def _tests():
         assert ask == {"type": "talker.read", "id": "r1", "tool": "notes", "args": {}}, ask
         t.read_done({"type": "talker.read.done", "id": "r1", "ok": True, "text": "Open items: none"})
         assert (await task)["text"] == "Open items: none"
+
+        # A request to act goes up as talker.act, with the transcript's
+        # speaker (not the LLM's), and what the daemon answers is said.
+        os.environ["ARUGULA_TALKER_FAKE_ACT"] = "record"
+        t.llm = FakeLlm()
+        t.tools = [{"name": "notes"}, {"name": ACT}]
+        offered = []
+        orig = t.llm.stream
+
+        async def watching(prompt, tools=None):
+            offered.append([x["name"] for x in tools or []])
+            async for c in orig(prompt, tools):
+                yield c
+
+        t.llm.stream = watching
+        jake_turn = asyncio.ensure_future(t.heard(jake, "Jake", "Chief, record that we ship Thursday."))
+        for _ in range(50):
+            await asyncio.sleep(0)
+            if said and said[-1].get("type") == "talker.act":
+                break
+        up = said[-1]
+        assert up["type"] == "talker.act" and up["id"] == "a1", up
+        assert up["who"] == {"kind": "account", "id": "acc_j"} and up["name"] == "Jake", up
+        assert up["said"] == "Chief, record that we ship Thursday." and "ship Thursday" in up["request"], up
+        assert offered[-1] == [ACT], "no read hook: only act is offered"
+        t.act_done({"type": "talker.act.done", "id": "a1", "ok": True, "say": "I'll put that to Aaron to confirm on a card."})
+        await jake_turn
+        assert said[-1]["item"]["text"] == "I'll put that to Aaron to confirm on a card.", said[-1]
+
+        # A daemon that doesn't answer: it says it couldn't.
+        assert await t.act({"request": "x"}, timeout=0.01) == ACT_FAILED
+        assert not t.acts
+        # One that answers without a line: the same.
+        task = asyncio.ensure_future(t.act({"request": "x"}))
+        await asyncio.sleep(0)
+        t.act_done({"type": "talker.act.done", "id": said[-1]["id"], "ok": False, "say": "", "error": "no talker is on"})
+        assert await task == ACT_FAILED
+
+        # With a read hook, every tool is offered, and reads go to it.
+        async def hook(talker, call):
+            return f"read {call['tool']}"
+
+        t.on_tool = hook
+        assert [x["name"] for x in t.offered()] == ["notes", ACT]
+        assert await t.tool({"tool": "notes", "args": {}}) == "read notes"
+        os.environ.pop("ARUGULA_TALKER_FAKE_ACT")
 
     asyncio.run(run())
     print("talker: ok")
