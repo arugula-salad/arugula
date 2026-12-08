@@ -1331,6 +1331,23 @@ export type Broken = {
 broken: string, };
 
 /**
+ * Who paused or resumed a call's transcription, and when.
+ */
+export type CallPause = { by: CallSpeaker, name: string, 
+/**
+ * In ms since the epoch.
+ */
+at: number, };
+
+/**
+ * Whose a call's join is, as its token's metadata says (`kind` and `id`
+ * of [`ChatCallTicket`]'s metadata): `account` and the account, or
+ * `character` and the character. LiveKit vouches for it, since the token
+ * is control's.
+ */
+export type CallSpeaker = { kind: string, id: string, };
+
+/**
  * A person's note asking an agent to change its draft.
  */
 export type ChangesAsked = { note: string, by: string, at_ms: number, 
@@ -1655,6 +1672,12 @@ files: Array<ChatFile>,
  * Pinned (#119).
  */
 pinned: boolean, 
+/**
+ * A call's transcript ([`TRANSCRIPT_VIA`], Arugula #1922): the batch's
+ * lines by speaker, and its pauses, for a page to draw. `text` has the
+ * same as Markdown. Empty for any other message.
+ */
+transcript?: Array<TranscriptItem>, 
 /**
  * Not something said but something that happened (#119): `author` set
  * the topic or pinned a message. Drawn dim and centered; never
@@ -8328,6 +8351,24 @@ state: string,
  * An edit naming a module, parent, type or labels.
  */
 fields: string, };
+
+/**
+ * One thing in a call's transcript ([`CallTranscript`]).
+ */
+export type TranscriptItem = { "kind": "line" } & TranscriptLine | { "kind": "paused" } & CallPause | { "kind": "resumed" } & CallPause;
+
+/**
+ * A turn on a call ([`TranscriptItem::Line`]).
+ */
+export type TranscriptLine = { speaker: CallSpeaker, 
+/**
+ * The name their join was shown by.
+ */
+name: string, text: string, 
+/**
+ * When the turn started and ended, in ms since the epoch.
+ */
+at: number, end: number, };
 
 /**
  * One watch as a teammate sees it (Arugula #1036): whose agent waits, on

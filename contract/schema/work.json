@@ -1122,6 +1122,45 @@
       ],
       "type": "object"
     },
+    "CallPause": {
+      "description": "Who paused or resumed a call's transcription, and when.",
+      "properties": {
+        "at": {
+          "description": "In ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "$ref": "#/$defs/CallSpeaker"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "by",
+        "name",
+        "at"
+      ],
+      "type": "object"
+    },
+    "CallSpeaker": {
+      "description": "Whose a call's join is, as its token's metadata says (`kind` and `id`\nof [`ChatCallTicket`]'s metadata): `account` and the account, or\n`character` and the character. LiveKit vouches for it, since the token\nis control's.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
     "Category": {
       "description": "Where an item is in its own life, the same words for every source\n(Arugula #405): Plane's state groups, which a native issue's and a GitHub\nissue's open and closed map onto. A lane reads it: `completed` and\n`canceled` are Done, every other category is not.",
       "enum": [
@@ -1543,6 +1582,13 @@
             }
           ],
           "description": "The thread of replies this message starts, once it has any."
+        },
+        "transcript": {
+          "description": "A call's transcript ([`TRANSCRIPT_VIA`], Arugula #1922): the batch's\nlines by speaker, and its pauses, for a page to draw. `text` has the\nsame as Markdown. Empty for any other message.",
+          "items": {
+            "$ref": "#/$defs/TranscriptItem"
+          },
+          "type": "array"
         },
         "via": {
           "description": "Posted for the author by a product (M237): a hud box's name, for a\nreview written there. Shown as \"<name> via <via>\". [`SYSTEM_VIA`]\nwith no author: a line the platform wrote (#122), shown apart, as\nplain text.",
@@ -7002,6 +7048,87 @@
       "required": [
         "agent",
         "id"
+      ],
+      "type": "object"
+    },
+    "TranscriptItem": {
+      "description": "One thing in a call's transcript ([`CallTranscript`]).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/TranscriptLine",
+          "description": "Something one speaker said: one turn of theirs, transcribed from\ntheir own track.",
+          "properties": {
+            "kind": {
+              "const": "line",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CallPause",
+          "description": "Someone on the call paused transcription: from here until a\n`resumed`, nothing was heard.",
+          "properties": {
+            "kind": {
+              "const": "paused",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CallPause",
+          "description": "Someone resumed it.",
+          "properties": {
+            "kind": {
+              "const": "resumed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "TranscriptLine": {
+      "description": "A turn on a call ([`TranscriptItem::Line`]).",
+      "properties": {
+        "at": {
+          "description": "When the turn started and ended, in ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "end": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "The name their join was shown by.",
+          "type": "string"
+        },
+        "speaker": {
+          "$ref": "#/$defs/CallSpeaker"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "speaker",
+        "name",
+        "text",
+        "at",
+        "end"
       ],
       "type": "object"
     },
