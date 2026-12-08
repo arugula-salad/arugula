@@ -2197,6 +2197,13 @@
             "null"
           ]
         },
+        "key": {
+          "description": "The poster's own name for this post (Arugula #2032), at most\n[`POST_KEY_MAX`] characters: sent again with the same key, by the\nsame poster in the same room, it answers the post already made\n(`again`) instead of making another. A post whose answer was lost (a\ntimeout) can be sent again safely.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "notify_anyway": {
           "description": "\"Notify anyway\" (#115): in a DM, push the other person though they\nhave paused notifications. For this message only; anywhere else it\ndoes nothing.",
           "type": [
@@ -2284,6 +2291,10 @@
     },
     "ChatPosted": {
       "properties": {
+        "again": {
+          "description": "The post was made before, by a send with the same `key` whose answer\nwas lost (Arugula #2032): `seq` is that one's, and nobody was told\nagain. Only `seq` and `mention_status` are said then.",
+          "type": "boolean"
+        },
         "call_summary": {
           "anyOf": [
             {
