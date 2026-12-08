@@ -269,13 +269,17 @@ async fn read_digest(r: &dyn Reads, ask: &PackAsk, now: u64) -> Result<Digest, S
     let mut after: Option<String> = None;
     let mut all: Option<Digest> = None;
     for _ in 0..DIGEST_PAGES {
-        let mut q = url::form_urlencoded::Serializer::new(String::new());
-        q.append_pair("project", &ask.project).append_pair("scope", SCOPE_ZONE).append_pair("limit", "200");
-        match &after {
-            Some(a) => q.append_pair("after", a),
-            None => q.append_pair("since", &since),
+        // Finished before the read: the serializer isn't `Send`.
+        let query = {
+            let mut q = url::form_urlencoded::Serializer::new(String::new());
+            q.append_pair("project", &ask.project).append_pair("scope", SCOPE_ZONE).append_pair("limit", "200");
+            match &after {
+                Some(a) => q.append_pair("after", a),
+                None => q.append_pair("since", &since),
+            };
+            q.finish()
         };
-        let page: Digest = get(r, &format!("{AGENT_DIGEST}?{}", q.finish())).await?;
+        let page: Digest = get(r, &format!("{AGENT_DIGEST}?{query}")).await?;
         let (more, next) = (page.more, page.next.clone());
         match &mut all {
             None => all = Some(page),

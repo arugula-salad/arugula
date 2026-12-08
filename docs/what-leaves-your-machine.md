@@ -296,6 +296,22 @@ some send the GitHub repo of the agent's clone (`GET
 - A read-only MCP token can't call the ones that write
   (`crates/arugulad-mcp/src/tools.rs`, `dispatch`).
 
+### A character on a voice call
+
+With the `call-transcriber` Labs flag on, a character you add to a call
+speaks there from this machine (Arugula #2002). The call's audio is
+transcribed here and is never sent anywhere. **Anthropic** gets text only,
+and only for a line that names the character, follows its answer, or is
+said while push-to-ask is held. It gets the character's pack (its notes,
+its zone's recent digest, and the call's thread and its board or issue),
+the last few lines of the call, and that line. This goes through
+Anthropic's API when `ANTHROPIC_API_KEY` is set in the daemon's
+environment, or else through Claude Code's `claude -p`. Its voice, once
+it has one (Kokoro, Arugula #2009), is made here; until then its answers
+are only written. They go into the call's live panel, and into the
+transcript as the character's lines (`crates/daemon/src/calls.rs`,
+`crates/daemon/src/calls/talker.py`).
+
 ## Cloud workspaces
 
 ### From your machine

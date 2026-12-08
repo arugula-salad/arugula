@@ -26,6 +26,7 @@ mod approvals;
 mod boards;
 pub mod call_pack;
 pub mod call_reads;
+pub mod call_talker;
 mod cloud;
 mod deploys;
 mod forge_ops;
@@ -88,6 +89,8 @@ pub fn issue_agent_on_a_machine(prompt: Option<&str>) -> String {
 pub fn register() {
     // An answered to-do leaves `todo list` when its answer arrives.
     arugulad_base::agent_mentions::on_answer(todos::drop_kept);
+    // A character's talker on a call: its pack and its reads (Arugula #2002).
+    arugulad_base::calls::talkers(Box::new(call_talker::Hooks));
     /// What a tool is listed after, its row and its call.
     type Listed = (&'static str, fn() -> Def, registry::Run);
     let tools: [Listed; 25] = [
