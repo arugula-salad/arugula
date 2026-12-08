@@ -93,6 +93,12 @@ impl Real {
 
     /// A request to the forge's API as `user`: its status and JSON.
     fn try_api(&self, method: &str, path: &str, user: &str, body: Option<Value>) -> (u16, Value) {
+        self.request(method, path, user, body).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// As `try_api`, but a request that doesn't go out is an `Err`, not a
+    /// panic (for a `Drop`, which may run while a test panics).
+    fn request(&self, method: &str, path: &str, user: &str, body: Option<Value>) -> Result<(u16, Value), String> {
         let url = format!("{}{path}", self.api_base());
         let m = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
         let mut req = self.http.request(m, &url);
@@ -104,10 +110,10 @@ impl Real {
             req = req.json(&b);
         }
         self.rt.block_on(async {
-            let r = req.send().await.unwrap_or_else(|e| panic!("{method} {url}: {e}"));
+            let r = req.send().await.map_err(|e| format!("{method} {url}: {e}"))?;
             let status = r.status().as_u16();
             let text = r.text().await.unwrap_or_default();
-            (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
+            Ok((status, serde_json::from_str(&text).unwrap_or(Value::String(text))))
         })
     }
 
@@ -201,9 +207,14 @@ fn open(d: &Daemon, config: Value) -> u64 {
 
 /// Waits up to `secs` for `f`.
 fn until(what: &str, secs: u64, f: impl Fn() -> bool) {
+    until_or(what, secs, f, String::new)
+}
+
+/// Waits up to `secs` for `f`; a timeout says what `why` finds then.
+fn until_or(what: &str, secs: u64, f: impl Fn() -> bool, why: impl Fn() -> String) {
     let deadline = Instant::now() + Duration::from_secs(secs);
     while !f() {
-        assert!(Instant::now() < deadline, "timed out after {secs}s waiting for {what}");
+        assert!(Instant::now() < deadline, "timed out after {secs}s waiting for {what}{}", why());
         std::thread::sleep(Duration::from_millis(200));
     }
 }
@@ -561,6 +572,21 @@ fn forgejo_a_red_check_is_a_failure_with_its_link() {
 
 // ---------------------------------------------------------------- GitLab
 
+/// A project's hooks, deleted when the test ends, passed or failed, so none
+/// is left pointing at a daemon that's gone. (Not the project: deleting one
+/// is Sidekiq work, which the other tests' deliveries wait behind.)
+struct GlHooks<'a>(&'a Real, u64);
+
+impl Drop for GlHooks<'_> {
+    fn drop(&mut self) {
+        let Self(gl, project) = *self;
+        let Ok((_, hooks)) = gl.request("GET", &format!("/projects/{project}/hooks"), AUTHOR, None) else { return };
+        for id in hooks.as_array().into_iter().flatten().filter_map(|h| h["id"].as_u64()) {
+            let _ = gl.request("DELETE", &format!("/projects/{project}/hooks/{id}"), AUTHOR, None);
+        }
+    }
+}
+
 /// A GitLab MR: its project and page, and the project's id.
 struct Mr {
     project: u64,
@@ -614,6 +640,16 @@ impl Real {
             path: path.clone(),
             iid: mr["iid"].as_u64().unwrap(),
             url: mr["web_url"].as_str().unwrap().to_owned(),
+        }
+    }
+
+    /// GitLab's log of what a project's hook delivered, newest first: each
+    /// with its `trigger` (`note_hooks`, …) and the `response_status` it got.
+    fn gl_deliveries(&self, project: u64, hook: u64) -> Result<Vec<Value>, String> {
+        let (status, v) = self.try_api("GET", &format!("/projects/{project}/hooks/{hook}/events"), AUTHOR, None);
+        match v.as_array() {
+            Some(a) if status == 200 => Ok(a.clone()),
+            _ => Err(format!("{status} {v}")),
         }
     }
 
@@ -757,7 +793,9 @@ fn gitlab_live_updates_make_a_real_hook_the_forge_delivers_to() {
     let gl = Real::load("gitlab");
     let dir = scratch("gl-live");
     let mr = gl.gl_mr(&gl.gl_project("live"), "feature", &[("feature.txt", "one\n")]);
-    let mut d = gl.gl_daemon(&dir, AUTHOR, &[("ARUGULA_FORGE_POLL_MS", "60000,60000")]);
+    let _hooks = GlHooks(&gl, mr.project);
+    // Polls ten minutes apart: the note can only come through the hook.
+    let mut d = gl.gl_daemon(&dir, AUTHOR, &[("ARUGULA_FORGE_POLL_MS", "600000,600000")]);
     d.stop();
     let base = gl.hook_base(&d);
     d.set_env("ARUGULA_FORGE_HOOK_BASE", &base);
@@ -770,6 +808,8 @@ fn gitlab_live_updates_make_a_real_hook_the_forge_delivers_to() {
     let hooks = hooks.as_array().unwrap();
     assert_eq!(hooks.len(), 1, "{hooks:?}");
     assert!(hooks[0]["url"].as_str().unwrap().starts_with(&format!("{base}/api/forge/hooks/gitlab?k=")), "{hooks:?}");
+    let hook = hooks[0]["id"].as_u64().unwrap();
+    let reads = d.state(block)["reads"].as_u64().unwrap();
 
     gl.api(
         "POST",
@@ -777,9 +817,26 @@ fn gitlab_live_updates_make_a_real_hook_the_forge_delivers_to() {
         REVIEWER,
         Some(json!({ "body": "via the hook" })),
     );
-    until("the note through the hook", 30, || {
-        d.state(block)["pr"]["events"].as_array().unwrap().iter().any(|e| e["body"] == "via the hook")
-    });
+    // GitLab delivers from Sidekiq, two jobs after the note (the note's,
+    // then the hook's), behind whatever the other GitLab tests' pipelines
+    // queued on its 5 threads, and never retries: #2039, late by more than
+    // 30s. So wait on GitLab's own log of the delivery, then on the block.
+    let delivered = || {
+        gl.gl_deliveries(mr.project, hook)
+            .ok()
+            .and_then(|log| log.into_iter().find(|e| e["trigger"] == "note_hooks"))
+    };
+    let log = || format!("; GitLab's delivery log: {:?}", gl.gl_deliveries(mr.project, hook));
+    until_or("GitLab to deliver the note", 180, || delivered().is_some(), log);
+    let e = delivered().unwrap();
+    assert_eq!(e["response_status"].to_string().trim_matches('"'), "200", "the daemon refused the delivery: {e}");
+    until_or(
+        "the note through the hook",
+        10,
+        || d.state(block)["pr"]["events"].as_array().unwrap().iter().any(|e| e["body"] == "via the hook"),
+        log,
+    );
+    assert!(d.state(block)["reads"].as_u64().unwrap() > reads);
 
     d.call(block, "live", json!({ "on": false }));
     until("the hook removed", 30, || {
