@@ -1331,6 +1331,55 @@ export type Broken = {
 broken: string, };
 
 /**
+ * A character that may be on a room's call (Arugula #2002).
+ */
+export type CallCharacter = { 
+/**
+ * Control's handle for it in this room, to add or remove it by. Don't
+ * parse it: to anyone but its owner it isn't the `chr_…`.
+ */
+key: string, 
+/**
+ * The name it's shown and addressed by on the call ("Chief").
+ */
+name: string, 
+/**
+ * Its template's word (`cos`).
+ */
+template: string, 
+/**
+ * Its owner's name as people read it.
+ */
+owner_name: string, 
+/**
+ * Whether it's the reader's own.
+ */
+mine: boolean, 
+/**
+ * Whether it's on the call now.
+ */
+on: boolean, 
+/**
+ * Why it can't join now (its machine is offline, or doesn't run
+ * talkers); none when it can.
+ */
+cant?: string, };
+
+/**
+ * `POST` [`chat_room_call_characters`]: which character to add.
+ */
+export type CallCharacterAdd = { 
+/**
+ * Its [`CallCharacter::key`].
+ */
+character: string, };
+
+/**
+ * [`chat_room_call_characters`]' answer: the reader's own first.
+ */
+export type CallCharacters = { characters: Array<CallCharacter>, };
+
+/**
  * Who paused or resumed a call's transcription, and when.
  */
 export type CallPause = { by: CallSpeaker, name: string, 

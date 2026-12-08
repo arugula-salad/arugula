@@ -242,6 +242,9 @@ pub fn op_from_control(app: &Arc<App>, text: &str, answers: &tokio::sync::mpsc::
             DaemonOp::Checkouts(c) => crate::approvals::checkouts(&app, &c).await,
             DaemonOp::CallTranscribe(a) => crate::calls::transcribe(&app, a).await,
             DaemonOp::CallStop(a) => crate::calls::stop(&a),
+            // This build lists no TALK_OPS, so control never asks them; the
+            // talker comes with Arugula #2002's daemon part.
+            DaemonOp::CallTalk(_) | DaemonOp::CallQuiet(_) => OpAnswer::Unknown,
         };
         let _ = answers.send(serde_json::to_string(&OpDone::new(ask.id, answer)).unwrap_or_default());
     });

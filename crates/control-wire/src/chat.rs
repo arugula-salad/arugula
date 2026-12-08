@@ -432,6 +432,76 @@ pub struct CallPause {
     pub at: u64,
 }
 
+/// `POST`, no body: a character's token for `room`'s call (Arugula #1920,
+/// cloud#521), answered a [`ChatCallTicket`] under the character's name.
+/// Asked with the character's credential: its talker's, for the call
+/// (#2002, #2003), which reads `room`.
+pub fn agent_room_call(room: &str) -> String {
+    format!("/api/daemon/chat/rooms/{room}/call")
+}
+
+/// The characters a reader may bring onto `room`'s call (Arugula #2002):
+/// `GET` answers [`CallCharacters`]; `POST` a [`CallCharacterAdd`] adds one,
+/// answered the [`CallCharacter`] as it is now (409 with why when it can't
+/// join: its machine is offline, or doesn't run talkers). The call's lease
+/// moves to the machine running the character's session in the room's
+/// zone, whose worker then both transcribes and speaks as it.
+pub fn chat_room_call_characters(room: &str) -> String {
+    format!("/api/chat/rooms/{room}/call/characters")
+}
+
+/// `DELETE`: take character `key` ([`CallCharacter::key`]) off `room`'s
+/// call (Arugula #2002). Its talker leaves, and the call goes on being
+/// transcribed. Answered the [`CallCharacter`] as it is now.
+pub fn chat_room_call_character(room: &str, key: &str) -> String {
+    format!("/api/chat/rooms/{room}/call/characters/{key}")
+}
+
+/// [`chat_room_call_characters`]' answer: the reader's own first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallCharacters {
+    #[serde(default)]
+    pub characters: Vec<CallCharacter>,
+}
+
+/// A character that may be on a room's call (Arugula #2002).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallCharacter {
+    /// Control's handle for it in this room, to add or remove it by. Don't
+    /// parse it: to anyone but its owner it isn't the `chr_…`.
+    pub key: String,
+    /// The name it's shown and addressed by on the call ("Chief").
+    pub name: String,
+    /// Its template's word (`cos`).
+    pub template: String,
+    /// Its owner's name as people read it.
+    pub owner_name: String,
+    /// Whether it's the reader's own.
+    #[serde(default)]
+    pub mine: bool,
+    /// Whether it's on the call now.
+    #[serde(default)]
+    pub on: bool,
+    /// Why it can't join now (its machine is offline, or doesn't run
+    /// talkers); none when it can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub cant: Option<String>,
+}
+
+/// `POST` [`chat_room_call_characters`]: which character to add.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallCharacterAdd {
+    /// Its [`CallCharacter::key`].
+    pub character: String,
+}
+
 /// The session leading a room ([`ChatRoom::lead`]): its machine, the
 /// machine's name ("" for one that's gone) and the session's name there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

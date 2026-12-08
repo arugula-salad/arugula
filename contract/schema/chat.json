@@ -310,6 +310,77 @@
       ],
       "type": "object"
     },
+    "CallCharacter": {
+      "description": "A character that may be on a room's call (Arugula #2002).",
+      "properties": {
+        "cant": {
+          "description": "Why it can't join now (its machine is offline, or doesn't run\ntalkers); none when it can.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "Control's handle for it in this room, to add or remove it by. Don't\nparse it: to anyone but its owner it isn't the `chr_…`.",
+          "type": "string"
+        },
+        "mine": {
+          "default": false,
+          "description": "Whether it's the reader's own.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The name it's shown and addressed by on the call (\"Chief\").",
+          "type": "string"
+        },
+        "on": {
+          "default": false,
+          "description": "Whether it's on the call now.",
+          "type": "boolean"
+        },
+        "owner_name": {
+          "description": "Its owner's name as people read it.",
+          "type": "string"
+        },
+        "template": {
+          "description": "Its template's word (`cos`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "template",
+        "owner_name"
+      ],
+      "type": "object"
+    },
+    "CallCharacterAdd": {
+      "description": "`POST` [`chat_room_call_characters`]: which character to add.",
+      "properties": {
+        "character": {
+          "description": "Its [`CallCharacter::key`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "character"
+      ],
+      "type": "object"
+    },
+    "CallCharacters": {
+      "description": "[`chat_room_call_characters`]' answer: the reader's own first.",
+      "properties": {
+        "characters": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/CallCharacter"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "CallPause": {
       "description": "Who paused or resumed a call's transcription, and when.",
       "properties": {
