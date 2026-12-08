@@ -128,3 +128,35 @@ export function withLine(lines: CallLine[], line: CallLine): CallLine[] {
   next.push(line);
   return next.slice(-LINES_KEPT);
 }
+
+/** A character that may be on the call (Arugula #2002), as control lists
+ * it for the call bar: the reader's own, and whichever is on the call. */
+export interface CallCharacterRow {
+  key: string;
+  name: string;
+  mine: boolean;
+  on: boolean;
+  /** Why it can't join now. */
+  cant?: string;
+}
+
+/** What the bar's add control is: "Add Chief" for the one character you
+ * may add, "Add a character ▾" for several (a menu), or nothing. Only your
+ * own, off the call, are offered; one that can't join now is offered
+ * disabled, with why. */
+export function addControl(rows: CallCharacterRow[]): { label: string; menu: boolean; rows: CallCharacterRow[] } | null {
+  const yours = rows.filter((c) => c.mine && !c.on);
+  if (!yours.length) return null;
+  if (yours.length === 1) return { label: `Add ${yours[0].name}`, menu: false, rows: yours };
+  return { label: "Add a character", menu: true, rows: yours };
+}
+
+/** The character on the call: its row, if control listed it. */
+export function onCall(rows: CallCharacterRow[]): CallCharacterRow | null {
+  return rows.find((c) => c.on) ?? null;
+}
+
+/** Push-to-ask's packet (topic `ptt`): held down, or let go. */
+export function pttPacket(down: boolean): string {
+  return JSON.stringify({ state: down ? "down" : "up" });
+}
