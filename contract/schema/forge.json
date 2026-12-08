@@ -1594,7 +1594,7 @@
       "type": "object"
     },
     "Ops": {
-      "description": "`{\"t\": \"ops\", \"ops\": [...]}`, daemon to control, on connecting: the\n[`DaemonOp`]s it knows. A daemon that never says knows none, and control\nanswers [`OpAnswer::Unknown`] for it without asking.",
+      "description": "`{\"t\": \"ops\", \"ops\": [...]}`, daemon to control, on connecting and\nagain whenever the list changes (Arugula #2025): the [`DaemonOp`]s it\nknows, the latest list replacing the one before. A daemon that never says knows none, and control\nanswers [`OpAnswer::Unknown`] for it without asking.",
       "properties": {
         "ops": {
           "default": [],
