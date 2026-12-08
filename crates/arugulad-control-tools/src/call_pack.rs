@@ -104,7 +104,7 @@ pub const CALL_RULES: &str = "\
 /// token's signed metadata).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallPerson {
-    /// `account` or `character`.
+    /// `account`, `character` or `transcriber` (#1922's worker).
     pub kind: String,
     /// Their account, or `chr_…`.
     pub id: String,
@@ -421,6 +421,7 @@ fn people(ask: &PackAsk, budget: u32) -> (String, u32) {
             ("account", true) => " (your owner)",
             ("character", _) if p.id == ask.character => " (you)",
             ("character", _) => " (a character)",
+            ("transcriber", _) => " (the call's transcript)",
             _ => "",
         };
         format!("- {}{what}", one_line(&p.name))

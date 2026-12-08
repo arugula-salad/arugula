@@ -69,6 +69,7 @@ fn ask() -> PackAsk {
             CallPerson { kind: "account".into(), id: "acct_aaron".into(), name: "Aaron".into() },
             CallPerson { kind: "account".into(), id: "acct_jake".into(), name: "Jake".into() },
             CallPerson { kind: "character".into(), id: "chr_cos".into(), name: "Chief of staff".into() },
+            CallPerson { kind: "transcriber".into(), id: "m1".into(), name: "Transcript · dust".into() },
         ],
     }
 }
@@ -211,7 +212,10 @@ async fn the_pack_holds_persona_people_notes_digest_thread_and_issue() {
     assert!(s.contains("A spoken yes approves nothing"), "{s}");
     assert!(s.contains("Anyone else's request is a proposal"), "{s}");
     // Who's on the call.
-    assert!(s.contains("- Aaron (your owner)\n- Jake\n- Chief of staff (you)"), "{s}");
+    assert!(
+        s.contains("- Aaron (your owner)\n- Jake\n- Chief of staff (you)\n- Transcript · dust (the call's transcript)"),
+        "{s}"
+    );
     // The notes: an Open item can be named with no tool call.
     assert!(s.contains("### Open items\n- Ask the Site lead about the pricing page copy"), "{s}");
     assert!(s.contains("### Hazards\n- Cloud pin held for #3368"), "{s}");
