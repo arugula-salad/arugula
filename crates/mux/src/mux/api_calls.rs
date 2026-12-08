@@ -474,6 +474,10 @@ impl Daemon {
                     self.touch(pane);
                 }
             }
+            Api::Deaf(pane, reply) => {
+                let deaf = self.panes.get(&pane).is_some_and(|p| self.deaf(p));
+                let _ = reply.send(deaf);
+            }
             Api::FollowupTurn(pane, tag, turn) => {
                 self.config.followups.turn(pane, &tag, turn);
             }

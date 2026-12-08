@@ -7,7 +7,7 @@ use super::{
     followups::{Entry, Hand},
     plain_reason,
 };
-use crate::{acl::Principal, store::now_ms};
+use crate::{acl::Principal, pane::PaneHandle, store::now_ms};
 use arugula_proto::{
     Action, AskRef, AskWhat, Attention, BlockType, Driver, EventKind, PaneId, Policy, Reason, ReasonKind,
     api::HistoryKind,
@@ -932,6 +932,19 @@ impl Daemon {
         if event == "UserPromptSubmit" && self.panes.contains_key(&pane) {
             self.emit(Some(pane), EventKind::Prompted);
         }
+        // Arugula #2022: a turn runs from its prompt or tool calls to its
+        // `Stop` (or `StopFailure`), and takes what is queued meanwhile.
+        match event {
+            "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
+                if self.panes.contains_key(&pane) =>
+            {
+                self.turn_heard.insert(pane, (now_ms(), true));
+            }
+            "Stop" | "StopFailure" if self.panes.contains_key(&pane) => {
+                self.turn_heard.insert(pane, (now_ms(), false));
+            }
+            _ => {}
+        }
         // #540: the turn a tagged follow-up started ends with the pane's
         // `Stop`.
         if event == "Stop" {
@@ -976,6 +989,7 @@ impl Daemon {
         let hand = Hand { session: session.as_deref(), acks, now: now_ms() };
         if let Some((text, by, id)) = self.queued.take_for(pane, hand, &*self.config.followups) {
             let _ = tx.send(InboxReply::FollowUp { text, by, id });
+            self.turn_heard.insert(pane, (now_ms(), true));
             self.emit(Some(pane), EventKind::Prompted);
             self.refresh_held(pane);
             return Ok((token, rx));
@@ -1059,6 +1073,7 @@ impl Daemon {
                 let (text, by, id) = self.queued.hand_now(pane, entry.clone(), hand);
                 match w.reply.send(InboxReply::FollowUp { text, by, id }) {
                     Ok(()) => {
+                        self.turn_heard.insert(pane, (now_ms(), true));
                         self.emit(Some(pane), EventKind::Prompted);
                         self.queued.started(pane, entry.tag, &*self.config.followups);
                         true
@@ -1086,20 +1101,63 @@ impl Daemon {
         Ok(now)
     }
 
+    /// Whether nothing of Claude Code's hooks in this terminal would take
+    /// a follow-up queued now (Arugula #2022): Claude Code runs there and
+    /// none of its hooks was ever heard (`PaneInfo.unhooked`), or no `arugula
+    /// inbox` waits and no turn runs to take it at a tool call or its end.
+    /// Claude Code ends a waiter at its hook's timeout, so a session idle
+    /// for longer has none until its next turn.
+    pub(super) fn deaf(&self, p: &PaneHandle) -> bool {
+        let info = self.pane_info(p);
+        if info.unhooked {
+            return true;
+        }
+        let claude = info.running && info.command.as_deref().and_then(agent_in).as_deref() == Some("claude");
+        claude && !self.inbox.contains_key(&p.id) && !self.in_turn(p.id)
+    }
+
+    /// Whether a turn runs in `pane`'s Claude Code: one was heard less than
+    /// [`TURN_QUIET_MS`] ago and hasn't stopped, or it waits on a card.
+    /// Claude Code says nothing when a turn is interrupted, so a turn
+    /// that's been quiet that long is taken as over.
+    fn in_turn(&self, pane: PaneId) -> bool {
+        self.asks.contains_key(&pane)
+            || self.turn_heard.get(&pane).is_some_and(|(at, on)| *on && now_ms().saturating_sub(*at) < TURN_QUIET_MS)
+    }
+
+    /// Why a hooked session's follow-ups are held (Arugula #2022), for its
+    /// card: nothing listens, and for how long it's been idle when known
+    /// (not across a restart).
+    fn no_listener(&self, pane: PaneId) -> String {
+        match self.turn_heard.get(&pane) {
+            Some((at, _)) => {
+                format!("no listener on this session, idle for {}", super::human_took(now_ms().saturating_sub(*at)))
+            }
+            None => "no listener on this session".to_owned(),
+        }
+    }
+
     /// Keep the card for follow-ups held on `pane` true to its queue
     /// (#579). A tagged follow-up queued for a terminal whose hooks aren't
-    /// listening is never typed: it waits behind a card ("deliver" types
-    /// it, "dismiss" drops it). Once the hooks speak, the inbox hook takes
-    /// it as for any session, and the card goes.
+    /// listening ([`deaf`](Self::deaf)) is never typed: it waits behind a
+    /// card ("deliver" types it, "dismiss" drops it). Once the hooks
+    /// listen, the inbox hook takes it as for any session, and the card
+    /// goes.
     pub(super) fn refresh_held(&mut self, pane: PaneId) {
+        // Hooks that were heard but don't listen now: the card says so, as a
+        // nudge, not a decision (Arugula #2022).
         let held = match self.panes.get(&pane) {
-            Some(p) if self.pane_info(p).unhooked => self.queued.held(pane),
+            Some(p) if self.deaf(p) => {
+                let why = (!self.pane_info(p).unhooked).then(|| self.no_listener(pane));
+                self.queued.held(pane).map(|(headline, n)| (headline, n, why))
+            }
             _ => None,
         };
         match held {
-            Some((headline, n)) => {
+            Some((headline, n, why)) => {
                 let more = if n > 1 { format!(" (+{} more)", n - 1) } else { String::new() };
-                let mut reason = plain_reason(ReasonKind::Input, &format!("{headline}{more}"));
+                let why = why.map(|w| format!(" ({w})")).unwrap_or_default();
+                let mut reason = plain_reason(ReasonKind::Input, &format!("{headline}{more}{why}"));
                 reason.actions = vec![Action::Deliver, Action::Dismiss];
                 // The card holds whatever the screen says next: a session
                 // mid-turn flips to working, and the follow-up is still held.
@@ -1131,6 +1189,11 @@ impl Daemon {
         }
     }
 }
+
+/// How long a turn may go without a hook before it's taken as over
+/// (Arugula #2022): longer than Claude Code's longest tool call, 10 minutes
+/// for Bash.
+const TURN_QUIET_MS: u64 = 15 * 60 * 1000;
 
 /// What a pane's agent raised on its person and waits on (Arugula #1464).
 #[derive(Default)]

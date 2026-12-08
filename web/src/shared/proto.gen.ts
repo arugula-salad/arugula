@@ -1389,12 +1389,100 @@ export type CallPause = { by: CallSpeaker, name: string,
 at: number, };
 
 /**
+ * Something said on a call that should be done (Arugula #1923): a
+ * person makes it with one click, as themselves, or dismisses it.
+ */
+export type CallProposal = { 
+/**
+ * Its id within the summary: `p1`, `p2`…
+ */
+id: string, kind: CallProposalKind, 
+/**
+ * An issue's title, or an ask's question.
+ */
+title: string, 
+/**
+ * An issue's body, or why the ask is asked.
+ */
+body: string, 
+/**
+ * An ask's answers, as the call put them (at most four).
+ */
+options?: Array<string>, 
+/**
+ * Whom an ask is for, as the call named them: a name, which the page
+ * matches to a member.
+ */
+who?: string, 
+/**
+ * Who said it should be done, by name.
+ */
+said_by?: string, 
+/**
+ * When, in ms since the epoch.
+ */
+at?: number, 
+/**
+ * Made or dismissed, and by whom: control's, never the machine's.
+ */
+done?: CallProposalDone, };
+
+/**
+ * What became of a [`CallProposal`].
+ */
+export type CallProposalDone = { 
+/**
+ * Made, or dismissed.
+ */
+made: boolean, 
+/**
+ * The account that clicked, and its name.
+ */
+by: string, name: string, 
+/**
+ * In ms since the epoch.
+ */
+at: number, 
+/**
+ * What it made: an issue's `#N`, or the ask's row's.
+ */
+item?: string, 
+/**
+ * Where that is, for a link.
+ */
+url?: string, };
+
+/**
+ * What a [`CallProposal`] would make.
+ */
+export type CallProposalKind = "issue" | "ask";
+
+/**
  * Whose a call's join is, as its token's metadata says (`kind` and `id`
  * of [`ChatCallTicket`]'s metadata): `account` and the account, or
  * `character` and the character. LiveKit vouches for it, since the token
  * is control's.
  */
 export type CallSpeaker = { kind: string, id: string, };
+
+/**
+ * What a machine summarises a call with: control's answer to the call's
+ * `last`, `ended` batch ([`CallTranscript::ended`]), carrying the
+ * whole call's transcript, whichever machines posted it.
+ */
+export type CallSummaryTicket = { 
+/**
+ * Good for one [`CallSummary`] in the room, for a while. Opaque.
+ */
+ticket: string, 
+/**
+ * The call's first and last transcript posts.
+ */
+from: number, to: number, 
+/**
+ * What was said in them, oldest first, without deleted posts.
+ */
+items: Array<TranscriptItem>, };
 
 /**
  * A person's note asking an agent to change its draft.
@@ -1500,6 +1588,40 @@ export type ChatAsks = { asks: Array<ChatAsk>, };
  * the page wants too (the machines its messages' agents are on).
  */
 export type ChatBeat = { idle: boolean, gone: boolean, mode: PresenceMode | null, machines: Array<string>, };
+
+/**
+ * A call's summary ([`SUMMARY_VIA`], Arugula #1923): `text` has the same
+ * as Markdown, for agents and anything that doesn't draw it.
+ */
+export type ChatCallSummary = { 
+/**
+ * The call's transcript posts, first and last
+ * ([`CallSummaryTicket`]'s): control sets them from the ticket.
+ */
+from: number, to: number, 
+/**
+ * When its first line started and its last ended, in ms since the
+ * epoch.
+ */
+started_at: number, ended_at: number, 
+/**
+ * Who spoke, by the names their joins were shown by, in the order
+ * they first did.
+ */
+people: Array<string>, 
+/**
+ * What was decided.
+ */
+decisions: Array<SummaryPoint>, 
+/**
+ * What was asked and not settled.
+ */
+questions: Array<SummaryPoint>, 
+/**
+ * What someone said should be done: each a write a person on the
+ * page may make with one click, or dismiss. Never made by itself.
+ */
+proposals: Array<CallProposal>, };
 
 /**
  * What joins a room's call ([`chat_room_call`]): its LiveKit server and a
@@ -1736,6 +1858,11 @@ pinned: boolean,
  * same as Markdown. Empty for any other message.
  */
 transcript?: Array<TranscriptItem>, 
+/**
+ * A call's summary ([`SUMMARY_VIA`], Arugula #1923), with its
+ * proposals as they are now. `None` for any other message.
+ */
+summary?: ChatCallSummary, 
 /**
  * Not something said but something that happened (#119): `author` set
  * the topic or pinned a message. Drawn dim and centered; never
@@ -1992,7 +2119,12 @@ tags?: Array<ChatTag>,
 /**
  * In a staff room (Arugula #1784): whom its words named there.
  */
-staff?: ChatStaffReach, };
+staff?: ChatStaffReach, 
+/**
+ * A call's `last`, `ended` transcript batch (Arugula #1923): what to
+ * summarise it with, when there's a transcript. `None` anywhere else.
+ */
+call_summary?: CallSummaryTicket, };
 
 /**
  * Who's around, for one reader: themselves and everyone who shares a team
@@ -8076,6 +8208,15 @@ presence?: Array<Presence>,
  * Attention that belongs to no pane (#551): the owner's alone.
  */
 notices?: Array<Notice>, };
+
+/**
+ * One decision or open question in a [`ChatCallSummary`].
+ */
+export type SummaryPoint = { text: string, 
+/**
+ * When it was said, in ms since the epoch: the line it came from.
+ */
+at?: number, };
 
 export type TabView = { id: number, name: string | null, root: Node, cols: number, rows: number, owner: number | null, zoom: number | null, 
 /**

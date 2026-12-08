@@ -404,6 +404,152 @@
       ],
       "type": "object"
     },
+    "CallProposal": {
+      "description": "Something said on a call that should be done (Arugula #1923): a\nperson makes it with one click, as themselves, or dismisses it.",
+      "properties": {
+        "at": {
+          "description": "When, in ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "body": {
+          "default": "",
+          "description": "An issue's body, or why the ask is asked.",
+          "type": "string"
+        },
+        "done": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallProposalDone"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Made or dismissed, and by whom: control's, never the machine's."
+        },
+        "id": {
+          "description": "Its id within the summary: `p1`, `p2`…",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CallProposalKind"
+        },
+        "options": {
+          "description": "An ask's answers, as the call put them (at most four).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "said_by": {
+          "description": "Who said it should be done, by name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "An issue's title, or an ask's question.",
+          "type": "string"
+        },
+        "who": {
+          "description": "Whom an ask is for, as the call named them: a name, which the page\nmatches to a member.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title"
+      ],
+      "type": "object"
+    },
+    "CallProposalAct": {
+      "description": "A click on a [`CallProposal`].",
+      "properties": {
+        "make": {
+          "description": "Make it (`true`) or dismiss it.",
+          "type": "boolean"
+        },
+        "who": {
+          "description": "For an ask: the member it's for (an account), when the page matched\n`who` or the person picked one. Required to make an ask.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "make"
+      ],
+      "type": "object"
+    },
+    "CallProposalDone": {
+      "description": "What became of a [`CallProposal`].",
+      "properties": {
+        "at": {
+          "description": "In ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "description": "The account that clicked, and its name.",
+          "type": "string"
+        },
+        "item": {
+          "description": "What it made: an issue's `#N`, or the ask's row's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "made": {
+          "description": "Made, or dismissed.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "description": "Where that is, for a link.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "made",
+        "by",
+        "name",
+        "at"
+      ],
+      "type": "object"
+    },
+    "CallProposalKind": {
+      "description": "What a [`CallProposal`] would make.",
+      "oneOf": [
+        {
+          "const": "issue",
+          "description": "A native issue in the room's project.",
+          "type": "string"
+        },
+        {
+          "const": "ask",
+          "description": "A board ask on the row of the issue whose thread the room is: a\ndecision put to a person.",
+          "type": "string"
+        }
+      ]
+    },
     "CallSpeaker": {
       "description": "Whose a call's join is, as its token's metadata says (`kind` and `id`\nof [`ChatCallTicket`]'s metadata): `account` and the account, or\n`character` and the character. LiveKit vouches for it, since the token\nis control's.",
       "properties": {
@@ -417,6 +563,55 @@
       "required": [
         "kind",
         "id"
+      ],
+      "type": "object"
+    },
+    "CallSummary": {
+      "description": "A call's summary as its machine posts it.",
+      "properties": {
+        "summary": {
+          "$ref": "#/$defs/ChatCallSummary"
+        },
+        "ticket": {
+          "description": "[`CallSummaryTicket::ticket`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ticket",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "CallSummaryTicket": {
+      "description": "What a machine summarises a call with: control's answer to the call's\n`last`, `ended` batch ([`CallTranscript::ended`]), carrying the\nwhole call's transcript, whichever machines posted it.",
+      "properties": {
+        "from": {
+          "description": "The call's first and last transcript posts.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "items": {
+          "default": [],
+          "description": "What was said in them, oldest first, without deleted posts.",
+          "items": {
+            "$ref": "#/$defs/TranscriptItem"
+          },
+          "type": "array"
+        },
+        "ticket": {
+          "description": "Good for one [`CallSummary`] in the room, for a while. Opaque.",
+          "type": "string"
+        },
+        "to": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ticket",
+        "from",
+        "to"
       ],
       "type": "object"
     },
@@ -436,6 +631,10 @@
     "CallTranscript": {
       "description": "A batch of a call's transcript, about 30 seconds of it, ended at a\npause in the talk; or sooner, when someone pauses or resumes, or the\ntranscriber leaves.",
       "properties": {
+        "ended": {
+          "description": "With `last`: the call is over, since everyone left it (Arugula\n#1923), not only this machine's part of it (stopped, or its lease\nmoved to a character's machine). Control answers it with a\n[`CallSummaryTicket`] in [`ChatPosted::call_summary`] when there's a\ntranscript to summarise.",
+          "type": "boolean"
+        },
         "items": {
           "default": [],
           "description": "What happened, oldest first. Control keeps the last pause or resume\nas the call's, so a later ticket says whether it's transcribed.",
@@ -526,6 +725,70 @@
           "default": null
         }
       },
+      "type": "object"
+    },
+    "ChatCallSummary": {
+      "description": "A call's summary ([`SUMMARY_VIA`], Arugula #1923): `text` has the same\nas Markdown, for agents and anything that doesn't draw it.",
+      "properties": {
+        "decisions": {
+          "default": [],
+          "description": "What was decided.",
+          "items": {
+            "$ref": "#/$defs/SummaryPoint"
+          },
+          "type": "array"
+        },
+        "ended_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "default": 0,
+          "description": "The call's transcript posts, first and last\n([`CallSummaryTicket`]'s): control sets them from the ticket.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "people": {
+          "default": [],
+          "description": "Who spoke, by the names their joins were shown by, in the order\nthey first did.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "proposals": {
+          "default": [],
+          "description": "What someone said should be done: each a write a person on the\npage may make with one click, or dismiss. Never made by itself.",
+          "items": {
+            "$ref": "#/$defs/CallProposal"
+          },
+          "type": "array"
+        },
+        "questions": {
+          "default": [],
+          "description": "What was asked and not settled.",
+          "items": {
+            "$ref": "#/$defs/SummaryPoint"
+          },
+          "type": "array"
+        },
+        "started_at": {
+          "description": "When its first line started and its last ended, in ms since the\nepoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "started_at",
+        "ended_at"
+      ],
       "type": "object"
     },
     "ChatCallTicket": {
@@ -1532,6 +1795,17 @@
           "format": "int64",
           "type": "integer"
         },
+        "summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatCallSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A call's summary ([`SUMMARY_VIA`], Arugula #1923), with its\nproposals as they are now. `None` for any other message."
+        },
         "system": {
           "anyOf": [
             {
@@ -2010,6 +2284,17 @@
     },
     "ChatPosted": {
       "properties": {
+        "call_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallSummaryTicket"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A call's `last`, `ended` transcript batch (Arugula #1923): what to\nsummarise it with, when there's a transcript. `None` anywhere else."
+        },
         "github": {
           "anyOf": [
             {
@@ -3976,6 +4261,27 @@
         "days",
         "from",
         "to"
+      ],
+      "type": "object"
+    },
+    "SummaryPoint": {
+      "description": "One decision or open question in a [`ChatCallSummary`].",
+      "properties": {
+        "at": {
+          "description": "When it was said, in ms since the epoch: the line it came from.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
       ],
       "type": "object"
     },

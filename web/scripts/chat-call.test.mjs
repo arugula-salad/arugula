@@ -72,3 +72,16 @@ test("the add control offers only your own characters off the call: one by name,
   assert.deepEqual(JSON.parse(pttPacket(true)), { state: "down" });
   assert.deepEqual(JSON.parse(pttPacket(false)), { state: "up" });
 });
+
+test("a call's summary says how long it ran and who spoke, and what each proposal makes (Arugula #1923)", async () => {
+  const { callLength, makeLabel, summaryHeading } = await import("../src/shared/chat/call-summary-words.ts");
+  const at = (min) => ({ started_at: 1_000, ended_at: 1_000 + min * 60_000 });
+  assert.equal(callLength(at(0.2)), "under a minute");
+  assert.equal(callLength(at(14)), "14 min");
+  assert.equal(callLength(at(60)), "1 h");
+  assert.equal(callLength(at(65)), "1 h 5 min");
+  assert.equal(summaryHeading({ ...at(14), people: ["Ada", "Bo"] }), "Call summary · 14 min · Ada, Bo");
+  assert.equal(summaryHeading({ ...at(14), people: [] }), "Call summary · 14 min");
+  assert.equal(makeLabel({ kind: "issue" }), "Make this issue");
+  assert.equal(makeLabel({ kind: "ask" }), "Make this ask");
+});

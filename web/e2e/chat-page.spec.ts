@@ -25,6 +25,35 @@ const box = async (page: Page, sel: string) => (await page.locator(sel).first().
 test.describe("computer", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
+  test("A call's summary (Arugula #1923): what was decided and what's open, its proposals one click each as you, and the transcript a jump away", async ({ page }) => {
+    await open(page, `/p/${P}/chat/ch_00000004`);
+    const card = page.locator('[data-call-summary="2"]');
+    await expect(card.locator("[data-summary-heading]")).toHaveText("Call summary · 14 min · Jake, Sam");
+    await expect(card.locator('[data-summary-section="decided"] li')).toHaveText(["Ship it Thursday."]);
+    await expect(card.locator('[data-summary-section="questions"] li')).toHaveText(["Who tells support?"]);
+    const issue = card.locator('[data-proposal="p1"]');
+    const ask = card.locator('[data-proposal="p2"]');
+    await expect(issue.locator("[data-proposal-make]")).toHaveText("Make this issue");
+    // A channel has no board row for an ask: it can only be dismissed.
+    await expect(ask.locator("[data-proposal-make]")).toHaveCount(0);
+    await expect(ask).toContainText("this room isn't an issue's thread");
+    expect(await page.evaluate(() => window.__fx.proposed)).toEqual([]);
+
+    await issue.locator("[data-proposal-make]").click();
+    await expect(card.locator('[data-proposal="p1"][data-proposal-done="made"]')).toContainText("Made by you · #77");
+    await expect(card.locator('[data-proposal="p1"] a[href="/issues/iss_77"]')).toHaveText("Write the release notes");
+    await ask.locator("[data-proposal-dismiss]").click();
+    await expect(card.locator('[data-proposal="p2"][data-proposal-done="dismissed"]')).toContainText("Dismissed by you");
+    expect(await page.evaluate(() => window.__fx.proposed)).toEqual([
+      { room: "ch_00000004", seq: 2, id: "p1", make: true },
+      { room: "ch_00000004", seq: 2, id: "p2", make: false },
+    ]);
+
+    await expect(card.locator("[data-summary-transcript]")).toHaveText("Read the transcript");
+    await card.locator("[data-summary-transcript]").click();
+    await expect(page.locator('[data-msg="1"]')).toBeInViewport();
+  });
+
   test("Chat is the frame's: the room is the bar's last step, each room a kit row, and no head or presence row of its own", async ({ page }) => {
     await open(page, `/p/${P}/chat/${GENERAL}`);
     await expect(page.locator("[data-app-path]")).toHaveText(/Arugula ▾\s*Chat\s*#general/);

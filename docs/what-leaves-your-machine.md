@@ -396,6 +396,13 @@ These run only there; a person's machine doesn't send them
   call's transcript, posted in its thread by speaker. The first time, `uv`
   fetches the worker's Python packages from PyPI and Whisper's model from
   Hugging Face (`crates/daemon/src/calls.rs`, `calls/transcriber.py`).
+  When everyone has left, the machine that transcribed the call's end gets
+  the whole call's transcript back from control and summarises it
+  (Arugula #1923): the transcript goes to Anthropic's API when
+  `ANTHROPIC_API_KEY` is set in the daemon's environment, or else through
+  Claude Code's `claude -p`, and the summary (decisions, open questions,
+  proposals) goes to control, posted in the call's thread
+  (`crates/daemon/src/calls/summary.rs`).
 
 ## What never leaves
 
