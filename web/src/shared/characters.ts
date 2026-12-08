@@ -5,7 +5,7 @@
 // control without the route, a session reads by its legacy name
 // (./chief-of-staff.ts). Run with `node --experimental-strip-types`.
 
-import { CHARACTERS, type ProjectCharacter } from "./proto.gen.ts";
+import { CHARACTERS, VOICES, type ProjectCharacter } from "./proto.gen.ts";
 
 /** A template's word, as `CHARACTERS` keys them. */
 export type Template = keyof typeof CHARACTERS;
@@ -63,6 +63,35 @@ export function loadCharacters(project: string, get: (path: string) => Promise<{
   );
   asked.set(project, p);
   return p;
+}
+
+/** The voice `row` speaks with on a call (Arugula #2008): its owner's
+ * pick, else its template's. */
+export function voiceOf(row: Pick<ProjectCharacter, "template" | "voice">): string {
+  return row.voice ?? (CHARACTERS as Record<string, { voice: string }>)[row.template]?.voice ?? "";
+}
+
+/** A voice id as people read it ("Heart · American, female"), else the id. */
+export function voiceLabel(id: string): string {
+  return VOICES.find((v) => v.id === id)?.label ?? id;
+}
+
+/** The choices for `row`'s voice: its template's first (`pick` null),
+ * then each voice, the one it speaks with checked. A pick the list doesn't
+ * have (a blend) is listed too, so it's never shown as another. */
+export function voiceChoices(row: Pick<ProjectCharacter, "template" | "voice">): { label: string; pick: string | null; checked: boolean }[] {
+  const own = (CHARACTERS as Record<string, { voice: string }>)[row.template]?.voice ?? "";
+  const out = [{ label: `Default: ${voiceLabel(own)}`, pick: null as string | null, checked: !row.voice }];
+  if (row.voice && !VOICES.some((v) => v.id === row.voice)) out.push({ label: voiceLabel(row.voice), pick: row.voice, checked: true });
+  for (const v of VOICES) out.push({ label: v.label, pick: v.id, checked: row.voice === v.id });
+  return out;
+}
+
+/** Keep `voice` as the pick of `project`'s character `id`, as control
+ * answered it. */
+export function learnVoice(project: string, id: string, voice: string | null): void {
+  const rows = byProject.get(project);
+  if (rows) learnCharacters(project, rows.map((r) => (r.id === id ? { ...r, voice: voice ?? undefined } : r)));
 }
 
 export function subscribeCharacters(f: () => void): () => void {

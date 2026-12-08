@@ -75,7 +75,7 @@ import { session } from "../platform/session";
 import { isStaffRoom } from "../shared/chat/agent-rooms";
 import { boot } from "./machine-page";
 import { paneOwner, receiptOf, sessionName, yours } from "./needs";
-import { StaffMove, StaffStart, useStaffRestart } from "./panel-staff";
+import { StaffMove, StaffStart, useStaffRestart, useStaffVoice } from "./panel-staff";
 import type { AppSession } from "./session";
 import { NeedsYou } from "./needs-list";
 
@@ -348,6 +348,7 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
   const term = on && pane && !block && surfacesFor().terminal ? { machine: pane.machine ?? pane.host, pane: pane.id } : null;
   const runs = on && r?.project && (at.state === "awake" || at.state === "idle" || at.state === "unknown") ? at.machine : undefined;
   const restart = useStaffRestart(project, fleet, hostedIn, runs);
+  const voice = useStaffVoice(project);
   if (!on) return { shown: { head, body: null }, room: null };
   if (!r) {
     // A personal project's home is the reader's own, and needs no team's
@@ -368,16 +369,20 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
   const lede =
     (at.state === "asleep" || at.state === "none") && r.project ? (
       <StaffMove key={at.state === "asleep" ? at.machine : ""} project={r.project} fleet={fleet} hostedIn={hostedIn} asleepOn={at.state === "asleep" ? at.machine : undefined} />
-    ) : (
-      restart.card
-    );
+    ) : restart.card || voice.card ? (
+      <>
+        {restart.card}
+        {voice.card}
+      </>
+    ) : null;
+  const more = [restart.item, voice.item].filter((i): i is MenuItem => !!i);
   const terminal = term && view === "terminal";
   return {
     room: r,
     shown: {
       head,
       lede,
-      more: restart.item ? [restart.item] : undefined,
+      more: more.length ? more : undefined,
       flush: !terminal,
       view: term ? view : undefined,
       onView: term ? setView : undefined,

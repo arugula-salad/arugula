@@ -23,8 +23,8 @@ block.
 
 The machine's recipe is the body of the chief of staff's character template
 (Arugula #1902): its frontmatter says what the chief of staff is once (its
-title, `@cos`, the tools it works with, its Alone tier, its rituals and the
-machine feature it needs), and `arugula_proto::characters` reads it for the
+title, `@cos`, the tools it works with, its Alone tier, its rituals, the
+machine feature it needs and its voice), and `arugula_proto::characters` reads it for the
 daemon and the web client (`CHARACTERS` in `proto.gen.ts`). `recipe:
 chief-of-staff` starts it, as before, and `cos_prompt_is_unchanged` pins the
 prompt it renders.
@@ -250,6 +250,16 @@ ask, no clock.
   it covers the whole time since, however often the chief of staff woke in
   between. A time its memory or an older schedule set carries over. Usage
   isn't in them yet: Arugula has no built-in total to read.
+- **Voice** (Arugula #2008). The voice it will speak with on a call is
+  its template's `voice:`, `kokoro:af_heart`, until you pick another under
+  Voice in its ⋯ on the Overview. Control keeps your pick on its character
+  (`PUT /api/characters/{id}/voice`, null for the template's again), and
+  `AGENT_CHARACTERS` and a project's characters answer it. A voice id is
+  `<engine>:<id>`: today one of Kokoro-82M's 28 English presets, or a
+  blend of 2 to 4 of them (`kokoro:af_heart,bf_emma`), as
+  `arugula_proto::characters::voice` checks; a hosted engine's ids fit
+  the same field later. Nothing speaks with it yet: the call's talker will
+  (Arugula #2009, #2002), through `Template::voice_of`.
 
 That's 5 standing watches, 6 with milestones, and one more for each question
 a lead hasn't answered, of the 20 a session may hold

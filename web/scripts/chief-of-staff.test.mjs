@@ -72,3 +72,28 @@ test("a control without the route lists none, and names read as before", async (
   await loadCharacters("prj_flaky", fail);
   assert.equal(asks, 2);
 });
+
+// A character's voice (Arugula #2008): its owner's pick, else its template's.
+const { voiceOf, voiceChoices, learnVoice, charactersOf } = await import("../src/shared/characters.ts");
+
+test("a character speaks with its owner's pick, else its template's, and the choices say which", () => {
+  assert.equal(voiceOf(row()), "kokoro:af_heart");
+  assert.equal(voiceOf(row({ voice: "kokoro:bm_george" })), "kokoro:bm_george");
+  const plain = voiceChoices(row());
+  assert.deepEqual(plain[0], { label: "Default: Heart · American, female", pick: null, checked: true });
+  assert.equal(plain.filter((c) => c.checked).length, 1);
+  assert.equal(plain.length, 29, "the default, then Kokoro's 28 English voices");
+  const george = voiceChoices(row({ voice: "kokoro:bm_george" }));
+  assert.deepEqual(george.filter((c) => c.checked).map((c) => c.label), ["George · British, male"]);
+  // A pick the list doesn't have (a blend) is listed, checked, not shown as another.
+  const blend = voiceChoices(row({ voice: "kokoro:af_heart,bf_emma" }));
+  assert.deepEqual(blend.filter((c) => c.checked).map((c) => c.pick), ["kokoro:af_heart,bf_emma"]);
+});
+
+test("a pick control answers replaces the row's, and null goes back to the template's", () => {
+  learnCharacters("prj_v", [row({ project: "prj_v" }), row({ id: "chr_9", project: "prj_v", session: "other" })]);
+  learnVoice("prj_v", "chr_1", "kokoro:bf_lily");
+  assert.deepEqual(charactersOf("prj_v").map((r) => r.voice), ["kokoro:bf_lily", undefined]);
+  learnVoice("prj_v", "chr_1", null);
+  assert.equal(voiceOf(charactersOf("prj_v")[0]), "kokoro:af_heart");
+});
