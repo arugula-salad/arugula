@@ -46,7 +46,8 @@ const api: IssueApi = {
 const place = { project: issue.project, members: [{ account: "acc_ada", name: "Ada" }], writer: true };
 
 // `#call` (call-hosts.spec.ts, Arugula #1921): only the issue's page, its
-// thread a room control says the reader may call in, with one person on it.
+// thread a room control says the reader may call in, with one person on it
+// and a character (Arugula #2016).
 const callRoom = {
   id: "ob_call",
   kind: "object",
@@ -74,7 +75,7 @@ const callRoom = {
   pins: 0,
   topic_writable: false,
   staff: false,
-  call: { people: ["acc_ada"] },
+  call: { people: ["acc_ada"], characters: ["chr_chief"] },
 } as ChatRoom;
 
 applyAppearance();

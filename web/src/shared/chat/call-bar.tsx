@@ -12,6 +12,7 @@
 // The call itself is ./call's.
 
 import { useEffect, useState } from "preact/hooks";
+import type { ChatRoomCall } from "../proto.gen";
 import { Avatar } from "../kit/avatar";
 import { Button } from "../kit/button";
 import { control } from "../controls";
@@ -60,13 +61,14 @@ export function useInCall(room: string | undefined): boolean {
   return !!room && call?.room === room;
 }
 
-/** The room head's 📞: starts or joins `room`'s call; `on` is how many
- * people control says are in it now. In it, says so. Chat's binds `p`
- * (`chat.call`); a head elsewhere (an issue's, a board's, the agent
- * panel's) has no key of its own (`keyed`), and its look is its head's
- * (`class`). */
-export function CallButton({ room, on, keyed = true, class: cls = "bar-btn sq" }: { room: string; on: number; keyed?: boolean; class?: string }) {
+/** The room head's 📞: starts or joins `room`'s call; `now` is who control
+ * says is in it now (Arugula #2016), people and characters, counted before
+ * you join. In it, says so. Chat's binds `p` (`chat.call`); a head
+ * elsewhere (an issue's, a board's, the agent panel's) has no key of its
+ * own (`keyed`), and its look is its head's (`class`). */
+export function CallButton({ room, now, keyed = true, class: cls = "bar-btn sq" }: { room: string; now: ChatRoomCall; keyed?: boolean; class?: string }) {
   const call = useCall();
+  const on = now.people.length + (now.characters?.length ?? 0);
   const here = call?.room === room && call.phase !== "ended";
   useBinding(keyed ? { ...control("chat.call"), run: () => void joinCall(room) } : null, [room, keyed]);
   const label = here ? "In the call" : on ? `Join the call (${on} in it)` : "Start a call";

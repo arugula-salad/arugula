@@ -2446,9 +2446,14 @@ sessions: Array<string>, };
 export type ChatRoomCall = { 
 /**
  * Who's in it now, by account, each once however many tabs or devices
- * they joined from. Empty: nobody's on a call here.
+ * they joined from (Arugula #2016). Empty: nobody's on a call here.
  */
-people: Array<string>, };
+people: Array<string>, 
+/**
+ * The characters in it now (`chr_…`, Arugula #2002, #2016), each once.
+ * Never its transcriber. Empty from a server before it.
+ */
+characters?: Array<string>, };
 
 /**
  * `PATCH /api/chat/rooms/{id}`: a channel renamed or archived, by its

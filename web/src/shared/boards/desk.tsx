@@ -300,7 +300,7 @@ export function LeadPanel({ view, id, phone, write }: { view: BoardView; id: str
     <Panel
       label="The board's lead"
       head={head}
-      tools={room?.call ? <CallButton room={room.id} on={room.call.people.length} keyed={false} class="k-panel-tool" /> : undefined}
+      tools={room?.call ? <CallButton room={room.id} now={room.call} keyed={false} class="k-panel-tool" /> : undefined}
       lede={room && inCall ? <CallBar room={room.id} /> : undefined}
     >
       <LeadThread {...thread} phone={phone} write={write} name={lead ? "the lead" : "the board's thread"} />
