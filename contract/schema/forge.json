@@ -375,7 +375,7 @@
       "type": "object"
     },
     "CallStopAsk": {
-      "description": "`calls.stop` (Arugula #1922).",
+      "description": "`calls.stop` (Arugula #1922), and `calls.quiet` (#2002).",
       "properties": {
         "lease": {
           "type": "string"
@@ -387,6 +387,70 @@
       "required": [
         "room",
         "lease"
+      ],
+      "type": "object"
+    },
+    "CallTalkAsk": {
+      "description": "`calls.talk` (Arugula #2002): the room whose call a character joins, and\nwhich character, as control found it running on this machine.",
+      "properties": {
+        "by": {
+          "description": "Who added it: their account.",
+          "type": "string"
+        },
+        "character": {
+          "description": "The character, `chr_…`.",
+          "type": "string"
+        },
+        "hint": {
+          "default": [],
+          "description": "As [`CallTranscribeAsk::hint`].",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "lease": {
+          "description": "The call's lease, now this machine's: as [`CallTranscribeAsk::lease`].",
+          "type": "string"
+        },
+        "paused": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallPause"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As [`CallTranscribeAsk::paused`]: while it's paused, the character\nhears nothing either."
+        },
+        "room": {
+          "description": "The chat room the call is on.",
+          "type": "string"
+        },
+        "session": {
+          "description": "Its session's name here, which leads its home in that zone.",
+          "type": "string"
+        },
+        "voice": {
+          "description": "Its owner's pick of its voice (a voice id, `kokoro:bm_george`); none\nfor its template's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zone": {
+          "description": "The zone its session serves the room in: `team:…` or `account:…`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "room",
+        "lease",
+        "character",
+        "zone",
+        "session",
+        "by"
       ],
       "type": "object"
     },
@@ -745,6 +809,34 @@
           "properties": {
             "op": {
               "const": "calls.stop",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CallTalkAsk",
+          "description": "Bring a character onto a room's call (Arugula #2002, aru-146):\nsomeone added it, and control moved the call's lease to this\nmachine, which runs that character's session in the room's zone.\nThe daemon's worker transcribes the call as for `calls.transcribe`,\nand its talker joins with the character's own token\n([`crate::chat::agent_room_call`]) to speak as it when it's\naddressed. If this machine already transcribes the call, the running\nworker takes the new lease and starts talking. It answers `done`\nonce the worker is starting, `cant` with why when it won't (the\ncharacter doesn't run here, or nothing here transcribes); control\nthen gives the lease back. Only a daemon that listed it\n([`TALK_OPS`]) is asked.",
+          "properties": {
+            "op": {
+              "const": "calls.talk",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CallStopAsk",
+          "description": "Take the character off a room's call (Arugula #2002): someone\nremoved it. Its talker leaves; the worker goes on transcribing under\nthe same lease. It answers `done`, also when no talker was on.",
+          "properties": {
+            "op": {
+              "const": "calls.quiet",
               "type": "string"
             }
           },
