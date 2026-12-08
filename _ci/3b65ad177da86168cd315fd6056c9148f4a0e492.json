@@ -1,0 +1,141 @@
+{
+  "schema": 1,
+  "commit": "3b65ad177da86168cd315fd6056c9148f4a0e492",
+  "branch": "main",
+  "state": "pending",
+  "at": "2026-12-08T03:48:05Z",
+  "phases": {
+    "lint": {
+      "verdict": "pass",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "lint",
+          "id": 147189222727,
+          "conclusion": "success",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/47980760245/job/147189222727"
+        },
+        {
+          "name": "changes",
+          "id": 147189223146,
+          "conclusion": "success",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/47980760245/job/147189223146"
+        },
+        {
+          "name": "suite-changed",
+          "id": 147189222932,
+          "conclusion": "success",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/47980760342/job/147189222932"
+        }
+      ]
+    },
+    "build": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "build",
+          "id": 147190872862,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/47980760245/job/147190872862"
+        },
+        {
+          "name": "static",
+          "id": 147190872879,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/47980760245/job/147190872879"
+        },
+        {
+          "name": "clippy",
+          "id": 147190872819,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/47980760245/job/147190872819"
+        }
+      ]
+    },
+    "test": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "test",
+          "id": 147190872763,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/47980760245/job/147190872763"
+        },
+        {
+          "name": "test-2",
+          "id": 147190872848,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/47980760245/job/147190872848"
+        }
+      ]
+    },
+    "e2e": {
+      "verdict": "pass",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "e2e-image",
+          "id": 147190872827,
+          "conclusion": "success",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/47980760245/job/147190872827"
+        }
+      ]
+    },
+    "claims": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "desktop-xvfb",
+          "id": 147190872773,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/47980760245/job/147190872773"
+        }
+      ]
+    },
+    "macos": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "macos (test)",
+          "id": 147190872814,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/47980760245/job/147190872814"
+        }
+      ]
+    },
+    "windows": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "workspace",
+          "id": 147190163335,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/47980760342/job/147190163335"
+        },
+        {
+          "name": "workspace-clippy",
+          "id": 147190163436,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/47980760342/job/147190163436"
+        }
+      ]
+    },
+    "windows-desktop": {
+      "verdict": "pass",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "desktop",
+          "id": 147189870625,
+          "conclusion": "success",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/47980760351/job/147189870625"
+        }
+      ]
+    }
+  }
+}
