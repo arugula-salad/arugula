@@ -2974,9 +2974,23 @@
     "ChatRoomCall": {
       "description": "A room's voice call as the reader sees it ([`ChatRoom::call`]).",
       "properties": {
+        "characters": {
+          "description": "The characters in it now (`chr_…`, Arugula #2002, #2016), each once.\nNever its transcriber. Empty from a server before it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "names": {
+          "description": "Their names, `people`'s then `characters`', in order, so the call\nbutton says who's on before you join. Empty from a server before it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "people": {
           "default": [],
-          "description": "Who's in it now, by account, each once however many tabs or devices\nthey joined from. Empty: nobody's on a call here.",
+          "description": "Who's in it now, by account, each once however many tabs or devices\nthey joined from (Arugula #2016). Empty: nobody's on a call here.",
           "items": {
             "type": "string"
           },

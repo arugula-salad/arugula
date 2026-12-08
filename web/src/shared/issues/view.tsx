@@ -289,7 +289,7 @@ export function IssueView({
         actions={
           <span class="issue-actions">
             {/* Its thread's call (Arugula #1921), where control says the reader may call. */}
-            {room?.call && <CallButton room={room.id} on={room.call.people.length} keyed={false} class="secondary small" />}
+            {room?.call && <CallButton room={room.id} now={room.call} keyed={false} class="secondary small" />}
             {writer && api.agent && issue.state === "open" && <AgentOnThis id={id} agent={api.agent} />}
             {writer &&
               (issue.state === "closed" ? (
