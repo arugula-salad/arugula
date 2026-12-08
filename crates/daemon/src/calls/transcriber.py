@@ -8,6 +8,13 @@
 #   "mlx-whisper==0.4.3; sys_platform == 'darwin' and platform_machine == 'arm64'",
 #   "faster-whisper==1.2.1; sys_platform != 'darwin' or platform_machine != 'arm64'",
 #   "anthropic>=0.40,<1",
+#   "mlx-audio==0.6.10; sys_platform == 'darwin' and platform_machine == 'arm64'",
+#   "misaki==0.9.4; sys_platform == 'darwin' and platform_machine == 'arm64'",
+#   "num2words==0.5.14; sys_platform == 'darwin' and platform_machine == 'arm64'",
+#   "spacy==3.8.18; sys_platform == 'darwin' and platform_machine == 'arm64'",
+#   "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl ; sys_platform == 'darwin' and platform_machine == 'arm64'",
+#   "phonemizer-fork==3.3.2; sys_platform == 'darwin' and platform_machine == 'arm64'",
+#   "espeakng-loader==0.2.4; sys_platform == 'darwin' and platform_machine == 'arm64'",
 # ]
 # ///
 """A voice call's transcriber (Arugula #1922, aru-146).
@@ -36,6 +43,9 @@ paused nothing is heard: frames are dropped before the VAD. The pause is
 in this participant's attributes (`paused`, `paused_by`) for every page.
 Each line also goes to the call as a text stream on `lk.transcription`,
 for the live panel.
+
+Only those messages go to stdout: anything else a package prints there
+goes to stderr with the logs.
 
 A character's talker (#2002) is a mode of this worker (`talker.py`): one
 more consumer of each line, and a connection of its own to speak.
@@ -76,9 +86,21 @@ def log(*a):
     print("transcriber:", *a, file=sys.stderr, flush=True)
 
 
+# The daemon's pipe: `keep_stdout` points stdout at stderr, so a package's
+# print (mlx-audio's) can't break a message.
+OUT = sys.stdout
+
+
+def keep_stdout():
+    global OUT
+    OUT = os.fdopen(os.dup(1), "w")
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+
+
 def say(msg):
-    sys.stdout.write(json.dumps(msg) + "\n")
-    sys.stdout.flush()
+    OUT.write(json.dumps(msg) + "\n")
+    OUT.flush()
 
 
 def now_ms():
@@ -106,6 +128,12 @@ class Stt:
             from faster_whisper import WhisperModel
 
             self.model = WhisperModel(WHISPER, device="cpu", compute_type="int8", cpu_threads=4)
+
+    async def run(self, f, *args):
+        """`f` off the event loop: on the GPU's one thread for mlx-whisper,
+        which Kokoro shares (`talker.GPU`)."""
+        pool = talking.GPU if self.kind != "fake" and self.model is None else None
+        return await asyncio.get_running_loop().run_in_executor(pool, f, *args)
 
     def warm(self):
         if self.kind != "fake":
@@ -266,7 +294,7 @@ class Transcriber:
             who, name, pcm, at, end, sid = await self.turns.get()
             self.busy = True
             try:
-                text = await asyncio.to_thread(self.stt.text, pcm, self.names())
+                text = await self.stt.run(self.stt.text, pcm, self.names())
             except Exception as e:  # one bad turn mustn't end the call's transcript
                 log(f"a turn failed: {e!r}")
                 continue
@@ -320,6 +348,7 @@ class Transcriber:
 
 
 async def main():
+    keep_stdout()
     first = sys.stdin.readline()
     if not first:
         return
@@ -329,7 +358,7 @@ async def main():
         return
     stt = Stt(join.get("stt") or "auto")
     vad_model = silero.VAD.load(min_silence_duration=0.5)
-    await asyncio.to_thread(stt.warm)
+    await stt.run(stt.warm)
     room = rtc.Room()
     await room.connect(join["url"], join["token"], rtc.RoomOptions(auto_subscribe=True))
     t = Transcriber(room, stt, vad_model, join.get("hint") or [], join.get("paused"))
