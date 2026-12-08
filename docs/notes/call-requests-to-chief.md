@@ -8,6 +8,5 @@ staff's own session as one post in the call's thread. Your own requests
 are done under its usual cards. Anyone else's become a card for you to
 confirm. Chief says "On it" at once, and says the session's reply at the
 next pause in the talk, for up to 10 minutes. A spoken "yes" never
-approves a card. Chief needs `ANTHROPIC_API_KEY` in the daemon's
-environment to hand requests on; without it, it only says it'll put them
-in the thread.
+approves a card. It works through Anthropic's API when `ANTHROPIC_API_KEY`
+is set in the daemon's environment, and through Claude Code otherwise.
