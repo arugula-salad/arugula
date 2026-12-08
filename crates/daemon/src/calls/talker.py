@@ -225,7 +225,7 @@ def tools_prompt(tools):
         args = ", ".join(f'"{k}": {v.get("description", "")}' for k, v in props.items())
         lines.append(f"- {t['name']}: {t.get('description', '')} Arguments: {{{args}}}")
     return (
-        "\n\nTOOLS you may call instead of answering:\n"
+        "\n\nTOOLS, only for a line that asks for something to be done (a question is answered in words, never with a tool):\n"
         + "\n".join(lines)
         + f"\nTo call one, your whole reply is one line: {TOOL_LINE} <name> <arguments as JSON>, "
         + f'such as {TOOL_LINE} act {{"request": "Record that we ship Thursday"}}. Nothing before or after it.'
@@ -880,7 +880,7 @@ def _tests():
             if said:
                 break
         assert said[-1]["type"] == "talker.act" and said[-1]["request"] == "file it", said
-        assert "TOOLS you may call" in t.llm.prompts[0]
+        assert "a question is answered in words, never with a tool" in t.llm.prompts[0]
         t.act_done({"type": "talker.act.done", "id": said[-1]["id"], "ok": True, "say": "On it."})
         await turn
         assert said[-1]["item"]["text"] == "On it.", said[-1]
