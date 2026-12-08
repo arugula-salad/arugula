@@ -768,7 +768,9 @@ class Talker:
         if warm:
             warm()
 
-    async def leave(self):
+    async def hang_up(self):
+        """Off the call (`talker.stop`, or the call's end): stop talking
+        and disconnect. Not `leave`, which leaves a request to the thread."""
         self.barge()
         close = getattr(self.llm, "close", None)
         if close:
@@ -1339,6 +1341,7 @@ def _tests():
         assert said[-1]["item"]["text"] != "Never said."
 
     asyncio.run(run())
+    _worker_tests()
 
     async def reads():
         """A read on demand (#2005): one read, one more LLM call, said."""
@@ -1561,6 +1564,77 @@ def _tests():
 
     asyncio.run(text())
     print("talker: ok")
+
+
+def _methods_once(path):
+    """Every class in `path` defines each method once: a second `def` of a
+    name hides the first (#2038: two `leave`s, one never called)."""
+    import ast
+
+    for node in ast.walk(ast.parse(open(path).read())):
+        if isinstance(node, ast.ClassDef):
+            names = [f.name for f in node.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            twice = {n for n in names if names.count(n) > 1}
+            assert not twice, f"{os.path.basename(path)}: {node.name} defines {sorted(twice)} twice"
+
+
+def _worker_tests():
+    """The worker's side of a talker (`transcriber.py`, when it's beside
+    this file): `quiet`, as `talker.stop` and a call's end run it, takes
+    the talker off the call. Its packages are stubbed: only `quiet` runs."""
+    import types
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    _methods_once(os.path.join(here, "talker.py"))
+    path = os.path.join(here, "transcriber.py")
+    if not os.path.exists(path):
+        return
+    _methods_once(path)
+
+    class Stub(types.ModuleType):
+        def __getattr__(self, name):
+            if name.startswith("__"):
+                raise AttributeError(name)
+            return sys.modules.get(f"{self.__name__}.{name}") or Stub(f"{self.__name__}.{name}")
+
+    saved = {}
+    for name in ["numpy", "livekit", "livekit.rtc", "livekit.agents", "livekit.agents.vad", "livekit.plugins", "livekit.plugins.silero"]:
+        saved[name] = sys.modules.get(name)
+        sys.modules[name] = Stub(name)
+    try:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("transcriber_under_test", path)
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
+    finally:
+        for name, mod in saved.items():
+            if mod is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = mod
+
+    async def run():
+        said = []
+        worker.say = said.append
+
+        class Room:
+            disconnected = False
+
+            async def disconnect(self):
+                self.disconnected = True
+
+        tr = worker.Transcriber.__new__(worker.Transcriber)
+        t = worker.talking.Talker({"name": "Chief"}, worker.talking.FakeLlm(), None, said.append)
+        t.room = room = Room()
+        tr.talker = t
+        await tr.quiet()  # a TypeError here fails the test, as it should
+        assert room.disconnected and t.room is None, "the talker left the room"
+        assert tr.talker is None and said == [{"type": "quiet"}], said
+        await tr.quiet()
+        assert said == [{"type": "quiet"}], "quiet twice says it once"
+
+    asyncio.run(run())
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["test"]:

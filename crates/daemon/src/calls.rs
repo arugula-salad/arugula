@@ -796,6 +796,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("talker.py");
         std::fs::write(&path, TALKER).unwrap();
+        // Beside it, the worker: its `quiet` runs too, with its packages stubbed.
+        std::fs::write(dir.join("transcriber.py"), SCRIPT).unwrap();
         let out = std::process::Command::new("python3").arg(&path).arg("test").output().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
