@@ -212,17 +212,6 @@ export function BoardPanel({
   /** A phone's Channel view (Arugula #1813): the board's side alone, its panel (Lead ⇄ channel) the screen's; Home's rows and New open on it. */
   const [asked] = useState(() => (phone && desk ? takeChannel(id) : undefined));
   const [channel, setChannel] = useState(!!asked);
-  useEffect(() => {
-    if (asked !== "write") return;
-    // Tell a board: into the channel's box, once its panel has drawn it.
-    let tries = 0;
-    const t = setInterval(() => {
-      const box = document.querySelector<HTMLElement>(".board-desk-side [data-kit=panel] textarea, [data-board-thread] textarea");
-      if (box) box.focus();
-      if (box || ++tries > 40) clearInterval(t);
-    }, 100);
-    return () => clearInterval(t);
-  }, []);
   /** The desk's tab now: the board's own (home), or one opened beside it. Only you switch it (Lift 5b): an agent's tab never becomes current. */
   const [tab, setTabNow] = useState(HOME);
   const setTab = (t: string) => (busyNow(), setTabNow(t));
@@ -855,7 +844,7 @@ export function BoardPanel({
             )}
           </section>
           <div class="board-desk-side">
-            <BoardSide view={view} id={id} phone={phone} peek={peek} onPeekClose={() => setPeek(null)} above={<BoardNeedsYou view={view} id={id} at={namedAsk?.ask?.id} tabs={layout.tabs} setTab={setTab} />} />
+            <BoardSide view={view} id={id} phone={phone} write={asked === "write"} peek={peek} onPeekClose={() => setPeek(null)} above={<BoardNeedsYou view={view} id={id} at={namedAsk?.ask?.id} tabs={layout.tabs} setTab={setTab} />} />
           </div>
         </div>
       </RowItems.Provider>

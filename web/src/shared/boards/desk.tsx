@@ -215,8 +215,10 @@ export function workerOf(r: BoardRow, board: string): PanelTarget | null {
 }
 
 /** The board's right third under Needs you (#1520): the agent panel, with ✦ and the board's tab (# channel first, ⇄ Lead 🔒), and `peek` (a card's worker, `j`/`k`) as a visitor; the board's thread alone where the page has no agent panel. */
-export function BoardSide({ view, id, phone, above, peek, onPeekClose }: { view: BoardView; id: string; phone: boolean; above: ComponentChildren; peek?: PanelTarget | null; onPeekClose?: () => void }) {
+export function BoardSide({ view, id, phone, above, peek, onPeekClose, write: asked }: { view: BoardView; id: string; phone: boolean; above: ComponentChildren; peek?: PanelTarget | null; onPeekClose?: () => void; write?: boolean }) {
   const AgentPanel = usePanel();
+  // Opened to write in (a phone's Tell a board, #1819): the channel's box takes focus as it opens, once; ⇄ lets it go.
+  const [write, setWrite] = useState(!!asked);
   const b = view.board;
   const lead = b.lead;
   // The channel first (#1617); ⇄ goes to the lead.
@@ -233,7 +235,7 @@ export function BoardSide({ view, id, phone, above, peek, onPeekClose }: { view:
     return () => void (live = false);
   }, [b.project, lead?.session, lead?.machine]);
   const leadT: PanelTarget | null = lead ? { kind: "agent", role: "lead", machine: lead.machine, session: lead.session, pane: lead.pane, board: b.id, title: b.title, label: "Lead 🔒", note: also.length ? `Also leads: ${also.join(", ")}` : undefined } : null;
-  const channelT: PanelTarget = { kind: "thread", room: b.id, title: `# ${b.title}` };
+  const channelT: PanelTarget = { kind: "thread", room: b.id, title: `# ${b.title}`, autofocus: write || undefined };
   const board = side === "lead" && leadT ? leadT : channelT;
   const boardKey = panelKey(board);
   /** The tab in front: the board's (its key), a peeked worker's, or the chief of staff (undefined). */
@@ -241,6 +243,7 @@ export function BoardSide({ view, id, phone, above, peek, onPeekClose }: { view:
   const flip = () => {
     const next = side === "lead" ? "channel" : "lead";
     setSide(next);
+    setWrite(false);
     setFront(panelKey(next === "lead" && leadT ? leadT : channelT));
   };
   // A worker peeked comes to the front; let go, the board's tab is.
@@ -249,7 +252,7 @@ export function BoardSide({ view, id, phone, above, peek, onPeekClose }: { view:
   if (!AgentPanel) return (
     <>
       {above}
-      <LeadPanel view={view} id={id} phone={phone} />
+      <LeadPanel view={view} id={id} phone={phone} write={write} />
     </>
   );
   const shown = front === undefined || front === boardKey || front === peekKey ? front : boardKey;
@@ -268,7 +271,7 @@ export function BoardSide({ view, id, phone, above, peek, onPeekClose }: { view:
 }
 
 /** The lead's panel where the page has no agent panel: who leads and where, then the board's thread, which its lead reads, with the box to write to it. */
-export function LeadPanel({ view, id, phone }: { view: BoardView; id: string; phone: boolean }) {
+export function LeadPanel({ view, id, phone, write }: { view: BoardView; id: string; phone: boolean; write?: boolean }) {
   const api = usePlatformApi();
   useSubscribe((fn) => chat.subscribe(fn));
   useSubscribe((fn) => api.ownPane?.watch(fn) ?? (() => {}), [api.ownPane]);
@@ -300,7 +303,7 @@ export function LeadPanel({ view, id, phone }: { view: BoardView; id: string; ph
       tools={room?.call ? <CallButton room={room.id} on={room.call.people.length} keyed={false} class="k-panel-tool" /> : undefined}
       lede={room && inCall ? <CallBar room={room.id} /> : undefined}
     >
-      <LeadThread {...thread} phone={phone} name={lead ? "the lead" : "the board's thread"} />
+      <LeadThread {...thread} phone={phone} write={write} name={lead ? "the lead" : "the board's thread"} />
     </Panel>
   );
 }
@@ -322,12 +325,12 @@ function useLeadRoom(id: string): { room: ChatRoom | null; error: string | null;
   return { room, error, on };
 }
 
-function LeadThread({ room, error, on, phone, name }: { room: ChatRoom | null; error: string | null; on: boolean | null; phone: boolean; name: string }): ComponentChildren {
+function LeadThread({ room, error, on, phone, name, write }: { room: ChatRoom | null; error: string | null; on: boolean | null; phone: boolean; name: string; write?: boolean }): ComponentChildren {
   if (on === false) return <p class="m-meta">The lead's thread comes with chat, which is off for you.</p>;
   if (!room) return <p class="m-meta">{error ? `The thread didn't load: ${error}` : "Loading the thread…"}</p>;
   return (
     <div class="chat-thread board-lead-thread" data-board-thread={room.id}>
-      <RoomBody key={room.id} room={room} phone={phone} embedded name={name} empty={{ title: "Nothing said to the lead yet.", why: "Everyone in the project reads it. Write @name to notify someone." }} />
+      <RoomBody key={room.id} room={room} phone={phone} embedded autofocus={write} name={name} empty={{ title: "Nothing said to the lead yet.", why: "Everyone in the project reads it. Write @name to notify someone." }} />
     </div>
   );
 }
