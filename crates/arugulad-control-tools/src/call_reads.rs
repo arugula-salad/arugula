@@ -283,13 +283,17 @@ impl Talker {
 
     /// The zone's digest, from `since` (ms) or its last hour.
     async fn read_digest(&self, r: &dyn Reads, since: Option<u64>, limit: u32) -> Result<Digest, String> {
-        let mut q = url::form_urlencoded::Serializer::new(String::new());
-        q.append_pair("project", &self.ask.project).append_pair("scope", SCOPE_ZONE);
-        q.append_pair("limit", &limit.to_string());
-        if let Some(s) = since {
-            q.append_pair("since", &s.to_string());
-        }
-        let d: Digest = get(r, &format!("{AGENT_DIGEST}?{}", q.finish())).await?;
+        // Finished before the read: the serializer isn't `Send`.
+        let query = {
+            let mut q = url::form_urlencoded::Serializer::new(String::new());
+            q.append_pair("project", &self.ask.project).append_pair("scope", SCOPE_ZONE);
+            q.append_pair("limit", &limit.to_string());
+            if let Some(s) = since {
+                q.append_pair("since", &s.to_string());
+            }
+            q.finish()
+        };
+        let d: Digest = get(r, &format!("{AGENT_DIGEST}?{query}")).await?;
         match d.zone.as_deref() {
             Some(z) if z == self.ask.zone => Ok(d),
             Some(z) => Err(format!("the digest read zone {z}, not this character's ({})", self.ask.zone)),
@@ -339,9 +343,11 @@ impl Talker {
                 item.rsplit_once('#').ok_or_else(|| format!("{item}: give #N, owner/repo#N, iss_… or fi_…"))?;
             let n = number(n).ok_or_else(|| format!("{item}: give #N, owner/repo#N, iss_… or fi_…"))?;
             self.in_zone(r, &self.ask.project, "this project").await?;
-            let mut q = url::form_urlencoded::Serializer::new(String::new());
-            q.append_pair("repo", repo).append_pair("limit", "200");
-            let path = format!("/api/projects/{}/items?{}", self.ask.project, q.finish());
+            let query = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("repo", repo)
+                .append_pair("limit", "200")
+                .finish();
+            let path = format!("/api/projects/{}/items?{query}", self.ask.project);
             let items: ForgeItems = get(r, &path).await?;
             let found = items.items.iter().find(|i| i.number == n && i.repo.as_deref() == Some(repo));
             found.map(|i| i.id.clone()).ok_or_else(|| format!("{item} isn't among {repo}'s latest in this project"))?

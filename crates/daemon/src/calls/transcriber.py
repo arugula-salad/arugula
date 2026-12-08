@@ -7,6 +7,7 @@
 #   "numpy>=2,<3",
 #   "mlx-whisper==0.4.3; sys_platform == 'darwin' and platform_machine == 'arm64'",
 #   "faster-whisper==1.2.1; sys_platform != 'darwin' or platform_machine != 'arm64'",
+#   "anthropic>=0.40,<1",
 # ]
 # ///
 """A voice call's transcriber (Arugula #1922, aru-146).
@@ -21,9 +22,11 @@ silero finds the turns, and Whisper `small.en` transcribes each, with the
 call's names as a hint (mlx-whisper on an Apple GPU, faster-whisper on a
 CPU elsewhere). Audio is kept in memory for one turn and never written.
 
-In: `join` {url, token, hint, paused, stt}; `stop`.
+In: `join` {url, token, hint, paused, stt}; `stop`; and for a talker,
+`talker.start`, `talker.stop` and `talker.read.done` (below).
 Out: `joined`; `item` {item: a TranscriptItem}; `people` {people}; `leaving`
-{why}; `error` {error}.
+{why}; `error` {error}; and a talker's `talking`, `quiet` and
+`talker.read`.
 
 Anyone on the call (a person's join) may pause it with a data packet on
 `transcript.control`, `{"pause": true}`, and resume it with `false`. While
@@ -32,8 +35,14 @@ in this participant's attributes (`paused`, `paused_by`) for every page.
 Each line also goes to the call as a text stream on `lk.transcription`,
 for the live panel.
 
-A talker (#2002) will be a mode of this worker: one more consumer of each
-turn, and a connection of its own to speak.
+A character's talker (#2002) is a mode of this worker (`talker.py`): one
+more consumer of each line, and a connection of its own to speak.
+`talker.start` {url, token (the character's), name, names, character,
+owner, voice, prefix (its pack, #2004), tools (its reads, #2005), llm,
+speaker} turns it on, at join or later, and `talker.stop` off; the
+transcript goes on either way. Its own track isn't transcribed: it writes
+its lines itself. Push-to-ask is a person's data packet on `ptt`. While
+transcription is paused, the talker hears nothing either.
 """
 
 import asyncio
@@ -46,6 +55,9 @@ import numpy as np
 from livekit import rtc
 from livekit.agents import vad
 from livekit.plugins import silero
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import talker as talking  # noqa: E402
 
 SR = 16000
 CONTROL_TOPIC = "transcript.control"
@@ -130,11 +142,12 @@ class Transcriber:
         self.turns = asyncio.Queue()  # (who, name, pcm, at, end, track sid), in the order they ended
         self.segment = 0
         self.busy = False  # a turn is being transcribed
+        self.talker = None  # a character's talker, when one is on
 
     def names(self):
         names = list(self.hint)
         for p in self.room.remote_participants.values():
-            if p.name and whose(p)["kind"] != "transcriber" and p.name not in names:
+            if p.name and whose(p)["kind"] not in ("transcriber", "character") and p.name not in names:
                 names.append(p.name)
         return ", ".join(names) + "." if names else ""
 
@@ -172,10 +185,18 @@ class Transcriber:
         )
 
     def on_data(self, pkt: rtc.DataPacket):
-        if pkt.topic != CONTROL_TOPIC or not pkt.participant:
+        if not pkt.participant or pkt.topic not in (CONTROL_TOPIC, talking.PTT_TOPIC):
             return
         by = whose(pkt.participant)
-        if by["kind"] != "account":  # only a person pauses
+        if by["kind"] != "account":  # only a person pauses, or asks
+            return
+        if pkt.topic == talking.PTT_TOPIC:
+            try:
+                state = json.loads(pkt.data).get("state")
+            except (ValueError, AttributeError):
+                return
+            if self.talker and not self.paused:
+                self.talker.ptt(by["id"], state)
             return
         try:
             pause = bool(json.loads(pkt.data)["pause"])
@@ -194,7 +215,7 @@ class Transcriber:
     def on_track(self, track, pub, participant):
         if (
             track.kind == rtc.TrackKind.KIND_AUDIO
-            and whose(participant)["kind"] != "transcriber"
+            and whose(participant)["kind"] not in ("transcriber", "character")
             and track.sid not in self.listening
         ):
             self.listening.add(track.sid)
@@ -215,6 +236,8 @@ class Transcriber:
 
         asyncio.ensure_future(pump())
         async for ev in vs:
+            if ev.type == vad.VADEventType.START_OF_SPEECH and self.talker and not self.paused:
+                self.talker.barge()  # anyone talking over the talker stops it
             if ev.type != vad.VADEventType.END_OF_SPEECH or self.paused:
                 continue
             pcm = np.concatenate([np.frombuffer(f.data, dtype=np.int16) for f in ev.frames])
@@ -241,6 +264,8 @@ class Transcriber:
                 continue
             line = {"kind": "line", "speaker": who, "name": name, "text": text, "at": at, "end": end}
             say({"type": "item", "item": line})
+            if self.talker:
+                asyncio.ensure_future(self.talker.heard(who, name, text))
             self.segment += 1
             try:
                 await self.room.local_participant.send_text(
@@ -254,6 +279,31 @@ class Transcriber:
                 )
             except Exception as e:
                 log(f"the live line didn't go: {e!r}")
+
+
+    async def talk(self, start):
+        """A character's talker joins the call (`talker.start`)."""
+        await self.quiet()
+        t = talking.Talker(
+            start,
+            talking.llm_of(start.get("llm") or "auto", start.get("prefix") or ""),
+            talking.speaker_of(start.get("speaker") or "auto", start.get("voice")),
+            say,
+        )
+        await t.join(start["url"], start["token"])
+        for n in [start.get("name"), *start.get("names", [])]:
+            if n and n not in self.hint:
+                self.hint.append(n)
+        self.talker = t
+        say({"type": "talking", "llm": t.llm.name, "speaker": t.speaker.name if t.speaker else "none"})
+        log(f"{t.name} is on the call: llm={t.llm.name} speaker={t.speaker.name if t.speaker else 'none'}")
+
+    async def quiet(self):
+        """The talker leaves (`talker.stop`); transcribing goes on."""
+        t, self.talker = self.talker, None
+        if t is not None:
+            await t.leave()
+            say({"type": "quiet"})
 
 
 async def main():
@@ -277,6 +327,12 @@ async def main():
     stop = asyncio.Event()
     why = "stopped"
 
+    async def start_talking(msg):
+        try:
+            await t.talk(msg)
+        except Exception as e:
+            say({"type": "error", "error": f"the talker didn't join: {e!r}"})
+
     async def read():
         loop = asyncio.get_running_loop()
         while True:
@@ -287,8 +343,15 @@ async def main():
                 msg = json.loads(line)
             except ValueError:
                 continue
-            if msg.get("type") == "stop":
+            kind = msg.get("type")
+            if kind == "stop":
                 break
+            if kind == "talker.start":
+                asyncio.ensure_future(start_talking(msg))
+            elif kind == "talker.stop":
+                asyncio.ensure_future(t.quiet())
+            elif kind == "talker.read.done" and t.talker:
+                t.talker.read_done(msg)
         stop.set()
 
     asyncio.ensure_future(read())
@@ -312,6 +375,7 @@ async def main():
     deadline = time.monotonic() + 10
     while (t.busy or not t.turns.empty()) and time.monotonic() < deadline:
         await asyncio.sleep(0.2)
+    await t.quiet()
     say({"type": "leaving", "why": why})
     await room.disconnect()
 

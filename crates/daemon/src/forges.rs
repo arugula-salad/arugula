@@ -200,6 +200,9 @@ pub fn ops_message(state_dir: &std::path::Path) -> tokio::sync::watch::Receiver<
     if crate::calls::can(state_dir) {
         ops.ops.extend(arugula_control_wire::forge::CALL_OPS.iter().map(|s| (*s).to_owned()));
     }
+    if crate::calls::can_talk(state_dir) {
+        ops.ops.extend(arugula_control_wire::forge::TALK_OPS.iter().map(|s| (*s).to_owned()));
+    }
     tokio::sync::watch::channel(serde_json::to_string(&ops).ok()).1
 }
 
@@ -242,9 +245,8 @@ pub fn op_from_control(app: &Arc<App>, text: &str, answers: &tokio::sync::mpsc::
             DaemonOp::Checkouts(c) => crate::approvals::checkouts(&app, &c).await,
             DaemonOp::CallTranscribe(a) => crate::calls::transcribe(&app, a).await,
             DaemonOp::CallStop(a) => crate::calls::stop(&a),
-            // This build lists no TALK_OPS, so control never asks them; the
-            // talker comes with Arugula #2002's daemon part.
-            DaemonOp::CallTalk(_) | DaemonOp::CallQuiet(_) => OpAnswer::Unknown,
+            DaemonOp::CallTalk(a) => crate::calls::talk(&app, a).await,
+            DaemonOp::CallQuiet(a) => crate::calls::quiet(&a),
         };
         let _ = answers.send(serde_json::to_string(&OpDone::new(ask.id, answer)).unwrap_or_default());
     });
