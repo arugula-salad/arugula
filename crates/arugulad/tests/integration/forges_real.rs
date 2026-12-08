@@ -822,9 +822,7 @@ fn gitlab_live_updates_make_a_real_hook_the_forge_delivers_to() {
     // queued on its 5 threads, and never retries: #2039, late by more than
     // 30s. So wait on GitLab's own log of the delivery, then on the block.
     let delivered = || {
-        gl.gl_deliveries(mr.project, hook)
-            .ok()
-            .and_then(|log| log.into_iter().find(|e| e["trigger"] == "note_hooks"))
+        gl.gl_deliveries(mr.project, hook).ok().and_then(|log| log.into_iter().find(|e| e["trigger"] == "note_hooks"))
     };
     let log = || format!("; GitLab's delivery log: {:?}", gl.gl_deliveries(mr.project, hook));
     until_or("GitLab to deliver the note", 180, || delivered().is_some(), log);
