@@ -3,7 +3,7 @@
   "commit": "80b039bc1850459e2112e884a58408e7719eaf02",
   "branch": "main",
   "state": "green",
-  "at": "2026-12-08T15:53:18Z",
+  "at": "2026-12-08T15:54:57Z",
   "phases": {
     "lint": {
       "verdict": "pass",
@@ -203,9 +203,9 @@
       "runs": [
         {
           "name": "desktop",
-          "id": 147585046427,
+          "id": 147593197912,
           "conclusion": "skipped",
-          "url": "https://github.com/arugula-salad/arugula/actions/runs/48096749763/job/147585046427"
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/48099058394/job/147593197912"
         }
       ]
     }
