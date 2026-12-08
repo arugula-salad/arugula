@@ -178,9 +178,65 @@ pub async fn linked(st: &ForgeState) -> bool {
 /// does when control asks: the run ops (M211), the hosted ones (Arugula
 /// #209), the agents' (#394), the projects' (Arugula #992), and the
 /// forge's when it's built; and the calls' (Arugula #1922) while this
-/// machine transcribes them, as of connecting: a flag turned on later is
-/// listed at the next.
+/// machine transcribes them. Sent on connecting and again whenever the list
+/// changes (Arugula #2025): at once when a flag is set here or control's
+/// flags arrive ([`flags_changed`]); within [`OPS_EVERY`] when the flags'
+/// files change otherwise (`arugulad flags` writes the file itself); and
+/// within [`UV_EVERY`] when `uv` comes or goes. Control takes the latest
+/// list as the machine's.
 pub fn ops_message(state_dir: &std::path::Path) -> tokio::sync::watch::Receiver<Option<String>> {
+    let (tx, rx) = tokio::sync::watch::channel(ops_text(state_dir));
+    let dir = state_dir.to_owned();
+    crate::task::spawn(async move {
+        let mut stamp = flags_stamp(&dir);
+        let mut read_at = std::time::Instant::now();
+        loop {
+            let flags = FLAGS_CHANGED.notified();
+            let told = tokio::select! {
+                () = tx.closed() => return,
+                () = flags => true,
+                () = tokio::time::sleep(OPS_EVERY) => false,
+            };
+            // A tick reads the list again only if a flags file changed or
+            // `uv` is due a look: otherwise it costs two stats.
+            let now_stamp = flags_stamp(&dir);
+            if !told && now_stamp == stamp && read_at.elapsed() < UV_EVERY {
+                continue;
+            }
+            (stamp, read_at) = (now_stamp, std::time::Instant::now());
+            let now = ops_text(&dir);
+            tx.send_if_modified(|was| {
+                let changed = *was != now;
+                *was = now;
+                changed
+            });
+        }
+    });
+    rx
+}
+
+/// How often the flags' files are looked at when nothing said they changed.
+const OPS_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How often the ops list is read again regardless, for `uv` coming or
+/// going.
+const UV_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// When the flags' files were last written, as far as a stat says.
+fn flags_stamp(dir: &std::path::Path) -> [Option<std::time::SystemTime>; 2] {
+    use arugula_proto::flags::{CONTROL_FILE, FILE};
+    [FILE, CONTROL_FILE].map(|f| std::fs::metadata(dir.join(f)).and_then(|m| m.modified()).ok())
+}
+
+static FLAGS_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// A Labs flag may have changed here: control hears the ops list again if
+/// it did ([`ops_message`]).
+pub fn flags_changed() {
+    FLAGS_CHANGED.notify_waiters();
+}
+
+fn ops_text(state_dir: &std::path::Path) -> Option<String> {
     let mut ops = arugula_control_wire::forge::Ops {
         ops: if built() {
             arugula_control_wire::forge::Ops::ours().ops
@@ -203,7 +259,7 @@ pub fn ops_message(state_dir: &std::path::Path) -> tokio::sync::watch::Receiver<
     if crate::calls::can_talk(state_dir) {
         ops.ops.extend(arugula_control_wire::forge::TALK_OPS.iter().map(|s| (*s).to_owned()));
     }
-    tokio::sync::watch::channel(serde_json::to_string(&ops).ok()).1
+    serde_json::to_string(&ops).ok()
 }
 
 /// `docs.list` (Arugula #1023): the library's Docs, read off the runtime.
