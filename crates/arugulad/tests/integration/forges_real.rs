@@ -172,23 +172,64 @@ esac
     }
 
     /// A webhook base the forge's container reaches the daemon by: its
-    /// [`hook_door`].
-    fn hook_base(&self, d: &Daemon) -> String {
-        format!("http://{}:{}", self.hook_host, hook_door(d.port))
+    /// [`hook_door`], on the host's address that `host.docker.internal` is
+    /// in the container. On Linux that's the bridge's gateway, read from
+    /// the container's /etc/hosts (compose's `host-gateway`); `None` when
+    /// it can't be found, and the door isn't opened anywhere wider.
+    fn hook_base(&self, d: &Daemon) -> Option<String> {
+        let ip = if cfg!(target_os = "linux") {
+            let hosts = self.exec(&["cat", "/etc/hosts"]).ok()?;
+            hosts.lines().find_map(|l| {
+                let mut w = l.split_whitespace();
+                let ip = w.next()?.parse::<std::net::IpAddr>().ok()?;
+                w.any(|n| n == self.hook_host).then_some(ip)
+            })?
+        } else {
+            // Docker Desktop's host.docker.internal reaches the host's loopback.
+            std::net::Ipv4Addr::LOCALHOST.into()
+        };
+        Some(format!("http://{}:{}", self.hook_host, hook_door(ip, d.port)))
+    }
+
+    /// A command in the forge's container: its output, or what went wrong.
+    fn exec(&self, cmd: &[&str]) -> Result<String, String> {
+        let dir = std::env::var_os("ARUGULA_TESTNET_FORGES").ok_or("no stack dir")?;
+        let compose = PathBuf::from(dir).join("../compose.yaml");
+        let o = Command::new("docker")
+            .args(["compose", "-f"])
+            .arg(&compose)
+            .args(["--profile", self.kind, "exec", "-T", self.kind])
+            .args(cmd)
+            .output()
+            .map_err(|e| format!("docker: {e}"))?;
+        let out = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+        let err = String::from_utf8_lossy(&o.stderr).trim().to_owned();
+        if o.status.success() { Ok(out) } else { Err(format!("{}: {out}{err}", o.status)) }
+    }
+
+    /// The hook base, or why a live test can't run here: skipped, loudly,
+    /// rather than opening the door on every interface.
+    fn hook_base_or_skip(&self, d: &Daemon) -> Option<String> {
+        let base = self.hook_base(d);
+        if base.is_none() {
+            eprintln!(
+                "!!! SKIPPED: no address for {} in the {} container's /etc/hosts, so no door for its webhook !!!",
+                self.hook_host, self.kind
+            );
+        }
+        base
     }
 }
 
-/// A door to the daemon's hook routes on every interface, for a forge's
-/// container: a test daemon listens on loopback, which Docker Desktop's
+/// A door to the daemon's hook routes on `ip`, for a forge's container: a
+/// test daemon listens on loopback, which Docker Desktop's
 /// host.docker.internal reaches but Linux's host-gateway (the bridge's
 /// address) never does, so on CI every delivery was refused (#2039). Each
 /// connection carries one `POST /api/forge/hooks/…` to the daemon and
 /// closes; anything else is refused, so nothing but a signed delivery gets
-/// in from the network.
-fn hook_door(port: u16) -> u16 {
-    // Docker Desktop reaches loopback: on a Mac the door stays there.
-    let at = if cfg!(target_os = "linux") { "0.0.0.0:0" } else { "127.0.0.1:0" };
-    let l = std::net::TcpListener::bind(at).unwrap();
+/// in from the bridge.
+fn hook_door(ip: std::net::IpAddr, port: u16) -> u16 {
+    let l = std::net::TcpListener::bind((ip, 0)).unwrap();
     let door = l.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for s in l.incoming().flatten() {
@@ -567,7 +608,7 @@ fn forgejo_live_updates_make_a_real_hook_the_forge_delivers_to() {
     // Polls a minute apart: anything sooner came through the hook.
     let mut d = fj.daemon(&dir, AUTHOR, &[("ARUGULA_FORGE_POLL_MS", "60000,60000")]);
     d.stop();
-    let base = fj.hook_base(&d);
+    let Some(base) = fj.hook_base_or_skip(&d) else { return };
     d.set_env("ARUGULA_FORGE_HOOK_BASE", &base);
     d.start();
     let block = open(&d, json!({ "pr": pr.url }));
@@ -723,28 +764,6 @@ impl Real {
         }
     }
 
-    /// A command in the GitLab container, for a failure to say what GitLab
-    /// sees: its output, or why it couldn't run.
-    fn gl_exec(&self, cmd: &[&str]) -> String {
-        let Some(dir) = std::env::var_os("ARUGULA_TESTNET_FORGES") else { return "no stack dir".into() };
-        let compose = PathBuf::from(dir).join("../compose.yaml");
-        let out = Command::new("docker")
-            .args(["compose", "-f"])
-            .arg(&compose)
-            .args(["--profile", "gitlab", "exec", "-T", "gitlab"])
-            .args(cmd)
-            .output();
-        match out {
-            Ok(o) => format!(
-                "{} {}{}",
-                o.status,
-                String::from_utf8_lossy(&o.stdout).trim(),
-                String::from_utf8_lossy(&o.stderr).trim()
-            ),
-            Err(e) => format!("docker: {e}"),
-        }
-    }
-
     /// A real `glab` logged in as `user` with its token, as `glab auth
     /// login` leaves it; `false` when there's no glab here.
     fn glab_login(&self, dir: &Path, user: &str) -> bool {
@@ -889,7 +908,7 @@ fn gitlab_live_updates_make_a_real_hook_the_forge_delivers_to() {
     // Polls ten minutes apart: the note can only come through the hook.
     let mut d = gl.gl_daemon(&dir, AUTHOR, &[("ARUGULA_FORGE_POLL_MS", "600000,600000")]);
     d.stop();
-    let base = gl.hook_base(&d);
+    let Some(base) = gl.hook_base_or_skip(&d) else { return };
     d.set_env("ARUGULA_FORGE_HOOK_BASE", &base);
     d.start();
     let block = open(&d, json!({ "pr": mr.url }));
@@ -928,9 +947,9 @@ fn gitlab_live_updates_make_a_real_hook_the_forge_delivers_to() {
     let status = e["response_status"].to_string().trim_matches('"').to_owned();
     assert!(
         status == "200",
-        "GitLab's delivery got {status}; from GitLab's container: {}; GitLab says: {}",
-        gl.gl_exec(&["curl", "-sS", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}", "-X", "POST", url]),
-        gl.gl_exec(&[
+        "GitLab's delivery got {status}; from GitLab's container: {:?}; GitLab says: {:?}",
+        gl.exec(&["curl", "-sS", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}", "-X", "POST", url]),
+        gl.exec(&[
             "gitlab-rails",
             "runner",
             "WebHookLog.order(:id).last(3).each { |l| puts [l.response_status, l.internal_error_message].inspect }",
@@ -955,7 +974,7 @@ fn gitlab_live_updates_make_a_real_hook_the_forge_delivers_to() {
 #[test]
 fn the_hook_door_lets_only_a_hook_delivery_through() {
     let daemon = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let door = hook_door(daemon.local_addr().unwrap().port());
+    let door = hook_door(std::net::Ipv4Addr::LOCALHOST.into(), daemon.local_addr().unwrap().port());
     let send = |req: &str| {
         let mut s = TcpStream::connect(("127.0.0.1", door)).unwrap();
         s.write_all(req.as_bytes()).unwrap();
