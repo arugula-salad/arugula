@@ -1,9 +1,10 @@
 // An owner's settings (Arugula #897): Settings' Team and billing scope
 // (Arugula #1104), a team's at `/settings/team/:team`, Personal's at
 // `/settings/team/personal` (they were `/t/:team/settings` and
-// `/settings/personal`). Its six sections, as every scope's are, in a flat
+// `/settings/personal`). Its sections, as every scope's are, in a flat
 // list (and Teams on Personal's, for an account in none, #1825): Members, Machines (../settings/owner-machines), Chat (the team's
-// chat on or off, and its owners-only switches), Plan and billing, Project
+// chat on or off, and its owners-only switches), Calls (its owners' alone,
+// ../settings/calls, Arugula #1924), Plan and billing, Project
 // defaults (what every project starts with, its default project first) and
 // Labs. Members
 // and Machines change in place on control's word (aru-141), and Labs' flags
@@ -37,6 +38,7 @@ import { openNewTeam } from "../new-team";
 import { useHoldLeaving } from "../router";
 import { runs, type HostedWorkspace } from "../runs";
 import { controlOrigin, session, type PlatformProject } from "../session";
+import { OwnerCalls } from "../settings/calls";
 import { TeamChat } from "../settings/chat-alerts";
 import { ControlRow, OwnerMachines } from "../settings/owner-machines";
 import { PlanAndBilling } from "../settings/plan";
@@ -117,6 +119,7 @@ export function OwnerSettings({ owner }: { owner: string }) {
       {team && <Members owner={owner} name={name} role={role} members={team.members} />}
       <OwnerMachines owner={owner} name={name} role={role} />
       {team && <TeamChat team={owner} name={name} role={role} />}
+      <OwnerCalls owner={owner} name={name} role={role} />
       <PlanAndBilling team={team ? owner : undefined} />
       <ProjectDefaults owner={owner} name={name} projects={projects} role={role} />
       <Labs owner={owner} name={name} />
