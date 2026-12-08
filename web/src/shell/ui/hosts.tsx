@@ -24,9 +24,18 @@ function seen(name: string): string {
 }
 
 let fleet: Fleet | null = null;
+const fleetSet = new Set<() => void>();
 /** M25: every host's summary connection, for what the menu says of each. */
 export function setFleet(f: Fleet) {
   fleet = f;
+  for (const fn of [...fleetSet]) fn();
+}
+
+/** Hear the fleet being set, as `fleet.subscribe` can't before there is
+ * one (Arugula #2018). */
+export function onFleetSet(fn: () => void): () => void {
+  fleetSet.add(fn);
+  return () => void fleetSet.delete(fn);
 }
 
 /** The fleet, if this page has one (#78: every host's conversations). */
