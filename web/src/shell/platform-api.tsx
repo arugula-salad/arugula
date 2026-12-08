@@ -13,9 +13,9 @@ import { whatItDoes } from "./fleet-model";
 import { isThisMachine } from "./this-machine";
 import { openDoc } from "./ui/docs-route";
 import { openPlatform, platformHref } from "./platform-links";
-import { getFleet } from "./ui/hosts";
+import { getFleet, onFleetSet } from "./ui/hosts";
 import { LiveSlot } from "./ui/panes/live-slot";
-import { getSignedIn } from "./signed-in";
+import { getSignedIn, onSignedInSet } from "./signed-in";
 import { openChat, openChatView, openRoom } from "./ui/place-links";
 import { closeRoomDrawer } from "./ui/threads";
 import type { PaneQuote } from "../shared/chat-store";
@@ -51,9 +51,18 @@ function build(client: Client): PlatformApi {
   };
   return {
     teams: () => getSignedIn()?.teams ?? [],
+    // The fleet and who's signed in may be set after this subscribes, or
+    // set again: it follows the ones there are (Arugula #2018).
     subscribe(fn) {
-      const offs = [getFleet()?.subscribe(fn), getSignedIn()?.subscribe(fn)];
-      return () => offs.forEach((off) => off?.());
+      let offs: (() => void)[] = [];
+      const follow = () => {
+        offs.forEach((off) => off());
+        offs = [getFleet()?.subscribe(fn), getSignedIn()?.subscribe(fn)].filter((off): off is () => void => !!off);
+      };
+      follow();
+      const set = () => (follow(), fn());
+      const sets = [onFleetSet(set), onSignedInSet(set)];
+      return () => [...sets, ...offs].forEach((off) => off());
     },
     toast,
     // Chat is on the platform page: these open it there.
