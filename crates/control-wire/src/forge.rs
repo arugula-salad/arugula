@@ -223,8 +223,9 @@ pub const CALL_OPS: &[&str] = &["calls.transcribe", "calls.stop"];
 /// worker.
 pub const TALK_OPS: &[&str] = &["calls.talk", "calls.quiet"];
 
-/// `{"t": "ops", "ops": [...]}`, daemon to control, on connecting: the
-/// [`DaemonOp`]s it knows. A daemon that never says knows none, and control
+/// `{"t": "ops", "ops": [...]}`, daemon to control, on connecting and
+/// again whenever the list changes (Arugula #2025): the [`DaemonOp`]s it
+/// knows, the latest list replacing the one before. A daemon that never says knows none, and control
 /// answers [`OpAnswer::Unknown`] for it without asking.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
