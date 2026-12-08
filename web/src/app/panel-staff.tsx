@@ -26,7 +26,8 @@
 
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
-import { chat } from "../shared/chat-store";
+import { call, chat } from "../shared/chat-store";
+import { charactersOf, COS, learnVoice, subscribeCharacters, voiceChoices } from "../shared/characters";
 import { platformFetch } from "../shared/maintenance";
 import { Button } from "../shared/kit/button";
 import { Surface } from "../shared/kit/surface";
@@ -336,5 +337,36 @@ export function useStaffRestart(project: string, fleet: Fleet, hostedIn: (id: st
         <StaffAfter s={s} />
       </div>
     ) : null;
+  return { item, card };
+}
+
+/** Voice (Arugula #2008), in the chief of staff's ⋯ once the reader's own
+ * has a row: the voice it speaks with on a call, its template's or one its
+ * owner picks. Control keeps the pick (`PUT /api/characters/{id}/voice`);
+ * `card` says why one didn't take. */
+export function useStaffVoice(project: string): { item: MenuItem | null; card: ComponentChildren } {
+  useSubscribe(subscribeCharacters);
+  const [failed, setFailed] = useState<string | null>(null);
+  const row = charactersOf(project).find((r) => r.mine && r.template === COS && r.id);
+  if (!row) return { item: null, card: null };
+  const pick = async (voice: string | null) => {
+    setFailed(null);
+    try {
+      const r = await call<{ voice: string | null }>("PUT", `/api/characters/${encodeURIComponent(row.id)}/voice`, { voice });
+      learnVoice(project, row.id, r.voice);
+    } catch (e) {
+      setFailed(`Its voice didn't change: ${(e as Error).message}`);
+    }
+  };
+  const item: MenuItem = {
+    label: "Voice",
+    id: "staff-voice",
+    submenu: voiceChoices(row).map((c) => ({ label: c.label, checked: c.checked, run: () => void pick(c.pick), attrs: { "data-ov-staff-voice": c.pick ?? "" } })),
+  };
+  const card = failed ? (
+    <p role="alert" data-ov-staff-voice-failed>
+      {failed}
+    </p>
+  ) : null;
   return { item, card };
 }

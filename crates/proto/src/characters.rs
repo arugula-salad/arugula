@@ -67,6 +67,9 @@ pub struct Template {
     /// The daemon features a machine needs to run it (`HostFeatures`).
     #[serde(default)]
     pub features: Vec<String>,
+    /// The voice a character of it speaks with on a call until its owner
+    /// picks another (Arugula #2008): a [`voice`] id.
+    pub voice: String,
     /// Its recipe: the file after its frontmatter.
     #[serde(skip)]
     pub body: &'static str,
@@ -134,7 +137,113 @@ impl Template {
         if t.handle.is_empty() {
             t.handle = t.word.clone();
         }
+        t.voice = voice(&t.voice).map_err(|e| format!("its voice: {e}"))?;
         Ok(t)
+    }
+
+    /// The voice a character of it speaks with: its owner's `pick`, else
+    /// its own. A pick this build doesn't know (an engine added later) is
+    /// passed over for its own, so the character still speaks.
+    pub fn voice_of(&self, pick: Option<&str>) -> String {
+        pick.and_then(|p| voice(p).ok()).unwrap_or_else(|| self.voice.clone())
+    }
+}
+
+/// The engine a voice id names first: Kokoro-82M, run on the machine of the
+/// character's session (aru-146). A hosted engine is one more word here,
+/// with its own ids.
+pub const KOKORO: &str = "kokoro";
+
+/// Kokoro-82M's English presets (its `voices/`), each with its name as
+/// people read it: `a` American and `b` British English, `f` a woman's
+/// voice and `m` a man's. Its other languages' presets aren't offered: a
+/// character speaks English on a call.
+pub const KOKORO_VOICES: &[(&str, &str)] = &[
+    ("af_alloy", "Alloy"),
+    ("af_aoede", "Aoede"),
+    ("af_bella", "Bella"),
+    ("af_heart", "Heart"),
+    ("af_jessica", "Jessica"),
+    ("af_kore", "Kore"),
+    ("af_nicole", "Nicole"),
+    ("af_nova", "Nova"),
+    ("af_river", "River"),
+    ("af_sarah", "Sarah"),
+    ("af_sky", "Sky"),
+    ("am_adam", "Adam"),
+    ("am_echo", "Echo"),
+    ("am_eric", "Eric"),
+    ("am_fenrir", "Fenrir"),
+    ("am_liam", "Liam"),
+    ("am_michael", "Michael"),
+    ("am_onyx", "Onyx"),
+    ("am_puck", "Puck"),
+    ("am_santa", "Santa"),
+    ("bf_alice", "Alice"),
+    ("bf_emma", "Emma"),
+    ("bf_isabella", "Isabella"),
+    ("bf_lily", "Lily"),
+    ("bm_daniel", "Daniel"),
+    ("bm_fable", "Fable"),
+    ("bm_george", "George"),
+    ("bm_lewis", "Lewis"),
+];
+
+/// The most presets a Kokoro blend mixes.
+pub const BLEND_MAX: usize = 4;
+
+/// The longest voice id, in bytes.
+pub const VOICE_MAX: usize = 120;
+
+/// A voice id (Arugula #2008), checked: `<engine>:<id>`, so the field is
+/// the engine's to read and a hosted engine's ids fit it later. Today the
+/// engine is [`KOKORO`], and its id is one of [`KOKORO_VOICES`]
+/// (`kokoro:af_heart`) or a blend of 2 to [`BLEND_MAX`] of them, by commas
+/// (`kokoro:af_heart,bf_emma`), as Kokoro reads a blend. Answers it
+/// trimmed, or what's wrong with it.
+pub fn voice(id: &str) -> Result<String, String> {
+    let id = id.trim();
+    if id.len() > VOICE_MAX {
+        return Err(format!("at most {VOICE_MAX} characters"));
+    }
+    let Some((engine, rest)) = id.split_once(':') else {
+        return Err(format!("{id:?} isn't engine:voice, such as {KOKORO}:af_heart"));
+    };
+    if engine != KOKORO {
+        return Err(format!("{engine:?} isn't a voice engine: the only one is {KOKORO}"));
+    }
+    let parts: Vec<&str> = rest.split(',').collect();
+    if parts.len() > BLEND_MAX {
+        return Err(format!("a blend mixes at most {BLEND_MAX} voices"));
+    }
+    for (i, p) in parts.iter().enumerate() {
+        if !KOKORO_VOICES.iter().any(|(v, _)| v == p) {
+            return Err(format!("{p:?} isn't one of {KOKORO}'s English voices, such as af_heart or bm_george"));
+        }
+        if parts[..i].contains(p) {
+            return Err(format!("{p} is in the blend twice"));
+        }
+    }
+    Ok(id.to_owned())
+}
+
+/// A voice as people read it: a preset's name, its accent and whether it's
+/// a woman's or a man's voice ("Heart · American, female"); a blend's
+/// names, joined ("Heart + Emma"); else the id itself.
+pub fn voice_label(id: &str) -> String {
+    let Some(rest) = id.strip_prefix("kokoro:") else { return id.to_owned() };
+    let name = |p: &str| KOKORO_VOICES.iter().find(|(v, _)| *v == p).map(|(_, n)| *n);
+    let parts: Vec<&str> = rest.split(',').collect();
+    match parts.as_slice() {
+        [one] => match (name(one), one.as_bytes()) {
+            (Some(n), [accent, sex, ..]) => {
+                let accent = if *accent == b'a' { "American" } else { "British" };
+                let sex = if *sex == b'f' { "female" } else { "male" };
+                format!("{n} · {accent}, {sex}")
+            }
+            _ => id.to_owned(),
+        },
+        many => many.iter().map(|p| name(p).unwrap_or(p).to_owned()).collect::<Vec<_>>().join(" + "),
     }
 }
 
@@ -247,13 +356,63 @@ mod tests {
 
     #[test]
     fn a_template_says_what_it_is_or_is_refused() {
-        let ok = "---\nword: scribe\ntitle: Scribe\nabout: Keeps the decisions log.\ntools: [doc]\n---\nYou keep it.\n";
+        let ok = "---\nword: scribe\ntitle: Scribe\nabout: Keeps the decisions log.\ntools: [doc]\nvoice: kokoro:bf_emma\n---\nYou keep it.\n";
         let t = Template::parse(ok).unwrap();
         assert_eq!((t.handle.as_str(), t.agent.as_str(), t.body), ("scribe", "claude", "You keep it.\n"));
         assert_eq!(t.owner, [Owner::Person]);
-        let spans = "---\nword: s\ntitle: S\nabout: a\ntools: [doc]\nspans: everywhere\n---\nx\n";
+        let spans =
+            "---\nword: s\ntitle: S\nabout: a\ntools: [doc]\nvoice: kokoro:af_heart\nspans: everywhere\n---\nx\n";
         assert!(Template::parse(spans).unwrap_err().contains("spans"), "a character's reach is its grants'");
+        let mute = "---\nword: s\ntitle: S\nabout: a\ntools: [doc]\n---\nx\n";
+        assert!(Template::parse(mute).unwrap_err().contains("voice"), "a template ships a voice");
+        let wrong = "---\nword: s\ntitle: S\nabout: a\ntools: [doc]\nvoice: kokoro:jf_alpha\n---\nx\n";
+        assert!(Template::parse(wrong).unwrap_err().starts_with("its voice: "), "and one that's checked");
         assert!(Template::parse("word: s\n").is_err());
         assert!(Template::parse("---\nword: s\ntitle: S\n").is_err());
+    }
+
+    #[test]
+    fn a_voice_is_an_engine_and_its_id() {
+        assert_eq!(voice(" kokoro:af_heart ").unwrap(), "kokoro:af_heart");
+        assert_eq!(voice("kokoro:af_heart,bf_emma").unwrap(), "kokoro:af_heart,bf_emma");
+        assert!(voice("kokoro:af_heart,bf_emma,bm_george,am_adam").is_ok());
+        for (bad, says) in [
+            ("af_heart", "engine:voice"),
+            ("inworld:ashley", "isn't a voice engine"),
+            ("kokoro:", "English voices"),
+            ("kokoro:jf_alpha", "English voices"),
+            ("kokoro:AF_HEART", "English voices"),
+            ("kokoro:af_heart, bf_emma", "English voices"),
+            ("kokoro:af_heart,af_heart", "twice"),
+            ("kokoro:af_heart,bf_emma,bm_george,am_adam,af_sky", "at most 4"),
+        ] {
+            let e = voice(bad).unwrap_err();
+            assert!(e.contains(says), "{bad}: {e}");
+        }
+        assert!(voice(&format!("kokoro:{}", "a".repeat(VOICE_MAX))).unwrap_err().contains("at most"));
+    }
+
+    #[test]
+    fn every_template_has_a_voice_and_an_owners_pick_wins() {
+        for t in templates() {
+            assert_eq!(voice(&t.voice).as_ref(), Ok(&t.voice), "{}", t.word);
+        }
+        let c = cos();
+        assert_eq!(c.voice_of(None), c.voice);
+        assert_eq!(c.voice_of(Some("kokoro:bm_lewis")), "kokoro:bm_lewis");
+        assert_eq!(c.voice_of(Some("hosted:someday")), c.voice, "a pick this build can't speak falls back");
+    }
+
+    #[test]
+    fn a_voice_reads_as_its_names() {
+        assert_eq!(voice_label("kokoro:af_heart"), "Heart · American, female");
+        assert_eq!(voice_label("kokoro:bm_george"), "George · British, male");
+        assert_eq!(voice_label("kokoro:af_heart,bf_emma"), "Heart + Emma");
+        assert_eq!(voice_label("hosted:someday"), "hosted:someday");
+        let mut names: Vec<&str> = KOKORO_VOICES.iter().map(|(v, _)| *v).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), KOKORO_VOICES.len());
+        assert!(KOKORO_VOICES.iter().all(|(v, _)| matches!(&v[..2], "af" | "am" | "bf" | "bm")));
     }
 }

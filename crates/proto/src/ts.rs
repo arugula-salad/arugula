@@ -185,6 +185,7 @@ fn generate() -> String {
     }
     // A project's member characters (Arugula #1908).
     c.visit::<arugula_control_wire::sessions::ProjectCharacters>();
+    c.visit::<arugula_control_wire::sessions::CharacterVoice>();
     // The platform page's projects (M150).
     c.visit::<arugula_control_wire::projects::Projects>();
     {
@@ -422,18 +423,19 @@ fn kinds_table() -> String {
 
 /// What each character template is (`arugula_proto::characters`, #1902),
 /// by its word: its title, its handle and what it does, who may own one,
-/// whether it speaks for its owner, and the daemon features it needs. Its
-/// recipe stays the daemon's.
+/// whether it speaks for its owner, the daemon features it needs and its
+/// voice; then the voices an owner picks from (#2008). Its recipe stays the
+/// daemon's.
 fn characters_table() -> String {
     let s = |v: &str| serde_json::to_string(v).expect("a string serializes");
     let list = |v: &[String]| format!("[{}]", v.iter().map(|f| s(f)).collect::<Vec<_>>().join(", "));
     let mut out = String::from(
-        "\n/** What each character template is (`arugula_proto::characters`): its title, its\n * `@handle`, what it does, who may own one, and what a machine needs to run it. */\nexport const CHARACTERS = {\n",
+        "\n/** What each character template is (`arugula_proto::characters`): its title, its\n * `@handle`, what it does, who may own one, what a machine needs to run it, and its voice. */\nexport const CHARACTERS = {\n",
     );
     for t in crate::characters::templates() {
         let owner: Vec<String> = t.owner.iter().map(|o| wire(o).trim_matches('"').to_owned()).collect();
         out.push_str(&format!(
-            "  {}: {{ title: {}, handle: {}, about: {}, owner: {}, speaks_for_owner: {}, features: {} }},\n",
+            "  {}: {{ title: {}, handle: {}, about: {}, owner: {}, speaks_for_owner: {}, features: {}, voice: {} }},\n",
             s(&t.word),
             s(&t.title),
             s(&t.handle),
@@ -441,11 +443,18 @@ fn characters_table() -> String {
             list(&owner),
             t.speaks_for_owner,
             list(&t.features),
+            s(&t.voice),
         ));
     }
     out.push_str(
-        "} as const satisfies Record<string, { title: string; handle: string; about: string; owner: readonly (\"person\" | \"team\")[]; speaks_for_owner: boolean; features: readonly string[] }>;\n",
+        "} as const satisfies Record<string, { title: string; handle: string; about: string; owner: readonly (\"person\" | \"team\")[]; speaks_for_owner: boolean; features: readonly string[]; voice: string }>;\n",
     );
+    out.push_str("\n/** The voices an owner picks a character's from (`arugula_proto::characters::KOKORO_VOICES`, Arugula #2008): each id, and how it reads. */\nexport const VOICES = [\n");
+    for (v, _) in crate::characters::KOKORO_VOICES {
+        let id = format!("{}:{v}", crate::characters::KOKORO);
+        out.push_str(&format!("  {{ id: {}, label: {} }},\n", s(&id), s(&crate::characters::voice_label(&id))));
+    }
+    out.push_str("] as const satisfies readonly { id: string; label: string }[];\n");
     out
 }
 

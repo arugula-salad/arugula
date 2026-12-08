@@ -1357,6 +1357,15 @@ export type ChangesAsked = { note: string, by: string, at_ms: number,
 revised_ms?: number, };
 
 /**
+ * [`CHARACTER_VOICE`]'s body and answer.
+ */
+export type CharacterVoice = { 
+/**
+ * A voice id (`kokoro:af_heart`), or null for its template's.
+ */
+voice: string | null, };
+
+/**
  * `POST /api/chat/rooms/{id}/members`: a channel's creator or its team's
  * owners add people of the team.
  */
@@ -6323,7 +6332,12 @@ owner_name: string,
 /**
  * Whether it's the reader's own.
  */
-mine: boolean, };
+mine: boolean, 
+/**
+ * Its owner's pick of its voice ([`CHARACTER_VOICE`], Arugula #2008),
+ * a voice id (`kokoro:af_heart`); none for its template's.
+ */
+voice?: string, };
 
 /**
  * [`PROJECT_CHARACTERS`]' answer: the reader's own first, then by
@@ -8738,10 +8752,42 @@ export const KINDS = {
 } as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null; place: LayoutPaneKind | null }>;
 
 /** What each character template is (`arugula_proto::characters`): its title, its
- * `@handle`, what it does, who may own one, and what a machine needs to run it. */
+ * `@handle`, what it does, who may own one, what a machine needs to run it, and its voice. */
 export const CHARACTERS = {
-  "cos": { title: "Chief of staff", handle: "cos", about: "Watches the project and tells you what matters.", owner: ["person"], speaks_for_owner: true, features: ["chief_of_staff"] },
-} as const satisfies Record<string, { title: string; handle: string; about: string; owner: readonly ("person" | "team")[]; speaks_for_owner: boolean; features: readonly string[] }>;
+  "cos": { title: "Chief of staff", handle: "cos", about: "Watches the project and tells you what matters.", owner: ["person"], speaks_for_owner: true, features: ["chief_of_staff"], voice: "kokoro:af_heart" },
+} as const satisfies Record<string, { title: string; handle: string; about: string; owner: readonly ("person" | "team")[]; speaks_for_owner: boolean; features: readonly string[]; voice: string }>;
+
+/** The voices an owner picks a character's from (`arugula_proto::characters::KOKORO_VOICES`, Arugula #2008): each id, and how it reads. */
+export const VOICES = [
+  { id: "kokoro:af_alloy", label: "Alloy · American, female" },
+  { id: "kokoro:af_aoede", label: "Aoede · American, female" },
+  { id: "kokoro:af_bella", label: "Bella · American, female" },
+  { id: "kokoro:af_heart", label: "Heart · American, female" },
+  { id: "kokoro:af_jessica", label: "Jessica · American, female" },
+  { id: "kokoro:af_kore", label: "Kore · American, female" },
+  { id: "kokoro:af_nicole", label: "Nicole · American, female" },
+  { id: "kokoro:af_nova", label: "Nova · American, female" },
+  { id: "kokoro:af_river", label: "River · American, female" },
+  { id: "kokoro:af_sarah", label: "Sarah · American, female" },
+  { id: "kokoro:af_sky", label: "Sky · American, female" },
+  { id: "kokoro:am_adam", label: "Adam · American, male" },
+  { id: "kokoro:am_echo", label: "Echo · American, male" },
+  { id: "kokoro:am_eric", label: "Eric · American, male" },
+  { id: "kokoro:am_fenrir", label: "Fenrir · American, male" },
+  { id: "kokoro:am_liam", label: "Liam · American, male" },
+  { id: "kokoro:am_michael", label: "Michael · American, male" },
+  { id: "kokoro:am_onyx", label: "Onyx · American, male" },
+  { id: "kokoro:am_puck", label: "Puck · American, male" },
+  { id: "kokoro:am_santa", label: "Santa · American, male" },
+  { id: "kokoro:bf_alice", label: "Alice · British, female" },
+  { id: "kokoro:bf_emma", label: "Emma · British, female" },
+  { id: "kokoro:bf_isabella", label: "Isabella · British, female" },
+  { id: "kokoro:bf_lily", label: "Lily · British, female" },
+  { id: "kokoro:bm_daniel", label: "Daniel · British, male" },
+  { id: "kokoro:bm_fable", label: "Fable · British, male" },
+  { id: "kokoro:bm_george", label: "George · British, male" },
+  { id: "kokoro:bm_lewis", label: "Lewis · British, male" },
+] as const satisfies readonly { id: string; label: string }[];
 
 /** Each typed block type's config, state and calls (`arugula_proto::block_wire`), by
  * its wire name. */

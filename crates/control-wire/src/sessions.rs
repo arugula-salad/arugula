@@ -559,6 +559,11 @@ pub struct AgentCharacter {
     /// chief of staff.
     pub session: String,
     pub room: crate::chat::AgentRoom,
+    /// Its owner's pick of its voice ([`CHARACTER_VOICE`], Arugula #2008);
+    /// none for its template's. The talker speaks with
+    /// `Template::voice_of(voice)`. None from a control before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
 }
 
 /// A character's credential (Arugula #1910, aru-145): a short-lived token
@@ -778,6 +783,28 @@ pub struct ProjectCharacter {
     /// Whether it's the reader's own.
     #[serde(default)]
     pub mine: bool,
+    /// Its owner's pick of its voice ([`CHARACTER_VOICE`], Arugula #2008),
+    /// a voice id (`kokoro:af_heart`); none for its template's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub voice: Option<String>,
+}
+
+/// A character's voice, as its owner picks it (Arugula #2008): `PUT` a
+/// [`CharacterVoice`] to set it, `voice` null for its template's again,
+/// answered the same with what it is now. Only the character's owner, a
+/// person or a team's owners; a voice id `characters::voice` refuses is a
+/// 422 with its reason. `{id}` is its `chr_…`, which [`ProjectCharacter`]
+/// gives its owner.
+pub const CHARACTER_VOICE: &str = "/api/characters/{id}/voice";
+
+/// [`CHARACTER_VOICE`]'s body and answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CharacterVoice {
+    /// A voice id (`kokoro:af_heart`), or null for its template's.
+    pub voice: Option<String>,
 }
 
 /// A session's name as people read it (web's `sessionLabel`): a chief of

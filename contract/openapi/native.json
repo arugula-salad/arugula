@@ -14438,6 +14438,13 @@
             "description": "Its template's word (`cos`): its title is the template's.",
             "type": "string"
           },
+          "voice": {
+            "description": "Its owner's pick of its voice ([`CHARACTER_VOICE`], Arugula #2008),\na voice id (`kokoro:af_heart`); none for its template's.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "zone": {
             "description": "The zone its session for this project serves: the project's owner,\n`team:…` or `account:…`.",
             "type": "string"
