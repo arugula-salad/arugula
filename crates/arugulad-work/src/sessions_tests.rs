@@ -826,7 +826,7 @@ async fn a_failed_push_is_tried_again_until_it_gets_there() {
         match tried.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
             0 => Err("No space left on device".to_owned()),
             1 => Err("Out of diskspace".to_owned()),
-            _ => Ok(Some("abcdef0123456789".to_owned())),
+            _ => Ok(push::Pushed::Now("abcdef0123456789".to_owned())),
         }
     };
     let waits = [Duration::from_millis(1), Duration::from_millis(2)];
@@ -862,7 +862,7 @@ async fn a_retry_stops_when_a_turn_starts() {
     let tried = std::sync::atomic::AtomicUsize::new(0);
     let push = |_: AgentSessionLedger| async {
         tried.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Err::<Option<String>, String>("No space left on device".into())
+        Err::<push::Pushed, String>("No space left on device".into())
     };
 
     // A turn under way.
@@ -889,4 +889,92 @@ async fn a_retry_stops_when_a_turn_starts() {
     for c in ['a', 'b', 'c'] {
         assert!(said(&dir, &format!("ses_{}", c.to_string().repeat(32))).is_empty());
     }
+}
+
+fn a_ledger() -> AgentSessionLedger {
+    AgentSessionLedger {
+        session: format!("ses_{}", "f".repeat(32)),
+        project: "prj_1".into(),
+        workspace: "hw_1".into(),
+        asker: "acct1".into(),
+        repo: None,
+        branch: "arugula/x".into(),
+        user: AsUser { user: "ses1".into(), home: "/home/ses1".into() },
+        checkout: "/home/ses1/work/x".into(),
+        block: Some(3),
+        taken_at: 1,
+        grant: None,
+        cleanup_owed: false,
+        n: 0,
+        state: "working".into(),
+        ended: None,
+        handed: vec![],
+        turn: None,
+        notes: None,
+        acted: vec![],
+        unnamed: vec![],
+        error: None,
+        last_at: 0,
+        events: vec![],
+        pushed_head: None,
+        turns_seen: Some(0),
+        harness: None,
+        review: false,
+        model: None,
+        model_now: None,
+        model_said: None,
+        parked: None,
+        reopened: false,
+    }
+}
+
+/// A turn's report says it pushed only when this turn moved the branch
+/// (Arugula #975): a head that was on GitHub already, or nothing to push,
+/// is `pushed: false`, so the thread doesn't say "Pushed to …".
+#[test]
+fn a_turn_that_moved_nothing_reports_no_fresh_push() {
+    let keys = arugula_e2e::DeviceKeys::generate();
+    let me = keys.id();
+    let mut l = a_ledger();
+    l.pushed_head = Some("abc".into());
+    assert!(!pushed_now(&mut l, &keys, &me, Ok(push::Pushed::Already("abc".into()))));
+    assert!(!pushed_now(&mut l, &keys, &me, Ok(push::Pushed::Nothing)));
+    assert_eq!(l.pushed_head.as_deref(), Some("abc"));
+    assert!(l.events.is_empty(), "no error for either");
+}
+
+#[test]
+fn a_turn_that_pushed_reports_the_push() {
+    let keys = arugula_e2e::DeviceKeys::generate();
+    let me = keys.id();
+    let mut l = a_ledger();
+    assert!(pushed_now(&mut l, &keys, &me, Ok(push::Pushed::Now("def".into()))));
+    assert_eq!(l.pushed_head.as_deref(), Some("def"));
+}
+
+/// A reply that is an API error is a failed turn: it isn't pushed, and no
+/// fix round follows it.
+#[test]
+fn a_turn_whose_reply_is_an_api_error_failed() {
+    let reply =
+        "API Error: Unable to connect to API: SSL certificate verification failed (UNABLE_TO_VERIFY_LEAF_SIGNATURE)";
+    let why = api_error_of(&format!("\n{reply}\n")).unwrap();
+    assert_eq!(why, reply);
+    assert_eq!(api_error_of("Done. API Error: handled in the code."), None);
+    assert_eq!(api_error_of(""), None);
+    assert!(api_error_of(&format!("API Error: {}", "é".repeat(600))).unwrap().len() <= 512);
+
+    let keys = arugula_e2e::DeviceKeys::generate();
+    let me = keys.id();
+    let mut l = a_ledger();
+    api_failed(&mut l, &keys, &me, why.clone());
+    assert_eq!(l.error.as_deref(), Some(reply));
+    let d: SessionDetail = serde_json::from_str(&l.events.last().unwrap().report.detail).unwrap();
+    assert_eq!(d.error.as_deref(), Some(reply), "an error event carries the reply");
+
+    let ended = seen(&json!({"status": "idle", "turns": 2}));
+    assert!(turn_went(&ended, 1, None), "an ordinary turn ran");
+    assert!(!turn_went(&ended, 1, Some(reply)), "no fix round after an API error");
+    assert!(turn_may_push(false, &Finished::None, false, None));
+    assert!(!turn_may_push(false, &Finished::None, false, Some(reply)), "an API error turn doesn't push");
 }

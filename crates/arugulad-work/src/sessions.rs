@@ -1561,24 +1561,27 @@ async fn step(app: &Arc<App>, id: &str, missing: &mut Option<std::time::Instant>
                 if l.ended.is_some() {
                     return false;
                 }
+                let result = b.call("turn_result", json!({})).await.ok().filter(|v| !v.is_null());
+                let r: Option<arugula_proto::api::TurnResult> = result.and_then(|v| serde_json::from_value(v).ok());
+                // A turn whose reply is an API error didn't run (Arugula
+                // #975): it failed, and its reason is that reply.
+                let api_error = r.as_ref().and_then(|r| api_error_of(&r.message));
                 // One fix, after a turn that ran and wasn't cancelled.
-                let went = s.turns > t.base && s.error.is_none() && s.status != "exited" && s.status != "stopped";
+                let went = turn_went(&s, t.base, api_error.as_deref());
                 // A fix is another turn: not once the grant's gone.
                 let may_fix = work.as_ref().is_some_and(|w| checked(app, w).is_ok());
                 let fix = match &finished {
                     Finished::Failed(r) if t.fix.is_none() && !t.cancelled && went && may_fix => Some(fix_prompt(r)),
                     _ => None,
                 };
-                let result = b.call("turn_result", json!({})).await.ok().filter(|v| !v.is_null());
-                let r: Option<arugula_proto::api::TurnResult> = result.and_then(|v| serde_json::from_value(v).ok());
                 // The push, only when the finish step passed (or there's
                 // none) and no fix is owed: the commit now on GitHub, nothing
                 // to push, or why it didn't.
                 // A review pushes nothing (M264): its reply is what it made.
                 // Every turn's reply goes in its report, for its thread.
-                let may_push = fix.is_none() && finished.may_push() && !l.review;
+                let may_push = turn_may_push(fix.is_some(), &finished, l.review, api_error.as_deref());
                 info!(session = id, may_push, fix = fix.is_some(), "hosted: a session's turn ended");
-                let pushed = if may_push { push::push_turn(app, &l).await } else { Ok(None) };
+                let pushed = if may_push { push::push_turn(app, &l).await } else { Ok(push::Pushed::Nothing) };
                 // Stopped while it pushed: what the push left goes too.
                 if may_push && push::clean_if_ended(&dir, &l).await {
                     return false;
@@ -1593,6 +1596,9 @@ async fn step(app: &Arc<App>, id: &str, missing: &mut Option<std::time::Instant>
                 let (k, m, base, again) = (keys.clone(), me.clone(), s.turns, fix.clone());
                 say(Box::new(move |now| {
                     now.turns_seen = Some(base);
+                    if let Some(e) = api_error {
+                        api_failed(now, &k, &m, e);
+                    }
                     let pushed = pushed_now(now, &k, &m, pushed);
                     let w = r.and_then(|r| r.work);
                     let d = SessionDetail {
@@ -1748,21 +1754,54 @@ async fn step(app: &Arc<App>, id: &str, missing: &mut Option<std::time::Instant>
     true
 }
 
-/// What a turn's push came to, for its report: whether the branch is on
-/// GitHub. A push that failed is the session's error, reported with its
-/// reason ([`retry`] tries again).
+/// The error a turn's reply is, when Claude Code printed an API error as
+/// its reply (`API Error: Unable to connect to API: …`): the reply's start.
+fn api_error_of(reply: &str) -> Option<String> {
+    let reply = reply.trim();
+    reply.starts_with("API Error:").then(|| {
+        let mut e = reply.to_owned();
+        e.truncate(e.floor_char_boundary(512));
+        e
+    })
+}
+
+/// Whether the turn that just ended ran and wasn't cut short: the only kind
+/// a fix round follows. One that ended in an error, an API error reply
+/// included, didn't.
+fn turn_went(s: &Seen, base: u64, api_error: Option<&str>) -> bool {
+    s.turns > base && s.error.is_none() && api_error.is_none() && s.status != "exited" && s.status != "stopped"
+}
+
+/// Whether the turn that just ended is pushed: no fix owed, the finish step
+/// passed (or there's none), not a review, and not an API error.
+fn turn_may_push(fix_owed: bool, finished: &Finished, review: bool, api_error: Option<&str>) -> bool {
+    !fix_owed && finished.may_push() && !review && api_error.is_none()
+}
+
+/// A turn that ended in an API error failed: its reply is the session's
+/// error (Arugula #975).
+fn api_failed(now: &mut AgentSessionLedger, keys: &arugula_e2e::DeviceKeys, me: &str, error: String) {
+    let d = SessionDetail { error: Some(error.clone()), ..Default::default() };
+    now.push(keys, me, Kind::Error, State::Working, d);
+    now.error = Some(error);
+}
+
+/// What a turn's push came to, for its report: whether this turn moved the
+/// branch on GitHub. A branch already there (Arugula #975), or nothing to
+/// push, is `false`. A push that failed is the session's error, reported
+/// with its reason ([`retry`] tries again).
 fn pushed_now(
     now: &mut AgentSessionLedger,
     keys: &arugula_e2e::DeviceKeys,
     me: &str,
-    pushed: Result<Option<String>, String>,
+    pushed: Result<push::Pushed, String>,
 ) -> bool {
     match pushed {
-        Ok(Some(head)) => {
+        Ok(push::Pushed::Now(head)) => {
             now.pushed_head = Some(head);
             true
         }
-        Ok(None) => false,
+        Ok(push::Pushed::Already(_) | push::Pushed::Nothing) => false,
         Err(why) => {
             let error = Some(format!("couldn't push {}: {why}", now.branch));
             now.push(keys, me, Kind::Error, State::Working, SessionDetail { error, ..Default::default() });
