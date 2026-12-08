@@ -1113,3 +1113,86 @@ fn a_chief_of_staffs_doc_new_with_no_project_is_made_in_its_personal_project() {
     assert_eq!(made_docs().len(), 1, "nothing more was made on Arugula");
     drop(rt);
 }
+
+/// Arugula #1987: agents open a filled project Doc through their blocks'
+/// MCP. One whose earlier block was left by an agent that has since exited
+/// gets every section and no word of another agent driving it; one opened
+/// while another agent's block is live is told that block is driven.
+#[test]
+fn doc_open_of_a_project_doc_a_stale_block_holds_lists_every_section_without_a_drive_warning() {
+    use axum::{Router, routing::get};
+
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let url = rt.block_on(async {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        let app = Router::new()
+            .route("/control.json", get(|| async { axum::Json(json!({ "daemon_auth": 2 })) }))
+            .route("/api/daemon/trust", get(|| async { axum::Json(json!({ "certs": [], "revocations": [] })) }))
+            .route("/api/daemon/peers", get(|| async { axum::Json(json!({ "a1": { "name": "lex00" } })) }))
+            .route("/api/daemon/push-subs", get(|| async { axum::Json(json!({ "subs": [] })) }))
+            .fallback(move |req: axum::extract::Request| async move {
+                let (method, path) = (req.method().to_string(), req.uri().path().to_owned());
+                match (method.as_str(), path.as_str()) {
+                    ("GET", "/api/daemon/issue-home") => {
+                        let owner = json!({ "kind": "team", "id": "tm_1", "name": "Arugula" });
+                        axum::Json(json!({ "project": "prj_a", "name": "Arugula", "owner": owner, "team": true }))
+                            .into_response()
+                    }
+                    ("GET", "/api/daemon/projects/prj_a/docs/pdc_a") => {
+                        let doc = json!({ "id": "pdc_a", "project": "prj_a", "title": "Factorio stock-take",
+                                          "author": "a1", "agent": null, "sections": 3, "written": 3, "rev": 4,
+                                          "created_at": 1, "updated_at": 1 });
+                        let sections: Vec<Value> = ["Mods", "Belts", "Trains"]
+                            .iter()
+                            .enumerate()
+                            .map(|(i, h)| json!({ "id": format!("s{}", i + 1), "heading": h, "intent": "", "body": format!("All about {h}."), "rev": 1 }))
+                            .collect();
+                        axum::Json(json!({ "doc": doc, "sections": sections, "assets": [], "writer": true, "deleter": true,
+                                           "link": "https://app.test/p/prj_a/docs/pdc_a" }))
+                            .into_response()
+                    }
+                    _ => axum::http::StatusCode::NOT_FOUND.into_response(),
+                }
+            });
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        at
+    });
+    let args = ["--tailscale-socket", "/nonexistent/sock"];
+    let d = Daemon::child_in(&args, &[], |state| crate::doc_share_ask::enroll(state, &url));
+    let agent = || {
+        let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": d.sessions, "prompt": "hello",
+                             "work": { "project": "prj_a" } });
+        let a = d.open_with(json!({ "type": "agent", "config": config }));
+        d.wait(a, "idle");
+        a
+    };
+    let open = |a: u64| agent_mcp(&d, a, "doc", json!({ "kind": "open", "doc": "pdc_a" })).unwrap();
+    let ids = |o: &Value| {
+        o["sections"].as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+
+    // A opens it and its agent exits: the block stays, and nobody drives it.
+    let a = agent();
+    let first = open(a);
+    assert_eq!(ids(&first), ["s1", "s2", "s3"], "{first}");
+    let stale = first["block"].as_u64().unwrap();
+    d.call(a, "send", json!({ "text": "crash" }));
+    d.wait_for("A's agent to exit", || d.state(a)["status"] == "exited");
+    assert_eq!(d.raw("GET", &format!("/api/blocks/{stale}"), None).0, 200, "A's Doc block stays");
+
+    // B gets every section, and no drive warning for the stale block.
+    let b = agent();
+    let opened = open(b);
+    let mine = opened["block"].as_u64().unwrap();
+    assert_eq!(ids(&opened), ["s1", "s2", "s3"], "{opened}");
+    let said = opened["summary"].as_str().unwrap();
+    assert!(said.contains("(3 sections)") && said.contains("s3 \"Trains\": filled"), "{said}");
+    assert!(!said.contains("another agent drives"), "{said}");
+
+    // C, while B is live, is told B's block is driven.
+    let c = agent();
+    let said = open(c)["summary"].as_str().unwrap().to_owned();
+    assert!(said.contains(&format!("also open in %{mine}, which another agent drives")), "{said}");
+    drop(rt);
+}

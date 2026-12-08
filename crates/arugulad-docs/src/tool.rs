@@ -715,7 +715,13 @@ async fn doc_open(call: &Call<'_>, a: DocOpenArgs) -> Out {
     let what = if made { "Opened" } else { "It was already open:" };
     let mut summary =
         format!("{what} Doc {} in block %{block} ({} sections); doc fill goes on with it", a.doc, outline.len());
-    if let Some(m) = others.first() {
+    // Only a block whose agent still runs is driven by one: a block left by
+    // an agent that exited or closed is nobody's (Arugula #1987).
+    let driven = |o: &arugula_core::PaneId| {
+        let starter = panes.iter().find(|p| p.info.id == *o).and_then(|p| p.info.started_by.as_ref()?.block);
+        starter.is_some_and(|s| panes.iter().any(|p| p.info.id == s && p.info.running))
+    };
+    if let Some(m) = others.iter().find(|o| driven(o)) {
         summary += &format!("; it's also open in %{m}, which another agent drives");
     }
     for s in &outline {
