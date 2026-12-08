@@ -277,6 +277,9 @@ fn through_door(mut from: TcpStream, port: u16) -> std::io::Result<()> {
         |name: &str| head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)));
     let len = field("content-length").and_then(|(_, v)| v.trim().parse::<usize>().ok());
     let (Some(len), true, None) = (len, head.starts_with("POST /api/forge/hooks/"), field("transfer-encoding")) else {
+        // A refusal says what came, for a delivery that never arrives.
+        let names: Vec<&str> = head.lines().skip(1).filter_map(|l| l.split_once(':').map(|(k, _)| k)).collect();
+        eprintln!("hook door: refused {:?} with {names:?}", head.lines().next().unwrap_or_default());
         from.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
         // What's left unread, read and dropped: closing on it would reset
         // the connection before the 403 is read.
@@ -300,8 +303,11 @@ fn through_door(mut from: TcpStream, port: u16) -> std::io::Result<()> {
     let mut to = TcpStream::connect(("127.0.0.1", port))?;
     to.write_all(out.as_bytes())?;
     to.write_all(&body)?;
-    std::io::copy(&mut to, &mut from)?;
-    Ok(())
+    let mut answer = Vec::new();
+    to.read_to_end(&mut answer)?;
+    let line = String::from_utf8_lossy(&answer).lines().next().unwrap_or_default().to_owned();
+    eprintln!("hook door: {} -> {line}", head.lines().next().unwrap_or_default());
+    from.write_all(&answer)
 }
 
 fn script(bin: &Path, name: &str, body: &str) {
