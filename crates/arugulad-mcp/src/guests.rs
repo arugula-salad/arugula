@@ -78,6 +78,7 @@ pub const OWNERS: &[Entry] = &[
     ("show", Some("place")),
     ("doc", Some("list")),
     ("doc", Some("open")),
+    ("doc", Some("read")),
     // Gives the owner's Doc to a team (Arugula #863).
     ("doc", Some("rename")),
     ("doc", Some("move")),
