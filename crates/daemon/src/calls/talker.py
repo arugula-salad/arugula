@@ -279,9 +279,20 @@ def aside(sentence, speaker):
 
 # The LLM's promise to put something in the thread, which the pack tells it
 # to make when no read covers a question: the talker posts it before saying
-# so (`LATER`), never on the LLM's word (#2036).
+# so (`LATER`), never on the LLM's word (#2036). Any words for it: "put the
+# question there", "pass that on", "note that", "get back to you" (#2037).
+# A pattern, not a meaning check: it runs on every sentence said, and an
+# LLM call there would cost a call's worth of time.
 PROMISE = re.compile(
-    r"\b(I'll|I will|I'm going to|I can|let me)\s+(put|post|leave|add|drop|raise|pass|take|ask)\b[^.!?]*\bthread\b",
+    r"\b(I['’]ll|I will|I['’]m going to|I['’]m gonna|I can|let me)\s+(?:also\s+|just\s+)?(?:"
+    r"(put|post|leave|add|drop|raise|pass|take|ask|write|send|flag|bring|log|share)\b[^.!?]*"
+    r"\b(thread|chat|channel|there\b(?!['’]s| is| are| was))"
+    r"|(pass|send|hand)\b[^.!?]*\b(on|along)\b"
+    r"|(write|jot|note|take|put)\b[^.!?]*\bdown\b"
+    r"|note\s+(that|it|this|the)\b|make\s+(a\s+)?note"
+    r"|look\s+into\s+(it|that|this)\b|find\s+out\b"
+    r"|[^.!?]*\b(get|come|circle)\s+back\b|[^.!?]*\bfollow\s+up\b|[^.!?]*\blet\s+(you|you all|everyone)\s+know\b"
+    r")",
     re.I,
 )
 
@@ -1337,9 +1348,23 @@ def _tests():
         acts = [m for m in up if m["type"] == "talker.act"]
         assert len(acts) == 1 and "later" not in acts[0], up
         # Its words about a thread are no promise.
-        for s in ["Jake's last post in the thread says the fix is ready.", "Your reply is in the thread.", "I can't see that thread."]:
+        for s in [
+            "Jake's last post in the thread says the fix is ready.", "Your reply is in the thread.", "I can't see that thread.",
+            "Let me look.", "Yes, I can hear you.", "I'll keep an eye on the board and the open items.",
+            "I can't tell what's left on the pricing page from that.", "The thread only shows Jake's note about the export fix.",
+            "Let me check the board.", "I'll add that there's one row in review.", "Jake will get back to you on that.",
+            "Let me take a look at the notes.", "Aaron put it down as a hazard.", "Releases go out Tuesdays and Thursdays.",
+            "The chat shows two posts.", "I can see it in the channel.", "Your note says the keys rotate Friday.",
+        ]:
             assert not PROMISE.search(s), s
-        for s in ["I'll put that in the thread.", "I'll put it in the thread for my session.", "Let me post that in the thread.", "I will leave it in the call's thread."]:
+        for s in [
+            "I'll put that in the thread.", "I'll put it in the thread for my session.", "Let me post that in the thread.",
+            "I will leave it in the call's thread.", "I'll put the question there for Aaron.", "I'll put that question there for you.",
+            "I don't have that, so I'll put the question in the thread.", "I’ll put it in our thread.", "I'll post it in the chat.",
+            "I'll note that.", "I'll pass that on.", "I'll pass it along to my session.", "I'll get back to you on that.",
+            "I'll write that down.", "Let me make a note of it.", "I'll find out and let you know.", "I'll look into that.",
+            "I'm going to flag it in the channel.", "I'll follow up on that after the call.", "I'll check and come back to you.",
+        ]:
             assert PROMISE.search(s), s
         # What was read may say what the speaker said: that's no aside.
         llm = Script([board], ["Aaron said it's ready."])
