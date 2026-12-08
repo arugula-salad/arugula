@@ -166,7 +166,7 @@ export function NeedsYouPlace(props: NeedsYouProps & { session: AppSession | nul
     void boot(props.session).then((x) => live && setB(x));
     return () => void (live = false);
   }, []);
-  useSubscribe((fn) => b?.machines.fleet.subscribe(fn) ?? (() => {}));
+  useSubscribe((fn) => b?.machines.fleet.subscribe(fn) ?? (() => {}), [b]);
   return <NeedsYou {...props} fleet={b?.machines.fleet ?? null} toast={(t) => api.toast(t)} />;
 }
 

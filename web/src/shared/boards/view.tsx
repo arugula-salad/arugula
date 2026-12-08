@@ -1061,7 +1061,7 @@ function Goal({ b, write, draft, setDraft, act, id }: { b: ProjectBoard; write: 
  * opened). */
 function LeadLine({ lead, id }: { lead: BoardLead; id: string }) {
   const api = usePlatformApi();
-  useSubscribe((fn) => api.ownPane?.watch(fn) ?? (() => {}));
+  useSubscribe((fn) => api.ownPane?.watch(fn) ?? (() => {}), [api.ownPane]);
   const machine = lead.machine_name || api.machine(lead.machine)?.name || "";
   const open = lead.pane !== undefined && !!api.ownPane?.here(lead.machine, lead.pane);
   const talk = () =>

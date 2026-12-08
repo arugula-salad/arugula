@@ -132,7 +132,8 @@ export function hostMenuShown(): boolean {
 /** Only worth showing once there is somewhere else to go. */
 function useHosts(): boolean {
   useSubscribe((fn) => directory.subscribe(fn));
-  useSubscribe((fn) => fleet?.subscribe(fn) ?? (() => {}));
+  const f = fleet;
+  useSubscribe((fn) => f?.subscribe(fn) ?? (() => {}), [f]);
   useSubscribe(subscribeControlState);
   // #325: a machine control dropped has the menu, to say so and join again.
   const dropped = controlState()?.state === "dropped";
@@ -434,7 +435,8 @@ let others: Set<string> | null = loadSeen();
  * accepted, a team's machine): named here, not only in the host menu. */
 export function NewMachineNote() {
   useSubscribe((fn) => directory.subscribe(fn));
-  useSubscribe((fn) => fleet?.subscribe(fn) ?? (() => {}));
+  const f = fleet;
+  useSubscribe((fn) => f?.subscribe(fn) ?? (() => {}), [f]);
   const [, redraw] = useState(0);
   if (!fleet || directory.stale) return null;
   const theirs = directory.names.flatMap((name) => {
