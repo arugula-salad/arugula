@@ -204,26 +204,28 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
   );
 }
 
-/** The call's live transcript (Arugula #1922): what the transcriber heard
- * since you joined, newest at the bottom and kept in view (drawn newest
- * first, reversed); the thread has it all, in batches. Its few rules are
- * inline: the CSS budget is at its ceiling. */
-const LINES_STYLE = { display: "flex", flexDirection: "column-reverse", maxHeight: "7.5em", overflowY: "auto", margin: "4px 0 0", padding: 0, listStyle: "none" } as const;
+/** How many of the newest lines the panel shows; the thread has them all. */
+const LINES_SHOWN = 4;
+
+/** The call's live transcript (Arugula #1922): the newest lines the
+ * transcriber heard since you joined, oldest first, each on the bar's own
+ * line; the thread has it all, in batches. */
 function CallTranscript({ call }: { call: CallState }) {
+  const lines = call.lines.slice(-LINES_SHOWN);
   return (
-    <details class="chat-call-transcript" open data-call-transcript={call.lines.length}>
+    <details open data-call-transcript={call.lines.length}>
       <summary class="m-meta">Live transcript</summary>
-      {call.lines.length ? (
-        <ol class="chat-call-lines" style={LINES_STYLE} aria-live="polite">
-          {[...call.lines].reverse().map((l) => (
-            <li key={l.id} data-call-line={l.me ? "me" : l.name}>
+      <div role="log" aria-live="polite">
+        {lines.length ? (
+          lines.map((l) => (
+            <p key={l.id} class="chat-call-line" data-call-line={l.me ? "me" : l.name}>
               <strong>{l.me ? "You" : l.name}:</strong> {l.text}
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p class="chat-call-lines m-meta">{call.transcriber?.pausedBy ? "Paused." : "Lines show here as people talk."}</p>
-      )}
+            </p>
+          ))
+        ) : (
+          <p class="chat-call-line m-meta">{call.transcriber?.pausedBy ? "Paused." : "Lines show here as people talk."}</p>
+        )}
+      </div>
     </details>
   );
 }
