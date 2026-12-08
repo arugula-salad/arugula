@@ -69,6 +69,21 @@ RUN set -eu; v=1.59.0; \
     rm /tmp/just.tar.gz; \
     just --version
 
+# The LiveKit server the voice-call specs start (Arugula #2026), from its
+# release: scripts/ci-livekit-server's pin and checksums, so the e2e-shard
+# action finds this one and fetches nothing.
+RUN set -eu; v=1.13.11; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) a=amd64 sum=1e9ee90ca301e1842b2887fc77cb122759756a9c8aeb4334ee91de3325ec43fb ;; \
+      arm64) a=arm64 sum=2af6ce091d6b3c79d1677f8ff1bbb91a8007f40b2325c059b52d38383c0830b6 ;; \
+      *) echo "no livekit-server for this architecture" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/livekit.tar.gz "https://github.com/livekit/livekit/releases/download/v$v/livekit_${v}_linux_$a.tar.gz"; \
+    echo "$sum  /tmp/livekit.tar.gz" | sha256sum -c --quiet; \
+    tar -xzf /tmp/livekit.tar.gz -C /usr/local/bin livekit-server; \
+    rm /tmp/livekit.tar.gz; \
+    livekit-server --version
+
 # pnpm 12 (the setup action's pnpm/action-setup) and Claude Code, which the
 # specs that set it up (journey-j5) find on PATH: the setup action's
 # version, whose step skips installing it when this one's is it.
