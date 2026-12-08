@@ -8,34 +8,34 @@ use serde_json::{Value, json};
 
 use super::*;
 
-const NOW: u64 = 1_800_000_000_000;
-const MIN: u64 = 60_000;
-const ZONE: &str = "team:t";
-const HOME: &str = "prj_home";
-const SITE: &str = "prj_site";
-const ELSEWHERE: &str = "prj_elsewhere";
-const ROOM: &str = "iss_call";
-const SESSION: &str = "Chief of staff · prj_home";
+pub(crate) const NOW: u64 = 1_800_000_000_000;
+pub(crate) const MIN: u64 = 60_000;
+pub(crate) const ZONE: &str = "team:t";
+pub(crate) const HOME: &str = "prj_home";
+pub(crate) const SITE: &str = "prj_site";
+pub(crate) const ELSEWHERE: &str = "prj_elsewhere";
+pub(crate) const ROOM: &str = "iss_call";
+pub(crate) const SESSION: &str = "Chief of staff · prj_home";
 
 /// Control, as the talker reads it: answers by path (before its `?`), and
 /// what was asked.
-struct Fake {
+pub(crate) struct Fake {
     answers: BTreeMap<String, Vec<Value>>,
     asked: Mutex<Vec<String>>,
 }
 
 impl Fake {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { answers: BTreeMap::new(), asked: Mutex::new(vec![]) }
     }
 
     /// Answer `path` with `v` (again and again; several are given in turn).
-    fn on(mut self, path: &str, v: Value) -> Self {
+    pub(crate) fn on(mut self, path: &str, v: Value) -> Self {
         self.answers.entry(path.to_owned()).or_default().push(v);
         self
     }
 
-    fn asked(&self) -> Vec<String> {
+    pub(crate) fn asked(&self) -> Vec<String> {
         self.asked.lock().unwrap().clone()
     }
 }
@@ -56,7 +56,7 @@ impl Reads for Fake {
     }
 }
 
-fn ask() -> PackAsk {
+pub(crate) fn ask() -> PackAsk {
     PackAsk {
         character: "chr_cos".into(),
         zone: ZONE.into(),
@@ -74,7 +74,7 @@ fn ask() -> PackAsk {
     }
 }
 
-fn room(id: &str, project: Option<&str>, target: Option<&str>) -> Value {
+pub(crate) fn room(id: &str, project: Option<&str>, target: Option<&str>) -> Value {
     json!({
         "id": id, "kind": "object", "team": null, "name": "issue #2104", "target": target, "project": project,
         "with": null, "last": 30, "last_mention": null, "powers": ["threads.read", "threads.post"], "writable": true,
@@ -82,7 +82,7 @@ fn room(id: &str, project: Option<&str>, target: Option<&str>) -> Value {
     })
 }
 
-fn post(seq: i64, at: u64, name: &str, text: &str) -> Value {
+pub(crate) fn post(seq: i64, at: u64, name: &str, text: &str) -> Value {
     json!({
         "seq": seq, "at": at, "author": "acct", "name": name, "text": text, "quote": null, "pane": null,
         "mentions": [], "edited": null, "deleted": null, "imported": null, "via": null, "mention_status": [],
@@ -90,28 +90,28 @@ fn post(seq: i64, at: u64, name: &str, text: &str) -> Value {
     })
 }
 
-fn messages(room: Value, posts: Vec<Value>, pins: Vec<Value>) -> Value {
+pub(crate) fn messages(room: Value, posts: Vec<Value>, pins: Vec<Value>) -> Value {
     let pins: Vec<Value> =
         pins.into_iter().map(|m| json!({"message": m, "by": "a", "by_name": "A", "at": 1})).collect();
     json!({ "room": room, "messages": posts, "more": false, "pins": pins })
 }
 
-fn event(seq: u64, at: u64, project: &str, about: &str, title: &str) -> Value {
+pub(crate) fn event(seq: u64, at: u64, project: &str, about: &str, title: &str) -> Value {
     json!({ "seq": seq, "type": "issue.opened", "about": about, "title": title, "by": "jake", "at_ms": at, "project": project })
 }
 
-fn digest(events: Vec<Value>, next: &str, more: bool) -> Value {
+pub(crate) fn digest(events: Vec<Value>, next: &str, more: bool) -> Value {
     json!({
         "events": events, "next": next, "more": more, "zone": ZONE,
         "projects": [{"id": HOME, "name": "Arugula"}, {"id": SITE, "name": "Site"}],
     })
 }
 
-fn section(id: &str, heading: &str, body: &str) -> Value {
+pub(crate) fn section(id: &str, heading: &str, body: &str) -> Value {
     json!({ "id": id, "heading": heading, "intent": "", "body": body, "rev": 1 })
 }
 
-fn doc(sections: Vec<Value>) -> Value {
+pub(crate) fn doc(sections: Vec<Value>) -> Value {
     json!({
         "doc": { "id": "pdc_notes1", "project": HOME, "title": "Chief of staff notes · Aaron Biller", "author": "a",
                  "agent": null, "sections": sections.len(), "written": sections.len(), "rev": 3,
@@ -120,9 +120,9 @@ fn doc(sections: Vec<Value>) -> Value {
     })
 }
 
-const PLACE: &str = "```json\n{\"project\": \"prj_home\", \"me\": {\"machine\": \"dust\", \"session\": \"SECRET-PLACE\"}, \"cursor\": \"d1.9.9\"}\n```";
+pub(crate) const PLACE: &str = "```json\n{\"project\": \"prj_home\", \"me\": {\"machine\": \"dust\", \"session\": \"SECRET-PLACE\"}, \"cursor\": \"d1.9.9\"}\n```";
 
-fn notes_doc() -> Value {
+pub(crate) fn notes_doc() -> Value {
     doc(vec![
         section(
             "s1",
@@ -137,7 +137,7 @@ fn notes_doc() -> Value {
     ])
 }
 
-fn issue() -> Value {
+pub(crate) fn issue() -> Value {
     json!({
         "id": "iss_call", "project": HOME, "number": 2104, "title": "Pricing page", "body": "Ship the new pricing page.\n\nIt needs copy from Site.",
         "state": "open", "close_reason": null, "author": "a", "agent": null, "labels": ["web"], "assignees": [],
@@ -146,7 +146,7 @@ fn issue() -> Value {
 }
 
 /// Control for a call on issue #2104 in Arugula, with the CoS's notes.
-fn control() -> Fake {
+pub(crate) fn control() -> Fake {
     let staff = json!({
         "id": "ob_staff", "kind": "object", "team": null, "name": "staff", "target": null, "project": HOME,
         "with": null, "last": 90, "last_mention": null, "powers": [], "writable": true, "staff": true,
@@ -197,7 +197,7 @@ fn control() -> Fake {
         .on(&agent_issue("iss_call"), issue())
 }
 
-async fn pack(f: &Fake) -> TalkerPack {
+pub(crate) async fn pack(f: &Fake) -> TalkerPack {
     gather(f, &ask(), NOW).await.unwrap()
 }
 

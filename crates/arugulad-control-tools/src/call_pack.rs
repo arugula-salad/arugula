@@ -59,7 +59,7 @@ const DIGEST_PAGES: usize = 5;
 const THREAD_POSTS: u32 = 20;
 
 /// The most of one line (a post, a note, an event) kept, in characters.
-const LINE_MAX: usize = 300;
+pub(crate) const LINE_MAX: usize = 300;
 
 /// The notes Doc's sections a pack holds, in order: never `Place` or
 /// `Place · <session>`, which are a session's own, nor its watches.
@@ -208,7 +208,7 @@ pub trait Reads: Sync {
     fn get<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<Value, String>>;
 }
 
-struct Control<'a>(&'a App);
+pub(crate) struct Control<'a>(pub(crate) &'a App);
 
 impl Reads for Control<'_> {
     fn get<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<Value, String>> {
@@ -251,12 +251,13 @@ pub async fn gather(r: &dyn Reads, ask: &PackAsk, now: u64) -> Result<TalkerPack
     let room = room.map_err(|e| format!("can't read the call's thread {}: {e}", ask.room))?;
     let digest = digest.map_err(|e| format!("can't read the zone's digest: {e}"))?;
     in_zone_room(ask, &digest, &room.room)?;
-    let (notes, target) = futures_util::join!(read_notes(r, ask, &digest), read_target(r, &room.room));
+    let zone: Vec<String> = digest.projects.iter().map(|p| p.id.clone()).collect();
+    let (notes, target) = futures_util::join!(read_notes(r, ask, &zone), read_target(r, &room.room));
     let read = Read { room: Some(room), digest: Some(digest), notes, target };
     Ok(assemble(ask, &read, now))
 }
 
-async fn get<T: serde::de::DeserializeOwned>(r: &dyn Reads, path: &str) -> Result<T, String> {
+pub(crate) async fn get<T: serde::de::DeserializeOwned>(r: &dyn Reads, path: &str) -> Result<T, String> {
     let v = r.get(path).await?;
     serde_json::from_value(v).map_err(|e| format!("Arugula cloud's answer wasn't one: {e}"))
 }
@@ -311,8 +312,9 @@ fn in_zone_room(ask: &PackAsk, d: &Digest, room: &AgentRoom) -> Result<(), Strin
 }
 
 /// The zone's notes Doc: the character's staff room (or its home, when
-/// it has one) pins it (#1914), and it's read as a project's Doc.
-async fn read_notes(r: &dyn Reads, ask: &PackAsk, d: &Digest) -> Result<DocView, String> {
+/// it has one) pins it (#1914), and it's read as a project's Doc. `zone`
+/// is the zone's projects, as its digest gave them.
+pub(crate) async fn read_notes(r: &dyn Reads, ask: &PackAsk, zone: &[String]) -> Result<DocView, String> {
     let rooms: AgentRooms = get(r, AGENT_ROOMS).await?;
     let staff = rooms
         .rooms
@@ -327,7 +329,7 @@ async fn read_notes(r: &dyn Reads, ask: &PackAsk, d: &Digest) -> Result<DocView,
     let home = staff.home.as_ref().map_or(staff.id.as_str(), |h| h.id.as_str());
     let pins: AgentMessages = get(r, &format!("{}?limit=1", agent_messages(home))).await?;
     let project = pins.room.project.clone().ok_or("its home is in no project")?;
-    if !d.projects.iter().any(|p| p.id == project) {
+    if !zone.contains(&project) {
         return Err("its home isn't in this character's zone".into());
     }
     let doc = pins.pins.iter().find_map(|p| doc_id(&p.message.text)).ok_or("no notes Doc is pinned in its home")?;
@@ -376,8 +378,8 @@ pub fn assemble(ask: &PackAsk, read: &Read, now: u64) -> TalkerPack {
     add("persona", (persona(ask.template, &owner_name), 0));
     add("people", people(ask, BUDGETS.people));
     add("notes", notes(&read.notes, BUDGETS.notes));
-    add("digest", digest(read.digest.as_ref(), &zone, now, BUDGETS.digest));
-    add("thread", thread(read.room.as_ref(), now, BUDGETS.thread));
+    add("digest", digest(read.digest.as_ref(), &zone, now, "the last 4 hours", BUDGETS.digest));
+    add("thread", thread(read.room.as_ref(), now, "This call's thread", BUDGETS.thread));
     add("target", target(&read.target, BUDGETS.target));
 
     // The budgets keep it under; this keeps the promise if one is wrong.
@@ -431,7 +433,7 @@ fn people(ask: &PackAsk, budget: u32) -> (String, u32) {
     fit("## Who's on the call", lines, budget, Keep::First)
 }
 
-fn notes(doc: &Result<DocView, String>, budgets: [u32; 3]) -> (String, u32) {
+pub(crate) fn notes(doc: &Result<DocView, String>, budgets: [u32; 3]) -> (String, u32) {
     let doc = match doc {
         Ok(d) => d,
         Err(e) => return (format!("## Your notes\n\nNone read ({e}).\n"), 0),
@@ -456,8 +458,10 @@ fn notes(doc: &Result<DocView, String>, budgets: [u32; 3]) -> (String, u32) {
     (out, cut)
 }
 
-fn digest(d: Option<&Digest>, zone: &[&str], now: u64, budget: u32) -> (String, u32) {
-    let Some(d) = d else { return ("## In your zone, the last 4 hours\n\nNot read.\n".into(), 0) };
+/// The digest's lines in `zone`'s projects, oldest first, headed by `when`
+/// they're from (`the last 4 hours`).
+pub(crate) fn digest(d: Option<&Digest>, zone: &[&str], now: u64, when: &str, budget: u32) -> (String, u32) {
+    let Some(d) = d else { return (format!("## In your zone, {when}\n\nNot read.\n"), 0) };
     let name = |id: &str| d.projects.iter().find(|p| p.id == id).map_or_else(|| id.to_owned(), |p| p.name.clone());
     let several = d.projects.len() > 1;
     let mut events: Vec<_> =
@@ -484,14 +488,15 @@ fn digest(d: Option<&Digest>, zone: &[&str], now: u64, budget: u32) -> (String, 
         })
         .collect();
     let names: Vec<String> = d.projects.iter().map(|p| p.name.clone()).collect();
-    let head = format!("## In your zone, the last 4 hours ({})", names.join(", "));
+    let head = format!("## In your zone, {when} ({})", names.join(", "));
     let lines = if lines.is_empty() { vec!["- Nothing happened.".into()] } else { lines };
     fit(&head, lines, budget, Keep::Last)
 }
 
-fn thread(m: Option<&AgentMessages>, now: u64, budget: u32) -> (String, u32) {
-    let Some(m) = m else { return ("## This call's thread\n\nNot read.\n".into(), 0) };
-    let mut head = format!("## This call's thread ({})", one_line(&m.room.name));
+/// A room's topic, pins and posts, newest kept, headed by `what` it is.
+pub(crate) fn thread(m: Option<&AgentMessages>, now: u64, what: &str, budget: u32) -> (String, u32) {
+    let Some(m) = m else { return (format!("## {what}\n\nNot read.\n"), 0) };
+    let mut head = format!("## {what} ({})", one_line(&m.room.name));
     if !m.room.topic.trim().is_empty() {
         let _ = write!(head, "\nTopic: {}", clip(&one_line(&m.room.topic), LINE_MAX));
     }
@@ -509,7 +514,7 @@ fn thread(m: Option<&AgentMessages>, now: u64, budget: u32) -> (String, u32) {
     fit(&head, lines, budget, Keep::Last)
 }
 
-fn target(t: &Target, budget: u32) -> (String, u32) {
+pub(crate) fn target(t: &Target, budget: u32) -> (String, u32) {
     match t {
         Target::None => (String::new(), 0),
         Target::Unread(e) => (format!("## What this thread is on\n\nNot read ({e}).\n"), 0),
@@ -571,7 +576,7 @@ fn who(m: &ChatMessage) -> String {
 
 /// Which lines [`fit`] keeps when they don't all fit.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Keep {
+pub(crate) enum Keep {
     /// The first: a list in its order of importance.
     First,
     /// The last: the newest.
@@ -580,7 +585,7 @@ enum Keep {
 
 /// `head` then as many of `lines` as fit in `budget` [`tokens`], with a
 /// line saying how many were left out; and that number.
-fn fit(head: &str, lines: Vec<String>, budget: u32, keep: Keep) -> (String, u32) {
+pub(crate) fn fit(head: &str, lines: Vec<String>, budget: u32, keep: Keep) -> (String, u32) {
     let total = lines.len();
     // Room for the "left out" line, whichever way it goes.
     let mut used = tokens(head) + 2 + tokens("… 999 earlier left out.");
@@ -614,12 +619,12 @@ fn fit(head: &str, lines: Vec<String>, budget: u32, keep: Keep) -> (String, u32)
 }
 
 /// `s` on one line.
-fn one_line(s: &str) -> String {
+pub(crate) fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// `s`, at most `n` characters.
-fn clip(s: &str, n: usize) -> String {
+pub(crate) fn clip(s: &str, n: usize) -> String {
     match s.char_indices().nth(n) {
         Some((at, _)) => format!("{}…", &s[..at]),
         None => s.to_owned(),
@@ -628,7 +633,7 @@ fn clip(s: &str, n: usize) -> String {
 
 /// How long before `now` `at` was, as said aloud: `just now`, `12 min
 /// ago`, `3 h ago`.
-fn ago(now: u64, at: u64) -> String {
+pub(crate) fn ago(now: u64, at: u64) -> String {
     let min = now.saturating_sub(at) / 60_000;
     match min {
         0 => "just now".into(),
@@ -639,4 +644,4 @@ fn ago(now: u64, at: u64) -> String {
 
 #[cfg(test)]
 #[path = "call_pack_tests.rs"]
-mod tests;
+pub(crate) mod tests;
