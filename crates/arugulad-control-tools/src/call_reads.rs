@@ -1,0 +1,474 @@
+//! A call's talker's reads on demand (Arugula #2005, #2001's ticket 4):
+//! what it may look up when a question on the call isn't answered by its
+//! pack ([`crate::call_pack`]), with one tool call before it speaks.
+//!
+//! The worker (#1922) holds no control credential, so it asks the daemon
+//! up its pipe ([`ReadAsk`], `talker.read`), and the daemon reads as the
+//! talker, with its call's read-only credential (#2003, [`PackAsk::acting`])
+//! and answers down it ([`ReadDone`], `talker.read.done`). The worker is
+//! told what it may ask for with its pack ([`tools`]).
+//!
+//! The rules, on top of what control's credential allows:
+//!
+//! - **Reads only**, from [`TOOLS`]: the zone's digest since the talker
+//!   joined, its notes, a board, an issue or PR (with its checks), a thread
+//!   and a Doc. Nothing here writes.
+//! - **In its zone:** a project, room or Doc outside the character's zone
+//!   is refused here before it's read, as the pack does.
+//! - **Short:** one read at a time per call, each answered within
+//!   [`READ_TIMEOUT`] and cut to [`READ_MAX_TOKENS`], so the talker speaks
+//!   soon. A question that needs more goes to the character's session.
+//! - **Never a session's own state:** a Doc's `Place` sections are left
+//!   out, as they are from the pack.
+
+use std::{
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use arugula_control_wire::{
+    boards::{BoardList, BoardView, agent_board, agent_project_boards},
+    chat::{AgentMessages, agent_messages},
+    events::{AGENT_DIGEST, Digest, SCOPE_ZONE},
+    issues::{Issue, agent_issue, agent_project_issue},
+    project_docs::{DocView, agent_project_doc},
+    projects::{ForgeChecks, ForgeItem, ForgeItems},
+};
+use arugulad_base::acting::as_character;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    call_pack::{
+        Control, Keep, LINE_MAX, PackAsk, Reads, Target, clip, digest, fit, get, notes, one_line, read_notes, target,
+        thread, tokens,
+    },
+    server::App,
+};
+
+/// The most one read's answer may be, in [`tokens`]: about a minute of
+/// speech's worth of facts, which keeps the talker's next turn quick.
+pub const READ_MAX_TOKENS: u32 = 800;
+
+/// How long a read may take before it's given up and the talker says it'll
+/// put the question in the thread.
+pub const READ_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How many of a thread's posts a read gives.
+const THREAD_POSTS: u32 = 20;
+
+/// The notes' sections' budgets in a read: smaller than the pack's, so all
+/// three fit in [`READ_MAX_TOKENS`].
+const NOTES_BUDGETS: [u32; 3] = [350, 200, 230];
+
+/// One read the talker may ask for.
+pub struct Tool {
+    pub name: &'static str,
+    pub description: &'static str,
+    /// Its arguments' JSON schema's `properties`, and which are required.
+    pub properties: fn() -> Value,
+    pub required: &'static [&'static str],
+}
+
+/// What the talker may read on demand, in the order it's offered.
+pub static TOOLS: &[Tool] = &[
+    Tool {
+        name: "digest_since_join",
+        description: "What happened in your zone since you joined the call: issues, PRs, boards and posts.",
+        properties: || json!({}),
+        required: &[],
+    },
+    Tool {
+        name: "notes",
+        description: "Your notes as they are now: Open items, Hazards and Decisions.",
+        properties: || json!({}),
+        required: &[],
+    },
+    Tool {
+        name: "board_read",
+        description: "A board's rows: what's under way, in review, next and done, with each row's note.",
+        properties: || json!({ "board": { "type": "string", "description": "Its id (brd_...) or its title." } }),
+        required: &["board"],
+    },
+    Tool {
+        name: "forge_read",
+        description: "An issue or PR: its state, and a PR's checks.",
+        properties: || json!({ "item": { "type": "string", "description": "#N (an issue of this project), owner/repo#N, or its id (iss_... or fi_...)." } }),
+        required: &["item"],
+    },
+    Tool {
+        name: "read_thread",
+        description: "A thread's last posts: this call's when no room is given.",
+        properties: || {
+            json!({
+                "room": { "type": "string", "description": "The room's id, or an issue's or board's (iss_..., brd_...). Default: this call's." },
+                "thread": { "type": "integer", "description": "The replies to this post (its seq) instead." },
+            })
+        },
+        required: &[],
+    },
+    Tool {
+        name: "doc_read",
+        description: "A Doc's sections as markdown.",
+        properties: || {
+            json!({
+                "doc": { "type": "string", "description": "Its id: pdc_ and 32 hex digits." },
+                "project": { "type": "string", "description": "Its project (prj_...), when it isn't this one." },
+            })
+        },
+        required: &["doc"],
+    },
+];
+
+/// [`TOOLS`] as Anthropic tool definitions, for the worker: sent down the
+/// pipe with the pack, so it never names a read this daemon doesn't make.
+pub fn tools() -> Value {
+    let all: Vec<Value> = TOOLS
+        .iter()
+        .map(|t| {
+            json!({
+                "name": t.name,
+                "description": t.description,
+                "input_schema": { "type": "object", "properties": (t.properties)(), "required": t.required },
+            })
+        })
+        .collect();
+    Value::Array(all)
+}
+
+/// `{"type": "talker.read", "id", "tool", "args"}`: the worker asks for
+/// one read.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct ReadAsk {
+    /// The worker's, sent back on the answer.
+    pub id: String,
+    /// One of [`TOOLS`].
+    pub tool: String,
+    #[serde(default)]
+    pub args: Value,
+}
+
+/// `{"type": "talker.read.done", "id", "ok", ...}`: what was read, as text
+/// for the talker's prompt, or why not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadDone {
+    /// Always `talker.read.done`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub id: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// [`tokens`] in `text`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// [`ReadDone`]'s `type`.
+pub const READ_DONE: &str = "talker.read.done";
+
+impl ReadDone {
+    fn ok(id: &str, text: String) -> Self {
+        Self {
+            kind: READ_DONE.into(),
+            id: id.to_owned(),
+            ok: true,
+            tokens: Some(tokens(&text)),
+            text: Some(text),
+            error: None,
+        }
+    }
+
+    fn failed(id: &str, why: String) -> Self {
+        Self { kind: READ_DONE.into(), id: id.to_owned(), ok: false, text: None, tokens: None, error: Some(why) }
+    }
+}
+
+/// One call's talker's reads: whom they're made as, since when, and the
+/// one in flight.
+pub struct Talker {
+    pub ask: PackAsk,
+    /// When it joined (ms): `digest_since_join` reads from here.
+    pub joined: u64,
+    /// The zone's projects, once a read has learned them.
+    zone: Mutex<Option<Vec<String>>>,
+    busy: AtomicBool,
+    /// [`READ_TIMEOUT`], but in tests.
+    timeout: Duration,
+}
+
+/// Clears [`Talker::busy`] however the read ends, a timeout too.
+struct Busy<'a>(&'a AtomicBool);
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+impl Talker {
+    pub fn new(ask: PackAsk, joined: u64) -> Self {
+        Self { ask, joined, zone: Mutex::new(None), busy: AtomicBool::new(false), timeout: READ_TIMEOUT }
+    }
+
+    /// Answer `ask` as the talker, with its call's read-only credential.
+    pub async fn answer(&self, app: &App, ask: ReadAsk) -> ReadDone {
+        let acting = Some(self.ask.acting());
+        Box::pin(as_character(acting, self.answer_with(&Control(app), ask, arugula_e2e::now_ms()))).await
+    }
+
+    /// Answer `ask` through `r`, at `now`: one at a time, within
+    /// [`READ_TIMEOUT`].
+    pub async fn answer_with(&self, r: &dyn Reads, ask: ReadAsk, now: u64) -> ReadDone {
+        if self.busy.swap(true, Ordering::AcqRel) {
+            return ReadDone::failed(&ask.id, "another read is under way: one at a time".into());
+        }
+        let _busy = Busy(&self.busy);
+        match tokio::time::timeout(self.timeout, self.read(r, &ask, now)).await {
+            Ok(Ok(text)) => ReadDone::ok(&ask.id, cut(text)),
+            Ok(Err(why)) => ReadDone::failed(&ask.id, why),
+            Err(_) => ReadDone::failed(&ask.id, format!("it took more than {} ms", self.timeout.as_millis())),
+        }
+    }
+
+    /// The read `ask` names, as text.
+    async fn read(&self, r: &dyn Reads, ask: &ReadAsk, now: u64) -> Result<String, String> {
+        let arg = |k: &str| ask.args.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        let need = |k: &str| arg(k).ok_or_else(|| format!("{} needs {k}", ask.tool));
+        match ask.tool.as_str() {
+            "digest_since_join" => self.digest(r, now).await,
+            "notes" => {
+                let zone = self.zone(r).await?;
+                Ok(notes(&read_notes(r, &self.ask, &zone).await, NOTES_BUDGETS).0)
+            }
+            "board_read" => self.board(r, need("board")?).await,
+            "forge_read" => self.item(r, need("item")?).await,
+            "read_thread" => {
+                let room = arg("room").unwrap_or(&self.ask.room);
+                self.thread(r, room, ask.args.get("thread").and_then(Value::as_i64), now).await
+            }
+            "doc_read" => self.doc(r, need("doc")?, arg("project")).await,
+            other => Err(format!("no read {other}: the talker reads only {}", names())),
+        }
+    }
+
+    /// The zone's projects: from the digest, read once.
+    async fn zone(&self, r: &dyn Reads) -> Result<Vec<String>, String> {
+        if let Some(z) = self.zone.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
+            return Ok(z);
+        }
+        let d = self.read_digest(r, None, 1).await?;
+        Ok(self.learn(&d))
+    }
+
+    /// Keep the zone `d` names, once it's this character's.
+    fn learn(&self, d: &Digest) -> Vec<String> {
+        let z: Vec<String> = d.projects.iter().map(|p| p.id.clone()).collect();
+        *self.zone.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(z.clone());
+        z
+    }
+
+    async fn in_zone(&self, r: &dyn Reads, project: &str, what: &str) -> Result<(), String> {
+        if self.zone(r).await?.iter().any(|p| p == project) {
+            Ok(())
+        } else {
+            Err(format!("{what} isn't in this character's zone"))
+        }
+    }
+
+    /// The zone's digest, from `since` (ms) or its last hour.
+    async fn read_digest(&self, r: &dyn Reads, since: Option<u64>, limit: u32) -> Result<Digest, String> {
+        let mut q = url::form_urlencoded::Serializer::new(String::new());
+        q.append_pair("project", &self.ask.project).append_pair("scope", SCOPE_ZONE);
+        q.append_pair("limit", &limit.to_string());
+        if let Some(s) = since {
+            q.append_pair("since", &s.to_string());
+        }
+        let d: Digest = get(r, &format!("{AGENT_DIGEST}?{}", q.finish())).await?;
+        match d.zone.as_deref() {
+            Some(z) if z == self.ask.zone => Ok(d),
+            Some(z) => Err(format!("the digest read zone {z}, not this character's ({})", self.ask.zone)),
+            None => Err("Arugula cloud gave no zone for this character".into()),
+        }
+    }
+
+    async fn digest(&self, r: &dyn Reads, now: u64) -> Result<String, String> {
+        let d = self.read_digest(r, Some(self.joined), 200).await?;
+        let zone = self.learn(&d);
+        let zone: Vec<&str> = zone.iter().map(String::as_str).collect();
+        Ok(digest(Some(&d), &zone, now, "since you joined", READ_MAX_TOKENS).0)
+    }
+
+    /// A board by id, or by title among the character's project's.
+    async fn board(&self, r: &dyn Reads, board: &str) -> Result<String, String> {
+        let id = if board.starts_with("brd_") {
+            board.to_owned()
+        } else {
+            let list: BoardList = get(r, &agent_project_boards(&self.ask.project)).await?;
+            let want = board.to_lowercase();
+            let found = list.boards.iter().find(|b| b.title.to_lowercase() == want);
+            let found = found.or_else(|| list.boards.iter().find(|b| b.title.to_lowercase().contains(&want)));
+            found.map(|b| b.id.clone()).ok_or_else(|| format!("no board called {board} in this project"))?
+        };
+        let b: BoardView = get(r, &agent_board(&id)).await?;
+        self.in_zone(r, &b.board.project, &format!("board {id}")).await?;
+        Ok(target(&Target::Board(Box::new(b)), READ_MAX_TOKENS).0)
+    }
+
+    /// An issue (`#N`, `iss_…`) or a forge item (`fi_…`, `owner/repo#N`).
+    async fn item(&self, r: &dyn Reads, item: &str) -> Result<String, String> {
+        let number = |s: &str| s.trim_start_matches('#').parse::<u64>().ok();
+        if item.starts_with("iss_") || (!item.contains('/') && number(item).is_some()) {
+            let path = match number(item) {
+                Some(n) if !item.starts_with("iss_") => agent_project_issue(&self.ask.project, n),
+                _ => agent_issue(item),
+            };
+            let i: Issue = get(r, &path).await?;
+            self.in_zone(r, &i.project, &format!("issue #{}", i.number)).await?;
+            return Ok(target(&Target::Issue(Box::new(i)), READ_MAX_TOKENS).0);
+        }
+        let id = if item.starts_with("fi_") {
+            item.to_owned()
+        } else {
+            let (repo, n) =
+                item.rsplit_once('#').ok_or_else(|| format!("{item}: give #N, owner/repo#N, iss_… or fi_…"))?;
+            let n = number(n).ok_or_else(|| format!("{item}: give #N, owner/repo#N, iss_… or fi_…"))?;
+            self.in_zone(r, &self.ask.project, "this project").await?;
+            let mut q = url::form_urlencoded::Serializer::new(String::new());
+            q.append_pair("repo", repo).append_pair("limit", "200");
+            let path = format!("/api/projects/{}/items?{}", self.ask.project, q.finish());
+            let items: ForgeItems = get(r, &path).await?;
+            let found = items.items.iter().find(|i| i.number == n && i.repo.as_deref() == Some(repo));
+            found.map(|i| i.id.clone()).ok_or_else(|| format!("{item} isn't among {repo}'s latest in this project"))?
+        };
+        let i: ForgeItem = get(r, &format!("/api/forge/items/{id}")).await?;
+        let checks = if i.kind == "pr" {
+            get::<ForgeChecks>(r, &format!("/api/forge/items/{id}/checks")).await.ok()
+        } else {
+            None
+        };
+        Ok(forge_item(&i, checks.as_ref()))
+    }
+
+    async fn thread(&self, r: &dyn Reads, room: &str, seq: Option<i64>, now: u64) -> Result<String, String> {
+        let mut path = format!("{}?limit={THREAD_POSTS}", agent_messages(room));
+        if let Some(s) = seq {
+            path += &format!("&thread={s}");
+        }
+        let m: AgentMessages = get(r, &path).await?;
+        let ok = match (&m.room.project, &m.room.team) {
+            (Some(p), _) => self.zone(r).await?.contains(p),
+            (None, Some(t)) => self.ask.zone.strip_prefix("team:") == Some(t.as_str()),
+            (None, None) => false,
+        };
+        if !ok {
+            return Err(format!("room {room} isn't in this character's zone"));
+        }
+        let what = if room == self.ask.room { "This call's thread" } else { "Thread" };
+        Ok(thread(Some(&m), now, what, READ_MAX_TOKENS).0)
+    }
+
+    async fn doc(&self, r: &dyn Reads, doc: &str, project: Option<&str>) -> Result<String, String> {
+        if !doc.starts_with("pdc_") {
+            return Err(format!("{doc} isn't a project's Doc (pdc_…)"));
+        }
+        let project = project.unwrap_or(&self.ask.project);
+        self.in_zone(r, project, &format!("project {project}")).await?;
+        let d: DocView = get(r, &agent_project_doc(project, doc)).await?;
+        Ok(doc_text(&d))
+    }
+}
+
+/// The read names, for a refusal.
+fn names() -> String {
+    TOOLS.iter().map(|t| t.name).collect::<Vec<_>>().join(", ")
+}
+
+/// A forge item, and a PR's checks, as the talker reads them.
+fn forge_item(i: &ForgeItem, checks: Option<&ForgeChecks>) -> String {
+    let what = if i.kind == "pr" { "PR" } else { "Issue" };
+    let at = match (&i.repo, &i.identifier) {
+        (_, Some(ident)) => ident.clone(),
+        (Some(repo), None) => format!("{repo}#{}", i.number),
+        (None, None) => format!("#{}", i.number),
+    };
+    let state = i.state_name.clone().unwrap_or_else(|| {
+        let mut s = i.state.clone();
+        if i.draft {
+            s += ", draft";
+        }
+        if i.queued {
+            s += ", in the merge queue";
+        }
+        s
+    });
+    let mut head = format!("## {what} {at}: {} ({state})", one_line(&i.title));
+    if let Some(a) = &i.author {
+        head += &format!("\nBy {a}");
+    }
+    if !i.labels.is_empty() {
+        head += &format!("\nLabels: {}", i.labels.join(", "));
+    }
+    if let Some(q) = &i.left_queue {
+        head += &format!("\nLeft the merge queue: {}", q.words());
+    }
+    let Some(c) = checks else { return format!("{head}\n") };
+    let failed: Vec<&str> = c
+        .checks
+        .iter()
+        .filter(|k| matches!(k.conclusion.as_deref(), Some("failure" | "timed_out" | "cancelled")))
+        .map(|k| k.name.as_str())
+        .collect();
+    let running = c.checks.iter().filter(|k| k.status != "completed").count();
+    let passed =
+        c.checks.iter().filter(|k| matches!(k.conclusion.as_deref(), Some("success" | "neutral" | "skipped"))).count();
+    let mut line = format!("Checks: {passed} passed, {} failed, {running} running", failed.len());
+    if !failed.is_empty() {
+        line += &format!(" (failed: {})", failed.join(", "));
+    }
+    fit(&head, vec![clip(&line, LINE_MAX)], READ_MAX_TOKENS, Keep::First).0
+}
+
+/// A Doc as markdown, without a session's `Place` sections, cut to
+/// [`READ_MAX_TOKENS`].
+fn doc_text(d: &DocView) -> String {
+    let head = format!("## Doc: {}", one_line(&d.doc.title));
+    let mut lines = vec![];
+    for s in d.sections.iter().filter(|s| !is_place(&s.heading)) {
+        lines.push(format!("### {}", one_line(&s.heading)));
+        match s.body.as_deref() {
+            Some(b) => {
+                lines.extend(b.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).map(|l| clip(l, LINE_MAX)))
+            }
+            None => lines.push("(not written yet)".into()),
+        }
+    }
+    fit(&head, lines, READ_MAX_TOKENS, Keep::First).0
+}
+
+/// A session's own section of a notes Doc: `Place`, or `Place · <session>`.
+fn is_place(heading: &str) -> bool {
+    let h = heading.trim();
+    h.eq_ignore_ascii_case("place") || h.to_lowercase().starts_with("place ·")
+}
+
+/// `text`, at most [`READ_MAX_TOKENS`]: each part keeps to it, and this
+/// keeps the promise if one doesn't.
+fn cut(text: String) -> String {
+    if tokens(&text) <= READ_MAX_TOKENS {
+        return text;
+    }
+    let keep = usize::try_from(READ_MAX_TOKENS * 7 / 2).unwrap_or(usize::MAX);
+    let mut t: String = text.chars().take(keep.saturating_sub(1)).collect();
+    t.push('…');
+    t
+}
+
+#[cfg(test)]
+#[path = "call_reads_tests.rs"]
+mod tests;
