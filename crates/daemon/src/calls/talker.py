@@ -95,9 +95,9 @@ LATER = "I'll put that in the thread."
 # A hand-off the daemon didn't post, a left one too.
 ACT_FAILED = "I couldn't put that in the thread just now."
 # A read that's slow to answer.
-FILLER = "Let me look."
+FILLER = "One sec."
 # A read that failed or timed out.
-READ_FAILED = "I couldn't look that up just now."
+READ_FAILED = "I couldn't find that."
 # A gap in the talk, for the session's reply: nobody talking for this long.
 GAP_S = 1.0
 # How long a reply waits for a gap before it's left to the thread.
