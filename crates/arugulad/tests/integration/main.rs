@@ -75,6 +75,7 @@ mod forge_pins;
 mod issue_pins;
 // M168: control asks a machine to send a person's draft.
 #[cfg(all(unix, feature = "forge"))]
+mod call_transcriber;
 mod forge_send_op;
 #[cfg(feature = "forge")]
 mod forges_github_real;

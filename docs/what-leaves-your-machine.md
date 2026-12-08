@@ -373,6 +373,13 @@ These run only there; a person's machine doesn't send them
   your other machine's agent, through control's relay, which can read it on
   the way (`crates/daemon/src/peer.rs`;
   `crates/arugulad-labs/src/agents/delegate.rs`).
+- **Call transcriber (`call-transcriber`, Arugula #1922):** when you join a
+  voice call nobody transcribes, this machine may be asked to. It then hears
+  the call's audio from LiveKit and transcribes it here, with local Whisper;
+  no audio is stored or sent on. What was said goes to control as the
+  call's transcript, posted in its thread by speaker. The first time, `uv`
+  fetches the worker's Python packages from PyPI and Whisper's model from
+  Hugging Face (`crates/daemon/src/calls.rs`, `calls/transcriber.py`).
 
 ## What never leaves
 

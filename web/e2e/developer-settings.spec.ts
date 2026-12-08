@@ -49,7 +49,7 @@ test.afterAll(() => {
 });
 
 // GitLab and Forgejo left Labs (native #523): their links are blocks with no flag.
-const FLAGS = ["sandbox-providers", "studio", "chant-workspaces", "agent-delegation"] as const;
+const FLAGS = ["sandbox-providers", "studio", "chant-workspaces", "agent-delegation", "call-transcriber"] as const;
 type Flag = (typeof FLAGS)[number];
 
 const setFlag = (flag: string, on: boolean, as?: string) =>
@@ -83,10 +83,13 @@ async function shown(page: Page, pane: number): Promise<(Flag | "guest-ssh")[]> 
       workspaces: c.flag("chant-workspaces"),
       // M76 is the daemon's and the CLI's; the page's catalog is M77's.
       agents: c.flag("agent-delegation"),
+      // The call transcriber (Arugula #1922) has no page of its own.
+      transcriber: c.flag("call-transcriber"),
     };
   });
   if (page_says.workspaces) out.push("chant-workspaces");
   if (page_says.agents) out.push("agent-delegation");
+  if (page_says.transcriber) out.push("call-transcriber");
   return [...FLAGS, "guest-ssh" as const].filter((f) => out.includes(f));
 }
 

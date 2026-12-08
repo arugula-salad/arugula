@@ -22,6 +22,7 @@ mod block_calls;
 mod block_channel;
 pub mod browser;
 mod callers;
+pub mod calls;
 pub mod characters;
 mod chat_readers;
 pub mod chief;

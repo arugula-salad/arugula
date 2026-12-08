@@ -177,9 +177,11 @@ pub async fn linked(st: &ForgeState) -> bool {
 /// `{"t": "ops"}` for control's socket (M168): the typed ops this machine
 /// does when control asks: the run ops (M211), the hosted ones (Arugula
 /// #209), the agents' (#394), the projects' (Arugula #992), and the
-/// forge's when it's built.
-pub fn ops_message() -> tokio::sync::watch::Receiver<Option<String>> {
-    let ops = arugula_control_wire::forge::Ops {
+/// forge's when it's built; and the calls' (Arugula #1922) while this
+/// machine transcribes them, as of connecting: a flag turned on later is
+/// listed at the next.
+pub fn ops_message(state_dir: &std::path::Path) -> tokio::sync::watch::Receiver<Option<String>> {
+    let mut ops = arugula_control_wire::forge::Ops {
         ops: if built() {
             arugula_control_wire::forge::Ops::ours().ops
         } else {
@@ -195,6 +197,9 @@ pub fn ops_message() -> tokio::sync::watch::Receiver<Option<String>> {
         },
         ..Default::default()
     };
+    if crate::calls::can(state_dir) {
+        ops.ops.extend(arugula_control_wire::forge::CALL_OPS.iter().map(|s| (*s).to_owned()));
+    }
     tokio::sync::watch::channel(serde_json::to_string(&ops).ok()).1
 }
 
@@ -235,9 +240,8 @@ pub fn op_from_control(app: &Arc<App>, text: &str, answers: &tokio::sync::mpsc::
             DaemonOp::SessionProject(p) => crate::session_project::set(&app.mux, &app.control, &p).await,
             DaemonOp::AskApproved(a) => crate::approvals::approved(&app, &a).await,
             DaemonOp::Checkouts(c) => crate::approvals::checkouts(&app, &c).await,
-            // This build lists no CALL_OPS, so control never asks them; the
-            // transcriber comes with Arugula #1922's daemon part.
-            DaemonOp::CallTranscribe(_) | DaemonOp::CallStop(_) => OpAnswer::Unknown,
+            DaemonOp::CallTranscribe(a) => crate::calls::transcribe(&app, a).await,
+            DaemonOp::CallStop(a) => crate::calls::stop(&a),
         };
         let _ = answers.send(serde_json::to_string(&OpDone::new(ask.id, answer)).unwrap_or_default());
     });

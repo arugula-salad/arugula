@@ -8705,6 +8705,7 @@ export const FLAGS = [
   { name: "studio", title: "Studio apps", about: "Studio app blocks. Needs a linked studio.", default: false, local_only: false },
   { name: "chant-workspaces", title: "Chant workspaces", about: "Chant workspace blocks: a workspace's members, relationships and gates.", default: false, local_only: false },
   { name: "agent-delegation", title: "Local agent delegation", about: "Agent recipes, offering them from this machine, your team's agent catalog and tasks between machines.", default: false, local_only: true },
+  { name: "call-transcriber", title: "Call transcriber", about: "Transcribe the voice calls you join, on this machine, with local Whisper. Needs uv; the first call downloads the model.", default: false, local_only: true },
 ] as const;
 
 /** Renamed Labs flags (`arugula_proto::flags::ALIASES`, aru-117): the old
