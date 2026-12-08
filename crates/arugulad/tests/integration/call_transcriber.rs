@@ -2,7 +2,9 @@
 //! on and `uv` here, the daemon lists the calls' ops when it connects; asked
 //! `calls.transcribe`, it gets the transcriber's token from control with its
 //! own credential, hands the worker only that, and posts what the worker
-//! heard as batches, a pause at once, and a last one when it leaves. Against
+//! heard as batches, a pause at once, and a last one when it leaves. Once
+//! everyone has left, control answers that one with the call's transcript,
+//! and the daemon posts its summary (Arugula #1923, with the fake model). Against
 //! a fake control and a fake `uv` that stands in for the Python worker; the
 //! worker itself is tested by hand against a local LiveKit (its docs say
 //! how), and control's side in the cloud's `chat_calls_tests`.
@@ -34,6 +36,7 @@ struct Fake {
     /// The token asks, and the transcript batches, by room.
     tokens: Arc<Mutex<Vec<(String, Value)>>>,
     batches: Arc<Mutex<Vec<(String, Value)>>>,
+    summaries: Arc<Mutex<Vec<(String, Value)>>>,
 }
 
 async fn about(State(f): State<Fake>) -> Json<Value> {
@@ -67,8 +70,28 @@ async fn token(State(f): State<Fake>, Path(room): Path<String>, Json(b): Json<Va
 }
 
 async fn transcript(State(f): State<Fake>, Path(room): Path<String>, Json(b): Json<Value>) -> Json<Value> {
+    let ended = b["ended"] == true;
     f.batches.lock().unwrap().push((room, b));
-    Json(json!({ "seq": 1, "mentions": [], "unreached": [], "pushed": [] }))
+    let mut posted = json!({ "seq": 1, "mentions": [], "unreached": [], "pushed": [] });
+    if ended {
+        let line = |n: u64, name: &str, text: &str| {
+            json!({ "kind": "line", "speaker": { "kind": "account", "id": name }, "name": name, "text": text,
+                "at": n * 1000, "end": n * 1000 + 500 })
+        };
+        let mut items = vec![
+            line(1, "Jake", "Ship it Thursday."),
+            line(2, "Ada", "So we decided to ship it Thursday."),
+            line(3, "Jake", "Ada, file an issue to write the release notes."),
+        ];
+        items.extend((4..12).map(|n| line(n, "Ada", "Right.")));
+        posted["call_summary"] = json!({ "ticket": "cst_1", "from": 1, "to": 2, "items": items });
+    }
+    Json(posted)
+}
+
+async fn summary(State(f): State<Fake>, Path(room): Path<String>, Json(b): Json<Value>) -> Json<Value> {
+    f.summaries.lock().unwrap().push((room, b));
+    Json(json!({ "seq": 3, "mentions": [], "unreached": [], "pushed": [] }))
 }
 
 fn serve(rt: &tokio::runtime::Runtime, f: Fake) -> String {
@@ -82,6 +105,7 @@ fn serve(rt: &tokio::runtime::Runtime, f: Fake) -> String {
             .route("/api/relay/dial", get(dial))
             .route("/api/daemon/chat/rooms/{room}/call/transcriber", post(token))
             .route("/api/daemon/chat/rooms/{room}/call/transcript", post(transcript))
+            .route("/api/daemon/chat/rooms/{room}/call/summary", post(summary))
             .with_state(f.clone());
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = format!("http://{}", l.local_addr().unwrap());
@@ -138,6 +162,7 @@ fn a_machine_transcribes_a_call_when_control_asks() {
     let bin = d.state.join("bin");
     d.set_env("PATH", uv(&bin));
     d.set_env("ARUGULA_TRANSCRIBER_STT", "fake");
+    d.set_env("ARUGULA_SUMMARY_LLM", "fake");
     arugula_proto::flags::set(&d.state, arugula_proto::flags::CALL_TRANSCRIBER, true).unwrap();
     enroll(&d.state, &url);
     d.start();
@@ -169,5 +194,21 @@ fn a_machine_transcribes_a_call_when_control_asks() {
             { "kind": "paused", "by": { "kind": "account", "id": "a1" }, "name": "Jake", "at": 3 },
         ] })
     );
-    assert_eq!(batches[1].1, json!({ "lease": "cwk_1", "items": [], "last": true }));
+    // It left because everyone had: the call is over.
+    assert_eq!(batches[1].1, json!({ "lease": "cwk_1", "items": [], "last": true, "ended": true }));
+
+    // Control's answer carried the call's transcript, and the daemon posts
+    // its summary under the ticket, with a proposal nobody has made yet.
+    d.wait_for("its summary", || !f.summaries.lock().unwrap().is_empty());
+    let (room, posted) = f.summaries.lock().unwrap()[0].clone();
+    assert_eq!(room, "ch_general");
+    assert_eq!(posted["ticket"], "cst_1");
+    let s = &posted["summary"];
+    assert_eq!(s["people"], json!(["Jake", "Ada"]));
+    assert_eq!(s["decisions"], json!([{ "text": "So we decided to ship it Thursday.", "at": 2000 }]));
+    assert_eq!(
+        s["proposals"],
+        json!([{ "id": "p1", "kind": "issue", "title": "write the release notes",
+            "body": "Ada, file an issue to write the release notes.", "said_by": "Jake", "at": 3000 }])
+    );
 }

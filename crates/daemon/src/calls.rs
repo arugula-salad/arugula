@@ -26,6 +26,10 @@
 //! way. If this machine already transcribes the call, the running worker
 //! takes the new lease and starts talking; `calls.quiet` stops the talker
 //! and leaves the transcript running.
+//!
+//! When it left because everyone had (`ended`), control answers that batch
+//! with the whole call's transcript, and this machine writes the call's
+//! summary ([`summary`], Arugula #1923).
 
 use std::{
     collections::HashMap,
@@ -37,7 +41,7 @@ use std::{
 
 use arugula_control_wire::{
     chat::{
-        CallTranscriberAsk, CallTranscript, ChatCallTicket, TranscriptItem, agent_room_call,
+        CallTranscriberAsk, CallTranscript, ChatCallTicket, ChatPosted, TranscriptItem, agent_room_call,
         agent_room_call_transcriber, agent_room_call_transcript,
     },
     forge::{CallStopAsk, CallTalkAsk, CallTranscribeAsk, OpAnswer},
@@ -56,6 +60,8 @@ use crate::{
     control::CloudRefused,
     server::App,
 };
+
+mod summary;
 
 /// The worker, written next to the state dir's other files when it runs.
 const SCRIPT: &str = include_str!("calls/transcriber.py");
@@ -368,11 +374,19 @@ fn said(e: &CloudRefused) -> String {
     }
 }
 
-/// Post `items` (and whether it's the last) under `lease`.
-async fn post(app: &App, room: &str, lease: &str, items: Vec<TranscriptItem>, last: bool) -> Result<(), CloudRefused> {
-    let batch = CallTranscript { lease: lease.to_owned(), items, last };
+/// Post `items` under `lease`: whether it's the last, and whether the call
+/// is over. Control's answer.
+async fn post(
+    app: &App,
+    room: &str,
+    lease: &str,
+    items: Vec<TranscriptItem>,
+    last: bool,
+    ended: bool,
+) -> Result<serde_json::Value, CloudRefused> {
+    let batch = CallTranscript { lease: lease.to_owned(), items, last, ended };
     let body = serde_json::to_value(&batch).unwrap_or_default();
-    app.control.cloud(reqwest::Method::POST, &agent_room_call_transcript(room), Some(&body)).await.map(|_| ())
+    app.control.cloud(reqwest::Method::POST, &agent_room_call_transcript(room), Some(&body)).await
 }
 
 /// Write the worker where `uv` can run it, with its talker beside it, if
@@ -490,6 +504,8 @@ async fn run(
     let mut talker: Option<Arc<dyn TalkerSession>> = None;
     let mut talk_n = 0u64;
     let (back, mut came) = mpsc::unbounded_channel::<(u64, Result<Ready, Value>)>();
+    // It left because everyone had: the call is over.
+    let mut over = false;
     loop {
         let mut post_now = false;
         let mut tell_worker: Option<Value> = None;
@@ -499,6 +515,7 @@ async fn run(
                     Ok(Said::Item { item }) => post_now = batch.push(item, Instant::now()),
                     Ok(Said::Leaving { why }) => {
                         tracing::info!("call transcriber for {room} leaves: {why}");
+                        over = why == "empty";
                         ended = true;
                     }
                     Ok(Said::Error { error }) => tracing::warn!("call transcriber for {room}: {error}"),
@@ -568,7 +585,7 @@ async fn run(
         }
         if post_now && !batch.is_empty() {
             let items = batch.take();
-            if let Err(e) = post(app, room, &lease, items.clone(), false).await {
+            if let Err(e) = post(app, room, &lease, items.clone(), false, false).await {
                 if gone(&e) {
                     tracing::info!("call transcriber for {room}: control says {}", said(&e));
                     let _ = stdin.write_all(b"{\"type\":\"stop\"}\n").await;
@@ -582,7 +599,12 @@ async fn run(
     }
     let items = batch.take();
     let _ = child.start_kill();
-    post(app, room, &lease, items, true).await.map_err(|e| format!("its last batch: {}", said(&e)))
+    let posted =
+        post(app, room, &lease, items, true, over).await.map_err(|e| format!("its last batch: {}", said(&e)))?;
+    if let Some(ticket) = serde_json::from_value::<ChatPosted>(posted).ok().and_then(|p| p.call_summary) {
+        summary::summarise(app, room, ticket).await;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
