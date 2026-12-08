@@ -297,6 +297,7 @@ name = "arugula-testkit"
 version = "0.0.0"
 dependencies = [
  "arugula-proto",
+ "libc",
  "nix",
  "serde_json",
  "tokio-tungstenite 0.30.0",

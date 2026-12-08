@@ -1382,6 +1382,13 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
         crate::task::spawn(axum::serve(local, server::local_router(app.clone())).into_future());
     }
     info!(socket = %socket.display(), "listening");
+    // In a debug build, `ARUGULA_SERVE_PAUSE_MS` holds it here, answering
+    // on its socket before the select below (for tests: a stop then, #2034).
+    if cfg!(debug_assertions)
+        && let Some(ms) = std::env::var("ARUGULA_SERVE_PAUSE_MS").ok().and_then(|v| v.parse::<u64>().ok())
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    }
     sys::notify("READY=1");
     tokio::select! {
         r = axum::serve(listener, server::router(app).into_make_service_with_connect_info::<SocketAddr>()) => r?,

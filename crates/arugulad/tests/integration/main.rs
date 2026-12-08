@@ -41,6 +41,7 @@ mod crash;
 mod doc;
 mod doc_library;
 mod doc_share_ask;
+mod early_stop;
 #[cfg(feature = "editor")]
 mod editor_swarm;
 #[cfg(feature = "editor")]

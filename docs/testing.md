@@ -467,13 +467,15 @@ Also in the crate: `fixture`, recording and replaying [client
 fixtures](#client-fixtures); `listen`, which reads the port a daemon took from
 `state/listen` (don't pick a free port yourself and pass it in: it can be
 taken before the daemon binds it, #66); `strays`, the cleanup above; and
-`Scratch`, a temp dir removed on drop. A test that runs the `arugula` CLI
-gets it from `arugula_cli!()`, never `target/debug/arugula`: any
-`cargo build` (another test's too) replaces that file, and a test that ran
-it then found nothing there (#2034). `arugula_cli!()` builds the CLI under a
-lock and gives this test process its own link to it. `crates/arugulad/tests/integration/agentd/` builds
+`Scratch`, a temp dir removed on drop. `crates/arugulad/tests/integration/agentd/` builds
 on it for agent block tests: a sessions dir for the fake agent, and helpers
 to open blocks and wait on them.
+
+A test that runs the `arugula` CLI gets it from `arugula_cli!()`, never
+`target/debug/arugula`: any `cargo build` (another test's too) replaces that
+file, and a test that ran it then found nothing there (#2034).
+`arugula_cli!()` builds the CLI under a lock and gives this test process its
+own link to it, removed when the process exits.
 
 ### Waiting
 

@@ -330,9 +330,10 @@ macro_rules! arugula_cli {
 /// and nextest runs each test in its own process: a test running that
 /// path while another builds found nothing there. Every build takes a lock
 /// and, holding it, links the binary to `test-cli/arugula-<pid>`. That
-/// link is to the file that was built, and no build removes it.
+/// link is to the file that was built, and no build removes it. It goes
+/// when the process exits; the next build removes those of processes that
+/// were killed, so `target/` keeps none of them.
 pub fn cli(arugulad: impl AsRef<Path>) -> &'static Path {
-    static BIN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     BIN.get_or_init(|| {
         let shared = arugulad.as_ref().with_file_name(format!("arugula{}", std::env::consts::EXE_SUFFIX));
         let dir = shared.with_file_name("test-cli");
@@ -354,8 +355,23 @@ pub fn cli(arugulad: impl AsRef<Path>) -> &'static Path {
         if std::fs::hard_link(&shared, &own).is_err() {
             std::fs::copy(&shared, &own).unwrap();
         }
+        #[cfg(unix)]
+        // SAFETY: `remove_own` is an `extern "C" fn()` that doesn't unwind.
+        unsafe {
+            libc::atexit(remove_own);
+        }
         own
     })
+}
+
+/// This process's CLI, once [`cli`] made it.
+static BIN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(unix)]
+extern "C" fn remove_own() {
+    if let Some(own) = BIN.get() {
+        let _ = std::fs::remove_file(own);
+    }
 }
 
 #[cfg(unix)]
