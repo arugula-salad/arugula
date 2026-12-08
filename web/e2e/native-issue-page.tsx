@@ -9,7 +9,7 @@ import "../src/shared/buttons.css";
 import "../src/shell/block-chrome.css";
 import { apply as applyAppearance } from "../src/shared/appearance";
 import type { Client } from "../src/shell/client";
-import type { NativeIssue } from "../src/shared/proto";
+import type { ChatRoom, NativeIssue } from "../src/shared/proto";
 import { NativeIssueBlock, type NativeIssueState } from "../src/shell/blocks/native-issue";
 import { IssueApiContext, IssueView, type IssueApi } from "../src/shared/issues/view";
 import { ItemBlock } from "../src/shared/ui/item-block";
@@ -45,8 +45,49 @@ const api: IssueApi = {
 };
 const place = { project: issue.project, members: [{ account: "acc_ada", name: "Ada" }], writer: true };
 
+// `#call` (call-hosts.spec.ts, Arugula #1921): only the issue's page, its
+// thread a room control says the reader may call in, with one person on it.
+const callRoom = {
+  id: "ob_call",
+  kind: "object",
+  team: null,
+  name: `#${issue.number}`,
+  machine: null,
+  machine_name: null,
+  target: issue.id,
+  project: issue.project,
+  with: null,
+  others: [],
+  private: false,
+  last: 0,
+  read: 0,
+  unread: 0,
+  mentions: 0,
+  wants: 0,
+  muted: false,
+  level: "all",
+  level_own: false,
+  archived: false,
+  writable: true,
+  topic: "",
+  description: "",
+  pins: 0,
+  topic_writable: false,
+  staff: false,
+  call: { people: ["acc_ada"] },
+} as ChatRoom;
+
 applyAppearance();
-render(
+if (location.hash === "#call")
+  render(
+    <main style="max-width:760px;margin:24px auto">
+      <IssueApiContext.Provider value={{ ...api, thread: async () => callRoom }}>
+        <IssueView id={issue.id} place={place} />
+      </IssueApiContext.Provider>
+    </main>,
+    document.getElementById("root")!,
+  );
+else render(
   <main style="display:grid;gap:24px;max-width:760px;margin:24px auto">
     <div data-fixture="owner" style="height:520px">
       <NativeIssueBlock client={client} block={1} s={s} refresh={() => {}} />

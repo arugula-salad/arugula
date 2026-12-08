@@ -82,7 +82,7 @@ function projectOrder(): { id: string; name: string }[] {
 export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
   useSubscribe((fn) => session.subscribe(fn));
   useSubscribe(onCurrentProject);
-  useSubscribe((fn) => fleet?.subscribe(fn) ?? (() => {}));
+  useSubscribe((fn) => fleet?.subscribe(fn) ?? (() => {}), [fleet]);
   const { inbox, error } = useInbox();
   // An item that comes in once it's read slides in (kit/news.ts).
   const list = useRef<HTMLElement>(null);

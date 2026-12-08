@@ -24,9 +24,18 @@ function seen(name: string): string {
 }
 
 let fleet: Fleet | null = null;
+const fleetSet = new Set<() => void>();
 /** M25: every host's summary connection, for what the menu says of each. */
 export function setFleet(f: Fleet) {
   fleet = f;
+  for (const fn of [...fleetSet]) fn();
+}
+
+/** Hear the fleet being set, as `fleet.subscribe` can't before there is
+ * one (Arugula #2018). */
+export function onFleetSet(fn: () => void): () => void {
+  fleetSet.add(fn);
+  return () => void fleetSet.delete(fn);
 }
 
 /** The fleet, if this page has one (#78: every host's conversations). */
@@ -123,7 +132,8 @@ export function hostMenuShown(): boolean {
 /** Only worth showing once there is somewhere else to go. */
 function useHosts(): boolean {
   useSubscribe((fn) => directory.subscribe(fn));
-  useSubscribe((fn) => fleet?.subscribe(fn) ?? (() => {}));
+  const f = fleet;
+  useSubscribe((fn) => f?.subscribe(fn) ?? (() => {}), [f]);
   useSubscribe(subscribeControlState);
   // #325: a machine control dropped has the menu, to say so and join again.
   const dropped = controlState()?.state === "dropped";
@@ -425,7 +435,8 @@ let others: Set<string> | null = loadSeen();
  * accepted, a team's machine): named here, not only in the host menu. */
 export function NewMachineNote() {
   useSubscribe((fn) => directory.subscribe(fn));
-  useSubscribe((fn) => fleet?.subscribe(fn) ?? (() => {}));
+  const f = fleet;
+  useSubscribe((fn) => f?.subscribe(fn) ?? (() => {}), [f]);
   const [, redraw] = useState(0);
   if (!fleet || directory.stale) return null;
   const theirs = directory.names.flatMap((name) => {

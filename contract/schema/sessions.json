@@ -604,6 +604,29 @@
       },
       "type": "object"
     },
+    "ChatAgent": {
+      "description": "The agent that wrote a message (M197): the machine whose grant it acted\nthrough, and its name now. The message's author is the machine's owner.",
+      "properties": {
+        "machine": {
+          "type": "string"
+        },
+        "machine_name": {
+          "type": "string"
+        },
+        "session": {
+          "description": "The session that posted, as its machine called it then (#429): an\nagent block's title, or the Claude Code session's name. Display\nonly; never what a permission rests on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "machine",
+        "machine_name"
+      ],
+      "type": "object"
+    },
     "ChatAsk": {
       "description": "An ask's form (Arugula #214, [`ASK`]): which repo a thread's `@arugula`\nworks in, when the project's workspaces have several and the ask named\nnone.",
       "properties": {
@@ -758,6 +781,17 @@
       "properties": {
         "account": {
           "type": "string"
+        },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatAgent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "In a thread's repliers: the agent that replied for `account`, so its\nface is the agent mark, not its person's picture (Arugula #2019). Its\nperson's own replies are a replier of their own. An older control\nleaves it out, and the replier reads as the person."
         },
         "dnd": {
           "default": false,

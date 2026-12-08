@@ -39,10 +39,11 @@ test("an agent with no session reads as its owner's, with the machine only besid
 });
 
 // Arugula #1715: its face in chat by the same rule.
-test("a lead's face is ✻ on its board's color, the chief of staff's ✦; any other agent has none", () => {
+test("a lead's face is ✻ on its board's color, the chief of staff's ✦; any other agent's ✻ on its owner's (#2019)", () => {
   assert.deepEqual(agentFace({ machine: "m_dust", session: "design-lift" }, boards), { glyph: "✻", id: "brd_lift" });
   assert.deepEqual(agentFace({ machine: "m_dust", session: "cos" }, boards), { glyph: "✦" });
   assert.deepEqual(agentFace({ machine: "m_dust", session: "chief-of-staff-arugula" }, boards), { glyph: "✦" });
-  assert.equal(agentFace({ machine: "m_dust", session: "old-work" }, boards), null);
-  assert.equal(agentFace({ machine: "m_dust", session: "ux pass" }, boards), null);
+  assert.deepEqual(agentFace({ machine: "m_dust", session: "old-work" }, boards), { glyph: "✻" });
+  assert.deepEqual(agentFace({ machine: "m_dust", session: "ux pass" }, boards), { glyph: "✻" });
+  assert.deepEqual(agentFace({ machine: "m_dust" }, boards), { glyph: "✻" });
 });

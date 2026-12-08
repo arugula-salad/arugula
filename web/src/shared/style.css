@@ -9717,8 +9717,8 @@ button.chat-agent-name:hover {
   border-color: var(--ink-dim);
 }
 
-/* An agent: its owner's picture on a rounded square (#1679), with the
-   agent icon in a teal-ringed circle on its corner (#632). */
+/* An agent: its mark on a rounded square (#1679, #2019), its owner's
+   picture in a teal-ringed circle on its corner (#632). */
 .avatar-wrap.by-agent .msg-avatar {
   border-radius: 30%;
 }

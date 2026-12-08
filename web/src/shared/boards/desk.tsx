@@ -21,6 +21,7 @@ import { platformFetch } from "../maintenance";
 import { usePlatformApi } from "../platform-api";
 import { shownSession } from "../chief-of-staff";
 import { RoomBody } from "../chat/room";
+import { CallBar, CallButton, useInCall } from "../chat/call-bar";
 import { useSubscribe } from "../ui/hooks";
 import { Avatar } from "../kit/avatar";
 import { CHIEF_KEY, Panel, panelKey, usePanel, type PanelTarget } from "../kit/panel";
@@ -270,7 +271,7 @@ export function BoardSide({ view, id, phone, above, peek, onPeekClose }: { view:
 export function LeadPanel({ view, id, phone }: { view: BoardView; id: string; phone: boolean }) {
   const api = usePlatformApi();
   useSubscribe((fn) => chat.subscribe(fn));
-  useSubscribe((fn) => api.ownPane?.watch(fn) ?? (() => {}));
+  useSubscribe((fn) => api.ownPane?.watch(fn) ?? (() => {}), [api.ownPane]);
   const lead = view.board.lead;
   const machine = lead ? lead.machine_name || api.machine(lead.machine)?.name || "" : "";
   const name = lead ? shownSession(lead.session) : "No lead yet";
@@ -288,14 +289,24 @@ export function LeadPanel({ view, id, phone }: { view: BoardView; id: string; ph
       )}
     </div>
   );
+  // The board's thread, loaded here so its 📞 sits in the head and its call bar under it (Arugula #1921).
+  const thread = useLeadRoom(id);
+  const room = thread.room;
+  const inCall = useInCall(room?.id);
   return (
-    <Panel label="The board's lead" head={head}>
-      <LeadThread id={id} phone={phone} name={lead ? "the lead" : "the board's thread"} />
+    <Panel
+      label="The board's lead"
+      head={head}
+      tools={room?.call ? <CallButton room={room.id} on={room.call.people.length} keyed={false} class="k-panel-tool" /> : undefined}
+      lede={room && inCall ? <CallBar room={room.id} /> : undefined}
+    >
+      <LeadThread {...thread} phone={phone} name={lead ? "the lead" : "the board's thread"} />
     </Panel>
   );
 }
 
-function LeadThread({ id, phone, name }: { id: string; phone: boolean; name: string }): ComponentChildren {
+/** The board's thread, once it has loaded, or why it hasn't. */
+function useLeadRoom(id: string): { room: ChatRoom | null; error: string | null; on: boolean | null } {
   const [room, setRoom] = useState<ChatRoom | null>(null);
   const [error, setError] = useState<string | null>(null);
   const on = chat.on;
@@ -308,6 +319,10 @@ function LeadThread({ id, phone, name }: { id: string; phone: boolean; name: str
     );
     return () => void (live = false);
   }, [id, on]);
+  return { room, error, on };
+}
+
+function LeadThread({ room, error, on, phone, name }: { room: ChatRoom | null; error: string | null; on: boolean | null; phone: boolean; name: string }): ComponentChildren {
   if (on === false) return <p class="m-meta">The lead's thread comes with chat, which is off for you.</p>;
   if (!room) return <p class="m-meta">{error ? `The thread didn't load: ${error}` : "Loading the thread…"}</p>;
   return (

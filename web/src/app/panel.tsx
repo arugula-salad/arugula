@@ -43,6 +43,7 @@ import { boards } from "../shared/boards/store";
 import { call as platformCall, chat } from "../shared/chat-store";
 import { characterTabs, characterTitle, COS, loadCharacters, subscribeCharacters } from "../shared/characters";
 import { RoomBody } from "../shared/chat/room";
+import { CallBar, CallButton, useInCall } from "../shared/chat/call-bar";
 import { call, saidOf } from "../shared/chat/session-card";
 import { TodoAnswer } from "../shared/chat/todo-answer";
 import { followThread, followingThread, ThreadPanel } from "../shared/chat/thread-panel";
@@ -166,7 +167,7 @@ export function NeedsYouPlace(props: NeedsYouProps & { session: AppSession | nul
     void boot(props.session).then((x) => live && setB(x));
     return () => void (live = false);
   }, []);
-  useSubscribe((fn) => b?.machines.fleet.subscribe(fn) ?? (() => {}));
+  useSubscribe((fn) => b?.machines.fleet.subscribe(fn) ?? (() => {}), [b]);
   return <NeedsYou {...props} fleet={b?.machines.fleet ?? null} toast={(t) => api.toast(t)} />;
 }
 
@@ -238,6 +239,9 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
     }),
   ];
   const note = target?.kind === "agent" && target.note ? <p class="m-meta" data-panel-note>{target.note}</p> : null;
+  // A room's call (Arugula #1921): its 📞 in the head, its bar under it.
+  const inCall = useInCall(room?.id);
+  const callBar = room && inCall ? <CallBar room={room.id} /> : null;
   return (
     <Panel
       label="Agent panel"
@@ -251,10 +255,12 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
       onView={shown.onView}
       views={shown.views}
       more={shown.more}
+      tools={room?.call ? <CallButton room={room.id} on={room.call.people.length} keyed={false} class="k-panel-tool" /> : undefined}
       floors={surfacesFor().floor}
-      lede={note || shown.lede ? (
+      lede={note || shown.lede || callBar ? (
         <>
           {note}
+          {callBar}
           {shown.lede}
         </>
       ) : undefined}
