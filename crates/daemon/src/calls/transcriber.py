@@ -315,7 +315,7 @@ class Transcriber:
         """The talker leaves (`talker.stop`); transcribing goes on."""
         t, self.talker = self.talker, None
         if t is not None:
-            await t.leave()
+            await t.hang_up()
             say({"type": "quiet"})
 
 
@@ -346,6 +346,12 @@ async def main():
         except Exception as e:
             say({"type": "error", "error": f"the talker didn't join: {e!r}"})
 
+    async def stop_talking():
+        try:
+            await t.quiet()
+        except Exception as e:
+            say({"type": "error", "error": f"the talker didn't leave: {e!r}"})
+
     async def read():
         loop = asyncio.get_running_loop()
         while True:
@@ -362,7 +368,7 @@ async def main():
             if kind == "talker.start":
                 asyncio.ensure_future(start_talking(msg))
             elif kind == "talker.stop":
-                asyncio.ensure_future(t.quiet())
+                asyncio.ensure_future(stop_talking())
             elif kind == "talker.read.done" and t.talker:
                 t.talker.read_done(msg)
             elif kind == "talker.act.done" and t.talker:
