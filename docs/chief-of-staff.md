@@ -273,7 +273,9 @@ ask, no clock.
   hand-off is just a post, and another character's talker's (a designer's
   on the same machine) isn't its. It claims it, does its
   owner's request under its usual cards, and puts anyone else's to its
-  owner on a card (a board ask, or the action's own approval card).
+  owner on a card: the action's own approval card, a board ask when the
+  call is on a board row's issue, or else a "Do it / Don't?" post in
+  staff.
   Then it replies once in the post's thread. The talker says the reply's
   first sentence or two at the next gap in the talk, for up to 10 minutes
   while the call is on. A spoken yes approves nothing (`cos.md`, "Requests

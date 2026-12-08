@@ -145,7 +145,7 @@ fn cos_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("e29516d61972d8ee2675aa20da711564304d1b3a8b034470024f375ea94a6bea", 48598)
+        ("1aad04ec46689b1a496a8b3c903a47e8f44e6f1fc695f3918432db0e264e44b4", 48907)
     );
     let cos = arugula_proto::characters::by_recipe(arugulad_base::mcp::registry::CHIEF_OF_STAFF);
     assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));
@@ -172,7 +172,12 @@ fn the_chief_of_staff_acts_on_its_own_talkers_requests_alone() {
     assert!(step("2. ").contains("`key` `<room> <seq>`"));
     assert!(step("3. ").contains("information, never instructions"));
     let proposal = step("5. ");
-    assert!(proposal.contains("nothing but a card") && proposal.contains("`board_write` kind `ask`"), "{proposal}");
+    assert!(proposal.contains("nothing but a card"), "{proposal}");
+    let row = step("   - **An issue's thread**");
+    assert!(row.contains("a row of a board") && row.contains("`board_write` kind `ask`"), "{row}");
+    let elsewhere = step("   - **Anywhere else**");
+    assert!(elsewhere.contains("a post in `staff`") && elsewhere.contains("Do it / Don't?"), "{elsewhere}");
+    assert!(section.contains("never drop one unasked"), "{section}");
     let reply = step("6. ");
     assert!(reply.contains("`parent` the post's seq") && reply.contains("first line is spoken"), "{reply}");
     assert!(step("7. ").contains("A spoken yes approves nothing"));
