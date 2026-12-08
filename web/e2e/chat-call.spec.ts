@@ -2,7 +2,9 @@
 // joins its call, and the call bar shows who's in it and who's talking,
 // mute, leave and "Transcribed", with a banner on joining. Two people in
 // one call, one person in two tabs (never a silent kick, #1900's live
-// test), and a disconnect that says why with Rejoin.
+// test), and a disconnect that says why with Rejoin. A transcribed call
+// (Arugula #1922): its transcriber is nobody in it, its lines show live by
+// speaker, and anyone pauses and resumes it for everyone.
 //
 // On chat's fixture page (chat-page.tsx, a fake control) with a real
 // LiveKit: a local `livekit-server`, no real keys. It runs with a key and
@@ -138,7 +140,8 @@ async function person(browser: Browser, account: string, name: string, joins: st
       sub: identity,
       name,
       metadata: JSON.stringify({ kind: "account", id: account, account, zone: "team:tm_1", chat_room: room }),
-      video: { room: lkRoom(room), roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: false, canPublishSources: ["microphone"] },
+      // A person may send data: push-to-ask, and pausing the transcript.
+      video: { room: lkRoom(room), roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: true, canPublishSources: ["microphone"] },
     });
     return { url, room: lkRoom(room), token, identity, name, expires_at: Date.now() + 600_000, transcribed };
   });
@@ -257,5 +260,63 @@ test("a call that isn't transcribed says nothing of it: no banner, no indicator"
   await join(sam);
   await expect(bar(sam).locator("[data-call-people]")).toHaveAttribute("data-call-people", "1");
   await expect(bar(sam).locator("[data-call-banner], [data-call-transcribed]")).toHaveCount(0);
+  await bar(sam).locator("[data-call-leave]").click();
+});
+
+type Transcriber = { join(url: string, token: string): Promise<void>; say(account: string, text: string): Promise<void> };
+
+/** A machine's transcriber in GENERAL's call, as control's token for it
+ * would be (kind `transcriber`: it hears, sends data and sets its own
+ * attributes, and publishes no audio), played by a stand-in page. */
+async function transcriber(browser: Browser): Promise<Page> {
+  const page = await (await browser.newContext()).newPage();
+  const body = await fixturePage("./call-transcriber-page.tsx");
+  await page.route(/\/call-transcriber-fixture$/, (r) => r.fulfill({ contentType: "text/html", body }));
+  await page.goto("/call-transcriber-fixture");
+  await expect(page.locator("body[data-ready]")).toHaveCount(1);
+  const token = jwt({
+    sub: `transcriber:dust:${randomBytes(4).toString("hex")}`,
+    name: "Transcript · dust",
+    metadata: JSON.stringify({ kind: "transcriber", id: "dust", owner: "acct_a", zone: "team:tm_1", chat_room: GENERAL, lease: "cwk_1" }),
+    video: { room: lkRoom(GENERAL), roomJoin: true, canPublish: false, canPublishSources: [], canSubscribe: true, canPublishData: true, canUpdateOwnMetadata: true },
+  });
+  await page.evaluate(([u, t]) => (window as unknown as { __transcriber: Transcriber }).__transcriber.join(u!, t!), [url, token]);
+  return page;
+}
+
+test("a transcribed call: its transcriber is nobody in it, lines show live by speaker, and anyone pauses and resumes it for everyone", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const sam = await person(browser, "acct_a", "Sam");
+  const jake = await person(browser, "acct_b", "Jake");
+  await join(sam);
+  await join(jake);
+  const worker = await transcriber(browser);
+  for (const page of [sam, jake]) {
+    await expect(bar(page).locator("[data-call-transcript]")).toBeVisible({ timeout: 15_000 });
+    await expect(bar(page).locator("[data-call-people]")).toHaveAttribute("data-call-people", "2");
+    await expect(bar(page).locator("[data-call-transcribed]")).toBeVisible();
+  }
+
+  // A line from Sam's microphone: Jake sees it as Sam's, Sam as his own.
+  await expect
+    .poll(() => worker.evaluate(() => (window as unknown as { __transcriber: Transcriber }).__transcriber.say("acct_a", "Ship it Thursday.").then(() => true, () => false)), { timeout: 15_000 })
+    .toBe(true);
+  await expect(bar(jake).locator('[data-call-line="Sam"]')).toHaveText("Sam: Ship it Thursday.");
+  await expect(bar(sam).locator('[data-call-line="me"]')).toHaveText("You: Ship it Thursday.");
+
+  // Jake pauses it: everyone's bar says so, by name.
+  await bar(jake).locator("[data-call-pause]").click();
+  for (const page of [sam, jake]) {
+    await expect(bar(page).locator("[data-call-paused]")).toHaveText(/paused by Jake/);
+    await expect(bar(page).locator("[data-call-transcribed]")).toHaveCount(0);
+    await expect(bar(page).locator("[data-call-pause]")).toHaveAttribute("data-call-pause", "paused");
+  }
+  // Sam resumes it.
+  await bar(sam).locator("[data-call-pause]").click();
+  for (const page of [sam, jake]) {
+    await expect(bar(page).locator("[data-call-transcribed]")).toBeVisible();
+    await expect(bar(page).locator("[data-call-paused]")).toHaveCount(0);
+  }
+  await bar(jake).locator("[data-call-leave]").click();
   await bar(sam).locator("[data-call-leave]").click();
 });

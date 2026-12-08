@@ -14,13 +14,24 @@
 // - a browser that blocks playback until a click says so (`blocked`), and
 //   `startAudio` from that click plays the call;
 // - every remote participant's audio plays, whoever joined first.
+//
+// A call can be transcribed (Arugula #1922): a machine's worker joins it as
+// a participant of its own (`kind: "transcriber"`), which is nobody in the
+// call. Its attributes say who paused it; its lines come as text streams
+// on `lk.transcription`, for the bar's live panel; and anyone in the call
+// pauses or resumes it with a data packet on `transcript.control`.
 
 import type { Participant, RemoteTrack, Room } from "livekit-client";
 import { call as controlCall } from "../chat-store";
 import type { ChatCallTicket } from "../proto";
-import { endedWords, peopleOf, whoseJoin, type CallJoin, type CallPerson } from "./call-people.ts";
+import { endedWords, pausedBy, peopleOf, whoseJoin, withLine, type CallJoin, type CallLine, type CallPerson, type CallTranscriber } from "./call-people.ts";
 
-export type { CallPerson } from "./call-people.ts";
+export type { CallLine, CallPerson, CallTranscriber } from "./call-people.ts";
+
+/** The worker's live lines (LiveKit's transcription topic), and where a
+ * person pauses or resumes it. */
+const LINES_TOPIC = "lk.transcription";
+const CONTROL_TOPIC = "transcript.control";
 
 /** Control's token for `room`'s call: the one call the web makes for it. */
 export function callTicket(room: string): Promise<ChatCallTicket> {
@@ -41,8 +52,14 @@ export interface CallState {
   /** The browser won't play the call until a click (`startAudio`). */
   blocked: boolean;
   /** What's said is transcribed into the thread: the ticket's word, false
-   * until it comes. Only then does the bar say so. */
+   * until it comes, then the transcriber's own once it's in the call. Only
+   * then does the bar say so. */
   transcribed: boolean;
+  /** The call's transcriber, while it's in the call. */
+  transcriber: CallTranscriber | null;
+  /** What it heard since you joined, oldest first; the thread has what
+   * came before. */
+  lines: CallLine[];
   /** You've closed the join banner saying the call is transcribed. */
   bannerSeen: boolean;
   /** Why it ended, in words, unless you left. */
@@ -78,7 +95,7 @@ export async function joinCall(room: string): Promise<void> {
   if (state && state.room === room && state.phase !== "ended") return;
   await leaveCall();
   const attempt = ++attempts;
-  state = { room, phase: "joining", people: [], muted: false, noMic: false, blocked: false, transcribed: false, bannerSeen: false };
+  state = { room, phase: "joining", people: [], muted: false, noMic: false, blocked: false, transcribed: false, transcriber: null, lines: [], bannerSeen: false };
   tell();
   const latest = () => attempt === attempts && state !== null;
   let ticket: ChatCallTicket;
@@ -114,11 +131,28 @@ export async function joinCall(room: string): Promise<void> {
     if (live?.room !== r) return;
     const speaking = new Set(r.activeSpeakers.map((p) => p.identity));
     const me = r.localParticipant;
+    const remote = [...r.remoteParticipants.values()];
+    const worker = remote.find((p) => whoseJoin(p.identity, p.metadata).transcriber);
+    const transcriber = worker ? { identity: worker.identity, name: worker.name || "Transcript", pausedBy: pausedBy(worker.attributes) } : null;
     set({
-      people: peopleOf([joinOf(me, true, speaking), ...[...r.remoteParticipants.values()].map((p) => joinOf(p, false, speaking))]),
+      people: peopleOf([joinOf(me, true, speaking), ...remote.filter((p) => p !== worker).map((p) => joinOf(p, false, speaking))]),
       muted: !me.isMicrophoneEnabled,
+      transcriber,
+      ...(transcriber ? { transcribed: !transcriber.pausedBy } : {}),
     });
   };
+  // A line the transcriber heard: whose track it was says who said it.
+  const said = (text: string, attributes: Record<string, string> | undefined, id: string) => {
+    if (live?.room !== r || !state || !text.trim()) return;
+    const track = attributes?.["lk.transcribed_track_id"];
+    const mine = [...r.localParticipant.trackPublications.values()].some((t) => t.trackSid === track);
+    const speaker = mine ? r.localParticipant : [...r.remoteParticipants.values()].find((p) => [...p.trackPublications.values()].some((t) => t.trackSid === track));
+    const line = { id: attributes?.["lk.segment_id"] || id, name: speaker?.name || "Someone", me: mine, text: text.trim() };
+    set({ lines: withLine(state.lines, line) });
+  };
+  r.registerTextStreamHandler(LINES_TOPIC, (reader, from) => {
+    void reader.readAll().then((text) => said(text, reader.info.attributes, `${from.identity}:${reader.info.id}`));
+  });
   // Every remote audio track plays from an element of its own, out of
   // sight, whoever published it and whenever they joined.
   const play = (track: RemoteTrack) => {
@@ -140,6 +174,7 @@ export async function joinCall(room: string): Promise<void> {
     .on(RoomEvent.ParticipantDisconnected, people)
     .on(RoomEvent.ParticipantNameChanged, people)
     .on(RoomEvent.ParticipantMetadataChanged, people)
+    .on(RoomEvent.ParticipantAttributesChanged, people)
     .on(RoomEvent.TrackPublished, people)
     .on(RoomEvent.TrackUnpublished, people)
     .on(RoomEvent.TrackMuted, people)
@@ -227,3 +262,16 @@ export async function startCallAudio(): Promise<void> {
 }
 
 export const seeCallBanner = () => set({ bannerSeen: true });
+
+/** Pause the call's transcription for everyone, or resume it: a word to
+ * its transcriber, which says so in its attributes, so every bar shows it. */
+export async function setTranscriptPaused(pause: boolean): Promise<void> {
+  const r = live?.room;
+  const to = state?.transcriber?.identity;
+  if (!r || !to) return;
+  await r.localParticipant.publishData(new TextEncoder().encode(JSON.stringify({ pause })), {
+    reliable: true,
+    topic: CONTROL_TOPIC,
+    destinationIdentities: [to],
+  });
+}
