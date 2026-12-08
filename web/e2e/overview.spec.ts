@@ -24,7 +24,7 @@ test.describe("on a computer", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
   test("two thirds and one third: the title line, Boards as a ledger with the still ones in view, Running; Needs you over the panel on the right", async ({ page }, info) => {
-    await overview(page);
+    const { term } = await overview(page);
     const main = page.locator("[data-ov-main]");
     await expect(main.locator("h1")).toHaveText("Arugula");
     await expect(main.locator("[data-ov-stats]")).toHaveText(/^\d+ working · 0 failing · 0 done today$/);
@@ -48,6 +48,9 @@ test.describe("on a computer", () => {
     const here = [...said.matchAll(/(\d+) (?:agent|server|shell|app)s?/g)].reduce((n, m) => n + Number(m[1]), 0);
     const elsewhere = Number(/(\d+) elsewhere/.exec(said)?.[1] ?? 0);
     await expect(page.locator("[data-open-running]")).toHaveAttribute("data-open-running", String(here + elsewhere));
+    // A pane that starts after the page has its fleet counts there too: the top bar hears the fleet that boot hands it late (Arugula #2017).
+    await page.evaluate((pane) => (window as unknown as { __app: { client: { intent(i: unknown): void } } }).__app.client.intent({ op: "split", pane, edge: "right" }), term);
+    await expect(page.locator("[data-open-running]")).toHaveAttribute("data-open-running", String(here + elsewhere + 1));
     // The ledger's last column holds a day with its year (the fixture's boards are from 1970), unclipped (Arugula #1735).
     const last = launch.locator("[data-ov-board-last]");
     await expect(last).toHaveText(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
@@ -302,7 +305,7 @@ test.describe("on a computer", () => {
     await startsWithProjectGrants(page, { kind: "personal", account: "a1" });
   });
 
-  test("Start in a team project its machine has no grants over asks the same, while TEAM_PROJECT_GRANTS is on (Arugula #1944)", async ({ page }) => {
+  test("Start in a team project its machine has no grants over asks the same, for that project only (Arugula #1944, #1978)", async ({ page }) => {
     test.skip(!TEAM_PROJECT_GRANTS, "a team project's Start asks for the DM grants alone until that's decided");
     await startsWithProjectGrants(page, { kind: "team", id: "t", name: "Crew" });
   });
@@ -420,8 +423,15 @@ test.describe("on a computer", () => {
     await expect(machine).toHaveValue(host);
     await expect(move.locator("[data-ov-staff-cannot]")).toHaveCount(0);
     await expect(move.locator("[data-ov-staff-go]")).toHaveText("Run it on another machine");
-    // Restart is for one that runs: not while it's asleep, so no ⋯.
-    await expect(panel.locator("[data-panel-head-more]")).toHaveCount(0);
+    // Restart is for one that runs: not while it's asleep. Its ⋯ is there
+    // only with Voice, when control lists its character (Arugula #2008).
+    const more = panel.locator("[data-panel-head-more]");
+    if (await more.count()) {
+      await more.click();
+      await expect(page.getByRole("menuitem", { name: "Voice" })).toBeVisible();
+      await expect(page.getByRole("menuitem", { name: /^Restart/ })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+    }
     await machine.selectOption("laptop");
     await startsOnLaptop(page, move, head, "It leads your person's staff room in Arugula. Session Chief of staff · Arugula on pi led it before: it's told to stand down");
     await expect(panel.locator('[data-tab="chief"]')).toHaveAttribute("aria-selected", "true");
@@ -525,6 +535,39 @@ test.describe("on a computer", () => {
     await expect(restart).toHaveCount(0);
     await panel.locator("[data-panel-head-more]").click();
     await expect(page.getByRole("menuitem", { name: /^Restart/ })).toBeEnabled();
+  });
+
+  test("Voice in the chief of staff's ⋯ shows its template's voice, picks another through control, and goes back to the default (Arugula #2008)", async ({ page }, info) => {
+    const row = { id: "chr_mine", template: "cos", zone: "team:t", project: P, session: "Chief of staff · Arugula", owner: "account:a", owner_name: "Ana", mine: true };
+    await page.route(`**/api/projects/${P}/characters`, (r) => r.fulfill({ json: { characters: [row] } }));
+    const puts: unknown[] = [];
+    let refuse = false;
+    await page.route("**/api/characters/chr_mine/voice", (r) => {
+      puts.push(r.request().postDataJSON());
+      if (refuse) return r.fulfill({ status: 422, json: { error: "\"kokoro:x\" isn't one of kokoro's English voices" } });
+      return r.fulfill({ json: r.request().postDataJSON() });
+    });
+    await staffRoomOn(page, { machine: "m_laptop", machine_name: "laptop", session: "old chief" });
+    const panel = page.locator("[data-kit=panel]");
+    const voice = async () => {
+      await panel.locator("[data-panel-head-more]").click();
+      await page.getByRole("menuitem", { name: "Voice" }).click();
+    };
+    await voice();
+    const sub = page.getByRole("group", { name: "Voice" });
+    await expect(sub.getByRole("menuitemradio", { checked: true })).toHaveText(/Default: Heart · American, female/);
+    await page.screenshot({ path: info.outputPath("panel-chief-voice.png") });
+    await sub.getByRole("menuitemradio", { name: /George · British, male/ }).click();
+    await expect.poll(() => puts).toEqual([{ voice: "kokoro:bm_george" }]);
+    await voice();
+    await expect(sub.getByRole("menuitemradio", { checked: true })).toHaveText(/George · British, male/);
+    await sub.getByRole("menuitemradio", { name: /^Default/ }).click();
+    await expect.poll(() => puts).toEqual([{ voice: "kokoro:bm_george" }, { voice: null }]);
+    // One control refuses says why, over the room.
+    refuse = true;
+    await voice();
+    await sub.getByRole("menuitemradio", { name: /Lily/ }).click();
+    await expect(panel.locator("[data-ov-staff-voice-failed]")).toContainText("Its voice didn't change");
   });
 
   test("a chief of staff in a terminal: its tab reads Chat / Terminal, opens on Chat, and v shows its terminal live (#1793)", async ({ page }, info) => {

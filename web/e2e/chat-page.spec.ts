@@ -25,6 +25,35 @@ const box = async (page: Page, sel: string) => (await page.locator(sel).first().
 test.describe("computer", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
+  test("A call's summary (Arugula #1923): what was decided and what's open, its proposals one click each as you, and the transcript a jump away", async ({ page }) => {
+    await open(page, `/p/${P}/chat/ch_00000004`);
+    const card = page.locator('[data-call-summary="2"]');
+    await expect(card.locator("[data-summary-heading]")).toHaveText("Call summary · 14 min · Jake, Sam");
+    await expect(card.locator('[data-summary-section="decided"] li')).toHaveText(["Ship it Thursday."]);
+    await expect(card.locator('[data-summary-section="questions"] li')).toHaveText(["Who tells support?"]);
+    const issue = card.locator('[data-proposal="p1"]');
+    const ask = card.locator('[data-proposal="p2"]');
+    await expect(issue.locator("[data-proposal-make]")).toHaveText("Make this issue");
+    // A channel has no board row for an ask: it can only be dismissed.
+    await expect(ask.locator("[data-proposal-make]")).toHaveCount(0);
+    await expect(ask).toContainText("this room isn't an issue's thread");
+    expect(await page.evaluate(() => window.__fx.proposed)).toEqual([]);
+
+    await issue.locator("[data-proposal-make]").click();
+    await expect(card.locator('[data-proposal="p1"][data-proposal-done="made"]')).toContainText("Made by you · #77");
+    await expect(card.locator('[data-proposal="p1"] a[href="/issues/iss_77"]')).toHaveText("Write the release notes");
+    await ask.locator("[data-proposal-dismiss]").click();
+    await expect(card.locator('[data-proposal="p2"][data-proposal-done="dismissed"]')).toContainText("Dismissed by you");
+    expect(await page.evaluate(() => window.__fx.proposed)).toEqual([
+      { room: "ch_00000004", seq: 2, id: "p1", make: true },
+      { room: "ch_00000004", seq: 2, id: "p2", make: false },
+    ]);
+
+    await expect(card.locator("[data-summary-transcript]")).toHaveText("Read the transcript");
+    await card.locator("[data-summary-transcript]").click();
+    await expect(page.locator('[data-msg="1"]')).toBeInViewport();
+  });
+
   test("Chat is the frame's: the room is the bar's last step, each room a kit row, and no head or presence row of its own", async ({ page }) => {
     await open(page, `/p/${P}/chat/${GENERAL}`);
     await expect(page.locator("[data-app-path]")).toHaveText(/Arugula ▾\s*Chat\s*#general/);
@@ -513,8 +542,9 @@ test.describe("Board tags everywhere, agents by what they are (Arugula #1582)", 
     }
   });
 
-  // Arugula #1715: an agent's role is its face, its person's picture the corner.
-  test("a lead's face is ✻ on its board's color, the chief of staff's ✦, each with its person's picture in the corner; other agents keep the robot", async ({ page }) => {
+  // Arugula #1715: an agent's role is its face, its person's picture the
+  // corner; any other agent is ✻, never its person's picture (#2019).
+  test("a lead's face is ✻ on its board's color, the chief of staff's ✦, any other agent's ✻, each with its person's picture in the corner", async ({ page }) => {
     await open(page, `/p/${P}/chat/ob_00000002`);
     const lead = page.locator('[data-room-view="ob_00000002"] .avatar-wrap.by-agent').first();
     await expect(lead).toHaveAttribute("data-agent-face", "✻");
@@ -529,9 +559,30 @@ test.describe("Board tags everywhere, agents by what they are (Arugula #1582)", 
     await expect(faces.first()).toHaveAttribute("data-agent-face", "✦");
     await expect(faces.first().locator("[data-agent-mark]")).toHaveAttribute("data-agent-person", /./);
     await expect(page.locator('.chat-about-who .k-avatar[aria-label="Chief of staff"]')).toHaveText("✦");
-    await expect(faces.nth(1)).not.toHaveAttribute("data-agent-face", /./);
-    await expect(faces.nth(1).locator("[data-agent-mark]")).not.toHaveAttribute("data-agent-person", /./);
+    await expect(faces.nth(1)).toHaveAttribute("data-agent-face", "✻");
+    await expect(faces.nth(1).locator(".msg-avatar")).toHaveText("✻");
+    await expect(faces.nth(1).locator(".msg-avatar img")).toHaveCount(0);
+    await expect(faces.nth(1).locator("[data-agent-mark]")).toHaveAttribute("data-agent-person", /./);
   });
+
+  // Arugula #2019: a thread's faces draw an agent's reply under its mark, apart
+  // from its person's own, in light and dark.
+  for (const scheme of THEMES) {
+    test(`a thread's repliers: an agent under its mark, its person under their picture (${scheme})`, async ({ page }) => {
+      await prepare(page);
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await open(page, `/p/${P}/chat/${AGENTS}`);
+      await settle(page);
+      const faces = page.locator(`[data-room-view="${AGENTS}"] [data-thread-footer="2"] .thread-footer-faces > *`);
+      await expect(faces).toHaveCount(3);
+      // The newest first on the wire, drawn oldest first: the chief, Sam, Sam's issue agent.
+      await expect(faces.nth(0)).toHaveAttribute("data-agent-face", "✦");
+      await expect(faces.nth(1)).not.toHaveClass(/by-agent/);
+      await expect(faces.nth(2)).toHaveAttribute("data-agent-face", "✻");
+      await expect(faces.nth(2).locator(".msg-avatar img")).toHaveCount(0);
+      await page.locator(`[data-room-view="${AGENTS}"] [data-msg="2"]`).screenshot({ path: test.info().outputPath(`thread-faces-${scheme}.png`) });
+    });
+  }
 
   // Arugula #1569: a person starts a thread in #agents and a board's channel
   // from a message's hover tools, as in any channel.

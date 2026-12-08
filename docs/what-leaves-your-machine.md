@@ -296,6 +296,22 @@ some send the GitHub repo of the agent's clone (`GET
 - A read-only MCP token can't call the ones that write
   (`crates/arugulad-mcp/src/tools.rs`, `dispatch`).
 
+### A character on a voice call
+
+With the `call-transcriber` Labs flag on, a character you add to a call
+speaks there from this machine (Arugula #2002). The call's audio is
+transcribed here and is never sent anywhere. **Anthropic** gets text only,
+and only for a line that names the character, follows its answer, or is
+said while push-to-ask is held. It gets the character's pack (its notes,
+its zone's recent digest, and the call's thread and its board or issue),
+the last few lines of the call, and that line. This goes through
+Anthropic's API when `ANTHROPIC_API_KEY` is set in the daemon's
+environment, or else through Claude Code's `claude -p`. Its voice, once
+it has one (Kokoro, Arugula #2009), is made here; until then its answers
+are only written. They go into the call's live panel, and into the
+transcript as the character's lines (`crates/daemon/src/calls.rs`,
+`crates/daemon/src/calls/talker.py`).
+
 ## Cloud workspaces
 
 ### From your machine
@@ -373,6 +389,20 @@ These run only there; a person's machine doesn't send them
   your other machine's agent, through control's relay, which can read it on
   the way (`crates/daemon/src/peer.rs`;
   `crates/arugulad-labs/src/agents/delegate.rs`).
+- **Call transcriber (`call-transcriber`, Arugula #1922):** when you join a
+  voice call nobody transcribes, this machine may be asked to. It then hears
+  the call's audio from LiveKit and transcribes it here, with local Whisper;
+  no audio is stored or sent on. What was said goes to control as the
+  call's transcript, posted in its thread by speaker. The first time, `uv`
+  fetches the worker's Python packages from PyPI and Whisper's model from
+  Hugging Face (`crates/daemon/src/calls.rs`, `calls/transcriber.py`).
+  When everyone has left, the machine that transcribed the call's end gets
+  the whole call's transcript back from control and summarises it
+  (Arugula #1923): the transcript goes to Anthropic's API when
+  `ANTHROPIC_API_KEY` is set in the daemon's environment, or else through
+  Claude Code's `claude -p`, and the summary (decisions, open questions,
+  proposals) goes to control, posted in the call's thread
+  (`crates/daemon/src/calls/summary.rs`).
 
 ## What never leaves
 

@@ -1,0 +1,822 @@
+//! A voice call's transcriber on this machine (Arugula #1922, aru-146).
+//!
+//! When its owner joins a call nobody transcribes, control asks this
+//! machine (`calls.transcribe`), if it listed the calls' ops: it does while
+//! the `call-transcriber` flag is on and `uv` is here. The daemon then runs
+//! `transcriber.py` under `uv run --script`, one per call, and speaks JSON
+//! lines with it over stdio (the script's docs have the messages). It asks
+//! control for the transcriber's token with this machine's credential and
+//! hands the worker only that: nothing here holds LiveKit's secret, and the
+//! worker no control credential.
+//!
+//! What the worker hears comes back as [`TranscriptItem`]s, which [`Batch`]
+//! gathers into posts of about 30 seconds, ended at a pause in the talk, or
+//! at once for a pause or resume. Control posts each as a `transcript`
+//! message that pushes nobody and wakes no agent. The worker leaves 30
+//! seconds after the last person does, or on `calls.stop`; its last batch
+//! says so, which ends the call's lease.
+//!
+//! A character on the call (Arugula #2002) is a mode of the same worker
+//! (`talker.py`): `calls.talk` moves the call's lease to the machine
+//! running the character's session. Here, the daemon builds its talker's
+//! pack and gets the character's token, both as the talker with the call's
+//! read-only credential ([`Talkers`], registered by
+//! `arugulad-control-tools`), and hands the worker the pack and the token
+//! (`talker.start`). It makes the talker's reads (`talker.read`) the same
+//! way, and its hand-offs to the character's session (`talker.act`,
+//! Arugula #2006): a request heard on the call, posted in the call's room
+//! as the talker. It then watches that post's thread for the session's
+//! reply, and sends it down (`talker.say`) to be spoken, while that talker
+//! is on. If this machine already transcribes the call, the running worker
+//! takes the new lease and starts talking; `calls.quiet` stops the talker
+//! and leaves the transcript running.
+//!
+//! When it left because everyone had (`ended`), control answers that batch
+//! with the whole call's transcript, and this machine writes the call's
+//! summary ([`summary`], Arugula #1923).
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{Arc, LazyLock, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
+use arugula_control_wire::{
+    chat::{
+        CallTranscriberAsk, CallTranscript, ChatCallTicket, ChatPosted, TranscriptItem, agent_room_call,
+        agent_room_call_transcriber, agent_room_call_transcript,
+    },
+    forge::{CallStopAsk, CallTalkAsk, CallTranscribeAsk, OpAnswer},
+};
+use futures_util::future::BoxFuture;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    sync::mpsc,
+};
+
+use crate::{
+    acting::{Acting, as_character},
+    characters::Character,
+    control::CloudRefused,
+    server::App,
+};
+
+mod summary;
+
+/// The worker, written next to the state dir's other files when it runs.
+const SCRIPT: &str = include_str!("calls/transcriber.py");
+/// Its talker mode (Arugula #2002), which it imports from beside it.
+const TALKER: &str = include_str!("calls/talker.py");
+
+/// A batch is posted once its first item is this old, at the next pause in
+/// the talk ([`QUIET`])...
+const BATCH: Duration = Duration::from_secs(30);
+/// ...or once it's this old, pause or not.
+const BATCH_MOST: Duration = Duration::from_secs(45);
+/// No line ended this long: a pause in the talk.
+const QUIET: Duration = Duration::from_millis(1500);
+/// A batch's Markdown stays well under control's 8 KiB a message.
+const BATCH_BYTES: usize = 6 * 1024;
+/// How long the worker has to leave once it's told to stop.
+const STOP_GRACE: Duration = Duration::from_secs(20);
+
+/// What the daemon tells a call's running worker.
+#[derive(Debug)]
+enum Down {
+    /// Post what it has and leave (`calls.stop`).
+    Stop,
+    /// The call's lease is now this one, here (`calls.talk` on a machine
+    /// that already transcribes the call).
+    Lease(String),
+    /// Bring this character on (`calls.talk`).
+    Talk(Box<CallTalkAsk>),
+    /// Take it off (`calls.quiet`).
+    Quiet,
+}
+
+/// A call transcribed here: its lease, and the way to its worker.
+type Running = (String, mpsc::UnboundedSender<Down>);
+
+/// The calls transcribed here, by room.
+static RUNNING: LazyLock<Mutex<HashMap<String, Running>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// `uv`, if it's here: on the daemon's `PATH`, or where its installers put
+/// it.
+fn uv() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            let p = dir.join("uv");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    [home.join(".local/bin/uv"), home.join(".cargo/bin/uv"), "/opt/homebrew/bin/uv".into(), "/usr/local/bin/uv".into()]
+        .into_iter()
+        .find(|p| p.is_file())
+}
+
+/// Whether this machine transcribes calls: its owner turned the flag on,
+/// and it can run the worker.
+pub fn can(state_dir: &Path) -> bool {
+    crate::lab_flags::on(state_dir, arugula_proto::flags::CALL_TRANSCRIBER) && uv().is_some()
+}
+
+/// Whether this machine can put a character on a call too: it transcribes
+/// calls, and this build has talkers ([`talkers`]).
+pub fn can_talk(state_dir: &Path) -> bool {
+    can(state_dir) && TALKERS.get().is_some()
+}
+
+/// What a talker needs from `arugulad-control-tools`, which registers it
+/// ([`talkers`]): its pack (#2004) and its reads (#2005), each made as the
+/// talker.
+pub trait Talkers: Send + Sync + 'static {
+    /// Begin `c`'s talker on `room`'s call, for its owner `owner`, with
+    /// `people` on the call as the worker last saw them: its pack, read.
+    fn start<'a>(
+        &'a self,
+        app: &'a App,
+        c: &'a Character,
+        owner: &'a str,
+        room: &'a str,
+        people: Vec<Value>,
+    ) -> BoxFuture<'a, Result<Arc<dyn TalkerSession>, String>>;
+}
+
+/// One character's talker on one call, as [`Talkers::start`] began it.
+pub trait TalkerSession: Send + Sync + 'static {
+    /// Whom its calls to control are made as: the talker, with the call's
+    /// read-only credential.
+    fn acting(&self) -> Acting;
+    /// Its pack, for `talker.start`: `prefix`, `tokens`, `tools`.
+    fn pack(&self) -> Value;
+    /// Answer a `talker.read` (`{id, tool, args}`) with its
+    /// `talker.read.done`.
+    fn read<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value>;
+    /// Hand a `talker.act` (`{id, request, reading, who, name, said}`) to
+    /// the character's session, and answer its `talker.act.done`: what the
+    /// talker says now.
+    fn act<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value>;
+    /// The character's session's reply to the hand-off at `seq`, as words
+    /// to say, once it comes; None if it doesn't in time.
+    fn reply<'a>(&'a self, app: &'a App, seq: i64) -> BoxFuture<'a, Option<String>>;
+}
+
+static TALKERS: OnceLock<Box<dyn Talkers>> = OnceLock::new();
+
+/// Register what talkers need: `arugulad-control-tools` does, once.
+pub fn talkers(t: Box<dyn Talkers>) {
+    let _ = TALKERS.set(t);
+}
+
+/// `calls.transcribe`: start a worker for the room's call.
+pub async fn transcribe(app: &Arc<App>, ask: CallTranscribeAsk) -> OpAnswer {
+    let state = app.control.state_dir().to_owned();
+    if !can(&state) {
+        return OpAnswer::Cant { why: "this machine doesn't transcribe calls".into() };
+    }
+    let Some(uv) = uv() else { return OpAnswer::Cant { why: "no uv here".into() } };
+    let (tx, rx) = mpsc::unbounded_channel();
+    {
+        let mut running = RUNNING.lock().unwrap();
+        if running.contains_key(&ask.room) {
+            return OpAnswer::Cant { why: "it already transcribes that call".into() };
+        }
+        running.insert(ask.room.clone(), (ask.lease.clone(), tx));
+    }
+    spawn(app, uv, state, ask, rx);
+    OpAnswer::Done { url: None, routed: None }
+}
+
+/// Run `ask`'s worker, told what [`RUNNING`] says through `rx`.
+fn spawn(app: &Arc<App>, uv: PathBuf, state: PathBuf, ask: CallTranscribeAsk, rx: mpsc::UnboundedReceiver<Down>) {
+    let app = app.clone();
+    crate::task::spawn(async move {
+        let room = ask.room.clone();
+        if let Err(e) = run(&app, &uv, &state, ask, rx).await {
+            tracing::warn!("call transcriber for {room}: {e}");
+        }
+        // Its entry is gone with it, whatever lease it ended under: no
+        // other worker runs for the room here.
+        RUNNING.lock().unwrap().remove(&room);
+    });
+}
+
+/// Tell the worker of `room`'s call, if it runs here under `lease`.
+fn tell(room: &str, lease: &str, down: Down) -> bool {
+    match RUNNING.lock().unwrap().get(room) {
+        Some((l, tx)) if l == lease => tx.send(down).is_ok(),
+        _ => false,
+    }
+}
+
+/// `calls.stop`: the worker posts what it has and leaves.
+pub fn stop(ask: &CallStopAsk) -> OpAnswer {
+    tell(&ask.room, &ask.lease, Down::Stop);
+    OpAnswer::Done { url: None, routed: None }
+}
+
+/// `calls.talk` (Arugula #2002): bring the character on the call, with the
+/// call's worker here: the running one, under the new lease, or a new one.
+pub async fn talk(app: &Arc<App>, ask: CallTalkAsk) -> OpAnswer {
+    let state = app.control.state_dir().to_owned();
+    if !can_talk(&state) {
+        return OpAnswer::Cant { why: "this machine doesn't put characters on calls".into() };
+    }
+    if let Err(why) = here(app, &ask) {
+        return OpAnswer::Cant { why };
+    }
+    let Some(uv) = uv() else { return OpAnswer::Cant { why: "no uv here".into() } };
+    let (tx, rx) = mpsc::unbounded_channel();
+    let fresh = {
+        let mut running = RUNNING.lock().unwrap();
+        match running.get_mut(&ask.room) {
+            Some((lease, worker)) => {
+                if worker.send(Down::Lease(ask.lease.clone())).is_err() {
+                    return OpAnswer::Cant { why: "its transcriber here is leaving".into() };
+                }
+                *lease = ask.lease.clone();
+                let _ = worker.send(Down::Talk(Box::new(ask.clone())));
+                false
+            }
+            None => {
+                let _ = tx.send(Down::Talk(Box::new(ask.clone())));
+                running.insert(ask.room.clone(), (ask.lease.clone(), tx));
+                true
+            }
+        }
+    };
+    if fresh {
+        let transcribe = CallTranscribeAsk {
+            room: ask.room.clone(),
+            lease: ask.lease.clone(),
+            hint: ask.hint.clone(),
+            paused: ask.paused.clone(),
+        };
+        spawn(app, uv, state, transcribe, rx);
+    }
+    OpAnswer::Done { url: None, routed: None }
+}
+
+/// `ask`'s character, running here as control said: its session, under the
+/// row control named.
+fn here(app: &App, ask: &CallTalkAsk) -> Result<Character, String> {
+    let c = app.characters.of(&ask.session).ok_or_else(|| format!("{} doesn't run here", ask.session))?;
+    match &c.row {
+        Some((id, zone)) if *id == ask.character && *zone == ask.zone => Ok(c),
+        _ => Err(format!("{} here isn't that character in that zone", ask.session)),
+    }
+}
+
+/// `calls.quiet` (Arugula #2002): the character leaves the call; the
+/// transcript goes on.
+pub fn quiet(ask: &CallStopAsk) -> OpAnswer {
+    tell(&ask.room, &ask.lease, Down::Quiet);
+    OpAnswer::Done { url: None, routed: None }
+}
+
+/// What the worker says, one JSON line each.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Said {
+    Joined,
+    Item {
+        item: TranscriptItem,
+    },
+    People {
+        #[serde(default)]
+        people: Vec<Value>,
+    },
+    Leaving {
+        why: String,
+    },
+    Error {
+        error: String,
+    },
+    /// Its talker is on the call (Arugula #2002).
+    Talking {},
+    /// Its talker left it.
+    Quiet {},
+    /// Its talker asks for one read (#2005).
+    #[serde(rename = "talker.read")]
+    TalkerRead {
+        #[serde(flatten)]
+        ask: Value,
+    },
+    /// Its talker hands a request to the character's session (#2006).
+    #[serde(rename = "talker.act")]
+    TalkerAct {
+        #[serde(flatten)]
+        ask: Value,
+    },
+}
+
+/// A batch of a call's transcript on its way to control.
+#[derive(Debug, Default)]
+pub struct Batch {
+    items: Vec<TranscriptItem>,
+    first: Option<Instant>,
+    last_line: Option<Instant>,
+    bytes: usize,
+}
+
+impl Batch {
+    /// Add `item`, heard at `now`: whether to post now (a pause or a
+    /// resume, or a full batch).
+    pub fn push(&mut self, item: TranscriptItem, now: Instant) -> bool {
+        self.first.get_or_insert(now);
+        let now_post = match &item {
+            TranscriptItem::Line(l) => {
+                self.last_line = Some(now);
+                self.bytes += l.name.len() + l.text.len() + 8;
+                false
+            }
+            TranscriptItem::Paused(_) | TranscriptItem::Resumed(_) => true,
+        };
+        self.items.push(item);
+        now_post || self.bytes >= BATCH_BYTES
+    }
+
+    /// Whether it's time to post at `now`: about 30 seconds of it, at a
+    /// pause in the talk, or 45 seconds whatever.
+    pub fn due(&self, now: Instant) -> bool {
+        let Some(first) = self.first else { return false };
+        let age = now.duration_since(first);
+        let quiet = self.last_line.is_none_or(|l| now.duration_since(l) >= QUIET);
+        age >= BATCH_MOST || (age >= BATCH && quiet)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// The items to post, leaving it empty.
+    pub fn take(&mut self) -> Vec<TranscriptItem> {
+        let items = std::mem::take(&mut self.items);
+        *self = Batch::default();
+        items
+    }
+
+    /// Put back what didn't post, before anything newer.
+    fn put_back(&mut self, mut items: Vec<TranscriptItem>, now: Instant) {
+        items.append(&mut self.items);
+        self.bytes = items.iter().map(item_bytes).sum();
+        self.items = items;
+        self.first = Some(self.first.map_or(now, |f| f.min(now)));
+    }
+}
+
+fn item_bytes(i: &TranscriptItem) -> usize {
+    match i {
+        TranscriptItem::Line(l) => l.name.len() + l.text.len() + 8,
+        _ => 0,
+    }
+}
+
+/// Control said this machine's lease is gone (409): stop.
+fn gone(e: &CloudRefused) -> bool {
+    matches!(e, CloudRefused::Said { status: 409 | 403 | 404, .. })
+}
+
+fn said(e: &CloudRefused) -> String {
+    match e {
+        CloudRefused::Said { said, .. } => said.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// Post `items` under `lease`: whether it's the last, and whether the call
+/// is over. Control's answer.
+async fn post(
+    app: &App,
+    room: &str,
+    lease: &str,
+    items: Vec<TranscriptItem>,
+    last: bool,
+    ended: bool,
+) -> Result<serde_json::Value, CloudRefused> {
+    let batch = CallTranscript { lease: lease.to_owned(), items, last, ended };
+    let body = serde_json::to_value(&batch).unwrap_or_default();
+    app.control.cloud(reqwest::Method::POST, &agent_room_call_transcript(room), Some(&body)).await
+}
+
+/// Write the worker where `uv` can run it, with its talker beside it, if
+/// they aren't there as they are.
+fn script(state: &Path) -> std::io::Result<PathBuf> {
+    let dir = state.join("calls");
+    std::fs::create_dir_all(&dir)?;
+    for (name, text) in [("talker.py", TALKER), ("transcriber.py", SCRIPT)] {
+        let path = dir.join(name);
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(text) {
+            std::fs::write(&path, text)?;
+        }
+    }
+    Ok(dir.join("transcriber.py"))
+}
+
+/// What a talker coming on the call brings back to the worker's loop.
+type Ready = Result<(Arc<dyn TalkerSession>, Value), String>;
+
+/// Begin `ask`'s talker, as it: its pack, then the character's token for
+/// the call. The worker gets `talker.start` with both.
+async fn begin(app: &App, ask: &CallTalkAsk, people: Vec<Value>) -> Ready {
+    let talkers = TALKERS.get().ok_or("this build has no talkers")?;
+    let c = here(app, ask)?;
+    let owner = app.control.account().ok_or("this machine isn't joined to control")?;
+    let session = talkers.start(app, &c, &owner, &ask.room, people).await?;
+    let ticket = as_character(
+        Some(session.acting()),
+        app.control.cloud(reqwest::Method::POST, &agent_room_call(&ask.room), None),
+    )
+    .await
+    .map_err(|e| format!("its token: {}", said(&e)))?;
+    let ticket: ChatCallTicket = serde_json::from_value(ticket).map_err(|e| format!("its token: {e}"))?;
+    let pack = session.pack();
+    let start = talker_start(&ticket, c.template, ask, &owner, &pack);
+    Ok((session, start))
+}
+
+/// The worker's `talker.start`: the character's token (never a control
+/// credential), its names, its voice, its pack, and which LLM and speaker.
+fn talker_start(
+    ticket: &ChatCallTicket,
+    template: &arugula_proto::characters::Template,
+    ask: &CallTalkAsk,
+    owner: &str,
+    pack: &Value,
+) -> Value {
+    let env = |k: &str| std::env::var(k).unwrap_or_else(|_| "auto".into());
+    json!({
+        "type": "talker.start",
+        "url": ticket.url,
+        "token": ticket.token,
+        "name": ticket.name,
+        "names": [template.title],
+        "character": ask.character,
+        "owner": owner,
+        "voice": template.voice_of(ask.voice.as_deref()),
+        "prefix": pack["prefix"],
+        "tokens": pack["tokens"],
+        "tools": pack["tools"],
+        "llm": env("ARUGULA_TALKER_LLM"),
+        "speaker": env("ARUGULA_TALKER_SPEAKER"),
+    })
+}
+
+/// One call's worker, start to end.
+async fn run(
+    app: &Arc<App>,
+    uv: &Path,
+    state: &Path,
+    ask: CallTranscribeAsk,
+    mut down: mpsc::UnboundedReceiver<Down>,
+) -> Result<(), String> {
+    let room = ask.room.as_str();
+    let mut lease = ask.lease.clone();
+    let token_ask = serde_json::to_value(CallTranscriberAsk { lease: ask.lease.clone() }).unwrap_or_default();
+    let ticket = app
+        .control
+        .cloud(reqwest::Method::POST, &agent_room_call_transcriber(room), Some(&token_ask))
+        .await
+        .map_err(|e| format!("its token: {}", said(&e)))?;
+    let ticket: ChatCallTicket = serde_json::from_value(ticket).map_err(|e| format!("its token: {e}"))?;
+    let path = script(state).map_err(|e| format!("writing the worker: {e}"))?;
+    let log = std::fs::File::create(state.join("calls").join("transcriber.log")).ok();
+    let mut child = tokio::process::Command::new(uv)
+        .args(["run", "--quiet", "--script"])
+        .arg(&path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(log.map_or_else(Stdio::null, Stdio::from))
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("starting the worker: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("the worker's stdin")?;
+    let stdout = child.stdout.take().ok_or("the worker's stdout")?;
+    let join = serde_json::json!({
+        "type": "join",
+        "url": ticket.url,
+        "token": ticket.token,
+        "hint": ask.hint,
+        "paused": ask.paused,
+        "stt": std::env::var("ARUGULA_TRANSCRIBER_STT").unwrap_or_else(|_| "auto".into()),
+    });
+    stdin.write_all(format!("{join}\n").as_bytes()).await.map_err(|e| format!("telling the worker to join: {e}"))?;
+
+    let mut lines = BufReader::new(stdout).lines();
+    let mut batch = Batch::default();
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut stopping: Option<Instant> = None;
+    let mut ended = false;
+    // The talker (Arugula #2002): who's on the call as the worker last
+    // said, its session once it's on, and what comes back to this loop
+    // from the tasks that begin it and answer its reads.
+    let mut people: Vec<Value> = Vec::new();
+    let mut talker: Option<Arc<dyn TalkerSession>> = None;
+    let mut talk_n = 0u64;
+    let (back, mut came) = mpsc::unbounded_channel::<(u64, Result<Ready, Value>)>();
+    // Its hand-offs' threads being watched for a reply: let go when the
+    // talker leaves, so a reply is never said by the next one.
+    let mut watching: Vec<tokio::task::AbortHandle> = Vec::new();
+    // It left because everyone had: the call is over.
+    let mut over = false;
+    loop {
+        let mut post_now = false;
+        let mut tell_worker: Option<Value> = None;
+        tokio::select! {
+            line = lines.next_line() => match line {
+                Ok(Some(line)) => match serde_json::from_str::<Said>(&line) {
+                    Ok(Said::Item { item }) => post_now = batch.push(item, Instant::now()),
+                    Ok(Said::Leaving { why }) => {
+                        tracing::info!("call transcriber for {room} leaves: {why}");
+                        over = why == "empty";
+                        ended = true;
+                    }
+                    Ok(Said::Error { error }) => tracing::warn!("call transcriber for {room}: {error}"),
+                    Ok(Said::People { people: p }) => people = p,
+                    Ok(Said::TalkerRead { ask }) => match &talker {
+                        Some(t) => {
+                            let (t, app, back) = (t.clone(), app.clone(), back.clone());
+                            crate::task::spawn(async move {
+                                let _ = back.send((0, Err(t.read(&app, ask).await)));
+                            });
+                        }
+                        None => {
+                            tell_worker = Some(json!({ "type": "talker.read.done", "id": ask["id"], "ok": false,
+                                "error": "no talker is on" }));
+                        }
+                    },
+                    Ok(Said::TalkerAct { ask }) => match &talker {
+                        Some(t) => {
+                            let (t, app, back) = (t.clone(), app.clone(), back.clone());
+                            watching.retain(|w| !w.is_finished());
+                            let task = crate::task::spawn(async move {
+                                let done = t.act(&app, ask).await;
+                                let seq = done["seq"].as_i64().filter(|_| done["ok"] == json!(true));
+                                let _ = back.send((0, Err(done)));
+                                if let Some(text) = match seq {
+                                    Some(seq) => t.reply(&app, seq).await,
+                                    None => None,
+                                } {
+                                    let _ = back.send((0, Err(json!({ "type": "talker.say", "text": text }))));
+                                }
+                            });
+                            watching.push(task.abort_handle());
+                        }
+                        None => {
+                            tell_worker = Some(json!({ "type": "talker.act.done", "id": ask["id"], "ok": false,
+                                "say": "", "error": "no talker is on" }));
+                        }
+                    },
+                    Ok(Said::Joined | Said::Talking {} | Said::Quiet {}) => {}
+                    Err(_) => {}
+                },
+                // The worker is gone.
+                Ok(None) | Err(_) => ended = true,
+            },
+            d = down.recv(), if stopping.is_none() => match d {
+                Some(Down::Lease(l)) => {
+                    tracing::info!("call transcriber for {room}: its lease moved here");
+                    lease = l;
+                }
+                Some(Down::Talk(ask)) => {
+                    talk_n += 1;
+                    let (n, app, back, people) = (talk_n, app.clone(), back.clone(), people.clone());
+                    crate::task::spawn(async move {
+                        let _ = back.send((n, Ok(begin(&app, &ask, people).await)));
+                    });
+                }
+                Some(Down::Quiet) => {
+                    // A talker still beginning is dropped when it's ready.
+                    talk_n += 1;
+                    talker = None;
+                    watching.drain(..).for_each(|w| w.abort());
+                    tell_worker = Some(json!({ "type": "talker.stop" }));
+                }
+                Some(Down::Stop) | None => {
+                    stopping = Some(Instant::now());
+                    tell_worker = Some(json!({ "type": "stop" }));
+                }
+            },
+            Some((n, c)) = came.recv() => match c {
+                Err(read_done) => tell_worker = Some(read_done),
+                Ok(_) if n != talk_n => {}
+                Ok(Ok((session, start))) => {
+                    watching.drain(..).for_each(|w| w.abort());
+                    talker = Some(session);
+                    tell_worker = Some(start);
+                }
+                Ok(Err(e)) => tracing::warn!("call talker for {room}: {e}"),
+            },
+            _ = tick.tick() => {
+                post_now = batch.due(Instant::now());
+                if stopping.is_some_and(|s| s.elapsed() > STOP_GRACE) {
+                    ended = true;
+                }
+            }
+        }
+        if let Some(msg) = tell_worker {
+            let _ = stdin.write_all(format!("{msg}\n").as_bytes()).await;
+        }
+        if ended {
+            break;
+        }
+        if post_now && !batch.is_empty() {
+            let items = batch.take();
+            if let Err(e) = post(app, room, &lease, items.clone(), false, false).await {
+                if gone(&e) {
+                    tracing::info!("call transcriber for {room}: control says {}", said(&e));
+                    let _ = stdin.write_all(b"{\"type\":\"stop\"}\n").await;
+                    return Ok(());
+                }
+                // Control's away: try again with the next.
+                tracing::warn!("call transcriber for {room}: posting: {}", said(&e));
+                batch.put_back(items, Instant::now());
+            }
+        }
+    }
+    watching.drain(..).for_each(|w| w.abort());
+    let items = batch.take();
+    let _ = child.start_kill();
+    let posted =
+        post(app, room, &lease, items, true, over).await.map_err(|e| format!("its last batch: {}", said(&e)))?;
+    if let Some(ticket) = serde_json::from_value::<ChatPosted>(posted).ok().and_then(|p| p.call_summary) {
+        summary::summarise(app, room, ticket).await;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arugula_control_wire::chat::{CallPause, CallSpeaker, TranscriptLine};
+
+    fn line(text: &str) -> TranscriptItem {
+        TranscriptItem::Line(TranscriptLine {
+            speaker: CallSpeaker { kind: "account".into(), id: "a".into() },
+            name: "Ada".into(),
+            text: text.into(),
+            at: 0,
+            end: 0,
+        })
+    }
+
+    /// A batch posts at the first pause in the talk after 30 seconds, or at
+    /// 45 whatever; a pause or resume posts at once.
+    #[test]
+    fn a_batch_waits_for_a_pause_after_thirty_seconds() {
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        let mut b = Batch::default();
+        assert!(!b.due(t0 + s(100)), "nothing to post");
+        assert!(!b.push(line("one"), t0));
+        assert!(!b.due(t0 + s(29)));
+        assert!(!b.push(line("two"), t0 + s(30)));
+        assert!(!b.due(t0 + s(31)), "still talking");
+        assert!(b.due(t0 + s(32)), "a pause after 30 s");
+        assert!(!b.push(line("three"), t0 + s(44)));
+        assert!(b.due(t0 + s(45)), "45 s, pause or not");
+        assert_eq!(b.take().len(), 3);
+        assert!(b.is_empty() && !b.due(t0 + s(200)));
+
+        let by = CallSpeaker { kind: "account".into(), id: "b".into() };
+        assert!(b.push(TranscriptItem::Paused(CallPause { by, name: "Bo".into(), at: 1 }), t0));
+    }
+
+    /// A batch that fills up posts before its time, and one that didn't
+    /// post goes first next time.
+    #[test]
+    fn a_full_batch_posts_and_a_failed_one_goes_first() {
+        let t0 = Instant::now();
+        let mut b = Batch::default();
+        let long = "x".repeat(1000);
+        let full = (0..10).any(|_| b.push(line(&long), t0));
+        assert!(full, "past {BATCH_BYTES} bytes");
+        let failed = b.take();
+        b.push(line("newer"), t0);
+        b.put_back(failed, t0);
+        let items = b.take();
+        assert_eq!(items.len(), 8);
+        assert!(matches!(&items[7], TranscriptItem::Line(l) if l.text == "newer"));
+    }
+
+    /// The worker's messages read as the script writes them.
+    #[test]
+    fn the_workers_lines_read() {
+        let item: Said = serde_json::from_str(
+            r#"{"type": "item", "item": {"kind": "line", "speaker": {"kind": "account", "id": "a"}, "name": "Ada", "text": "Hi.", "at": 1, "end": 2}}"#,
+        )
+        .unwrap();
+        assert!(matches!(item, Said::Item { item: TranscriptItem::Line(_) }));
+        let people: Said = serde_json::from_str(r#"{"type": "people", "people": []}"#).unwrap();
+        assert!(matches!(people, Said::People { .. }));
+        let leaving: Said = serde_json::from_str(r#"{"type": "leaving", "why": "empty"}"#).unwrap();
+        assert!(matches!(leaving, Said::Leaving { why } if why == "empty"));
+    }
+
+    /// A talker's messages read as `talker.py` writes them.
+    #[test]
+    fn the_talkers_lines_read() {
+        let read: Said =
+            serde_json::from_str(r#"{"type": "talker.read", "id": "r1", "tool": "notes", "args": {}}"#).unwrap();
+        let Said::TalkerRead { ask } = read else { panic!("{read:?}") };
+        assert_eq!(ask["id"], "r1");
+        assert_eq!(ask["tool"], "notes");
+        let act: Said = serde_json::from_str(
+            r#"{"type": "talker.act", "id": "a1", "request": "File it", "reading": "", "who": {"kind": "account", "id": "a"}, "name": "Ada", "said": "Chief, file it."}"#,
+        )
+        .unwrap();
+        let Said::TalkerAct { ask } = act else { panic!("{act:?}") };
+        assert_eq!((&ask["id"], &ask["who"]["id"]), (&json!("a1"), &json!("a")));
+        let talking: Said = serde_json::from_str(r#"{"type": "talking", "llm": "cli", "speaker": "say"}"#).unwrap();
+        assert!(matches!(talking, Said::Talking {}));
+        let people: Said =
+            serde_json::from_str(r#"{"type": "people", "people": [{"kind": "account", "id": "a", "name": "Ada"}]}"#)
+                .unwrap();
+        assert!(matches!(people, Said::People { people } if people.len() == 1));
+    }
+
+    /// `talker.start` hands the worker the character's call token and its
+    /// pack, and no credential of control's.
+    #[test]
+    fn talker_start_carries_the_token_and_the_pack() {
+        let ticket = ChatCallTicket {
+            url: "wss://lk.test".into(),
+            room: "arugula-x".into(),
+            token: "lk-character".into(),
+            identity: "character:chr_1:00".into(),
+            name: "Chief".into(),
+            expires_at: 1,
+            transcribed: true,
+        };
+        let template = arugula_proto::characters::template("cos").expect("the chief of staff's template");
+        let ask = CallTalkAsk {
+            room: "ch_general".into(),
+            lease: "cwk_2".into(),
+            character: "chr_1".into(),
+            zone: "team:t".into(),
+            session: "Chief of staff".into(),
+            voice: Some("kokoro:bm_george".into()),
+            by: "acc_a".into(),
+            hint: vec![],
+            paused: None,
+        };
+        let pack = json!({ "prefix": "You're Chief.", "tokens": 4, "tools": [{ "name": "notes" }] });
+        let start = talker_start(&ticket, template, &ask, "acc_a", &pack);
+        assert_eq!(start["type"], "talker.start");
+        assert_eq!(
+            (&start["url"], &start["token"], &start["name"]),
+            (&json!("wss://lk.test"), &json!("lk-character"), &json!("Chief"))
+        );
+        assert_eq!(start["names"], json!([template.title]));
+        assert_eq!((&start["character"], &start["owner"]), (&json!("chr_1"), &json!("acc_a")));
+        assert_eq!(start["voice"], template.voice_of(Some("kokoro:bm_george")));
+        assert_eq!((&start["prefix"], &start["tools"]), (&pack["prefix"], &pack["tools"]));
+        let keys: Vec<&String> = start.as_object().unwrap().keys().collect();
+        assert!(keys.iter().all(|k| !k.contains("credential") && !k.contains("key")), "{keys:?}");
+    }
+
+    /// The talker's own tests (`talker.py test`: the name gate, the
+    /// follow-up window, push-to-ask, the NO check and the reply loop, with
+    /// a fake LLM and speaker), where there's a Python to run them.
+    #[cfg(unix)]
+    #[test]
+    fn the_talkers_own_tests_pass() {
+        let Ok(out) = std::process::Command::new("python3").arg("-c").arg("pass").output() else { return };
+        if !out.status.success() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("arugula-talker-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("talker.py");
+        std::fs::write(&path, TALKER).unwrap();
+        let out = std::process::Command::new("python3").arg(&path).arg("test").output().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// The worker imports its talker from beside it.
+    #[test]
+    fn the_worker_imports_its_talker() {
+        assert!(SCRIPT.contains("import talker as talking"));
+        assert!(TALKER.contains(r#"PTT_TOPIC = "ptt""#));
+    }
+
+    /// The script says the topics the page uses.
+    #[test]
+    fn the_worker_uses_the_pages_topics() {
+        assert!(SCRIPT.contains(r#"CONTROL_TOPIC = "transcript.control""#));
+        assert!(SCRIPT.contains(r#"LINES_TOPIC = "lk.transcription""#));
+    }
+}

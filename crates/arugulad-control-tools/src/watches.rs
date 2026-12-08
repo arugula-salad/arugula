@@ -267,7 +267,7 @@ pub struct EventsArgs {
     pub project: Option<String>,
     /// Events numbered after this: 0 for the oldest kept, or the last
     /// read's next_after.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "number_or_text")]
     pub after: u64,
     /// Only these types (types lists them), or one.
     #[serde(default)]
@@ -282,13 +282,42 @@ pub struct EventsArgs {
     pub scope: Option<String>,
 }
 
+/// `after` for events: a number, or a number written as text, since the
+/// watch tool's one schema says either (it's digest's cursor too, #1985).
+fn number_or_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    match Value::deserialize(d)? {
+        Value::Null => Ok(0),
+        Value::Number(n) => {
+            n.as_u64().ok_or_else(|| serde::de::Error::custom(format!("after {n}: a whole number, 0 or more")))
+        }
+        Value::String(s) if s.trim().is_empty() => Ok(0),
+        Value::String(s) => s.trim().parse().map_err(|_| {
+            serde::de::Error::custom(format!(
+                "after {s}: a number, the last read's next_after (a digest's next is for kind digest)"
+            ))
+        }),
+        v => Err(serde::de::Error::custom(format!("after {v}: a number, the last read's next_after"))),
+    }
+}
+
+/// `after` for digest: its cursor, taking a number too so the answer says
+/// what a cursor looks like rather than that it's the wrong type.
+fn text_or_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    match Value::deserialize(d)? {
+        Value::Null => Ok(None),
+        Value::String(s) => Ok(Some(s)),
+        Value::Number(n) => Ok(Some(n.to_string())),
+        v => Err(serde::de::Error::custom(format!("after {v}: a digest's next, like d1.1200.1796178186767"))),
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct DigestArgs {
     /// The project (prj_… or its name). Default: the current project.
     #[serde(default)]
     pub project: Option<String>,
     /// The last digest's next. Without it: the last hour.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_or_number")]
     pub after: Option<String>,
     /// The most the answer's lines may be, in bytes (default 6000, at most
     /// 24000): cut short, its next reads on from the cut.
@@ -588,6 +617,12 @@ fn wants_project(body: &WatchCreate) -> bool {
         || body.matches.as_ref().is_some_and(|m| m.contains_key("project"))
     {
         return false;
+    }
+    // A GitHub event is its repo's project's (Arugula #1957): a watch on
+    // one follows every repo its owner can read, as it did before, unless
+    // it asks for a zone's, the zone of this project.
+    if t.name.starts_with("github.") {
+        return body.scope.is_some();
     }
     // A subject named by its id (`iss_…`, `run_…`) is anywhere the owner can
     // read: limiting it to this project would keep it from ever firing. An
@@ -1829,7 +1864,7 @@ mod tests {
         );
         assert_eq!(
             err(json!({ "event": "github.push", "match": { "pr": "1" } })),
-            "match pr: github.push matches on repo, branch, by"
+            "match pr: github.push matches on repo, project, branch, by"
         );
         let release = json!({ "event": "github.release.published", "match": { "repo": "o/r", "tag": "v1.2.0" } });
         assert_eq!(create_body(args(release)).unwrap().event.as_deref(), Some("github.release.published"));
@@ -1870,6 +1905,36 @@ mod tests {
         assert!(wants(json!({ "event": "board.wait.changed", "match": { "board": "brd_1" } })));
         assert!(!wants(json!({ "event": "board.wait.changed", "match": { "project": "prj_2" } })));
         assert!(!wants(json!({ "run": "run_1" })));
+        // GitHub's follow every repo its owner reads, unless a zone's (Arugula #1957).
+        assert!(!wants(json!({ "event": "github.pr.ready" })), "every linked repo, as before");
+        assert!(!wants(json!({ "event": "github.check.failed", "match": { "heads": "main" } })));
+        assert!(wants(json!({ "event": "github.pr.ready", "scope": "zone" })), "the zone is this project's");
+        assert!(!wants(json!({ "event": "github.pr.ready", "scope": "zone", "match": { "project": "prj_2" } })));
+    }
+
+    /// after is a number for events and a cursor for digest, and the watch
+    /// tool's one schema says either (#1985): events takes a number written
+    /// as text, and digest a number, to say what its cursor looks like.
+    #[test]
+    fn after_is_read_as_a_number_or_text() {
+        let events = |v: Value| serde_json::from_value::<EventsArgs>(v).map(|a| a.after).map_err(|e| e.to_string());
+        for (v, after) in [
+            (json!({}), 0),
+            (json!({ "after": null }), 0),
+            (json!({ "after": "" }), 0),
+            (json!({ "after": 41 }), 41),
+            (json!({ "after": "41" }), 41),
+            (json!({ "after": " 7 " }), 7),
+        ] {
+            assert_eq!(events(v.clone()), Ok(after), "{v}");
+        }
+        let e = events(json!({ "after": "d1.1200.1796178186767" })).unwrap_err();
+        assert!(e.contains("the last read's next_after"), "{e}");
+        assert!(events(json!({ "after": -1 })).unwrap_err().contains("a whole number"));
+        let digest = |v: Value| serde_json::from_value::<DigestArgs>(v).map(|a| a.after).unwrap();
+        assert_eq!(digest(json!({})), None);
+        assert_eq!(digest(json!({ "after": "d1.1200.1796178186767" })).as_deref(), Some("d1.1200.1796178186767"));
+        assert_eq!(digest(json!({ "after": 41 })).as_deref(), Some("41"));
     }
 
     #[test]
@@ -1969,6 +2034,15 @@ mod tests {
                 .starts_with("scope zone: match issue names one thing")
         );
         assert!(refused(json!({ "event": "machine.updated", "scope": "zone" })).contains("isn't matched by project"));
+        // A chief of staff's doorbells on GitHub take a zone: its projects' repos (Arugula #1957).
+        for (event, m) in [
+            ("github.pr.ready", json!({})),
+            ("github.check.failed", json!({ "heads": "main" })),
+            ("github.branch.green", json!({ "branch": "main" })),
+        ] {
+            let made = body(json!({ "event": event, "match": m, "standing": true, "scope": "zone" })).unwrap();
+            assert_eq!(made.scope.as_deref(), Some("zone"), "{event}");
+        }
         // Sent only with a zone, so a control from before takes the rest.
         let plain = serde_json::to_value(body(json!({ "event": "issue.closed" })).unwrap()).unwrap();
         assert!(plain.get("scope").is_none(), "{plain}");

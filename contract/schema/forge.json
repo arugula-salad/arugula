@@ -335,6 +335,162 @@
       ],
       "type": "object"
     },
+    "CallPause": {
+      "description": "Who paused or resumed a call's transcription, and when.",
+      "properties": {
+        "at": {
+          "description": "In ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "$ref": "#/$defs/CallSpeaker"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "by",
+        "name",
+        "at"
+      ],
+      "type": "object"
+    },
+    "CallSpeaker": {
+      "description": "Whose a call's join is, as its token's metadata says (`kind` and `id`\nof [`ChatCallTicket`]'s metadata): `account` and the account, or\n`character` and the character. LiveKit vouches for it, since the token\nis control's.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "CallStopAsk": {
+      "description": "`calls.stop` (Arugula #1922), and `calls.quiet` (#2002).",
+      "properties": {
+        "lease": {
+          "type": "string"
+        },
+        "room": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "room",
+        "lease"
+      ],
+      "type": "object"
+    },
+    "CallTalkAsk": {
+      "description": "`calls.talk` (Arugula #2002): the room whose call a character joins, and\nwhich character, as control found it running on this machine.",
+      "properties": {
+        "by": {
+          "description": "Who added it: their account.",
+          "type": "string"
+        },
+        "character": {
+          "description": "The character, `chr_…`.",
+          "type": "string"
+        },
+        "hint": {
+          "default": [],
+          "description": "As [`CallTranscribeAsk::hint`].",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "lease": {
+          "description": "The call's lease, now this machine's: as [`CallTranscribeAsk::lease`].",
+          "type": "string"
+        },
+        "paused": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallPause"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As [`CallTranscribeAsk::paused`]: while it's paused, the character\nhears nothing either."
+        },
+        "room": {
+          "description": "The chat room the call is on.",
+          "type": "string"
+        },
+        "session": {
+          "description": "Its session's name here, which leads its home in that zone.",
+          "type": "string"
+        },
+        "voice": {
+          "description": "Its owner's pick of its voice (a voice id, `kokoro:bm_george`); none\nfor its template's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zone": {
+          "description": "The zone its session serves the room in: `team:…` or `account:…`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "room",
+        "lease",
+        "character",
+        "zone",
+        "session",
+        "by"
+      ],
+      "type": "object"
+    },
+    "CallTranscribeAsk": {
+      "description": "`calls.transcribe` (Arugula #1922): the room whose call to transcribe.",
+      "properties": {
+        "hint": {
+          "default": [],
+          "description": "Names Whisper should expect (the room's people and characters), as\na hint for spelling them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "lease": {
+          "description": "The call's lease, which this machine holds until `calls.stop` or\nits transcript's `last` batch: the token and the transcript give it.",
+          "type": "string"
+        },
+        "paused": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallPause"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The call's transcription is paused, and by whom, as its last\ntranscriber left it: the new one starts paused."
+        },
+        "room": {
+          "description": "The chat room the call is on.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "room",
+        "lease"
+      ],
+      "type": "object"
+    },
     "Change": {
       "description": "What happened to a passkey.",
       "enum": [
@@ -625,6 +781,62 @@
           "properties": {
             "op": {
               "const": "agents.checkouts",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CallTranscribeAsk",
+          "description": "Transcribe a room's voice call (Arugula #1922, aru-146): someone\njoined a call nobody transcribes yet, and control picked this\nmachine, one of the joiners'. The daemon starts its transcriber,\nwhich joins with [`crate::chat::agent_room_call_transcriber`]'s\ntoken and posts what it hears with\n[`crate::chat::agent_room_call_transcript`]. It answers `done` once\nthe worker is starting, `cant` with why when it won't (one already\nruns for the room, or there's no transcriber here); control then\nasks another machine. Only a daemon that listed it ([`CALL_OPS`]) is\nasked.",
+          "properties": {
+            "op": {
+              "const": "calls.transcribe",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CallStopAsk",
+          "description": "Stop transcribing a room's call (Arugula #1922): its lease moved to\nanother machine (a character's talker, #2002) or ended. The worker\nposts what it has, then leaves. It answers `done`, also when it\nwasn't running.",
+          "properties": {
+            "op": {
+              "const": "calls.stop",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CallTalkAsk",
+          "description": "Bring a character onto a room's call (Arugula #2002, aru-146):\nsomeone added it, and control moved the call's lease to this\nmachine, which runs that character's session in the room's zone.\nThe daemon's worker transcribes the call as for `calls.transcribe`,\nand its talker joins with the character's own token\n([`crate::chat::agent_room_call`]) to speak as it when it's\naddressed. If this machine already transcribes the call, the running\nworker takes the new lease and starts talking. It answers `done`\nonce the worker is starting, `cant` with why when it won't (the\ncharacter doesn't run here, or nothing here transcribes); control\nthen gives the lease back. Only a daemon that listed it\n([`TALK_OPS`]) is asked.",
+          "properties": {
+            "op": {
+              "const": "calls.talk",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CallStopAsk",
+          "description": "Take the character off a room's call (Arugula #2002): someone\nremoved it. Its talker leaves; the worker goes on transcribing under\nthe same lease. It answers `done`, also when no talker was on.",
+          "properties": {
+            "op": {
+              "const": "calls.quiet",
               "type": "string"
             }
           },
@@ -1524,10 +1736,18 @@
       "description": "[`ChatProposal::issue`].",
       "properties": {
         "id": {
-          "description": "`iss_…`.",
+          "description": "`iss_…`; a Plane item's (`ident`) is its mirror's `fi_…`.",
           "type": "string"
         },
+        "ident": {
+          "description": "A Plane item (Arugula #1857): its `IDENT-N`, such as `ALL-2212`,\nwhich the card shows and the started agent works on. None: a\nnative issue.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "number": {
+          "description": "The native issue's number; a Plane item's is its sequence number\nin its Plane project (2212 of `ALL-2212`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"

@@ -262,7 +262,7 @@ removed").
 A flag per feature turns on what a stranger doesn't get (#385, #464, #665):
 `sandbox-providers`, `studio`, `chant-workspaces`,
 `agent-delegation` (DECISIONS.md "Four Labs flags stay, renamed; the rest
-graduate or retire"). Their old names, `vms`, `workspaces` and
+graduate or retire"), and `call-transcriber` (Arugula #1922). Their old names, `vms`, `workspaces` and
 `agents`, are aliases forever (`flags::ALIASES`, mirrored for control as
 `wire::FLAG_ALIASES`, which also keeps `forges` for daemons from before
 GitLab and Forgejo left Labs): every name that comes in goes through

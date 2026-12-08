@@ -174,10 +174,13 @@ test("the hub's block domain reaches every target; an older hub's 404, or a valu
   }
 });
 
-test("start reads the config before the machines, so the first targets have it", async () => {
+test("start reads the config before the machines, so the first targets have it", async (t) => {
   const h = hub({ "/api/app/config": [200, { block_domain: "arugula.dev" }], "/api/directory": [200, DIR] });
   const s = new AppSession(me, CONTROL, ORIGIN, h.send);
   const ready = new Promise((done) => s.subscribe(done));
+  // start polls while the page is visible (#1656): a shown page for it.
+  globalThis.document = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  t.after(() => delete globalThis.document);
   const stop = s.start();
   await ready;
   stop();

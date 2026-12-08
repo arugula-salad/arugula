@@ -26,7 +26,7 @@ use crate::{
     docs::team::{self, Cloud},
     mux::Api,
 };
-use arugulad_base::mcp::issues::Chosen;
+use arugulad_base::mcp::issues::{Chosen, Rule};
 
 #[derive(Deserialize, JsonSchema)]
 pub struct DocShareArgs {
@@ -95,6 +95,15 @@ pub struct DocOpenArgs {
     /// Beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in).
     #[serde(default)]
     pub beside: Option<PaneArg>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct DocReadArgs {
+    /// The Doc's id: a team Doc's pdc_ id, or a library Doc's (doc list has them).
+    pub doc: String,
+    /// A team Doc's project (a prj_ id), when it isn't the current one.
+    #[serde(default)]
+    pub project: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -180,8 +189,14 @@ pub static DOC: &[Kind] = &[
     kind_of::<DocsList, Docs>(),
     Kind {
         name: "open",
-        description: "Open a Doc from list in a block you can fill. Lists its sections' markdown and comments.",
+        description: "Open a Doc in a block you can fill, with its sections' markdown and comments.",
         schema: schema_for_type::<DocOpenArgs>,
+        flag: None,
+    },
+    Kind {
+        name: "read",
+        description: "Its markdown, opening no block.",
+        schema: schema_for_type::<DocReadArgs>,
         flag: None,
     },
     Kind {
@@ -205,7 +220,7 @@ pub static DOC: &[Kind] = &[
     },
     Kind {
         name: "asset",
-        description: r##"Put a picture in a Doc: PNG, JPEG, GIF or WebP, up to 2 MB. path is absolute (an agent on its own machine sends base64 data). The name ends in the file's real extension; no SVG (use a ```svg fence). Put it before the fill naming it."##,
+        description: r##"Put a picture in a Doc: PNG, JPEG, GIF or WebP, up to 2 MB. path is absolute (or send base64 data). The name ends in the file's real extension; no SVG (use a ```svg fence). Put it before the fill naming it."##,
         schema: schema_for_type::<DocAssetArgs>,
         flag: None,
     },
@@ -250,6 +265,10 @@ fn run<'a>(call: &'a Call<'a>, kind: Option<&'static str>, args: Value) -> BoxFu
             Some("list") => doc_list(call, args).await,
             Some("open") => match parse(args) {
                 Ok(a) => doc_open(call, a).await,
+                Err(e) => Err(e),
+            },
+            Some("read") => match parse(args) {
+                Ok(a) => doc_read(call, a).await,
                 Err(e) => Err(e),
             },
             Some("fill") => match parse(args) {
@@ -355,7 +374,23 @@ async fn home(call: &Call<'_>, private: bool, project: Option<&str>) -> Home {
     if call.owners_own("a team's Doc").await.is_err() {
         return Home::Library(None);
     }
-    home_of(call.chosen_project(None).await, call.app().control.is_team())
+    let chosen = call.chosen_project(None).await;
+    if is_character(call).await {
+        return named_home(chosen, call.app().control.account().as_deref());
+    }
+    home_of(chosen, call.app().control.is_team())
+}
+
+/// Whether the caller's block is a character's, the chief of staff's: its
+/// Docs are its person's projects' (Arugula #2033). The current project
+/// holds them as if named, a personal one too, so a Doc it makes there is
+/// the one `show kind place`, `place overview` puts on that Overview, never
+/// kept on this machine under another project.
+async fn is_character(call: &Call<'_>) -> bool {
+    match call.me() {
+        Some(me) => arugulad_base::characters::of_block(call.app(), me).await.is_some(),
+        None => false,
+    }
 }
 
 /// `doc new`: a Doc in the library, or the team's in its project; its block
@@ -520,14 +555,19 @@ async fn doc_new_team(
 }
 
 /// Where `doc new` made a project's Doc: a team's says its rule; the
-/// owner's personal one was named (Arugula #1946).
+/// owner's personal one was named (Arugula #1946), or is a character's
+/// current project (Arugula #2033).
 fn made_in(chosen: &Chosen) -> String {
     if chosen.team {
         return chosen.team_doc();
     }
     let name = if chosen.name.is_empty() { &chosen.id } else { &chosen.name };
+    let which = match chosen.rule {
+        Rule::Asked => "the one you named",
+        _ => "your current project",
+    };
     format!(
-        "A Doc in your person's personal project {name}, the one you named: show kind place, place overview {}, puts it on its Overview",
+        "A Doc in your person's personal project {name}, {which}: show kind place, place overview {}, puts it on its Overview",
         chosen.id
     )
 }
@@ -719,6 +759,59 @@ async fn doc_open(call: &Call<'_>, a: DocOpenArgs) -> Out {
         }
     }
     done(summary, out)
+}
+
+/// `doc read` (Arugula #2005): a Doc's sections as markdown, with no block
+/// opened, so an agent (or a call's talker, whose credential reads the same
+/// route) answers from it. A team Doc is read from control as the owner,
+/// which says whether this caller may; a library Doc from this machine.
+async fn doc_read(call: &Call<'_>, a: DocReadArgs) -> Out {
+    let doc = a.doc.trim();
+    let project = a.project.as_deref().map(str::trim).filter(|p| !p.is_empty());
+    let (title, entries) = if doc.starts_with("pdc_") {
+        call.owners_own("a team's Doc").await?;
+        let chosen = call.chosen_project(project).await?;
+        let cloud: Arc<dyn Cloud> = call.app().control.clone();
+        let view = team::read(&*cloud, &chosen.id, doc).await?;
+        (view.doc.title.clone(), serde_json::to_value(&view.sections).map_err(|e| e.to_string())?)
+    } else {
+        if project.is_some() {
+            return Err("a library Doc is this machine's: leave project out".into());
+        }
+        let state = call.app().control.state_dir();
+        if let Some(to) = crate::docs::library::moved_to(state, doc) {
+            return Err(format!("Doc {doc} moved to project {} as {}: read that", to.project, to.id));
+        }
+        let got = crate::docs::read(state.to_owned(), doc.to_owned()).await?;
+        (got["title"].as_str().unwrap_or_default().to_owned(), got["entries"].clone())
+    };
+    let entries = entries.as_array().map(Vec::as_slice).unwrap_or_default();
+    let (outline, cut) = open_outline(entries);
+    let text = read_text(&title, &outline, cut.as_deref());
+    let mut out = json!({ "doc": doc, "title": title, "outline": outline, "text": text });
+    if let Some(from) = cut {
+        out["markdown_cut_at"] = json!(from);
+    }
+    done(text, out)
+}
+
+/// What `doc read` says: the title, then each section's heading (with its
+/// id) and markdown, or what a pending one is meant to hold.
+fn read_text(title: &str, outline: &[Value], cut: Option<&str>) -> String {
+    let mut out = format!("# {title}\n");
+    for s in outline {
+        let (id, heading) = (s["id"].as_str().unwrap_or_default(), s["heading"].as_str().unwrap_or_default());
+        let body = match (s["markdown"].as_str(), s["pending"].as_bool()) {
+            (Some(m), _) => m.trim_end().to_owned(),
+            (None, Some(true)) => format!("_(pending: {})_", s["intent"].as_str().unwrap_or_default()),
+            (None, _) => "_(left out: too long)_".to_owned(),
+        };
+        out += &format!("\n## {heading} [{id}]\n\n{body}\n");
+    }
+    if let Some(from) = cut {
+        out += &format!("\nThe markdown stops before {from} ({} KB at most).\n", OPEN_MARKDOWN_MAX / 1024);
+    }
+    out
 }
 
 /// The comments as `doc open` says them.
@@ -987,6 +1080,31 @@ async fn doc_asset(call: &Call<'_>, a: DocAssetArgs) -> Out {
 mod tests {
     use super::*;
 
+    /// Arugula #2005: `doc read` says each section's markdown, what a
+    /// pending one is for, and where a long Doc stops.
+    #[test]
+    fn doc_read_says_the_markdown() {
+        let entries = [
+            json!({ "id": "s1", "heading": "Open items", "body": "- Ship it\n", "intent": "" }),
+            json!({ "id": "s2", "heading": "Hazards", "body": null, "intent": "what could go wrong" }),
+        ];
+        let (outline, cut) = open_outline(&entries);
+        let text = read_text("Chief notes", &outline, cut.as_deref());
+        assert_eq!(
+            text,
+            "# Chief notes\n\n## Open items [s1]\n\n- Ship it\n\n## Hazards [s2]\n\n_(pending: what could go wrong)_\n"
+        );
+
+        let long = [
+            json!({ "id": "s1", "heading": "A", "body": "x".repeat(OPEN_MARKDOWN_MAX), "intent": "" }),
+            json!({ "id": "s2", "heading": "B", "body": "y", "intent": "" }),
+        ];
+        let (outline, cut) = open_outline(&long);
+        let text = read_text("Long", &outline, cut.as_deref());
+        assert!(text.contains("## B [s2]\n\n_(left out: too long)_"), "{text}");
+        assert!(text.ends_with("The markdown stops before s2 (64 KB at most).\n"), "{text}");
+    }
+
     /// #256: `doc fences` names the Doc's colours, and its drawing, which
     /// uses them, passes the check.
     #[test]
@@ -1067,6 +1185,24 @@ mod tests {
         assert!(why.contains("didn't say whose personal project"), "{why}");
         let Home::Named(why) = named_home(Err("can't reach control".into()), Some("a1")) else { panic!("fell back") };
         assert_eq!(why, "can't reach control");
+    }
+
+    /// Arugula #2033: a chief of staff's current project holds its Doc as a
+    /// named one does, a personal one too, and the answer says it was the
+    /// current one, not one it named.
+    #[test]
+    fn a_chief_of_staffs_current_personal_project_holds_its_doc() {
+        use arugulad_base::mcp::issues::Rule;
+        let current = Chosen {
+            name: "Factorio mods".into(),
+            person: Some("a1".into()),
+            ..chosen(false, Rule::Started(String::new()))
+        };
+        let Home::Team(c) = named_home(Ok(current), Some("a1")) else { panic!("kept on the machine") };
+        assert_eq!(
+            made_in(&c),
+            "A Doc in your person's personal project Factorio mods, your current project: show kind place, place overview prj_1, puts it on its Overview"
+        );
     }
 
     /// Arugula #1649: `private` keeps a Doc in the library whatever the

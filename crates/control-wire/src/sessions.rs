@@ -559,6 +559,11 @@ pub struct AgentCharacter {
     /// chief of staff.
     pub session: String,
     pub room: crate::chat::AgentRoom,
+    /// Its owner's pick of its voice ([`CHARACTER_VOICE`], Arugula #2008);
+    /// none for its template's. The talker speaks with
+    /// `Template::voice_of(voice)`. None from a control before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
 }
 
 /// A character's credential (Arugula #1910, aru-145): a short-lived token
@@ -596,9 +601,25 @@ pub struct CharacterCredentialAsk {
     /// The zone its session serves: `team:…` or `account:…`.
     pub zone: String,
     /// Its session's name, as its row has it: this machine leads the
-    /// character's room in the zone by it.
+    /// character's room in the zone by it. For a call's talker
+    /// (`call`), a name of its own that leads no room (`Chief · call`).
     pub session: String,
+    /// A call's talker's credential (Arugula #2003): the room (or the
+    /// object, `iss_…`, whose thread it is) whose call the character
+    /// joins. It may only read what the character may read in the zone,
+    /// post in that room alone, and ask for that room's call token; every
+    /// other call is refused ([`CHARACTER_READ_ONLY`]). It's minted for
+    /// the machine running one of the character's sessions in the zone.
+    /// None: a session's own credential, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
 }
+
+/// Why control refused a call's talker (Arugula #2003): its credential
+/// only reads, and posts in its call's room. 403; the reason says what it
+/// may do instead (hand the work to the character's session in the
+/// call's thread).
+pub const CHARACTER_READ_ONLY: &str = "character_read_only";
 
 /// [`CHARACTER_CREDENTIALS`]' answer. The token is shown once: control
 /// keeps its hash.
@@ -762,6 +783,28 @@ pub struct ProjectCharacter {
     /// Whether it's the reader's own.
     #[serde(default)]
     pub mine: bool,
+    /// Its owner's pick of its voice ([`CHARACTER_VOICE`], Arugula #2008),
+    /// a voice id (`kokoro:af_heart`); none for its template's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub voice: Option<String>,
+}
+
+/// A character's voice, as its owner picks it (Arugula #2008): `PUT` a
+/// [`CharacterVoice`] to set it, `voice` null for its template's again,
+/// answered the same with what it is now. Only the character's owner, a
+/// person or a team's owners; a voice id `characters::voice` refuses is a
+/// 422 with its reason. `{id}` is its `chr_…`, which [`ProjectCharacter`]
+/// gives its owner.
+pub const CHARACTER_VOICE: &str = "/api/characters/{id}/voice";
+
+/// [`CHARACTER_VOICE`]'s body and answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CharacterVoice {
+    /// A voice id (`kokoro:af_heart`), or null for its template's.
+    pub voice: Option<String>,
 }
 
 /// A session's name as people read it (web's `sessionLabel`): a chief of
@@ -788,9 +831,19 @@ pub enum Proposal {
     /// An agent session on one of the project's native issues, as
     /// **Agent on this** starts one: on the box the project's pool picks,
     /// in `repo` when it's given, told `prompt` (by default, to work on
-    /// the issue).
+    /// the issue). Or (Arugula #1857) on a Plane item of the project,
+    /// named by `item`.
     Start {
+        /// The native issue, `#N`. 0 with `item`: a control from before
+        /// `item` finds no #0 and refuses the card, so it never starts on
+        /// another issue.
         number: u64,
+        /// What control finds instead of `number` (Arugula #1857): a Plane
+        /// item, as `IDENT-N` in capitals (`ALL-2212`) or its `fi_…` id, or
+        /// a native issue by its `iss_…` id. None: the native issue
+        /// `number`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<String>,
         #[serde(default)]
         prompt: Option<String>,
         #[serde(default)]
@@ -1196,10 +1249,18 @@ pub struct RunCheckout {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ProposalIssue {
-    /// `iss_…`.
+    /// `iss_…`; a Plane item's (`ident`) is its mirror's `fi_…`.
     pub id: String,
+    /// The native issue's number; a Plane item's is its sequence number
+    /// in its Plane project (2212 of `ALL-2212`).
     pub number: u64,
     pub title: String,
+    /// A Plane item (Arugula #1857): its `IDENT-N`, such as `ALL-2212`,
+    /// which the card shows and the started agent works on. None: a
+    /// native issue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ident: Option<String>,
 }
 
 /// One of [`ChatProposal::sessions`].
@@ -1823,7 +1884,24 @@ mod tests {
     #[test]
     fn a_proposal_says_what_it_would_do() {
         let p: Proposal = serde_json::from_value(serde_json::json!({ "action": "start", "number": 1392 })).unwrap();
-        assert_eq!(p, Proposal::Start { number: 1392, prompt: None, repo: None, agent: None, why: String::new() });
+        assert_eq!(
+            p,
+            Proposal::Start { number: 1392, item: None, prompt: None, repo: None, agent: None, why: String::new() }
+        );
+        assert_eq!(serde_json::to_value(&p).unwrap().get("item"), None, "a native start says no item");
+        // Arugula #1857: a Plane item's start, number 0 for a control that
+        // reads no item.
+        let plane = Proposal::Start {
+            number: 0,
+            item: Some("ALL-2212".into()),
+            prompt: None,
+            repo: None,
+            agent: None,
+            why: "next".into(),
+        };
+        let v = serde_json::to_value(&plane).unwrap();
+        assert_eq!((v["number"].as_u64(), v["item"].as_str()), (Some(0), Some("ALL-2212")));
+        assert_eq!(serde_json::from_value::<Proposal>(v).unwrap(), plane);
         let p: Proposal =
             serde_json::from_value(serde_json::json!({ "action": "close", "sessions": ["ses_a"], "why": "idle" }))
                 .unwrap();

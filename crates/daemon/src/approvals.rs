@@ -16,6 +16,10 @@
 //!   #1934). Only on this
 //!   machine: a start on another of the person's machines is a ladder
 //!   start's, with control's start ticket (aru-143, #1415).
+//!   A card for a Plane item (Arugula #1857: control names its `IDENT-N`,
+//!   [`ProposalIssue::ident`]) starts on the item as `start_agent {issue:
+//!   "ALL-2212"}` does, attached to its row; its tab, branch and title say
+//!   `ALL-2212`.
 //!   `agent: codex` (Arugula #1586) opens Codex there instead, in mode
 //!   `auto` (Codex's own `agent`) with no allow list: that is Claude's.
 //!   `agent: <name>` (Arugula #1598) opens the ACP agent of that name in
@@ -63,7 +67,7 @@ use std::sync::Arc;
 use arugula_control_wire::{
     boards::{BoardLead, LeadBoard, agent_board_lead},
     forge::{AskApproved, CheckoutsAsk, OpAnswer},
-    sessions::RUN_BOARD_NEW,
+    sessions::{ProposalIssue, RUN_BOARD_NEW},
 };
 use arugula_proto::{BlockType, PaneId, api::OpenRequest};
 use reqwest::Method;
@@ -105,14 +109,32 @@ pub async fn checkouts(app: &Arc<App>, c: &CheckoutsAsk) -> OpAnswer {
     OpAnswer::Checkout { repo, remote_input_off: !arugula_proto::sharing::remote_input(app.control.state_dir()) }
 }
 
-/// The tab an approved start opens in: its issue's.
-pub fn session_of(number: u64) -> String {
-    format!("issue-{number}")
+/// What a start works on, as its block's `work.issue` says it: a native
+/// issue's `#N`, or (Arugula #1857) a Plane item's `IDENT-N`, which control
+/// sends as `ident`. One that isn't `IDENT-N` is control's mistake.
+pub fn item_of(issue: &ProposalIssue) -> Result<String, String> {
+    let Some(ident) = issue.ident.as_deref() else { return Ok(format!("#{}", issue.number)) };
+    match arugula_control_wire::boards::IssueRef::parse(ident) {
+        Some(arugula_control_wire::boards::IssueRef::Plane { key, number }) => Ok(format!("{key}-{number}")),
+        _ => Err(format!("the card's Plane item {ident:?} isn't IDENT-N; no agent was started")),
+    }
 }
 
-/// The branch an approved start works on: `feat/N-` and up to six words of
-/// the issue's title, as `start_agent`'s worktree names one.
-pub fn branch_of(number: u64, title: &str) -> String {
+/// The tab an approved start opens in: its issue's, `issue-N`, or a Plane
+/// item's, `all-2212`.
+pub fn session_of(item: &str) -> String {
+    match item.strip_prefix('#') {
+        Some(n) => format!("issue-{n}"),
+        None => item.to_ascii_lowercase(),
+    }
+}
+
+/// The branch an approved start works on: `feat/N-` (a Plane item's
+/// `feat/all-2212-`, which no branch reading takes for native #2212) and
+/// up to six words of the issue's title, as `start_agent`'s worktree names
+/// one.
+pub fn branch_of(item: &str, title: &str) -> String {
+    let at = item.strip_prefix('#').map_or_else(|| item.to_ascii_lowercase(), str::to_owned);
     let words: Vec<String> = title
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -120,18 +142,18 @@ pub fn branch_of(number: u64, title: &str) -> String {
         .map(str::to_ascii_lowercase)
         .collect();
     match words.is_empty() {
-        true => format!("feat/{number}"),
-        false => format!("feat/{number}-{}", words.join("-")),
+        true => format!("feat/{at}"),
+        false => format!("feat/{at}-{}", words.join("-")),
     }
 }
 
 /// What a start's agent is told: the card's prompt, else to work on the
-/// issue.
-pub fn prompt_of(number: u64, title: &str, prompt: Option<&str>) -> String {
+/// issue (`#N` or `IDENT-N`).
+pub fn prompt_of(item: &str, title: &str, prompt: Option<&str>) -> String {
     match prompt.map(str::trim).filter(|p| !p.is_empty()) {
         Some(p) => p.to_owned(),
         None => format!(
-            "Work on #{number}, {title}. Read it with forge_read {{kind: issue, item: \"#{number}\"}}, and say what you did in its thread when you're done."
+            "Work on {item}, {title}. Read it with forge_read {{kind: issue, item: \"{item}\"}}, and say what you did in its thread when you're done."
         ),
     }
 }
@@ -140,8 +162,8 @@ async fn start(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId
     let issue = a.issue.as_ref().ok_or("a start names its issue")?;
     let agent = agent_of(a, app.hosts.name(), &crate::acp_agents::load(app.control.state_dir()))?;
     ready(app, &agent).await?;
-    let item = format!("#{}", issue.number);
-    let session = session_of(issue.number);
+    let item = item_of(issue)?;
+    let session = session_of(&item);
     let home = Some(a.project.clone());
     if let Some(held) = crate::board_attach::held(app, home.clone(), &item, Some(session.clone())).await {
         return Err(format!("{held}; no agent was started"));
@@ -153,7 +175,7 @@ async fn start(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId
     // leads now asks again.
     let (dir, _) = start_place(app, &a.session, a.pane, &a.project, repos_of(a), false).await?;
     let runner = crate::worktree::local(app).await?;
-    let branch = branch_of(issue.number, &issue.title);
+    let branch = branch_of(&item, &issue.title);
     let worktree = match crate::worktree::make(&runner, &dir, &branch, "", "", true).await {
         Ok(made) => Some(crate::worktree::Owned { repo: made.repo, path: made.path, branch, base: made.base }),
         Err(e) if is_repo(&dir).await => return Err(format!("no worktree for it in {dir}: {e}")),
@@ -163,9 +185,9 @@ async fn start(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId
     let mut config = json!({
         "agent": agent.name(),
         // Arugula #1440: told first that it leads the issue's thread.
-        "prompt": crate::mcp::registry::issue_agent_prompt(&item, None, &prompt_of(issue.number, &issue.title, a.prompt.as_deref())),
+        "prompt": crate::mcp::registry::issue_agent_prompt(&item, None, &prompt_of(&item, &issue.title, a.prompt.as_deref())),
         "cwd": cwd,
-        "title": format!("#{} {}", issue.number, issue.title),
+        "title": format!("{item} {}", issue.title),
         "work": { "issue": item, "project": a.project },
         // The person isn't at its terminal: mode `auto` (Codex's `agent`).
         "permission_mode": "auto",
@@ -223,7 +245,7 @@ async fn start(app: &Arc<App>, a: &AskApproved) -> Result<(String, Option<PaneId
     };
     let at = worktree.as_ref().map(|w| format!(" in {} ({})", w.path, w.branch)).unwrap_or_default();
     let who = if agent == Agent::Claude { String::new() } else { format!(" ({})", agent.name()) };
-    let said = format!("started agent block %{block} on #{}{who} on {}{at}, {on}", issue.number, app.hosts.name());
+    let said = format!("started agent block %{block} on {item}{who} on {}{at}, {on}", app.hosts.name());
     Ok((said, Some(block)))
 }
 
@@ -639,16 +661,19 @@ async fn new_lead(
         user_settings: true,
         ..Default::default()
     };
-    // Arugula #1788: the name an @mention of the lead reaches it by is its
-    // title's slug, not the session name it was started under.
-    let mention = crate::agent_mentions::slug(ask.title.as_deref().unwrap_or_default());
+    // Arugula #1788, #1988: the lead is named by its title, the name a
+    // run_board's `session` takes, with the slug an @mention reaches it by;
+    // never the session name it was started under (a worktree's slug).
     let ask_title = ask.title.clone();
     let started = crate::ladder::start(app, ask).await?;
     let session = ask_title.unwrap_or_else(|| started.session.clone());
-    let name = if mention.is_empty() { started.session.clone() } else { mention };
     let said = format!(
-        "started the board's lead %{} ({name}) on {} in {}: {}",
-        started.block, started.machine, started.cwd, started.said
+        "started the board's lead {session} (%{}, @{}) on {} in {}: {}",
+        started.block,
+        crate::agent_mentions::slug(&session),
+        started.machine,
+        started.cwd,
+        started.said
     );
     Ok((said, started.block, session))
 }
@@ -879,13 +904,39 @@ mod tests {
 
     #[test]
     fn an_approved_start_names_its_branch_tab_and_prompt() {
-        assert_eq!(branch_of(12, "Fix the login: it's slow!"), "feat/12-fix-the-login-it-s-slow");
-        assert_eq!(branch_of(7, "—"), "feat/7");
-        assert_eq!(session_of(12), "issue-12");
-        assert!(prompt_of(12, "Fix it", None).starts_with("Work on #12, Fix it. Read it with forge_read"));
-        assert_eq!(prompt_of(12, "Fix it", Some("  only the tests ")), "only the tests");
-        assert!(prompt_of(12, "Fix it", Some(" ")).starts_with("Work on #12"));
+        assert_eq!(branch_of("#12", "Fix the login: it's slow!"), "feat/12-fix-the-login-it-s-slow");
+        assert_eq!(branch_of("#7", "—"), "feat/7");
+        assert_eq!(session_of("#12"), "issue-12");
+        assert!(prompt_of("#12", "Fix it", None).starts_with("Work on #12, Fix it. Read it with forge_read"));
+        assert_eq!(prompt_of("#12", "Fix it", Some("  only the tests ")), "only the tests");
+        assert!(prompt_of("#12", "Fix it", Some(" ")).starts_with("Work on #12"));
         assert!(lead_prompt_of("brd_1").contains("board_read {board: \"brd_1\"}"));
+    }
+
+    /// Arugula #1857: a Plane item's card starts on its IDENT-N, which its
+    /// work, tab, branch, title and prompt say; a native one's on #N, as
+    /// before.
+    #[test]
+    fn an_approved_plane_start_works_on_its_ident() {
+        let issue = |ident: Option<&str>| ProposalIssue {
+            id: "fi_1".into(),
+            number: 2212,
+            title: "Fix the login".into(),
+            ident: ident.map(str::to_owned),
+        };
+        assert_eq!(item_of(&issue(None)), Ok("#2212".into()));
+        let item = item_of(&issue(Some(" all-2212 "))).unwrap();
+        assert_eq!(item, "ALL-2212");
+        assert!(crate::board_attach::issue_of(&json!({ "work": { "issue": item } })).unwrap().is_some());
+        assert_eq!(session_of(&item), "all-2212");
+        let branch = branch_of(&item, "Fix the login");
+        assert_eq!(branch, "feat/all-2212-fix-the-login");
+        assert_eq!(crate::board_attach::issue_of_branch(&branch), None, "never read as native #2212");
+        assert!(
+            prompt_of(&item, "Fix it", None)
+                .starts_with("Work on ALL-2212, Fix it. Read it with forge_read {kind: issue, item: \"ALL-2212\"}")
+        );
+        assert!(item_of(&issue(Some("#12"))).unwrap_err().contains("isn't IDENT-N"));
     }
 
     #[test]

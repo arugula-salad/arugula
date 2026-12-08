@@ -73,6 +73,10 @@ mod forge_pins;
 // M203: a project's own issue as a pinned issue block.
 #[cfg(all(unix, feature = "forge"))]
 mod issue_pins;
+// Arugula #1922: a machine transcribes a call when control asks. Its flag
+// is a Labs flag, so a build without Labs never offers to.
+#[cfg(all(unix, feature = "labs"))]
+mod call_transcriber;
 // M168: control asks a machine to send a person's draft.
 #[cfg(all(unix, feature = "forge"))]
 mod forge_send_op;
@@ -115,6 +119,8 @@ mod mention_card;
 #[cfg(unix)]
 mod mention_held;
 mod mention_merge;
+#[cfg(unix)]
+mod mention_restart;
 mod mention_tool_call;
 mod pane_asks;
 mod pipe;

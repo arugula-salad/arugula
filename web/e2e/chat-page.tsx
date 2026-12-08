@@ -91,7 +91,8 @@ const ISSUE_LEAD = { machine: "m_dust", machine_name: "dust", session: "1412" };
 
 const rooms: ChatRoom[] = [
   // A team channel tags its team's projects' boards (Arugula #1582).
-  room("ch_00000001", "general", { topic: "everyone on the team", tag_projects: [P] }),
+  // Calls are on here (Arugula #1921, call.spec.ts), and nobody's on one yet.
+  room("ch_00000001", "general", { topic: "everyone on the team", tag_projects: [P], call: { people: [] } }),
   room("ch_00000002", "design", { tag_projects: [P] }),
   room("ch_00000003", "launch", { unread: 2, mentions: 1, last: 5 }),
   // Unread on "mentions" with none of you: bold, no count; and a muted room's unread: dim (#1623).
@@ -174,7 +175,21 @@ const messages: Record<string, ChatMessage[]> = {
     msg(1, "Chief of staff", "**Holding merges** 10:00–12:00 for CI lab maintenance. Keep queueing PRs; I'll lift the hold at 12.", { agent: agent("Chief of staff"), ...said([], { leads: LEADS, all: true }) }),
     msg(2, "Launch: engineering", "@Design lift @A2P the cloud pin waits on `cloud#305`. Merge order once the hold lifts: #2920, then #2929.", {
       agent: agent("Launch: engineering"),
-      thread: { replies: 3, last: T0 + 46 * 60_000, repliers: [], following: true, read: 0, unread: 0, mentions: 0 },
+      // Its repliers: Sam's issue agent, Sam, and the chief of staff, each
+      // agent under its mark, not Sam's picture (Arugula #2019).
+      thread: {
+        replies: 3,
+        last: T0 + 46 * 60_000,
+        repliers: [
+          { account: "acct_a", name: "Sam", dnd: false, agent: ISSUE_LEAD },
+          { account: "acct_a", name: "Sam", dnd: false },
+          { account: "acct_a", name: "Sam", dnd: false, agent: COS },
+        ],
+        following: true,
+        read: 0,
+        unread: 0,
+        mentions: 0,
+      },
       ...said([{ kind: "board", board: B1, text: "Design lift" }, { kind: "board", board: B2, text: "A2P" }], { leads: [B1, B2] }, { [B2]: "waiting" }),
     }),
     msg(3, "Onboarding", "@here is anyone touching `onboarding.spec.ts` today? #1412 changes its copy.", { agent: agent("Onboarding"), ...said([{ kind: "here", text: "here" }], { leads: [B1], active: true }, { [B1]: "working" }) }),
@@ -212,12 +227,38 @@ const messages: Record<string, ChatMessage[]> = {
     // The lead read a plain post: still no icon (Arugula #1751).
     { ...msg(5, "Jake", "Thanks."), mention_status: [{ machine: "m_dust", machine_name: "dust", session: "Design lift", state: "read" }] },
   ],
+  // A call's transcript and its summary (Arugula #1923), posted for Sam by
+  // their machine: what was decided, what's open, and two proposals, one
+  // an ask, which a channel has no row for.
+  ch_00000004: [
+    msg(1, "Sam", "**Jake:** Ship it Thursday.\n\n**Sam:** Agreed. Jake, file an issue to write the notes.", { agent: agent("transcriber"), via: "transcript" }),
+    msg(2, "Sam", "**Call summary** · Jake, Sam", {
+      agent: agent("transcriber"),
+      via: "summary",
+      summary: {
+        from: 1,
+        to: 1,
+        started_at: T0,
+        ended_at: T0 + 14 * 60_000,
+        people: ["Jake", "Sam"],
+        decisions: [{ text: "Ship it Thursday.", at: T0 }],
+        questions: [{ text: "Who tells support?" }],
+        proposals: [
+          { id: "p1", kind: "issue", title: "Write the release notes", body: "For Thursday's release.", said_by: "Sam" },
+          { id: "p2", kind: "ask", title: "Do we need a flag?", body: "", who: "Mira", options: ["Yes", "No"], said_by: "Jake" },
+        ],
+      },
+    }),
+  ],
 };
 
 let sidebar: unknown = { starred: [], sections: [], collapsed: [], sorts: {} };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const realFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+  // Another server's (a call's LiveKit, call.spec.ts): the real one.
+  if (url.origin !== location.origin) return realFetch(input, init);
   const path = url.pathname;
   const method = init?.method ?? "GET";
   if (path === "/api/projects")
@@ -256,6 +297,16 @@ window.fetch = async (input, init) => {
   if (m) {
     const r = rooms.find((x) => x.id === m[1]);
     if (!r) return json({ error: "not found" }, 404);
+    // A room's call (Arugula #1921): call.spec.ts mints its token, out of the page.
+    if (m[2] === "call" && method === "POST") return window.__fxCall ? json(await window.__fxCall(r.id)) : json({ error: "No calls on this page." }, 404);
+    // A call's characters (Arugula #2002): the spec answers them, out of the page.
+    const chars = m[2] ? /^call\/characters(?:\/(.+))?$/.exec(m[2]) : null;
+    if (chars) {
+      if (!window.__fxCharacters) return json({ characters: [] });
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      const [status, answer] = await window.__fxCharacters(method, r.id, chars[1] ? decodeURIComponent(chars[1]) : (body?.character ?? null));
+      return json(answer, status);
+    }
     const list = (messages[r.id] ??= []);
     if (m[2] === "messages" && method === "POST") {
       const body = JSON.parse(String(init!.body)) as { text: string; tags?: ChatTag[]; parent?: number };
@@ -296,6 +347,17 @@ window.fetch = async (input, init) => {
       });
     if (m[2]?.endsWith("/agents")) return json({ agents: [] });
     if (m[2] === "pins") return json({ pins: [] });
+    // A summary's proposal, made or dismissed as Sam (Arugula #1923).
+    const prop = /^summaries\/(\d+)\/proposals\/(\w+)$/.exec(m[2] ?? "");
+    if (prop && method === "POST") {
+      const body = JSON.parse(String(init!.body)) as { make: boolean; who?: string };
+      window.__fx.proposed.push({ room: r.id, seq: Number(prop[1]), id: prop[2]!, ...body });
+      const p = list.find((x) => x.seq === Number(prop[1]))?.summary?.proposals.find((x) => x.id === prop[2]);
+      if (!p) return json({ error: "no such proposal" }, 404);
+      if (p.done) return json({ error: "someone has made or dismissed that already" }, 409);
+      p.done = { made: body.make, by: "acct_a", name: "Sam", at: Date.now(), ...(body.make ? { item: "#77", url: "/issues/iss_77" } : {}) };
+      return json(p);
+    }
     // #design's agents (Arugula #1653): Sam's chief of staff on dust, Jake's
     // in a cloud workspace, and a machine of Mira's called `jake`.
     const hears = (owner: string, owner_name: string, machine: string, machine_name: string, sessions: string[]) => ({ owner, owner_name, machine, machine_name, powers: ["threads.read"], mentionable: true, sessions });
@@ -341,11 +403,17 @@ declare global {
       boards: ProjectBoard[];
       replies: Record<string, ChatMessage[]>;
       posted: { text: string; tags?: ChatTag[] }[];
+      /** The proposals clicked (Arugula #1923). */
+      proposed: { room: string; seq: number; id: string; make: boolean; who?: string }[];
       layouts: Record<string, PlaceLayout>;
       layoutsPosted: { place: string; change: LayoutChange }[];
       /** How the chief of staff stands, as the app's machines would say (Arugula #1880). */
       chief: (live: ChiefLive | undefined) => void;
     };
+    /** Control's answer to a room's call (call.spec.ts's, exposed per browser context). */
+    __fxCall?: (room: string) => Promise<unknown>;
+    /** Control's answer to a call's characters' routes: GET, POST (its key) or DELETE (its key). */
+    __fxCharacters?: (method: string, room: string, key: string | null) => Promise<[number, unknown]>;
   }
 }
 // The replies to Launch: engineering's post in #agents.
@@ -362,7 +430,7 @@ let chief: ChiefLive | undefined;
 const chiefHeard = new Set<() => void>();
 const api = { ...platformApi, chiefLive: { watch: (fn: () => void) => (chiefHeard.add(fn), () => void chiefHeard.delete(fn)), of: () => chief } };
 const setChief = (live: ChiefLive | undefined) => ((chief = live), chiefHeard.forEach((fn) => fn()));
-window.__fx = { chat, rooms, boards: boardList, replies, posted: [], layouts: {}, layoutsPosted: [], chief: setChief };
+window.__fx = { chat, rooms, boards: boardList, replies, posted: [], proposed: [], layouts: {}, layoutsPosted: [], chief: setChief };
 
 setSeenBackend(localBackend());
 applyAppearance();

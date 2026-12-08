@@ -72,7 +72,7 @@ import "./boards.css";
 import { StepsChart } from "./steps-view";
 import { takeChannel } from "./phone-channel";
 import { STEPS, groupFold, groupLaneFold, isFolded, laneFold, loadFolds, saveFolds, type Folds } from "./folds";
-import { PICK_DELAY_MS, groupMove, PICK_LIMIT, GOAL_MAX, debounced, epicLine, groupLine, isCard, laneCount, marksOf, waitingOf, needsYou, pointerHref, pointerLabel, pointerText, pointerToSend, sections, sourceLine, sourceLinked, leftOutLine, stepActive, stepsOf, workLabel, rowRef, findLine, openPrs, needsFirst, DONE_SHOWN, tileState, tileMeta, liveInOf, liveSessions, firstLine, progressWords, deskLine, askNeed, type OpenPr, type BoardFilter, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, leadReachWords } from "./text";
+import { PICK_DELAY_MS, planeHint, groupMove, PICK_LIMIT, GOAL_MAX, debounced, epicLine, groupLine, isCard, laneCount, marksOf, waitingOf, needsYou, pointerHref, pointerLabel, pointerText, pointerToSend, sections, sourceLine, sourceLinked, leftOutLine, stepActive, stepsOf, workLabel, rowRef, findLine, openPrs, needsFirst, DONE_SHOWN, tileState, tileMeta, liveInOf, liveSessions, firstLine, progressWords, deskLine, askNeed, type OpenPr, type BoardFilter, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, leadReachWords } from "./text";
 import { IdChip } from "../kit/avatar";
 import { idStyle } from "../kit/identity";
 
@@ -212,17 +212,6 @@ export function BoardPanel({
   /** A phone's Channel view (Arugula #1813): the board's side alone, its panel (Lead ⇄ channel) the screen's; Home's rows and New open on it. */
   const [asked] = useState(() => (phone && desk ? takeChannel(id) : undefined));
   const [channel, setChannel] = useState(!!asked);
-  useEffect(() => {
-    if (asked !== "write") return;
-    // Tell a board: into the channel's box, once its panel has drawn it.
-    let tries = 0;
-    const t = setInterval(() => {
-      const box = document.querySelector<HTMLElement>(".board-desk-side [data-kit=panel] textarea, [data-board-thread] textarea");
-      if (box) box.focus();
-      if (box || ++tries > 40) clearInterval(t);
-    }, 100);
-    return () => clearInterval(t);
-  }, []);
   /** The desk's tab now: the board's own (home), or one opened beside it. Only you switch it (Lift 5b): an agent's tab never becomes current. */
   const [tab, setTabNow] = useState(HOME);
   const setTab = (t: string) => (busyNow(), setTabNow(t));
@@ -855,7 +844,7 @@ export function BoardPanel({
             )}
           </section>
           <div class="board-desk-side">
-            <BoardSide view={view} id={id} phone={phone} peek={peek} onPeekClose={() => setPeek(null)} above={<BoardNeedsYou view={view} id={id} at={namedAsk?.ask?.id} tabs={layout.tabs} setTab={setTab} />} />
+            <BoardSide view={view} id={id} phone={phone} write={asked === "write"} peek={peek} onPeekClose={() => setPeek(null)} above={<BoardNeedsYou view={view} id={id} at={namedAsk?.ask?.id} tabs={layout.tabs} setTab={setTab} />} />
           </div>
         </div>
       </RowItems.Provider>
@@ -1061,7 +1050,7 @@ function Goal({ b, write, draft, setDraft, act, id }: { b: ProjectBoard; write: 
  * opened). */
 function LeadLine({ lead, id }: { lead: BoardLead; id: string }) {
   const api = usePlatformApi();
-  useSubscribe((fn) => api.ownPane?.watch(fn) ?? (() => {}));
+  useSubscribe((fn) => api.ownPane?.watch(fn) ?? (() => {}), [api.ownPane]);
   const machine = lead.machine_name || api.machine(lead.machine)?.name || "";
   const open = lead.pane !== undefined && !!api.ownPane?.here(lead.machine, lead.pane);
   const talk = () =>
@@ -1443,6 +1432,7 @@ function BoardItemRow({
   const st = tileState(r, Date.now(), !!own?.needs || !!other?.needs, item);
   const meta = tileMeta(r, who);
   const live = liveInOf(r);
+  const plane = planeHint(r);
   const m = chain === undefined ? null : marksOf(r);
   const waits = m ? [...(m.after ? [m.after.words] : []), ...m.blocked.map((b) => b.words), ...(chain ? ["on the longest chain"] : [])].filter((w) => w !== st.word) : [];
   const more = (e: MouseEvent) =>
@@ -1539,6 +1529,13 @@ function BoardItemRow({
           {waits.length > 0 && (
             <p class="board-tile-meta m-meta" data-board-waits>
               {waits.join(" · ")}
+            </p>
+          )}
+          {plane && (
+            <p class="board-tile-meta" data-board-tile-plane>
+              <Chip tone="muted" data-board-plane-hint={plane.kind} title={plane.title}>
+                {plane.text}
+              </Chip>
             </p>
           )}
           {asks && r.ask && !r.ask.raised && (

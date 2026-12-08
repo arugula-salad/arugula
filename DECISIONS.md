@@ -133,6 +133,7 @@ Not here: what each milestone built (the archive), how to build and test
 - [aru-143](docs/decisions/aru-143-a-ladder-start-on-another-machine-carries-a-start-ticket-from-control.md): A ladder start on another machine carries a start ticket from control
 - [aru-144](docs/decisions/aru-144-a-chief-of-staff-is-tagged-by-its-person-never-by-its-machine.md): A chief of staff is tagged by its person, never by its machine
 - [aru-145](docs/decisions/aru-145-a-character-is-a-member-with-its-own-grants-bounded-by-its-owner.md): A character is a member with its own grants, bounded by its owner
+- [aru-146](docs/decisions/aru-146-a-voice-call-is-a-livekit-room-on-a-thread-with-a-talker-in.md): A voice call is a LiveKit room on a thread, with a talker in front of the character
 
 ## Federation and control
 

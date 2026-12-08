@@ -135,7 +135,9 @@ fn every_tool_a_recipe_names_is_granted() {
 /// "Several sessions" section (#1914), its line for a project moving
 /// into or out of its zone (#1917), its watches ending with the block it
 /// takes over from on this machine (#1925), then a takeover from an older
-/// recipe's notes file on another machine (#1927).
+/// recipe's notes file on another machine (#1927), and a wider grant's card
+/// that leaves session and machine out (#1988), and its GitHub doorbells
+/// taking the zone (#1957).
 #[test]
 fn cos_prompt_is_unchanged() {
     use sha2::{Digest, Sha256};
@@ -143,7 +145,7 @@ fn cos_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("734b2e41d6d006f22f02d99619b074ea734b7ab17625ade07f3ee8fa70294994", 45478)
+        ("adbae356c115359089a1c6578379235db5d6f65fd181847f825c1eecdbd3d55a", 45723)
     );
     let cos = arugula_proto::characters::by_recipe(arugulad_base::mcp::registry::CHIEF_OF_STAFF);
     assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));
@@ -236,12 +238,18 @@ fn the_chief_of_staff_covers_several_projects_in_its_zone() {
     let text = arugulad_control_tools::chief_of_staff_on_a_machine(None);
     let mailbox = text.lines().find(|l| l.starts_with("2. **Read the mailbox.**")).expect("the mailbox step");
     assert!(mailbox.contains("`digest` with `project`, `scope` `zone`"), "{mailbox}");
-    for bell in ["`board.closed`", "`session.needs_input`", "`deploy.ended`"] {
+    // GitHub's too: the repos linked to the zone's projects (Arugula #1957).
+    for bell in [
+        "`board.closed`",
+        "`session.needs_input`",
+        "`deploy.ended`",
+        "`github.check.failed`",
+        "`github.branch.green`",
+        "`github.pr.ready`",
+    ] {
         let line = text.lines().find(|l| l.trim_start().starts_with(&format!("- `event` {bell}"))).expect(bell);
         assert!(line.contains("`scope` `zone`"), "{line}");
     }
-    let check = text.lines().find(|l| l.contains("- `event` `github.check.failed`")).expect("main's red");
-    assert!(!check.contains("scope"), "a github event matches no project: {check}");
     let from = text.find("## Several projects").expect("the zone section");
     let zone = &text[from..text[from + 1..].find("\n## ").map_or(text.len(), |n| from + 1 + n)];
     for want in [

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# The LiveKit server the voice-call specs start (web/e2e/chat-call.spec.ts,
+# Arugula #2026), pinned with its release's SHA-256 as the e2e image pins it
+# (packaging/ci-e2e/Dockerfile): the one on PATH when it's this version,
+# else fetched into DIR (default $RUNNER_TEMP/livekit-server, which the
+# e2e-shard action caches) once. Prints the binary's path.
+#   ci-livekit-server [DIR]
+# Moving the pin: the version here and in the Dockerfile, and each tarball's
+# sha256 from the release (`gh release view -R livekit/livekit vX.Y.Z --json
+# assets`, its digests).
+set -euo pipefail
+v=1.13.11
+case "$(uname -m)" in
+  x86_64) a=amd64 sum=1e9ee90ca301e1842b2887fc77cb122759756a9c8aeb4334ee91de3325ec43fb ;;
+  aarch64 | arm64) a=arm64 sum=2af6ce091d6b3c79d1677f8ff1bbb91a8007f40b2325c059b52d38383c0830b6 ;;
+  *) echo "ci-livekit-server: no LiveKit release for $(uname -m)" >&2; exit 1 ;;
+esac
+is_pin() { [ "$("$1" --version 2>/dev/null)" = "livekit-server version $v" ]; }
+
+if have=$(command -v livekit-server) && is_pin "$have"; then
+  echo "$have"
+  exit 0
+fi
+dir=${1:-${RUNNER_TEMP:?}/livekit-server}
+bin=$dir/livekit-server
+if [ -x "$bin" ] && is_pin "$bin"; then
+  echo "$bin"
+  exit 0
+fi
+mkdir -p "$dir"
+f=livekit_${v}_linux_$a.tar.gz
+tgz=$dir/$f
+# github.com's release downloads have answered 504 while the API served the
+# same file (#797, the setup action's nvim): retry, then ask the API.
+if ! curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors -o "$tgz" "https://github.com/livekit/livekit/releases/download/v$v/$f"; then
+  url=$(curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors "https://api.github.com/repos/livekit/livekit/releases/tags/v$v" | jq -r --arg f "$f" '.assets[] | select(.name == $f) | .url')
+  curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors -H "Accept: application/octet-stream" -o "$tgz" "$url"
+fi
+echo "$sum  $tgz" | sha256sum -c --quiet >&2
+tar -xzf "$tgz" -C "$dir" livekit-server
+rm "$tgz"
+is_pin "$bin" || { echo "ci-livekit-server: $bin isn't livekit-server $v" >&2; exit 1; }
+echo "$bin"

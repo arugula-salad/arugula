@@ -103,6 +103,10 @@ export const CONTROLS = {
   "chat.agents-next": { label: "The next agents' room", where: "chat", verb: "next", chip: "move", keys: both("key:j"), hint: jk },
   "chat.agents-prev": { label: "The agents' room before", where: "chat", verb: "prev", keys: both("key:k") },
   "chat.staff": { label: "Your chief of staff", where: "chat", verb: "staff", chip: "chief of staff", keys: both("key:s") },
+  // A thread's voice call (Arugula #1921).
+  "chat.call": { label: "Start or join the room's call", where: "chat", verb: "call", chip: "call", keys: both("key:p") },
+  "chat.call-mute": { label: "Mute or unmute yourself in the call", where: "chat", verb: "mute", chip: "mute", keys: both("key:u") },
+  "chat.call-leave": { label: "Leave the call", where: "chat", verb: "leave", keys: none },
 
   // A pull request or issue block in the machine's workspace (Arugula #1629),
   // while focus is in it: answer a review asked of you, comment, merge.

@@ -1,0 +1,450 @@
+//! The talker's context pack (Arugula #2004): what's in it, its budget and
+//! its cuts, that it never holds a `Place` section, and that nothing
+//! outside the character's zone gets in.
+
+use std::{collections::BTreeMap, sync::Mutex};
+
+use serde_json::{Value, json};
+
+use super::*;
+
+pub(crate) const NOW: u64 = 1_800_000_000_000;
+pub(crate) const MIN: u64 = 60_000;
+pub(crate) const ZONE: &str = "team:t";
+pub(crate) const HOME: &str = "prj_home";
+pub(crate) const SITE: &str = "prj_site";
+pub(crate) const ELSEWHERE: &str = "prj_elsewhere";
+pub(crate) const ROOM: &str = "iss_call";
+pub(crate) const SESSION: &str = "Chief of staff · prj_home";
+
+/// Control, as the talker reads it: answers by path (before its `?`), and
+/// what was asked.
+pub(crate) struct Fake {
+    answers: BTreeMap<String, Vec<Value>>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl Fake {
+    pub(crate) fn new() -> Self {
+        Self { answers: BTreeMap::new(), asked: Mutex::new(vec![]) }
+    }
+
+    /// Answer `path` with `v` (again and again; several are given in turn).
+    pub(crate) fn on(mut self, path: &str, v: Value) -> Self {
+        self.answers.entry(path.to_owned()).or_default().push(v);
+        self
+    }
+
+    pub(crate) fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl Reads for Fake {
+    fn get<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move {
+            let n = {
+                let mut asked = self.asked.lock().unwrap();
+                asked.push(path.to_owned());
+                let base = path.split('?').next().unwrap();
+                asked.iter().filter(|p| p.split('?').next() == Some(base)).count()
+            };
+            let base = path.split('?').next().unwrap();
+            let got = self.answers.get(base).ok_or_else(|| format!("control says: no route {base}"))?;
+            Ok(got[(n - 1).min(got.len() - 1)].clone())
+        })
+    }
+}
+
+pub(crate) fn ask() -> PackAsk {
+    PackAsk {
+        character: "chr_cos".into(),
+        zone: ZONE.into(),
+        template: arugula_proto::characters::cos(),
+        session: SESSION.into(),
+        project: HOME.into(),
+        room: ROOM.into(),
+        owner: "acct_aaron".into(),
+        people: vec![
+            CallPerson { kind: "account".into(), id: "acct_aaron".into(), name: "Aaron".into() },
+            CallPerson { kind: "account".into(), id: "acct_jake".into(), name: "Jake".into() },
+            CallPerson { kind: "character".into(), id: "chr_cos".into(), name: "Chief of staff".into() },
+            CallPerson { kind: "transcriber".into(), id: "m1".into(), name: "Transcript · dust".into() },
+        ],
+    }
+}
+
+pub(crate) fn room(id: &str, project: Option<&str>, target: Option<&str>) -> Value {
+    json!({
+        "id": id, "kind": "object", "team": null, "name": "issue #2104", "target": target, "project": project,
+        "with": null, "last": 30, "last_mention": null, "powers": ["threads.read", "threads.post"], "writable": true,
+        "topic": "Pricing page launch",
+    })
+}
+
+pub(crate) fn post(seq: i64, at: u64, name: &str, text: &str) -> Value {
+    json!({
+        "seq": seq, "at": at, "author": "acct", "name": name, "text": text, "quote": null, "pane": null,
+        "mentions": [], "edited": null, "deleted": null, "imported": null, "via": null, "mention_status": [],
+        "system": null, "parent": null, "thread": null, "tags": [], "reached": null,
+    })
+}
+
+pub(crate) fn messages(room: Value, posts: Vec<Value>, pins: Vec<Value>) -> Value {
+    let pins: Vec<Value> =
+        pins.into_iter().map(|m| json!({"message": m, "by": "a", "by_name": "A", "at": 1})).collect();
+    json!({ "room": room, "messages": posts, "more": false, "pins": pins })
+}
+
+pub(crate) fn event(seq: u64, at: u64, project: &str, about: &str, title: &str) -> Value {
+    json!({ "seq": seq, "type": "issue.opened", "about": about, "title": title, "by": "jake", "at_ms": at, "project": project })
+}
+
+pub(crate) fn digest(events: Vec<Value>, next: &str, more: bool) -> Value {
+    json!({
+        "events": events, "next": next, "more": more, "zone": ZONE,
+        "projects": [{"id": HOME, "name": "Arugula"}, {"id": SITE, "name": "Site"}],
+    })
+}
+
+pub(crate) fn section(id: &str, heading: &str, body: &str) -> Value {
+    json!({ "id": id, "heading": heading, "intent": "", "body": body, "rev": 1 })
+}
+
+pub(crate) fn doc(sections: Vec<Value>) -> Value {
+    json!({
+        "doc": { "id": "pdc_notes1", "project": HOME, "title": "Chief of staff notes · Aaron Biller", "author": "a",
+                 "agent": null, "sections": sections.len(), "written": sections.len(), "rev": 3,
+                 "created_at": 1, "updated_at": 2 },
+        "sections": sections, "writer": true,
+    })
+}
+
+pub(crate) const PLACE: &str = "```json\n{\"project\": \"prj_home\", \"me\": {\"machine\": \"dust\", \"session\": \"SECRET-PLACE\"}, \"cursor\": \"d1.9.9\"}\n```";
+
+pub(crate) fn notes_doc() -> Value {
+    doc(vec![
+        section(
+            "s1",
+            "Open items",
+            "- Ask the Site lead about the pricing page copy (brd_site, seq 41)\n- Card waiting: start an agent on #2104",
+        ),
+        section("s2", "Hazards", "- Cloud pin held for #3368 (call_workers)"),
+        section("s3", "Decisions", "- 2026-12-04: ship pricing Thursday, not Monday (staff seq 88)"),
+        section("s4", "Watches & schedules", "- wch_1 · WATCH-LINE"),
+        section("s5", "Place", PLACE),
+        section("s6", "Place · Chief of staff · prj_site", PLACE),
+    ])
+}
+
+pub(crate) fn issue() -> Value {
+    json!({
+        "id": "iss_call", "project": HOME, "number": 2104, "title": "Pricing page", "body": "Ship the new pricing page.\n\nIt needs copy from Site.",
+        "state": "open", "close_reason": null, "author": "a", "agent": null, "labels": ["web"], "assignees": [],
+        "github": null, "created_at": 1, "updated_at": 2, "closed_at": null,
+    })
+}
+
+/// Control for a call on issue #2104 in Arugula, with the CoS's notes.
+pub(crate) fn control() -> Fake {
+    let staff = json!({
+        "id": "ob_staff", "kind": "object", "team": null, "name": "staff", "target": null, "project": HOME,
+        "with": null, "last": 90, "last_mention": null, "powers": [], "writable": true, "staff": true,
+        "lead": { "machine": "m1", "machine_name": "dust", "session": SESSION },
+    });
+    let pin = post(
+        5,
+        1,
+        "Aaron",
+        "Your chief of staff's notes: Chief of staff notes · Aaron Biller (pdc_notes1). What I track is there.",
+    );
+    Fake::new()
+        .on(
+            &agent_messages(ROOM),
+            messages(
+                room("ob_call", Some(HOME), Some("iss_call")),
+                vec![
+                    post(28, NOW - 30 * MIN, "Jake", "Can we start at 2?"),
+                    post(29, NOW - 2 * MIN, "Aaron", "Starting the call now"),
+                ],
+                vec![post(3, 1, "Aaron", "Agenda: pricing copy, then the deploy")],
+            ),
+        )
+        .on(
+            AGENT_DIGEST,
+            digest(
+                vec![
+                    event(10, NOW - 3 * 60 * MIN, HOME, "#2100", "Old thing"),
+                    event(11, NOW - 20 * MIN, SITE, "#7", "Copy for pricing"),
+                ],
+                "d1.11.0",
+                false,
+            ),
+        )
+        .on(AGENT_ROOMS, json!({ "rooms": [staff], "reach": [] }))
+        .on(
+            &agent_messages("ob_staff"),
+            messages(
+                json!({
+                    "id": "ob_staff", "kind": "object", "team": null, "name": "staff", "target": null, "project": HOME,
+                    "with": null, "last": 90, "last_mention": null, "powers": [], "writable": true, "staff": true,
+                }),
+                vec![],
+                vec![pin],
+            ),
+        )
+        .on(&agent_project_doc(HOME, "pdc_notes1"), notes_doc())
+        .on(&agent_issue("iss_call"), issue())
+}
+
+pub(crate) async fn pack(f: &Fake) -> TalkerPack {
+    gather(f, &ask(), NOW).await.unwrap()
+}
+
+#[tokio::test]
+async fn the_pack_holds_persona_people_notes_digest_thread_and_issue() {
+    let f = control();
+    let p = pack(&f).await;
+    let s = &p.prefix;
+    // Persona, and its owner.
+    assert!(s.starts_with("# You are Chief of staff, on a voice call"), "{s}");
+    assert!(s.contains("You act for Aaron, your owner."), "{s}");
+    assert!(s.contains("A spoken yes approves nothing"), "{s}");
+    assert!(s.contains("goes to your act tool, whoever asks"), "{s}");
+    // Who's on the call.
+    assert!(
+        s.contains("- Aaron (your owner)\n- Jake\n- Chief of staff (you)\n- Transcript · dust (the call's transcript)"),
+        "{s}"
+    );
+    // The notes: an Open item can be named with no tool call.
+    assert!(s.contains("### Open items\n- Ask the Site lead about the pricing page copy"), "{s}");
+    assert!(s.contains("### Hazards\n- Cloud pin held for #3368"), "{s}");
+    assert!(s.contains("### Decisions\n- 2026-12-04: ship pricing Thursday"), "{s}");
+    // The zone's digest, by project, oldest first.
+    let old = s.find("3 h ago · [Arugula] issue.opened #2100 \"Old thing\"").expect(s);
+    let new = s.find("20 min ago · [Site] issue.opened #7 \"Copy for pricing\" by jake").expect(s);
+    assert!(old < new);
+    // The thread, and the issue it's on.
+    assert!(s.contains("Topic: Pricing page launch"), "{s}");
+    assert!(s.contains("Pinned: Agenda: pricing copy"), "{s}");
+    assert!(s.contains("- 2 min ago · Aaron: Starting the call now"), "{s}");
+    assert!(s.contains("## Issue #2104: Pricing page (open)\nLabels: web\nShip the new pricing page."), "{s}");
+    let names: Vec<&str> = p.parts.iter().map(|p| p.name).collect();
+    assert_eq!(names, ["persona", "people", "notes", "digest", "thread", "target"]);
+    assert!(p.tokens <= PACK_MAX_TOKENS);
+    assert_eq!(p.tokens, tokens(s));
+}
+
+#[tokio::test]
+async fn it_never_holds_a_place_section_or_the_watches() {
+    let p = pack(&control()).await;
+    for gone in ["SECRET-PLACE", "d1.9.9", "WATCH-LINE", "### Place", "### Watches"] {
+        assert!(!p.prefix.contains(gone), "{gone} got in:\n{}", p.prefix);
+    }
+}
+
+#[tokio::test]
+async fn it_reads_as_the_talker_with_the_calls_read_only_credential() {
+    let a = ask().acting();
+    assert_eq!(a.session, "Chief of staff · call");
+    assert_eq!(a.call.as_deref(), Some(ROOM));
+    assert_eq!((a.character.as_str(), a.zone.as_str()), ("chr_cos", ZONE));
+}
+
+#[tokio::test]
+async fn it_reads_the_zones_last_four_hours_and_follows_the_pages() {
+    let f =
+        control().on(AGENT_DIGEST, digest(vec![event(12, NOW - MIN, HOME, "#2101", "Second page")], "d1.12.0", false));
+    // The first page says there's more.
+    let mut f = f;
+    f.answers.get_mut(AGENT_DIGEST).unwrap()[0]["more"] = json!(true);
+    let p = pack(&f).await;
+    let digests: Vec<String> = f.asked().into_iter().filter(|p| p.starts_with(AGENT_DIGEST)).collect();
+    let since = NOW - 4 * 60 * MIN;
+    assert_eq!(digests[0], format!("{AGENT_DIGEST}?project={HOME}&scope=zone&limit=200&since={since}"));
+    assert_eq!(digests[1], format!("{AGENT_DIGEST}?project={HOME}&scope=zone&limit=200&after=d1.11.0"));
+    assert_eq!(digests.len(), 2);
+    assert!(p.prefix.contains("\"Second page\""), "{}", p.prefix);
+}
+
+#[tokio::test]
+async fn nothing_outside_the_zone_gets_in() {
+    let f = control().on(
+        AGENT_DIGEST,
+        digest(
+            vec![event(10, NOW - MIN, ELSEWHERE, "#9", "OUTSIDE-THE-ZONE"), event(11, NOW - MIN, SITE, "#7", "inside")],
+            "d1.11.0",
+            false,
+        ),
+    );
+    let mut f = f;
+    f.answers.get_mut(AGENT_DIGEST).unwrap().remove(0);
+    let p = pack(&f).await;
+    assert!(!p.prefix.contains("OUTSIDE-THE-ZONE"), "{}", p.prefix);
+    assert!(p.prefix.contains("\"inside\""));
+}
+
+#[tokio::test]
+async fn a_call_outside_the_zone_gets_no_pack() {
+    let mut f = control();
+    f.answers.insert(
+        agent_messages(ROOM),
+        vec![messages(room("ob_call", Some(ELSEWHERE), Some("iss_call")), vec![], vec![])],
+    );
+    let e = gather(&f, &ask(), NOW).await.unwrap_err();
+    assert!(e.contains("isn't in this character's zone"), "{e}");
+    assert!(
+        !f.asked().iter().any(|p| p.contains("pdc_") || p.contains("/issues/")),
+        "nothing more read: {:?}",
+        f.asked()
+    );
+
+    // A DM is in no zone.
+    let mut f = control();
+    f.answers.insert(agent_messages(ROOM), vec![messages(room("dm_1", None, None), vec![], vec![])]);
+    assert!(gather(&f, &ask(), NOW).await.is_err());
+
+    // Nor is a digest of another zone, or of none.
+    let mut f = control();
+    f.answers.get_mut(AGENT_DIGEST).unwrap()[0]["zone"] = json!("team:other");
+    assert!(gather(&f, &ask(), NOW).await.unwrap_err().contains("not this character's"));
+    let mut f = control();
+    f.answers.get_mut(AGENT_DIGEST).unwrap()[0]["zone"] = Value::Null;
+    assert!(gather(&f, &ask(), NOW).await.unwrap_err().contains("no zone"));
+}
+
+#[tokio::test]
+async fn notes_from_a_home_outside_the_zone_are_left_out() {
+    let mut f = control();
+    let home = &mut f.answers.get_mut(&agent_messages("ob_staff")).unwrap()[0];
+    home["room"]["project"] = json!(ELSEWHERE);
+    let p = pack(&f).await;
+    assert!(p.prefix.contains("## Your notes\n\nNone read (its home isn't in this character's zone)."), "{}", p.prefix);
+    assert!(!f.asked().iter().any(|p| p.contains("pdc_")));
+}
+
+#[tokio::test]
+async fn the_notes_come_from_the_home_when_the_staff_room_has_one() {
+    let mut f = control();
+    let rooms = &mut f.answers.get_mut(AGENT_ROOMS).unwrap()[0];
+    rooms["rooms"][0]["home"] = json!({"id": "ob_home", "name": "staff"});
+    let home = f.answers[&agent_messages("ob_staff")][0].clone();
+    let f = f.on(&agent_messages("ob_home"), home);
+    let p = pack(&f).await;
+    assert!(f.asked().iter().any(|p| p.starts_with(&agent_messages("ob_home"))), "{:?}", f.asked());
+    assert!(p.prefix.contains("### Open items\n- Ask the Site lead"));
+}
+
+#[tokio::test]
+async fn missing_notes_or_issue_still_make_a_pack() {
+    let mut f = control();
+    f.answers.remove(&agent_project_doc(HOME, "pdc_notes1"));
+    f.answers.remove(&agent_issue("iss_call"));
+    let p = pack(&f).await;
+    assert!(p.prefix.contains("## Your notes\n\nNone read ("), "{}", p.prefix);
+    assert!(p.prefix.contains("## What this thread is on\n\nNot read (couldn't read iss_call:"), "{}", p.prefix);
+}
+
+#[tokio::test]
+async fn transcript_batches_deleted_and_system_posts_are_left_out() {
+    let mut transcript = post(30, NOW - MIN, "Aaron", "TRANSCRIPT-LINES");
+    transcript["via"] = json!("transcript");
+    let mut deleted = post(31, NOW - MIN, "Jake", "DELETED-POST");
+    deleted["deleted"] = json!(NOW);
+    let mut f = control();
+    f.answers.insert(
+        agent_messages(ROOM),
+        vec![messages(
+            room("ob_call", Some(HOME), None),
+            vec![transcript, deleted, post(32, NOW, "Jake", "kept")],
+            vec![],
+        )],
+    );
+    let p = pack(&f).await;
+    assert!(!p.prefix.contains("TRANSCRIPT-LINES") && !p.prefix.contains("DELETED-POST"), "{}", p.prefix);
+    assert!(p.prefix.contains("- just now · Jake: kept"));
+    assert!(!p.prefix.contains("## Issue"), "no target, no part");
+}
+
+/// A zone with a lot going on: every part is cut to its budget, the
+/// newest lines of the digest and thread kept, the first of the notes, and
+/// the whole stays under 6k.
+#[tokio::test]
+async fn a_busy_zone_is_cut_to_budget() {
+    let long = "word ".repeat(80);
+    let items: String = (0..400).map(|i| format!("- open item {i}: {long}\n")).collect();
+    let events: Vec<Value> = (0..200).map(|i| event(i, NOW - (200 - i) * MIN, HOME, &format!("#{i}"), &long)).collect();
+    let posts: Vec<Value> =
+        (0..20).map(|i| post(i, NOW - (20 - i) as u64 * MIN, "Jake", &format!("post {i} {long}"))).collect();
+    let mut issue = issue();
+    issue["body"] = json!(format!("{long}\n").repeat(200));
+    let mut f = control();
+    f.answers.insert(AGENT_DIGEST.into(), vec![digest(events, "d1.200.0", false)]);
+    f.answers
+        .insert(agent_messages(ROOM), vec![messages(room("ob_call", Some(HOME), Some("iss_call")), posts, vec![])]);
+    f.answers.insert(
+        agent_project_doc(HOME, "pdc_notes1"),
+        vec![doc(vec![
+            section("s1", "Open items", &items),
+            section("s2", "Hazards", &items),
+            section("s3", "Decisions", &items),
+        ])],
+    );
+    f.answers.insert(agent_issue("iss_call"), vec![issue]);
+    let p = pack(&f).await;
+
+    assert!(p.tokens <= PACK_MAX_TOKENS, "{} tokens", p.tokens);
+    let budget = |name| match name {
+        "persona" => BUDGETS.persona,
+        "people" => BUDGETS.people,
+        "notes" => BUDGETS.notes.iter().sum::<u32>() + 20,
+        "digest" => BUDGETS.digest,
+        "thread" => BUDGETS.thread,
+        _ => BUDGETS.target,
+    };
+    for part in &p.parts {
+        assert!(part.tokens <= budget(part.name), "{part:?}");
+        if ["notes", "digest", "thread", "target"].contains(&part.name) {
+            assert!(part.cut > 0, "{part:?} was cut");
+        }
+    }
+    let s = &p.prefix;
+    assert!(s.contains("- open item 0: "), "the first notes kept");
+    assert!(!s.contains("- open item 399: "));
+    assert!(s.contains("more left out."));
+    assert!(s.contains("[Arugula] issue.opened #199 "), "the newest event kept");
+    assert!(!s.contains("[Arugula] issue.opened #0 "));
+    assert!(s.contains("earlier left out."));
+    assert!(s.contains("post 19 ") && !s.contains("post 0 "));
+}
+
+#[test]
+fn the_budgets_are_under_the_most() {
+    let b = BUDGETS;
+    let sum = b.persona + b.people + b.notes.iter().sum::<u32>() + b.digest + b.thread + b.target;
+    assert!(sum <= PACK_MAX_TOKENS, "{sum}");
+    let t = arugula_proto::characters::cos();
+    assert!(tokens(&persona(t, "Aaron Biller")) <= b.persona, "{}", tokens(&persona(t, "Aaron Biller")));
+}
+
+#[test]
+fn tokens_err_high() {
+    assert_eq!(tokens(""), 0);
+    assert_eq!(tokens("abcdefg"), 2);
+    // Four characters a token is English's usual: never under that.
+    let s = "The quick brown fox jumps over the lazy dog. ".repeat(10);
+    assert!(tokens(&s) >= u32::try_from(s.len() / 4).unwrap());
+}
+
+#[test]
+fn the_owner_is_named_from_the_notes_when_not_on_the_call() {
+    let t = arugula_proto::characters::cos();
+    assert_eq!(owner_of_notes(t, "Chief of staff notes · Aaron Biller").as_deref(), Some("Aaron Biller"));
+    assert_eq!(owner_of_notes(t, "Something else"), None);
+}
+
+#[test]
+fn a_notes_doc_is_found_in_its_pin() {
+    assert_eq!(doc_id("Your notes: X (pdc_ab12). Edit any").as_deref(), Some("pdc_ab12"));
+    assert_eq!(doc_id("no doc here, pdc_"), None);
+}

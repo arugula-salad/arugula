@@ -712,7 +712,14 @@ draft?: boolean,
  * An open PR's checks on its head (Arugula #1570); absent for every
  * other kind, a merged or closed PR, and a platform from before it.
  */
-checks?: BoardChecks, };
+checks?: BoardChecks, 
+/**
+ * A Plane item whose state disagrees with the row's work (Arugula
+ * #1857): Plane says started with nothing attached, or a PR merged
+ * while Plane still has it open. The cloud works it out; a reader
+ * shows it as a muted chip beside the row's note, never in its place.
+ */
+plane_hint?: BoardPlaneHint, };
 
 /**
  * A row whose merged work an environment runs (Arugula #1769): its
@@ -795,6 +802,26 @@ strip: boolean,
  * How many rows carry it as a reference.
  */
 rows: number, };
+
+/**
+ * What a row's Plane item says that its work doesn't (Arugula #1857).
+ * `kind` is a string, not an enum, so a reader from before a new kind
+ * still reads the board: it shows `text` for a kind it doesn't know.
+ */
+export type BoardPlaneHint = { 
+/**
+ * `nothing_attached` or `merged_open`.
+ */
+kind: string, 
+/**
+ * The chip: `Plane says In Progress · nothing attached`.
+ */
+text: string, 
+/**
+ * Its hover: Plane's state and what's attached, `Plane: In Progress
+ * (started). Attached: nothing.`
+ */
+title: string, };
 
 /**
  * What a row points at. `None` is free text. The ids are the platform's:
@@ -1304,6 +1331,160 @@ export type Broken = {
 broken: string, };
 
 /**
+ * A character that may be on a room's call (Arugula #2002).
+ */
+export type CallCharacter = { 
+/**
+ * Control's handle for it in this room, to add or remove it by. Don't
+ * parse it: to anyone but its owner it isn't the `chr_…`.
+ */
+key: string, 
+/**
+ * The name it's shown and addressed by on the call ("Chief").
+ */
+name: string, 
+/**
+ * Its template's word (`cos`).
+ */
+template: string, 
+/**
+ * Its owner's name as people read it.
+ */
+owner_name: string, 
+/**
+ * Whether it's the reader's own.
+ */
+mine: boolean, 
+/**
+ * Whether it's on the call now.
+ */
+on: boolean, 
+/**
+ * Why it can't join now (its machine is offline, or doesn't run
+ * talkers); none when it can.
+ */
+cant?: string, };
+
+/**
+ * `POST` [`chat_room_call_characters`]: which character to add.
+ */
+export type CallCharacterAdd = { 
+/**
+ * Its [`CallCharacter::key`].
+ */
+character: string, };
+
+/**
+ * [`chat_room_call_characters`]' answer: the reader's own first.
+ */
+export type CallCharacters = { characters: Array<CallCharacter>, };
+
+/**
+ * Who paused or resumed a call's transcription, and when.
+ */
+export type CallPause = { by: CallSpeaker, name: string, 
+/**
+ * In ms since the epoch.
+ */
+at: number, };
+
+/**
+ * Something said on a call that should be done (Arugula #1923): a
+ * person makes it with one click, as themselves, or dismisses it.
+ */
+export type CallProposal = { 
+/**
+ * Its id within the summary: `p1`, `p2`…
+ */
+id: string, kind: CallProposalKind, 
+/**
+ * An issue's title, or an ask's question.
+ */
+title: string, 
+/**
+ * An issue's body, or why the ask is asked.
+ */
+body: string, 
+/**
+ * An ask's answers, as the call put them (at most four).
+ */
+options?: Array<string>, 
+/**
+ * Whom an ask is for, as the call named them: a name, which the page
+ * matches to a member.
+ */
+who?: string, 
+/**
+ * Who said it should be done, by name.
+ */
+said_by?: string, 
+/**
+ * When, in ms since the epoch.
+ */
+at?: number, 
+/**
+ * Made or dismissed, and by whom: control's, never the machine's.
+ */
+done?: CallProposalDone, };
+
+/**
+ * What became of a [`CallProposal`].
+ */
+export type CallProposalDone = { 
+/**
+ * Made, or dismissed.
+ */
+made: boolean, 
+/**
+ * The account that clicked, and its name.
+ */
+by: string, name: string, 
+/**
+ * In ms since the epoch.
+ */
+at: number, 
+/**
+ * What it made: an issue's `#N`, or the ask's row's.
+ */
+item?: string, 
+/**
+ * Where that is, for a link.
+ */
+url?: string, };
+
+/**
+ * What a [`CallProposal`] would make.
+ */
+export type CallProposalKind = "issue" | "ask";
+
+/**
+ * Whose a call's join is, as its token's metadata says (`kind` and `id`
+ * of [`ChatCallTicket`]'s metadata): `account` and the account, or
+ * `character` and the character. LiveKit vouches for it, since the token
+ * is control's.
+ */
+export type CallSpeaker = { kind: string, id: string, };
+
+/**
+ * What a machine summarises a call with: control's answer to the call's
+ * `last`, `ended` batch ([`CallTranscript::ended`]), carrying the
+ * whole call's transcript, whichever machines posted it.
+ */
+export type CallSummaryTicket = { 
+/**
+ * Good for one [`CallSummary`] in the room, for a while. Opaque.
+ */
+ticket: string, 
+/**
+ * The call's first and last transcript posts.
+ */
+from: number, to: number, 
+/**
+ * What was said in them, oldest first, without deleted posts.
+ */
+items: Array<TranscriptItem>, };
+
+/**
  * A person's note asking an agent to change its draft.
  */
 export type ChangesAsked = { note: string, by: string, at_ms: number, 
@@ -1311,6 +1492,15 @@ export type ChangesAsked = { note: string, by: string, at_ms: number,
  * When the agent drafted again.
  */
 revised_ms?: number, };
+
+/**
+ * [`CHARACTER_VOICE`]'s body and answer.
+ */
+export type CharacterVoice = { 
+/**
+ * A voice id (`kokoro:af_heart`), or null for its template's.
+ */
+voice: string | null, };
 
 /**
  * `POST /api/chat/rooms/{id}/members`: a channel's creator or its team's
@@ -1398,6 +1588,78 @@ export type ChatAsks = { asks: Array<ChatAsk>, };
  * the page wants too (the machines its messages' agents are on).
  */
 export type ChatBeat = { idle: boolean, gone: boolean, mode: PresenceMode | null, machines: Array<string>, };
+
+/**
+ * A call's summary ([`SUMMARY_VIA`], Arugula #1923): `text` has the same
+ * as Markdown, for agents and anything that doesn't draw it.
+ */
+export type ChatCallSummary = { 
+/**
+ * The call's transcript posts, first and last
+ * ([`CallSummaryTicket`]'s): control sets them from the ticket.
+ */
+from: number, to: number, 
+/**
+ * When its first line started and its last ended, in ms since the
+ * epoch.
+ */
+started_at: number, ended_at: number, 
+/**
+ * Who spoke, by the names their joins were shown by, in the order
+ * they first did.
+ */
+people: Array<string>, 
+/**
+ * What was decided.
+ */
+decisions: Array<SummaryPoint>, 
+/**
+ * What was asked and not settled.
+ */
+questions: Array<SummaryPoint>, 
+/**
+ * What someone said should be done: each a write a person on the
+ * page may make with one click, or dismiss. Never made by itself.
+ */
+proposals: Array<CallProposal>, };
+
+/**
+ * What joins a room's call ([`chat_room_call`]): its LiveKit server and a
+ * short-lived token for that one room, microphone only.
+ */
+export type ChatCallTicket = { 
+/**
+ * LiveKit's address, `wss://…`.
+ */
+url: string, 
+/**
+ * The LiveKit room: one per chat room.
+ */
+room: string, token: string, 
+/**
+ * This join's identity in the call, a new one for each join
+ * (`account:<account>:<8 hex>`, a character's `character:<chr_…>:<8
+ * hex>`), so a person on two tabs or devices is two joins and neither
+ * takes the other's place (LiveKit's DUPLICATE_IDENTITY, which #1900's
+ * live test hit). Don't parse it: the token's metadata says whose it
+ * is, `{"kind": "account" | "character", "id": …}` (with `account`
+ * for a person, `owner` for a character), and a page groups joins by
+ * that.
+ */
+identity: string, 
+/**
+ * The name the join is shown by.
+ */
+name: string, 
+/**
+ * When the token stops admitting a join, in ms since the epoch.
+ */
+expires_at: number, 
+/**
+ * What's said on the call is transcribed into the room (aru-146): the
+ * page says so to everyone who joins.
+ */
+transcribed: boolean, };
 
 /**
  * A public channel in the browser (#118).
@@ -1591,6 +1853,17 @@ files: Array<ChatFile>,
  */
 pinned: boolean, 
 /**
+ * A call's transcript ([`TRANSCRIPT_VIA`], Arugula #1922): the batch's
+ * lines by speaker, and its pauses, for a page to draw. `text` has the
+ * same as Markdown. Empty for any other message.
+ */
+transcript?: Array<TranscriptItem>, 
+/**
+ * A call's summary ([`SUMMARY_VIA`], Arugula #1923), with its
+ * proposals as they are now. `None` for any other message.
+ */
+summary?: ChatCallSummary, 
+/**
  * Not something said but something that happened (#119): `author` set
  * the topic or pinned a message. Drawn dim and centered; never
  * counted unread, pushed, edited or reacted to.
@@ -1696,7 +1969,14 @@ export type ChatPerson = { account: string, name: string,
  * They've paused their notifications (do not disturb, #115): a moon
  * on their avatar. Only that it's on, never until when or why.
  */
-dnd: boolean, };
+dnd: boolean, 
+/**
+ * In a thread's repliers: the agent that replied for `account`, so its
+ * face is the agent mark, not its person's picture (Arugula #2019). Its
+ * person's own replies are a replier of their own. An older control
+ * leaves it out, and the replier reads as the person.
+ */
+agent?: ChatAgent, };
 
 /**
  * One pinned message, in `GET /api/chat/rooms/{id}/pins` (#119).
@@ -1839,7 +2119,12 @@ tags?: Array<ChatTag>,
 /**
  * In a staff room (Arugula #1784): whom its words named there.
  */
-staff?: ChatStaffReach, };
+staff?: ChatStaffReach, 
+/**
+ * A call's `last`, `ended` transcript batch (Arugula #1923): what to
+ * summarise it with, when there's a transcript. `None` anywhere else.
+ */
+call_summary?: CallSummaryTicket, };
 
 /**
  * Who's around, for one reader: themselves and everyone who shares a team
@@ -2122,7 +2407,13 @@ lead?: ChatRoomLead,
  * its lead (Arugula #1582): the room's own project, or a team
  * channel's or DM's team's projects. Empty from a server before it.
  */
-tag_projects?: Array<string>, };
+tag_projects?: Array<string>, 
+/**
+ * The room's voice call (Arugula #1921, aru-146): present where the
+ * reader may start or join one, so a page shows its call button only
+ * then. Absent from a server without calls.
+ */
+call?: ChatRoomCall, };
 
 /**
  * A machine whose agents reach a room through its owner's grant (M197).
@@ -2148,6 +2439,16 @@ mentionable: boolean,
  * the room's detail fills it.
  */
 sessions: Array<string>, };
+
+/**
+ * A room's voice call as the reader sees it ([`ChatRoom::call`]).
+ */
+export type ChatRoomCall = { 
+/**
+ * Who's in it now, by account, each once however many tabs or devices
+ * they joined from. Empty: nobody's on a call here.
+ */
+people: Array<string>, };
 
 /**
  * `PATCH /api/chat/rooms/{id}`: a channel renamed or archived, by its
@@ -6212,7 +6513,12 @@ owner_name: string,
 /**
  * Whether it's the reader's own.
  */
-mine: boolean, };
+mine: boolean, 
+/**
+ * Its owner's pick of its voice ([`CHARACTER_VOICE`], Arugula #2008),
+ * a voice id (`kokoro:af_heart`); none for its template's.
+ */
+voice?: string, };
 
 /**
  * [`PROJECT_CHARACTERS`]' answer: the reader's own first, then by
@@ -6537,9 +6843,20 @@ why?: string, };
  */
 export type ProposalIssue = { 
 /**
- * `iss_…`.
+ * `iss_…`; a Plane item's (`ident`) is its mirror's `fi_…`.
  */
-id: string, number: number, title: string, };
+id: string, 
+/**
+ * The native issue's number; a Plane item's is its sequence number
+ * in its Plane project (2212 of `ALL-2212`).
+ */
+number: number, title: string, 
+/**
+ * A Plane item (Arugula #1857): its `IDENT-N`, such as `ALL-2212`,
+ * which the card shows and the started agent works on. None: a
+ * native issue.
+ */
+ident?: string, };
 
 /**
  * A "Lead this board" card's lines ([`ChatProposal::run`]).
@@ -7892,6 +8209,15 @@ presence?: Array<Presence>,
  */
 notices?: Array<Notice>, };
 
+/**
+ * One decision or open question in a [`ChatCallSummary`].
+ */
+export type SummaryPoint = { text: string, 
+/**
+ * When it was said, in ms since the epoch: the line it came from.
+ */
+at?: number, };
+
 export type TabView = { id: number, name: string | null, root: Node, cols: number, rows: number, owner: number | null, zoom: number | null, 
 /**
  * The pane filling the tab (focus mode, M109), if any: its holder's
@@ -8238,6 +8564,24 @@ state: string,
 fields: string, };
 
 /**
+ * One thing in a call's transcript ([`CallTranscript`]).
+ */
+export type TranscriptItem = { "kind": "line" } & TranscriptLine | { "kind": "paused" } & CallPause | { "kind": "resumed" } & CallPause;
+
+/**
+ * A turn on a call ([`TranscriptItem::Line`]).
+ */
+export type TranscriptLine = { speaker: CallSpeaker, 
+/**
+ * The name their join was shown by.
+ */
+name: string, text: string, 
+/**
+ * When the turn started and ended, in ms since the epoch.
+ */
+at: number, end: number, };
+
+/**
  * One watch as a teammate sees it (Arugula #1036): whose agent waits, on
  * what, and until when. The session's name only as its owner's
  * `agent_sessions` setting shows it, asked of its machine (aru-133).
@@ -8565,6 +8909,7 @@ export const FLAGS = [
   { name: "studio", title: "Studio apps", about: "Studio app blocks. Needs a linked studio.", default: false, local_only: false },
   { name: "chant-workspaces", title: "Chant workspaces", about: "Chant workspace blocks: a workspace's members, relationships and gates.", default: false, local_only: false },
   { name: "agent-delegation", title: "Local agent delegation", about: "Agent recipes, offering them from this machine, your team's agent catalog and tasks between machines.", default: false, local_only: true },
+  { name: "call-transcriber", title: "Call transcriber", about: "Transcribe the voice calls you join, on this machine, with local Whisper. Needs uv; the first call downloads the model.", default: false, local_only: true },
 ] as const;
 
 /** Renamed Labs flags (`arugula_proto::flags::ALIASES`, aru-117): the old
@@ -8598,10 +8943,42 @@ export const KINDS = {
 } as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null; place: LayoutPaneKind | null }>;
 
 /** What each character template is (`arugula_proto::characters`): its title, its
- * `@handle`, what it does, who may own one, and what a machine needs to run it. */
+ * `@handle`, what it does, who may own one, what a machine needs to run it, and its voice. */
 export const CHARACTERS = {
-  "cos": { title: "Chief of staff", handle: "cos", about: "Watches the project and tells you what matters.", owner: ["person"], speaks_for_owner: true, features: ["chief_of_staff"] },
-} as const satisfies Record<string, { title: string; handle: string; about: string; owner: readonly ("person" | "team")[]; speaks_for_owner: boolean; features: readonly string[] }>;
+  "cos": { title: "Chief of staff", handle: "cos", about: "Watches the project and tells you what matters.", owner: ["person"], speaks_for_owner: true, features: ["chief_of_staff"], voice: "kokoro:af_heart" },
+} as const satisfies Record<string, { title: string; handle: string; about: string; owner: readonly ("person" | "team")[]; speaks_for_owner: boolean; features: readonly string[]; voice: string }>;
+
+/** The voices an owner picks a character's from (`arugula_proto::characters::KOKORO_VOICES`, Arugula #2008): each id, and how it reads. */
+export const VOICES = [
+  { id: "kokoro:af_alloy", label: "Alloy · American, female" },
+  { id: "kokoro:af_aoede", label: "Aoede · American, female" },
+  { id: "kokoro:af_bella", label: "Bella · American, female" },
+  { id: "kokoro:af_heart", label: "Heart · American, female" },
+  { id: "kokoro:af_jessica", label: "Jessica · American, female" },
+  { id: "kokoro:af_kore", label: "Kore · American, female" },
+  { id: "kokoro:af_nicole", label: "Nicole · American, female" },
+  { id: "kokoro:af_nova", label: "Nova · American, female" },
+  { id: "kokoro:af_river", label: "River · American, female" },
+  { id: "kokoro:af_sarah", label: "Sarah · American, female" },
+  { id: "kokoro:af_sky", label: "Sky · American, female" },
+  { id: "kokoro:am_adam", label: "Adam · American, male" },
+  { id: "kokoro:am_echo", label: "Echo · American, male" },
+  { id: "kokoro:am_eric", label: "Eric · American, male" },
+  { id: "kokoro:am_fenrir", label: "Fenrir · American, male" },
+  { id: "kokoro:am_liam", label: "Liam · American, male" },
+  { id: "kokoro:am_michael", label: "Michael · American, male" },
+  { id: "kokoro:am_onyx", label: "Onyx · American, male" },
+  { id: "kokoro:am_puck", label: "Puck · American, male" },
+  { id: "kokoro:am_santa", label: "Santa · American, male" },
+  { id: "kokoro:bf_alice", label: "Alice · British, female" },
+  { id: "kokoro:bf_emma", label: "Emma · British, female" },
+  { id: "kokoro:bf_isabella", label: "Isabella · British, female" },
+  { id: "kokoro:bf_lily", label: "Lily · British, female" },
+  { id: "kokoro:bm_daniel", label: "Daniel · British, male" },
+  { id: "kokoro:bm_fable", label: "Fable · British, male" },
+  { id: "kokoro:bm_george", label: "George · British, male" },
+  { id: "kokoro:bm_lewis", label: "Lewis · British, male" },
+] as const satisfies readonly { id: string; label: string }[];
 
 /** Each typed block type's config, state and calls (`arugula_proto::block_wire`), by
  * its wire name. */

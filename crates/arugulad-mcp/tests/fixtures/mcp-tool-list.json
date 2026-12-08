@@ -369,7 +369,7 @@
         "readOnlyHint": false,
         "title": "Ask your person to approve"
       },
-      "description": "Ask your person to approve something only they may do: start an agent on one of the project's issues here, in auto mode (action start: issue #N, prompt, agent claude (default), codex, or an ACP agent's name from this machine's Settings), run a prompt-only task here with no issue, in a worktree of its own (action task: prompt, agent claude or codex, optional board or doc it is for; research, a second model's take; no other agents), close any blocks or terminal panes here, one running claude too (action close: blocks, by pane), or lead a board (action run_board, the Lead this board card: one approval makes a session the board's lead and gives it the grant to start issue agents, in auto mode, whether or not the board has a lead: board, session that leads (me: you; another running session's name; new: a new session, which takes over the old lead's schedules; default: the board's lead stays, else a new one), machine for its lead (default this one), machines its issue agents may also use, cap at once (default 3), lapse_days (default: until the board closes), prompt for a new lead), or dismiss your person's Needs you items that no longer matter (action dismiss_asks: asks, each {ask: ask_… or a card's prp_…, why}, at most 30; board_read with asks: true lists them; Approve takes each back as them, with its why, never as their answer). Say why. It puts a card with Approve and Deny in their staff room, under Needs you and on their phone; Approve does it as them (run_board: writes the board's grant and makes its lead on its machine), and Deny drops it. You never do it yourself, and nothing said in chat approves it. Call it from your agent block. Returns the card's id (prp_…) and the link to answer it: when they say approve in chat, give them the link. A newer card for the same ask: supersedes the old one's id, so two never stand. action withdraw (ask: the id) takes a card back that is no longer wanted; Their answer wakes you here with what they chose, no watch needed: end your turn or go on with other work.",
+      "description": "Ask your person to approve something only they may do: start an agent on a project issue or Plane item here, in auto mode (action start: issue #N or IDENT-N, prompt, agent claude (default), codex, or an ACP agent's name from this machine's Settings), run a prompt-only task here with no issue, in a worktree of its own (action task: prompt, agent claude or codex, optional board or doc it is for; research, a second model's take; no other agents), close any blocks or terminal panes here, one running claude too (action close: blocks, by pane), or lead a board (action run_board, the Lead this board card: one approval makes a session the board's lead and gives it the grant to start issue agents, in auto mode, whether or not the board has a lead: board, session that leads (me: you; another running session's name; new: a new session, which takes over the old lead's schedules; default: the board's lead stays, else a new one), machine for its lead (default this one), machines its issue agents may also use, cap at once (default 3), lapse_days (default: until the board closes), prompt for a new lead), or dismiss your person's Needs you items that no longer matter (action dismiss_asks: asks, each {ask: ask_… or a card's prp_…, why}, at most 30; board_read with asks: true lists them; Approve takes each back as them, with its why, never as their answer). Say why. It puts a card with Approve and Deny in their staff room, under Needs you and on their phone; Approve does it as them (run_board: writes the board's grant and makes its lead on its machine), and Deny drops it. You never do it yourself, and nothing said in chat approves it. Call it from your agent block. Returns the card's id (prp_…) and the link to answer it: when they say approve in chat, give them the link. A newer card for the same ask: supersedes the old one's id, so two never stand. action withdraw (ask: the id) takes a card back that is no longer wanted; Their answer wakes you here with what they chose, no watch needed: end your turn or go on with other work.",
       "inputSchema": {
         "$defs": {
           "DismissAskArg": {
@@ -471,7 +471,7 @@
           },
           "issue": {
             "default": null,
-            "description": "start: the issue, as #N or N, in the project.",
+            "description": "start: the issue, as #N or N, in the project; or a Plane item of\nthe project, as IDENT-N (ALL-2212, any case) or its fi_… id; or a\nnative issue's iss_… id.",
             "type": [
               "string",
               "null"
@@ -489,7 +489,7 @@
           },
           "machine": {
             "default": null,
-            "description": "run_board: the machine its lead runs on, by name or id. Default:\nthis one.",
+            "description": "run_board: the machine its lead runs on, by name or id. Default:\nthis one for session me or new; the board's lead's for the lead\n(session left out, or its name); else this one.",
             "type": [
               "string",
               "null"
@@ -2051,7 +2051,7 @@
         "readOnlyHint": false,
         "title": "Build a document for the user"
       },
-      "description": "Build a Doc, a report, plan or write-up longer than a screen, in a block beside your pane that the user watches fill in. Make the outline with new, then fill each section in order, saying one sentence about it in the pane. Never write its files by hand.\n- new {title, beside?, layout?, private?, project?, sections?}: Make a Doc and its outline. Layout: tabs, or prototype (whole screen). When the current project (your block's, else your session's, else your clone's repo's, else the default) is a team's, a new Doc goes in it on Arugula; else it stays here. private: true keeps it here, for your person only.\n- list: The kept Docs, newest first: id, title, made, updated, author, open (its block), shared.\n- open {doc, beside?}: Open a Doc from list in a block you can fill. Lists its sections' markdown and comments.\n- fill {block, markdown, section}: Write one section in Markdown (no HTML). ![alt](assets/<name>) shows a picture from asset. At most 64 KB a section, 40 sections, 1 MiB; filling again replaces. Callouts, ```stats, ```chart, ```svg and ```prototype (interactive; arugula.copy, arugula.store) draw as more than code: read doc fences before writing one.\n- add_section {block, heading, after?, before?, intent?}: Add a pending section at the end, or before or after one (id or heading; not both).\n- rename {doc, title}: Retitle a Doc.\n- fences: Format of callouts and the ```stats, ```chart, ```svg, ```prototype fences: read first.\n- asset {block, name, data?, path?}: Put a picture in a Doc: PNG, JPEG, GIF or WebP, up to 2 MB. path is absolute (an agent on its own machine sends base64 data). The name ends in the file's real extension; no SVG (use a ```svg fence). Put it before the fill naming it.\n- share {block}: Ask the user to share a finished Doc by link. They decide on a card; returns {status: \"waiting\"}. Call share again for the outcome (shared with url, declined, lapsed, failed). Ask once.\n- move {doc, from?, project?}: Give a Doc to a project (a team's, or the user's own): it leaves this list.",
+      "description": "Build a Doc, a report, plan or write-up longer than a screen, in a block beside your pane that the user watches fill in. Make the outline with new, then fill each section in order, saying one sentence about it in the pane. Never write its files by hand.\n- new {title, beside?, layout?, private?, project?, sections?}: Make a Doc and its outline. Layout: tabs, or prototype (whole screen). When the current project (your block's, else your session's, else your clone's repo's, else the default) is a team's, a new Doc goes in it on Arugula; else it stays here. private: true keeps it here, for your person only.\n- list: The kept Docs, newest first: id, title, made, updated, author, open (its block), shared.\n- open {doc, beside?}: Open a Doc in a block you can fill, with its sections' markdown and comments.\n- read {doc, project?}: Its markdown, opening no block.\n- fill {block, markdown, section}: Write one section in Markdown (no HTML). ![alt](assets/<name>) shows a picture from asset. At most 64 KB a section, 40 sections, 1 MiB; filling again replaces. Callouts, ```stats, ```chart, ```svg and ```prototype (interactive; arugula.copy, arugula.store) draw as more than code: read doc fences before writing one.\n- add_section {block, heading, after?, before?, intent?}: Add a pending section at the end, or before or after one (id or heading; not both).\n- rename {doc, title}: Retitle a Doc.\n- fences: Format of callouts and the ```stats, ```chart, ```svg, ```prototype fences: read first.\n- asset {block, name, data?, path?}: Put a picture in a Doc: PNG, JPEG, GIF or WebP, up to 2 MB. path is absolute (or send base64 data). The name ends in the file's real extension; no SVG (use a ```svg fence). Put it before the fill naming it.\n- share {block}: Ask the user to share a finished Doc by link. They decide on a card; returns {status: \"waiting\"}. Call share again for the outcome (shared with url, declined, lapsed, failed). Ask once.\n- move {doc, from?, project?}: Give a Doc to a project (a team's, or the user's own): it leaves this list.",
       "inputSchema": {
         "$defs": {
           "DocLayoutArg": {
@@ -2137,7 +2137,7 @@
             ]
           },
           "doc": {
-            "description": "open: The Doc's id (doc list has them). rename: The Doc to rename: a Doc block as %N (any you can see, not only one you opened), or a Doc's id (a team Doc's pdc_ id, or a library Doc's). move: The Doc's id (doc list has them). Move one only when the user asks: its block, doc fill on it and doc open of this id go on with the project's Doc. A team Doc's pdc_ id is copied into your person's own personal project (a new id); the original stays until they delete it.",
+            "description": "open: The Doc's id (doc list has them). read: The Doc's id: a team Doc's pdc_ id, or a library Doc's (doc list has them). rename: The Doc to rename: a Doc block as %N (any you can see, not only one you opened), or a Doc's id (a team Doc's pdc_ id, or a library Doc's). move: The Doc's id (doc list has them). Move one only when the user asks: its block, doc fill on it and doc open of this id go on with the project's Doc. A team Doc's pdc_ id is copied into your person's own personal project (a new id); the original stays until they delete it.",
             "type": "string"
           },
           "from": {
@@ -2163,6 +2163,7 @@
               "new",
               "list",
               "open",
+              "read",
               "fill",
               "add_section",
               "rename",
@@ -2200,7 +2201,7 @@
           },
           "project": {
             "default": null,
-            "description": "new: The project it is about, when that isn't the current one (a prj_ id): a team's, or your person's own personal one. The Doc is made there on Arugula and shows on its Overview. move: The project (a prj_ id): a team's, or the user's personal one. Default: the current project.",
+            "description": "new: The project it is about, when that isn't the current one (a prj_ id): a team's, or your person's own personal one. The Doc is made there on Arugula and shows on its Overview. read: A team Doc's project (a prj_ id), when it isn't the current one. move: The project (a prj_ id): a team's, or the user's personal one. Default: the current project.",
             "type": [
               "string",
               "null"
@@ -2565,7 +2566,7 @@
         "readOnlyHint": true,
         "title": "Read a linked repo's PRs and issues"
       },
-      "description": "Read PRs and issues on GitHub repos linked to the user's projects in Arugula cloud (list kind linked_repos lists them), with no block open: a PR, an issue, a list of them, a PR's checks, or drafts waiting for a person. As the user (the owner of this machine), and only what GitHub lets them read. For a repo that isn't linked, show (kind pr or issue) opens a block instead. Also Arugula's own (native) issues: kind issue with item \"#N\" (in the current project) or \"iss_…\", and kind native_issues (with this machine's threads.read grant).\n- pr {item}: A pull request: its state, title, author, labels, reviewers, branches, what happened to it (reviews, pushes) and its waiting drafts. Metadata only, no body or comments.\n- issue {item, project?}: An issue: its state, title, author, labels, assignees, what happened to it and its waiting drafts. A native issue (\"#N\" or \"iss_…\"): it, its timeline and its newest comments. A Plane item (\"IDENT-N\", such as ALL-2212): its title, state, type, labels, modules and url; its body and comments aren't mirrored.\n- items {author?, item_kind?, limit?, project?, provider?, q?, repo?, review_requested?, state?, tracker?}: The PRs and issues of one linked repo, or of a project's linked repos and its connected Plane projects' work items (provider plane, with identifier ALL and number so ALL-2212), last updated first; provider, tracker, item_kind, state, author, review_requested and q narrow it (q as IDENT-N finds that Plane item first). Repos the user can't read on GitHub are named as withheld.\n- tracker_fields {connection?, project?, tracker?}: What a connected Plane project offers a work item, for tracker_write: its states (name, group, which one a new item starts in), modules, types and labels. Name them in create and edit.\n- checks {item}: A pull request's checks on its head commit: each one's status and conclusion.\n- inbox {done?, limit?}: The user's inbox: PRs and issues on their linked repos that want something of them (a review requested, their checks failed, changes requested, a mention, assigned, merged or ready, a draft waiting), newest first, each with whether they've seen it.\n- drafts {item?, project?, state?}: Drafts waiting for a person to send: on a PR or issue, a repo or a project, or the user's own.\n- draft {draft}: One draft: what it says and what became of it (waiting, sent with its link, discarded or failed).\n- native_issues {assignee?, author?, before?, labels?, limit?, project?, q?, state?}: Arugula's own (native) issues of a project in Arugula cloud (the current one unless project names it), newest first; state, labels, assignee, author and q (search words) narrow it. issue_write writes to them at once.",
+      "description": "Read PRs and issues on GitHub repos linked to the user's projects in Arugula cloud (list kind linked_repos lists them), with no block open: a PR, an issue, a list of them, a PR's checks, or drafts waiting for a person. As the user (the owner of this machine), and only what GitHub lets them read. For a repo that isn't linked, show (kind pr or issue) opens a block instead. Also Arugula's own (native) issues: kind issue with item \"#N\" (in the current project) or \"iss_…\", and kind native_issues (with this machine's threads.read grant).\n- pr {item}: A pull request: its state, title, author, labels, reviewers, branches, what happened to it (reviews, pushes) and its waiting drafts. Metadata only, no body or comments.\n- issue {item, project?}: An issue: its state, title, author, labels, assignees, what happened to it and its waiting drafts. A native issue (\"#N\" or \"iss_…\"): it, its timeline and its newest comments. A Plane item (\"IDENT-N\", such as ALL-2212): its title, state, type, labels, modules, url, description and newest 20 comments.\n- items {author?, item_kind?, limit?, project?, provider?, q?, repo?, review_requested?, state?, tracker?}: The PRs and issues of one linked repo, or of a project's linked repos and its connected Plane projects' work items (provider plane, with identifier ALL and number so ALL-2212), last updated first; provider, tracker, item_kind, state, author, review_requested and q narrow it (q as IDENT-N finds that Plane item first). Repos the user can't read on GitHub are named as withheld.\n- tracker_fields {connection?, project?, tracker?}: What a connected Plane project offers a work item, for tracker_write: its states (name, group, which one a new item starts in), modules, types and labels. Name them in create and edit.\n- checks {item}: A pull request's checks on its head commit: each one's status and conclusion.\n- inbox {done?, limit?}: The user's inbox: PRs and issues on their linked repos that want something of them (a review requested, their checks failed, changes requested, a mention, assigned, merged or ready, a draft waiting), newest first, each with whether they've seen it.\n- drafts {item?, project?, state?}: Drafts waiting for a person to send: on a PR or issue, a repo or a project, or the user's own.\n- draft {draft}: One draft: what it says and what became of it (waiting, sent with its link, discarded or failed).\n- native_issues {assignee?, author?, before?, labels?, limit?, project?, q?, state?}: Arugula's own (native) issues of a project in Arugula cloud (the current one unless project names it), newest first; state, labels, assignee, author and q (search words) narrow it. issue_write writes to them at once.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
@@ -5601,6 +5602,13 @@
               },
               {
                 "type": "null"
+              },
+              {
+                "default": null,
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             ],
             "description": "port, file, pr, issue, conversation, chat, board, embed, app, workspace: Beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). changes: The pane whose repository it is (its directory, on its machine). Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). place: Next to this pane, in its tab: the ref of one on the place, or its own (lanes, boards, running). Default: under your own panes, a column of yours. Where they moved a pane is theirs: don't undo it."
@@ -5867,6 +5875,13 @@
               },
               {
                 "type": "null"
+              },
+              {
+                "default": null,
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             ],
             "description": "port, file, pr, issue, conversation, chat, board, embed: Beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). changes: The pane whose repository it is (its directory, on its machine). Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). place: Next to this pane, in its tab: the ref of one on the place, or its own (lanes, boards, running). Default: under your own panes, a column of yours. Where they moved a pane is theirs: don't undo it."
@@ -7188,7 +7203,7 @@
         "readOnlyHint": false,
         "title": "Write to Plane"
       },
-      "description": "Write to the Plane project connected to a project in Arugula cloud: create a work item, comment on one, close it (completed or cancelled), reopen it (into the project's default state), or edit it. Your person's trackers.write grant over the project says you may, never more than their role. A write may wait: the connection decides which kinds (create, comment, edit, state change, field change) wait for a person to approve, edit or drop in the project's Triage, and the answer says which applied. A waiting write says \"waiting for a person to approve it\" with its id; nothing has reached Plane yet, and you can't approve it yourself. What is sent may end with a \"via Arugula\" line, as the connection says. Create and edit also take state, module, type and labels by name (any case) or id, and parent as IDENT-N: an unknown name is refused with the project's real ones, and forge_read tracker_fields lists them. Items are named by their fi_ id (forge_read lists them) or IDENT-N, like ARUGU-7. Assignees are not supported. With no project, an IDENT-N's is the one its connection is in, else the current project: the project you pass, else the one your block was started on (start_agent's issue), else your session's, else the one this clone's GitHub repo is linked to, else your person's default project. Examples and what waits: https://docs.arugula.io/plane-agents/\n- create {title, body?, connection?, labels?, module?, parent?, project?, state?, tracker?, type?}: Create a work item in a connected Plane project (may wait for a person).\n- comment {item, text, project?}: Comment on a work item (may wait for a person).\n- close {as, item, project?}: Close a work item as completed or cancelled (may wait for a person).\n- reopen {item, project?}: Open a closed work item again (may wait for a person).\n- edit {item, body?, labels?, labels_remove?, module?, parent?, project?, state?, title?, type?}: Change a work item: its title, body, state, module, parent, type or labels (may wait for a person).",
+      "description": "Write to the Plane project connected to a project in Arugula cloud: create a work item, comment on one, close it (completed or cancelled), reopen it (into the project's default state), or edit it: any of its items, whoever filed it. Your person's trackers.write grant over the project says you may, never more than their role. A write may wait: the connection decides which kinds (create, comment, edit, state change, field change) wait for a person to approve, edit or drop in the project's Triage, and the answer says which applied; by default closes wait. A waiting write says \"waiting for a person to approve it\" with its id; nothing has reached Plane yet, and you can't approve it yourself. Create and edit also take state, module, type and labels by name or id, and parent as IDENT-N: an unknown name is refused with the project's real ones, and forge_read tracker_fields lists them. Items are named by their fi_ id (forge_read lists them) or IDENT-N, like ARUGU-7. Assignees are not supported. With no project, an IDENT-N's is the one its connection is in, else the current project: the project you pass, else the one your block was started on (start_agent's issue), else your session's, else the one this clone's GitHub repo is linked to, else your person's default project. Examples and what waits: https://docs.arugula.io/plane-agents/\n- create {title, body?, connection?, labels?, module?, parent?, project?, state?, tracker?, type?}: Create a work item in a connected Plane project (may wait for a person).\n- comment {item, text, project?}: Comment on a work item (may wait for a person).\n- close {as, item, project?}: Close a work item as completed or cancelled (may wait for a person).\n- reopen {item, project?}: Open a closed work item again (may wait for a person).\n- edit {item, body?, labels?, labels_remove?, module?, parent?, project?, state?, title?, type?}: Change a work item: its title, body, state, module, parent, type or labels (may wait for a person).",
       "inputSchema": {
         "$defs": {
           "CloseAs": {
@@ -7554,12 +7569,22 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
           "after": {
-            "default": null,
-            "description": "events: Events numbered after this: 0 for the oldest kept, or the last\nread's next_after. digest: The last digest's next. Without it: the last hour.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "anyOf": [
+              {
+                "default": 0,
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "default": null,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ],
+            "description": "events: Events numbered after this: 0 for the oldest kept, or the last\nread's next_after. digest: The last digest's next. Without it: the last hour."
           },
           "all": {
             "default": false,

@@ -1,0 +1,347 @@
+// A thread's voice call (Arugula #1921, aru-146): one LiveKit room per
+// thread, joined from the room's 📞 with a token control mints for a reader
+// of the thread (#1920). One call at a time per page; it outlives the view
+// that started it, so moving between rooms keeps you in it.
+//
+// livekit-client loads only when a call starts, so a page that never calls
+// doesn't pay for it (as the presence client did).
+//
+// What #1900's live test asked of it:
+// - one person on two tabs or devices is two joins, never a silent kick:
+//   control gives each join its own identity, and the bar shows the person
+//   once, by the token's metadata (`people`);
+// - a disconnect is loud: its reason in words and a Rejoin (`ended`);
+// - a browser that blocks playback until a click says so (`blocked`), and
+//   `startAudio` from that click plays the call;
+// - every remote participant's audio plays, whoever joined first.
+//
+// A call can be transcribed (Arugula #1922): a machine's worker joins it as
+// a participant of its own (`kind: "transcriber"`), which is nobody in the
+// call. Its attributes say who paused it; its lines come as text streams
+// on `lk.transcription`, for the bar's live panel; and anyone in the call
+// pauses or resumes it with a data packet on `transcript.control`.
+//
+// A character can be on the call (Arugula #2002): its owner adds it from
+// the bar ("Add Chief"), and control moves the call's worker to the
+// machine running it, which then speaks as it when it's addressed. Anyone
+// on the call removes it. Holding push-to-ask sends `ptt` packets to the
+// worker, so what you say while holding is for the character.
+
+import type { Participant, RemoteTrack, Room } from "livekit-client";
+import { call as controlCall } from "../chat-store";
+import type { CallCharacter, CallCharacters, ChatCallTicket } from "../proto";
+import { endedWords, pausedBy, peopleOf, pttPacket, whoseJoin, withLine, type CallJoin, type CallLine, type CallPerson, type CallTranscriber } from "./call-people.ts";
+
+export type { CallLine, CallPerson, CallTranscriber } from "./call-people.ts";
+export type { CallCharacter } from "../proto";
+
+/** The worker's live lines (LiveKit's transcription topic), and where a
+ * person pauses or resumes it. */
+const LINES_TOPIC = "lk.transcription";
+const CONTROL_TOPIC = "transcript.control";
+/** Push-to-ask: held, then let go, to the worker. */
+const PTT_TOPIC = "ptt";
+
+/** Control's token for `room`'s call: the one call the web makes for it. */
+export function callTicket(room: string): Promise<ChatCallTicket> {
+  return controlCall<ChatCallTicket>("POST", `/api/chat/rooms/${encodeURIComponent(room)}/call`);
+}
+
+const charactersPath = (room: string) => `/api/chat/rooms/${encodeURIComponent(room)}/call/characters`;
+
+export type CallPhase = "joining" | "on" | "reconnecting" | "ended";
+
+export interface CallState {
+  /** The chat room (thread) the call is on. */
+  room: string;
+  phase: CallPhase;
+  people: CallPerson[];
+  /** Your microphone is off (or there's none). */
+  muted: boolean;
+  /** No microphone could be opened: you're listening only. */
+  noMic: boolean;
+  /** The browser won't play the call until a click (`startAudio`). */
+  blocked: boolean;
+  /** What's said is transcribed into the thread: the ticket's word, false
+   * until it comes, then the transcriber's own once it's in the call. Only
+   * then does the bar say so. */
+  transcribed: boolean;
+  /** The call's transcriber, while it's in the call. */
+  transcriber: CallTranscriber | null;
+  /** What it heard since you joined, oldest first; the thread has what
+   * came before. */
+  lines: CallLine[];
+  /** The characters you may add, and the one on the call (Arugula #2002),
+   * as control lists them. */
+  characters: CallCharacter[];
+  /** You're holding push-to-ask. */
+  asking: boolean;
+  /** You've closed the join banner saying the call is transcribed. */
+  bannerSeen: boolean;
+  /** Why it ended, in words, unless you left. */
+  ended?: string;
+}
+
+let state: CallState | null = null;
+/** Each join's number: a join that isn't the latest stops where it is. */
+let attempts = 0;
+let live: { room: Room; players: Map<RemoteTrack, HTMLMediaElement> } | null = null;
+const listeners = new Set<() => void>();
+
+const tell = () => {
+  for (const fn of listeners) fn();
+};
+
+const set = (next: Partial<CallState>) => {
+  if (!state) return;
+  state = { ...state, ...next };
+  tell();
+};
+
+/** The call on this page, or null. */
+export const currentCall = (): CallState | null => state;
+
+export function subscribeCall(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+}
+
+/** Start or join `room`'s call. Leaves any other call first. */
+export async function joinCall(room: string): Promise<void> {
+  if (state && state.room === room && state.phase !== "ended") return;
+  await leaveCall();
+  const attempt = ++attempts;
+  state = { room, phase: "joining", people: [], muted: false, noMic: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], asking: false, bannerSeen: false };
+  tell();
+  const latest = () => attempt === attempts && state !== null;
+  let ticket: ChatCallTicket;
+  try {
+    ticket = await callTicket(room);
+  } catch (e) {
+    if (latest()) set({ phase: "ended", ended: `Couldn't start the call: ${(e as Error).message}` });
+    return;
+  }
+  if (!latest()) return;
+  set({ transcribed: ticket.transcribed });
+  const lk = await import("livekit-client");
+  if (!latest()) return;
+  const { Room: LkRoom, RoomEvent, Track, DisconnectReason } = lk;
+  const r = new LkRoom({ adaptiveStream: false, dynacast: false });
+  const players = new Map<RemoteTrack, HTMLMediaElement>();
+  live = { room: r, players };
+  let connected = false;
+  const joinOf = (p: Participant, me: boolean, speaking: Set<string>): CallJoin => {
+    const mic = p.getTrackPublication(Track.Source.Microphone);
+    const whose = whoseJoin(p.identity, p.metadata);
+    return {
+      identity: p.identity,
+      account: whose.id,
+      agent: whose.agent,
+      name: p.name || "",
+      me,
+      muted: !mic || mic.isMuted,
+      speaking: speaking.has(p.identity),
+    };
+  };
+  let agentsSeen: string | null = null;
+  const people = () => {
+    if (live?.room !== r) return;
+    const speaking = new Set(r.activeSpeakers.map((p) => p.identity));
+    const me = r.localParticipant;
+    const remote = [...r.remoteParticipants.values()];
+    const worker = remote.find((p) => whoseJoin(p.identity, p.metadata).transcriber);
+    const transcriber = worker ? { identity: worker.identity, name: worker.name || "Transcript", pausedBy: pausedBy(worker.attributes) } : null;
+    const agents = remote.filter((p) => whoseJoin(p.identity, p.metadata).agent).map((p) => p.identity).sort().join(" ");
+    if (agents !== agentsSeen) {
+      agentsSeen = agents;
+      void loadCharacters(room);
+    }
+    set({
+      people: peopleOf([joinOf(me, true, speaking), ...remote.filter((p) => p !== worker).map((p) => joinOf(p, false, speaking))]),
+      muted: !me.isMicrophoneEnabled,
+      transcriber,
+      ...(transcriber ? { transcribed: !transcriber.pausedBy } : {}),
+    });
+  };
+  // A line the transcriber heard: whose track it was says who said it.
+  const said = (text: string, attributes: Record<string, string> | undefined, id: string, from?: string) => {
+    if (live?.room !== r || !state || !text.trim()) return;
+    const track = attributes?.["lk.transcribed_track_id"];
+    const mine = [...r.localParticipant.trackPublications.values()].some((t) => t.trackSid === track);
+    const speaker = mine ? r.localParticipant : [...r.remoteParticipants.values()].find((p) => [...p.trackPublications.values()].some((t) => t.trackSid === track));
+    // A character's talker sends its own lines, from its own join.
+    const sender = from ? r.remoteParticipants.get(from) : undefined;
+    const by = speaker ?? (sender && whoseJoin(sender.identity, sender.metadata).agent ? sender : undefined);
+    const line = { id: attributes?.["lk.segment_id"] || id, name: by?.name || "Someone", me: mine, text: text.trim() };
+    set({ lines: withLine(state.lines, line) });
+  };
+  r.registerTextStreamHandler(LINES_TOPIC, (reader, from) => {
+    void reader.readAll().then((text) => said(text, reader.info.attributes, `${from.identity}:${reader.info.id}`, from.identity));
+  });
+  // Every remote audio track plays from an element of its own, out of
+  // sight, whoever published it and whenever they joined.
+  const play = (track: RemoteTrack) => {
+    if (track.kind !== Track.Kind.Audio || players.has(track)) return;
+    const el = track.attach();
+    el.hidden = true;
+    el.dataset.callAudio = "";
+    document.body.append(el);
+    players.set(track, el);
+  };
+  const stop = (track: RemoteTrack) => {
+    for (const el of track.detach()) el.remove();
+    players.get(track)?.remove();
+    players.delete(track);
+  };
+  r.on(RoomEvent.TrackSubscribed, (track) => (play(track), people()))
+    .on(RoomEvent.TrackUnsubscribed, (track) => (stop(track), people()))
+    .on(RoomEvent.ParticipantConnected, people)
+    .on(RoomEvent.ParticipantDisconnected, people)
+    .on(RoomEvent.ParticipantNameChanged, people)
+    .on(RoomEvent.ParticipantMetadataChanged, people)
+    .on(RoomEvent.ParticipantAttributesChanged, people)
+    .on(RoomEvent.TrackPublished, people)
+    .on(RoomEvent.TrackUnpublished, people)
+    .on(RoomEvent.TrackMuted, people)
+    .on(RoomEvent.TrackUnmuted, people)
+    .on(RoomEvent.LocalTrackPublished, people)
+    .on(RoomEvent.LocalTrackUnpublished, people)
+    .on(RoomEvent.ActiveSpeakersChanged, people)
+    .on(RoomEvent.AudioPlaybackStatusChanged, () => live?.room === r && set({ blocked: !r.canPlaybackAudio }))
+    .on(RoomEvent.Reconnecting, () => live?.room === r && set({ phase: "reconnecting" }))
+    .on(RoomEvent.Reconnected, () => live?.room === r && set({ phase: "on" }))
+    .on(RoomEvent.Disconnected, (why) => {
+      for (const t of [...players.keys()]) stop(t);
+      // While connecting, connect's own error says more.
+      if (live?.room !== r || !connected) return;
+      live = null;
+      const words = endedWords(why === undefined ? undefined : DisconnectReason[why]);
+      if (words === null) {
+        state = null;
+        tell();
+      } else set({ phase: "ended", ended: words, people: [], blocked: false });
+    });
+  try {
+    await r.connect(ticket.url, ticket.token);
+    connected = true;
+  } catch (e) {
+    if (live?.room === r) {
+      live = null;
+      set({ phase: "ended", ended: `Couldn't connect to the call: ${(e as Error).message}` });
+    }
+    return;
+  }
+  if (live?.room !== r) return void r.disconnect();
+  // Those who were here first: their tracks may have come before the
+  // handlers saw them.
+  for (const p of r.remoteParticipants.values())
+    for (const pub of p.trackPublications.values()) if (pub.track) play(pub.track as RemoteTrack);
+  set({ phase: "on", blocked: !r.canPlaybackAudio });
+  try {
+    await r.localParticipant.setMicrophoneEnabled(true);
+  } catch {
+    // No microphone, or not allowed: in the call, listening.
+    if (live?.room === r) set({ noMic: true });
+  }
+  people();
+}
+
+/** Leave the call (nothing if there's none). */
+export async function leaveCall(): Promise<void> {
+  attempts++;
+  const was = live;
+  live = null;
+  state = null;
+  tell();
+  if (was) {
+    for (const el of was.players.values()) el.remove();
+    await was.room.disconnect();
+  }
+}
+
+/** Join the same room again after a disconnect. */
+export function rejoinCall(): Promise<void> {
+  const room = state?.room;
+  if (!room) return Promise.resolve();
+  state = null;
+  return joinCall(room);
+}
+
+export async function setCallMuted(muted: boolean): Promise<void> {
+  const r = live?.room;
+  if (!r) return;
+  try {
+    await r.localParticipant.setMicrophoneEnabled(!muted);
+    set({ muted, noMic: false });
+  } catch {
+    set({ muted: true, noMic: true });
+  }
+}
+
+/** From a click: play the call the browser blocked. */
+export async function startCallAudio(): Promise<void> {
+  const r = live?.room;
+  if (!r) return;
+  await r.startAudio();
+  set({ blocked: !r.canPlaybackAudio });
+}
+
+export const seeCallBanner = () => set({ bannerSeen: true });
+
+/** Pause the call's transcription for everyone, or resume it: a word to
+ * its transcriber, which says so in its attributes, so every bar shows it. */
+export async function setTranscriptPaused(pause: boolean): Promise<void> {
+  const r = live?.room;
+  const to = state?.transcriber?.identity;
+  if (!r || !to) return;
+  await r.localParticipant.publishData(new TextEncoder().encode(JSON.stringify({ pause })), {
+    reliable: true,
+    topic: CONTROL_TOPIC,
+    destinationIdentities: [to],
+  });
+}
+
+/** What control says of the characters for `room`'s call, into the bar. A
+ * server without them, or a refusal, leaves the list empty. */
+async function loadCharacters(room: string): Promise<void> {
+  try {
+    const v = await controlCall<CallCharacters>("GET", charactersPath(room));
+    if (state?.room === room) set({ characters: v.characters });
+  } catch {
+    if (state?.room === room) set({ characters: [] });
+  }
+}
+
+/** Add your character to the call (Arugula #2002): control moves the
+ * call's worker to its machine. Throws with control's reason. */
+export async function addCallCharacter(key: string): Promise<void> {
+  const room = state?.room;
+  if (!room) return;
+  await controlCall<CallCharacter>("POST", charactersPath(room), { character: key });
+  await loadCharacters(room);
+}
+
+/** Take a character off the call: anyone on it may. */
+export async function removeCallCharacter(key: string): Promise<void> {
+  const room = state?.room;
+  if (!room) return;
+  await controlCall<CallCharacter>("DELETE", `${charactersPath(room)}/${encodeURIComponent(key)}`);
+  await loadCharacters(room);
+}
+
+/** Hold push-to-ask (`down`), or let go: what you say while holding is for
+ * the character on the call. A word to the worker, which hears for it: to
+ * each transcriber in the call, since while the call moves to the
+ * character's machine the old one may not have left yet. */
+export async function setAsking(down: boolean): Promise<void> {
+  const r = live?.room;
+  if (!r || state?.asking === down) return;
+  const to = [...r.remoteParticipants.values()].filter((p) => whoseJoin(p.identity, p.metadata).transcriber).map((p) => p.identity);
+  if (!to.length) return;
+  set({ asking: down });
+  await r.localParticipant.publishData(new TextEncoder().encode(pttPacket(down)), {
+    reliable: true,
+    topic: PTT_TOPIC,
+    destinationIdentities: to,
+  });
+}

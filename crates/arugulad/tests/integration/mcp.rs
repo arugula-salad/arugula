@@ -5664,3 +5664,98 @@ async fn feedback_goes_to_control_until_agents_are_turned_off() {
     assert_eq!(got.lock().unwrap().len(), 5);
     s.cancel().await.unwrap();
 }
+
+/// A fake control with a log of five events, two to a page: `/api/daemon/events`
+/// answers after its `after`, and records each `after` it was asked.
+async fn events_control(asked: Arc<std::sync::Mutex<Vec<u64>>>) -> String {
+    use axum::{
+        Json, Router,
+        extract::{Query, State},
+        routing::{get, post},
+    };
+    use std::collections::HashMap;
+    async fn events(
+        State(asked): State<Arc<std::sync::Mutex<Vec<u64>>>>,
+        Query(q): Query<HashMap<String, String>>,
+    ) -> Json<Value> {
+        let after: u64 = q["after"].parse().unwrap();
+        asked.lock().unwrap().push(after);
+        let last = (after + 2).min(5);
+        let events: Vec<Value> = (after + 1..=last)
+            .map(|s| {
+                json!({
+                    "id": format!("evt_{s}"), "seq": s, "type": "issue.closed", "v": 1, "source": "arugula",
+                    "scope": { "team": "team_1", "project": "prj_1" }, "subject": "iss_1",
+                    "actor": { "kind": "account", "id": "acc_1", "login": "jdoe" },
+                    "at_ms": 1_763_500_000_000_i64, "recorded_ms": 1_763_500_000_000_i64,
+                    "data": { "issue": "iss_1", "state": "closed" }, "key": format!("k{s}"),
+                })
+            })
+            .collect();
+        Json(json!({ "events": events, "next_after": last, "head": 5 }))
+    }
+    let app = Router::new()
+        .route("/control.json", get(|| async { Json(json!({ "daemon_auth": 2 })) }))
+        .route("/api/daemon/trust", get(|| async { Json(json!({ "certs": [], "revocations": [] })) }))
+        .route("/api/daemon/peers", get(|| async { Json(json!({})) }))
+        .route("/api/daemon/push-subs", get(|| async { Json(json!({ "subs": [] })) }))
+        .route("/api/daemon/access", post(|| async { Json(json!({})) }))
+        .route(
+            arugula_control_wire::issues::AGENT_ISSUE_HOME,
+            get(|| async { Json(json!({ "project": "prj_1", "name": "One" })) }),
+        )
+        .route(arugula_control_wire::events::AGENT_EVENTS, get(events))
+        .with_state(asked);
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    at
+}
+
+/// watch kind events pages a project's log from a saved cursor (#1985):
+/// the tool's one schema says after is a number or text (it's digest's
+/// cursor too), and events takes it either way, each read going on from
+/// the last one's next_after.
+#[tokio::test(flavor = "multi_thread")]
+async fn watch_events_pages_from_a_cursor_given_as_a_number_or_text() {
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let url = events_control(asked.clone()).await;
+    let d = Daemon::child_in(&[], &[], |state| {
+        let keys = arugula_e2e::DeviceKeys::load_or_create(&state.join("daemon.key")).unwrap();
+        let cert = arugula_e2e::Cert::new(&keys, "a1", arugula_e2e::Kind::Daemon, "test");
+        let saved = json!({ "url": url, "trust": { "account": "a1", "root": keys.id() }, "cert": cert });
+        std::fs::write(state.join("control.json"), saved.to_string()).unwrap();
+    });
+    let s = bridge(&d, Client::named("pager")).await;
+    let tools = s.list_all_tools().await.unwrap();
+    let watch = tools.iter().find(|t| t.name == "watch").expect("watch is listed");
+    let after = &watch.input_schema["properties"]["after"];
+    let types: Vec<&str> = after["anyOf"]
+        .as_array()
+        .unwrap_or_else(|| panic!("after is either: {after}"))
+        .iter()
+        .flat_map(|p| match &p["type"] {
+            Value::Array(ts) => ts.iter().filter_map(Value::as_str).collect(),
+            t => t.as_str().into_iter().collect::<Vec<_>>(),
+        })
+        .collect();
+    assert!(types.contains(&"integer") && types.contains(&"string"), "{after}");
+
+    let seqs = |v: &Value| -> Vec<u64> {
+        v["events"].as_array().unwrap().iter().map(|e| e["seq"].as_u64().unwrap()).collect()
+    };
+    let first = call(&s, "watch", json!({ "kind": "events", "project": "prj_1", "after": 0 })).await;
+    assert_eq!((seqs(&first), first["next_after"].as_u64()), (vec![1, 2], Some(2)), "{first}");
+    // The saved cursor, as a client whose schema said string sends it.
+    let cursor = first["next_after"].as_u64().unwrap().to_string();
+    let second = call(&s, "watch", json!({ "kind": "events", "project": "prj_1", "after": cursor })).await;
+    assert_eq!((seqs(&second), second["next_after"].as_u64()), (vec![3, 4], Some(4)), "{second}");
+    // And as a number.
+    let third = call(&s, "watch", json!({ "kind": "events", "project": "prj_1", "after": 4 })).await;
+    assert_eq!((seqs(&third), third["more"].as_bool()), (vec![5], Some(false)), "{third}");
+    assert_eq!(*asked.lock().unwrap(), [0, 2, 4]);
+    // Text that isn't a number says what after is.
+    let e =
+        refused(&s, "watch", json!({ "kind": "events", "project": "prj_1", "after": "d1.1200.1796178186767" })).await;
+    assert!(e.contains("the last read's next_after"), "{e}");
+}

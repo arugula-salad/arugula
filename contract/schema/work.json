@@ -1122,6 +1122,171 @@
       ],
       "type": "object"
     },
+    "CallPause": {
+      "description": "Who paused or resumed a call's transcription, and when.",
+      "properties": {
+        "at": {
+          "description": "In ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "$ref": "#/$defs/CallSpeaker"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "by",
+        "name",
+        "at"
+      ],
+      "type": "object"
+    },
+    "CallProposal": {
+      "description": "Something said on a call that should be done (Arugula #1923): a\nperson makes it with one click, as themselves, or dismisses it.",
+      "properties": {
+        "at": {
+          "description": "When, in ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "body": {
+          "default": "",
+          "description": "An issue's body, or why the ask is asked.",
+          "type": "string"
+        },
+        "done": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallProposalDone"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Made or dismissed, and by whom: control's, never the machine's."
+        },
+        "id": {
+          "description": "Its id within the summary: `p1`, `p2`…",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CallProposalKind"
+        },
+        "options": {
+          "description": "An ask's answers, as the call put them (at most four).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "said_by": {
+          "description": "Who said it should be done, by name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "An issue's title, or an ask's question.",
+          "type": "string"
+        },
+        "who": {
+          "description": "Whom an ask is for, as the call named them: a name, which the page\nmatches to a member.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title"
+      ],
+      "type": "object"
+    },
+    "CallProposalDone": {
+      "description": "What became of a [`CallProposal`].",
+      "properties": {
+        "at": {
+          "description": "In ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "description": "The account that clicked, and its name.",
+          "type": "string"
+        },
+        "item": {
+          "description": "What it made: an issue's `#N`, or the ask's row's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "made": {
+          "description": "Made, or dismissed.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "description": "Where that is, for a link.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "made",
+        "by",
+        "name",
+        "at"
+      ],
+      "type": "object"
+    },
+    "CallProposalKind": {
+      "description": "What a [`CallProposal`] would make.",
+      "oneOf": [
+        {
+          "const": "issue",
+          "description": "A native issue in the room's project.",
+          "type": "string"
+        },
+        {
+          "const": "ask",
+          "description": "A board ask on the row of the issue whose thread the room is: a\ndecision put to a person.",
+          "type": "string"
+        }
+      ]
+    },
+    "CallSpeaker": {
+      "description": "Whose a call's join is, as its token's metadata says (`kind` and `id`\nof [`ChatCallTicket`]'s metadata): `account` and the account, or\n`character` and the character. LiveKit vouches for it, since the token\nis control's.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
     "Category": {
       "description": "Where an item is in its own life, the same words for every source\n(Arugula #405): Plane's state groups, which a native issue's and a GitHub\nissue's open and closed map onto. A lane reads it: `completed` and\n`canceled` are Done, every other category is not.",
       "enum": [
@@ -1162,6 +1327,70 @@
       "required": [
         "machine",
         "machine_name"
+      ],
+      "type": "object"
+    },
+    "ChatCallSummary": {
+      "description": "A call's summary ([`SUMMARY_VIA`], Arugula #1923): `text` has the same\nas Markdown, for agents and anything that doesn't draw it.",
+      "properties": {
+        "decisions": {
+          "default": [],
+          "description": "What was decided.",
+          "items": {
+            "$ref": "#/$defs/SummaryPoint"
+          },
+          "type": "array"
+        },
+        "ended_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "default": 0,
+          "description": "The call's transcript posts, first and last\n([`CallSummaryTicket`]'s): control sets them from the ticket.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "people": {
+          "default": [],
+          "description": "Who spoke, by the names their joins were shown by, in the order\nthey first did.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "proposals": {
+          "default": [],
+          "description": "What someone said should be done: each a write a person on the\npage may make with one click, or dismiss. Never made by itself.",
+          "items": {
+            "$ref": "#/$defs/CallProposal"
+          },
+          "type": "array"
+        },
+        "questions": {
+          "default": [],
+          "description": "What was asked and not settled.",
+          "items": {
+            "$ref": "#/$defs/SummaryPoint"
+          },
+          "type": "array"
+        },
+        "started_at": {
+          "description": "When its first line started and its last ended, in ms since the\nepoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "started_at",
+        "ended_at"
       ],
       "type": "object"
     },
@@ -1512,6 +1741,17 @@
           "format": "int64",
           "type": "integer"
         },
+        "summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatCallSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A call's summary ([`SUMMARY_VIA`], Arugula #1923), with its\nproposals as they are now. `None` for any other message."
+        },
         "system": {
           "anyOf": [
             {
@@ -1543,6 +1783,13 @@
             }
           ],
           "description": "The thread of replies this message starts, once it has any."
+        },
+        "transcript": {
+          "description": "A call's transcript ([`TRANSCRIPT_VIA`], Arugula #1922): the batch's\nlines by speaker, and its pauses, for a page to draw. `text` has the\nsame as Markdown. Empty for any other message.",
+          "items": {
+            "$ref": "#/$defs/TranscriptItem"
+          },
+          "type": "array"
         },
         "via": {
           "description": "Posted for the author by a product (M237): a hud box's name, for a\nreview written there. Shown as \"<name> via <via>\". [`SYSTEM_VIA`]\nwith no author: a line the platform wrote (#122), shown apart, as\nplain text.",
@@ -1591,6 +1838,17 @@
       "properties": {
         "account": {
           "type": "string"
+        },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatAgent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "In a thread's repliers: the agent that replied for `account`, so its\nface is the agent mark, not its person's picture (Arugula #2019). Its\nperson's own replies are a replier of their own. An older control\nleaves it out, and the replier reads as the person."
         },
         "dnd": {
           "default": false,
@@ -3256,6 +3514,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "plane_hint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlaneHint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A Plane item whose state disagrees with the row's work (Arugula\n#1857): Plane says started with nothing attached, or a PR merged\nwhile Plane still has it open. The cloud works it out; a reader\nshows it as a muted chip beside the row's note, never in its place."
+        },
         "provider": {
           "description": "`plane` for a tracker's item; absent for GitHub, native issues and runs.",
           "type": [
@@ -3900,6 +4169,29 @@
         }
       ]
     },
+    "PlaneHint": {
+      "description": "What a row's Plane item says that its work doesn't (Arugula #1857).\n`kind` is a string, not an enum, so a reader from before a new kind\nstill reads the board: it shows `text` for a kind it doesn't know.",
+      "properties": {
+        "kind": {
+          "description": "`nothing_attached` or `merged_open`.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The chip: `Plane says In Progress · nothing attached`.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Its hover: Plane's state and what's attached, `Plane: In Progress\n(started). Attached: nothing.`",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "text",
+        "title"
+      ],
+      "type": "object"
+    },
     "Pointer": {
       "description": "What a row points at. `None` is free text. The ids are the platform's:\n`fi_…` (a mirrored PR or issue), `iss_…`, `run_…`, `hw_…`, `pdc_…` (a\nproject Doc).",
       "oneOf": [
@@ -4221,7 +4513,7 @@
       "description": "What an agent session asks its asker to approve (Arugula #1278): it\ndoes nothing itself. The proposal is an ask in their staff room\n(`via` `ask:prp_…`) that mentions them, so it's under Needs you and\npushed to their phone; **Approve** does it as them, through the same\npath their own press would take, and **Deny** drops it. Either way\n`ask.answered` tells the session. Chat never approves it.",
       "oneOf": [
         {
-          "description": "An agent session on one of the project's native issues, as\n**Agent on this** starts one: on the box the project's pool picks,\nin `repo` when it's given, told `prompt` (by default, to work on\nthe issue).",
+          "description": "An agent session on one of the project's native issues, as\n**Agent on this** starts one: on the box the project's pool picks,\nin `repo` when it's given, told `prompt` (by default, to work on\nthe issue). Or (Arugula #1857) on a Plane item of the project,\nnamed by `item`.",
           "properties": {
             "action": {
               "const": "start",
@@ -4234,7 +4526,15 @@
                 "null"
               ]
             },
+            "item": {
+              "description": "What control finds instead of `number` (Arugula #1857): a Plane\nitem, as `IDENT-N` in capitals (`ALL-2212`) or its `fi_…` id, or\na native issue by its `iss_…` id. None: the native issue\n`number`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "number": {
+              "description": "The native issue, `#N`. 0 with `item`: a control from before\n`item` finds no #0 and refuses the card, so it never starts on\nanother issue.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -6946,6 +7246,27 @@
       ],
       "type": "string"
     },
+    "SummaryPoint": {
+      "description": "One decision or open question in a [`ChatCallSummary`].",
+      "properties": {
+        "at": {
+          "description": "When it was said, in ms since the epoch: the line it came from.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
     "TodoConversation": {
       "description": "The conversation a machine's agent's to-do is for (Arugula #1462): its\nharness and its id there, so an answer can find it again once its block\nis gone. The machine is the one that asked. Any card's or board ask's\nanswer wakes it (Arugula #1465): [`MachinePropose::conversation`],\n`boards::NewAsk::conversation`.",
       "properties": {
@@ -6960,6 +7281,87 @@
       "required": [
         "agent",
         "id"
+      ],
+      "type": "object"
+    },
+    "TranscriptItem": {
+      "description": "One thing in a call's transcript ([`CallTranscript`]).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/TranscriptLine",
+          "description": "Something one speaker said: one turn of theirs, transcribed from\ntheir own track.",
+          "properties": {
+            "kind": {
+              "const": "line",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CallPause",
+          "description": "Someone on the call paused transcription: from here until a\n`resumed`, nothing was heard.",
+          "properties": {
+            "kind": {
+              "const": "paused",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CallPause",
+          "description": "Someone resumed it.",
+          "properties": {
+            "kind": {
+              "const": "resumed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "TranscriptLine": {
+      "description": "A turn on a call ([`TranscriptItem::Line`]).",
+      "properties": {
+        "at": {
+          "description": "When the turn started and ended, in ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "end": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "The name their join was shown by.",
+          "type": "string"
+        },
+        "speaker": {
+          "$ref": "#/$defs/CallSpeaker"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "speaker",
+        "name",
+        "text",
+        "at",
+        "end"
       ],
       "type": "object"
     },

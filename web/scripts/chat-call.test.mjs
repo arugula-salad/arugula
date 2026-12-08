@@ -1,0 +1,87 @@
+// A thread's call (Arugula #1921): a person's joins are one person, and a
+// disconnect says why. Run with `node --experimental-strip-types`.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { endedWords, LINES_KEPT, pausedBy, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
+
+const meta = (kind, id) => JSON.stringify({ kind, id, zone: "team:tm_1", chat_room: "ch_1" });
+const join = (identity, name, metadata, more = {}) => ({ identity, account: whoseJoin(identity, metadata).id, agent: whoseJoin(identity, metadata).agent, name, me: false, muted: false, speaking: false, ...more });
+
+test("a join is whose its metadata says; the identity is never parsed", () => {
+  assert.deepEqual(whoseJoin("account:acct_a:1f2e3d4c", JSON.stringify({ kind: "account", id: "acct_a", account: "acct_a", zone: "team:tm_1" })), { id: "acct_a", agent: false });
+  assert.deepEqual(whoseJoin("character:chr_9:1f2e3d4c", JSON.stringify({ kind: "character", id: "chr_9", owner: "acct_a" })), { id: "chr_9", agent: true });
+  assert.deepEqual(whoseJoin("x", JSON.stringify({ account: "acct_z" })), { id: "acct_z", agent: false });
+  assert.deepEqual(whoseJoin("account:acct_a:1f2e3d4c"), { id: "account:acct_a:1f2e3d4c", agent: false });
+  assert.deepEqual(whoseJoin("account:acct_a:1f2e3d4c", "not json"), { id: "account:acct_a:1f2e3d4c", agent: false });
+});
+
+test("one person on two tabs is one person with two joins: muted only if both are, talking if either is", () => {
+  const people = peopleOf([
+    join("account:acct_b:00000001", "Jake", meta("account", "acct_b")),
+    join("account:acct_a:00000001", "Sam", meta("account", "acct_a"), { me: true, muted: true }),
+    join("account:acct_a:00000002", "Sam", meta("account", "acct_a"), { speaking: true }),
+    join("character:chr_c:00000001", "Ava", meta("character", "chr_c"), { muted: true }),
+  ]);
+  assert.deepEqual(
+    people.map((p) => [p.account, p.me, p.joins, p.muted, p.speaking]),
+    [
+      ["acct_a", true, 2, false, true],
+      ["chr_c", false, 1, true, false],
+      ["acct_b", false, 1, false, false],
+    ],
+  );
+});
+
+test("a disconnect says why; leaving yourself says nothing", () => {
+  assert.equal(endedWords("CLIENT_INITIATED"), null);
+  assert.match(endedWords("DUPLICATE_IDENTITY"), /another tab or device/);
+  assert.equal(endedWords("PARTICIPANT_REMOVED"), "You were removed from the call.");
+  assert.match(endedWords(undefined), /disconnected/);
+});
+
+test("a transcriber is nobody in the call, and its attributes say who paused it (Arugula #1922)", () => {
+  assert.deepEqual(whoseJoin("transcriber:dust:00", JSON.stringify({ kind: "transcriber", id: "dust", owner: "acct_a", lease: "cwk_1" })), { id: "dust", agent: false, transcriber: true });
+  assert.equal(pausedBy(undefined), null);
+  assert.equal(pausedBy({ paused: "", paused_by: "" }), null);
+  assert.equal(pausedBy({ paused: "1", paused_by: "Jake" }), "Jake");
+  assert.equal(pausedBy({ paused: "1" }), "someone");
+});
+
+test("the live transcript keeps the newest lines, a line sent again once", () => {
+  let lines = [];
+  for (let i = 0; i < LINES_KEPT + 5; i++) lines = withLine(lines, { id: `seg_${i}`, name: "Sam", me: false, text: `line ${i}` });
+  assert.equal(lines.length, LINES_KEPT);
+  assert.equal(lines.at(-1).text, `line ${LINES_KEPT + 4}`);
+  lines = withLine(lines, { id: `seg_${LINES_KEPT + 4}`, name: "Sam", me: false, text: "again" });
+  assert.equal(lines.length, LINES_KEPT);
+  assert.equal(lines.at(-1).text, "again");
+});
+
+test("the add control offers only your own characters off the call: one by name, several in a menu", async () => {
+  const { addControl, onCall, pttPacket } = await import("../src/shared/chat/call-people.ts");
+  const chief = { key: "chr_1", name: "Chief", mine: true, on: false };
+  const scout = { key: "chr_2", name: "Scout", mine: true, on: false, cant: "its machine is offline" };
+  const theirs = { key: "chr_9", name: "Ava", mine: false, on: true };
+  assert.equal(addControl([]), null);
+  assert.equal(addControl([theirs]), null, "another's, on the call: nothing to add");
+  assert.deepEqual(addControl([chief, theirs]), { label: "Add Chief", menu: false, rows: [chief] });
+  assert.deepEqual(addControl([chief, scout]), { label: "Add a character", menu: true, rows: [chief, scout] });
+  assert.equal(addControl([{ ...chief, on: true }]), null, "already on");
+  assert.equal(onCall([chief, theirs]), theirs);
+  assert.equal(onCall([chief]), null);
+  assert.deepEqual(JSON.parse(pttPacket(true)), { state: "down" });
+  assert.deepEqual(JSON.parse(pttPacket(false)), { state: "up" });
+});
+
+test("a call's summary says how long it ran and who spoke, and what each proposal makes (Arugula #1923)", async () => {
+  const { callLength, makeLabel, summaryHeading } = await import("../src/shared/chat/call-summary-words.ts");
+  const at = (min) => ({ started_at: 1_000, ended_at: 1_000 + min * 60_000 });
+  assert.equal(callLength(at(0.2)), "under a minute");
+  assert.equal(callLength(at(14)), "14 min");
+  assert.equal(callLength(at(60)), "1 h");
+  assert.equal(callLength(at(65)), "1 h 5 min");
+  assert.equal(summaryHeading({ ...at(14), people: ["Ada", "Bo"] }), "Call summary · 14 min · Ada, Bo");
+  assert.equal(summaryHeading({ ...at(14), people: [] }), "Call summary · 14 min");
+  assert.equal(makeLabel({ kind: "issue" }), "Make this issue");
+  assert.equal(makeLabel({ kind: "ask" }), "Make this ask");
+});

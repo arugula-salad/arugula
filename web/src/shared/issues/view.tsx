@@ -22,8 +22,11 @@ import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import type { ChatRoom, DraftSent, IssueAgent, IssueEvent, IssuePatch, IssuePatched, NativeIssue } from "../proto";
 import { agentWhere, isCi } from "../agent-label";
 import { chat } from "../chat-store";
+import { agentFace } from "../agent-name";
 import { MsgAvatar } from "../chat/avatar";
+import { useLedBoards } from "../chat/project-boards";
 import { RoomBody, type Between } from "../chat/room";
+import { CallBar, CallButton, useInCall } from "../chat/call-bar";
 import { ThreadBeside } from "../chat/thread-beside";
 import { Time } from "../ui/time";
 import { Avatar } from "../kit/avatar";
@@ -175,9 +178,11 @@ export function IssueView({
   const api = useContext(IssueApiContext);
   const { toast } = usePlatformApi();
   const phone = usePhone();
+  const led = useLedBoards();
   const [issue, setIssue] = useState<NativeIssue | null>(api.known(id) ?? null);
   const [events, setEvents] = useState<IssueEvent[]>([]);
   const [room, setRoom] = useState<ChatRoom | null>(null);
+  const inCall = useInCall(room?.id);
   const [missing, setMissing] = useState<string | null>(null);
   const [stale, setStale] = useState<{ why: string; since: number } | null>(null);
   const [read, setRead] = useState<number | null>(null);
@@ -283,6 +288,8 @@ export function IssueView({
         more={more}
         actions={
           <span class="issue-actions">
+            {/* Its thread's call (Arugula #1921), where control says the reader may call. */}
+            {room?.call && <CallButton room={room.id} on={room.call.people.length} keyed={false} class="secondary small" />}
             {writer && api.agent && issue.state === "open" && <AgentOnThis id={id} agent={api.agent} />}
             {writer &&
               (issue.state === "closed" ? (
@@ -346,6 +353,7 @@ export function IssueView({
           />
         )}
       </PageHeader>
+      {room && inCall && <CallBar room={room.id} />}
       {stale && (
         <p class="issue-stale" role="status" data-issue-stale>
           Can't reach Arugula cloud now: this is what it said {read ? <Time at={read} long /> : "last"}.
@@ -370,7 +378,11 @@ export function IssueView({
         <div class="issue-main">
           <article class="issue-post" data-issue-body>
             <div class="msg-gutter">
-              {issue.agent ? <MsgAvatar who={`agent:${issue.agent.machine}`} name={issue.agent.machine_name || "agent"} /> : <MsgAvatar who={issue.author || "gone"} name={nameOf(issue.author) ?? "?"} />}
+              {issue.agent ? (
+                <MsgAvatar who={`agent:${issue.agent.machine}`} name={issue.agent.machine_name || "agent"} account={issue.author || undefined} agent={issue.agent.machine} face={agentFace(issue.agent, led)} />
+              ) : (
+                 <MsgAvatar who={issue.author || "gone"} name={nameOf(issue.author) ?? "?"} />
+              )}
             </div>
             <div class="issue-post-body">
               <div class="thread-head">

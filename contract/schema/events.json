@@ -182,7 +182,7 @@
       "description": "`GET /api/daemon/digest`: whose, and since when.",
       "properties": {
         "after": {
-          "description": "A digest's [`Digest::next`]. None: the last [`DIGEST_FIRST_MS`].",
+          "description": "A digest's [`Digest::next`]. None: the last [`DIGEST_FIRST_MS`], or\nfrom [`since`](Self::since).",
           "type": [
             "string",
             "null"
@@ -219,6 +219,15 @@
           "description": "The calling session's name on this machine, as `@machine/name`\nspells it: what was told to it, or to the machine and taken by it.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "since": {
+          "description": "With no `after`: read from this time (ms since the epoch) instead of\nthe last hour, at most [`DIGEST_SINCE_MAX_MS`] back (Arugula #2004:\na call's talker reads the zone's last four hours at join). A\ncontrol from before reads the last hour.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         }

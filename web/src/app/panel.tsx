@@ -43,6 +43,7 @@ import { boards } from "../shared/boards/store";
 import { call as platformCall, chat } from "../shared/chat-store";
 import { characterTabs, characterTitle, COS, loadCharacters, subscribeCharacters } from "../shared/characters";
 import { RoomBody } from "../shared/chat/room";
+import { CallBar, CallButton, useInCall } from "../shared/chat/call-bar";
 import { call, saidOf } from "../shared/chat/session-card";
 import { TodoAnswer } from "../shared/chat/todo-answer";
 import { followThread, followingThread, ThreadPanel } from "../shared/chat/thread-panel";
@@ -75,7 +76,7 @@ import { session } from "../platform/session";
 import { isStaffRoom } from "../shared/chat/agent-rooms";
 import { boot } from "./machine-page";
 import { paneOwner, receiptOf, sessionName, yours } from "./needs";
-import { StaffMove, StaffStart, useStaffRestart } from "./panel-staff";
+import { StaffMove, StaffStart, useStaffRestart, useStaffVoice } from "./panel-staff";
 import type { AppSession } from "./session";
 import { NeedsYou } from "./needs-list";
 
@@ -166,7 +167,7 @@ export function NeedsYouPlace(props: NeedsYouProps & { session: AppSession | nul
     void boot(props.session).then((x) => live && setB(x));
     return () => void (live = false);
   }, []);
-  useSubscribe((fn) => b?.machines.fleet.subscribe(fn) ?? (() => {}));
+  useSubscribe((fn) => b?.machines.fleet.subscribe(fn) ?? (() => {}), [b]);
   return <NeedsYou {...props} fleet={b?.machines.fleet ?? null} toast={(t) => api.toast(t)} />;
 }
 
@@ -238,6 +239,9 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
     }),
   ];
   const note = target?.kind === "agent" && target.note ? <p class="m-meta" data-panel-note>{target.note}</p> : null;
+  // A room's call (Arugula #1921): its 📞 in the head, its bar under it.
+  const inCall = useInCall(room?.id);
+  const callBar = room && inCall ? <CallBar room={room.id} /> : null;
   return (
     <Panel
       label="Agent panel"
@@ -251,10 +255,12 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
       onView={shown.onView}
       views={shown.views}
       more={shown.more}
+      tools={room?.call ? <CallButton room={room.id} on={room.call.people.length} keyed={false} class="k-panel-tool" /> : undefined}
       floors={surfacesFor().floor}
-      lede={note || shown.lede ? (
+      lede={note || shown.lede || callBar ? (
         <>
           {note}
+          {callBar}
           {shown.lede}
         </>
       ) : undefined}
@@ -348,6 +354,7 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
   const term = on && pane && !block && surfacesFor().terminal ? { machine: pane.machine ?? pane.host, pane: pane.id } : null;
   const runs = on && r?.project && (at.state === "awake" || at.state === "idle" || at.state === "unknown") ? at.machine : undefined;
   const restart = useStaffRestart(project, fleet, hostedIn, runs);
+  const voice = useStaffVoice(project);
   if (!on) return { shown: { head, body: null }, room: null };
   if (!r) {
     // A personal project's home is the reader's own, and needs no team's
@@ -368,16 +375,20 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
   const lede =
     (at.state === "asleep" || at.state === "none") && r.project ? (
       <StaffMove key={at.state === "asleep" ? at.machine : ""} project={r.project} fleet={fleet} hostedIn={hostedIn} asleepOn={at.state === "asleep" ? at.machine : undefined} />
-    ) : (
-      restart.card
-    );
+    ) : restart.card || voice.card ? (
+      <>
+        {restart.card}
+        {voice.card}
+      </>
+    ) : null;
+  const more = [restart.item, voice.item].filter((i): i is MenuItem => !!i);
   const terminal = term && view === "terminal";
   return {
     room: r,
     shown: {
       head,
       lede,
-      more: restart.item ? [restart.item] : undefined,
+      more: more.length ? more : undefined,
       flush: !terminal,
       view: term ? view : undefined,
       onView: term ? setView : undefined,
@@ -420,7 +431,7 @@ function useThread(t: Extract<PanelTarget, { kind: "thread" }> | null): { shown:
       flush: true,
       body: (
         <div class="chat-thread" data-panel-room={room.id}>
-          <RoomBody key={room.id} room={room} phone={false} embedded target={`room · ${t.title}`} name={t.title} empty={{ title: "Nothing said here yet.", why: "Everyone in the project reads it. Write @name to notify someone." }} />
+          <RoomBody key={room.id} room={room} phone={false} embedded autofocus={t.autofocus} target={`room · ${t.title}`} name={t.title} empty={{ title: "Nothing said here yet.", why: "Everyone in the project reads it. Write @name to notify someone." }} />
         </div>
       ),
     },

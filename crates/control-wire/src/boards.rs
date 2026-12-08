@@ -1568,6 +1568,63 @@ pub struct Live {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub checks: Option<Checks>,
+    /// A Plane item whose state disagrees with the row's work (Arugula
+    /// #1857): Plane says started with nothing attached, or a PR merged
+    /// while Plane still has it open. The cloud works it out; a reader
+    /// shows it as a muted chip beside the row's note, never in its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub plane_hint: Option<PlaneHint>,
+}
+
+/// What a row's Plane item says that its work doesn't (Arugula #1857).
+/// `kind` is a string, not an enum, so a reader from before a new kind
+/// still reads the board: it shows `text` for a kind it doesn't know.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "BoardPlaneHint"))]
+pub struct PlaneHint {
+    /// `nothing_attached` or `merged_open`.
+    pub kind: String,
+    /// The chip: `Plane says In Progress · nothing attached`.
+    pub text: String,
+    /// Its hover: Plane's state and what's attached, `Plane: In Progress
+    /// (started). Attached: nothing.`
+    pub title: String,
+}
+
+impl PlaneHint {
+    /// Plane says started, and the row has no PR, open block, running run
+    /// or live session.
+    pub const NOTHING_ATTACHED: &str = "nothing_attached";
+    /// A PR attached to the row merged while Plane still has the item open.
+    pub const MERGED_OPEN: &str = "merged_open";
+
+    /// The row stays in Doing because Plane says `state_name` (a state in
+    /// its started group), though nothing is attached or under way.
+    pub fn nothing_attached(state_name: &str) -> Self {
+        PlaneHint {
+            kind: Self::NOTHING_ATTACHED.into(),
+            text: format!("Plane says {state_name} · nothing attached"),
+            title: format!("Plane: {state_name} (started). Attached: nothing."),
+        }
+    }
+
+    /// The row is in Review because `merged` (`acme/app#12`) merged, while
+    /// Plane still has the item in `state_name`, a state of `group`
+    /// (`started`, `unstarted`, `backlog`).
+    pub fn merged_open(state_name: &str, group: &str, merged: &[String]) -> Self {
+        let attached = match merged {
+            [] => "a PR".to_owned(),
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        };
+        PlaneHint {
+            kind: Self::MERGED_OPEN.into(),
+            text: "merged; Plane still open".into(),
+            title: format!("Plane: {state_name} ({group}). Attached: {attached}, merged."),
+        }
+    }
 }
 
 impl Live {
@@ -3108,6 +3165,12 @@ fn lane_text<'a>(out: &mut String, title: &str, rows: impl Iterator<Item = &'a R
             }
             marks += &format!("waiting on {who}");
         }
+        if let Some(h) = r.live.as_ref().and_then(|l| l.plane_hint.as_ref()) {
+            if !marks.is_empty() {
+                marks += " · ";
+            }
+            marks += &h.text;
+        }
         if !marks.is_empty() {
             *out += &format!("      {}\n", fit(&marks, TEXT_WIDTH - 6));
         }
@@ -3591,6 +3654,7 @@ mod tests {
                 left_queue: None,
                 draft: false,
                 checks: None,
+                plane_hint: None,
             });
             r
         };
@@ -3751,6 +3815,7 @@ mod tests {
             left_queue: None,
             draft: false,
             checks: None,
+            plane_hint: None,
         };
         let mut r = row(Pointer::Issue { id: "iss_1".into() }, Lane::Doing, "x");
         r.live = Some(live.clone());
@@ -4022,6 +4087,7 @@ Done: People can sign up.
                 left_queue: None,
                 draft: false,
                 checks: None,
+                plane_hint: None,
             });
             r
         };
@@ -4064,6 +4130,7 @@ Done: People can sign up.
             left_queue: None,
             draft: false,
             checks: None,
+            plane_hint: None,
         });
         let text = render(&view(lanes(vec![(Lane::Next, vec![r.clone()])])));
         assert!(text.contains("Fix login [boards, ui] (@Ana_Diaz)\n"), "{text}");
@@ -4098,6 +4165,7 @@ Done: People can sign up.
                 left_queue: None,
                 draft: false,
                 checks: None,
+                plane_hint: None,
             });
             render(&view(lanes(vec![(Lane::Done, vec![r])])))
         };
@@ -4135,6 +4203,7 @@ Done: People can sign up.
                 left_queue: left.map(|(reason, at)| crate::projects::LeftQueue { reason: reason.into(), at }),
                 draft: false,
                 checks: None,
+                plane_hint: None,
             });
             r
         };
@@ -4210,6 +4279,7 @@ Done: People can sign up.
             left_queue: None,
             draft: false,
             checks: None,
+            plane_hint: None,
         };
         let titled = |note: &str, title: &str, labels: Vec<String>| {
             let mut r = row(Pointer::Issue { id: "iss_1a2b3c4d5e6f7a8b".into() }, Lane::Next, note);
@@ -4347,6 +4417,73 @@ Done: People can sign up.
         assert_eq!(marks_line(&[nf(Some("verify on staging"), true)]), "merged · not finished: verify on staging");
         assert_eq!(marks_line(&[nf(None, true)]), "merged · not finished · no reason given");
         assert_eq!(marks_line(&[nf(Some("second PR"), false)]), "not finished: second PR");
+    }
+
+    /// A Plane item that disagrees with its row says so on the row's marks
+    /// line, in the exact words the cloud sends (Arugula #1857), and the
+    /// wire leaves it out when there's none.
+    #[test]
+    fn a_plane_hint_joins_the_marks_line() {
+        let hint = PlaneHint::nothing_attached("In Progress");
+        assert_eq!(hint.kind, "nothing_attached");
+        assert_eq!(hint.text, "Plane says In Progress · nothing attached");
+        assert_eq!(hint.title, "Plane: In Progress (started). Attached: nothing.");
+        let merged = PlaneHint::merged_open("In Review", "started", &["acme/app#12".into()]);
+        assert_eq!(merged.kind, "merged_open");
+        assert_eq!(merged.text, "merged; Plane still open");
+        assert_eq!(merged.title, "Plane: In Review (started). Attached: acme/app#12, merged.");
+        let two = PlaneHint::merged_open("Todo", "unstarted", &["acme/app#12".into(), "acme/app#13".into()]);
+        assert_eq!(two.title, "Plane: Todo (unstarted). Attached: acme/app#12 and acme/app#13, merged.");
+        assert_eq!(
+            PlaneHint::merged_open("Todo", "unstarted", &[]).title,
+            "Plane: Todo (unstarted). Attached: a PR, merged."
+        );
+        assert_eq!(
+            serde_json::to_value(&hint).unwrap(),
+            serde_json::json!({
+                "kind": "nothing_attached",
+                "text": "Plane says In Progress · nothing attached",
+                "title": "Plane: In Progress (started). Attached: nothing.",
+            })
+        );
+
+        let live = |plane_hint: Option<PlaneHint>| Live {
+            state: LiveState::Open,
+            kind: "issue".into(),
+            repo: None,
+            number: 12,
+            title: "Fix login".into(),
+            assignees: vec![],
+            labels: vec![],
+            provider: Some("plane".into()),
+            identifier: Some("ARUGU".into()),
+            state_name: Some("In Progress".into()),
+            url: None,
+            category: None,
+            closed_with: None,
+            closed_by: None,
+            queued: false,
+            queued_since: None,
+            left_queue: None,
+            draft: false,
+            checks: None,
+            plane_hint,
+        };
+        let wire = serde_json::to_value(live(None)).unwrap();
+        assert!(wire.get("plane_hint").is_none(), "{wire}");
+        let back: Live = serde_json::from_value(wire).unwrap();
+        assert_eq!(back.plane_hint, None, "a platform from before it reads as none");
+
+        let mut r = row(Pointer::Issue { id: "iss_1".into() }, Lane::Doing, "Fix login");
+        r.live = Some(live(Some(hint)));
+        let text = render(&view(lanes(vec![(Lane::Doing, vec![r])])));
+        assert!(text.contains("Fix login\n      Plane says In Progress · nothing attached\n"), "{text}");
+
+        let mut r = row(Pointer::Issue { id: "iss_2".into() }, Lane::Review, "Fix logout");
+        r.marks = vec![Mark::After { number: 1859, repo: None }];
+        r.live = Some(live(Some(merged)));
+        let text = render(&view(lanes(vec![(Lane::Review, vec![r])])));
+        assert!(text.contains("Fix logout\n      after #1859 · merged; Plane still open\n"), "{text}");
     }
 
     /// What runs in each environment heads the board, with how it's known
@@ -4618,6 +4755,7 @@ Done: People can sign up.
             left_queue: None,
             draft: false,
             checks: None,
+            plane_hint: None,
         });
         let mut v = view(lanes(vec![(Lane::Next, vec![blocked, free])]));
         v.ready = vec!["row_f".into()];
@@ -4664,6 +4802,7 @@ Done: People can sign up.
                 left_queue: None,
                 draft: false,
                 checks: None,
+                plane_hint: None,
             });
             r
         };

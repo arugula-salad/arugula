@@ -1,0 +1,974 @@
+"""A character's talker on a call (Arugula #2002, aru-146): a mode of the
+call's transcriber (`transcriber.py`), never a second pass over the audio.
+
+The transcriber hears each person's turns and transcribes them once; with a
+talker on, each finished line also goes to `Talker.heard`. The talker joins
+the call a second time, with the character's own token, only to speak (and
+to be seen by its name), and:
+
+- **speaks only when addressed** (#1900's approach (d)): its spoken name,
+  fuzzily (`Gate`); the same speaker again within `FOLLOWUP_S` of its
+  answer; or a turn said while that person holds push-to-ask (a data packet
+  on `ptt`, `{"state": "down" | "up"}`);
+- **answers with one streaming LLM call** whose reply starts `NO` (it wasn't
+  for it: stop) or goes straight into what it says (`decide`), with the
+  daemon's pack as the cached system prompt;
+- **speaks a sentence at a time**, and stops when anyone talks over it.
+
+Its own lines go into the transcript as the character's. It reads nothing
+itself: a read on demand (#2005) goes up the pipe as `talker.read` and comes
+back as `talker.read.done`, made by the daemon with the call's read-only
+credential. It writes nothing: a request to act goes up as `talker.act`
+(#2006), with who said it as the transcript has them, and the daemon hands
+it to the character's session in the call's thread; `talker.act.done` says
+what to say now. The talker handles its `act` tool itself; any other tool
+goes to `Talker.on_tool` (#2005's reads). When the session replies in the
+thread, the daemon sends `talker.say` {text}, and the talker says it at the
+next gap in the talk (`Talker.later`), never over anyone.
+
+The LLM and the speaker are each one of several (`llm_of`, `speaker_of`),
+with fakes for tests. Claude Code's CLI has no tools of its own, so there
+the talker's tools go by text (`text_tools`, `TOOL <name> <json>`). The LLM's key, when there is one, is
+`ANTHROPIC_API_KEY` in the worker's environment, and is never logged.
+
+`python3 talker.py test` runs its own tests, with no packages.
+"""
+
+import asyncio
+import json
+import math
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import wave
+
+# The same speaker within this long after the talker answered them needn't
+# say its name again.
+FOLLOWUP_S = 8.0
+# A turn that ends this soon after push-to-ask is let go still counts.
+PTT_GRACE_S = 1.5
+# The turns before the current one the LLM sees (the pack has the rest).
+HISTORY = 6
+MAX_TOKENS = 200
+MODEL = os.environ.get("ARUGULA_TALKER_MODEL", "claude-haiku-4-5")
+LINES_TOPIC = "lk.transcription"
+PTT_TOPIC = "ptt"
+# What the talker says when it's asked for more than it can do on a call.
+LATER = "I'll put that in the thread."
+# The tool for a request the talker can't do by talking (#2006): the daemon
+# hands it to the character's session.
+ACT = "act"
+# How long the daemon has to post a hand-off, and what's said if it didn't.
+ACT_WAIT_S = 8.0
+ACT_FAILED = "I couldn't put that in the thread just now."
+# A gap in the talk, for the session's reply: nobody talking for this long.
+GAP_S = 1.0
+# How long a reply waits for a gap before it's left to the thread.
+LATER_WAIT_S = 120.0
+
+# What Whisper makes of some names (from #1900's runs), and short forms.
+SOUNDS_LIKE = {
+    "chief": ["chiefs", "chief's", "cheap", "cheat", "chef"],
+    "chief of staff": ["cos"],
+}
+
+
+def log(*a):
+    print("talker:", *a, file=sys.stderr, flush=True)
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def words(text):
+    """Lower-case words, with dots dropped so "C.O.S." is "cos"."""
+    return re.findall(r"[a-z0-9']+", text.lower().replace(".", ""))
+
+
+def near(a, b):
+    """Within one edit, for words of four letters or more."""
+    if a == b:
+        return True
+    if min(len(a), len(b)) < 4 or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) == 1
+    short, long_ = sorted((a, b), key=len)
+    return any(long_[:i] + long_[i + 1 :] == short for i in range(len(long_)))
+
+
+class Gate:
+    """Whether a turn is for the talker: its name, a follow-up, or
+    push-to-ask."""
+
+    def __init__(self, names, now=time.monotonic):
+        self.now = now
+        self.phrases = []
+        for n in names:
+            w = words(n or "")
+            if w and w not in self.phrases:
+                self.phrases.append(w)
+            for alt in SOUNDS_LIKE.get(" ".join(w), []):
+                if words(alt) not in self.phrases:
+                    self.phrases.append(words(alt))
+        self.until = {}  # speaker id -> follow-up window's end
+        self.held = {}  # speaker id -> [down, up]
+
+    def named(self, text):
+        said = words(text)
+        for p in self.phrases:
+            n = len(p)
+            for i in range(len(said) - n + 1):
+                if all(near(a, b) for a, b in zip(said[i : i + n], p)):
+                    return True
+        return False
+
+    def ptt(self, who, state):
+        if state == "down":
+            self.held[who] = [self.now(), None]
+        elif state == "up" and who in self.held:
+            self.held[who][1] = self.now()
+
+    def pushed(self, who):
+        down, up = self.held.get(who, (None, None))
+        if down is None:
+            return False
+        if up is None:
+            return True
+        if self.now() - up <= PTT_GRACE_S:
+            return True
+        self.held.pop(who, None)
+        return False
+
+    def answered(self, who):
+        self.until[who] = self.now() + FOLLOWUP_S
+
+    def check(self, who, text):
+        """Why the turn is for the talker (`push`, `name`, `follow`), or
+        None."""
+        if self.pushed(who):
+            return "push"
+        if self.named(text):
+            return "name"
+        if self.now() <= self.until.get(who, 0):
+            return "follow"
+        return None
+
+
+def decide(reply):
+    """Whether a reply so far is a NO (False), something to say (True), or
+    too short to tell (None)."""
+    s = reply.lstrip()
+    if not s:
+        return None
+    up = s.upper()
+    if len(s) < 3 and "NO".startswith(up[:2].rstrip(".")):
+        return None
+    if up.startswith("NO") and not s[2:3].isalpha():
+        return False
+    return True
+
+
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+def sentences(buf):
+    """Whole sentences in `buf`, and what's left after them."""
+    parts = SENTENCE_END.split(buf)
+    return [p.strip() for p in parts[:-1] if p.strip()], parts[-1]
+
+
+# ---- the LLM: one streaming call, either NO or the reply ----
+
+
+class ApiLlm:
+    """Anthropic's API, with the pack as a cached system prompt."""
+
+    name = "api"
+
+    def __init__(self, prefix, model=MODEL):
+        import anthropic
+
+        self.client = anthropic.AsyncAnthropic()
+        self.system = [{"type": "text", "text": prefix, "cache_control": {"type": "ephemeral"}}]
+        self.model = model
+
+    async def stream(self, prompt, tools=None):
+        kw = {"tools": tools} if tools else {}
+        async with self.client.messages.stream(
+            model=self.model,
+            max_tokens=MAX_TOKENS,
+            system=self.system,
+            messages=[{"role": "user", "content": prompt}],
+            **kw,
+        ) as s:
+            async for text in s.text_stream:
+                yield text
+            final = await s.get_final_message()
+        for block in final.content:
+            if block.type == "tool_use":
+                yield {"tool": block.name, "args": block.input, "id": block.id}
+
+
+# Claude Code's CLI runs with no tools of its own, so the talker's tools
+# go by text there (`text_tools`): the prompt lists them, and a reply that
+# is one line `TOOL <name> <json args>` is a call. The one place for it:
+# `act` (#2006) and #2005's reads both go this way.
+TOOL_LINE = "TOOL"
+
+
+def tools_prompt(tools):
+    """The tools, said in the prompt, for an LLM with none of its own."""
+    lines = []
+    for t in tools:
+        props = (t.get("input_schema") or {}).get("properties") or {}
+        args = ", ".join(f'"{k}": {v.get("description", "")}' for k, v in props.items())
+        lines.append(f"- {t['name']}: {t.get('description', '')} Arguments: {{{args}}}")
+    return (
+        "\n\nTOOLS, only for a line that asks for something to be done (a question is answered in words, never with a tool):\n"
+        + "\n".join(lines)
+        + f"\nTo call one, your whole reply is one line: {TOOL_LINE} <name> <arguments as JSON>, "
+        + f'such as {TOOL_LINE} act {{"request": "Record that we ship Thursday"}}. Nothing before or after it.'
+    )
+
+
+def parse_tool(line):
+    """A `TOOL <name> <json>` line as a tool call, or None. Arguments that
+    aren't JSON are the request's words."""
+    rest = line.strip()[len(TOOL_LINE) :].strip()
+    name, _, args = rest.partition(" ")
+    if not re.fullmatch(r"[a-z_]+", name or ""):
+        return None
+    try:
+        args = json.loads(args) if args.strip() else {}
+    except ValueError:
+        args = {"request": args.strip()}
+    if not isinstance(args, dict):
+        args = {"request": str(args)}
+    return {"tool": name, "args": args, "id": f"text_{name}"}
+
+
+async def text_tools(chunks):
+    """An LLM's text stream, with a reply that is a `TOOL` line turned into
+    a tool call instead of words: held until it can't be one, so none of it
+    is ever said."""
+    held = ""
+    passing = False
+    async for c in chunks:
+        if passing:
+            yield c
+            continue
+        held += c
+        head = held.lstrip()
+        if len(head) < len(TOOL_LINE) + 1 and (TOOL_LINE + " ").startswith(head):
+            continue  # it may still be a TOOL line
+        if not head.startswith(TOOL_LINE + " "):
+            passing = True
+            yield held
+    if passing:
+        return
+    head = held.strip()
+    if head.startswith(TOOL_LINE + " "):
+        call = parse_tool(head.splitlines()[0])
+        if call is not None:
+            yield call
+            return
+        log("a TOOL line that isn't one: nothing said")
+        return
+    if held:
+        yield held
+
+
+class CliLlm:
+    """Claude Code's `claude -p`, streaming, with no tools of its own (the
+    talker's go by text, `text_tools`): one fresh process per turn, started
+    ahead so the next is warm."""
+
+    name = "cli"
+
+    def __init__(self, prefix):
+        self.cmd = [
+            shutil.which("claude") or "claude",
+            "-p",
+            "--model",
+            "haiku",
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "",
+            "--no-session-persistence",
+            "--system-prompt",
+            prefix,
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--include-partial-messages",
+            "--verbose",
+        ]
+        self.next = None
+
+    def warm(self):
+        self.next = asyncio.ensure_future(
+            asyncio.create_subprocess_exec(
+                *self.cmd,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+        )
+
+    async def stream(self, prompt, tools=None):
+        if tools:
+            async for c in text_tools(self._stream(prompt + tools_prompt(tools))):
+                yield c
+            return
+        async for c in self._stream(prompt):
+            yield c
+
+    async def _stream(self, prompt):
+        if self.next is None:
+            self.warm()
+        p = await self.next
+        self.warm()
+        msg = {"type": "user", "message": {"role": "user", "content": prompt}}
+        p.stdin.write((json.dumps(msg) + "\n").encode())
+        await p.stdin.drain()
+        try:
+            while line := await p.stdout.readline():
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("type") == "stream_event":
+                    ev = e["event"]
+                    if ev.get("type") == "content_block_delta" and ev["delta"].get("type") == "text_delta":
+                        yield ev["delta"]["text"]
+                elif e.get("type") == "result":
+                    return
+        finally:
+            if p.returncode is None:
+                p.kill()
+
+    def close(self):
+        if self.next is not None and self.next.done() and not self.next.exception():
+            p = self.next.result()
+            if p.returncode is None:
+                p.kill()
+
+
+class FakeLlm:
+    """For tests: `NO` unless the turn names `ARUGULA_TALKER_FAKE_WORD`
+    (default: any gated turn), then `ARUGULA_TALKER_FAKE_REPLY`. A turn
+    that also names `ARUGULA_TALKER_FAKE_ACT` (and offers `act`) calls it
+    with the turn's words as the request."""
+
+    name = "fake"
+
+    def __init__(self, prefix=""):
+        self.prefix = prefix
+        self.prompts = []
+        self.reply = os.environ.get("ARUGULA_TALKER_FAKE_REPLY", "I'm here. What do you need?")
+        self.word = os.environ.get("ARUGULA_TALKER_FAKE_WORD", "")
+        self.act = os.environ.get("ARUGULA_TALKER_FAKE_ACT", "")
+
+    async def stream(self, prompt, tools=None):
+        self.prompts.append(prompt)
+        current = prompt.rsplit("CURRENT turn", 1)[-1]
+        named = self.word.lower() in current.lower()
+        offered = any(t.get("name") == ACT for t in tools or [])
+        if named and self.act and self.act.lower() in current.lower() and offered:
+            said = current.split('"', 1)[-1].rsplit('"', 1)[0]
+            yield {"tool": ACT, "args": {"request": said, "reading": ""}, "id": "fake_act"}
+            return
+        out = self.reply if named else "NO"
+        for i in range(0, len(out), 7):
+            await asyncio.sleep(0)
+            yield out[i : i + 7]
+
+
+def llm_of(kind, prefix):
+    """`api` with a key in the environment, else Claude Code's CLI, unless
+    `kind` says which."""
+    if kind == "auto":
+        kind = "api" if os.environ.get("ANTHROPIC_API_KEY") else "cli"
+    if kind == "api":
+        return ApiLlm(prefix)
+    if kind == "fake":
+        return FakeLlm(prefix)
+    return CliLlm(prefix)
+
+
+# ---- the speaker: text to 16-bit mono PCM ----
+
+
+class FakeSpeaker:
+    """For tests: a short tone per sentence."""
+
+    name = "fake"
+    rate = 24000
+
+    def __init__(self):
+        self.said = []
+
+    async def pcm(self, text):
+        self.said.append(text)
+        n = self.rate // 10
+        return b"".join(struct.pack("<h", int(3000 * math.sin(2 * math.pi * 440 * i / self.rate))) for i in range(n))
+
+
+class SaySpeaker:
+    """macOS `say`, to try a talker by hand (`ARUGULA_TALKER_SPEAKER=say`):
+    never the default."""
+
+    name = "say"
+    rate = 24000
+
+    def __init__(self, voice=None):
+        self.voice = os.environ.get("ARUGULA_TALKER_SAY_VOICE")
+
+    def _pcm(self, text):
+        with tempfile.NamedTemporaryFile(suffix=".wav") as f:
+            cmd = ["say", "--file-format=WAVE", f"--data-format=LEI16@{self.rate}", "-o", f.name]
+            if self.voice:
+                cmd += ["-v", self.voice]
+            subprocess.run(cmd + ["--", text], check=True, capture_output=True)
+            with wave.open(f.name) as w:
+                return w.readframes(w.getnframes())
+
+    async def pcm(self, text):
+        return await asyncio.to_thread(self._pcm, text)
+
+
+def speaker_of(kind, voice):
+    """A speaker for the character's `voice`. `auto` is none for now: its
+    lines are only written, into the transcript and the live panel, until
+    Kokoro (#2009) gives it the character's voice. `say` (macOS's, for
+    trying it by hand) only where there is one: elsewhere it's none too,
+    never a failure. `fake` is for tests."""
+    if kind == "fake":
+        return FakeSpeaker()
+    if kind == "say":
+        if sys.platform == "darwin" and shutil.which("say"):
+            return SaySpeaker(voice)
+        log("no `say` here: the talker's lines are only written")
+    return None
+
+
+# ---- the talker ----
+
+
+class Talker:
+    """One character on one call. `out` says a message up the pipe."""
+
+    def __init__(self, start, llm, speaker, out, now=time.monotonic):
+        self.name = start.get("name") or "the character"
+        self.character = start.get("character", "")
+        self.owner = start.get("owner", "")
+        self.tools = start.get("tools") or None
+        self.llm, self.speaker, self.out = llm, speaker, out
+        self.gate = Gate([self.name, *start.get("names", [])], now=now)
+        self.history = []  # (who, text)
+        self.speaking = None  # the reply being said
+        self.replying = asyncio.Lock()
+        self.room = None
+        self.source = None
+        self.track_sid = ""
+        self.segment = 0
+        self.reads = {}  # id -> future, for talker.read
+        self.n_reads = 0
+        self.acts = {}  # id -> future, for talker.act
+        self.n_acts = 0
+        self.turn = None  # (who, name, text) of the turn being answered
+        self.now = now
+        self.talking = set()  # who's mid-turn now
+        self.last_voice = now()  # when someone last started or stopped
+        # Any tool call in the reply but `act` (#2005's reads): an async
+        # function of (talker, call) answering what to say, or None.
+        # Without it the talker offers only `act`.
+        self.on_tool = None
+
+    # -- its own connection, to speak --
+
+    async def join(self, url, token):
+        from livekit import rtc
+
+        self.room = rtc.Room()
+        await self.room.connect(url, token, rtc.RoomOptions(auto_subscribe=False))
+        if self.speaker:
+            self.source = rtc.AudioSource(self.speaker.rate, 1, queue_size_ms=60)
+            track = rtc.LocalAudioTrack.create_audio_track("voice", self.source)
+            pub = await self.room.local_participant.publish_track(
+                track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
+            )
+            self.track_sid = pub.sid
+        warm = getattr(self.llm, "warm", None)
+        if warm:
+            warm()
+
+    async def leave(self):
+        self.barge()
+        close = getattr(self.llm, "close", None)
+        if close:
+            close()
+        if self.room is not None:
+            await self.room.disconnect()
+            self.room = None
+
+    # -- what the transcriber tells it --
+
+    def barge(self, who=None):
+        """Someone started talking: stop."""
+        if who is not None:
+            self.talking.add(who)
+            self.last_voice = self.now()
+        if self.speaking and not self.speaking.done():
+            self.speaking.cancel()
+            if self.source is not None:
+                self.source.clear_queue()
+
+    def stopped(self, who):
+        """Someone's turn ended."""
+        self.talking.discard(who)
+        self.last_voice = self.now()
+
+    def ptt(self, who, state):
+        self.gate.ptt(who, state)
+
+    def label(self, who, name):
+        mine = who.get("kind") == "account" and who.get("id") == self.owner
+        return f"{name} (your owner)" if mine else name
+
+    def prompt(self, who, name, text, why):
+        before = "\n".join(f'{n}: "{t}"' for n, t in self.history[-HISTORY:]) or "(nothing yet)"
+        push = " [push-to-ask]" if why == "push" else ""
+        return f'Recent turns:\n{before}\n\nCURRENT turn, from {self.label(who, name)}:\n"{text}"{push}'
+
+    async def heard(self, who, name, text):
+        """A person's line, as the transcriber wrote it."""
+        why = self.gate.check(who.get("id", ""), text)
+        if not why:
+            self.history.append((self.label(who, name), text))
+            return
+        async with self.replying:
+            await self.reply(who, name, text, why)
+
+    async def reply(self, who, name, text, why):
+        t0 = time.monotonic()
+        prompt = self.prompt(who, name, text, why)
+        self.history.append((self.label(who, name), text))
+        self.turn = (who, name, text)
+        tools = self.offered()
+        said, buf, decided, tool = "", "", None, None
+        queue = asyncio.Queue()
+        speak = None
+        try:
+            async for chunk in self.llm.stream(prompt, tools):
+                if isinstance(chunk, dict):
+                    tool = chunk
+                    break
+                said += chunk
+                if decided is None:
+                    decided = decide(said)
+                    if decided is False:
+                        break
+                    if decided:
+                        log(f"addressed ({why}), first words in {time.monotonic() - t0:.2f} s")
+                        speak = self.speaking = asyncio.ensure_future(self.say(queue))
+                        buf = said
+                        continue
+                if decided:
+                    buf += chunk
+                    done, buf = sentences(buf)
+                    for s in done:
+                        queue.put_nowait(s)
+            if tool is not None:
+                extra = await self.tool(tool)
+                buf += (" " if buf else "") + (extra or LATER)
+                said += (" " if said else "") + (extra or LATER)
+                decided = True
+            if decided is None:
+                decided = decide(said + "   ") is True
+            if not decided:
+                return
+            if speak is None:
+                speak = self.speaking = asyncio.ensure_future(self.say(queue))
+            if buf.strip():
+                queue.put_nowait(buf.strip())
+            queue.put_nowait(None)
+            start = now_ms()
+            try:
+                await speak
+            except asyncio.CancelledError:
+                log("talked over: stopped")
+            reply = said.strip()
+            self.history.append((f"{self.name} (you)", reply))
+            self.gate.answered(who.get("id", ""))
+            await self.written(reply, start)
+        except Exception as e:  # one bad turn mustn't end the call
+            log(f"a reply failed: {e!r}")
+            if speak is not None:
+                speak.cancel()
+
+    async def say(self, queue):
+        """Speak each sentence as it comes, making the next while one plays."""
+        if self.speaker is None or self.source is None:
+            while await queue.get() is not None:
+                pass
+            return
+        from livekit import rtc
+
+        rate = self.speaker.rate
+        frame = rate // 50 * 2  # 20 ms, in bytes
+        while (s := await queue.get()) is not None:
+            pcm = await self.speaker.pcm(s)
+            for i in range(0, len(pcm), frame):
+                chunk = pcm[i : i + frame].ljust(frame, b"\0")
+                await self.source.capture_frame(rtc.AudioFrame(chunk, rate, 1, frame // 2))
+        await self.source.wait_for_playout()
+
+    async def written(self, text, at):
+        """Its line in the transcript, as the character's, and on the
+        call's live panel."""
+        speaker = {"kind": "character", "id": self.character}
+        line = {"kind": "line", "speaker": speaker, "name": self.name, "text": text, "at": at, "end": now_ms()}
+        self.out({"type": "item", "item": line})
+        if self.room is None:
+            return
+        self.segment += 1
+        try:
+            await self.room.local_participant.send_text(
+                text,
+                topic=LINES_TOPIC,
+                attributes={
+                    "lk.segment_id": f"talk_{self.segment}",
+                    "lk.transcribed_track_id": self.track_sid,
+                    "lk.transcription_final": "true",
+                },
+            )
+        except Exception as e:
+            log(f"the live line didn't go: {e!r}")
+
+    # -- the session's reply, said at a gap (#2006) --
+
+    def gap(self):
+        """Nobody talking, for a while, and the talker not answering."""
+        return not self.talking and self.now() - self.last_voice >= GAP_S and not self.replying.locked()
+
+    async def later(self, text, wait=LATER_WAIT_S, poll=0.1):
+        """Say `text` (`talker.say`) at the next gap in the talk; after
+        `wait` without one, leave it to the thread."""
+        until = self.now() + wait
+        while True:
+            while not self.gap():
+                if self.now() >= until:
+                    log("no gap in the talk: the reply is left to the thread")
+                    return False
+                await asyncio.sleep(poll)
+            async with self.replying:
+                if not self.gap_but_mine():
+                    continue
+                queue = asyncio.Queue()
+                done, rest = sentences(text.strip() + " ")
+                for s in done + ([rest.strip()] if rest.strip() else []):
+                    queue.put_nowait(s)
+                queue.put_nowait(None)
+                start = now_ms()
+                speak = self.speaking = asyncio.ensure_future(self.say(queue))
+                try:
+                    await speak
+                except asyncio.CancelledError:
+                    log("talked over: stopped")
+                self.history.append((f"{self.name} (you)", text))
+                await self.written(text, start)
+                return True
+
+    def gap_but_mine(self):
+        """`gap`, inside the talker's own turn."""
+        return not self.talking and self.now() - self.last_voice >= GAP_S
+
+    # -- tools: its hand-off (#2006), and the rest through `on_tool` --
+
+    def offered(self):
+        """The tools the LLM may call: `act` always, the rest with a hook."""
+        tools = [t for t in self.tools or [] if t.get("name") == ACT or self.on_tool]
+        return tools or None
+
+    async def tool(self, call):
+        """What to say for a tool call in the reply."""
+        if call.get("tool") == ACT:
+            return await self.act(call.get("args") or {})
+        if self.on_tool:
+            return await self.on_tool(self, call)
+        return LATER
+
+    async def act(self, args, timeout=ACT_WAIT_S):
+        """Hand the request to the character's session, through the daemon
+        (`talker.act`), with who said it as the transcript has them: what
+        to say now (`talker.act.done`)."""
+        who, name, text = self.turn or ({}, "", "")
+        self.n_acts += 1
+        aid = f"a{self.n_acts}"
+        fut = asyncio.get_running_loop().create_future()
+        self.acts[aid] = fut
+        self.out(
+            {
+                "type": "talker.act",
+                "id": aid,
+                "request": str(args.get("request") or ""),
+                "reading": str(args.get("reading") or ""),
+                "who": {"kind": who.get("kind", ""), "id": who.get("id", "")},
+                "name": name,
+                "said": text,
+            }
+        )
+        try:
+            done = await asyncio.wait_for(fut, timeout)
+        except asyncio.TimeoutError:
+            return ACT_FAILED
+        finally:
+            self.acts.pop(aid, None)
+        if not done.get("ok"):
+            log(f"a hand-off didn't go: {done.get('error')}")
+        return done.get("say") or ACT_FAILED
+
+    def act_done(self, msg):
+        fut = self.acts.get(msg.get("id"))
+        if fut is not None and not fut.done():
+            fut.set_result(msg)
+
+    # -- reads, through the daemon (#2005) --
+
+    async def read(self, tool, args, timeout=4.0):
+        """One read, made by the daemon as the talker: its answer
+        (`talker.read.done`)."""
+        self.n_reads += 1
+        rid = f"r{self.n_reads}"
+        fut = asyncio.get_running_loop().create_future()
+        self.reads[rid] = fut
+        self.out({"type": "talker.read", "id": rid, "tool": tool, "args": args or {}})
+        try:
+            return await asyncio.wait_for(fut, timeout)
+        except asyncio.TimeoutError:
+            return {"ok": False, "error": "it took too long"}
+        finally:
+            self.reads.pop(rid, None)
+
+    def read_done(self, msg):
+        fut = self.reads.get(msg.get("id"))
+        if fut is not None and not fut.done():
+            fut.set_result(msg)
+
+
+# ---- its own tests: `python3 talker.py test` ----
+
+
+def _tests():
+    clock = [100.0]
+    g = Gate(["Chief", "Chief of staff"], now=lambda: clock[0])
+    assert g.check("a", "Chief, what's left on the board?") == "name"
+    assert g.check("a", "Cheap, can you hear me?") == "name", "what Whisper makes of it"
+    assert g.check("a", "The C.O.S. should run stand-up") == "name"
+    assert g.check("a", "Can you take the oldest one, Jake?") is None
+    assert g.check("a", "mischief managed") is None, "a whole word"
+    g.answered("a")
+    clock[0] += 5
+    assert g.check("a", "And the one after that?") == "follow"
+    assert g.check("b", "And the one after that?") is None, "someone else's follow-up needs the name"
+    clock[0] += 4
+    assert g.check("a", "And the one after that?") is None, "past the window"
+    g.ptt("b", "down")
+    assert g.check("b", "what's the plan") == "push"
+    g.ptt("b", "up")
+    clock[0] += 1
+    assert g.check("b", "what's the plan") == "push", "just after letting go"
+    clock[0] += 1
+    assert g.check("b", "what's the plan") is None
+    assert near("chief", "chiefs") and not near("chief", "thief s") and not near("cos", "cot")
+
+    assert decide("") is None and decide("N") is None and decide("NO") is None
+    assert decide("NO.") is False and decide("NO ") is False and decide("No") is None
+    assert decide("Not yet, the queue") is True, "a reply that starts with Not"
+    assert decide("Now that") is True and decide("Sure") is True and decide("I") is True
+    assert decide("I'm") is True
+    assert sentences("One. Two? Thr") == (["One.", "Two?"], "Thr")
+    assert speaker_of("auto", "kokoro:af_heart") is None, "no voice by default until Kokoro"
+    assert speaker_of("fake", None).name == "fake"
+    if not (sys.platform == "darwin" and shutil.which("say")):
+        assert speaker_of("say", None) is None, "no `say`: written only, never a failure"
+
+    async def run():
+        said = []
+        os.environ["ARUGULA_TALKER_FAKE_WORD"] = "chief"
+        t = Talker(
+            {"name": "Chief", "names": ["Chief of staff"], "character": "chr_1", "owner": "acc_a"},
+            FakeLlm(),
+            FakeSpeaker(),
+            said.append,
+        )
+        me = {"kind": "account", "id": "acc_a"}
+        jake = {"kind": "account", "id": "acc_j"}
+        await t.heard(jake, "Jake", "Did the export fix land?")
+        assert not said and not t.llm.prompts, "not for it: no LLM call"
+        await t.heard(me, "Aaron", "Chief, did it?")
+        assert len(t.llm.prompts) == 1
+        p = t.llm.prompts[0]
+        assert 'Jake: "Did the export fix land?"' in p and 'from Aaron (your owner):\n"Chief, did it?"' in p, p
+        line = said[-1]["item"]
+        assert said[-1]["type"] == "item" and line["speaker"] == {"kind": "character", "id": "chr_1"}
+        assert line["name"] == "Chief" and line["text"] == "I'm here. What do you need?"
+        assert t.history[-1] == ("Chief (you)", "I'm here. What do you need?")
+        # A follow-up inside the window reaches the LLM, which says NO.
+        await t.heard(me, "Aaron", "Thanks, good.")
+        assert len(t.llm.prompts) == 2 and len(said) == 1, "NO: nothing said"
+        # A tool call with no hook: it says it'll put it in the thread.
+
+        class ToolLlm(FakeLlm):
+            async def stream(self, prompt, tools=None):
+                yield "Let me look."
+                yield {"tool": "board_read", "args": {}, "id": "t1"}
+
+        t.llm = ToolLlm()
+        await t.heard(me, "Aaron", "Chief, what's on the board?")
+        assert said[-1]["item"]["text"] == f"Let me look. {LATER}", said[-1]
+        # Reads go up the pipe and come back by id.
+        task = asyncio.ensure_future(t.read("notes", {}))
+        await asyncio.sleep(0)
+        ask = said[-1]
+        assert ask == {"type": "talker.read", "id": "r1", "tool": "notes", "args": {}}, ask
+        t.read_done({"type": "talker.read.done", "id": "r1", "ok": True, "text": "Open items: none"})
+        assert (await task)["text"] == "Open items: none"
+
+        # A request to act goes up as talker.act, with the transcript's
+        # speaker (not the LLM's), and what the daemon answers is said.
+        os.environ["ARUGULA_TALKER_FAKE_ACT"] = "record"
+        t.llm = FakeLlm()
+        t.tools = [{"name": "notes"}, {"name": ACT}]
+        offered = []
+        orig = t.llm.stream
+
+        async def watching(prompt, tools=None):
+            offered.append([x["name"] for x in tools or []])
+            async for c in orig(prompt, tools):
+                yield c
+
+        t.llm.stream = watching
+        jake_turn = asyncio.ensure_future(t.heard(jake, "Jake", "Chief, record that we ship Thursday."))
+        for _ in range(50):
+            await asyncio.sleep(0)
+            if said and said[-1].get("type") == "talker.act":
+                break
+        up = said[-1]
+        assert up["type"] == "talker.act" and up["id"] == "a1", up
+        assert up["who"] == {"kind": "account", "id": "acc_j"} and up["name"] == "Jake", up
+        assert up["said"] == "Chief, record that we ship Thursday." and "ship Thursday" in up["request"], up
+        assert offered[-1] == [ACT], "no read hook: only act is offered"
+        t.act_done({"type": "talker.act.done", "id": "a1", "ok": True, "say": "I'll put that to Aaron to confirm on a card."})
+        await jake_turn
+        assert said[-1]["item"]["text"] == "I'll put that to Aaron to confirm on a card.", said[-1]
+
+        # A daemon that doesn't answer: it says it couldn't.
+        assert await t.act({"request": "x"}, timeout=0.01) == ACT_FAILED
+        assert not t.acts
+        # One that answers without a line: the same.
+        task = asyncio.ensure_future(t.act({"request": "x"}))
+        await asyncio.sleep(0)
+        t.act_done({"type": "talker.act.done", "id": said[-1]["id"], "ok": False, "say": "", "error": "no talker is on"})
+        assert await task == ACT_FAILED
+
+        # With a read hook, every tool is offered, and reads go to it.
+        async def hook(talker, call):
+            return f"read {call['tool']}"
+
+        t.on_tool = hook
+        assert [x["name"] for x in t.offered()] == ["notes", ACT]
+        assert await t.tool({"tool": "notes", "args": {}}) == "read notes"
+        os.environ.pop("ARUGULA_TALKER_FAKE_ACT")
+
+        # The session's reply is said at a gap, never over anyone.
+        clock = [0.0]
+        t2 = Talker({"name": "Chief", "character": "chr_1", "owner": "acc_a"}, FakeLlm(), FakeSpeaker(), said.append, now=lambda: clock[0])
+        t2.barge("acc_j")  # Jake is talking
+        task = asyncio.ensure_future(t2.later("Decision's in my notes. The card is up.", poll=0))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        n = len(said)
+        assert not task.done() and len(said) == n, "Jake is mid-turn"
+        t2.stopped("acc_j")
+        clock[0] += 0.5
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert not task.done(), "not a gap yet"
+        clock[0] += 0.6
+        assert await task is True
+        assert said[-1]["item"]["text"] == "Decision's in my notes. The card is up."
+        assert t2.history[-1] == ("Chief (you)", "Decision's in my notes. The card is up.")
+        # With no gap in time, it's left to the thread.
+        t2.barge("acc_j")
+        task = asyncio.ensure_future(t2.later("Never said.", wait=1.0, poll=0))
+        await asyncio.sleep(0)
+        clock[0] += 2
+        assert await task is False
+        assert said[-1]["item"]["text"] != "Never said."
+
+    asyncio.run(run())
+
+    async def text():
+        async def chunks(*cs):
+            for c in cs:
+                yield c
+
+        async def all_of(*cs):
+            return [c async for c in text_tools(chunks(*cs))]
+
+        call = await all_of("TO", "OL act ", '{"request": "Record that', ' we ship Thursday"}')
+        assert call == [{"tool": "act", "args": {"request": "Record that we ship Thursday"}, "id": "text_act"}], call
+        assert await all_of("T", "hat's done.") == ["That's done."], "a reply that starts like one"
+        assert await all_of("NO") == ["NO"]
+        assert await all_of("Sure. ", "TOOL act {}") == ["Sure. ", "TOOL act {}"], "only a whole reply is a call"
+        assert await all_of("TOOL act record it now") == [
+            {"tool": "act", "args": {"request": "record it now"}, "id": "text_act"}
+        ], "words for JSON are the request"
+        assert await all_of("TOOL notes") == [{"tool": "notes", "args": {}, "id": "text_notes"}]
+        assert await all_of("TOOL ", "!!") == [], "not a call: nothing said"
+        assert await all_of("TOOL") == ["TOOL"]
+        p = tools_prompt([{"name": "act", "description": "Hand it on.", "input_schema": {"properties": {"request": {"description": "What."}}}}])
+        assert '- act: Hand it on. Arguments: {"request": What.}' in p and "TOOL <name>" in p, p
+
+        # A talker on the CLI: the TOOL line becomes talker.act, never words.
+        class Cli(CliLlm):
+            def __init__(self, reply):
+                self.reply, self.prompts = reply, []
+
+            async def _stream(self, prompt):
+                self.prompts.append(prompt)
+                for i in range(0, len(self.reply), 5):
+                    yield self.reply[i : i + 5]
+
+        said = []
+        t = Talker({"name": "Chief", "character": "chr_1", "owner": "acc_a", "tools": [{"name": ACT}]}, Cli('TOOL act {"request": "file it"}'), None, said.append)
+        me = {"kind": "account", "id": "acc_a"}
+        turn = asyncio.ensure_future(t.heard(me, "Aaron", "Chief, file it."))
+        for _ in range(50):
+            await asyncio.sleep(0)
+            if said:
+                break
+        assert said[-1]["type"] == "talker.act" and said[-1]["request"] == "file it", said
+        assert "a question is answered in words, never with a tool" in t.llm.prompts[0]
+        t.act_done({"type": "talker.act.done", "id": said[-1]["id"], "ok": True, "say": "On it."})
+        await turn
+        assert said[-1]["item"]["text"] == "On it.", said[-1]
+
+    asyncio.run(text())
+    print("talker: ok")
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["test"]:
+    _tests()

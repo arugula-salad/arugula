@@ -117,6 +117,7 @@ test("a team's owner: a flat list; the roster, saying so when the hub's teams fa
   await expect(row(page, "labs")).toHaveAttribute("data-settings-summary", "1 set");
   await expect(labs.locator('[data-labs-flag="sandbox-providers"] select')).toHaveValue("off");
   await expect(labs.locator('[data-labs-flag="agent-delegation"]')).toHaveCount(0);
+  await expect(labs.locator('[data-labs-flag="call-transcriber"]')).toHaveCount(0);
   const sent: unknown[] = [];
   await page.route(/\/api\/flags$/, (r) =>
     r.request().method() === "POST"
@@ -192,6 +193,56 @@ test("Chat: a team's owner turns it on here, and a viewer reads it", async ({ pa
   const theirs = section(page, "team-chat").locator('[data-team-chat-on="tm_2"]');
   await expect(theirs).toBeDisabled();
   await expect(section(page, "team-chat")).toContainText("Its owners turn it on and off");
+});
+
+test("Calls: a team's owner turns calls and transcription on and off and keeps transcripts N days; nobody else sees it (Arugula #1924)", async ({ page }) => {
+  const calls = [
+    { key: "call_stt", value: "local", source: "default" },
+    { key: "call_transcript_days", value: null, source: "default" },
+    { key: "call_transcription", value: true, source: "default" },
+    { key: "calls", value: true, source: "default" },
+  ];
+  const sent: unknown[] = [];
+  await open(page, "/settings/team/tm_1/calls", {
+    hub: (p) =>
+      p.route(/\/api\/owners\/tm_1\/settings$/, (r) => {
+        if (r.request().method() !== "PUT") return json(r, calls);
+        const put = r.request().postDataJSON() as { key: string; value: unknown };
+        sent.push(put);
+        return json(r, { key: put.key, value: put.value, source: put.value === null ? "default" : "owner" });
+      }),
+  });
+  const s = section(page, "calls");
+  await expect(row(page, "calls")).toHaveAttribute("data-settings-summary", "On · Transcribed");
+  const stt = s.locator('[data-calls-stt="tm_1"]');
+  await expect(stt).toHaveValue("local");
+  await expect(stt.locator('option[value="cloud"]')).toHaveJSProperty("disabled", true);
+
+  await s.locator('[data-calls-keep="tm_1"]').selectOption("30");
+  await expect(row(page, "calls")).toHaveAttribute("data-settings-summary", "On · Transcribed · Kept 30 days");
+  await s.locator('[data-calls-transcription="tm_1"]').click();
+  await expect(row(page, "calls")).toHaveAttribute("data-settings-summary", "On · Not transcribed");
+  await expect(stt).toHaveCount(0);
+  await expect(s.locator('[data-calls-keep="tm_1"]')).toBeVisible();
+  await s.locator('[data-calls-on="tm_1"]').click();
+  await expect(row(page, "calls")).toHaveAttribute("data-settings-summary", "Off");
+  await expect(s.locator('[data-calls-transcription="tm_1"]')).toHaveCount(0);
+  await s.locator('[data-calls-on="tm_1"]').click();
+  await expect(s.locator('[data-calls-on="tm_1"]')).toBeChecked();
+  expect(sent).toEqual([
+    { key: "call_transcript_days", value: 30 },
+    { key: "call_transcription", value: false },
+    { key: "calls", value: false },
+    { key: "calls", value: null },
+  ]);
+
+  // Bakery's viewer, and a server without the keys: no Calls row.
+  await page.goto("/settings/team/tm_2");
+  await expect(row(page, "members")).toBeVisible();
+  await expect(row(page, "calls")).toHaveCount(0);
+  await page.goto("/settings/team/personal");
+  await expect(row(page, "machines")).toBeVisible();
+  await expect(row(page, "calls")).toHaveCount(0);
 });
 
 test("Just you: your machines in no team, and no roster", async ({ page }) => {

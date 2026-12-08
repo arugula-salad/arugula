@@ -11,6 +11,18 @@
   ],
   "out": [
     {
+      "match": "^/api/chat/rooms/\\{id\\}/call$",
+      "why": "A room's voice call is on the web first (Arugula #1921); native apps join once their call bar and its type come"
+    },
+    {
+      "match": "^/api/chat/rooms/\\{id\\}/call/characters(/|$)",
+      "why": "Adding a character to a call is on the web's call bar first (Arugula #2002), as the call is"
+    },
+    {
+      "match": "^/api/chat/rooms/\\{id\\}/summaries/",
+      "why": "A call summary's proposals are made on the web first (Arugula #1923), as calls are"
+    },
+    {
       "match": "/threads/{seq}/agents",
       "why": "The strip of a thread's agents is on the web for now (Arugula #646)"
     },

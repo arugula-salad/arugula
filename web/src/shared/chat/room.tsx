@@ -50,6 +50,7 @@ import { useChatShown } from "./shown";
 import { usePlatformApi, type PlatformApi } from "../platform-api";
 import { ReplyTag, setThreadNav, ThreadFooter } from "./thread-ui";
 import { AskMessage, askOfMessage } from "./ask-card";
+import { CallSummaryBody } from "./call-summary";
 import { answerVia, SaidAvatar, SaidHead, saidOf, SessionCardMessage, sessionOf } from "./session-card";
 import { dmLabel } from "./members";
 import { handled } from "./escape";
@@ -290,6 +291,7 @@ export function RoomBody({
   chip,
   embedded,
   still,
+  autofocus,
   target,
 }: {
   room: ChatRoom;
@@ -317,6 +319,9 @@ export function RoomBody({
   /** Its box to write in doesn't take focus: it was opened by a key that
    * moves through rooms (`j`, `k`), which the next press should reach. */
   still?: boolean;
+  /** Its box takes focus when it opens, on a phone and embedded too: it was
+   * opened to write in (Tell a board, Arugula #1819). */
+  autofocus?: boolean;
 }) {
   // Its own composer's handle: a drop on its list, a reply or a quote goes there, not to another room's on the page (Arugula #1645).
   const here = useComposeHandle();
@@ -533,7 +538,7 @@ export function RoomBody({
         </div>
         {error && <p class="thread-error">{error}</p>}
         {current.writable ? (
-          <RoomCompose room={current} phone={phone} quote={quote} setQuote={setQuote} setError={setError} name={name} editLast={lastOwn ? () => setEditing(lastOwn.seq) : undefined} still={embedded || still} target={target} />
+          <RoomCompose room={current} phone={phone} quote={quote} setQuote={setQuote} setError={setError} name={name} editLast={lastOwn ? () => setEditing(lastOwn.seq) : undefined} still={embedded || still} autofocus={autofocus} target={target} />
         ) : (
           <p class="thread-note" data-room-readonly>
             {readOnly(current)}
@@ -801,12 +806,17 @@ export function RoomMessage({
             }}
           />
         ) : (
-          m.text && <ChatMarkdown text={m.text} isMe={chat.isMe} landed={landed} machine={machineIcon} tag={tagged.tag} chip={chip} />
+          // A call's summary (Arugula #1923) draws from its fields.
+          m.summary ? (
+            <CallSummaryBody room={room} m={m} s={m.summary} />
+          ) : (
+            m.text && <ChatMarkdown text={m.text} isMe={chat.isMe} landed={landed} machine={machineIcon} tag={tagged.tag} chip={chip} />
+          )
         )}
         {m.edited !== null && !editing && <span class="thread-tag" title={new Date(m.edited).toLocaleString()}>(edited)</span>}
         <PinnedMark m={m} />
         <MessageFiles files={m.files} />
-        {!editing && m.text && <MessagePreviews room={room.id} seq={m.seq} text={m.text} mine={owned} linked={linked} />}
+        {!editing && m.text && !m.summary && <MessagePreviews room={room.id} seq={m.seq} text={m.text} mine={owned} linked={linked} />}
         {m.pane && <PaneChip pane={m.pane} quote={m.quote} />}
         {!m.pane && m.quote && (
           <div class="thread-quote">
@@ -1019,6 +1029,7 @@ export function RoomCompose({
   thread,
   threadAgents,
   still,
+  autofocus,
   target,
 }: {
   room: ChatRoom;
@@ -1036,6 +1047,8 @@ export function RoomCompose({
   threadAgents?: ChatThreadAgent[];
   /** Doesn't take focus when it opens (`RoomBody`'s `embedded`). */
   still?: boolean;
+  /** Takes focus when it opens, whatever `phone` and `still` say (`RoomBody`'s). */
+  autofocus?: boolean;
   /** The kit Composer's look, with this line under it (`RoomBody`'s `target`). */
   target?: string;
 }) {
@@ -1069,8 +1082,8 @@ export function RoomCompose({
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => keepDraft(key, text), [key, text]);
   useEffect(() => {
-    if (!phone && !still) input.current?.focus();
-  }, [phone, still]);
+    if (autofocus || (!phone && !still)) input.current?.focus();
+  }, [phone, still, autofocus]);
   useLayoutEffect(() => {
     const el = input.current;
     if (!el) return;

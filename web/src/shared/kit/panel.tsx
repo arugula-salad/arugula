@@ -115,6 +115,7 @@ export function Panel({
   onView,
   views = ["transcript", "terminal"],
   more,
+  tools,
   floors = true,
   back,
   above,
@@ -140,6 +141,8 @@ export function Panel({
   views?: readonly PanelView[];
   /** The head's ⋯: what else the tab does, out of the way (Restart). */
   more?: MenuItem[];
+  /** The place's own buttons in the head, before its ⋯ (a room's 📞). */
+  tools?: ComponentChildren;
   /** Whether it goes full screen (`f`). */
   floors?: boolean;
   /** Drilled into something (a thread): the way back, also Esc, and what
@@ -281,6 +284,7 @@ export function Panel({
               ))}
             </div>
           )}
+          {tools}
           {more?.length ? (
             <IconButton
               class="k-panel-tool"

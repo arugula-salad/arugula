@@ -872,6 +872,22 @@
     "ItemView": {
       "description": "`pr.get` and `issue.get`: the item, what happened to it, and its\nwaiting drafts. Metadata, as the mirror keeps it: bodies are M166's.",
       "properties": {
+        "body": {
+          "default": null,
+          "description": "A Plane item's description, as plain text, read from Plane now.\nEmpty for a PR or an issue: their bodies are M166's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "comments": {
+          "default": [],
+          "description": "A Plane item's newest comments, read from Plane now, oldest first\n(at most 20).",
+          "items": {
+            "$ref": "#/$defs/TrackerComment"
+          },
+          "type": "array"
+        },
         "drafts": {
           "items": {
             "$ref": "#/$defs/ForgeDraft"
@@ -889,7 +905,7 @@
         },
         "note": {
           "default": null,
-          "description": "What the mirror doesn't have of it: a Plane item's body and comments.",
+          "description": "What the answer couldn't give of it, such as a Plane item's body and\ncomments when Plane didn't answer.",
           "type": [
             "string",
             "null"
@@ -1302,6 +1318,43 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "TrackerComment": {
+      "description": "A comment on a Plane item, as plain text.",
+      "properties": {
+        "author": {
+          "description": "Who wrote it: their name in Plane, else Plane's id for them.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "body": {
+          "type": "string"
+        },
+        "created_at": {
+          "description": "Plane's times, in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "description": "Plane's id.",
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "body",
+        "created_at",
+        "updated_at"
+      ],
       "type": "object"
     },
     "TrackerFieldsQuery": {

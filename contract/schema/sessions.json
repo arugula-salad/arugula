@@ -22,6 +22,13 @@
           "description": "Its template's word.",
           "type": "string"
         },
+        "voice": {
+          "description": "Its owner's pick of its voice ([`CHARACTER_VOICE`], Arugula #2008);\nnone for its template's. The talker speaks with\n`Template::voice_of(voice)`. None from a control before it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "zone": {
           "description": "The zone the room serves: its project's owner, `team:…` or\n`account:…`.",
           "type": "string"
@@ -534,12 +541,19 @@
     "CharacterCredentialAsk": {
       "description": "[`CHARACTER_CREDENTIALS`]' body.",
       "properties": {
+        "call": {
+          "description": "A call's talker's credential (Arugula #2003): the room (or the\nobject, `iss_…`, whose thread it is) whose call the character\njoins. It may only read what the character may read in the zone,\npost in that room alone, and ask for that room's call token; every\nother call is refused ([`CHARACTER_READ_ONLY`]). It's minted for\nthe machine running one of the character's sessions in the zone.\nNone: a session's own credential, as before.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "character": {
           "description": "`chr_…`.",
           "type": "string"
         },
         "session": {
-          "description": "Its session's name, as its row has it: this machine leads the\ncharacter's room in the zone by it.",
+          "description": "Its session's name, as its row has it: this machine leads the\ncharacter's room in the zone by it. For a call's talker\n(`call`), a name of its own that leads no room (`Chief · call`).",
           "type": "string"
         },
         "zone": {
@@ -574,6 +588,42 @@
       "required": [
         "character",
         "zone"
+      ],
+      "type": "object"
+    },
+    "CharacterVoice": {
+      "description": "[`CHARACTER_VOICE`]'s body and answer.",
+      "properties": {
+        "voice": {
+          "description": "A voice id (`kokoro:af_heart`), or null for its template's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ChatAgent": {
+      "description": "The agent that wrote a message (M197): the machine whose grant it acted\nthrough, and its name now. The message's author is the machine's owner.",
+      "properties": {
+        "machine": {
+          "type": "string"
+        },
+        "machine_name": {
+          "type": "string"
+        },
+        "session": {
+          "description": "The session that posted, as its machine called it then (#429): an\nagent block's title, or the Claude Code session's name. Display\nonly; never what a permission rests on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "machine",
+        "machine_name"
       ],
       "type": "object"
     },
@@ -731,6 +781,17 @@
       "properties": {
         "account": {
           "type": "string"
+        },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatAgent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "In a thread's repliers: the agent that replied for `account`, so its\nface is the agent mark, not its person's picture (Arugula #2019). Its\nperson's own replies are a replier of their own. An older control\nleaves it out, and the replier reads as the person."
         },
         "dnd": {
           "default": false,
@@ -1106,6 +1167,13 @@
           "description": "Its template's word (`cos`): its title is the template's.",
           "type": "string"
         },
+        "voice": {
+          "description": "Its owner's pick of its voice ([`CHARACTER_VOICE`], Arugula #2008),\na voice id (`kokoro:af_heart`); none for its template's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "zone": {
           "description": "The zone its session for this project serves: the project's owner,\n`team:…` or `account:…`.",
           "type": "string"
@@ -1141,7 +1209,7 @@
       "description": "What an agent session asks its asker to approve (Arugula #1278): it\ndoes nothing itself. The proposal is an ask in their staff room\n(`via` `ask:prp_…`) that mentions them, so it's under Needs you and\npushed to their phone; **Approve** does it as them, through the same\npath their own press would take, and **Deny** drops it. Either way\n`ask.answered` tells the session. Chat never approves it.",
       "oneOf": [
         {
-          "description": "An agent session on one of the project's native issues, as\n**Agent on this** starts one: on the box the project's pool picks,\nin `repo` when it's given, told `prompt` (by default, to work on\nthe issue).",
+          "description": "An agent session on one of the project's native issues, as\n**Agent on this** starts one: on the box the project's pool picks,\nin `repo` when it's given, told `prompt` (by default, to work on\nthe issue). Or (Arugula #1857) on a Plane item of the project,\nnamed by `item`.",
           "properties": {
             "action": {
               "const": "start",
@@ -1154,7 +1222,15 @@
                 "null"
               ]
             },
+            "item": {
+              "description": "What control finds instead of `number` (Arugula #1857): a Plane\nitem, as `IDENT-N` in capitals (`ALL-2212`) or its `fi_…` id, or\na native issue by its `iss_…` id. None: the native issue\n`number`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "number": {
+              "description": "The native issue, `#N`. 0 with `item`: a control from before\n`item` finds no #0 and refuses the card, so it never starts on\nanother issue.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -1447,10 +1523,18 @@
       "description": "[`ChatProposal::issue`].",
       "properties": {
         "id": {
-          "description": "`iss_…`.",
+          "description": "`iss_…`; a Plane item's (`ident`) is its mirror's `fi_…`.",
           "type": "string"
         },
+        "ident": {
+          "description": "A Plane item (Arugula #1857): its `IDENT-N`, such as `ALL-2212`,\nwhich the card shows and the started agent works on. None: a\nnative issue.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "number": {
+          "description": "The native issue's number; a Plane item's is its sequence number\nin its Plane project (2212 of `ALL-2212`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"

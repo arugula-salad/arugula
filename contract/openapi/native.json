@@ -8359,6 +8359,203 @@
         ],
         "type": "object"
       },
+      "CallPause": {
+        "description": "Who paused or resumed a call's transcription, and when.",
+        "properties": {
+          "at": {
+            "description": "In ms since the epoch.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "by": {
+            "$ref": "#/components/schemas/CallSpeaker"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "by",
+          "name",
+          "at"
+        ],
+        "type": "object"
+      },
+      "CallProposal": {
+        "description": "Something said on a call that should be done (Arugula #1923): a\nperson makes it with one click, as themselves, or dismisses it.",
+        "properties": {
+          "at": {
+            "description": "When, in ms since the epoch.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "body": {
+            "default": "",
+            "description": "An issue's body, or why the ask is asked.",
+            "type": "string"
+          },
+          "done": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallProposalDone"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Made or dismissed, and by whom: control's, never the machine's."
+          },
+          "id": {
+            "description": "Its id within the summary: `p1`, `p2`…",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CallProposalKind"
+          },
+          "options": {
+            "description": "An ask's answers, as the call put them (at most four).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "said_by": {
+            "description": "Who said it should be done, by name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "An issue's title, or an ask's question.",
+            "type": "string"
+          },
+          "who": {
+            "description": "Whom an ask is for, as the call named them: a name, which the page\nmatches to a member.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title"
+        ],
+        "type": "object"
+      },
+      "CallProposalDone": {
+        "description": "What became of a [`CallProposal`].",
+        "properties": {
+          "at": {
+            "description": "In ms since the epoch.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "by": {
+            "description": "The account that clicked, and its name.",
+            "type": "string"
+          },
+          "item": {
+            "description": "What it made: an issue's `#N`, or the ask's row's.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "made": {
+            "description": "Made, or dismissed.",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "description": "Where that is, for a link.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "made",
+          "by",
+          "name",
+          "at"
+        ],
+        "type": "object"
+      },
+      "CallProposalKind": {
+        "description": "What a [`CallProposal`] would make.",
+        "oneOf": [
+          {
+            "const": "issue",
+            "description": "A native issue in the room's project.",
+            "type": "string"
+          },
+          {
+            "const": "ask",
+            "description": "A board ask on the row of the issue whose thread the room is: a\ndecision put to a person.",
+            "type": "string"
+          }
+        ]
+      },
+      "CallSpeaker": {
+        "description": "Whose a call's join is, as its token's metadata says (`kind` and `id`\nof [`ChatCallTicket`]'s metadata): `account` and the account, or\n`character` and the character. LiveKit vouches for it, since the token\nis control's.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
+      "CallSummaryTicket": {
+        "description": "What a machine summarises a call with: control's answer to the call's\n`last`, `ended` batch ([`CallTranscript::ended`]), carrying the\nwhole call's transcript, whichever machines posted it.",
+        "properties": {
+          "from": {
+            "description": "The call's first and last transcript posts.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "default": [],
+            "description": "What was said in them, oldest first, without deleted posts.",
+            "items": {
+              "$ref": "#/components/schemas/TranscriptItem"
+            },
+            "type": "array"
+          },
+          "ticket": {
+            "description": "Good for one [`CallSummary`] in the room, for a while. Opaque.",
+            "type": "string"
+          },
+          "to": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ticket",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
       "Category": {
         "description": "Where an item is in its own life, the same words for every source\n(Arugula #405): Plane's state groups, which a native issue's and a GitHub\nissue's open and closed map onto. A lane reads it: `completed` and\n`canceled` are Done, every other category is not.",
         "enum": [
@@ -8575,6 +8772,70 @@
         },
         "required": [
           "asks"
+        ],
+        "type": "object"
+      },
+      "ChatCallSummary": {
+        "description": "A call's summary ([`SUMMARY_VIA`], Arugula #1923): `text` has the same\nas Markdown, for agents and anything that doesn't draw it.",
+        "properties": {
+          "decisions": {
+            "default": [],
+            "description": "What was decided.",
+            "items": {
+              "$ref": "#/components/schemas/SummaryPoint"
+            },
+            "type": "array"
+          },
+          "ended_at": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "from": {
+            "default": 0,
+            "description": "The call's transcript posts, first and last\n([`CallSummaryTicket`]'s): control sets them from the ticket.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "people": {
+            "default": [],
+            "description": "Who spoke, by the names their joins were shown by, in the order\nthey first did.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "proposals": {
+            "default": [],
+            "description": "What someone said should be done: each a write a person on the\npage may make with one click, or dismiss. Never made by itself.",
+            "items": {
+              "$ref": "#/components/schemas/CallProposal"
+            },
+            "type": "array"
+          },
+          "questions": {
+            "default": [],
+            "description": "What was asked and not settled.",
+            "items": {
+              "$ref": "#/components/schemas/SummaryPoint"
+            },
+            "type": "array"
+          },
+          "started_at": {
+            "description": "When its first line started and its last ended, in ms since the\nepoch.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "to": {
+            "default": 0,
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "started_at",
+          "ended_at"
         ],
         "type": "object"
       },
@@ -9508,6 +9769,17 @@
             "format": "int64",
             "type": "integer"
           },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatCallSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A call's summary ([`SUMMARY_VIA`], Arugula #1923), with its\nproposals as they are now. `None` for any other message."
+          },
           "system": {
             "anyOf": [
               {
@@ -9539,6 +9811,13 @@
               }
             ],
             "description": "The thread of replies this message starts, once it has any."
+          },
+          "transcript": {
+            "description": "A call's transcript ([`TRANSCRIPT_VIA`], Arugula #1922): the batch's\nlines by speaker, and its pauses, for a page to draw. `text` has the\nsame as Markdown. Empty for any other message.",
+            "items": {
+              "$ref": "#/components/schemas/TranscriptItem"
+            },
+            "type": "array"
           },
           "via": {
             "description": "Posted for the author by a product (M237): a hud box's name, for a\nreview written there. Shown as \"<name> via <via>\". [`SYSTEM_VIA`]\nwith no author: a line the platform wrote (#122), shown apart, as\nplain text.",
@@ -9791,6 +10070,17 @@
           "account": {
             "type": "string"
           },
+          "agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatAgent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "In a thread's repliers: the agent that replied for `account`, so its\nface is the agent mark, not its person's picture (Arugula #2019). Its\nperson's own replies are a replier of their own. An older control\nleaves it out, and the replier reads as the person."
+          },
           "dnd": {
             "default": false,
             "description": "They've paused their notifications (do not disturb, #115): a moon\non their avatar. Only that it's on, never until when or why.",
@@ -9968,6 +10258,17 @@
       },
       "ChatPosted": {
         "properties": {
+          "call_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallSummaryTicket"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A call's `last`, `ended` transcript batch (Arugula #1923): what to\nsummarise it with, when there's a transcript. `None` anywhere else."
+          },
           "github": {
             "anyOf": [
               {
@@ -10385,6 +10686,17 @@
             "description": "A channel its team's owners archived: read, not written.",
             "type": "boolean"
           },
+          "call": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatRoomCall"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The room's voice call (Arugula #1921, aru-146): present where the\nreader may start or join one, so a page shows its call button only\nthen. Absent from a server without calls."
+          },
           "description": {
             "default": "",
             "type": "string"
@@ -10602,6 +10914,20 @@
           "machine_name",
           "powers"
         ],
+        "type": "object"
+      },
+      "ChatRoomCall": {
+        "description": "A room's voice call as the reader sees it ([`ChatRoom::call`]).",
+        "properties": {
+          "people": {
+            "default": [],
+            "description": "Who's in it now, by account, each once however many tabs or devices\nthey joined from. Empty: nobody's on a call here.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "ChatRoomChange": {
@@ -13353,6 +13679,17 @@
             "minimum": 0,
             "type": "integer"
           },
+          "plane_hint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaneHint"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A Plane item whose state disagrees with the row's work (Arugula\n#1857): Plane says started with nothing attached, or a PR merged\nwhile Plane still has it open. The cloud works it out; a reader\nshows it as a muted chip beside the row's note, never in its place."
+          },
           "provider": {
             "description": "`plane` for a tracker's item; absent for GitHub, native issues and runs.",
             "type": [
@@ -14067,6 +14404,29 @@
           }
         ]
       },
+      "PlaneHint": {
+        "description": "What a row's Plane item says that its work doesn't (Arugula #1857).\n`kind` is a string, not an enum, so a reader from before a new kind\nstill reads the board: it shows `text` for a kind it doesn't know.",
+        "properties": {
+          "kind": {
+            "description": "`nothing_attached` or `merged_open`.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The chip: `Plane says In Progress · nothing attached`.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Its hover: Plane's state and what's attached, `Plane: In Progress\n(started). Attached: nothing.`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "text",
+          "title"
+        ],
+        "type": "object"
+      },
       "Pointer": {
         "description": "What a row points at. `None` is free text. The ids are the platform's:\n`fi_…` (a mirrored PR or issue), `iss_…`, `run_…`, `hw_…`, `pdc_…` (a\nproject Doc).",
         "oneOf": [
@@ -14321,6 +14681,13 @@
           "template": {
             "description": "Its template's word (`cos`): its title is the template's.",
             "type": "string"
+          },
+          "voice": {
+            "description": "Its owner's pick of its voice ([`CHARACTER_VOICE`], Arugula #2008),\na voice id (`kokoro:af_heart`); none for its template's.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "zone": {
             "description": "The zone its session for this project serves: the project's owner,\n`team:…` or `account:…`.",
@@ -14631,10 +14998,18 @@
         "description": "[`ChatProposal::issue`].",
         "properties": {
           "id": {
-            "description": "`iss_…`.",
+            "description": "`iss_…`; a Plane item's (`ident`) is its mirror's `fi_…`.",
             "type": "string"
           },
+          "ident": {
+            "description": "A Plane item (Arugula #1857): its `IDENT-N`, such as `ALL-2212`,\nwhich the card shows and the started agent works on. None: a\nnative issue.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "number": {
+            "description": "The native issue's number; a Plane item's is its sequence number\nin its Plane project (2212 of `ALL-2212`).",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -17129,6 +17504,27 @@
         ],
         "type": "string"
       },
+      "SummaryPoint": {
+        "description": "One decision or open question in a [`ChatCallSummary`].",
+        "properties": {
+          "at": {
+            "description": "When it was said, in ms since the epoch: the line it came from.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
       "ThreadsUnread": {
         "description": "A room's unread followed-thread replies, and how many mention the reader\n([`ChatRooms::threads_by_room`]).",
         "properties": {
@@ -17167,6 +17563,87 @@
         "required": [
           "agent",
           "id"
+        ],
+        "type": "object"
+      },
+      "TranscriptItem": {
+        "description": "One thing in a call's transcript ([`CallTranscript`]).",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TranscriptLine",
+            "description": "Something one speaker said: one turn of theirs, transcribed from\ntheir own track.",
+            "properties": {
+              "kind": {
+                "const": "line",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "$ref": "#/components/schemas/CallPause",
+            "description": "Someone on the call paused transcription: from here until a\n`resumed`, nothing was heard.",
+            "properties": {
+              "kind": {
+                "const": "paused",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "$ref": "#/components/schemas/CallPause",
+            "description": "Someone resumed it.",
+            "properties": {
+              "kind": {
+                "const": "resumed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TranscriptLine": {
+        "description": "A turn on a call ([`TranscriptItem::Line`]).",
+        "properties": {
+          "at": {
+            "description": "When the turn started and ended, in ms since the epoch.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "end": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "The name their join was shown by.",
+            "type": "string"
+          },
+          "speaker": {
+            "$ref": "#/components/schemas/CallSpeaker"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "speaker",
+          "name",
+          "text",
+          "at",
+          "end"
         ],
         "type": "object"
       },
