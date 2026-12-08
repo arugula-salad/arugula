@@ -1883,6 +1883,21 @@ pub fn auth_header(keys: &DeviceKeys, method: &str, path_and_query: &str, body: 
 
 pub(crate) const AUTH: &str = "x-arugula-auth";
 
+/// What a control from before credentials gets for `a`: a session's calls
+/// go as the machine's, as before; a call's talker's are refused, since
+/// the machine's grants are more than its read-only credential's (Arugula
+/// #2004).
+fn old_control(a: &Acting) -> Result<Option<String>, CloudRefused> {
+    match a.call {
+        None => Ok(None),
+        Some(_) => Err(CloudRefused::Said {
+            status: 404,
+            said: "this Arugula cloud can't give a call's talker its read-only credential yet".into(),
+            reason: None,
+        }),
+    }
+}
+
 /// `req` with a character's credential (Arugula #1910), when it has one.
 fn with_character(req: reqwest::RequestBuilder, token: Option<&str>) -> reqwest::RequestBuilder {
     match token {
@@ -3631,7 +3646,7 @@ impl Control {
             return Ok(Some(t));
         }
         if self.credentials.old_control() {
-            return Ok(None);
+            return old_control(a);
         }
         let _one = self.credentials.minting.lock().await;
         if let Some(t) = self.credentials.fresh(a, now_ms()) {
@@ -3641,7 +3656,7 @@ impl Control {
             character: a.character.clone(),
             zone: a.zone.clone(),
             session: a.session.clone(),
-            call: None,
+            call: a.call.clone(),
         };
         let body = serde_json::to_vec(&ask).unwrap_or_default();
         let path = wire::sessions::CHARACTER_CREDENTIALS;
@@ -3668,7 +3683,7 @@ impl Control {
             Err(CloudRefused::Said { status: 404, reason: None, .. } | CloudRefused::OldControl) => {
                 info!("control has no character credentials yet: a character's calls go as this machine's");
                 self.credentials.found_old_control();
-                Ok(None)
+                old_control(a)
             }
             Err(CloudRefused::Said { status, said, reason }) => Err(CloudRefused::Said {
                 status,
@@ -5327,6 +5342,16 @@ pub(crate) mod tests {
     use arugula_e2e::{DeviceKeys, Kind};
 
     use super::*;
+
+    /// A control from before credentials: a session's calls go as the
+    /// machine's; a call's talker's never do (Arugula #2004).
+    #[test]
+    fn a_talker_is_never_sent_as_the_machine() {
+        let session = Acting { character: "chr_1".into(), zone: "team:t".into(), session: "S".into(), call: None };
+        assert!(matches!(old_control(&session), Ok(None)));
+        let talker = Acting { session: "Chief of staff · call".into(), call: Some("iss_1".into()), ..session };
+        assert!(matches!(old_control(&talker), Err(CloudRefused::Said { status: 404, .. })));
+    }
 
     #[test]
     fn a_files_name_is_the_ascii_one_control_gave() {

@@ -24,6 +24,7 @@
 mod agent_sessions;
 mod approvals;
 mod boards;
+pub mod call_pack;
 mod cloud;
 mod deploys;
 mod forge_ops;

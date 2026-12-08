@@ -1987,7 +1987,7 @@ impl ToolCall<'_, '_> {
         let block = self.caller.scope.block()?;
         let c = arugulad_base::characters::of_block(self.app, block).await?;
         let (character, zone) = c.row?;
-        Some(arugulad_base::acting::Acting { character, zone, session: c.session })
+        Some(arugulad_base::acting::Acting { character, zone, session: c.session, call: None })
     }
 
     async fn dispatch_as(&self, name: &str, mut args: Value) -> CallToolResult {
