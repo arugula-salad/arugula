@@ -118,7 +118,8 @@ the ✻ mark on a well. Its name is its label.
 `Panel` (`panel.tsx`): the agent panel on the right: its tabs (the chief of
 staff first, a visitor in italics with its ×), a head (who, its state, its
 rung, its machine; Transcript, or the chief of staff's Chat, or Terminal where
-the agent has a terminal; its ⋯; ⤢ the floor), the transcript or a well, and
+the agent has a terminal; the place's own `tools`, such as a room's 📞; its ⋯;
+⤢ the floor), the transcript or a well, and
 the composer, or a line saying why there's none. It owns its
 widths (420; `[` 320, `]` 600, `\` a strip), the floor (`f`, Esc) and `l`/`h`
 focus. Don't build a panel of your own: a place draws one with `usePanel()`,
