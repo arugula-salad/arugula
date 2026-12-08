@@ -538,10 +538,12 @@ test.describe("Board tags everywhere, agents by what they are (Arugula #1582)", 
 
   // Arugula #2019: a thread's faces draw an agent's reply under its mark, apart
   // from its person's own, in light and dark.
-  for (const scheme of ["light", "dark"] as const) {
+  for (const scheme of THEMES) {
     test(`a thread's repliers: an agent under its mark, its person under their picture (${scheme})`, async ({ page }) => {
-      await page.emulateMedia({ colorScheme: scheme });
+      await prepare(page);
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
       await open(page, `/p/${P}/chat/${AGENTS}`);
+      await settle(page);
       const faces = page.locator(`[data-room-view="${AGENTS}"] [data-thread-footer="2"] .thread-footer-faces > *`);
       await expect(faces).toHaveCount(3);
       // The newest first on the wire, drawn oldest first: the chief, Sam, Sam's issue agent.
@@ -549,7 +551,7 @@ test.describe("Board tags everywhere, agents by what they are (Arugula #1582)", 
       await expect(faces.nth(1)).not.toHaveClass(/by-agent/);
       await expect(faces.nth(2)).toHaveAttribute("data-agent-face", "✻");
       await expect(faces.nth(2).locator(".msg-avatar img")).toHaveCount(0);
-      await page.locator(`[data-room-view="${AGENTS}"] [data-thread-footer="2"]`).screenshot({ path: test.info().outputPath(`thread-faces-${scheme}.png`) });
+      await page.locator(`[data-room-view="${AGENTS}"] [data-msg="2"]`).screenshot({ path: test.info().outputPath(`thread-faces-${scheme}.png`) });
     });
   }
 
