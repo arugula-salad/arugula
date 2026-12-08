@@ -653,6 +653,28 @@ impl Real {
         }
     }
 
+    /// A command in the GitLab container, for a failure to say what GitLab
+    /// sees: its output, or why it couldn't run.
+    fn gl_exec(&self, cmd: &[&str]) -> String {
+        let Some(dir) = std::env::var_os("ARUGULA_TESTNET_FORGES") else { return "no stack dir".into() };
+        let compose = PathBuf::from(dir).join("../compose.yaml");
+        let out = Command::new("docker")
+            .args(["compose", "-f"])
+            .arg(&compose)
+            .args(["--profile", "gitlab", "exec", "-T", "gitlab"])
+            .args(cmd)
+            .output();
+        match out {
+            Ok(o) => format!(
+                "{} {}{}",
+                o.status,
+                String::from_utf8_lossy(&o.stdout).trim(),
+                String::from_utf8_lossy(&o.stderr).trim()
+            ),
+            Err(e) => format!("docker: {e}"),
+        }
+    }
+
     /// A real `glab` logged in as `user` with its token, as `glab auth
     /// login` leaves it; `false` when there's no glab here.
     fn glab_login(&self, dir: &Path, user: &str) -> bool {
@@ -827,7 +849,35 @@ fn gitlab_live_updates_make_a_real_hook_the_forge_delivers_to() {
     let log = || format!("; GitLab's delivery log: {:?}", gl.gl_deliveries(mr.project, hook));
     until_or("GitLab to deliver the note", 180, || delivered().is_some(), log);
     let e = delivered().unwrap();
-    assert_eq!(e["response_status"].to_string().trim_matches('"'), "200", "the daemon refused the delivery: {e}");
+    let status = e["response_status"].to_string().trim_matches('"').to_owned();
+    if status != "200" {
+        let url = hooks[0]["url"].as_str().unwrap();
+        let shown = |secs| {
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_secs(secs) {
+                if d.state(block)["pr"]["events"].as_array().unwrap().iter().any(|e| e["body"] == "via the hook") {
+                    return Some(t.elapsed());
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            None
+        };
+        let later = shown(30);
+        panic!(
+            "GitLab couldn't deliver: {status} at {}; from GitLab's container: {}; GitLab says: {}; \
+             the note on the block anyway: {later:?} (reads {reads} -> {}, polls {})",
+            e["created_at"],
+            gl.gl_exec(&["curl", "-sS", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}", "-X", "POST", url]),
+            gl.gl_exec(&[
+                "gitlab-rails",
+                "runner",
+                "WebHookLog.order(:id).last(3).each { |l| puts [l.response_status, l.internal_error_message, l.url].inspect }; \
+                 s = ApplicationSetting.current; puts [s.allow_local_requests_from_web_hooks_and_services, s.outbound_local_requests_allowlist].inspect",
+            ]),
+            d.state(block)["reads"],
+            d.state(block)["polls"],
+        );
+    }
     until_or(
         "the note through the hook",
         10,
