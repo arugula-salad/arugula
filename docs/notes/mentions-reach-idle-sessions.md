@@ -1,7 +1,7 @@
 ---
 section: Fixed
 title: Mentions say delivered only when a session took them
-line: A Claude Code session left idle for a day no longer stops hearing mentions while they say delivered. Its inbox hook now waits a week, and after that a mention says queued and waits on a card for you to deliver.
+line: A Claude Code session idle for over a day kept hearing nothing while its mentions said delivered. Now its inbox hook waits a week, and after that a mention says queued and waits on a card.
 headline: no
 ---
 Claude Code ended `arugula inbox` after its hook's timeout of a day, and an idle
