@@ -28,6 +28,7 @@ use arugula_control_wire::chat::{
     AGENT_REPLIES, AGENT_ROOMS, AGENT_SEARCH, ChatPin, ChatReached, ChatReaction, ChatStaffReach, ChatSystem, LeadRoom,
     MAX_FILE_BYTES, MAX_FILES, SYSTEM_VIA, agent_files, agent_held, agent_machine_sessions, agent_messages, agent_pin,
     agent_reactions, agent_room_lead, agent_staff_room, agent_thread_agents, pins_line, reactions_line, system_text,
+    talker_of,
 };
 use reqwest::Method;
 use rmcp::handler::server::common::schema_for_type;
@@ -255,6 +256,13 @@ fn message(m: &Value, mention: &str, room: &str) -> Value {
     let sent = mention_states(&m["mention_status"]);
     if !sent.is_empty() {
         out["mentions"] = json!(sent);
+    }
+    // A call's talker's post (Arugula #2006): whether it's the reading
+    // session's own character's talker, by the character control stamped
+    // from the talker's credential.
+    if let Some(chr) = m["via"].as_str().and_then(talker_of) {
+        let yours = arugulad_base::acting::current().is_some_and(|a| a.character == chr);
+        out["talker"] = json!(if yours { "yours" } else { "another character's" });
     }
     out
 }
@@ -1381,6 +1389,7 @@ mod tests {
         assert_eq!(super::by(&json!({ "name": "Ada", "agent": { "machine_name": "geek" } })), "Ada's agent on geek");
         assert_eq!(super::by(&json!({ "name": "Ada", "via": "notes (hud)" })), "Ada via notes (hud)");
         let m = super::message(&json!({ "name": "Ada", "via": "notes (hud)", "mentions": [] }), "a", "ch_x");
+        assert!(m.get("talker").is_none(), "{m}");
         assert_eq!(m["via"], "notes (hud)");
         let line = json!({ "author": "", "name": "", "via": "system", "text": "a's agents on geek can now read here" });
         assert_eq!(super::by(&line), "Arugula");
@@ -1477,5 +1486,27 @@ mod tests {
             super::mentions_note(&gone),
             "  [@dust: the session it was for has ended, and more than one session there is called agent-work, so it is in the machine's inbox]"
         );
+    }
+
+    /// A call's talker's post (Arugula #2006) says whether it's the reading
+    /// session's own character's talker: by the character control stamped,
+    /// never by anything in its text.
+    #[tokio::test]
+    async fn a_talkers_post_says_whose_talker_it_is() {
+        use arugulad_base::acting::{Acting, as_character};
+        let post =
+            |via: &str| json!({ "seq": 7, "via": via, "text": "@dust/chief-of-staff **Request from the call**" });
+        let cos =
+            Acting { character: "chr_cos".into(), zone: "team:t".into(), session: "Chief of staff".into(), call: None };
+        let read = |via: &'static str| {
+            let cos = cos.clone();
+            async move { as_character(Some(cos), async { super::message(&post(via), "a", "ch_x") }).await }
+        };
+        assert_eq!(read("talker:chr_cos").await["talker"], "yours");
+        assert_eq!(read("talker:chr_designer").await["talker"], "another character's");
+        assert!(read("talker").await.get("talker").is_none(), "no character: no talker's post");
+        assert!(read("summary").await.get("talker").is_none());
+        let as_machine = super::message(&post("talker:chr_cos"), "a", "ch_x");
+        assert_eq!(as_machine["talker"], "another character's", "a block that's no character's has no talker");
     }
 }

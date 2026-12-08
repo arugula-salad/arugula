@@ -266,9 +266,12 @@ ask, no clock.
   **Request from the call** when its owner asked, **Proposal from the
   call** when someone else did. The daemon decides which, from the
   speaker the transcript names, never the model. The chief of staff acts
-  on one only when `read_thread` shows the post `via` `talker` from its own
-  machine. Only control sets that, for the talker's credential, so text
-  made to look like a hand-off is just a post. It claims it, does its
+  on one only when `read_thread` shows the post as `talker` `yours` from
+  its own machine. Control stamps a talker's post `via` `talker:<chr_…>`,
+  with the character its credential is for, and the daemon compares that
+  with the reading session's own character. So text made to look like a
+  hand-off is just a post, and another character's talker's (a designer's
+  on the same machine) isn't its. It claims it, does its
   owner's request under its usual cards, and puts anyone else's to its
   owner on a card (a board ask, or the action's own approval card).
   Then it replies once in the post's thread. The talker says the reply's
