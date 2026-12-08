@@ -119,6 +119,8 @@ mod mention_card;
 #[cfg(unix)]
 mod mention_held;
 mod mention_merge;
+#[cfg(unix)]
+mod mention_restart;
 mod mention_tool_call;
 mod pane_asks;
 mod pipe;
