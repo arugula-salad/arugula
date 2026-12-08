@@ -124,7 +124,7 @@ pub async fn retry<Fut: Future<Output = Result<super::push::Pushed, String>>>(
         };
         let branch = l.branch.clone();
         update(&dir, id, |now| {
-            if pushed_now(now, keys, me, pushed).is_none() {
+            if !pushed_now(now, keys, me, pushed) {
                 return;
             }
             // As a turn reports its push: pushed, and where.

@@ -1597,16 +1597,14 @@ async fn step(app: &Arc<App>, id: &str, missing: &mut Option<std::time::Instant>
                 say(Box::new(move |now| {
                     now.turns_seen = Some(base);
                     if let Some(e) = api_error {
-                        let error = Some(e.clone());
-                        now.push(&k, &m, Kind::Error, State::Working, SessionDetail { error, ..Default::default() });
-                        now.error = Some(e);
+                        api_failed(now, &k, &m, e);
                     }
                     let pushed = pushed_now(now, &k, &m, pushed);
                     let w = r.and_then(|r| r.work);
                     let d = SessionDetail {
                         branch: Some(w.as_ref().map_or(branch, |w| w.branch.clone())),
                         head: w.as_ref().map(|w| w.head.clone()).filter(|h| !h.is_empty()),
-                        pushed,
+                        pushed: Some(pushed),
                         commits: w.as_ref().and_then(|w| w.commits.clone()).unwrap_or_default(),
                         diffstat: w.as_ref().and_then(|w| w.diffstat.clone()),
                         uncommitted: w.as_ref().map(|w| w.uncommitted_total),
@@ -1780,27 +1778,34 @@ fn turn_may_push(fix_owed: bool, finished: &Finished, review: bool, api_error: O
     !fix_owed && finished.may_push() && !review && api_error.is_none()
 }
 
-/// What a turn's push came to, for its report: `Some(true)` only when this
-/// turn moved the branch on GitHub. A branch already there, or nothing to
-/// push, is `None` (the report's `pushed` is left out, Arugula #975). A
-/// push that failed is the session's error, reported with its reason
-/// ([`retry`] tries again).
+/// A turn that ended in an API error failed: its reply is the session's
+/// error (Arugula #975).
+fn api_failed(now: &mut AgentSessionLedger, keys: &arugula_e2e::DeviceKeys, me: &str, error: String) {
+    let d = SessionDetail { error: Some(error.clone()), ..Default::default() };
+    now.push(keys, me, Kind::Error, State::Working, d);
+    now.error = Some(error);
+}
+
+/// What a turn's push came to, for its report: whether this turn moved the
+/// branch on GitHub. A branch already there (Arugula #975), or nothing to
+/// push, is `false`. A push that failed is the session's error, reported
+/// with its reason ([`retry`] tries again).
 fn pushed_now(
     now: &mut AgentSessionLedger,
     keys: &arugula_e2e::DeviceKeys,
     me: &str,
     pushed: Result<push::Pushed, String>,
-) -> Option<bool> {
+) -> bool {
     match pushed {
         Ok(push::Pushed::Now(head)) => {
             now.pushed_head = Some(head);
-            Some(true)
+            true
         }
-        Ok(push::Pushed::Already(_) | push::Pushed::Nothing) => None,
+        Ok(push::Pushed::Already(_) | push::Pushed::Nothing) => false,
         Err(why) => {
             let error = Some(format!("couldn't push {}: {why}", now.branch));
             now.push(keys, me, Kind::Error, State::Working, SessionDetail { error, ..Default::default() });
-            None
+            false
         }
     }
 }

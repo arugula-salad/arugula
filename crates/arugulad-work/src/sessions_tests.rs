@@ -791,8 +791,8 @@ fn said(dir: &Path, id: &str) -> Vec<(String, Option<String>, Option<bool>)> {
 }
 
 /// A turn whose push fails (a full disk, #842) says why, as the session's
-/// error, and is not pushed (#859). The turn's report that follows leaves
-/// `pushed` out; the retry's test below shows what clears it.
+/// error, and is not pushed (#859). The turn's report that follows carries
+/// `pushed: false`; the retry's test below shows what clears it.
 #[cfg(unix)]
 #[test]
 fn a_turn_whose_push_fails_is_unpushed_with_its_reason() {
@@ -802,7 +802,7 @@ fn a_turn_whose_push_fails_is_unpushed_with_its_reason() {
     let me = keys.id();
     let why = "git couldn't take the session's commits: fatal: write error: No space left on device";
     let (now, pushed) = update(&dir, &l.session, |now| pushed_now(now, &keys, &me, Err(why.into()))).unwrap();
-    assert_eq!(pushed, None);
+    assert!(!pushed);
     assert_eq!(now.pushed_head, None);
     assert_eq!(
         said(&dir, &l.session),
@@ -930,15 +930,15 @@ fn a_ledger() -> AgentSessionLedger {
 
 /// A turn's report says it pushed only when this turn moved the branch
 /// (Arugula #975): a head that was on GitHub already, or nothing to push,
-/// leaves `pushed` out, so the thread doesn't say "Pushed to …".
+/// is `pushed: false`, so the thread doesn't say "Pushed to …".
 #[test]
 fn a_turn_that_moved_nothing_reports_no_fresh_push() {
     let keys = arugula_e2e::DeviceKeys::generate();
     let me = keys.id();
     let mut l = a_ledger();
     l.pushed_head = Some("abc".into());
-    assert_eq!(pushed_now(&mut l, &keys, &me, Ok(push::Pushed::Already("abc".into()))), None);
-    assert_eq!(pushed_now(&mut l, &keys, &me, Ok(push::Pushed::Nothing)), None);
+    assert!(!pushed_now(&mut l, &keys, &me, Ok(push::Pushed::Already("abc".into()))));
+    assert!(!pushed_now(&mut l, &keys, &me, Ok(push::Pushed::Nothing)));
     assert_eq!(l.pushed_head.as_deref(), Some("abc"));
     assert!(l.events.is_empty(), "no error for either");
 }
@@ -948,7 +948,7 @@ fn a_turn_that_pushed_reports_the_push() {
     let keys = arugula_e2e::DeviceKeys::generate();
     let me = keys.id();
     let mut l = a_ledger();
-    assert_eq!(pushed_now(&mut l, &keys, &me, Ok(push::Pushed::Now("def".into()))), Some(true));
+    assert!(pushed_now(&mut l, &keys, &me, Ok(push::Pushed::Now("def".into()))));
     assert_eq!(l.pushed_head.as_deref(), Some("def"));
 }
 
@@ -963,6 +963,14 @@ fn a_turn_whose_reply_is_an_api_error_failed() {
     assert_eq!(api_error_of("Done. API Error: handled in the code."), None);
     assert_eq!(api_error_of(""), None);
     assert!(api_error_of(&format!("API Error: {}", "é".repeat(600))).unwrap().len() <= 512);
+
+    let keys = arugula_e2e::DeviceKeys::generate();
+    let me = keys.id();
+    let mut l = a_ledger();
+    api_failed(&mut l, &keys, &me, why.clone());
+    assert_eq!(l.error.as_deref(), Some(reply));
+    let d: SessionDetail = serde_json::from_str(&l.events.last().unwrap().report.detail).unwrap();
+    assert_eq!(d.error.as_deref(), Some(reply), "an error event carries the reply");
 
     let ended = seen(&json!({"status": "idle", "turns": 2}));
     assert!(turn_went(&ended, 1, None), "an ordinary turn ran");
