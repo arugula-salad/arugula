@@ -18,12 +18,14 @@ export interface CallPerson {
 
 /** Whose a participant is: an account, or a character (`agent`), as its
  * token's metadata says (#1920: `{"kind": "account" | "character", "id":
- * …}`). The identity is never parsed: one without metadata is a join of
- * its own. */
-export function whoseJoin(identity: string, metadata?: string): { id: string; agent: boolean } {
+ * …}`); or a machine's transcriber (`transcriber`, Arugula #1922), which is
+ * nobody in the call. The identity is never parsed: one without metadata
+ * is a join of its own. */
+export function whoseJoin(identity: string, metadata?: string): { id: string; agent: boolean; transcriber?: boolean } {
   if (metadata) {
     try {
       const m = JSON.parse(metadata) as { kind?: unknown; id?: unknown; account?: unknown };
+      if (typeof m.id === "string" && m.id && m.kind === "transcriber") return { id: m.id, agent: false, transcriber: true };
       if (typeof m.id === "string" && m.id && (m.kind === "account" || m.kind === "character")) return { id: m.id, agent: m.kind === "character" };
       if (typeof m.account === "string" && m.account) return { id: m.account, agent: false };
     } catch {
@@ -90,4 +92,39 @@ export function endedWords(reason: string | undefined): string | null {
     default:
       return "You were disconnected from the call.";
   }
+}
+
+/** The call's transcriber (Arugula #1922): a machine's worker that writes
+ * what's said into the thread. Its attributes say whether it's paused, and
+ * by whom. */
+export interface CallTranscriber {
+  identity: string;
+  name: string;
+  /** Who paused it: their name; null while it transcribes. */
+  pausedBy: string | null;
+}
+
+/** A transcriber's pause, from its attributes (`paused`, `paused_by`). */
+export function pausedBy(attributes: Record<string, string> | undefined): string | null {
+  if (!attributes?.paused) return null;
+  return attributes.paused_by || "someone";
+}
+
+/** One line of the live transcript: who said it, as the call shows them. */
+export interface CallLine {
+  id: string;
+  name: string;
+  me: boolean;
+  text: string;
+}
+
+/** How many lines the panel keeps: the thread has the rest. */
+export const LINES_KEPT = 50;
+
+/** `lines` with `line` added at the end, keeping the newest `LINES_KEPT`;
+ * a line sent again (its id) replaces the one before. */
+export function withLine(lines: CallLine[], line: CallLine): CallLine[] {
+  const next = lines.filter((l) => l.id !== line.id);
+  next.push(line);
+  return next.slice(-LINES_KEPT);
 }

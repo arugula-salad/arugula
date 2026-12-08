@@ -2,7 +2,7 @@
 // disconnect says why. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { endedWords, peopleOf, whoseJoin } from "../src/shared/chat/call-people.ts";
+import { endedWords, LINES_KEPT, pausedBy, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
 
 const meta = (kind, id) => JSON.stringify({ kind, id, zone: "team:tm_1", chat_room: "ch_1" });
 const join = (identity, name, metadata, more = {}) => ({ identity, account: whoseJoin(identity, metadata).id, agent: whoseJoin(identity, metadata).agent, name, me: false, muted: false, speaking: false, ...more });
@@ -37,4 +37,22 @@ test("a disconnect says why; leaving yourself says nothing", () => {
   assert.match(endedWords("DUPLICATE_IDENTITY"), /another tab or device/);
   assert.equal(endedWords("PARTICIPANT_REMOVED"), "You were removed from the call.");
   assert.match(endedWords(undefined), /disconnected/);
+});
+
+test("a transcriber is nobody in the call, and its attributes say who paused it (Arugula #1922)", () => {
+  assert.deepEqual(whoseJoin("transcriber:dust:00", JSON.stringify({ kind: "transcriber", id: "dust", owner: "acct_a", lease: "cwk_1" })), { id: "dust", agent: false, transcriber: true });
+  assert.equal(pausedBy(undefined), null);
+  assert.equal(pausedBy({ paused: "", paused_by: "" }), null);
+  assert.equal(pausedBy({ paused: "1", paused_by: "Jake" }), "Jake");
+  assert.equal(pausedBy({ paused: "1" }), "someone");
+});
+
+test("the live transcript keeps the newest lines, a line sent again once", () => {
+  let lines = [];
+  for (let i = 0; i < LINES_KEPT + 5; i++) lines = withLine(lines, { id: `seg_${i}`, name: "Sam", me: false, text: `line ${i}` });
+  assert.equal(lines.length, LINES_KEPT);
+  assert.equal(lines.at(-1).text, `line ${LINES_KEPT + 4}`);
+  lines = withLine(lines, { id: `seg_${LINES_KEPT + 4}`, name: "Sam", me: false, text: "again" });
+  assert.equal(lines.length, LINES_KEPT);
+  assert.equal(lines.at(-1).text, "again");
 });

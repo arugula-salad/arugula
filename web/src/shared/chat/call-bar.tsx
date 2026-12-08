@@ -4,6 +4,8 @@
 // A disconnect says why, with Rejoin; a browser holding the sound back gets
 // a button to play it. Away from the call's room, the bar is a dock on the
 // page (`CallDock`), so the call is never on without a way to leave it.
+// A transcribed call (Arugula #1922) shows its live transcript under the
+// bar, and anyone in it can pause and resume it for everyone.
 // The call itself is ./call's.
 
 import { useEffect } from "preact/hooks";
@@ -14,7 +16,7 @@ import { useBinding } from "../keys";
 import { useSubscribe } from "../ui/hooks";
 import { MicIcon, PhoneIcon, PhoneOffIcon } from "../ui/icons";
 import "./threads.css";
-import { currentCall, joinCall, leaveCall, rejoinCall, seeCallBanner, setCallMuted, startCallAudio, subscribeCall, type CallPerson, type CallState } from "./call";
+import { currentCall, joinCall, leaveCall, rejoinCall, seeCallBanner, setCallMuted, setTranscriptPaused, startCallAudio, subscribeCall, type CallPerson, type CallState } from "./call";
 
 /** Rooms whose bar is on screen now: the dock shows only for a call whose
  * room isn't. */
@@ -149,10 +151,16 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           ) : (
             PHASE[call.phase]
           )}
-          {call.transcribed && (
-            <span class="chat-call-transcribed m-meta" title="What's said on this call is written into the thread" data-call-transcribed>
-              ● Transcribed
+          {call.transcriber?.pausedBy ? (
+            <span class="chat-call-transcribed m-meta" title="Nothing said now is written into the thread" data-call-paused={call.transcriber.pausedBy}>
+              ⏸ Transcript paused by {call.transcriber.pausedBy}
             </span>
+          ) : (
+            call.transcribed && (
+              <span class="chat-call-transcribed m-meta" title="What's said on this call is written into the thread" data-call-transcribed>
+                ● Transcribed
+              </span>
+            )
           )}
         </span>
         <ul class="chat-call-people" aria-label="In the call" data-call-people={call.people.length}>
@@ -164,6 +172,16 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           {talking.length ? `${talking.map((p) => (p.me ? "You" : p.name)).join(", ")} talking` : ""}
         </span>
         <span class="chat-call-actions">
+          {on && call.transcriber && (
+            <Button
+              aria-pressed={!!call.transcriber.pausedBy}
+              title={call.transcriber.pausedBy ? "Write what's said into the thread again" : "Stop writing what's said into the thread, for everyone"}
+              data-call-pause={call.transcriber.pausedBy ? "paused" : "on"}
+              onClick={() => void setTranscriptPaused(!call.transcriber?.pausedBy)}
+            >
+              {call.transcriber.pausedBy ? "Resume transcript" : "Pause transcript"}
+            </Button>
+          )}
           <Button
             keys="u"
             aria-pressed={call.muted}
@@ -181,7 +199,32 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           </Button>
         </span>
       </div>
+      {on && call.transcriber && <CallTranscript call={call} />}
     </div>
+  );
+}
+
+/** The call's live transcript (Arugula #1922): what the transcriber heard
+ * since you joined, newest at the bottom and kept in view (drawn newest
+ * first, reversed); the thread has it all, in batches. Its few rules are
+ * inline: the CSS budget is at its ceiling. */
+const LINES_STYLE = { display: "flex", flexDirection: "column-reverse", maxHeight: "7.5em", overflowY: "auto", margin: "4px 0 0", padding: 0, listStyle: "none" } as const;
+function CallTranscript({ call }: { call: CallState }) {
+  return (
+    <details class="chat-call-transcript" open data-call-transcript={call.lines.length}>
+      <summary class="m-meta">Live transcript</summary>
+      {call.lines.length ? (
+        <ol class="chat-call-lines" style={LINES_STYLE} aria-live="polite">
+          {[...call.lines].reverse().map((l) => (
+            <li key={l.id} data-call-line={l.me ? "me" : l.name}>
+              <strong>{l.me ? "You" : l.name}:</strong> {l.text}
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p class="chat-call-lines m-meta">{call.transcriber?.pausedBy ? "Paused." : "Lines show here as people talk."}</p>
+      )}
+    </details>
   );
 }
 
