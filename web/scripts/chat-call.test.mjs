@@ -56,3 +56,19 @@ test("the live transcript keeps the newest lines, a line sent again once", () =>
   assert.equal(lines.length, LINES_KEPT);
   assert.equal(lines.at(-1).text, "again");
 });
+
+test("the add control offers only your own characters off the call: one by name, several in a menu", async () => {
+  const { addControl, onCall, pttPacket } = await import("../src/shared/chat/call-people.ts");
+  const chief = { key: "chr_1", name: "Chief", mine: true, on: false };
+  const scout = { key: "chr_2", name: "Scout", mine: true, on: false, cant: "its machine is offline" };
+  const theirs = { key: "chr_9", name: "Ava", mine: false, on: true };
+  assert.equal(addControl([]), null);
+  assert.equal(addControl([theirs]), null, "another's, on the call: nothing to add");
+  assert.deepEqual(addControl([chief, theirs]), { label: "Add Chief", menu: false, rows: [chief] });
+  assert.deepEqual(addControl([chief, scout]), { label: "Add a character", menu: true, rows: [chief, scout] });
+  assert.equal(addControl([{ ...chief, on: true }]), null, "already on");
+  assert.equal(onCall([chief, theirs]), theirs);
+  assert.equal(onCall([chief]), null);
+  assert.deepEqual(JSON.parse(pttPacket(true)), { state: "down" });
+  assert.deepEqual(JSON.parse(pttPacket(false)), { state: "up" });
+});
