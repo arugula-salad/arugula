@@ -207,6 +207,27 @@ esac
         if o.status.success() { Ok(out) } else { Err(format!("{}: {out}{err}", o.status)) }
     }
 
+    /// What the forge's container gets from a POST to `url`: the status, or
+    /// curl's error.
+    fn probe(&self, url: &str) -> Result<String, String> {
+        self.exec(&["curl", "-sS", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}", "-X", "POST", url])
+    }
+
+    /// The forge container's last lines of log.
+    fn logs(&self) -> String {
+        let Some(dir) = std::env::var_os("ARUGULA_TESTNET_FORGES") else { return "no stack dir".into() };
+        let compose = PathBuf::from(dir).join("../compose.yaml");
+        let o = Command::new("docker")
+            .args(["compose", "-f"])
+            .arg(&compose)
+            .args(["--profile", self.kind, "logs", "--no-color", "--tail", "30", self.kind])
+            .output();
+        match o {
+            Ok(o) => format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)),
+            Err(e) => format!("docker: {e}"),
+        }
+    }
+
     /// The hook base, or why a live test can't run here: skipped, loudly,
     /// rather than opening the door on every interface.
     fn hook_base_or_skip(&self, d: &Daemon) -> Option<String> {
@@ -635,9 +656,12 @@ fn forgejo_live_updates_make_a_real_hook_the_forge_delivers_to() {
         REVIEWER,
         Some(json!({ "body": "via the hook" })),
     );
-    until("the comment through the hook", 20, || {
-        d.state(block)["pr"]["events"].as_array().unwrap().iter().any(|e| e["body"] == "via the hook")
-    });
+    until_or(
+        "the comment through the hook",
+        20,
+        || d.state(block)["pr"]["events"].as_array().unwrap().iter().any(|e| e["body"] == "via the hook"),
+        || format!("; from Forgejo's container: {:?}; Forgejo's log: {:?}", fj.probe(url), fj.logs()),
+    );
     assert!(t.elapsed() < Duration::from_secs(20));
     assert!(d.state(block)["reads"].as_u64().unwrap() > reads);
     // Forgejo says the delivery went through.
@@ -948,7 +972,7 @@ fn gitlab_live_updates_make_a_real_hook_the_forge_delivers_to() {
     assert!(
         status == "200",
         "GitLab's delivery got {status}; from GitLab's container: {:?}; GitLab says: {:?}",
-        gl.exec(&["curl", "-sS", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}", "-X", "POST", url]),
+        gl.probe(url),
         gl.exec(&[
             "gitlab-rails",
             "runner",
