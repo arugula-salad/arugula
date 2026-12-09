@@ -3,7 +3,7 @@
 // switches read of the grants. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentLines, agentOwners, authorLabel, chipLabel, ciName, githubLogin, isSystemLine, cosMentions, machineHandle, machineMentions, sessionSlug, webhookName } from "../src/shared/chat/agents.ts";
+import { agentLines, agentOwners, authorLabel, chipLabel, ciName, githubLogin, isArugulaLine, isSystemLine, cosMentions, machineHandle, machineMentions, sessionSlug, webhookName } from "../src/shared/chat/agents.ts";
 import {
   blindLine,
   blindMachines,
@@ -378,6 +378,16 @@ test("a line the platform wrote isn't a person's", () => {
   assert.equal(authorLabel(line), "Arugula");
   assert.equal(isSystemLine(msg({ via: "notes" })), false);
   assert.equal(isSystemLine(msg({ author: "", name: "" })), false);
+});
+
+test("Arugula's own message is Arugula's, not a deleted account's (#2049)", () => {
+  const cleared = msg({ author: "", name: "", via: "arugula", text: "#2045 closed when its PR merged before you answered …" });
+  assert.equal(isArugulaLine(cleared), true);
+  assert.equal(isSystemLine(cleared), false, "drawn as a message, not a note");
+  assert.equal(authorLabel(cleared), "Arugula");
+  // A person's message posted from a product named arugula stays theirs.
+  assert.equal(isArugulaLine(msg({ author: "acc_1", name: "Alec", via: "arugula" })), false);
+  assert.equal(authorLabel(msg({ author: "", name: "" })), "a deleted account");
 });
 
 test("Work on boards is boards.write, issues.write and trackers.write together (#366)", () => {
