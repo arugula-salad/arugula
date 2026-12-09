@@ -72,7 +72,7 @@ import "./boards.css";
 import { StepsChart } from "./steps-view";
 import { takeChannel } from "./phone-channel";
 import { STEPS, groupFold, groupLaneFold, isFolded, laneFold, loadFolds, saveFolds, type Folds } from "./folds";
-import { PICK_DELAY_MS, planeHint, groupMove, PICK_LIMIT, GOAL_MAX, debounced, epicLine, groupLine, isCard, laneCount, marksOf, waitingOf, needsYou, pointerHref, pointerLabel, pointerText, pointerToSend, sections, sourceLine, sourceLinked, leftOutLine, stepActive, stepsOf, workLabel, rowRef, findLine, openPrs, needsFirst, DONE_SHOWN, tileState, tileMeta, liveInOf, liveSessions, firstLine, progressWords, deskLine, askNeed, type OpenPr, type BoardFilter, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, leadReachWords } from "./text";
+import { PICK_DELAY_MS, planeHint, groupMove, PICK_LIMIT, GOAL_MAX, debounced, epicLine, groupLine, isCard, laneCount, marksOf, waitingOf, needsYou, pointerHref, pointerLabel, pointerText, pointerToSend, sections, sourceLine, sourceLinked, leftOutLine, stepActive, stepsOf, workLabel, rowRef, findLine, openPrs, rowAgent, needsFirst, DONE_SHOWN, tileState, tileMeta, liveInOf, liveSessions, firstLine, progressWords, deskLine, askNeed, type OpenPr, type BoardFilter, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, leadReachWords } from "./text";
 import { IdChip } from "../kit/avatar";
 import { idStyle } from "../kit/identity";
 
@@ -672,7 +672,10 @@ export function BoardPanel({
     }
     if (p.kind === "run" && runTab && p.ref.startsWith("run_") && !p.offline) return runTab(p.ref);
     // A PR is its item block (Arugula #1629), the board's open one by its `fi_…`.
-    if (p.kind === "pr") return <PrPane project={view.board.project} item={p.ref} title={p.title} id={prOf(p.ref, prs)?.id} />;
+    if (p.kind === "pr") {
+      const pr = prOf(p.ref, prs);
+      return <PrPane project={view.board.project} item={p.ref} title={p.title} id={pr?.id} agent={pr && rowAgent(pr.row)} />;
+    }
     const r = p.kind === "card" ? rowOf(p.ref, view) : undefined;
     return r ? <Drawer place="column" r={r} platform={platform} close={() => closePane(p.id)} project={view.board.project} others={allRows} write={write} act={act} id={id} /> : null;
   };

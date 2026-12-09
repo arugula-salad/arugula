@@ -4035,7 +4035,11 @@ rerun: Rerun | null, drafts: Array<Draft>,
 /**
  * Line comments held for the next review (#1800), oldest first.
  */
-pending?: Array<Pending>, updated_ms: number, polls: number, 
+pending?: Array<Pending>, 
+/**
+ * Files marked viewed (Arugula #1789), each at its blob.
+ */
+viewed?: Array<Viewed>, updated_ms: number, polls: number, 
 /**
  * M40: pokes heard (webhooks through control or straight here).
  */
@@ -4084,7 +4088,12 @@ merge_styles?: Array<string>,
 /**
  * The agent that opened the PR is holding its merge (#495).
  */
-hold?: Hold, };
+hold?: Hold, 
+/**
+ * Why GitHub will or won't merge an open PR, and whether your approval
+ * counts (Arugula #1789). None until it's read, and on other forges.
+ */
+gate?: MergeGate, };
 
 /**
  * A body, a comment, a review's text or a review comment.
@@ -5561,6 +5570,45 @@ runs_note: string | null,
 ms: number | null, };
 
 /**
+ * What stands between an open PR and its merge, as GitHub's GraphQL says
+ * (Arugula #1789): the review decision, the merge state, the approvals
+ * the base branch's rules ask for (branch protection or rulesets), and
+ * whether the reader's approval would count toward them.
+ */
+export type MergeGate = { 
+/**
+ * GitHub's `reviewDecision`. None when no review is required.
+ */
+decision?: ReviewDecision, 
+/**
+ * GitHub's `mergeStateStatus`, lowercase: `behind`, `blocked`,
+ * `clean`, `dirty`, `draft`, `has_hooks`, `unknown` or `unstable`.
+ */
+state: string, 
+/**
+ * The approvals the rules ask for, the most any rule does; None when
+ * the reader can't see the rules (or there are none).
+ */
+needed?: number, 
+/**
+ * The approvals it has that count: the latest from people who can
+ * write to the repository.
+ */
+approvals: number, 
+/**
+ * The rules ask a code owner's approval.
+ */
+code_owners?: boolean, 
+/**
+ * The code owners still asked: logins, and teams as `org/slug`.
+ */
+owners?: Array<string>, 
+/**
+ * Whether the reader's approval would count.
+ */
+yours: YourApproval, };
+
+/**
  * `POST` [`PROJECT_DOC_MOVE`]: move a Doc written on the platform to `to`.
  */
 export type MoveProjectDoc = { 
@@ -6470,7 +6518,12 @@ status: string, add: number, del: number,
 /**
  * The forge sent no patch: binary, or too big.
  */
-big?: boolean, hunks: Array<PrHunk>, };
+big?: boolean, hunks: Array<PrHunk>, 
+/**
+ * Its blob at the head (Arugula #1789): a push that changes the file
+ * changes it, so Viewed lets go.
+ */
+sha?: string, };
 
 /**
  * `files`: what the pull request changes, at its head.
@@ -7285,6 +7338,11 @@ at: number,
  * The thread's first comment, for a reply.
  */
 reply_to?: number, url: string, };
+
+/**
+ * GitHub's `reviewDecision` on a pull request.
+ */
+export type ReviewDecision = "approved" | "changes_requested" | "review_required";
 
 export type ReviewEvent = "approve" | "request_changes" | "comment";
 
@@ -8721,6 +8779,11 @@ name: string, text: string,
 at: number, end: number, };
 
 /**
+ * A file of a PR marked viewed (Arugula #1789), at the blob it was.
+ */
+export type Viewed = { path: string, sha: string, };
+
+/**
  * One watch as a teammate sees it (Arugula #1036): whose agent waits, on
  * what, and until when. The session's name only as its owner's
  * `agent_sessions` setting shows it, asked of its machine (aru-133).
@@ -8898,6 +8961,11 @@ decisions: Array<string>,
  * is open.
  */
 pane: number | null, };
+
+/**
+ * Whether the reader's approval counts toward a PR's merge (Arugula #1789).
+ */
+export type YourApproval = "counts" | "not_owner" | "given" | "author" | "cant_write" | "unknown";
 
 /**
  * A project a zone read covered (Arugula #1912): its id and name, so each

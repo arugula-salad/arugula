@@ -19,7 +19,7 @@
 //! - **A `mentioned` event's actor is who was mentioned,** so it's kept as
 //!   the event's target, with no actor.
 
-use arugula_proto::forge::{PrFile, PrHunk, ReviewComment, Side};
+use arugula_proto::forge::{MergeGate, PrFile, PrHunk, ReviewComment, ReviewDecision, Side, YourApproval};
 use serde_json::{Value, json};
 
 use crate::{
@@ -441,6 +441,85 @@ pub fn review_comment(v: &Value) -> Option<ReviewComment> {
     })
 }
 
+/// GraphQL's answer to [`crate::Github::merge_gate`]'s read as what stands
+/// between the PR and its merge, and whether `me`'s approval would count
+/// (Arugula #1789). None when GitHub didn't say the PR.
+///
+/// The approvals needed are the most any rule asks: the base branch's
+/// protection or a ruleset's `pull_request` rule. Only writers' latest
+/// reviews count, as GitHub counts them. `me`'s approval counts unless
+/// they opened the PR, can't write to the repository (when the read was
+/// as them), or a code owner's is still needed from owners they aren't
+/// (nor in a team of).
+pub fn merge_gate(data: &Value, me: Option<&Me>) -> Option<MergeGate> {
+    let repo = &data["repository"];
+    let pr = &repo["pullRequest"];
+    let state = pr["mergeStateStatus"].as_str()?.to_ascii_lowercase();
+    let decision = match pr["reviewDecision"].as_str() {
+        Some("APPROVED") => Some(ReviewDecision::Approved),
+        Some("CHANGES_REQUESTED") => Some(ReviewDecision::ChangesRequested),
+        Some("REVIEW_REQUIRED") => Some(ReviewDecision::ReviewRequired),
+        _ => None,
+    };
+    let base = &pr["baseRef"];
+    let protection = &base["branchProtectionRule"];
+    let rules: Vec<&Value> = base["rules"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["type"] == "PULL_REQUEST")
+        .map(|r| &r["parameters"])
+        .collect();
+    let counts = protection["requiredApprovingReviewCount"]
+        .as_u64()
+        .filter(|_| protection["requiresApprovingReviews"] != false)
+        .into_iter()
+        .chain(rules.iter().filter_map(|p| p["requiredApprovingReviewCount"].as_u64()));
+    let needed = counts.max().map(|n| n as u32);
+    let code_owners =
+        protection["requiresCodeOwnerReviews"] == true || rules.iter().any(|p| p["requireCodeOwnerReview"] == true);
+    let owners: Vec<String> = pr["reviewRequests"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["asCodeOwner"] == true)
+        .filter_map(|r| {
+            let who = &r["requestedReviewer"];
+            who["login"].as_str().or(who["combinedSlug"].as_str()).map(str::to_owned)
+        })
+        .collect();
+    let approved_by: Vec<&str> = pr["latestOpinionatedReviews"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["state"] == "APPROVED")
+        .filter_map(|r| r["author"]["login"].as_str())
+        .collect();
+    let yours = match me.filter(|m| !m.login.is_empty()) {
+        None => YourApproval::Unknown,
+        Some(m) => {
+            let is =
+                |who: &str| who.eq_ignore_ascii_case(&m.login) || m.teams.iter().any(|t| t.eq_ignore_ascii_case(who));
+            let as_me = data["viewer"]["login"].as_str().is_some_and(|v| v.eq_ignore_ascii_case(&m.login));
+            let writes = repo["viewerPermission"].as_str().map(|p| matches!(p, "ADMIN" | "MAINTAIN" | "WRITE"));
+            if pr["author"]["login"].as_str().is_some_and(|a| a.eq_ignore_ascii_case(&m.login)) {
+                YourApproval::Author
+            } else if approved_by.iter().any(|a| a.eq_ignore_ascii_case(&m.login)) {
+                YourApproval::Given
+            } else if as_me && writes == Some(false) {
+                YourApproval::CantWrite
+            } else if !as_me || writes.is_none() {
+                YourApproval::Unknown
+            } else if code_owners && !owners.is_empty() && !owners.iter().any(|o| is(o)) {
+                YourApproval::NotOwner
+            } else {
+                YourApproval::Counts
+            }
+        }
+    };
+    Some(MergeGate { decision, state, needed, approvals: approved_by.len() as u32, code_owners, owners, yours })
+}
+
 /// One of `GET pulls/N/files`: its patch as the diff block's hunks
 /// (#1800). No `patch` is a binary file or one too big for GitHub to send.
 pub fn pr_file(v: &Value) -> PrFile {
@@ -823,5 +902,60 @@ mod tests {
         assert!(is_github_host("GitHub.com") && is_github_host("ssh.github.com") && !is_github_host("ghe.example.com"));
         assert_eq!(host_of_api("https://api.github.com"), "github.com");
         assert_eq!(host_of_api("https://ghe.example.com/api/v3"), "ghe.example.com");
+    }
+
+    /// Arugula #1789: what stands before a merge, and whether yours counts.
+    #[test]
+    fn why_it_wont_merge() {
+        use arugula_proto::forge::{ReviewDecision, YourApproval};
+        let data = |viewer: &str, perm: &str| {
+            json!({
+                "viewer": { "login": viewer },
+                "repository": { "viewerPermission": perm, "pullRequest": {
+                    "reviewDecision": "REVIEW_REQUIRED", "mergeStateStatus": "BLOCKED",
+                    "author": { "login": "jake" },
+                    "baseRef": {
+                        "branchProtectionRule": null,
+                        "rules": { "nodes": [
+                            { "type": "REQUIRED_STATUS_CHECKS", "parameters": {} },
+                            { "type": "PULL_REQUEST", "parameters": { "requiredApprovingReviewCount": 2, "requireCodeOwnerReview": true } },
+                        ] },
+                    },
+                    "reviewRequests": { "nodes": [
+                        { "asCodeOwner": true, "requestedReviewer": { "combinedSlug": "arugula-salad/core" } },
+                        { "asCodeOwner": false, "requestedReviewer": { "login": "sam" } },
+                    ] },
+                    "latestOpinionatedReviews": { "nodes": [
+                        { "state": "APPROVED", "author": { "login": "dana" } },
+                        { "state": "CHANGES_REQUESTED", "author": { "login": "lee" } },
+                    ] },
+                } },
+            })
+        };
+        let g = merge_gate(&data("alec", "WRITE"), Some(&me_as("alec", &["arugula-salad/core"]))).unwrap();
+        assert_eq!(g.decision, Some(ReviewDecision::ReviewRequired));
+        assert_eq!((g.state.as_str(), g.needed, g.approvals, g.code_owners), ("blocked", Some(2), 1, true));
+        assert_eq!(g.owners, ["arugula-salad/core"]);
+        assert_eq!(g.yours, YourApproval::Counts);
+        // Not in the owning team: counts toward the two, not as an owner's.
+        let you = |login: &str, perm: &str| merge_gate(&data(login, perm), Some(&me_as(login, &[]))).unwrap().yours;
+        assert_eq!(you("alec", "WRITE"), YourApproval::NotOwner);
+        assert_eq!(you("alec", "READ"), YourApproval::CantWrite);
+        assert_eq!(you("jake", "ADMIN"), YourApproval::Author);
+        assert_eq!(you("dana", "WRITE"), YourApproval::Given);
+        // Read as someone else (the App), so their permission isn't theirs.
+        let app = merge_gate(&data("arugula[bot]", "READ"), Some(&me_as("alec", &[]))).unwrap();
+        assert_eq!(app.yours, YourApproval::Unknown);
+        assert_eq!(merge_gate(&data("alec", "WRITE"), None).unwrap().yours, YourApproval::Unknown);
+        // Branch protection's count, when it's the larger; none said, none needed.
+        let mut d = data("alec", "WRITE");
+        d["repository"]["pullRequest"]["baseRef"] = json!({ "branchProtectionRule": { "requiresApprovingReviews": true, "requiredApprovingReviewCount": 3, "requiresCodeOwnerReviews": false } });
+        let g = merge_gate(&d, Some(&me_as("alec", &[]))).unwrap();
+        assert_eq!((g.needed, g.code_owners, g.yours), (Some(3), false, YourApproval::Counts));
+        d["repository"]["pullRequest"]["baseRef"] = Value::Null;
+        d["repository"]["pullRequest"]["reviewDecision"] = Value::Null;
+        let g = merge_gate(&d, None).unwrap();
+        assert_eq!((g.needed, g.decision), (None, None));
+        assert!(merge_gate(&json!({ "repository": { "pullRequest": null } }), None).is_none());
     }
 }
