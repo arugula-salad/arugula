@@ -317,6 +317,14 @@ test("a PR's file marked viewed folds and is counted, and can be unmarked", asyn
   await expect(el.locator("[data-files-viewed]")).toHaveText("1 of 2 files viewed");
   const kept = () => page.evaluate((b) => window.__arugula.client.request("POST", `/api/blocks/${b}/call/state`, {}).then((r) => r.json<{ viewed?: unknown }>()).then((v) => v.viewed), block);
   await expect.poll(kept).toEqual([{ path: "internal/url.go", sha: "blob1" }]);
+  // j moves to the next file not yet viewed, opening it; README.md is the only one.
+  const readme = el.locator('[data-file="README.md"]');
+  await readme.locator(".diff-file-head").click();
+  await expect(readme).not.toHaveClass(/open/);
+  await file.locator(".diff-file-head").focus();
+  await page.keyboard.press("j");
+  await expect(readme).toHaveClass(/open/);
+  await expect(readme.locator(".diff-file-head")).toBeFocused();
   await file.locator('[data-file-view="off"]').click();
   await expect(file).not.toHaveAttribute("data-viewed", "");
   await expect(el.locator("[data-files-viewed]")).toHaveCount(0);

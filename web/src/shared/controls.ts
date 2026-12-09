@@ -114,6 +114,8 @@ export const CONTROLS = {
   "forge.changes": { label: "Request changes", where: "workspace", verb: "decline", keys: both("key:x") },
   "forge.comment": { label: "Comment", where: "workspace", verb: "comment", keys: both("key:c") },
   "forge.merge": { label: "Merge…", where: "workspace", verb: "merge", keys: both("Shift+key:m"), hint: range("M") },
+  "forge.next-file": { label: "The next file you haven't viewed", where: "workspace", verb: "next", chip: "move", keys: both("key:j"), hint: jk },
+  "forge.prev-file": { label: "The file before you haven't viewed", where: "workspace", verb: "prev", keys: both("key:k") },
 
   // The agent panel
   "panel-focus": { label: "Focus the agent panel", where: "panel", verb: "panel", core: true, chip: "panel", keys: both("key:l") },

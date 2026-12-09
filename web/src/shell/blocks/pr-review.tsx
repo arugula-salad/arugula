@@ -8,7 +8,9 @@
 // out at once (`reply`); one on a line a later push changed is listed
 // after the file's hunks.
 
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { useBindings } from "../../shared/keys";
+import { control } from "../../shared/controls";
 import type { LineComment, Pending, PrFile, PrFiles, ReviewComment, ReviewEvent, ReviewThreads, Viewed } from "../../shared/proto";
 import { Hunks, type DiffFile, type Line } from "./diff";
 import { byDir, isViewed } from "./pr-files";
@@ -34,6 +36,8 @@ export interface ReviewSource {
   viewed: Viewed[];
   /** Mark a file viewed at its blob, or not; none: they can't here. */
   view?: (path: string, sha: string, on: boolean) => Promise<boolean>;
+  /** When the tab's keys (j, k) apply: focus is in its block. */
+  keysWhen?: () => boolean;
 }
 
 /** A thread: its first comment and the replies to it, oldest first. */
@@ -96,6 +100,26 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
     loadThreads();
   };
   useEffect(load, []);
+  // Arugula #1789: j and k (the keymap's next and previous) move to the
+  // next or previous file not yet viewed, in the order drawn, opening it.
+  const box = useRef<HTMLElement>(null);
+  const step = (by: 1 | -1) => {
+    if (!read || typeof read === "string") return;
+    const order = (byDir(read.files).length > 1 ? byDir(read.files).flatMap((g) => g.files) : read.files).filter((f) => !isViewed(f, src.viewed));
+    if (!order.length) return;
+    const here = (document.activeElement?.closest("[data-file]") as HTMLElement | null)?.dataset.file;
+    const at = order.findIndex((f) => f.path === here);
+    const to = order[at < 0 ? (by > 0 ? 0 : order.length - 1) : (at + by + order.length) % order.length]!;
+    const dir = to.path.slice(0, Math.max(to.path.lastIndexOf("/"), 0));
+    if (shut.has(dir)) setShut(new Set([...shut].filter((d) => d !== dir)));
+    setOpen(new Set([...open, to.path]));
+    requestAnimationFrame(() => {
+      const head = box.current?.querySelector<HTMLElement>(`[data-file="${CSS.escape(to.path)}"] > .diff-file-head`);
+      head?.focus();
+      head?.scrollIntoView({ block: "start" });
+    });
+  };
+  useBindings(src.keysWhen && read && typeof read !== "string" ? [{ ...control("forge.next-file"), when: src.keysWhen, run: () => step(1) }, { ...control("forge.prev-file"), when: src.keysWhen, run: () => step(-1) }] : [], [read, open, shut, src.viewed]);
   if (read === null) return <BlockLoading what="the changed files" />;
   if (typeof read === "string") return <BlockError title="Can't read the changed files" detail={read} retry={load} inline />;
   if (!read.files.length) return <EmptyState title="No files changed." why="The pull request changes nothing yet." />;
@@ -276,7 +300,7 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
   const groups = byDir(read.files);
   const viewedCount = read.files.filter((f) => isViewed(f, src.viewed)).length;
   return (
-    <section class="pr-files" data-pr-files>
+    <section class="pr-files" data-pr-files ref={box}>
       {viewedCount > 0 && <div class="diff-note" data-files-viewed>{`${viewedCount} of ${read.files.length} files viewed`}</div>}
       {groups.length > 1
         ? groups.map((g) => (
