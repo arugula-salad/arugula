@@ -1,7 +1,8 @@
 // A thread's call on the page (Arugula #1921): the 📞 in a room's head that
 // starts or joins its call, and the call bar under it: who's in it and who's
 // talking, mute, leave, "Transcribed", and on joining a banner saying so.
-// A disconnect says why, with Rejoin; a browser holding the sound back gets
+// A disconnect says why, with Rejoin, and so does a microphone that can't
+// open (Arugula #2041); a browser holding the sound back gets
 // a button to play it. Away from the call's room, the bar is a dock on the
 // page (`CallDock`), so the call is never on without a way to leave it.
 // A transcribed call (Arugula #1922) shows its live transcript under the
@@ -238,7 +239,7 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
             keys="u"
             aria-pressed={call.muted}
             disabled={!on}
-            title={call.noMic ? "No microphone: you're listening. Click to try again." : call.muted ? "Unmute" : "Mute"}
+            title={call.noMic ? `${call.noMic} You're listening.` : call.muted ? "Unmute" : "Mute"}
             data-call-mute={call.muted ? "muted" : "on"}
             onClick={() => void setCallMuted(!call.muted)}
           >
@@ -251,6 +252,11 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           </Button>
         </span>
       </div>
+      {on && call.noMic && (
+        <p class="chat-call-banner" role="alert" data-call-no-mic>
+          <span>{call.noMic} You can still hear the call.</span>
+        </p>
+      )}
       {failed && (
         <p class="chat-call-banner" role="alert" data-call-character-failed>
           <span>{failed}</span>
