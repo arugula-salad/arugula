@@ -321,7 +321,9 @@ let reopening = location.pathname === "/" && location.search === "";
 
 /** Keep where you are, per project (the switcher opens a project there);
  * and on opening the app, go to your last project's Overview once your prefs
- * and projects have loaded. With no project kept, the list stays. */
+ * and projects have loaded. With no project kept, your one project's
+ * Overview: a new account's, just signed in (Arugula #2077). With several,
+ * the list stays. */
 function useWhereIWas(r: Route) {
   useSubscribe(subscribeSeen);
   const ready = session.state === "ready";
@@ -331,12 +333,15 @@ function useWhereIWas(r: Route) {
     notePlace(r, path);
   }, [path]);
   useEffect(() => {
-    if (!reopening || r.page !== "home" || r.to || !ready || !seenReady()) return;
+    // No projects listed yet: wait for them rather than settle on the list.
+    if (!reopening || r.page !== "home" || r.to || !ready || !seenReady() || !session.projects.length) return;
     reopening = false;
-    const project = lastProject();
-    if (!project || !session.project(project)) return;
+    const kept = lastProject();
+    const only = session.projects.length === 1 ? session.projects[0]!.id : null;
+    const project = kept && session.project(kept) ? kept : only;
+    if (!project) return;
     go(pathOf({ page: "project", project }, names), true);
-  }, [r.page, ready, seenReady()]);
+  }, [r.page, ready, seenReady(), session.projects.length]);
 }
 
 /** The tab's title for the route (UI audit #159), as names arrive. */

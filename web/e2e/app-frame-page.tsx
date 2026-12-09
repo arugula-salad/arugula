@@ -48,7 +48,8 @@ window.fetch = async (input, init) => {
   if (url.pathname === "/api/projects")
     return json({
       me: { account: "acct_a", login: "sam", name: "Sam" },
-      projects: [
+      // Or the spec's own (`window.__projectList`), set before the page loads.
+      projects: (window as unknown as { __projectList?: unknown[] }).__projectList ?? [
         { id: "prj_aaaa0001", name: "Default", owner: { kind: "personal" }, team: null },
         { id: "prj_aaaa0002", name: "Arugula", owner: { kind: "team", id: "tm_1", name: "Arugula team" }, team: { id: "tm_1", name: "Arugula team", role: "owner", members: [{ account: "acct_a", name: "Sam", role: "owner" }, { account: "acct_b", name: "Jo", role: "editor" }] } },
         { id: "prj_aaaa0003", name: "Site", owner: { kind: "team", id: "tm_1", name: "Arugula team" }, team: null },
@@ -122,6 +123,8 @@ window.fetch = async (input, init) => {
 (window as unknown as { __chat: typeof chat }).__chat = chat;
 // A spec's projects, as the platform lists them (the staff tab says whose, #1909).
 (window as unknown as { __projects(p: unknown[]): void }).__projects = (p) => void (session.projects = p as typeof session.projects);
+// The projects asked again, as a change to them has the page do.
+(window as unknown as { __loadProjects(): Promise<void> }).__loadProjects = () => session.load();
 // A spec's Inbox (`/api/inbox` above), said as the stream says it changed.
 (window as unknown as { __inboxSay(items: InboxItem[]): void }).__inboxSay = (items) => {
   (window as unknown as { __inbox: InboxItem[] }).__inbox = items;
