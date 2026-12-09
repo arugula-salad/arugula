@@ -4,6 +4,7 @@
 #   "livekit==1.2.1",
 #   "livekit-agents==1.9.1",
 #   "livekit-plugins-silero==1.9.1",
+#   "livekit-plugins-turn-detector==1.9.1",
 #   "numpy>=2,<3",
 #   "mlx-whisper==0.4.3; sys_platform == 'darwin' and platform_machine == 'arm64'",
 #   "faster-whisper==1.2.1; sys_platform != 'darwin' or platform_machine != 'arm64'",
@@ -59,7 +60,8 @@ transcript goes on either way. `talker.voice` {voice} (#2057) is its
 owner's new pick: its next line is in it. Its own track isn't transcribed: it writes
 its lines itself. It answers a person's whole turn, not each line: it
 holds their lines until they've been quiet a while (`Talker.hear_line`,
-#2059). Push-to-ask is a person's data packet on `ptt`. While
+#2059), longer when LiveKit's text turn model (`livekit-plugins-turn-detector`,
+loaded as the first talker comes on, #2068) or `dangling` says they're mid-thought. Push-to-ask is a person's data packet on `ptt`. While
 transcription is paused, the talker hears nothing either: the call so far
 that it keeps (#2007) only says there was a pause.
 """
@@ -247,6 +249,7 @@ class Transcriber:
         self.segment = 0
         self.busy = False  # a turn is being transcribed
         self.talker = None  # a character's talker, when one is on
+        self.eou = talking.Eou()  # its talkers' turn model (#2068), loaded once a worker
         self.next_voice = None  # a `talker.voice` that came while it joined
 
     def names(self):
@@ -410,6 +413,13 @@ class Transcriber:
             talking.speaker_of(start.get("speaker") or "auto", start.get("voice")),
             say,
         )
+        if self.eou.loading is None:
+            # The turn model (#2068) loads as the first talker comes on,
+            # never for a call with none (it's ~400 MB), and nothing waits
+            # for it: a turn before it's ready, or with none, is
+            # `dangling`'s alone. Later talkers on the call share it.
+            self.eou.loading = asyncio.ensure_future(self.eou.load())
+        t.eou = self.eou
         await t.join(start["url"], start["token"])
         for n in [start.get("name"), *start.get("names", [])]:
             if n and n not in self.hint:
@@ -586,7 +596,9 @@ def _tests():
     assert heard(noise, hint) == ""
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and sys.argv[1:] == ["eou"]:
+    talking._eou_tests()  # the turn model, with the worker's own packages (#2068)
+elif __name__ == "__main__":
     try:
         asyncio.run(main())
     except Exception as e:

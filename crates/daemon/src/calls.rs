@@ -954,6 +954,39 @@ mod tests {
         );
     }
 
+    /// The talker's turn model (Arugula #2068), with the worker's own
+    /// packages, as `uv` runs it under launchd: a bare `PATH` and `HOME`.
+    /// It loads (fetching it the first time), calls #2064's lines as they
+    /// are with `dangling`, and guesses in milliseconds. Ignored, as it
+    /// fetches the worker's packages and the model: `cargo test -p
+    /// arugula-daemon the_turn_model -- --ignored`.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "fetches the worker's packages and the turn model"]
+    fn the_turn_model_hears_the_spikes_lines() {
+        let Some(uv) = uv() else { return };
+        let dir = std::env::temp_dir().join(format!("arugula-eou-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("talker.py"), TALKER).unwrap();
+        std::fs::write(dir.join("transcriber.py"), SCRIPT).unwrap();
+        let out = std::process::Command::new(uv)
+            .args(["run", "--quiet", "--script"])
+            .arg(dir.join("transcriber.py"))
+            .arg("eou")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .env("HOME", std::env::var_os("HOME").unwrap_or_default())
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     /// What the talker a real `talker.start` for the chief of staff begins
     /// says to `lines`, each its owner's (`talker.py talk`), with its
     /// environment cleared but a bare `PATH`, as launchd runs the daemon,
