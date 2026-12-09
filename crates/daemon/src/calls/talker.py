@@ -422,6 +422,15 @@ async def spoken(chunks):
     are. Every other line is dropped, and one with a NO in it (`says_no`)
     comes as `NO_LINE`, so a reply with no `SAY` line says nothing."""
     line, state = "", "head"  # head: not known yet; say; skip
+    marked = unmarked = 0  # lines said, and characters of lines dropped (not a NO)
+
+    def dropped(line):
+        nonlocal unmarked
+        if says_no(line):
+            return True
+        unmarked += len(line.strip())
+        return False
+
     async for c in chunks:
         if isinstance(c, dict):
             yield c
@@ -429,8 +438,9 @@ async def spoken(chunks):
         for piece in re.split(r"(\n)", c):
             if piece == "\n":
                 if state == "say":
+                    marked += 1
                     yield " "
-                elif says_no(line):
+                elif dropped(line):
                     yield NO_LINE
                 line, state = "", "head"
                 continue
@@ -447,8 +457,14 @@ async def spoken(chunks):
                         yield head[m.end() :]
                 elif not (SAY_LINE + " ").startswith(head) and not (SAY_LINE + "**").startswith(head):
                     state = "skip"
-    if state != "say" and says_no(line):
+    if state == "say":
+        marked += 1
+    elif dropped(line):
         yield NO_LINE
+    if unmarked:
+        # Its length only, never its words: how often an answer goes
+        # unsaid for want of its SAY.
+        log(f"unmarked reply: not said ({unmarked} characters{', beside a SAY line' if marked else ''})")
 
 
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
