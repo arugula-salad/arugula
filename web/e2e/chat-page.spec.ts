@@ -44,7 +44,7 @@ test.describe("computer", () => {
     await expect(issue.locator("[data-proposal-make]")).toHaveText("Make this issue in Arugula");
     // A channel has no board row for an ask, so control says Sam can't make
     // it: plain text, never a button that can only fail (Arugula #2067).
-    await expect(ask).toHaveAttribute("data-proposal-plain", "");
+    await expect(ask).toHaveAttribute("data-proposal-plain", "true");
     await expect(ask).toContainText("Do we need a flag?");
     await expect(ask.locator("[data-proposal-make], [data-proposal-dismiss]")).toHaveCount(0);
     expect(await page.evaluate(() => window.__fx.proposed)).toEqual([]);
