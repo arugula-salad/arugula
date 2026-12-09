@@ -60,9 +60,10 @@ transcript goes on either way. `talker.voice` {voice} (#2057) is its
 owner's new pick: its next line is in it. Its own track isn't transcribed: it writes
 its lines itself. It answers a person's whole turn, not each line: it
 holds their lines until they've been quiet a while (`Talker.hear_line`,
-#2059), longer when LiveKit's text turn model (`livekit-plugins-turn-detector`,
-loaded as the first talker comes on, #2068) or `dangling` says they're mid-thought. Push-to-ask is a person's data packet on `ptt`. While
-transcription is paused, the talker hears nothing either: the call so far
+#2059), longer when `dangling` or LiveKit's text turn model
+(`livekit-plugins-turn-detector`, loaded as the first talker comes on,
+#2068) says they're mid-thought. Push-to-ask is a person's data packet on
+`ptt`. While transcription is paused, the talker hears nothing either: the call so far
 that it keeps (#2007) only says there was a pause.
 """
 
