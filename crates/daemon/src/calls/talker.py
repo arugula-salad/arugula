@@ -5,9 +5,10 @@ The transcriber hears each person's turns and transcribes them once; with a
 talker on, each finished line also goes to `Talker.hear_line`, which holds
 it until its speaker has been quiet for the turn's wait (`TURN_WAIT_S`,
 longer for a line that stops mid-thought: `dangling`, #2059, or LiveKit's
-turn model, `Eou`, #2068), joined with what they say next, then hears the whole turn (`Talker.heard`). The talker joins
-the call a second time, with the character's own token, only to speak (and
-to be seen by its name), and:
+turn model, `Eou`, #2068), joined with what they say next, then hears the
+whole turn (`Talker.heard`). The talker joins the call a second time,
+with the character's own token, only to speak (and to be seen by its
+name), and:
 
 - **speaks only when addressed** (#1900's approach (d)): its spoken name,
   fuzzily (`Gate`); the same speaker again within `FOLLOWUP_S` of its
@@ -267,9 +268,8 @@ class Eou:
 
     The worker loads it once, as its first talker comes on (`load`), never
     on a turn: the weights come from Hugging Face once, then from its
-    cache (~1 s to load).
-    Until it's loaded, or if it can't be, `dangling` decides alone, and
-    the log says why once."""
+    cache (~1 s to load). Until it's loaded, or if it can't be, `dangling`
+    decides alone, and the log says why once."""
 
     def __init__(self):
         self.model = None
@@ -2748,21 +2748,21 @@ JAKE_REST = "That he can try with calls now with the latest updates."
 
 # The spike's (#2064) 15 lines, with what each truly is (True: mid-thought,
 # more was coming), the talker's line before it if any, and the turn model's
-# chance it's over as measured then (`livekit/turn-detector` v1.2.2-en).
+# chance it's over (`livekit/turn-detector` v1.2.2-en, measured on dust).
 EOU_LINES = [
     (CUT_OFF, True, None, 0.687),
     (CUT_OFF_REST, True, None, 0.445),
     (JAKE_ASK, False, None, 0.837),
-    (f"{JAKE_ASK} {JAKE_REST}", False, None, 0.9),
+    (f"{JAKE_ASK} {JAKE_REST}", False, None, 0.820),
     ("I guess maybe just how long you wait before", True, None, 0.016),
     ("So, um.", True, None, 0.381),
     ("Check the board and", True, None, 0.0),
-    ("I've seen it before.", False, None, 0.5),
-    ("What's it for?", False, None, 0.9),
-    ("Chief, are you there?", False, None, 0.94),
-    ("Chief, what's left on the board?", False, None, 0.9),
-    ("I think so.", False, None, 0.06),
-    ("Yeah.", False, "Want me to file it?", 0.9),
+    ("I've seen it before.", False, None, 0.036),
+    ("What's it for?", False, None, 0.935),
+    ("Chief, are you there?", False, None, 0.769),
+    ("Chief, what's left on the board?", False, None, 0.740),
+    ("I think so.", False, None, 0.064),
+    ("Yeah.", False, "Want me to file it?", 0.331),
     ("My number is five five five one two", True, None, 0.051),
     ("Chief can you check", True, None, 0.004),
 ]
