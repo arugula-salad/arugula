@@ -232,7 +232,8 @@ const messages: Record<string, ChatMessage[]> = {
   ],
   // A call's transcript and its summary (Arugula #1923), posted for Sam by
   // their machine: what was decided, what's open, and two proposals, one
-  // an ask, which a channel has no row for.
+  // an ask, which a channel has no row for. A third was filed by Chief
+  // while the call ran, and it answered a question (Arugula #2060).
   ch_00000004: [
     msg(1, "Sam", "**Jake:** Ship it Thursday.\n\n**Sam:** Agreed. Jake, file an issue to write the notes.", { agent: agent("transcriber"), via: "transcript" }),
     msg(2, "Sam", "**Call summary** · Jake, Sam", {
@@ -245,10 +246,21 @@ const messages: Record<string, ChatMessage[]> = {
         ended_at: T0 + 14 * 60_000,
         people: ["Jake", "Sam"],
         decisions: [{ text: "Ship it Thursday.", at: T0 }],
-        questions: [{ text: "Who tells support?" }],
+        questions: [
+          { text: "Who tells support?" },
+          { text: "How long is the window?", answered: { kind: "issue", item: "#58", url: "/issues/iss_58", title: "Play a tone when Chief joins: 8 s", by: "Chief", at: T0 + 60_000 } },
+        ],
         proposals: [
           { id: "p1", kind: "issue", title: "Write the release notes", body: "For Thursday's release.", said_by: "Sam" },
           { id: "p2", kind: "ask", title: "Do we need a flag?", body: "", who: "Mira", options: ["Yes", "No"], said_by: "Jake" },
+          {
+            id: "p3",
+            kind: "issue",
+            title: "Play a tone when Chief joins",
+            body: "",
+            said_by: "Sam",
+            done: { made: true, by: "", name: "Chief", at: T0 + 60_000, item: "#58", url: "/issues/iss_58", already: true },
+          },
         ],
       },
     }),

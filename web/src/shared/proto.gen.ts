@@ -1380,6 +1380,42 @@ character: string, };
 export type CallCharacters = { characters: Array<CallCharacter>, };
 
 /**
+ * One thing done while a call ran (Arugula #2060), in its room or its
+ * room's project, as control saw it.
+ */
+export type CallMade = { kind: CallMadeKind, 
+/**
+ * An issue's `#N`, or an ask's row's item. None for a post.
+ */
+item?: string, 
+/**
+ * A post's seq in the room.
+ */
+seq?: number, 
+/**
+ * Where an issue or an ask is, for a link.
+ */
+url?: string, 
+/**
+ * An issue's title, an ask's question (and its answer), or a post's
+ * text, clipped.
+ */
+title: string, 
+/**
+ * Who did it, by name.
+ */
+by: string, 
+/**
+ * In ms since the epoch.
+ */
+at: number, };
+
+/**
+ * What a [`CallMade`] is.
+ */
+export type CallMadeKind = "issue" | "ask" | "answer" | "post";
+
+/**
  * Who paused or resumed a call's transcription, and when.
  */
 export type CallPause = { by: CallSpeaker, name: string, 
@@ -1423,7 +1459,9 @@ said_by?: string,
  */
 at?: number, 
 /**
- * Made or dismissed, and by whom: control's, never the machine's.
+ * Made or dismissed, and by whom: control's, never the machine's,
+ * save that a machine may say it was done during the call (`already`,
+ * one of its [`CallSummaryTicket::made`]), which control checks.
  */
 done?: CallProposalDone, };
 
@@ -1450,7 +1488,14 @@ item?: string,
 /**
  * Where that is, for a link.
  */
-url?: string, };
+url?: string, 
+/**
+ * It was there already (Arugula #2060), so nothing new was made:
+ * done during the call (the summary came with it so), or found when
+ * someone clicked Make. `item` and `url` are what was there; `by` is
+ * empty when it was done during the call.
+ */
+already?: boolean, };
 
 /**
  * What a [`CallProposal`] would make.
@@ -1482,7 +1527,13 @@ from: number, to: number,
 /**
  * What was said in them, oldest first, without deleted posts.
  */
-items: Array<TranscriptItem>, };
+items: Array<TranscriptItem>, 
+/**
+ * What was done while the call ran, oldest first (Arugula #2060), so
+ * the summary marks a proposal that's already done, or a question
+ * that's answered, instead of proposing it again.
+ */
+made?: Array<CallMade>, };
 
 /**
  * A person's note asking an agent to change its draft.
@@ -8240,7 +8291,13 @@ export type SummaryPoint = { text: string,
 /**
  * When it was said, in ms since the epoch: the line it came from.
  */
-at?: number, };
+at?: number, 
+/**
+ * An open question that something done during the call answered
+ * (Arugula #2060): that, for a link. Control keeps it only when it's
+ * one of its [`CallSummaryTicket::made`].
+ */
+answered?: CallMade, };
 
 export type TabView = { id: number, name: string | null, root: Node, cols: number, rows: number, owner: number | null, zoom: number | null, 
 /**

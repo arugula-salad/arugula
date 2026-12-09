@@ -25,12 +25,18 @@ const box = async (page: Page, sel: string) => (await page.locator(sel).first().
 test.describe("computer", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("A call's summary (Arugula #1923): what was decided and what's open, its proposals one click each as you, and the transcript a jump away", async ({ page }) => {
+  test("A call's summary (Arugula #1923): what was decided and what's open, its proposals one click each as you, what the call already did linked (#2060), and the transcript a jump away", async ({ page }) => {
     await open(page, `/p/${P}/chat/ch_00000004`);
     const card = page.locator('[data-call-summary="2"]');
     await expect(card.locator("[data-summary-heading]")).toHaveText("Call summary · 14 min · Jake, Sam");
     await expect(card.locator('[data-summary-section="decided"] li')).toHaveText(["Ship it Thursday."]);
-    await expect(card.locator('[data-summary-section="questions"] li')).toHaveText(["Who tells support?"]);
+    await expect(card.locator('[data-summary-section="questions"] li')).toHaveText(["Who tells support?", "How long is the window? · answered: #58"]);
+    await expect(card.locator('[data-summary-section="questions"] a[href="/issues/iss_58"]')).toHaveText("#58");
+    // Filed while the call ran (Arugula #2060): its link, and nothing to click.
+    const filed = card.locator('[data-proposal="p3"][data-proposal-done="already"]');
+    await expect(filed).toContainText("Filed as #58");
+    await expect(filed.locator('a[href="/issues/iss_58"]')).toHaveText("Play a tone when Chief joins");
+    await expect(filed.locator("[data-proposal-make], [data-proposal-dismiss]")).toHaveCount(0);
     const issue = card.locator('[data-proposal="p1"]');
     const ask = card.locator('[data-proposal="p2"]');
     await expect(issue.locator("[data-proposal-make]")).toHaveText("Make this issue");

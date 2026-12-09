@@ -1,6 +1,6 @@
-// A call's summary in words (Arugula #1923): its heading and its
-// buttons, apart from the card (`./call-summary`) so the node tests read
-// them.
+// A call's summary in words (Arugula #1923): its heading, its buttons
+// and its receipts, apart from the card (`./call-summary`) so the node
+// tests read them.
 
 import type { CallProposal, ChatCallSummary } from "../proto";
 
@@ -20,4 +20,13 @@ export function summaryHeading(s: ChatCallSummary): string {
 /** What a proposal's make button says. */
 export function makeLabel(p: CallProposal): string {
   return p.kind === "ask" ? "Make this ask" : "Make this issue";
+}
+
+/** What a proposal that was there already says (Arugula #2060): done
+ * during the call, or found when someone clicked Make. "Filed as #2058",
+ * "Asked on #2057"; null when it wasn't. */
+export function alreadyLine(p: Pick<CallProposal, "kind" | "done">): string | null {
+  const d = p.done;
+  if (!d?.already || !d.made || !d.item) return null;
+  return `${p.kind === "ask" ? "Asked on" : "Filed as"} ${d.item}`;
 }
