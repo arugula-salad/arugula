@@ -6,9 +6,9 @@
 // Continue here, a terminal pane in its folder running the person's own
 // `claude --resume <id>` (or `codex resume <id>`), in a new tab named after
 // it (no adapter to install); Go to pane when it's open here already. One
-// that Claude Code runs in a terminal outside Arugula on this machine asks
+// that Claude Code or Codex runs in a terminal outside Arugula on this machine asks
 // first ("Running in iTerm. Move here?"): *Move here* stops it there
-// (SIGINT, then SIGTERM: the daemon's `move_here`, Arugula #1399) and
+// (SIGINT, then SIGTERM: the daemon's `move_here`, Arugula #1399, #2079) and
 // continues it here; if it won't stop, the row says to quit it there. If
 // its folder is gone, the row says so and offers to run it in home. `⋯` holds *Open as agent block* (stopped, its transcript
 // as it grows) and *Fork here*; a Codex one has neither.
@@ -348,7 +348,7 @@ export function YourWork({
    * stop it there and go on with it here. Never another host's, but on the
    * Overview any of the reader's own: it goes on in a pane on that machine. */
   const movable = (c: Conversation, host: string): boolean =>
-    (host === here || !!on) && c.agent !== "codex" && c.live?.entrypoint === "cli" && runsElsewhere(c, host);
+    (host === here || !!on) && c.live?.entrypoint === "cli" && runsElsewhere(c, host);
 
   /** Continue here: where it's open already, else `claude --resume` in a
    * terminal pane on its host. `home`: its folder is gone, run it there.
