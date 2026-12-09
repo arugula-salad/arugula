@@ -25,7 +25,7 @@ const box = async (page: Page, sel: string) => (await page.locator(sel).first().
 test.describe("computer", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("A call's summary (Arugula #1923): what was decided and what's open, its proposals one click each as you, what the call already did linked (#2060), and the transcript a jump away", async ({ page }) => {
+  test("A call's summary (Arugula #1923): what was decided and what's open, its proposals one click each as you, what the call already did linked (#2060), one that can't be made as plain text (#2067), and the transcript a jump away", async ({ page }) => {
     await open(page, `/p/${P}/chat/ch_00000004`);
     const card = page.locator('[data-call-summary="2"]');
     await expect(card.locator("[data-summary-heading]")).toHaveText("Call summary · 14 min · Jake, Sam");
@@ -39,20 +39,24 @@ test.describe("computer", () => {
     await expect(filed.locator("[data-proposal-make], [data-proposal-dismiss]")).toHaveCount(0);
     const issue = card.locator('[data-proposal="p1"]');
     const ask = card.locator('[data-proposal="p2"]');
-    await expect(issue.locator("[data-proposal-make]")).toHaveText("Make this issue");
-    // A channel has no board row for an ask: it can only be dismissed.
-    await expect(ask.locator("[data-proposal-make]")).toHaveCount(0);
-    await expect(ask).toContainText("this room isn't an issue's thread");
+    const support = card.locator('[data-proposal="p4"]');
+    // It names where it goes (Arugula #2067).
+    await expect(issue.locator("[data-proposal-make]")).toHaveText("Make this issue in Arugula");
+    // A channel has no board row for an ask, so control says Sam can't make
+    // it: plain text, never a button that can only fail (Arugula #2067).
+    await expect(ask).toHaveAttribute("data-proposal-plain", "");
+    await expect(ask).toContainText("Do we need a flag?");
+    await expect(ask.locator("[data-proposal-make], [data-proposal-dismiss]")).toHaveCount(0);
     expect(await page.evaluate(() => window.__fx.proposed)).toEqual([]);
 
     await issue.locator("[data-proposal-make]").click();
     await expect(card.locator('[data-proposal="p1"][data-proposal-done="made"]')).toContainText("Made by you · #77");
     await expect(card.locator('[data-proposal="p1"] a[href="/issues/iss_77"]')).toHaveText("Write the release notes");
-    await ask.locator("[data-proposal-dismiss]").click();
-    await expect(card.locator('[data-proposal="p2"][data-proposal-done="dismissed"]')).toContainText("Dismissed by you");
+    await support.locator("[data-proposal-dismiss]").click();
+    await expect(card.locator('[data-proposal="p4"][data-proposal-done="dismissed"]')).toContainText("Dismissed by you");
     expect(await page.evaluate(() => window.__fx.proposed)).toEqual([
       { room: "ch_00000004", seq: 2, id: "p1", make: true },
-      { room: "ch_00000004", seq: 2, id: "p2", make: false },
+      { room: "ch_00000004", seq: 2, id: "p4", make: false },
     ]);
 
     await expect(card.locator("[data-summary-transcript]")).toHaveText("Read the transcript");

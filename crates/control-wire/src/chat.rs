@@ -541,6 +541,25 @@ pub struct ChatCallSummary {
     /// page may make with one click, or dismiss. Never made by itself.
     #[serde(default)]
     pub proposals: Vec<CallProposal>,
+    /// The project its issues go in (Arugula #2067): control's, never the
+    /// machine's, set when it's posted. The room's project; in a room with
+    /// none (a DM), the home project of the character on the call, in the
+    /// room's zone, else the zone's owner's default project. None when
+    /// there's none of those.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub files_in: Option<CallProject>,
+}
+
+/// Where a call's issues go ([`ChatCallSummary::files_in`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallProject {
+    /// The project's id, `prj_…`.
+    pub id: String,
+    /// Its name, as it is when the summary is read.
+    pub name: String,
 }
 
 /// One decision or open question in a [`ChatCallSummary`].
@@ -567,7 +586,7 @@ pub struct SummaryPoint {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallProposalKind {
-    /// A native issue in the room's project.
+    /// A native issue in [`ChatCallSummary::files_in`].
     #[default]
     Issue,
     /// A board ask on the row of the issue whose thread the room is: a
@@ -612,6 +631,15 @@ pub struct CallProposal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub done: Option<CallProposalDone>,
+    /// Whether the reader may make it (Arugula #2067): control's, worked
+    /// out for each reader as they read it, never kept. An issue: there's a
+    /// [`ChatCallSummary::files_in`] and they may file issues there. An
+    /// ask: the room is an issue's thread, that issue is on a board, and
+    /// they may write in its project. False: it can only be dismissed. None
+    /// from a control older than this, which didn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub makes: Option<bool>,
 }
 
 /// What became of a [`CallProposal`].
@@ -646,8 +674,9 @@ pub struct CallProposalDone {
 /// `POST` a [`CallProposalAct`]: make or dismiss proposal `id` of the
 /// summary at `seq` in `room` (Arugula #1923), as the person signed in.
 /// Making it writes as them, with what they may write: a native issue in
-/// the room's project, or an ask on the row of the issue whose thread the
-/// room is. The write and its mark go together: a second Make, even one
+/// the summary's [`ChatCallSummary::files_in`] (the room's project, or for
+/// a DM's call the character's home or the default project, Arugula
+/// #2067), or an ask on the row of the issue whose thread the room is. The write and its mark go together: a second Make, even one
 /// racing the first, is answered what the first made, and any other second
 /// click finds it done (409). A Make that finds the same issue (or ask)
 /// made since the call started, by its normalised title, links that one
@@ -3003,6 +3032,31 @@ mod tests {
             summary_text(&s),
             "**Call summary**\n\n**Open questions**\n\n- How long a window? (answered: #2058)\n\n**Proposed**\n\n- Issue: Play a tone (filed as #2058)"
         );
+    }
+
+    /// Where a call's issues go and whether the reader may make one
+    /// (Arugula #2067) are control's: an older control's summary reads with
+    /// neither, and a machine's has neither to send.
+    #[test]
+    fn a_call_summary_says_where_its_issues_go() {
+        use super::{CallProject, CallProposal, ChatCallSummary};
+        let old: ChatCallSummary = serde_json::from_value(json!({
+            "started_at": 1, "ended_at": 2,
+            "proposals": [{ "id": "p1", "kind": "issue", "title": "A toggle" }],
+        }))
+        .unwrap();
+        assert!(old.files_in.is_none() && old.proposals[0].makes.is_none());
+        let v = serde_json::to_value(&old).unwrap();
+        assert!(v.get("files_in").is_none() && v["proposals"][0].get("makes").is_none());
+        let s = ChatCallSummary {
+            files_in: Some(CallProject { id: "prj_1".into(), name: "Arugula".into() }),
+            proposals: vec![CallProposal { makes: Some(false), ..old.proposals[0].clone() }],
+            ..old
+        };
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["files_in"], json!({ "id": "prj_1", "name": "Arugula" }));
+        assert_eq!(v["proposals"][0]["makes"], false);
+        assert_eq!(serde_json::from_value::<ChatCallSummary>(v).unwrap(), s);
     }
 
     /// Tags go as the web types them (Arugula #1536): `kind`, `text`, and a

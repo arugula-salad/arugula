@@ -84,6 +84,9 @@ test("a call's summary says how long it ran and who spoke, and what each proposa
   assert.equal(summaryHeading({ ...at(14), people: [] }), "Call summary · 14 min");
   assert.equal(makeLabel({ kind: "issue" }), "Make this issue");
   assert.equal(makeLabel({ kind: "ask" }), "Make this ask");
+  // It names the project it goes in (Arugula #2067).
+  assert.equal(makeLabel({ kind: "issue" }, { id: "prj_1", name: "Arugula" }), "Make this issue in Arugula");
+  assert.equal(makeLabel({ kind: "ask" }, { id: "prj_1", name: "Arugula" }), "Make this ask");
 });
 
 test("a proposal that was there already says where, and a made or dismissed one doesn't (Arugula #2060)", async () => {
@@ -94,6 +97,19 @@ test("a proposal that was there already says where, and a made or dismissed one 
   assert.equal(alreadyLine({ kind: "issue", done: done({}) }), null, "made from the summary");
   assert.equal(alreadyLine({ kind: "issue", done: done({ already: true, made: false }) }), null);
   assert.equal(alreadyLine({ kind: "issue" }), null);
+});
+
+test("a proposal is made only where control says the reader may, else as before (Arugula #2067)", async () => {
+  const { makes } = await import("../src/shared/chat/call-summary-words.ts");
+  const dm = { kind: "dm", target: null };
+  const thread = { kind: "object", target: "iss_1" };
+  assert.equal(makes({ kind: "issue", makes: false }, dm), false, "nowhere to file it");
+  assert.equal(makes({ kind: "issue", makes: true }, dm), true);
+  assert.equal(makes({ kind: "ask", makes: false }, thread), false, "no row to ask on");
+  // From an older control that didn't say.
+  assert.equal(makes({ kind: "issue" }, dm), true);
+  assert.equal(makes({ kind: "ask" }, dm), false);
+  assert.equal(makes({ kind: "ask" }, thread), true);
 });
 
 test("a microphone that can't open says why (Arugula #2041)", () => {

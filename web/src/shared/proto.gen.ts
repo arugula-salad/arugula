@@ -1425,6 +1425,19 @@ export type CallPause = { by: CallSpeaker, name: string,
 at: number, };
 
 /**
+ * Where a call's issues go ([`ChatCallSummary::files_in`]).
+ */
+export type CallProject = { 
+/**
+ * The project's id, `prj_…`.
+ */
+id: string, 
+/**
+ * Its name, as it is when the summary is read.
+ */
+name: string, };
+
+/**
  * Something said on a call that should be done (Arugula #1923): a
  * person makes it with one click, as themselves, or dismisses it.
  */
@@ -1463,7 +1476,16 @@ at?: number,
  * save that a machine may say it was done during the call (`already`,
  * one of its [`CallSummaryTicket::made`]), which control checks.
  */
-done?: CallProposalDone, };
+done?: CallProposalDone, 
+/**
+ * Whether the reader may make it (Arugula #2067): control's, worked
+ * out for each reader as they read it, never kept. An issue: there's a
+ * [`ChatCallSummary::files_in`] and they may file issues there. An
+ * ask: the room is an issue's thread, that issue is on a board, and
+ * they may write in its project. False: it can only be dismissed. None
+ * from a control older than this, which didn't say.
+ */
+makes?: boolean, };
 
 /**
  * What became of a [`CallProposal`].
@@ -1672,7 +1694,15 @@ questions: Array<SummaryPoint>,
  * What someone said should be done: each a write a person on the
  * page may make with one click, or dismiss. Never made by itself.
  */
-proposals: Array<CallProposal>, };
+proposals: Array<CallProposal>, 
+/**
+ * The project its issues go in (Arugula #2067): control's, never the
+ * machine's, set when it's posted. The room's project; in a room with
+ * none (a DM), the home project of the character on the call, in the
+ * room's zone, else the zone's owner's default project. None when
+ * there's none of those.
+ */
+files_in?: CallProject, };
 
 /**
  * What joins a room's call ([`chat_room_call`]): its LiveKit server and a

@@ -242,6 +242,7 @@ impl<'a> Call<'a> {
                     said_by: name(p.said_by),
                     at: self.at(p.line),
                     done: made_at(&p.done).and_then(|m| already(kind, m)),
+                    makes: None,
                 }
             })
             .collect();
@@ -254,6 +255,7 @@ impl<'a> Call<'a> {
             decisions: points(said.decisions),
             questions: points(said.questions),
             proposals,
+            files_in: None,
         };
         // Its Markdown is the message's text: hold it to a message's size.
         while summary_text(&s).len() > MAX_TEXT {
