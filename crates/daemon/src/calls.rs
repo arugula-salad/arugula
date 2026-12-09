@@ -50,6 +50,7 @@ use arugula_control_wire::{
     },
     forge::{CallStopAsk, CallTalkAsk, CallTranscribeAsk, OpAnswer},
 };
+use arugula_proto::BlockType;
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -60,8 +61,9 @@ use tokio::{
 
 use crate::{
     acting::{Acting, as_character},
-    characters::Character,
+    characters::{Character, Characters, of_config},
     control::CloudRefused,
+    mux::Api,
     server::App,
 };
 
@@ -229,7 +231,7 @@ pub async fn talk(app: &Arc<App>, ask: CallTalkAsk) -> OpAnswer {
     if !can_talk(&state) {
         return OpAnswer::Cant { why: "this machine doesn't put characters on calls".into() };
     }
-    if let Err(why) = here(app, &ask) {
+    if let Err(why) = here(app, &ask).await {
         return OpAnswer::Cant { why };
     }
     let Some(uv) = uv() else { return OpAnswer::Cant { why: "no uv here".into() } };
@@ -264,13 +266,42 @@ pub async fn talk(app: &Arc<App>, ask: CallTalkAsk) -> OpAnswer {
     OpAnswer::Done { url: None, routed: None }
 }
 
-/// `ask`'s character, running here as control said: its session, under the
-/// row control named.
-fn here(app: &App, ask: &CallTalkAsk) -> Result<Character, String> {
-    let c = app.characters.of(&ask.session).ok_or_else(|| format!("{} doesn't run here", ask.session))?;
+/// Why a character can't join, after control's "… can't join the call: ".
+const NOT_RUNNING: &str = "it isn't running on this machine now. Start it, then add it again";
+const NOT_IT: &str = "the session running here under its name is another character's. Start it again \
+                      from this project, then add it again";
+
+/// `ask`'s character, running here as control said: the agent block of its
+/// session (Arugula #2040).
+async fn here(app: &App, ask: &CallTalkAsk) -> Result<Character, String> {
+    let mut running = None;
+    for p in app.mux.api(Api::Panes).await.unwrap_or_default() {
+        let Some(b) = app.mux.api(|r| Api::Block(p.info.id, r)).await.flatten() else { continue };
+        let config = b.config();
+        let stopped = matches!(b.state()["status"].as_str(), Some("exited" | "stopped"));
+        if b.kind() == BlockType::Agent
+            && !stopped
+            && config["session"].as_str().map(str::trim) == Some(ask.session.trim())
+        {
+            running = Some(config);
+            break;
+        }
+    }
+    is_character(&app.characters, running.as_ref(), ask)
+}
+
+/// Whether the block config `running` (none: no block runs the session) is
+/// `ask`'s character: by the row this daemon learned, or the one its start
+/// kept in the config (Arugula #1910), which a restart doesn't lose. A
+/// chief of staff by its legacy name, started before characters, has no
+/// row here: cloud backfilled one (#1903), and control named this session
+/// for it, so it is that row, which its talker's pack and token go by.
+fn is_character(characters: &Characters, running: Option<&Value>, ask: &CallTalkAsk) -> Result<Character, String> {
+    let c = of_config(characters, running.ok_or(NOT_RUNNING)?).ok_or(NOT_IT)?;
     match &c.row {
         Some((id, zone)) if *id == ask.character && *zone == ask.zone => Ok(c),
-        _ => Err(format!("{} here isn't that character in that zone", ask.session)),
+        None => Ok(Character { row: Some((ask.character.clone(), ask.zone.clone())), ..c }),
+        Some(_) => Err(NOT_IT.into()),
     }
 }
 
@@ -427,7 +458,7 @@ type Ready = Result<(Arc<dyn TalkerSession>, Value), String>;
 /// the call. The worker gets `talker.start` with both.
 async fn begin(app: &App, ask: &CallTalkAsk, people: Vec<Value>) -> Ready {
     let talkers = TALKERS.get().ok_or("this build has no talkers")?;
-    let c = here(app, ask)?;
+    let c = here(app, ask).await?;
     let owner = app.control.account().ok_or("this machine isn't joined to control")?;
     let session = talkers.start(app, &c, &owner, &ask.room, people).await?;
     let ticket = as_character(
@@ -820,5 +851,68 @@ mod tests {
     fn the_worker_uses_the_pages_topics() {
         assert!(SCRIPT.contains(r#"CONTROL_TOPIC = "transcript.control""#));
         assert!(SCRIPT.contains(r#"LINES_TOPIC = "lk.transcription""#));
+    }
+
+    /// Arugula #2040: Aaron's chief of staff, a legacy name started before
+    /// characters (no row here, none in its config), joins as the row
+    /// control named in each room of its project's zone: a team channel, its staff room
+    /// and an issue thread; so does one started with its row, after a
+    /// restart (its row kept in its config) and as learned.
+    #[test]
+    fn a_running_chief_of_staff_is_the_character_control_named() {
+        use crate::characters::Row;
+        const LEGACY: &str = "Chief of staff · prj_3e5d802cb4b08d43074df6c32f5344c1";
+        let ask = |room: &str, session: &str, zone: &str| CallTalkAsk {
+            room: room.into(),
+            character: "chr_1".into(),
+            zone: zone.into(),
+            session: session.into(),
+            ..Default::default()
+        };
+        let none = Characters::default();
+        let legacy = json!({ "session": LEGACY, "character": null, "title": "Chief of staff · Arugula" });
+        for room in ["ob_team_channel", "ob_staff", "iss_thread"] {
+            let c = is_character(&none, Some(&legacy), &ask(room, LEGACY, "team:t")).unwrap();
+            assert_eq!(c.session, LEGACY, "{room}");
+            assert_eq!(c.row, Some(("chr_1".into(), "team:t".into())), "{room}: its talker's pack goes by it");
+        }
+        // Started with its row: a restarted daemon finds it in the config.
+        let kept = json!({ "id": "chr_1", "template": "cos", "zone": "team:t", "project": "prj_9" });
+        let started = json!({ "session": LEGACY, "character": kept });
+        for room in ["ob_team_channel", "ob_staff", "iss_thread"] {
+            assert!(is_character(&none, Some(&started), &ask(room, LEGACY, "team:t")).is_ok(), "{room}");
+        }
+        // A personal zone's, by its chr_ name, learned at its start.
+        let mine = "Chief of staff · chr_1";
+        let here = Characters::default();
+        let row = Row { id: "chr_1".into(), template: "cos".into(), zone: "account:a".into(), project: "prj_p".into() };
+        here.learn(mine, row);
+        assert!(is_character(&here, Some(&json!({ "session": mine })), &ask("ob_staff", mine, "account:a")).is_ok());
+    }
+
+    /// When it can't join, the bar says why and what to do.
+    #[test]
+    fn a_character_that_cant_join_says_what_to_do() {
+        let none = Characters::default();
+        let kept = json!({ "id": "chr_1", "template": "cos", "zone": "team:t", "project": "prj_9" });
+        let s = "Chief of staff · chr_1";
+        let ask = |character: &str, zone: &str| CallTalkAsk {
+            character: character.into(),
+            zone: zone.into(),
+            session: s.into(),
+            ..Default::default()
+        };
+        // Not running here: start it first.
+        assert_eq!(is_character(&none, None, &ask("chr_1", "team:t")).unwrap_err(), NOT_RUNNING);
+        // Another character's, or the same one's in another zone.
+        let config = json!({ "session": s, "character": kept });
+        assert_eq!(is_character(&none, Some(&config), &ask("chr_2", "team:t")).unwrap_err(), NOT_IT);
+        assert_eq!(is_character(&none, Some(&config), &ask("chr_1", "account:a")).unwrap_err(), NOT_IT);
+        // A session that's no character's.
+        let plain = json!({ "session": "billing" });
+        assert_eq!(is_character(&none, Some(&plain), &ask("chr_1", "team:t")).unwrap_err(), NOT_IT);
+        for why in [NOT_RUNNING, NOT_IT] {
+            assert!(!why.contains("zone") && why.contains("add it again"), "{why}");
+        }
     }
 }
