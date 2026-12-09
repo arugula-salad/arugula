@@ -20,7 +20,7 @@
 import { render, type ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Client } from "../client";
-import type { CheckState, Draft, Event as ForgeEvent, ForgeState, PaneId, Pr, PrFiles, ReviewEvent } from "../../shared/proto";
+import type { CheckState, Draft, Event as ForgeEvent, ForgeState, PaneId, Pr, PrFiles, ReviewEvent, ReviewThreads } from "../../shared/proto";
 import { Markdown } from "../../shared/ui/markdown";
 import { askText } from "../../shared/ui/menu";
 import { isNativeIssue, NativeIssueBlock, nativeIssueText, nativeIssueTitle, type NativeIssueState } from "./native-issue";
@@ -684,6 +684,17 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
     pending,
     add: mayWrite ? (c) => client.api(`/api/blocks/${id}/call/line_comment`, c, "couldn't hold that comment") : undefined,
     drop: mayWrite ? (pid) => client.api(`/api/blocks/${id}/call/unpend`, { id: pid }, "couldn't remove that comment") : undefined,
+    // Arugula #1789: the threads already on it, and a person's Reply.
+    threads: async () => {
+      try {
+        const res = await client.request("POST", `/api/blocks/${id}/call/threads`, {});
+        const j = await res.json<ReviewThreads & { error?: string }>();
+        return res.ok ? j : (j.error ?? `couldn't read them (${res.status})`);
+      } catch {
+        return "couldn't reach the daemon";
+      }
+    },
+    reply: mayWrite ? (to, body) => client.api(`/api/blocks/${id}/call/reply`, { to, body }, "couldn't send the reply") : undefined,
   };
   // UI audit #178, #196, #427, Arugula #1629: Merge opens a sheet of the
   // ways the repository allows; picking one doesn't merge, its Confirm

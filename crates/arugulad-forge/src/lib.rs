@@ -58,7 +58,8 @@
 //! `state`; and (#1800) `line_comment {path, line, side?, body}`, which
 //! holds a comment on a line of the diff (kept in config) until a person's
 //! next `review` sends it, `pending`, `unpend {id}`, and `files`, the PR's
-//! changed files as the diff block's hunks. An agent's line comments go in
+//! changed files as the diff block's hunks; and (Arugula #1789) `threads`,
+//! its review comments, and `reply {to, body}`, a person's reply in one. An agent's line comments go in
 //! its review draft (`comments`), never the held ones. There's no `approve`: on a block holding an ask that name
 //! answers the card.
 //!
@@ -104,7 +105,7 @@ use arugula_proto::{
     forge::{
         AgentLink, AgentStarted, ChangesAsked, CheckedOut, Diffed, Draft, DraftStatus, Drafted, Drafts, ForgeLive,
         ForgePin, ForgeState, ForgeWant, ForgeWantKind, Hold, LineComment, NewIssue, Pending, PendingList, PrFiles,
-        RateLimit, Refreshed, Rerun, ReviewEvent, Side, Write, Written,
+        RateLimit, Refreshed, Rerun, ReviewEvent, ReviewThreads, Side, Write, Written,
     },
 };
 use futures_util::future::BoxFuture;
@@ -400,6 +401,16 @@ pub trait Adapter: Send + Sync {
     fn merge_queued<'a>(&'a self, repo: &'a str, number: u64) -> BoxFuture<'a, Result<Option<bool>, Error>> {
         let _ = (repo, number);
         Box::pin(async { Ok(None) })
+    }
+    /// A pull request's review threads (Arugula #1789).
+    fn review_comments<'a>(&'a self, repo: &'a str, number: u64) -> BoxFuture<'a, Result<ReviewThreads, Error>> {
+        let _ = (repo, number);
+        Box::pin(async { Err(Error::Http("this forge's review threads aren't read here yet".into())) })
+    }
+    /// Reply in a review comment's thread (Arugula #1789).
+    fn reply<'a>(&'a self, repo: &'a str, number: u64, to: u64, body: &'a str) -> BoxFuture<'a, Result<Sent, Error>> {
+        let _ = (repo, number, to, body);
+        Box::pin(async { Err(Error::Http("this forge's review threads can't be replied to here yet".into())) })
     }
     /// What a pull request changes, file by file (#1800: the Files tab).
     fn files<'a>(&'a self, repo: &'a str, number: u64) -> BoxFuture<'a, Result<PrFiles, Error>> {
@@ -1425,6 +1436,34 @@ impl ForgeBlock {
         let a = self.connect().await?;
         let (repo, number) = self.repo();
         to_value(a.files(&repo, number).await.map_err(|e| e.to_string())?)
+    }
+
+    /// `threads`: the PR's review comments, for its Files (Arugula #1789).
+    async fn threads(&self) -> Result<Value, String> {
+        let a = self.connect().await?;
+        let (repo, number) = self.repo();
+        to_value(a.review_comments(&repo, number).await.map_err(|e| e.to_string())?)
+    }
+
+    /// `reply {to, body}`: reply in a review thread (Arugula #1789), sent
+    /// at once with the owner's login, so only a person may: an agent's
+    /// word goes in a comment or review draft, which a person sends.
+    async fn reply(&self, args: Value, by: Option<String>) -> Result<Value, String> {
+        if is_agent(&args, by.as_deref()) {
+            return Err("a reply goes out as the person: an agent drafts a comment or review instead".into());
+        }
+        let to = args["to"].as_u64().ok_or("reply needs {\"to\": the comment's id, \"body\"}")?;
+        let body = args["body"].as_str().map(str::trim).filter(|b| !b.is_empty()).ok_or("reply needs a body")?;
+        let a = self.connect().await?;
+        if let Some(why) = a.read_only() {
+            return Err(why);
+        }
+        let (repo, number) = self.repo();
+        let r = a.reply(&repo, number, to, body).await.map_err(|e| e.to_string());
+        crate::review::log(&self.ctx, &json!({ "e": "reply", "to": to, "by": by, "ok": r.is_ok() }));
+        let sent = r?;
+        self.state.lock().unwrap().said = Some(format!("{} by {}", sent.said, by.as_deref().unwrap_or("the owner")));
+        Ok(json!({ "url": sent.url, "said": sent.said }))
     }
 
     /// Send a write as the owner's login, saying who sent it (and who
@@ -2492,7 +2531,7 @@ impl Block for ForgeBlock {
                 let e = format!("an issue has no {method}: comment on it, or open its pull request");
                 Box::pin(async move { Err(e) })
             }
-            "line_comment" | "files" if self.config.lock().unwrap().kind == ItemKind::Issue => {
+            "line_comment" | "files" | "threads" | "reply" if self.config.lock().unwrap().kind == ItemKind::Issue => {
                 let e = format!("an issue has no {method}: open its pull request");
                 Box::pin(async move { Err(e) })
             }
@@ -2519,6 +2558,8 @@ impl Block for ForgeBlock {
                 Box::pin(async move { to_value(PendingList { pending }) })
             }
             "files" => Box::pin(async move { me.ok_or("closed")?.files().await }),
+            "threads" => Box::pin(async move { me.ok_or("closed")?.threads().await }),
+            "reply" => Box::pin(async move { me.ok_or("closed")?.reply(args, by).await }),
             "diff" => Box::pin(async move { me.ok_or("closed")?.diff(args).await }),
             "checkout" => Box::pin(async move { me.ok_or("closed")?.checkout(args).await }),
             "drafts" => {

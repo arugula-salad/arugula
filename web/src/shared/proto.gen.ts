@@ -7267,9 +7267,37 @@ export type Review = { id: string, author: string | null, state: ReviewState, co
  */
 stale: boolean, at: number | null, body: string | null, url: string | null, };
 
+/**
+ * A comment in a pull request's review threads (Arugula #1789): on a line
+ * of its diff, or replying to one that is.
+ */
+export type ReviewComment = { id: number, path: string, 
+/**
+ * Its line on `side` at the head; None when a later push moved the
+ * line away (outdated).
+ */
+line: number | null, side: Side, author: string | null, body: string, 
+/**
+ * When it was written (ms).
+ */
+at: number, 
+/**
+ * The thread's first comment, for a reply.
+ */
+reply_to?: number, url: string, };
+
 export type ReviewEvent = "approve" | "request_changes" | "comment";
 
 export type ReviewState = "approved" | "changes_requested" | "commented" | "dismissed" | "pending";
+
+/**
+ * `threads`: a pull request's review comments, oldest first.
+ */
+export type ReviewThreads = { comments: Array<ReviewComment>, 
+/**
+ * The forge lists at most this many: older ones weren't shown.
+ */
+truncated: boolean, };
 
 /**
  * Who a review request is for: a person, or a team (`Org/Name`, or just

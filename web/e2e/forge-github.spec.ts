@@ -59,6 +59,11 @@ test.beforeAll(async () => {
         const pullRequest = { id: "PR_node", isInMergeQueue: false, isMergeQueueEnabled: false };
         return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { repository: { pullRequest } } }));
       }
+      // Arugula #1789: a reply in a review thread.
+      if (req.method === "POST" && p === `/pulls/${N}/comments/71/replies`) {
+        writes.push({ route: p, auth: req.headers.authorization!, body: JSON.parse(sent) });
+        return res.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ id: 80, html_url: `https://github.com/${REPO}/pull/${N}#discussion_r80` }));
+      }
       // #1800: a review, with its line comments.
       if (req.method === "POST" && p === `/pulls/${N}/reviews`) {
         writes.push({ route: p, auth: req.headers.authorization!, body: JSON.parse(sent) });
@@ -77,6 +82,13 @@ test.beforeAll(async () => {
       if (p.endsWith("/check-runs")) return answer(res, inm, { total_count: runs.length, check_runs: runs });
       if (p.endsWith("/status")) return answer(res, inm, { state: "pending", total_count: 0, statuses: [] });
       if (p === `/pulls/${N}/reviews`) return answer(res, inm, fixture("reviews.json"));
+      // Arugula #1789: the threads already on it, one on a line a later push changed.
+      if (p === `/pulls/${N}/comments`)
+        return answer(res, inm, [
+          { id: 71, path: "internal/url.go", line: 11, side: "RIGHT", user: { login: "mislav" }, body: "Why the escaped path?", created_at: "2026-10-03T01:00:00Z", html_url: "" },
+          { id: 72, path: "internal/url.go", line: 11, side: "RIGHT", user: { login: "jhgaylor" }, body: "Spaces in names.", in_reply_to_id: 71, created_at: "2026-10-03T01:05:00Z", html_url: "" },
+          { id: 73, path: "internal/url.go", line: null, side: "RIGHT", user: { login: "mislav" }, body: "Gone now.", created_at: "2026-10-02T01:00:00Z", html_url: "" },
+        ]);
       if (p === `/pulls/${N}/files`) return answer(res, inm, [{ filename: "internal/url.go", status: "modified", additions: 1, deletions: 1, changes: 2, patch: "@@ -10,3 +10,3 @@ func DisplayURL(u string) string {\n \tp := u.Path\n-\treturn p\n+\treturn u.EscapedPath()\n }" }]);
       if (p === `/issues/${N}/timeline`) return answer(res, inm, fixture("timeline.json"));
       res.writeHead(404).end('{"message":"Not Found"}');
@@ -181,6 +193,36 @@ test("a squash-only repository's Merge… offers only Squash", async ({ page }) 
   await el.locator("[data-item-foot]").getByRole("button", { name: "Merge…", exact: true }).click();
   const choices = page.locator("[data-merge-sheet] [role=radio]");
   await expect(choices).toHaveText(["Squash"]);
+});
+
+// Arugula #1789: the review threads already on a PR show under their
+// lines on its Files, and Reply goes out at once, as the person.
+test("a PR's review threads show under their lines, and Reply sends yours", async ({ page }) => {
+  await reset(page);
+  const block = await page.evaluate(
+    ([api, repo, number]) =>
+      window.__arugula.client
+        .request("POST", "/api/blocks", { type: "forge", config: { provider: "github", api, repo, number }, local: true })
+        .then((r) => r.json<{ block: number }>())
+        .then((r) => r.block),
+    [origin, REPO, N] as const,
+  );
+  const el = page.locator(`[data-forge-block="${block}"]`);
+  await el.locator('[data-item-tab="files"]').click();
+  const file = el.locator('[data-file="internal/url.go"]');
+  await expect(file.locator("[data-file-threads]")).toHaveText("2 threads");
+  const t = file.locator('[data-thread="71"]');
+  await expect(t.locator("[data-thread-comment]")).toHaveCount(2);
+  await expect(t.locator('[data-thread-comment="71"]')).toContainText("Why the escaped path?");
+  await expect(t.locator('[data-thread-comment="72"]')).toContainText("jhgaylor");
+  await expect(file.locator('[data-file-outdated] [data-thread="73"]')).toContainText("Gone now.");
+  const before = writes.length;
+  await t.locator('[data-reply="71"]').click();
+  await t.locator("[data-reply-text]").fill("Fixed in the next push.");
+  await t.locator("[data-reply-send]").click();
+  await expect.poll(() => writes.length).toBe(before + 1);
+  expect(writes.at(-1)).toEqual({ route: `/pulls/${N}/comments/71/replies`, auth: `Bearer ${TOKEN}`, body: { body: "Fixed in the next push." } });
+  await expect(t.locator("[data-reply-box]")).toHaveCount(0);
 });
 
 // Arugula #1800: a PR reviewed in place. Files shows the patch; a line's "+"

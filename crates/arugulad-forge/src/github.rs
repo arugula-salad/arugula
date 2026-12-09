@@ -17,6 +17,7 @@ use std::{
 };
 
 use arugula_forge_github::{EtagCache, Purpose, Token, TokenSource};
+use arugula_proto::forge::ReviewThreads;
 use futures_util::future::BoxFuture;
 use tracing::info;
 
@@ -208,6 +209,14 @@ impl Adapter for Github {
 
     fn files<'a>(&'a self, repo: &'a str, number: u64) -> BoxFuture<'a, Result<PrFiles, Error>> {
         Box::pin(Github::pr_files(self, repo, number))
+    }
+
+    fn review_comments<'a>(&'a self, repo: &'a str, number: u64) -> BoxFuture<'a, Result<ReviewThreads, Error>> {
+        Box::pin(Github::review_comments(self, repo, number))
+    }
+
+    fn reply<'a>(&'a self, repo: &'a str, number: u64, to: u64, body: &'a str) -> BoxFuture<'a, Result<Sent, Error>> {
+        Box::pin(Github::reply(self, repo, number, to, body))
     }
 
     fn merge_styles<'a>(&'a self, repo: &'a str) -> BoxFuture<'a, Result<Option<Vec<String>>, Error>> {

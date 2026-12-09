@@ -807,6 +807,37 @@ pub struct PrFiles {
     pub truncated: bool,
 }
 
+/// A comment in a pull request's review threads (Arugula #1789): on a line
+/// of its diff, or replying to one that is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ReviewComment {
+    pub id: u64,
+    pub path: String,
+    /// Its line on `side` at the head; None when a later push moved the
+    /// line away (outdated).
+    pub line: Option<u32>,
+    pub side: Side,
+    pub author: Option<String>,
+    pub body: String,
+    /// When it was written (ms).
+    pub at: i64,
+    /// The thread's first comment, for a reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub reply_to: Option<u64>,
+    pub url: String,
+}
+
+/// `threads`: a pull request's review comments, oldest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ReviewThreads {
+    pub comments: Vec<ReviewComment>,
+    /// The forge lists at most this many: older ones weren't shown.
+    pub truncated: bool,
+}
+
 /// `diff`: the diff block opened for the PR.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Diffed {
