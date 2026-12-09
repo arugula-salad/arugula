@@ -485,6 +485,36 @@ test("a character on the call: its owner adds it, everyone sees it, push-to-ask 
   await expect(ask).toHaveAttribute("aria-pressed", "false");
   await expect.poll(asks, { timeout: 10_000 }).toEqual(["Jake:down", "Jake:up", "Jake:down", "Jake:up"]);
 
+  // Jake turns Chief's voice off for himself (#2066): only Chief's audio
+  // stops playing on his page, Sam's plays on, and on again is at once.
+  await talker!.evaluate(() => (window as unknown as { __transcriber: { speak(): Promise<void> } }).__transcriber.speak());
+  const chiefAudio = jake.locator('audio[data-call-voice="chr_1"]');
+  const samAudio = jake.locator("audio[data-call-audio^='account:acct_a:']");
+  await expect(chiefAudio).toHaveCount(1, { timeout: 15_000 });
+  await expect(samAudio).toHaveCount(1);
+  const voices = bar(jake).locator("[data-call-voices]");
+  await expect(voices).toHaveText("Chief's voice: On");
+  await voices.click();
+  await expect(voices).toHaveAttribute("data-call-voices", "off");
+  await expect(voices).toHaveAttribute("aria-pressed", "true");
+  await expect(voices).toHaveText("Chief's voice: Off");
+  await expect(chiefAudio).toHaveCount(0);
+  await expect(samAudio).toHaveCount(1);
+  await expect(bar(sam).locator("[data-call-voices]")).toHaveAttribute("data-call-voices", "on");
+  await expect(sam.locator('audio[data-call-voice="chr_1"]')).toHaveCount(1);
+  await voices.click();
+  await expect(chiefAudio).toHaveCount(1);
+  expect(await chiefAudio.evaluate((el) => (el as HTMLAudioElement).paused)).toBe(false);
+  // Off is remembered: Jake's next join starts with Chief quiet.
+  await voices.click();
+  await bar(jake).locator("[data-call-leave]").click();
+  await join(jake);
+  await expect(bar(jake).locator("[data-call-voices]")).toHaveAttribute("data-call-voices", "off", { timeout: 15_000 });
+  await expect(samAudio).toHaveCount(1, { timeout: 15_000 });
+  await expect(chiefAudio).toHaveCount(0);
+  await bar(jake).locator("[data-call-voices]").click();
+  await expect(chiefAudio).toHaveCount(1);
+
   // Paused, Chief hears nothing, and the bar says so.
   await bar(sam).locator("[data-call-pause]").click();
   for (const page of [sam, jake]) await expect(bar(page).locator('[data-call-unheard="chr_1"]')).toHaveText("Chief can't hear you while paused");

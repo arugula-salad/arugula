@@ -5,7 +5,7 @@
 // `lk.transcription` for a person's track. What it hears it doesn't
 // transcribe: the spec tells it what to say.
 
-import { Room, RoomEvent, type RemoteParticipant } from "livekit-client";
+import { Room, RoomEvent, Track, type RemoteParticipant } from "livekit-client";
 
 const room = new Room();
 let segment = 0;
@@ -40,6 +40,7 @@ declare global {
       asks(): string[];
       connect(url: string, token: string): Promise<void>;
       leave(): Promise<void>;
+      speak(): Promise<void>;
     };
   }
 }
@@ -65,5 +66,15 @@ window.__transcriber = {
   /** Join as something else, a character's talker: no attributes of its own. */
   connect: (url, token) => room.connect(url, token),
   leave: () => room.disconnect(),
+  /** A voice on the call, as a talker's (Arugula #2066): a steady tone,
+   * published as its microphone. */
+  async speak() {
+    const ctx = new AudioContext();
+    const tone = ctx.createOscillator();
+    const out = ctx.createMediaStreamDestination();
+    tone.connect(out);
+    tone.start();
+    await room.localParticipant.publishTrack(out.stream.getAudioTracks()[0]!, { source: Track.Source.Microphone });
+  },
 };
 document.body.dataset.ready = "1";
