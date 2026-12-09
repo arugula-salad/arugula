@@ -696,6 +696,8 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
       }
     },
     reply: mayWrite ? (to, body) => client.api(`/api/blocks/${id}/call/reply`, { to, body }, "couldn't send the reply") : undefined,
+    viewed: s?.viewed ?? [],
+    view: mayWrite ? (path, sha, on) => client.api(`/api/blocks/${id}/call/viewed`, { path, sha, on }, "couldn't mark it") : undefined,
   };
   // UI audit #178, #196, #427, Arugula #1629: Merge opens a sheet of the
   // ways the repository allows; picking one doesn't merge, its Confirm

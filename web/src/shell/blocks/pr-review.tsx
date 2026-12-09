@@ -9,9 +9,9 @@
 // after the file's hunks.
 
 import { useEffect, useState } from "preact/hooks";
-import type { LineComment, Pending, PrFile, PrFiles, ReviewComment, ReviewEvent, ReviewThreads } from "../../shared/proto";
+import type { LineComment, Pending, PrFile, PrFiles, ReviewComment, ReviewEvent, ReviewThreads, Viewed } from "../../shared/proto";
 import { Hunks, type DiffFile, type Line } from "./diff";
-import { byDir } from "./pr-files";
+import { byDir, isViewed } from "./pr-files";
 import { BlockError, BlockLoading, EmptyState } from "./block-states";
 import { Markdown } from "../../shared/ui/markdown";
 import { Button } from "../../shared/kit/button";
@@ -30,6 +30,10 @@ export interface ReviewSource {
   threads?: () => Promise<ReviewThreads | string>;
   /** Reply in a thread, as the person; none: they can't here. */
   reply?: (to: number, body: string) => Promise<boolean>;
+  /** The files marked viewed, each at its blob (Arugula #1789). */
+  viewed: Viewed[];
+  /** Mark a file viewed at its blob, or not; none: they can't here. */
+  view?: (path: string, sha: string, on: boolean) => Promise<boolean>;
 }
 
 /** A thread: its first comment and the replies to it, oldest first. */
@@ -86,8 +90,8 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
     setRead(null);
     void src.files().then((r) => {
       setRead(r);
-      // A short PR opens whole.
-      if (typeof r !== "string" && r.files.length <= 3) setOpen(new Set(r.files.map((f) => f.path)));
+      // A short PR opens whole, but for what's viewed (Arugula #1789).
+      if (typeof r !== "string" && r.files.length <= 3) setOpen(new Set(r.files.filter((f) => !isViewed(f, src.viewed)).map((f) => f.path)));
     });
     loadThreads();
   };
@@ -167,8 +171,16 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
     const theirs = all.filter((t) => t.root.path === f.path);
     const outdated = theirs.filter((t) => t.root.line == null);
     const slash = f.path.lastIndexOf("/");
+    const seen = isViewed(pf, src.viewed);
+    // Viewed (Arugula #1789): marked, it folds; a push that changes it lets go.
+    const mark = async (on: boolean) => {
+      if (!src.view || !pf.sha || !(await src.view(pf.path, pf.sha, on))) return;
+      const next = new Set(open);
+      if (on) next.delete(pf.path);
+      setOpen(next);
+    };
     return (
-      <div key={f.path} class={`diff-file${f.open ? " open" : ""}`} data-file={f.path}>
+      <div key={f.path} class={`diff-file${f.open ? " open" : ""}`} data-file={f.path} data-viewed={seen ? "" : undefined}>
         <button class="diff-file-head" aria-expanded={f.open} onClick={() => toggle(f.path)}>
           <span class={`diff-st st-${f.status}`} title={f.status}>
             {LETTER[f.status]}
@@ -181,9 +193,17 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
           </span>
           {theirs.length > 0 && <span class="dim" data-file-threads={theirs.length}>{`${theirs.length} thread${theirs.length === 1 ? "" : "s"}`}</span>}
           {mine.length > 0 && <span class="dim">{lineComments(mine.length)}</span>}
+          {seen && <span class="dim">Viewed</span>}
           <span class="adds">+{f.add}</span>
           <span class="dels">−{f.del}</span>
         </button>
+        {(f.open || seen) && src.view && pf.sha && (
+          <div class="diff-file-acts">
+            <button class="link" data-file-view={seen ? "off" : "on"} onClick={() => void mark(!seen)}>
+              {seen ? "Not viewed" : "Mark viewed"}
+            </button>
+          </div>
+        )}
         {f.open && (
           <Hunks
             f={f}
@@ -254,8 +274,10 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
   };
   // Arugula #1789: grouped by directory, each folding, when it spans more than one.
   const groups = byDir(read.files);
+  const viewedCount = read.files.filter((f) => isViewed(f, src.viewed)).length;
   return (
     <section class="pr-files" data-pr-files>
+      {viewedCount > 0 && <div class="diff-note" data-files-viewed>{`${viewedCount} of ${read.files.length} files viewed`}</div>}
       {groups.length > 1
         ? groups.map((g) => (
             <div key={g.dir} class="pr-dir" data-dir={g.dir}>
