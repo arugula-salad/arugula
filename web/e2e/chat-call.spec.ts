@@ -273,6 +273,61 @@ test("a call that isn't transcribed says nothing of it: no banner, no indicator"
 
 type Transcriber = { join(url: string, token: string): Promise<void>; say(account: string, text: string): Promise<void> };
 
+test("one person alone on a call mutes and unmutes, and is transcribed (Arugula #2041)", async ({ browser }) => {
+  test.setTimeout(60_000);
+  const sam = await person(browser, "acct_a", "Sam");
+  await join(sam);
+  await expect(bar(sam).locator("[data-call-people]")).toHaveAttribute("data-call-people", "1");
+  const mute = bar(sam).locator("[data-call-mute]");
+  await expect(mute).toHaveAttribute("data-call-mute", "on");
+  await mute.click();
+  await expect(mute).toHaveAttribute("data-call-mute", "muted");
+  await expect(who(sam, "acct_a")).toHaveAttribute("data-muted", "true");
+  await mute.click();
+  await expect(mute).toHaveAttribute("data-call-mute", "on");
+  await expect(who(sam, "acct_a")).toHaveAttribute("data-muted", "false");
+  // The `u` key does the same.
+  await sam.keyboard.press("u");
+  await expect(mute).toHaveAttribute("data-call-mute", "muted");
+  await sam.keyboard.press("u");
+  await expect(mute).toHaveAttribute("data-call-mute", "on");
+  await expect(bar(sam).locator("[data-call-no-mic]")).toHaveCount(0);
+
+  // Alone, what Sam says is still written down.
+  const worker = await transcriber(browser);
+  await expect(bar(sam).locator("[data-call-transcript]")).toBeVisible({ timeout: 15_000 });
+  await expect
+    .poll(() => worker.evaluate(() => (window as unknown as { __transcriber: Transcriber }).__transcriber.say("acct_a", "A note to self.").then(() => true, () => false)), { timeout: 15_000 })
+    .toBe(true);
+  await expect(bar(sam).locator('[data-call-line="me"]')).toHaveText("You: A note to self.");
+  await bar(sam).locator("[data-call-leave]").click();
+  await worker.context().close();
+});
+
+test("a microphone that can't open says why, and Unmute tries again (Arugula #2041)", async ({ browser }) => {
+  test.setTimeout(60_000);
+  const sam = await person(browser, "acct_a", "Sam", [], false);
+  // The browser refuses the microphone, as a person's "Block" does, until
+  // they allow it.
+  await sam.evaluate(() => {
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    (window as unknown as { __micBlocked: boolean }).__micBlocked = true;
+    navigator.mediaDevices.getUserMedia = (c) => ((window as unknown as { __micBlocked: boolean }).__micBlocked ? Promise.reject(new DOMException("Permission denied", "NotAllowedError")) : real(c));
+  });
+  await join(sam);
+  const mute = bar(sam).locator("[data-call-mute]");
+  await expect(mute).toHaveAttribute("data-call-mute", "muted");
+  await expect(bar(sam).locator("[data-call-no-mic]")).toContainText("Your microphone is blocked");
+  await mute.click();
+  await expect(bar(sam).locator("[data-call-no-mic]")).toContainText("Your microphone is blocked");
+  await sam.evaluate(() => ((window as unknown as { __micBlocked: boolean }).__micBlocked = false));
+  await mute.click();
+  await expect(mute).toHaveAttribute("data-call-mute", "on");
+  await expect(bar(sam).locator("[data-call-no-mic]")).toHaveCount(0);
+  await expect(who(sam, "acct_a")).toHaveAttribute("data-muted", "false");
+  await bar(sam).locator("[data-call-leave]").click();
+});
+
 /** A machine's transcriber in GENERAL's call, as control's token for it
  * would be (kind `transcriber`: it hears, sends data and sets its own
  * attributes, and publishes no audio), played by a stand-in page. */

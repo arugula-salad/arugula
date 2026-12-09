@@ -2,7 +2,7 @@
 // disconnect says why. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { endedWords, LINES_KEPT, pausedBy, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
+import { endedWords, LINES_KEPT, micWords, pausedBy, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
 
 const meta = (kind, id) => JSON.stringify({ kind, id, zone: "team:tm_1", chat_room: "ch_1" });
 const join = (identity, name, metadata, more = {}) => ({ identity, account: whoseJoin(identity, metadata).id, agent: whoseJoin(identity, metadata).agent, name, me: false, muted: false, speaking: false, ...more });
@@ -84,4 +84,13 @@ test("a call's summary says how long it ran and who spoke, and what each proposa
   assert.equal(summaryHeading({ ...at(14), people: [] }), "Call summary · 14 min");
   assert.equal(makeLabel({ kind: "issue" }), "Make this issue");
   assert.equal(makeLabel({ kind: "ask" }), "Make this ask");
+});
+
+test("a microphone that can't open says why (Arugula #2041)", () => {
+  assert.match(micWords({ name: "NotAllowedError", message: "Permission denied" }), /blocked/);
+  assert.match(micWords({ name: "NotFoundError" }), /No microphone/);
+  assert.match(micWords({ name: "NotReadableError" }), /another app/);
+  assert.equal(micWords({ name: "Error", message: "publishing rejected" }), "Couldn't open your microphone: publishing rejected");
+  assert.equal(micWords({}), "Couldn't open your microphone.");
+  assert.match(micWords({ name: "NotAllowedError" }, false), /https or on localhost/);
 });

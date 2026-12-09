@@ -94,6 +94,29 @@ export function endedWords(reason: string | undefined): string | null {
   }
 }
 
+/** Why your microphone couldn't be opened, in words (Arugula #2041), by
+ * the error's name (getUserMedia's DOMException, or LiveKit's own);
+ * `secure` is whether the page may ask for one at all (https or localhost). */
+export function micWords(e: { name?: string; message?: string }, secure = true): string {
+  if (!secure) return "This page can't use a microphone: open it over https or on localhost.";
+  switch (e.name) {
+    case "NotAllowedError":
+    case "PermissionDeniedError":
+    case "SecurityError":
+      return "Your microphone is blocked: allow it for this page in your browser or system settings, then Unmute.";
+    case "NotFoundError":
+    case "DevicesNotFoundError":
+    case "OverconstrainedError":
+      return "No microphone found: plug one in, then Unmute.";
+    case "NotReadableError":
+    case "TrackStartError":
+    case "AbortError":
+      return "Your microphone couldn't start: another app may be using it.";
+    default:
+      return `Couldn't open your microphone${e.message ? `: ${e.message}` : "."}`;
+  }
+}
+
 /** The call's transcriber (Arugula #1922): a machine's worker that writes
  * what's said into the thread. Its attributes say whether it's paused, and
  * by whom. */
