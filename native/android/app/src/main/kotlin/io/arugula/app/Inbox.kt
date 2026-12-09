@@ -470,7 +470,9 @@ private fun InPlace(i: InboxItem, heading: Heading) {
                     if (a.options.isEmpty()) {
                         Own("Your answer", !busy) { text -> send { answered(JSONObject().put("text", text)) } }
                     } else {
-                        Choices(a.options, !busy) { c -> send { answered(JSONObject().put("option", c)) } }
+                        Choices(a.options, !busy, other = { text -> send { answered(JSONObject().put("text", text)) } }) { c ->
+                            send { answered(JSONObject().put("option", c)) }
+                        }
                     }
                 }
             }

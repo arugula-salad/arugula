@@ -2408,8 +2408,9 @@ pub struct NewAsk {
     pub conversation: Option<crate::sessions::TodoConversation>,
 }
 
-/// [`BOARD_ASK_ANSWER`]'s body: one of the ask's `option`s, or `text` when
-/// it has none.
+/// [`BOARD_ASK_ANSWER`]'s body: one of the ask's `option`s, or `text`: the
+/// answer when it has none, and a person's own words when it has (Arugula
+/// #2048).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "BoardAnswerAsk"))]

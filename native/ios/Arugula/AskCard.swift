@@ -18,6 +18,8 @@ struct AskCardView: View {
     @State private var problem: String?
     @State private var why = false
     @State private var words = ""
+    /// "Something else…" is open: words instead of an option (Arugula #2048).
+    @State private var other = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -47,7 +49,20 @@ struct AskCardView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("ask-receipt")
             } else if card.answerable {
-                if card.options.isEmpty {
+                if !card.options.isEmpty {
+                    FlowRow(spacing: 6) {
+                        ForEach(card.options, id: \.self) { o in
+                            let recommended = o == card.ask.recommend
+                            Button(recommended ? "\(o) · recommended" : o) { send(option: o) }
+                                .buttonStyle(AnswerButton(primary: recommended))
+                                .accessibilityIdentifier("ask-option-\(o)")
+                        }
+                        Button("Something else…") { other.toggle() }
+                            .buttonStyle(AnswerButton(primary: other))
+                            .accessibilityIdentifier("ask-other")
+                    }
+                }
+                if card.options.isEmpty || other {
                     HStack(spacing: 6) {
                         TextField("Your answer", text: $words)
                             .font(Face.ui(14))
@@ -57,15 +72,6 @@ struct AskCardView: View {
                         Button(busy == nil ? "Send" : "Sending…") { send(text: words.trimmingCharacters(in: .whitespacesAndNewlines)) }
                             .buttonStyle(AnswerButton(primary: true))
                             .disabled(words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                } else {
-                    FlowRow(spacing: 6) {
-                        ForEach(card.options, id: \.self) { o in
-                            let recommended = o == card.ask.recommend
-                            Button(recommended ? "\(o) · recommended" : o) { send(option: o) }
-                                .buttonStyle(AnswerButton(primary: recommended))
-                                .accessibilityIdentifier("ask-option-\(o)")
-                        }
                     }
                 }
             } else {

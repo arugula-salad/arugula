@@ -132,6 +132,8 @@ export function paneOfItem(fleet: Fleet | null, i: InboxItem): FleetPane | undef
 /** How a row answers: its options, and what each does. */
 interface Answering {
   options: NeedOption[];
+  /** Its asker takes your own words too: "Something else…", sent as an option with no id (Arugula #2048). */
+  typed?: boolean;
   send(o: NeedOption, note?: string): Promise<void>;
 }
 
@@ -152,7 +154,12 @@ function paneAnswer(fleet: Fleet, p: FleetPane, ask: Ask): Answering | null {
     };
   const q = ask.kind === "questions" && ask.questions?.length === 1 ? ask.questions[0] : null;
   if (!q || q.multiSelect) return null;
-  return { options: q.options.map((o) => ({ id: o.label, label: o.label })), send: (o) => run("answer", { content: { question_0: o.id } }) };
+  // Your own words are its Other box's, as the pane's form sends them.
+  return {
+    options: q.options.map((o) => ({ id: o.label, label: o.label })),
+    typed: true,
+    send: (o) => run("answer", { content: o.id ? { question_0: o.id } : { question_0_custom: o.label } }),
+  };
 }
 
 /** An agent block's approval, which its reason carries (no hook draws it
@@ -226,7 +233,11 @@ export function askerOf(fleet: Fleet, i: InboxItem): { pane?: FleetPane; target?
 function answering(fleet: Fleet | null, i: InboxItem): Answering | null {
   const board = i.subject.board;
   if (i.answer?.via === "board_answer" && board)
-    return { options: i.answer.options.map((o) => ({ id: o, label: o })), send: (o) => boards.answer(board, i.id, o.id ? { option: o.id } : { text: o.label }).then(() => {}) };
+    return {
+      options: i.answer.options.map((o) => ({ id: o, label: o })),
+      typed: true,
+      send: (o) => boards.answer(board, i.id, o.id ? { option: o.id } : { text: o.label }).then(() => {}),
+    };
   if (i.answer && (i.answer.via === "card" || i.answer.via === "todo") && i.answer.options.length)
     return { options: i.answer.options.map((o) => ({ id: o, label: o })), send: (o, note) => answerItem(i.id, o.id, i.kind === "todo" ? note : undefined) };
   const p = paneOfItem(fleet, i);
@@ -266,7 +277,7 @@ function needOf(i: InboxItem, me: string | null | undefined, fleet: Fleet | null
     for: forTeammate(i, me) ? memberName(i.for!) : decides(i) ? "you" : "",
     subject: { kind: i.subject.type, id: placeOf(i, fleet), url: i.subject.url },
     lines: lines.filter((l) => l !== how),
-    answer: a ? { via: i.kind === "todo" ? "todo" : "card", options: a.options } : undefined,
+    answer: a ? { via: i.kind === "todo" ? "todo" : "card", options: a.options, typed: a.typed } : undefined,
     escalated: i.escalated,
     how,
     age: needAge(i.since),

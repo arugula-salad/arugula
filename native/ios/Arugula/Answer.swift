@@ -24,6 +24,10 @@ struct NeedAnswer: View {
     @State private var words = ""
     /// A pane's questions, picked so far, by their number.
     @State private var picks: [Int: String] = [:]
+    /// "Something else…" is open: the asker's own words instead of an option.
+    @State private var other = false
+    /// A pane's questions answered in words instead, by their number.
+    @State private var others: [Int: String] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -63,7 +67,10 @@ struct NeedAnswer: View {
                         return "Answered"
                     }
                 } else {
-                    choices(a.options) { c in
+                    choices(a.options, other: { text in
+                        try await answerBoard(b, a, ["text": text])
+                        return "Answered"
+                    }) { c in
                         try await answerBoard(b, a, ["option": c])
                         return c
                     }
@@ -87,13 +94,25 @@ struct NeedAnswer: View {
         }
     }
 
-    /// A button per choice, the first one prominent.
-    private func choices(_ all: [String], primary: Bool = true, _ send: @escaping (String) async throws -> String) -> some View {
-        FlowRow(spacing: 6) {
-            ForEach(Array(all.enumerated()), id: \.offset) { i, c in
-                Button(c) { run { try await send(c) } }
-                    .buttonStyle(AnswerButton(primary: primary && i == 0))
-                    .accessibilityIdentifier("answer-\(c)")
+    /// A button per choice, the first one prominent. A question's choices
+    /// end with "Something else…", which opens the asker's own words
+    /// (Arugula #2048); an approval's don't.
+    private func choices(_ all: [String], primary: Bool = true, other typed: ((String) async throws -> String)? = nil, _ send: @escaping (String) async throws -> String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            FlowRow(spacing: 6) {
+                ForEach(Array(all.enumerated()), id: \.offset) { i, c in
+                    Button(c) { run { try await send(c) } }
+                        .buttonStyle(AnswerButton(primary: primary && i == 0))
+                        .accessibilityIdentifier("answer-\(c)")
+                }
+                if typed != nil {
+                    Button("Something else…") { other.toggle() }
+                        .buttonStyle(AnswerButton(primary: other))
+                        .accessibilityIdentifier("answer-other")
+                }
+            }
+            if other, let typed {
+                own("Your answer", typed)
             }
         }
     }
@@ -121,7 +140,12 @@ struct NeedAnswer: View {
     @ViewBuilder
     private func questions(_ m: MachineSession, _ p: PaneRow, _ ask: String, _ qs: [PaneRow.AskRef.Question]) -> some View {
         if qs.count == 1, qs[0].multiSelect != true {
-            choices(qs[0].options.map(\.label)) { c in
+            // Words alone are the answer: the daemon reads question_0_custom
+            // without a question_0.
+            choices(qs[0].options.map(\.label), other: { text in
+                try await act(m, p, ["action": "answer", "id": ask, "content": ["question_0_custom": text]])
+                return "Answered"
+            }) { c in
                 try await act(m, p, ["action": "answer", "id": ask, "content": ["question_0": c]])
                 return c
             }
@@ -132,22 +156,42 @@ struct NeedAnswer: View {
                         Text(q.header ?? q.question).font(Face.mono(11, "Bold")).foregroundStyle(Palette.dim)
                         FlowRow(spacing: 6) {
                             ForEach(q.options, id: \.label) { o in
-                                Button(o.label) { picks[n] = o.label }
-                                    .buttonStyle(AnswerButton(primary: picks[n] == o.label))
+                                Button(o.label) {
+                                    picks[n] = o.label
+                                    others[n] = nil
+                                }
+                                .buttonStyle(AnswerButton(primary: picks[n] == o.label))
                             }
+                            // Its own words instead of a pick, as question_<n>_custom.
+                            Button("Something else…") {
+                                picks[n] = nil
+                                others[n] = others[n] == nil ? "" : nil
+                            }
+                            .buttonStyle(AnswerButton(primary: others[n] != nil))
+                            .accessibilityIdentifier("answer-other-\(n)")
+                        }
+                        if others[n] != nil {
+                            TextField("Your answer", text: Binding(get: { others[n] ?? "" }, set: { others[n] = $0 }))
+                                .font(Face.ui(14))
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(Palette.surface, in: RoundedRectangle(cornerRadius: 8))
+                                .accessibilityIdentifier("answer-words-\(n)")
                         }
                     }
                 }
                 Button("Send") {
                     var content: [String: Any] = [:]
                     for (n, c) in picks { content["question_\(n)"] = qs[n].multiSelect == true ? [c] : c }
+                    for (n, t) in others { content["question_\(n)_custom"] = t.trimmingCharacters(in: .whitespacesAndNewlines) }
                     run {
                         try await act(m, p, ["action": "answer", "id": ask, "content": content])
                         return "Answered"
                     }
                 }
                 .buttonStyle(AnswerButton(primary: true))
-                .disabled(picks.count < qs.count)
+                .disabled(!qs.indices.allSatisfy { n in
+                    picks[n] != nil || !(others[n] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                })
                 .accessibilityIdentifier("answer-send")
             }
         }
@@ -170,7 +214,10 @@ struct NeedAnswer: View {
                 return label
             }
         } else if !o.options.isEmpty {
-            choices(o.options) { c in
+            choices(o.options, other: { text in
+                try await actHosted(s, answer(o, text))
+                return "Answered"
+            }) { c in
                 try await actHosted(s, answer(o, c))
                 return c
             }

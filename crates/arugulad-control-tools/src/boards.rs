@@ -366,8 +366,8 @@ pub struct AskArgs {
     /// Why you ask, at most 2000 characters. Folded on the card.
     #[serde(default)]
     pub why: Option<String>,
-    /// Up to four answers, each at most 80 characters, as buttons. None: they
-    /// type an answer.
+    /// Up to four answers, each at most 80 characters, as buttons; they may
+    /// still answer in their own words instead. None: they type an answer.
     #[serde(default)]
     pub options: Vec<String>,
     /// One of the options, marked as what you would pick.

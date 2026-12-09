@@ -78,7 +78,7 @@
     },
     "AnswerAsk": {
       "additionalProperties": false,
-      "description": "[`BOARD_ASK_ANSWER`]'s body: one of the ask's `option`s, or `text` when\nit has none.",
+      "description": "[`BOARD_ASK_ANSWER`]'s body: one of the ask's `option`s, or `text`: the\nanswer when it has none, and a person's own words when it has (Arugula\n#2048).",
       "properties": {
         "option": {
           "default": null,

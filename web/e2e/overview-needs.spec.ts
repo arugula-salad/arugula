@@ -4,7 +4,8 @@
 // to-do through the Inbox), then shows a receipt for a few seconds and leaves (#1827); a teammate's asks fold
 // into "N asks for Jo"; To do follows the asks, its how in a well and a note;
 // alerts aren't here; the keys j k e y x D n ↵ move, expand, answer and
-// open; moving to a pane's ask peeks its session in the panel.
+// open; moving to a pane's ask peeks its session in the panel. A question
+// with options takes your own words too, through "Something else…" (#2048).
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -185,6 +186,48 @@ test.describe("on a computer", () => {
     expect(await said()).toContain('"Which colour do you prefer?":"Blue"');
     await say(page, []);
     await expect(r).toContainText(/answered by you/);
+  });
+
+  test("a pane's one question takes your own words: Something else… sends them as its Other, the agent is told them, and the row clears (Arugula #2048)", async ({ page }) => {
+    const { term } = await overview(page);
+    // Claude Code's AskUserQuestion with one question through its hook, which prints what it was told.
+    const dir = mkdtempSync(join(tmpdir(), "arugula-e2e-2048-"));
+    try {
+      const hook = JSON.parse(readFileSync(join(fixtures, "s13-hook-ask.json"), "utf8"));
+      writeFileSync(join(dir, "ask.json"), JSON.stringify({ ...hook, tool_input: { questions: hook.tool_input.questions.slice(0, 1) } }));
+      await page.evaluate(
+        ({ term, line }) => fetch(`/api/panes/${term}/send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: line, enter: true }) }),
+        { term, line: `out=$(${cli} ask < ${dir}/ask.json); echo "asked-$((6*7))"; echo "$out" | grep -o '"Which [a-z ]*?":"[^"]*"'` },
+      );
+      await expect
+        .poll(() => page.evaluate((t) => !!(window as unknown as { __app: { fleet: { panes: { id: number; info: { ask?: unknown } }[] } } }).__app.fleet.panes.find((p) => p.id === t)?.info.ask, term), { timeout: 15_000 })
+        .toBe(true);
+      const host = await page.evaluate((t) => (window as unknown as { __app: { fleet: { panes: { id: number; host: string }[] } } }).__app.fleet.panes.find((p) => p.id === t)!.host, term);
+      const it = { ...paneItem(host, term), title: "Which colour do you prefer?" };
+      await say(page, [it]);
+      const r = row(page, it.id);
+      await r.locator("button[aria-expanded]").first().click();
+      // Its options, and Something else… after them; no box until it's pressed.
+      await expect(r.locator("[data-answer] .k-need-option")).toHaveText(["Red", "Blue"]);
+      await expect(r.locator("[data-need-typed]")).toHaveCount(0);
+      await r.getByRole("button", { name: "Something else…" }).click();
+      const box = r.locator("[data-need-typed]");
+      await expect(box).toBeFocused();
+      await expect(r.locator("[data-need-send]")).toBeDisabled();
+      // Typed in the row, `a` is a word, not an answer.
+      await box.pressSequentially("a teal");
+      await expect(box).toHaveValue("a teal");
+      await box.press("Enter");
+      // Answered on its machine: the hook was told the words as the answer.
+      const said = () => page.evaluate(async (p) => (await fetch(`/api/panes/${p}/capture?format=text`)).text(), term);
+      await expect.poll(said, { timeout: 15_000 }).toContain("asked-42");
+      expect(await said()).toContain('"Which colour do you prefer?":"a teal"');
+      await expect.poll(() => page.evaluate((t) => (window as unknown as { __app: { fleet: { panes: { id: number; info: { ask?: unknown } }[] } } }).__app.fleet.panes.find((p) => p.id === t)?.info.ask ?? null, term)).toBeNull();
+      await say(page, []);
+      await expect(r).toContainText("a teal by you");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("an approval answers through the Inbox with its option; a teammate's asks fold under one line and are neutral; alerts aren't here", async ({ page }) => {
@@ -504,6 +547,24 @@ test.describe("on a computer", () => {
     await line.focus();
     await page.keyboard.press("a");
     await expect.poll(() => answers).toEqual([{ option: "A Lanes | Steps switch", text: null }]);
+  });
+
+  test("a board's ask takes your own words too: Something else… opens a box, Send answers with the text and the row clears (Arugula #2048)", async ({ page }) => {
+    await overview(page);
+    const answers: unknown[] = [];
+    await page.route(`**/api/projects/${P}/boards`, (r) => r.fulfill({ json: { project: P, boards: [board(B, "Design lift")] } }));
+    await page.route(`**/api/boards/${B}`, (r) => r.fulfill({ json: asking() }));
+    await page.route(`**/api/boards/${B}/asks/${BOARD_ASK.id}/answer`, (r) => (answers.push(r.request().postDataJSON()), r.fulfill({ json: asking() })));
+    await say(page, [BOARD_ASK]);
+    const r = row(page, BOARD_ASK.id);
+    await r.locator("button[aria-expanded]").first().click();
+    await expect(r.locator("[data-answer]")).toHaveCount(2);
+    await r.getByRole("button", { name: "Something else…" }).click();
+    await expect(r.getByRole("button", { name: "Something else…" })).toHaveCount(0);
+    await r.locator("[data-need-typed]").fill("Lanes, with Steps behind a key");
+    await r.locator("[data-need-send]").click();
+    await expect.poll(() => answers).toEqual([{ option: null, text: "Lanes, with Steps behind a key" }]);
+    await expect(r).toContainText("Lanes, with Steps behind a key by you");
   });
 
   test("a long why reads as Markdown in a narrow pane: no sideways scroll, its links short and clickable, folded with more (#1622)", async ({ page }) => {

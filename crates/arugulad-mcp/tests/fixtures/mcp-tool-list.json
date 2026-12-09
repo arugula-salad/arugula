@@ -932,7 +932,7 @@
           },
           "options": {
             "default": [],
-            "description": "ask: Up to four answers, each at most 80 characters, as buttons. None: they\ntype an answer.",
+            "description": "ask: Up to four answers, each at most 80 characters, as buttons; they may\nstill answer in their own words instead. None: they type an answer.",
             "items": {
               "type": "string"
             },

@@ -827,7 +827,7 @@ export function boardItems(rows: Pick<BoardRow, "id" | "pointer">[], items: Inbo
 /** Who an item waits on, as a NeedRow says it: "you", or the teammate's name. */
 export const itemFor = (i: Pick<InboxItem, "for">, me: string | null, name: (account: string) => string): string => (i.for && me && i.for !== me ? name(i.for) : "you");
 
-/** An ask on a row, as the A2P row draws it, on its issue `#number` if it has one: the option it recommends first (`y`, #1580), and marked. */
+/** An ask on a row, as the A2P row draws it, on its issue `#number` if it has one: the option it recommends first (`y`, #1580), and marked; your own words too, as "Something else…" (Arugula #2048). */
 export function askNeed(a: BoardAsk, number: number | undefined, now: number): Need {
   const options = [...a.options].sort((x, y) => Number(y === a.recommend) - Number(x === a.recommend));
   return {
@@ -837,7 +837,7 @@ export function askNeed(a: BoardAsk, number: number | undefined, now: number): N
     for: a.mine ? "you" : a.who_name || "someone",
     subject: number ? { kind: "issue", id: `#${number}` } : undefined,
     why: a.why || undefined,
-    answer: a.can_answer ? { via: "card", even: true, options: options.map((o) => ({ id: o, label: o, recommended: o === a.recommend })) } : undefined,
+    answer: a.can_answer ? { via: "card", even: true, typed: true, options: options.map((o) => ({ id: o, label: o, recommended: o === a.recommend })) } : undefined,
     // An answered ask's card (chat's preview) has no asked-at: no age, not one since 1970 (#2049).
     age: a.created_at ? stalledFor(a.created_at, now) : "",
   };
