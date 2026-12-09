@@ -7,13 +7,13 @@
 // (`codex resume`, a stand-in as well). `⋯`'s Open as agent block shows it
 // as a block, continued there; one still open elsewhere is moved here (a
 // stand-in Claude Code process stopped with SIGINT and the conversation
-// continued), or forked. The page itself, the owner's home with
-// no session open, is your-work.spec.ts. The Claude directory is
-// the run's own (playwright.config.ts) and Claude Code's adapter is the
-// fake ACP agent, so nothing here costs anything.
+// continued; a stand-in Codex too, #2079), or forked. The page itself,
+// the owner's home with no session open, is your-work.spec.ts. The Claude
+// directory is the run's own (playwright.config.ts) and Claude Code's
+// adapter is the fake ACP agent, so nothing here costs anything.
 
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { devices, expect, test, type Page } from "@playwright/test";
@@ -333,6 +333,47 @@ test.describe("codex", () => {
     const pane = await active(page);
     expect(await page.evaluate((p) => window.__arugula.client.info(p)?.type, pane)).toBe("terminal");
     expect(await agentBlock(page)).toBeNull();
+  });
+
+  test("one running in another terminal is moved here, as Claude Code's is", async ({ page }) => {
+    const { id } = seedCodex("plover");
+    // A stand-in Codex TUI in another terminal (Arugula #2079): node named
+    // codex holding the thread's writer lock open, as Codex does. A link,
+    // not a copy of `sleep`: macOS kills a copied system binary.
+    const locks = join(codexHome, "thread-writer-locks");
+    mkdirSync(locks, { recursive: true });
+    const lock = join(locks, `${id}.lock`);
+    writeFileSync(lock, "");
+    const bin = mkdtempSync(join(tmpdir(), "arugula-e2e-codex-bin-"));
+    seeded.push(bin);
+    try {
+      linkSync(process.execPath, join(bin, "codex"));
+    } catch {
+      copyFileSync(process.execPath, join(bin, "codex"));
+    }
+    const other = spawn(join(bin, "codex"), ["-e", "setTimeout(() => {}, 300000)"], { stdio: [openSync(lock, "r"), "ignore", "ignore"] });
+    const ended = new Promise<NodeJS.Signals | null>((resolve) => other.on("exit", (_, signal) => resolve(signal)));
+    try {
+      await reset(page);
+      const [term] = await panes(page);
+      await menu(page, paneEl(page, term), "Your work…");
+      const dialog = picker(page);
+      const row = dialog.locator(`[data-conversation="${id}"]`);
+      await row.click();
+      await expect(row.locator("[data-move-ask]")).toHaveText(/^Running in .+\. Move here\?$/);
+      const continued = page.waitForResponse((r) => r.url().includes("/api/conversations/continue"));
+      await row.locator("[data-move-here]").click();
+      const res = await continued;
+      expect(res.ok()).toBe(true);
+      expect(res.request().postDataJSON()).toMatchObject({ id, move_here: true });
+      expect(await ended).toBe("SIGINT");
+      await expect(dialog).toBeHidden();
+      await expect.poll(async () => (await tab(page))?.name).toBe("count the plovers");
+      expect(await active(page)).not.toBe(term);
+    } finally {
+      other.kill("SIGKILL");
+      rmSync(lock, { force: true });
+    }
   });
 });
 
