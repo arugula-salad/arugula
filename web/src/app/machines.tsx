@@ -146,7 +146,7 @@ export function appMachinePanes(session: () => AppSession | null): NonNullable<P
 
 /** `PlatformApi.openForge` over `session` (#1800). */
 export function appOpenForge(session: () => AppSession | null): NonNullable<PlatformApi["openForge"]> {
-  return async (pr) => (await load()).openForge(pr, session());
+  return async (pr, opts) => (await load()).openForge(pr, session(), opts);
 }
 
 /** `PlatformApi.Inbox` over `session` (Lift 6d, #1486): the Inbox, in a
