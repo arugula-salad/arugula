@@ -1,7 +1,8 @@
 // Over the panes, the workspace's top bar (M108, #1023; the kit's since Lift
 // 3, #1479) says where you are: the machine, the session and the tab, as a
 // crumb; then how it's reached, its places, the bell and the people here;
-// then Go to… and Share. It's the desktop app's titlebar.
+// then Go to… and Share; and Sign in on a machine in no account (Arugula
+// #2076). It's the desktop app's titlebar.
 
 import { tabLabel, type Client } from "../../client";
 import { directory } from "../../hosts";
@@ -17,6 +18,8 @@ import { offlineWhy } from "./live";
 import { setSidebarOpen, useSidebar } from "./prefs";
 import { usePlace } from "./rail";
 import { ChevronIcon } from "../../../shared/ui/icons";
+import { controlState, subscribeControlState } from "../control-state";
+import { signInForPhone } from "../phone-offer";
 
 export type Connection = "direct" | "relayed" | "reconnecting" | "offline" | "waking" | "asleep";
 
@@ -83,6 +86,22 @@ export function SidebarToggle({ client }: { client: Client }) {
   );
 }
 
+/** Arugula #2076: Sign in, while the owner's own daemon is in no account:
+ * Getting started's join, then the cloud's tab, where they click Add. Gone
+ * once it's joined. A dropped machine has its banner's Join again; a joined
+ * one whose desktop app isn't signed in, its Sign the app in (#1580).
+ * ControlBanner keeps the state fresh; this only reads it. */
+function SignIn({ client }: { client: Client }) {
+  useSubscribe(subscribeControlState);
+  const mine = !client.e2e && !client.state?.roles;
+  if (!mine || controlState()?.state !== "not_joined") return null;
+  return (
+    <button type="button" class="k-top-act" data-top-sign-in onClick={() => void signInForPhone({ phone: false })}>
+      Sign in
+    </button>
+  );
+}
+
 /** The workspace's header. */
 export function ContextHeader({
   client,
@@ -120,6 +139,7 @@ export function ContextHeader({
     <>
       <UpdateChip client={client} />
       <PeopleBar client={client} />
+      <SignIn client={client} />
     </>
   );
   // Sharing is the daemon's owner's (M13), and in sight so it's found (#551).
