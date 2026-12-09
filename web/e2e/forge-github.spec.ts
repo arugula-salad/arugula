@@ -259,6 +259,26 @@ test("a PR's Files are grouped by directory, each folding", async ({ page }) => 
   await expect(el.locator('[data-file="README.md"]')).toBeVisible();
 });
 
+// Arugula #1789: a PR opened to review it (a board's or the Overview's
+// Review) leads with its Files; opened otherwise, with its checks.
+test("a PR opened to review leads with its Files", async ({ page }) => {
+  await reset(page);
+  const open = (review: boolean) =>
+    page.evaluate(
+      ([api, repo, number, review]) =>
+        window.__arugula.client
+          .request("POST", "/api/blocks", { type: "forge", config: { provider: "github", api, repo, number, review }, local: true })
+          .then((r) => r.json<{ block: number }>())
+          .then((r) => r.block),
+      [origin, REPO, N, review] as const,
+    );
+  const reviewing = page.locator(`[data-forge-block="${await open(true)}"]`);
+  await expect(reviewing.locator("[data-item-panel]")).toHaveAttribute("data-item-panel", "files");
+  await expect(reviewing.locator('[data-file="internal/url.go"]')).toBeVisible();
+  const plain = page.locator(`[data-forge-block="${await open(false)}"]`);
+  await expect(plain.locator("[data-item-panel]")).toHaveAttribute("data-item-panel", "checks");
+});
+
 // Arugula #1789: a blocked PR says why, from GitHub's GraphQL: the
 // approvals its rules need, the code owners asked, and whether yours counts.
 test("a blocked PR says what its reviews need and whether your approval counts", async ({ page }) => {

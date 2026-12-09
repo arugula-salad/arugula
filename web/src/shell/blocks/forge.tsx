@@ -1120,7 +1120,10 @@ function prTabs(s: ForgeState, pr: Pr, open: boolean, waiting: Draft[], files: R
     });
   }
   // An open PR leads with what needs doing (its checks), its Files after;
-  // a merged or closed one has nothing left to act on: its Activity first.
+  // one opened to review, or asking your review, leads with its Files
+  // (Arugula #1789); a merged or closed one has nothing left to act on: its
+  // Activity first.
+  if (open && (s.review || s.wants.some((w) => w.kind === "review"))) return tabs;
   if (open) return [...tabs.slice(1), tabs[0]!];
   return [...tabs.filter((x) => x.id === "activity"), ...tabs.filter((x) => x.id !== "activity")];
 }

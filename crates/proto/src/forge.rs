@@ -721,6 +721,10 @@ pub struct ForgeState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub hold: Option<Hold>,
+    /// Opened to review it (Arugula #1789): its Files lead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub review: bool,
     /// Why GitHub will or won't merge an open PR, and whether your approval
     /// counts (Arugula #1789). None until it's read, and on other forges.
     #[serde(default, skip_serializing_if = "Option::is_none")]
