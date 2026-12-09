@@ -17,6 +17,7 @@ import type { ChatRoomCall } from "../proto.gen";
 import { Avatar } from "../kit/avatar";
 import { Button } from "../kit/button";
 import { control } from "../controls";
+import { openMicSettings } from "../desktop";
 import { useBinding } from "../keys";
 import { useSubscribe } from "../ui/hooks";
 import { ChevronIcon, MicIcon, PhoneIcon, PhoneOffIcon } from "../ui/icons";
@@ -255,6 +256,11 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
       {on && call.noMic && (
         <p class="chat-call-banner" role="alert" data-call-no-mic>
           <span>{call.noMic} You can still hear the call.</span>
+          {call.micSettings && (
+            <Button data-call-mic-settings onClick={() => void openMicSettings()}>
+              Open Microphone Settings
+            </Button>
+          )}
         </p>
       )}
       {failed && (

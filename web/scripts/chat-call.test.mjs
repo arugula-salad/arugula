@@ -2,7 +2,7 @@
 // disconnect says why. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { endedWords, LINES_KEPT, micWords, pausedBy, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
+import { endedWords, LINES_KEPT, macMicWords, micWords, pausedBy, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
 
 const meta = (kind, id) => JSON.stringify({ kind, id, zone: "team:tm_1", chat_room: "ch_1" });
 const join = (identity, name, metadata, more = {}) => ({ identity, account: whoseJoin(identity, metadata).id, agent: whoseJoin(identity, metadata).agent, name, me: false, muted: false, speaking: false, ...more });
@@ -93,4 +93,10 @@ test("a microphone that can't open says why (Arugula #2041)", () => {
   assert.equal(micWords({ name: "Error", message: "publishing rejected" }), "Couldn't open your microphone: publishing rejected");
   assert.equal(micWords({}), "Couldn't open your microphone.");
   assert.match(micWords({ name: "NotAllowedError" }, false), /https or on localhost/);
+});
+
+test("in the desktop app on macOS, a microphone macOS has off offers its settings (Arugula #2045)", () => {
+  assert.deepEqual(macMicWords("denied"), { words: "macOS has the microphone off for Arugula: turn it on in System Settings, then Unmute.", settings: true });
+  assert.equal(macMicWords("restricted").settings, false);
+  for (const not of ["granted", "undetermined", "unknown", null]) assert.equal(macMicWords(not), null);
 });

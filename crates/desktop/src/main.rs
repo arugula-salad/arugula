@@ -38,6 +38,10 @@
 //!   a number for mentions and DMs, a dot for unread alone. And what control would
 //!   push this device, while the app runs, once control's page turns
 //!   *Notify this device* on (`notices.rs`).
+//! - **The microphone for calls** (Arugula #2045): the client's pages and
+//!   the platform page have it (`may_capture`); when macOS has it off for
+//!   the app, the call bar says so and opens its pane in System Settings
+//!   (`mic.rs`).
 //! - **Every machine, through Arugula cloud** (M48, #159): once this
 //!   machine is joined, the window is control's own client, signed in
 //!   through the person's browser (`cloud.rs`). A join (or a leave) while
@@ -122,6 +126,7 @@ mod daemon;
 mod finder;
 mod frames;
 mod links;
+mod mic;
 mod notices;
 #[cfg(target_os = "macos")]
 mod notify_mac;
@@ -512,6 +517,15 @@ fn ours(url: &tauri::Url) -> bool {
     }
 }
 
+/// Whether a page may have the microphone (or, `camera`, the camera): the
+/// client's own pages both (a lent device's record_audio, S33; scanning a
+/// QR code), and the platform page (`platform`, control's own origin,
+/// exactly) the microphone only, for a thread's call (Arugula #2045). The
+/// scanner isn't on the platform page.
+fn may_capture(url: &tauri::Url, camera: bool, platform: Option<&tauri::Url>) -> bool {
+    ours(url) || (!camera && platform::is_platform(url, platform))
+}
+
 /// A file one of our pages made to save (a Doc's Markdown, recovery
 /// codes): an `<a download>` to a `blob:` of its own origin. WebKitGTK
 /// asks `on_navigation` about these before it turns them into a download,
@@ -708,6 +722,9 @@ fn allow_control(app: &AppHandle) {
         cap = cap.permission("allow-open-outside");
         // Both have chat, whose unread goes on the badge (#498).
         cap = cap.permission("allow-chat-badge");
+        // Both have calls, whose bar says when macOS has the microphone off
+        // and opens its settings (`mic.rs`, Arugula #2045).
+        cap = cap.permission("allow-mic-access").permission("allow-mic-settings");
         // Control's page turns the app's notifications on and off
         // (`notices.rs`); the platform page doesn't.
         if control.as_deref() == Some(origin.as_str()) {
@@ -745,6 +762,8 @@ fn allow_daemon(app: &AppHandle) {
             "core:window:allow-close",
             "core:window:allow-start-dragging",
             "allow-chat-badge",
+            "allow-mic-access",
+            "allow-mic-settings",
         ] {
             cap = cap.permission(p);
         }
@@ -787,12 +806,14 @@ fn open_window(app: &AppHandle, url: WebviewUrl) -> tauri::Result<tauri::Webview
         .title("Arugula")
         .inner_size(if popped { 720.0 } else { 1280.0 }, 820.0)
         .initialization_script(cloud::init_script(cloud::control().is_some_and(|c| cloud::signed_in(app, &c))))
-        // The microphone and camera for the client's own pages (a lent
-        // device's record_audio, S33; scanning a QR code; macOS still asks,
-        // once each, for the app); nobody else's.
+        // The microphone and camera for the client's own pages, and the
+        // microphone for the platform page's calls (`may_capture`); macOS
+        // still asks, once each, for the app. Nobody else's.
         .on_permission_request(|w, kind| match kind {
             tauri::webview::PermissionKind::Microphone | tauri::webview::PermissionKind::Camera
-                if w.url().is_ok_and(|u| ours(&u)) =>
+                if w.url().is_ok_and(|u| {
+                    may_capture(&u, matches!(kind, tauri::webview::PermissionKind::Camera), cloud::platform().as_ref())
+                }) =>
             {
                 tauri::webview::PermissionResponse::Allow
             }
@@ -1481,7 +1502,9 @@ fn main() {
         own_daemon::own_open,
         own_daemon::own_send,
         own_daemon::own_close,
-        chat_badge::chat_badge
+        chat_badge::chat_badge,
+        mic::mic_access,
+        mic::mic_settings
     ]);
     builder
         .menu(|app| {
@@ -1807,6 +1830,32 @@ mod tests {
         assert!(plist.contains(&format!("<key>Label</key>\n  <string>{APP_LABEL}</string>")), "{plist}");
         assert!(plist.contains(&format!("<string>{APP_ID}</string>")), "{plist}");
         assert_eq!(conf["plugins"]["deep-link"]["desktop"]["schemes"], serde_json::json!(["arugula"]));
+    }
+
+    /// The platform page's calls have the microphone (Arugula #2045), on
+    /// control's platform origin exactly, and never the camera.
+    #[test]
+    fn the_platform_page_may_have_the_microphone_and_only_it() {
+        let platform = tauri::Url::parse("https://app.arugula.io").unwrap();
+        let may = |u: &str, camera: bool| super::may_capture(&tauri::Url::parse(u).unwrap(), camera, Some(&platform));
+        assert!(may("https://app.arugula.io/p/prj_1/chat/ch_1", false));
+        assert!(may("https://app.arugula.io:443/", false));
+        assert!(!may("https://app.arugula.io/", true), "no camera: the scanner isn't there");
+        for not in [
+            "http://app.arugula.io/",
+            "https://app.arugula.io:8443/",
+            "https://x.app.arugula.io/",
+            "https://app.arugula.io.evil.com/",
+            "https://example.com/",
+        ] {
+            assert!(!may(not, false), "{not}");
+        }
+        // No platform page said: none.
+        assert!(!super::may_capture(&tauri::Url::parse("https://app.arugula.io/").unwrap(), false, None));
+        // The app's own pages keep both.
+        let addr = super::addr();
+        assert!(may(&format!("http://{addr}/"), false));
+        assert!(may(&format!("http://{addr}/"), true));
     }
 
     /// The pages that stay in a window: the daemon's, the app's own, and

@@ -29,8 +29,9 @@
 
 import type { Participant, RemoteTrack, Room } from "livekit-client";
 import { call as controlCall } from "../chat-store";
+import { macMicAccess } from "../desktop";
 import type { CallCharacter, CallCharacters, ChatCallTicket } from "../proto";
-import { endedWords, micWords, pausedBy, peopleOf, pttPacket, whoseJoin, withLine, type CallJoin, type CallLine, type CallPerson, type CallTranscriber } from "./call-people.ts";
+import { endedWords, macMicWords, micWords, pausedBy, peopleOf, pttPacket, whoseJoin, withLine, type CallJoin, type CallLine, type CallPerson, type CallTranscriber } from "./call-people.ts";
 
 export type { CallLine, CallPerson, CallTranscriber } from "./call-people.ts";
 export type { CallCharacter } from "../proto";
@@ -61,6 +62,9 @@ export interface CallState {
   /** Why no microphone could be opened, in words (Arugula #2041): you're
    * listening only, and the bar says why. */
   noMic: string | null;
+  /** macOS has the microphone off for the desktop app: the bar offers its
+   * settings (Arugula #2045). */
+  micSettings: boolean;
   /** The browser won't play the call until a click (`startAudio`). */
   blocked: boolean;
   /** What's said is transcribed into the thread: the ticket's word, false
@@ -112,7 +116,7 @@ export async function joinCall(room: string): Promise<void> {
   if (state && state.room === room && state.phase !== "ended") return;
   await leaveCall();
   const attempt = ++attempts;
-  state = { room, phase: "joining", people: [], muted: false, noMic: null, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], asking: false, bannerSeen: false };
+  state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], asking: false, bannerSeen: false };
   tell();
   const latest = () => attempt === attempts && state !== null;
   let ticket: ChatCallTicket;
@@ -243,7 +247,8 @@ export async function joinCall(room: string): Promise<void> {
   } catch (e) {
     // No microphone, or not allowed: in the call, listening, and the bar
     // says why.
-    if (live?.room === r) set({ noMic: micWords(e as Error, window.isSecureContext) });
+    const why = await micFailure(e as Error);
+    if (live?.room === r) set(why);
   }
   people();
 }
@@ -269,6 +274,13 @@ export function rejoinCall(): Promise<void> {
   return joinCall(room);
 }
 
+/** Why the microphone didn't open, for the bar: a refusal in the desktop
+ * app on macOS asks the app whether macOS is why (Arugula #2045). */
+async function micFailure(e: Error): Promise<Pick<CallState, "noMic" | "micSettings">> {
+  const mac = e.name === "NotAllowedError" ? macMicWords(await macMicAccess()) : null;
+  return mac ? { noMic: mac.words, micSettings: mac.settings } : { noMic: micWords(e, window.isSecureContext), micSettings: false };
+}
+
 /** Open and publish your microphone, or unmute it. A page that may not
  * ask for one (not https or localhost) has no `mediaDevices`, and LiveKit
  * would only say so as a TypeError; a publish LiveKit gave up waiting on
@@ -285,9 +297,10 @@ export async function setCallMuted(muted: boolean): Promise<void> {
   try {
     if (muted) await r.localParticipant.setMicrophoneEnabled(false);
     else await openMic(r);
-    if (live?.room === r) set({ muted, noMic: null });
+    if (live?.room === r) set({ muted, noMic: null, micSettings: false });
   } catch (e) {
-    if (live?.room === r) set({ muted: true, noMic: micWords(e as Error, window.isSecureContext) });
+    const why = await micFailure(e as Error);
+    if (live?.room === r) set({ muted: true, ...why });
   }
 }
 
