@@ -213,17 +213,20 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           {on && <AddCharacter call={call} act={act} />}
           {on && character && call.transcriber && !call.transcriber.pausedBy && (
             <Button
+              kind={call.asking ? "primary" : "plain"}
               aria-pressed={call.asking}
               title={`While you hold it, what you say is for ${character.name}`}
               data-call-ask={call.asking ? "held" : "up"}
-              onPointerDown={() => void setAsking(true)}
+              onPointerDown={(e) => (e.currentTarget.setPointerCapture(e.pointerId), void setAsking(true))}
               onPointerUp={() => void setAsking(false)}
               onPointerLeave={() => call.asking && void setAsking(false)}
               onKeyDown={(e) => (e.key === " " || e.key === "Enter") && !e.repeat && (e.preventDefault(), void setAsking(true))}
               onKeyUp={(e) => (e.key === " " || e.key === "Enter") && (e.preventDefault(), void setAsking(false))}
               onBlur={() => call.asking && void setAsking(false)}
             >
-              Hold to ask {character.name}
+              {/* Held, it's lit and says so (Arugula #2054); the pointer's
+                  capture keeps it held as its label changes width. */}
+              {call.asking ? "Listening…" : `Hold to ask ${character.name}`}
             </Button>
           )}
           {on && call.transcriber && (

@@ -2,6 +2,7 @@
 word: cos
 title: Chief of staff
 handle: cos
+spoken: Chief
 about: Watches the project and tells you what matters.
 recipe: chief-of-staff
 owner: [person]

@@ -456,15 +456,34 @@ test("a character on the call: its owner adds it, everyone sees it, push-to-ask 
   for (const page of [sam, jake]) await expect(bar(page).locator('[data-call-character="chr_1"]')).toBeVisible({ timeout: 15_000 });
   await expect(bar(sam).locator("[data-call-add]")).toHaveCount(0);
 
-  // Holding "Hold to ask Chief" tells the worker, down then up.
+  // Holding "Hold to ask Chief" tells the worker, down then up. Held, it's
+  // pressed and says "Listening…", unlike hovered (#2054), and lets go
+  // of both on release, by mouse or Space.
   const ask = bar(jake).locator("[data-call-ask]");
+  const looks = () => ask.evaluate((b) => getComputedStyle(b).backgroundColor);
+  await expect(ask).toHaveAccessibleName("Hold to ask Chief");
   await expect(ask).toHaveText("Hold to ask Chief");
   await ask.hover();
+  const hovered = await looks();
   await jake.mouse.down();
   await expect(ask).toHaveAttribute("data-call-ask", "held");
+  await expect(ask).toHaveAttribute("aria-pressed", "true");
+  await expect(ask).toHaveAccessibleName("Listening…");
+  await expect(ask).toHaveText("Listening…");
+  expect(await looks()).not.toBe(hovered);
   await jake.mouse.up();
+  await expect(ask).toHaveAttribute("aria-pressed", "false");
+  await expect(ask).toHaveAccessibleName("Hold to ask Chief");
+  expect(await looks()).toBe(hovered);
   const asks = () => worker.evaluate(() => (window as unknown as { __transcriber: { asks(): string[] } }).__transcriber.asks());
   await expect.poll(asks, { timeout: 10_000 }).toEqual(["Jake:down", "Jake:up"]);
+  await ask.focus();
+  await jake.keyboard.down(" ");
+  await expect(ask).toHaveAttribute("aria-pressed", "true");
+  await expect(ask).toHaveAccessibleName("Listening…");
+  await jake.keyboard.up(" ");
+  await expect(ask).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(asks, { timeout: 10_000 }).toEqual(["Jake:down", "Jake:up", "Jake:down", "Jake:up"]);
 
   // Paused, Chief hears nothing, and the bar says so.
   await bar(sam).locator("[data-call-pause]").click();

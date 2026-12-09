@@ -308,8 +308,8 @@ impl Llm {
 }
 
 /// Claude Code's `claude`: on the daemon's `PATH`, or where its installer
-/// puts it.
-fn claude() -> PathBuf {
+/// puts it. The talker's too (`talker.start`'s `claude`, Arugula #2054).
+pub(crate) fn claude() -> PathBuf {
     let name = if cfg!(windows) { "claude.exe" } else { "claude" };
     if let Some(path) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path) {
