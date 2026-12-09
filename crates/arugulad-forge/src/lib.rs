@@ -497,6 +497,9 @@ struct Config {
     /// from there after a restart, not from GitHub.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pin: Option<ForgePin>,
+    /// Arugula #1789: opened to review it, so its Files lead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    review: bool,
 }
 
 /// A draft the platform took (M170): the block's id for it, and the
@@ -619,6 +622,7 @@ impl ForgeBlock {
                     || config.new.as_ref().is_some_and(|n| !n.agent && n.status == DraftStatus::Waiting)),
             error: allowed.err(),
             pending: config.pending.clone(),
+            review: config.review && config.kind == ItemKind::Pr,
             ..ForgeState::default()
         };
         crate::review::log(
@@ -2693,9 +2697,13 @@ pub async fn open_config(c: &Value, state_dir: &Path) -> Result<Value, String> {
     if let Some(out) = native::open_config(c).await? {
         return Ok(out);
     }
-    let out = resolve_config(c).await?;
+    let mut out = resolve_config(c).await?;
     let provider = serde_json::from_value::<Provider>(out["provider"].clone()).unwrap_or_default();
     crate::lab_flags::forge_allowed(provider, state_dir)?;
+    // Arugula #1789: a pull request opened to review it.
+    if c["review"] == true && out["kind"] == "pr" {
+        out["review"] = json!(true);
+    }
     Ok(out)
 }
 
@@ -3075,6 +3083,21 @@ mod tests {
         assert_eq!((c["provider"].as_str(), c["api"].as_str()), (Some("github"), Some("http://127.0.0.1:1")));
         assert_eq!(Write::from_call("rerun_checks", &json!({})).unwrap(), Write::Rerun);
         assert_eq!(serde_json::to_value(Write::Rerun).unwrap(), json!({ "method": "rerun_checks" }));
+    }
+
+    /// Arugula #1789: a pull request opened to review it keeps saying so,
+    /// and its block leads with Files; an issue never does.
+    #[tokio::test]
+    async fn opened_to_review() {
+        let dir = std::env::temp_dir();
+        let c = open_config(&json!({ "pr": "o/r#12", "review": true }), &dir).await.unwrap();
+        assert_eq!(c["review"], true);
+        let config: Config = serde_json::from_value(c).unwrap();
+        assert!(config.review);
+        assert!(open_config(&json!({ "pr": "o/r#12" }), &dir).await.unwrap().get("review").is_none());
+        assert!(open_config(&json!({ "issue": "o/r#3", "review": true }), &dir).await.unwrap().get("review").is_none());
+        let old: Config = serde_json::from_value(json!({ "repo": "o/r", "number": 1 })).unwrap();
+        assert!(!old.review && serde_json::to_value(&old).unwrap().get("review").is_none());
     }
 
     #[tokio::test]

@@ -183,6 +183,26 @@ test("a squash-only repository's Merge… offers only Squash", async ({ page }) 
   await expect(choices).toHaveText(["Squash"]);
 });
 
+// Arugula #1789: a PR opened to review it (a board's or the Overview's
+// Review) leads with its Files; opened otherwise, with its checks.
+test("a PR opened to review leads with its Files", async ({ page }) => {
+  await reset(page);
+  const open = (review: boolean) =>
+    page.evaluate(
+      ([api, repo, number, review]) =>
+        window.__arugula.client
+          .request("POST", "/api/blocks", { type: "forge", config: { provider: "github", api, repo, number, review }, local: true })
+          .then((r) => r.json<{ block: number }>())
+          .then((r) => r.block),
+      [origin, REPO, N, review] as const,
+    );
+  const reviewing = page.locator(`[data-forge-block="${await open(true)}"]`);
+  await expect(reviewing.locator("[data-item-panel]")).toHaveAttribute("data-item-panel", "files");
+  await expect(reviewing.locator('[data-file="internal/url.go"]')).toBeVisible();
+  const plain = page.locator(`[data-forge-block="${await open(false)}"]`);
+  await expect(plain.locator("[data-item-panel]")).toHaveAttribute("data-item-panel", "checks");
+});
+
 // Arugula #1800: a PR reviewed in place. Files shows the patch; a line's "+"
 // opens a box, and what's added waits under its line and counts on Review
 // (one button: Approve, Request changes or Comment); approving sends it,

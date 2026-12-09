@@ -4054,7 +4054,11 @@ merge_styles?: Array<string>,
 /**
  * The agent that opened the PR is holding its merge (#495).
  */
-hold?: Hold, };
+hold?: Hold, 
+/**
+ * Opened to review it (Arugula #1789): its Files lead.
+ */
+review?: boolean, };
 
 /**
  * A body, a comment, a review's text or a review comment.
