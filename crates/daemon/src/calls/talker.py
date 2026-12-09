@@ -47,7 +47,11 @@ with fakes for tests. Claude Code's CLI has no tools of its own, so there
 the talker's tools go by text (`text_tools`, `TOOL <name> <json>`). The
 character's voice (#2008) is `<engine>:<id>`; the speaker for `kokoro` is
 Kokoro-82M (#2009), made here on an Apple GPU with mlx-audio. A hosted
-engine is one more speaker, chosen by its engine word. The LLM's key, when there is one, is
+engine is one more speaker, chosen by its engine word. When its owner
+changes the voice during the call, the daemon sends `talker.voice` {voice}
+(#2057): the new speaker is warmed, then takes over from the next sentence
+(`Talker.revoice`); one that can't speak leaves the old voice on, and the
+log says why. The talker never writes the voice. The LLM's key, when there is one, is
 `ANTHROPIC_API_KEY` in the worker's environment, and is never logged.
 
 `python3 talker.py test` runs its own tests, with no packages.
@@ -757,13 +761,25 @@ class FakeSpeaker:
     name = "fake"
     rate = 24000
 
-    def __init__(self):
+    def __init__(self, voice=None):
+        self.voice = voice
         self.said = []
+        self.warmed = 0  # words made by `ready`, never said
+        self.broken = None  # why `ready` says it can't speak
+
+    def _tone(self):
+        n = self.rate // 10
+        return b"".join(struct.pack("<h", int(3000 * math.sin(2 * math.pi * 440 * i / self.rate))) for i in range(n))
+
+    async def ready(self):
+        """As Kokoro's: a word made and dropped."""
+        if self.broken is None and self._tone():
+            self.warmed += 1
+        return self.broken
 
     async def pcm(self, text):
         self.said.append(text)
-        n = self.rate // 10
-        return b"".join(struct.pack("<h", int(3000 * math.sin(2 * math.pi * 440 * i / self.rate))) for i in range(n))
+        return self._tone()
 
 
 class SaySpeaker:
@@ -842,6 +858,22 @@ class KokoroSpeaker:
     def _pcm(self, model, text):
         return b"".join(to_pcm(r.audio) for r in model.generate(text=text, voice=self.voice, lang_code=self.lang))
 
+    async def ready(self):
+        """Say a word in this voice, not on the call (a voice change,
+        #2057): None once it can speak, so its first line isn't slow; else
+        why it can't (Kokoro didn't load, or the voice didn't)."""
+        if KokoroSpeaker.model is None:
+            KokoroSpeaker.model = asyncio.get_running_loop().run_in_executor(GPU, self._load)
+        try:
+            model = await asyncio.shield(KokoroSpeaker.model)
+            pcm = await asyncio.get_running_loop().run_in_executor(GPU, self._pcm, model, "Ready.")
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            return repr(e)
+        KokoroSpeaker.langs.add(self.lang)
+        return None if pcm else "it made no sound"
+
     async def pcm(self, text):
         """`text` said, or nothing when Kokoro can't: never the call's end."""
         if self.failed:
@@ -882,7 +914,7 @@ def speaker_of(kind, voice):
     (macOS's, for trying it by hand) only where there is one. `fake` is
     for tests."""
     if kind == "fake":
-        return FakeSpeaker()
+        return FakeSpeaker(voice)
     if kind == "say":
         if sys.platform == "darwin" and shutil.which("say"):
             return SaySpeaker(voice)
@@ -988,6 +1020,8 @@ class Talker:
         self.owner = start.get("owner", "")
         self.tools = start.get("tools") or None
         self.llm, self.speaker, self.out = llm, speaker, out
+        self.speaker_kind = start.get("speaker") or "auto"  # for a new voice (#2057)
+        self.n_voices = 0  # voice changes asked, so an older one never lands last
         self.gate = Gate([self.name, *start.get("names", [])], now=now)
         self.window = Window()  # the call so far (#2007)
         self.labels = {}  # a name on the call -> whose it is ({kind, id})
@@ -1020,16 +1054,49 @@ class Talker:
         self.room = rtc.Room()
         await self.room.connect(url, token, rtc.RoomOptions(auto_subscribe=False))
         if self.speaker:
-            self.source = rtc.AudioSource(self.speaker.rate, 1, queue_size_ms=60)
-            track = rtc.LocalAudioTrack.create_audio_track("voice", self.source)
-            pub = await self.room.local_participant.publish_track(
-                track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
-            )
-            self.track_sid = pub.sid
+            await self._publish(self.speaker)
         for part in (self.speaker, self.llm):
             warm = getattr(part, "warm", None)
             if warm:
                 warm()
+
+    async def _publish(self, speaker):
+        """Its voice's track on the call, at `speaker`'s rate."""
+        from livekit import rtc
+
+        self.source = rtc.AudioSource(speaker.rate, 1, queue_size_ms=60)
+        track = rtc.LocalAudioTrack.create_audio_track("voice", self.source)
+        pub = await self.room.local_participant.publish_track(
+            track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
+        )
+        self.track_sid = pub.sid
+
+    async def revoice(self, voice, make=None):
+        """Its owner changed its voice (`talker.voice`, #2057): the new
+        speaker, warmed first, says the next sentence on; the one being
+        said finishes in the old. One that can't speak leaves the old voice
+        on, and the log says why. Whether it changed."""
+        self.n_voices += 1
+        n = self.n_voices
+        new = (make or speaker_of)(self.speaker_kind, voice)
+        if new is None:
+            log(f"no speaker for {voice}: the voice stays as it was")
+            return False
+        ready = getattr(new, "ready", None)
+        why = await ready() if ready else None
+        if why:
+            log(f"{voice} didn't load, so the voice stays as it was: {why}")
+            return False
+        if n != self.n_voices:
+            return False  # a newer change came while this one warmed
+        if self.source is not None and self.source.sample_rate != new.rate:
+            log(f"{voice} speaks at another rate than the call's track: the voice stays as it was")
+            return False
+        if self.source is None and self.room is not None:
+            await self._publish(new)
+        self.speaker = new
+        log(f"{self.name} speaks in {voice} from its next line")
+        return True
 
     async def hang_up(self):
         """Off the call (`talker.stop`, or the call's end): stop talking
@@ -1481,6 +1548,7 @@ def _tests():
 
     _cli_tests()
     _no_model_tests()
+    _voice_tests()
     _turn_tests()
 
     assert decide("") is None and decide("N") is None and decide("NO") is None
@@ -2046,6 +2114,96 @@ def _cli_tests():
                 os.environ[k] = v
 
 
+def _voice_tests():
+    """A voice change on the call (#2057): the sentence being made finishes
+    in the old voice and the next is in the new; one that can't speak, or
+    has no speaker here, leaves the old; a newer change wins."""
+    import types
+
+    rtc = types.ModuleType("livekit.rtc")
+    rtc.AudioFrame = lambda *a: a
+    livekit = types.ModuleType("livekit")
+    livekit.rtc = rtc
+    saved = {n: sys.modules.get(n) for n in ("livekit", "livekit.rtc")}
+    sys.modules.update({"livekit": livekit, "livekit.rtc": rtc})
+
+    class Source:
+        sample_rate = FakeSpeaker.rate
+        frames = 0
+
+        async def capture_frame(self, frame):
+            self.frames += 1
+
+        async def wait_for_playout(self):
+            pass
+
+    async def run():
+        old = FakeSpeaker("kokoro:af_heart")
+        t = Talker({"name": "Chief", "character": "chr_1", "speaker": "fake"}, FakeLlm(), old, [].append)
+        t.source = Source()
+        made = asyncio.Event()
+        fake_pcm = old.pcm
+
+        async def slow(text):
+            await made.wait()
+            return await fake_pcm(text)
+
+        old.pcm = slow
+        queue = asyncio.Queue()
+        for s in ("One.", "Two.", None):
+            queue.put_nowait(s)
+        speaking = asyncio.ensure_future(t.say(queue))
+        await asyncio.sleep(0.01)  # "One." is being made in the old voice
+        assert await t.revoice("kokoro:bm_george") is True
+        made.set()
+        await speaking
+        assert (old.said, t.speaker.said) == (["One."], ["Two."]), (old.said, t.speaker.said)
+        assert t.speaker.voice == "kokoro:bm_george", "as `talker.start`'s speaker kind makes it"
+        # Its warm-up is made and dropped: nothing of it goes to the call.
+        frames = t.source.frames
+        assert await t.revoice("kokoro:am_michael") is True
+        assert t.speaker.warmed == 1 and t.speaker.said == [], "warmed, and nothing said"
+        assert t.source.frames == frames, "no audio on the call for a warm-up"
+
+        # One that can't speak, or has none here: the old voice stays.
+        now = t.speaker
+        broken = FakeSpeaker("kokoro:bf_nope")
+        broken.broken = "no such voice"
+        assert await t.revoice("kokoro:bf_nope", make=lambda kind, voice: broken) is False
+        assert await t.revoice("inworld:ashley", make=lambda kind, voice: None) is False
+        assert t.speaker is now
+
+        # Two changes at once: the newer lands, even when the older warms
+        # slower.
+        warmed = asyncio.Event()
+
+        class Slow(FakeSpeaker):
+            async def ready(self):
+                await warmed.wait()
+
+        first = asyncio.ensure_future(t.revoice("kokoro:am_adam", make=lambda kind, voice: Slow(voice)))
+        await asyncio.sleep(0)
+        assert await t.revoice("kokoro:bf_emma") is True
+        warmed.set()
+        assert await first is False
+        assert t.speaker.voice == "kokoro:bf_emma", t.speaker.voice
+
+        # No track yet (no speaker at join, so none was published) and no
+        # room: the new speaker is kept for the lines, written only until
+        # there's a track.
+        t2 = Talker({"name": "Chief", "speaker": "fake"}, FakeLlm(), None, [].append)
+        assert await t2.revoice("kokoro:af_heart") is True and t2.speaker.voice == "kokoro:af_heart"
+
+    try:
+        asyncio.run(run())
+    finally:
+        for n, mod in saved.items():
+            if mod is None:
+                sys.modules.pop(n, None)
+            else:
+                sys.modules[n] = mod
+
+
 def _no_model_tests():
     """With no model to answer, it says so once a call, then only logs it."""
 
@@ -2292,6 +2450,15 @@ def _worker_tests():
         assert tr.talker is None and said == [{"type": "quiet"}], said
         await tr.quiet()
         assert said == [{"type": "quiet"}], "quiet twice says it once"
+
+        # A new voice (#2057) that comes while the talker joins is kept
+        # for it; once it's on, it goes to it.
+        tr.next_voice = None
+        await tr.revoice("kokoro:bm_george")
+        assert tr.next_voice == "kokoro:bm_george"
+        tr.talker = worker.talking.Talker({"name": "Chief", "speaker": "fake"}, worker.talking.FakeLlm(), None, said.append)
+        await tr.revoice("kokoro:af_heart")
+        assert tr.next_voice is None and tr.talker.speaker.voice == "kokoro:af_heart"
 
     asyncio.run(run())
 

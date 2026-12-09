@@ -221,7 +221,7 @@ pub const CALL_OPS: &[&str] = &["calls.transcribe", "calls.stop"];
 /// daemon lists them only while it can transcribe a call ([`CALL_OPS`]) and
 /// runs a character's session, since its talker is a mode of the same
 /// worker.
-pub const TALK_OPS: &[&str] = &["calls.talk", "calls.quiet"];
+pub const TALK_OPS: &[&str] = &["calls.talk", "calls.quiet", "calls.voice"];
 
 /// `{"t": "ops", "ops": [...]}`, daemon to control, on connecting and
 /// again whenever the list changes (Arugula #2025): the [`DaemonOp`]s it
@@ -420,6 +420,14 @@ pub enum DaemonOp {
     /// the same lease. It answers `done`, also when no talker was on.
     #[serde(rename = "calls.quiet")]
     CallQuiet(CallStopAsk),
+    /// A character on a room's call has a new voice (Arugula #2057): its
+    /// owner changed it (`CHARACTER_VOICE`) while its talker is on this
+    /// machine's worker. The talker speaks its next line in it, keeping the
+    /// old one if the new one won't load. It answers `done`, also when
+    /// that character's talker isn't on; a daemon before it answers
+    /// `unknown`, and the voice reaches the talker at its next join.
+    #[serde(rename = "calls.voice")]
+    CallVoice(CallVoiceAsk),
 }
 
 impl DaemonOp {
@@ -444,6 +452,7 @@ impl DaemonOp {
             DaemonOp::CallStop(_) => "calls.stop",
             DaemonOp::CallTalk(_) => "calls.talk",
             DaemonOp::CallQuiet(_) => "calls.quiet",
+            DaemonOp::CallVoice(_) => "calls.voice",
         }
     }
 }
@@ -503,6 +512,21 @@ pub struct CallTalkAsk {
 pub struct CallStopAsk {
     pub room: String,
     pub lease: String,
+}
+
+/// `calls.voice` (Arugula #2057): the call, and its character's voice now.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CallVoiceAsk {
+    pub room: String,
+    /// The call's lease, which this machine holds.
+    pub lease: String,
+    /// The character, `chr_…`: its talker alone changes voice.
+    pub character: String,
+    /// Its owner's pick (a voice id, `kokoro:bm_george`); none for its
+    /// template's, as [`CallTalkAsk::voice`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
 }
 
 /// A message in a thread for a machine's agents (Arugula #394).
@@ -1079,7 +1103,27 @@ mod tests {
         assert_eq!(v, json!({ "op": "calls.quiet", "room": "room_1", "lease": "cwk_2" }));
         assert_eq!(serde_json::from_value::<DaemonOp>(v).unwrap(), quiet);
 
-        for op in [talk.name(), quiet.name()] {
+        // Arugula #2057: none is its template's voice.
+        let voice = DaemonOp::CallVoice(CallVoiceAsk {
+            room: "room_1".into(),
+            lease: "cwk_2".into(),
+            character: "chr_1".into(),
+            voice: Some("kokoro:af_heart".into()),
+        });
+        let v = serde_json::to_value(&voice).unwrap();
+        assert_eq!(
+            v,
+            json!({ "op": "calls.voice", "room": "room_1", "lease": "cwk_2", "character": "chr_1",
+                "voice": "kokoro:af_heart" })
+        );
+        assert_eq!(serde_json::from_value::<DaemonOp>(v).unwrap(), voice);
+        let none: DaemonOp = serde_json::from_value(
+            json!({ "op": "calls.voice", "room": "room_1", "lease": "cwk_2", "character": "chr_1" }),
+        )
+        .unwrap();
+        assert!(matches!(none, DaemonOp::CallVoice(CallVoiceAsk { voice: None, .. })));
+
+        for op in [talk.name(), quiet.name(), voice.name()] {
             assert!(TALK_OPS.contains(&op), "{op}");
             assert!(!Ops::ours().ops.iter().any(|o| o == op), "{op} is listed only by a daemon that can talk");
         }

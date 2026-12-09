@@ -30,8 +30,8 @@ silero finds the turns (a line at each half-second pause), and Whisper
 on an Apple GPU, faster-whisper on a CPU elsewhere). Audio is kept in memory for one turn and never written.
 
 In: `join` {url, token, hint, paused, stt}; `stop`; and for a talker,
-`talker.start`, `talker.stop`, `talker.read.done`, `talker.act.done` and
-`talker.say` (below).
+`talker.start`, `talker.stop`, `talker.read.done`, `talker.act.done`,
+`talker.say` and `talker.voice` (below).
 Out: `joined`; `item` {item: a TranscriptItem}; `people` {people}; `leaving`
 {why}; `error` {error}; and a talker's `talking`, `quiet`, `talker.read` and
 `talker.act` (a request handed to the character's session, #2006), whose
@@ -52,7 +52,8 @@ more consumer of each line, and a connection of its own to speak.
 `talker.start` {url, token (the character's), name, names, character,
 owner, voice, prefix (its pack, #2004), tools (its reads, #2005), llm,
 speaker} turns it on, at join or later, and `talker.stop` off; the
-transcript goes on either way. Its own track isn't transcribed: it writes
+transcript goes on either way. `talker.voice` {voice} (#2057) is its
+owner's new pick: its next line is in it. Its own track isn't transcribed: it writes
 its lines itself. It answers a person's whole turn, not each line: it
 holds their lines until they've been quiet a while (`Talker.hear_line`,
 #2059). Push-to-ask is a person's data packet on `ptt`. While
@@ -176,6 +177,7 @@ class Transcriber:
         self.segment = 0
         self.busy = False  # a turn is being transcribed
         self.talker = None  # a character's talker, when one is on
+        self.next_voice = None  # a `talker.voice` that came while it joined
 
     def names(self):
         names = list(self.hint)
@@ -329,6 +331,7 @@ class Transcriber:
 
     async def talk(self, start):
         """A character's talker joins the call (`talker.start`)."""
+        self.next_voice = None
         await self.quiet()
         t = talking.Talker(
             start,
@@ -344,6 +347,20 @@ class Transcriber:
         self.people()
         say({"type": "talking", "llm": t.llm.name, "speaker": t.speaker.name if t.speaker else "none"})
         log(f"{t.name} is on the call: llm={t.llm.name} speaker={t.speaker.name if t.speaker else 'none'}")
+        if self.next_voice is not None:
+            await self.revoice(self.next_voice)
+
+    async def revoice(self, voice):
+        """The talker's new voice (`talker.voice`, #2057): one that comes
+        while it joins is its once it's on."""
+        if self.talker is None:
+            self.next_voice = voice
+            return
+        self.next_voice = None
+        try:
+            await self.talker.revoice(voice)
+        except Exception as e:
+            log(f"the talker's new voice didn't take: {e!r}")
 
     async def quiet(self):
         """The talker leaves (`talker.stop`); transcribing goes on."""
@@ -410,6 +427,8 @@ async def main():
                 t.talker.act_done(msg)
             elif kind == "talker.say" and t.talker and msg.get("text"):
                 asyncio.ensure_future(t.talker.later(str(msg["text"])))
+            elif kind == "talker.voice" and msg.get("voice"):
+                asyncio.ensure_future(t.revoice(str(msg["voice"])))
         stop.set()
 
     asyncio.ensure_future(read())

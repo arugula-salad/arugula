@@ -29,7 +29,9 @@
 //! reply, and sends it down (`talker.say`) to be spoken, while that talker
 //! is on. If this machine already transcribes the call, the running worker
 //! takes the new lease and starts talking; `calls.quiet` stops the talker
-//! and leaves the transcript running.
+//! and leaves the transcript running. When its owner changes the
+//! character's voice, `calls.voice` (Arugula #2057) sends it down
+//! (`talker.voice`), and its next line is in the new voice.
 //!
 //! When it left because everyone had (`ended`), control answers that batch
 //! with the whole call's transcript, and this machine writes the call's
@@ -48,7 +50,7 @@ use arugula_control_wire::{
         CallTranscriberAsk, CallTranscript, ChatCallTicket, ChatPosted, TranscriptItem, agent_room_call,
         agent_room_call_transcriber, agent_room_call_transcript,
     },
-    forge::{CallStopAsk, CallTalkAsk, CallTranscribeAsk, OpAnswer},
+    forge::{CallStopAsk, CallTalkAsk, CallTranscribeAsk, CallVoiceAsk, OpAnswer},
 };
 use arugula_proto::BlockType;
 use futures_util::future::BoxFuture;
@@ -98,6 +100,8 @@ enum Down {
     Talk(Box<CallTalkAsk>),
     /// Take it off (`calls.quiet`).
     Quiet,
+    /// Its voice changed (`calls.voice`, Arugula #2057).
+    Voice(CallVoiceAsk),
 }
 
 /// A call transcribed here: its lease, and the way to its worker.
@@ -451,8 +455,30 @@ fn script(state: &Path) -> std::io::Result<PathBuf> {
     Ok(dir.join("transcriber.py"))
 }
 
+/// `calls.voice` (Arugula #2057): the character's talker on the call
+/// here, if it's on, speaks its next line in the new voice.
+pub fn voice(ask: &CallVoiceAsk) -> OpAnswer {
+    tell(&ask.room, &ask.lease, Down::Voice(ask.clone()));
+    OpAnswer::Done { url: None, routed: None }
+}
+
+/// The talker on the call: its session, and which character it is, with
+/// its template, for a voice change (Arugula #2057).
+struct On {
+    session: Arc<dyn TalkerSession>,
+    character: String,
+    template: &'static arugula_proto::characters::Template,
+}
+
+/// The worker's `talker.voice` for `ask`, if it's for the talker that's
+/// `on`: the voice as `talker.start` gives it ([`talker_start`]).
+fn talker_voice(on: Option<&On>, ask: &CallVoiceAsk) -> Option<Value> {
+    let on = on.filter(|on| on.character == ask.character)?;
+    Some(json!({ "type": "talker.voice", "voice": on.template.voice_of(ask.voice.as_deref()) }))
+}
+
 /// What a talker coming on the call brings back to the worker's loop.
-type Ready = Result<(Arc<dyn TalkerSession>, Value), String>;
+type Ready = Result<(On, Value), String>;
 
 /// Begin `ask`'s talker, as it: its pack, then the character's token for
 /// the call. The worker gets `talker.start` with both.
@@ -470,7 +496,7 @@ async fn begin(app: &App, ask: &CallTalkAsk, people: Vec<Value>) -> Ready {
     let ticket: ChatCallTicket = serde_json::from_value(ticket).map_err(|e| format!("its token: {e}"))?;
     let pack = session.pack();
     let start = talker_start(&ticket, c.template, ask, &owner, &pack);
-    Ok((session, start))
+    Ok((On { session, character: ask.character.clone(), template: c.template }, start))
 }
 
 /// The worker's `talker.start`: the character's token (never a control
@@ -559,7 +585,7 @@ async fn run(
     // said, its session once it's on, and what comes back to this loop
     // from the tasks that begin it and answer its reads.
     let mut people: Vec<Value> = Vec::new();
-    let mut talker: Option<Arc<dyn TalkerSession>> = None;
+    let mut talker: Option<On> = None;
     let mut talk_n = 0u64;
     let (back, mut came) = mpsc::unbounded_channel::<(u64, Result<Ready, Value>)>();
     // Its hand-offs' threads being watched for a reply: let go when the
@@ -583,7 +609,7 @@ async fn run(
                     Ok(Said::People { people: p }) => people = p,
                     Ok(Said::TalkerRead { ask }) => match &talker {
                         Some(t) => {
-                            let (t, app, back) = (t.clone(), app.clone(), back.clone());
+                            let (t, app, back) = (t.session.clone(), app.clone(), back.clone());
                             crate::task::spawn(async move {
                                 let _ = back.send((0, Err(t.read(&app, ask).await)));
                             });
@@ -595,7 +621,7 @@ async fn run(
                     },
                     Ok(Said::TalkerAct { ask }) => match &talker {
                         Some(t) => {
-                            let (t, app, back) = (t.clone(), app.clone(), back.clone());
+                            let (t, app, back) = (t.session.clone(), app.clone(), back.clone());
                             watching.retain(|w| !w.is_finished());
                             let task = crate::task::spawn(async move {
                                 let done = t.act(&app, ask).await;
@@ -640,6 +666,11 @@ async fn run(
                     watching.drain(..).for_each(|w| w.abort());
                     tell_worker = Some(json!({ "type": "talker.stop" }));
                 }
+                Some(Down::Voice(ask)) => {
+                    // Another character's, or none on: its next join reads
+                    // the voice anyway.
+                    tell_worker = talker_voice(talker.as_ref(), &ask);
+                }
                 Some(Down::Stop) | None => {
                     stopping = Some(Instant::now());
                     tell_worker = Some(json!({ "type": "stop" }));
@@ -648,9 +679,9 @@ async fn run(
             Some((n, c)) = came.recv() => match c {
                 Err(read_done) => tell_worker = Some(read_done),
                 Ok(_) if n != talk_n => {}
-                Ok(Ok((session, start))) => {
+                Ok(Ok((on, start))) => {
                     watching.drain(..).for_each(|w| w.abort());
-                    talker = Some(session);
+                    talker = Some(on);
                     tell_worker = Some(start);
                 }
                 Ok(Err(e)) => tracing::warn!("call talker for {room}: {e}"),
@@ -823,6 +854,78 @@ mod tests {
         assert_eq!((&start["prefix"], &start["tools"]), (&pack["prefix"], &pack["tools"]));
         let keys: Vec<&String> = start.as_object().unwrap().keys().collect();
         assert!(keys.iter().all(|k| !k.contains("credential") && !k.contains("key")), "{keys:?}");
+    }
+
+    /// A talker session that's never asked anything.
+    struct Idle;
+
+    impl TalkerSession for Idle {
+        fn acting(&self) -> Acting {
+            unreachable!()
+        }
+        fn pack(&self) -> Value {
+            Value::Null
+        }
+        fn read<'a>(&'a self, _: &'a App, _: Value) -> BoxFuture<'a, Value> {
+            unreachable!()
+        }
+        fn act<'a>(&'a self, _: &'a App, _: Value) -> BoxFuture<'a, Value> {
+            unreachable!()
+        }
+        fn reply<'a>(&'a self, _: &'a App, _: i64) -> BoxFuture<'a, Option<String>> {
+            unreachable!()
+        }
+    }
+
+    /// `calls.voice` (Arugula #2057) goes down as `talker.voice` with the
+    /// voice as `talker.start` gives it, to that character's talker only.
+    #[test]
+    fn a_voice_change_goes_down_to_its_talker() {
+        let template = arugula_proto::characters::template("cos").expect("the chief of staff's template");
+        let on = On { session: Arc::new(Idle), character: "chr_1".into(), template };
+        let ask = |character: &str, voice: Option<&str>| CallVoiceAsk {
+            room: "ch_general".into(),
+            lease: "cwk_2".into(),
+            character: character.into(),
+            voice: voice.map(Into::into),
+        };
+        assert_eq!(
+            talker_voice(Some(&on), &ask("chr_1", Some("kokoro:af_heart"))),
+            Some(json!({ "type": "talker.voice", "voice": "kokoro:af_heart" }))
+        );
+        assert_eq!(
+            talker_voice(Some(&on), &ask("chr_1", None)),
+            Some(json!({ "type": "talker.voice", "voice": template.voice })),
+            "none: its template's again"
+        );
+        assert_eq!(
+            talker_voice(Some(&on), &ask("chr_1", Some("kokoro:nope"))).map(|m| m["voice"].clone()),
+            Some(json!(template.voice_of(Some("kokoro:nope")))),
+            "one the registry refuses is its template's, as at join"
+        );
+        assert_eq!(talker_voice(Some(&on), &ask("chr_2", Some("kokoro:af_heart"))), None, "another character's");
+        assert_eq!(talker_voice(None, &ask("chr_1", Some("kokoro:af_heart"))), None, "no talker on");
+    }
+
+    /// `calls.voice` reaches the call's worker under its lease, and only
+    /// it; it's done either way.
+    #[test]
+    fn a_voice_change_reaches_the_worker_under_its_lease() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let room = "ch_voice_2057";
+        RUNNING.lock().unwrap().insert(room.into(), ("cwk_v".into(), tx));
+        let ask = |lease: &str| CallVoiceAsk {
+            room: room.into(),
+            lease: lease.into(),
+            character: "chr_1".into(),
+            voice: Some("kokoro:af_heart".into()),
+        };
+        assert!(matches!(voice(&ask("cwk_old")), OpAnswer::Done { .. }));
+        assert!(rx.try_recv().is_err(), "another lease's worker isn't told");
+        assert!(matches!(voice(&ask("cwk_v")), OpAnswer::Done { .. }));
+        assert!(matches!(rx.try_recv(), Ok(Down::Voice(a)) if a == ask("cwk_v")));
+        RUNNING.lock().unwrap().remove(room);
+        assert!(matches!(voice(&ask("cwk_v")), OpAnswer::Done { .. }), "no call here: done");
     }
 
     /// The talker's own tests (`talker.py test`: the name gate, the
