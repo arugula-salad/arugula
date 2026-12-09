@@ -886,7 +886,11 @@ pub fn start(
             Ok(()) => {
                 let first = d.mux.sessions.last().map(|s| s.id);
                 if let Some(s) = first {
-                    let mark = Intent::SetOption { scope: OptionScope::Session(s), name: FIRST_START.into(), value: Some("1".into()) };
+                    let mark = Intent::SetOption {
+                        scope: OptionScope::Session(s),
+                        name: FIRST_START.into(),
+                        value: Some("1".into()),
+                    };
                     if let Err(e) = d.intent(None, mark) {
                         warn!(error = %e, "could not mark the first session");
                     }

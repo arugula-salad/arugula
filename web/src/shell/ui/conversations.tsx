@@ -133,31 +133,17 @@ export function yourWorkHome(): boolean {
   return !navigator.webdriver || !!(window as { __arugulaFirstRun?: boolean }).__arugulaFirstRun;
 }
 
-/** The session option the daemon marks the session it made on its first
- * start with, until a line is entered in it (Arugula #2074; the mux's
- * `FIRST_START`). */
-const FIRST_START = "@first-start";
-
 /** The owner's machine holds nothing but the session its first start made,
  * one idle shell nobody has used: its home is Your work, not that shell
- * (Arugula #2074). Picking the session in the rail ends it
- * ([`leaveFirstStart`]), as does a line entered in it, a second pane or a
+ * (Arugula #2074). Picking the session or its tab ends it
+ * (`Client.selectSession`), as does a line entered in it, a second pane or a
  * second session. */
 export function firstStartHome(client: Client): boolean {
   const state = client.state;
   if (!state || state.roles || !yourWorkHome() || shownProject()) return false;
   const shown = client.shownSessions();
-  if (shown.length !== 1 || shown[0].tabs.length !== 1) return false;
-  const [only] = shown;
-  if (!state.options.sessions?.some(([id, o]) => id === only.id && FIRST_START in o)) return false;
-  return client.tabView(only.tabs[0])?.root.type === "pane";
-}
-
-/** The owner picked the first start's session: it's theirs to use from
- * now, so the mark goes ([`firstStartHome`]). */
-export function leaveFirstStart(client: Client, session: number) {
-  if (!client.state?.options.sessions?.some(([id, o]) => id === session && FIRST_START in o)) return;
-  client.intent({ op: "set_option", scope: { kind: "session", id: session }, name: FIRST_START, value: null });
+  if (shown.length !== 1 || shown[0].tabs.length !== 1 || !client.firstStart(shown[0].id)) return false;
+  return client.tabView(shown[0].tabs[0])?.root.type === "pane";
 }
 
 /** A folder's name: its repo, as people call it. */

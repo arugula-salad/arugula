@@ -107,14 +107,17 @@ test("the real first start: Your work, not the daemon's idle shell; picking that
   const first = await page.evaluate(() => window.__arugula.client.state!.sessions.map((s) => s.id));
   expect(first).toHaveLength(1);
   // Still the home after a reload: nothing has used the session.
-  await page.reload();
+  await open(page);
   await expect(home(page).locator(".page-head h1")).toHaveText("Your work");
+  // No tab strip or pane toolbar for the shell behind it.
+  await expect(page.locator("[data-tab-id]")).toHaveCount(0);
   // Picking it in the rail shows its shell, and it's no longer a first start.
+  const caret = page.locator("[data-open-sessions]");
+  if ((await caret.getAttribute("aria-label"))?.startsWith("Show")) await caret.click();
   await page.locator(`.ws-session[data-session-id="${first[0]}"] .ws-session-main`).click();
   await expect(home(page)).toHaveCount(0);
   await expect.poll(() => panes(page)).toHaveLength(1);
-  await page.reload();
-  await expect.poll(() => page.evaluate(() => window.__arugula?.client.state !== null)).toBe(true);
+  await open(page);
   await expect.poll(() => panes(page)).toHaveLength(1);
   await expect(home(page)).toHaveCount(0);
   // A line entered in its pane ends a first start too (marked again here

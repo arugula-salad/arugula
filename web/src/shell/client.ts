@@ -665,6 +665,20 @@ export class Client {
     if (saved!.pane != null && paneIds(tab).includes(saved!.pane)) this.activePane.set(tab.id, saved!.pane);
   }
 
+  /** Whether `session` is the one the daemon made on its first start and
+   * nobody has used yet: it carries the session option [`FIRST_START`]
+   * until a line is entered in it (Arugula #2074; the mux's `FIRST_START`). */
+  firstStart(session: SessionId): boolean {
+    return !!this.state?.options.sessions?.some(([id, o]) => id === session && FIRST_START in o);
+  }
+
+  /** The owner picked `session` (a tab of it, or it): if it's the first
+   * start's, it's theirs to use from now, so the mark goes. */
+  private leaveFirstStart(session: SessionId) {
+    if (!this.firstStart(session) || this.state?.roles) return;
+    this.intent({ op: "set_option", scope: { kind: "session", id: session }, name: FIRST_START, value: null });
+  }
+
   // ---- reading state
 
   tabView(id: TabId | null = this.tab): TabView | undefined {
@@ -1174,11 +1188,13 @@ export class Client {
   selectTab(tab: TabId) {
     this.tab = tab;
     this.session = this.sessionOfTab(tab) ?? this.session;
+    if (this.session !== null) this.leaveFirstStart(this.session);
     this.emit();
   }
 
   selectSession(session: SessionId) {
     this.session = session;
+    this.leaveFirstStart(session);
     this.tab = this.state?.sessions.find((s) => s.id === session)?.tabs[0] ?? null;
     this.emit();
   }
@@ -2015,6 +2031,10 @@ function whenIdle(fn: () => void) {
   if (typeof requestIdleCallback === "function") requestIdleCallback(fn, { timeout: 250 });
   else setTimeout(fn, 16);
 }
+
+/** The session option that marks the session a daemon made on its first
+ * start, until it's used (Arugula #2074). */
+export const FIRST_START = "@first-start";
 
 export function paneIds(tab: TabView): PaneId[] {
   const out: PaneId[] = [];

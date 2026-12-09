@@ -47,7 +47,7 @@ import { WhatsNewLayer } from "./whats-new";
 import { PhoneOfferLayer } from "./phone-offer";
 import { useWorkspaceKeys } from "./keys";
 import { useGoToSource } from "./goto-source";
-import { connection, ContextHeader } from "./shell/context-header";
+import { connection, ContextHeader, SidebarToggle } from "./shell/context-header";
 import type { Renaming } from "./shell/rename-input";
 import { StatusPill } from "./shell/status-pill";
 import { Footer } from "../../shared/kit/frame/footer";
@@ -147,14 +147,16 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
   }, [ws]);
 
   const state = client.state;
-  const tab = client.tabView();
+  // Your work stands in for the first start's idle shell (Arugula #2074).
+  const firstHome = firstStartHome(client);
+  const tab = firstHome ? undefined : client.tabView();
   const main = (
     <main class="main">
       {/* Its own guard (Arugula #615): the panes failing leaves the pages and the rail. */}
       <PageGuard at={`${client.session}:${client.tab}`}>
         {!state ? (
           <HostPicker />
-        ) : client.shownSessions().length === 0 || firstStartHome(client) ? (
+        ) : client.shownSessions().length === 0 || firstHome ? (
           <NoSessions client={client} phone={phone} />
         ) : tab ? (
           <TabArea client={client} tab={tab} cell={cell} phone={phone} />
@@ -192,7 +194,7 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
   );
   if (ws) {
     noteLastTab(client);
-    const session = client.shownSessions().find((s) => s.id === client.session);
+    const session = firstHome ? undefined : client.shownSessions().find((s) => s.id === client.session);
     // The chrome is all outside `.main`, so the panes' cells and who sizes
     // the tab are the panes' own business. `frame` is the head and chrome
     // the platform page shares (shared/frame.css).
@@ -210,6 +212,14 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
               {session && (
                 <div class="ws-tabs">
                   <TabStrip client={client} session={session} renaming={renaming} setRenaming={setRenaming} />
+                </div>
+              )}
+              {firstHome && (
+                // The way to the sessions sidebar, with no tabs to show.
+                <div class="ws-tabs" data-first-start>
+                  <div class="tabstrip">
+                    <SidebarToggle client={client} />
+                  </div>
                 </div>
               )}
               {stale && (
