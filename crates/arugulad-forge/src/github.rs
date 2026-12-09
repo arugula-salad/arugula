@@ -17,6 +17,7 @@ use std::{
 };
 
 use arugula_forge_github::{EtagCache, Purpose, Token, TokenSource};
+use arugula_proto::forge::MergeGate;
 use futures_util::future::BoxFuture;
 use tracing::info;
 
@@ -218,6 +219,15 @@ impl Adapter for Github {
         Box::pin(async move {
             Ok(Github::merge_queue(self, repo, number).await?.and_then(|(on, queued)| on.then_some(queued)))
         })
+    }
+
+    fn merge_gate<'a>(
+        &'a self,
+        repo: &'a str,
+        number: u64,
+        me: Option<&'a Me>,
+    ) -> BoxFuture<'a, Result<Option<MergeGate>, Error>> {
+        Box::pin(Github::merge_gate(self, repo, number, me))
     }
 
     fn read_only(&self) -> Option<String> {

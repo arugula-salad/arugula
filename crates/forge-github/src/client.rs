@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use arugula_proto::forge::{LineComment, PrFiles, RateLimit, ReviewEvent, Side};
+use arugula_proto::forge::{LineComment, MergeGate, PrFiles, RateLimit, ReviewEvent, Side};
 use serde_json::{Value, json};
 
 use crate::{
@@ -645,6 +645,33 @@ impl<T: TokenSource> Github<T> {
         let data = self.graphql(repo, READ, json!({ "owner": owner, "name": name, "number": number })).await?;
         let pr = &data["repository"]["pullRequest"];
         Ok(pr["isMergeQueueEnabled"].as_bool().zip(pr["isInMergeQueue"].as_bool()))
+    }
+
+    /// What stands between an open pull request and its merge, and whether
+    /// `me`'s approval would count (Arugula #1789): one GraphQL read of its
+    /// review decision, merge state, the base branch's rules, the code
+    /// owners still asked and the writers' latest reviews. `None` when
+    /// GitHub didn't say.
+    pub async fn merge_gate(&self, repo: &str, number: u64, me: Option<&Me>) -> Result<Option<MergeGate>, Error> {
+        const READ: &str = "query($owner: String!, $name: String!, $number: Int!) {
+            viewer { login }
+            repository(owner: $owner, name: $name) {
+                viewerPermission
+                pullRequest(number: $number) {
+                    reviewDecision mergeStateStatus
+                    author { login }
+                    baseRef {
+                        branchProtectionRule { requiresApprovingReviews requiredApprovingReviewCount requiresCodeOwnerReviews }
+                        rules(first: 50) { nodes { type parameters { ... on PullRequestParameters { requiredApprovingReviewCount requireCodeOwnerReview } } } }
+                    }
+                    reviewRequests(first: 50) { nodes { asCodeOwner requestedReviewer { ... on User { login } ... on Bot { login } ... on Team { combinedSlug } } } }
+                    latestOpinionatedReviews(first: 50, writersOnly: true) { nodes { state author { login } } }
+                }
+            }
+        }";
+        let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
+        let data = self.graphql(repo, READ, json!({ "owner": owner, "name": name, "number": number })).await?;
+        Ok(crate::parse::merge_gate(&data, me))
     }
 
     /// A branch with a merge queue is asked about first and never merged

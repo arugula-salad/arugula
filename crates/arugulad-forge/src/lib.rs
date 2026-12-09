@@ -103,8 +103,8 @@ use arugula_proto::{
     ask::{Ask, AskKind},
     forge::{
         AgentLink, AgentStarted, ChangesAsked, CheckedOut, Diffed, Draft, DraftStatus, Drafted, Drafts, ForgeLive,
-        ForgePin, ForgeState, ForgeWant, ForgeWantKind, Hold, LineComment, NewIssue, Pending, PendingList, PrFiles,
-        RateLimit, Refreshed, Rerun, ReviewEvent, Side, Write, Written,
+        ForgePin, ForgeState, ForgeWant, ForgeWantKind, Hold, LineComment, MergeGate, NewIssue, Pending, PendingList,
+        PrFiles, RateLimit, Refreshed, Rerun, ReviewEvent, Side, Write, Written,
     },
 };
 use futures_util::future::BoxFuture;
@@ -399,6 +399,18 @@ pub trait Adapter: Send + Sync {
     /// branch has no queue or the forge doesn't say (Arugula #878: GitHub).
     fn merge_queued<'a>(&'a self, repo: &'a str, number: u64) -> BoxFuture<'a, Result<Option<bool>, Error>> {
         let _ = (repo, number);
+        Box::pin(async { Ok(None) })
+    }
+    /// What stands between an open PR and its merge, and whether `me`'s
+    /// approval counts (Arugula #1789: GitHub). `None` where the forge
+    /// doesn't say.
+    fn merge_gate<'a>(
+        &'a self,
+        repo: &'a str,
+        number: u64,
+        me: Option<&'a Me>,
+    ) -> BoxFuture<'a, Result<Option<MergeGate>, Error>> {
+        let _ = (repo, number, me);
         Box::pin(async { Ok(None) })
     }
     /// What a pull request changes, file by file (#1800: the Files tab).
@@ -969,6 +981,25 @@ impl ForgeBlock {
         } else {
             false
         };
+        // Arugula #1789: why it won't merge yet, and whether your approval
+        // counts: one GraphQL read, only while it's drawn, when it moved or
+        // hasn't been read. A failed read keeps what the block had.
+        let open = polled.item.state == ItemState::Open && !polled.item.draft;
+        let had_gate = self.state.lock().unwrap().gate.clone();
+        let gate = if !open {
+            None
+        } else if self.live.drawn() && (moved || had_gate.is_none()) {
+            let me = self.you.lock().unwrap().clone();
+            match a.merge_gate(&repo, number, me.as_ref()).await {
+                Ok(g) => g,
+                Err(e) => {
+                    warn!(pane = self.ctx.id, error = %e, "what stands before its merge");
+                    had_gate
+                }
+            }
+        } else {
+            had_gate
+        };
         *self.fingerprint.lock().unwrap() = Some(polled.fingerprint);
         let mut item = polled.item;
         item.requested = requested;
@@ -991,6 +1022,7 @@ impl ForgeBlock {
             if let Some(s) = styles {
                 st.merge_styles = Some(s);
             }
+            st.gate = gate;
             st.pr = Some(pr);
         }
         self.after_read(had.is_none());
