@@ -283,6 +283,9 @@ test.describe("on a computer", () => {
     await expect(r).toHaveAttribute("data-need", "review");
     await r.locator("button[aria-expanded]").first().click();
     await expect(r.getByRole("button", { name: /^Open/ })).toBeVisible();
+    // Arugula #1789: Open reviews it here, as a PR block on your machine, not on GitHub.
+    await r.getByRole("button", { name: /^Open/ }).click();
+    await expect(page).toHaveURL(/machines\?pane=\d+/);
   });
 
   test("every row has Open to its source, answered here or not: an approval's staff room at its card, a prompt's agent on its machine (Arugula #1654)", async ({ page }) => {

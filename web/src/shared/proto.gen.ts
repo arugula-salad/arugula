@@ -1425,6 +1425,19 @@ export type CallPause = { by: CallSpeaker, name: string,
 at: number, };
 
 /**
+ * Where a call's issues go ([`ChatCallSummary::files_in`]).
+ */
+export type CallProject = { 
+/**
+ * The project's id, `prj_…`.
+ */
+id: string, 
+/**
+ * Its name, as it is when the summary is read.
+ */
+name: string, };
+
+/**
  * Something said on a call that should be done (Arugula #1923): a
  * person makes it with one click, as themselves, or dismisses it.
  */
@@ -1463,7 +1476,16 @@ at?: number,
  * save that a machine may say it was done during the call (`already`,
  * one of its [`CallSummaryTicket::made`]), which control checks.
  */
-done?: CallProposalDone, };
+done?: CallProposalDone, 
+/**
+ * Whether the reader may make it (Arugula #2067): control's, worked
+ * out for each reader as they read it, never kept. An issue: there's a
+ * [`ChatCallSummary::files_in`] and they may file issues there. An
+ * ask: the room is an issue's thread, that issue is on a board, and
+ * they may write in its project. False: it can only be dismissed. None
+ * from a control older than this, which didn't say.
+ */
+makes?: boolean, };
 
 /**
  * What became of a [`CallProposal`].
@@ -1672,7 +1694,15 @@ questions: Array<SummaryPoint>,
  * What someone said should be done: each a write a person on the
  * page may make with one click, or dismiss. Never made by itself.
  */
-proposals: Array<CallProposal>, };
+proposals: Array<CallProposal>, 
+/**
+ * The project its issues go in (Arugula #2067): control's, never the
+ * machine's, set when it's posted. The room's project; in a room with
+ * none (a DM), the home project of the character on the call, in the
+ * room's zone, else the zone's owner's default project. None when
+ * there's none of those.
+ */
+files_in?: CallProject, };
 
 /**
  * What joins a room's call ([`chat_room_call`]): its LiveKit server and a
@@ -4058,7 +4088,12 @@ hold?: Hold,
 /**
  * Opened to review it (Arugula #1789): its Files lead.
  */
-review?: boolean, };
+review?: boolean, 
+/**
+ * Why GitHub will or won't merge an open PR, and whether your approval
+ * counts (Arugula #1789). None until it's read, and on other forges.
+ */
+gate?: MergeGate, };
 
 /**
  * A body, a comment, a review's text or a review comment.
@@ -5533,6 +5568,45 @@ runs_note: string | null,
  * How long chant's intent read took.
  */
 ms: number | null, };
+
+/**
+ * What stands between an open PR and its merge, as GitHub's GraphQL says
+ * (Arugula #1789): the review decision, the merge state, the approvals
+ * the base branch's rules ask for (branch protection or rulesets), and
+ * whether the reader's approval would count toward them.
+ */
+export type MergeGate = { 
+/**
+ * GitHub's `reviewDecision`. None when no review is required.
+ */
+decision?: ReviewDecision, 
+/**
+ * GitHub's `mergeStateStatus`, lowercase: `behind`, `blocked`,
+ * `clean`, `dirty`, `draft`, `has_hooks`, `unknown` or `unstable`.
+ */
+state: string, 
+/**
+ * The approvals the rules ask for, the most any rule does; None when
+ * the reader can't see the rules (or there are none).
+ */
+needed?: number, 
+/**
+ * The approvals it has that count: the latest from people who can
+ * write to the repository.
+ */
+approvals: number, 
+/**
+ * The rules ask a code owner's approval.
+ */
+code_owners?: boolean, 
+/**
+ * The code owners still asked: logins, and teams as `org/slug`.
+ */
+owners?: Array<string>, 
+/**
+ * Whether the reader's approval would count.
+ */
+yours: YourApproval, };
 
 /**
  * `POST` [`PROJECT_DOC_MOVE`]: move a Doc written on the platform to `to`.
@@ -7241,6 +7315,11 @@ export type Review = { id: string, author: string | null, state: ReviewState, co
  */
 stale: boolean, at: number | null, body: string | null, url: string | null, };
 
+/**
+ * GitHub's `reviewDecision` on a pull request.
+ */
+export type ReviewDecision = "approved" | "changes_requested" | "review_required";
+
 export type ReviewEvent = "approve" | "request_changes" | "comment";
 
 export type ReviewState = "approved" | "changes_requested" | "commented" | "dismissed" | "pending";
@@ -8844,6 +8923,11 @@ decisions: Array<string>,
  * is open.
  */
 pane: number | null, };
+
+/**
+ * Whether the reader's approval counts toward a PR's merge (Arugula #1789).
+ */
+export type YourApproval = "counts" | "not_owner" | "given" | "author" | "cant_write" | "unknown";
 
 /**
  * A project a zone read covered (Arugula #1912): its id and name, so each

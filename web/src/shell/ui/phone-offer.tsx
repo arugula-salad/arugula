@@ -10,6 +10,7 @@ import { Modal } from "../../shared/ui/modal";
 import { useSubscribe } from "../../shared/ui/hooks";
 import { Qr } from "./welcome";
 import { refreshControlState } from "./control-state";
+import { desktopApp } from "../../shared/desktop";
 
 /** Arugula cloud, and the app a phone opens for it. */
 const CONTROL = "https://control.arugula.io";
@@ -20,6 +21,8 @@ type Step = { at: "signing"; approve?: string; error?: string } | { at: "phone";
 
 let step: Step | null = null;
 let polling = 0;
+// The top bar's Sign in (Arugula #2076) wants the join, not the phone.
+let forPhone = true;
 const listeners = new Set<() => void>();
 const set = (s: Step | null) => {
   step = s;
@@ -37,15 +40,21 @@ async function control(): Promise<Control | null> {
 function joined(c: Control) {
   clearInterval(polling);
   refreshControlState();
+  if (!forPhone) return set(null);
   const url = !c.url || c.url === CONTROL ? APP : new URL(c.joined ?? c.url).origin;
   set({ at: "phone", url, team: !!c.team });
 }
 
 /** Sign in: join this machine, in a tab where they click Add. The tab is
- * opened now, in the click, so no popup blocker stops it. */
-export async function signInForPhone() {
+ * opened now, in the click, so no popup blocker stops it; the desktop app
+ * has none, and opens a window only for a page it's given (its
+ * `on_new_window`), so there it opens once the join answers. `phone`: once
+ * joined, the phone's QR code; else (the top bar's Sign in) it's done. */
+export async function signInForPhone({ phone = true }: { phone?: boolean } = {}) {
   clearInterval(polling);
-  const tab = window.open("", "_blank");
+  forPhone = phone;
+  const app = !!desktopApp();
+  const tab = app ? null : window.open("", "_blank");
   if (tab) tab.opener = null;
   set({ at: "signing" });
   const c = await control();
@@ -66,6 +75,7 @@ export async function signInForPhone() {
     return set({ at: "signing", error: r.error ?? "Arugula cloud didn't answer. Try again in a moment." });
   }
   if (tab) tab.location.href = approve;
+  else if (app) window.open(approve, "_blank", "noopener");
   set({ at: "signing", approve });
   polling = window.setInterval(async () => {
     const now = await control();

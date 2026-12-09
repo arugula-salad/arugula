@@ -9,7 +9,7 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::call_pack::tests::{
-    ELSEWHERE, Fake, HOME, MIN, NOW, ask, control, doc, event, issue, messages, notes_doc, post, room, section,
+    ELSEWHERE, Fake, HOME, MIN, NOW, ROOM, ask, control, doc, event, issue, messages, notes_doc, post, room, section,
 };
 
 const JOINED: u64 = NOW - 10 * MIN;
@@ -225,6 +225,74 @@ async fn the_calls_thread_or_another_in_the_zone() {
     let f = control().on(&agent_messages("ob_far"), far);
     let e = refused(&f, "read_thread", json!({ "room": "ob_far" })).await;
     assert_eq!(e, "room ob_far isn't in this character's zone");
+}
+
+/// A room of `kind`'s, in the zone: `with` a person for a DM.
+fn private_room(id: &str, kind: &str, extra: Value) -> Value {
+    let mut r = room(id, Some(HOME), None);
+    r["kind"] = json!(kind);
+    for (k, v) in extra.as_object().unwrap() {
+        r[k] = v.clone();
+    }
+    r
+}
+
+async fn refused_as(f: &Fake, room: &str) -> Option<Private> {
+    let done = talker().answer_with(f, read("read_thread", json!({ "room": room })), NOW).await;
+    assert!(!done.ok && done.text.is_none(), "{done:?}");
+    assert!(!done.error.as_deref().unwrap_or_default().contains(room), "never the room: {done:?}");
+    done.private
+}
+
+#[tokio::test]
+async fn a_dm_a_staff_room_or_a_private_channel_is_never_read_on_a_call() {
+    let person = json!({ "account": "acct_sam", "name": "Sam" });
+    for (id, room, kind) in [
+        (
+            "dm_team",
+            private_room("dm_team", "dm", json!({ "project": null, "team": "t", "with": person })),
+            Private::Dm,
+        ),
+        (
+            "dm_group",
+            private_room("dm_group", "dm", json!({ "project": null, "team": "t", "others": [person, person] })),
+            Private::Dm,
+        ),
+        ("ob_staff", private_room("ob_staff", "object", json!({ "staff": true })), Private::Staff),
+        ("ch_inner", private_room("ch_inner", "channel", json!({ "private": true })), Private::Private),
+    ] {
+        let posts = vec![post(1, NOW, "Aaron", "the offer is 180k")];
+        let f = control().on(&agent_messages(id), messages(room, posts, vec![]));
+        assert_eq!(refused_as(&f, id).await, Some(kind), "{id}");
+    }
+
+    let open = private_room("ch_open", "channel", json!({}));
+    let f = control().on(&agent_messages("ch_open"), messages(open, vec![post(1, NOW, "Jake", "Copy's in")], vec![]));
+    assert!(text(&f, "read_thread", json!({ "room": "ch_open" })).await.contains("Jake: Copy's in"));
+}
+
+#[tokio::test]
+async fn the_calls_own_dm_is_read() {
+    // A call in a DM: its room is the call's, by its id or its object's.
+    let dm = private_room(
+        ROOM,
+        "dm",
+        json!({ "project": null, "team": "t", "with": { "account": "acct_jake", "name": "Jake" } }),
+    );
+    let f = Fake::new().on(&agent_messages(ROOM), messages(dm, vec![post(1, NOW, "Jake", "Ship it?")], vec![]));
+    assert!(text(&f, "read_thread", json!({})).await.contains("Jake: Ship it?"));
+
+    let staff = private_room("ob_mine", "object", json!({ "staff": true, "target": ROOM }));
+    let f = control().on(&agent_messages("ob_mine"), messages(staff, vec![post(1, NOW, "Aaron", "Call me")], vec![]));
+    assert!(text(&f, "read_thread", json!({ "room": "ob_mine" })).await.contains("Aaron: Call me"));
+}
+
+#[test]
+fn a_private_refusal_names_its_kind_down_the_pipe() {
+    let v = serde_json::to_value(ReadDone::private("r1", Private::Staff)).unwrap();
+    assert_eq!(v["private"], "staff");
+    assert_eq!(v["ok"], false);
+    assert!(serde_json::to_value(ReadDone::failed("r1", "x".into())).unwrap().get("private").is_none());
 }
 
 #[tokio::test]

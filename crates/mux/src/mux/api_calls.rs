@@ -250,7 +250,10 @@ impl Daemon {
                 let _ = reply.send(known);
             }
             Api::Run(req, reply) => {
-                let _ = reply.send(self.run_command(req));
+                let _ = reply.send(self.run_command(req, false));
+            }
+            Api::RunAgent(req, reply) => {
+                let _ = reply.send(self.run_command(req, true));
             }
             Api::AgentEnv(reply) => {
                 let _ = reply.send((self.config.home.clone(), self.config.env(0)));

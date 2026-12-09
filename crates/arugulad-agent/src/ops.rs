@@ -554,8 +554,8 @@ fn resume_here(
 /// block if one of ours has it, else a new tab in its folder running its
 /// agent's resume command ([`resume_in_pane`]). One that's open outside
 /// Arugula is refused: two agents on one conversation write over each
-/// other. With `move_here`, a Claude Code one running in a terminal is
-/// stopped there first ([`move_here`]).
+/// other. With `move_here`, a Claude Code or Codex one running in a
+/// terminal is stopped there first ([`move_here`]).
 async fn continue_conversation(
     app: &App,
     req: ContinueConversationRequest,
@@ -605,17 +605,18 @@ async fn continue_conversation(
     Ok(answer(Some(pane), true, dir, false))
 }
 
-/// Whether Move here can take it: Claude Code at a terminal's prompt,
-/// in none of our panes or blocks (the desktop app and an SDK run aren't
-/// stopped from here).
+/// Whether Move here can take it: Claude Code or Codex at a terminal's
+/// prompt, in none of our panes or blocks (the desktop apps, an editor and
+/// an SDK run or `codex exec` aren't stopped from here).
 fn movable(agent: &str, l: &crate::conversations::Live) -> bool {
-    agent == "claude" && l.entrypoint == "cli" && l.pane.is_none() && l.block.is_none()
+    matches!(agent, "claude" | "codex") && l.entrypoint == "cli" && l.pane.is_none() && l.block.is_none()
 }
 
-/// Move here: stop the Claude Code holding conversation `id` in a
-/// terminal, gently ([`crate::conversations::moving::stop`]), and wait
-/// until its session file says it has let go. If it won't, it's still
-/// running there, and the person is asked to quit it.
+/// Move here: stop the Claude Code or Codex holding conversation `id` in
+/// a terminal, gently ([`crate::conversations::moving::stop`]), and wait
+/// until it has let go (its session file says so, or for Codex its open
+/// files). If it won't, it's still running there, and the person is asked
+/// to quit it.
 async fn move_here(id: &str, l: &crate::conversations::Live) -> Result<(), ApiError> {
     use crate::conversations::{Index, moving};
     let (id, pid) = (id.to_owned(), l.pid);
@@ -631,7 +632,9 @@ async fn move_here(id: &str, l: &crate::conversations::Live) -> Result<(), ApiEr
 }
 
 /// A new tab in `dir` whose pane's shell runs `command` (a resume, checked
-/// by [`resume_here`]), named after the conversation's `title`.
+/// by [`resume_here`]), named after the conversation's `title`. The shell
+/// is interactive, so the agent is found where the person's own terminal
+/// finds it (Arugula #2075).
 async fn resume_in_pane(
     app: &App,
     title: &str,
@@ -647,7 +650,7 @@ async fn resume_in_pane(
         from_pane,
         ..Default::default()
     };
-    let pane = match app.mux.api(|r| Api::Run(run, r)).await {
+    let pane = match app.mux.api(|r| Api::RunAgent(run, r)).await {
         Some(Ok(p)) => p,
         Some(Err(e)) => return Err(bad(e)),
         None => return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "daemon is shutting down".into())),
@@ -662,7 +665,7 @@ async fn resume_in_pane(
 
 #[cfg(test)]
 mod tests {
-    use super::resume_here;
+    use super::{movable, resume_here};
 
     /// Continue here runs the person's own `claude --resume <id>` in the
     /// conversation's folder; with the folder gone, nowhere until home is
@@ -699,5 +702,32 @@ mod tests {
             Ok((Some("/home/sam".into()), want))
         );
         assert!(resume_here("codex", "x; rm -rf ~", "/tmp", true, None).is_err());
+    }
+
+    /// Move here takes Claude Code or Codex at a terminal's prompt (#2079),
+    /// never one in our own pane or block, the Codex app's or an editor's
+    /// `app-server`, a `codex exec` run or the Claude desktop app.
+    #[test]
+    fn move_here_takes_a_terminal_s_claude_code_or_codex() {
+        let live = |entrypoint: &str, pane| crate::conversations::Live {
+            pid: 4242,
+            kind: "interactive".into(),
+            entrypoint: entrypoint.into(),
+            status: String::new(),
+            pane,
+            block: None,
+            place: String::new(),
+            terminal: Some("iTerm".into()),
+            cwd: None,
+            started: 0,
+        };
+        assert!(movable("claude", &live("cli", None)));
+        assert!(movable("codex", &live("cli", None)));
+        assert!(!movable("codex", &live("cli", Some(3))));
+        for other in ["app-server", "exec", "mcp-server", "codex"] {
+            assert!(!movable("codex", &live(other, None)), "{other}");
+        }
+        assert!(!movable("claude", &live("claude-desktop", None)));
+        assert!(!movable("aider", &live("cli", None)));
     }
 }

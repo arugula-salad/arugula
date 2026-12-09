@@ -223,6 +223,10 @@ pub enum Api {
     /// [`arugula_core::Mux::unset_work`]): why not, if there's no session.
     UnsetWork(SessionId, oneshot::Sender<Result<(), String>>),
     Run(RunRequest, oneshot::Sender<Result<PaneId, String>>),
+    /// [`Api::Run`] for an agent's resume command (Continue here, Arugula
+    /// #2075): its shell is interactive too, so what the person's rc files
+    /// put on PATH (`~/.zshrc`, `~/.bashrc`) finds the agent.
+    RunAgent(RunRequest, oneshot::Sender<Result<PaneId, String>>),
     Pane(PaneId, oneshot::Sender<Option<PaneHandle>>),
     /// The Claude Code conversation running in a terminal now, by its id,
     /// as its hooks said (#512), or its session files when the hooks

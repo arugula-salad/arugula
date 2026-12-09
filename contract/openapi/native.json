@@ -8458,6 +8458,24 @@
         ],
         "type": "object"
       },
+      "CallProject": {
+        "description": "Where a call's issues go ([`ChatCallSummary::files_in`]).",
+        "properties": {
+          "id": {
+            "description": "The project's id, `prj_…`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name, as it is when the summary is read.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "CallProposal": {
         "description": "Something said on a call that should be done (Arugula #1923): a\nperson makes it with one click, as themselves, or dismisses it.",
         "properties": {
@@ -8492,6 +8510,13 @@
           },
           "kind": {
             "$ref": "#/components/schemas/CallProposalKind"
+          },
+          "makes": {
+            "description": "Whether the reader may make it (Arugula #2067): control's, worked\nout for each reader as they read it, never kept. An issue: there's a\n[`ChatCallSummary::files_in`] and they may file issues there. An\nask: the room is an issue's thread, that issue is on a board, and\nthey may write in its project. False: it can only be dismissed. None\nfrom a control older than this, which didn't say.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "options": {
             "description": "An ask's answers, as the call put them (at most four).",
@@ -8578,7 +8603,7 @@
         "oneOf": [
           {
             "const": "issue",
-            "description": "A native issue in the room's project.",
+            "description": "A native issue in [`ChatCallSummary::files_in`].",
             "type": "string"
           },
           {
@@ -8877,6 +8902,17 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "files_in": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallProject"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The project its issues go in (Arugula #2067): control's, never the\nmachine's, set when it's posted. The room's project; in a room with\nnone (a DM), the home project of the character on the call, in the\nroom's zone, else the zone's owner's default project. None when\nthere's none of those."
           },
           "from": {
             "default": 0,

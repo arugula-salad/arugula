@@ -411,6 +411,51 @@ exec sleep 60
     assert_eq!(last, format!("{}|--resume {ID}", real(&there)));
 }
 
+/// Arugula #2075: Continue here runs the person's own `claude` where only
+/// their rc file puts it on PATH, as nvm, fnm, volta, Homebrew's shellenv
+/// or a hand-added `~/.local/bin` do: never the daemon's PATH, and a login
+/// shell alone doesn't read `~/.zshrc`, nor `~/.bashrc` past its
+/// interactive guard (Debian's `.profile` reads it, as here). An rc file
+/// that talks on the terminal first (oh-my-zsh, compinit) still ends in
+/// the conversation. Each shell skipped where it isn't installed.
+#[test]
+fn continue_here_finds_a_claude_only_the_rc_file_puts_on_path() {
+    let bashrc = "case $- in *i*) ;; *) return;; esac\n";
+    let noise = "echo '[oh-my-zsh] Would you like to update?'\necho 'compinit: insecure directories' >&2\n";
+    let profile = "[ -n \"$BASH_VERSION\" ] && [ -f \"$HOME/.bashrc\" ] && . \"$HOME/.bashrc\"\n";
+    for (shell, rc, first, login) in [("zsh", ".zshrc", noise, None), ("bash", ".bashrc", bashrc, Some(profile))] {
+        if std::process::Command::new(shell).args(["-c", "true"]).status().is_err() {
+            continue;
+        }
+        let c = Claude::new(&format!("rc-{shell}"));
+        c.seed(ID, "plover", "cli");
+        let (bin, home, ran) = (c.root.join("rcbin"), c.root.join("home"), c.root.join("ran"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let fake = bin.join("claude");
+        std::fs::write(&fake, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\nexec sleep 60\n", ran.display()))
+            .unwrap();
+        std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::write(home.join(rc), format!("{first}export PATH=\"{}:$PATH\"\n", bin.display())).unwrap();
+        if let Some(profile) = login {
+            std::fs::write(home.join(".profile"), profile).unwrap();
+        }
+        let mut env = c.env();
+        env.extend([("HOME", home.display().to_string()), ("ZDOTDIR", home.display().to_string())]);
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let d = Daemon::child_shell_env(&format!("{shell} -l"), &env);
+        let v = d.post("/api/conversations/continue", json!({ "id": ID }));
+        assert_eq!(v["opened"].as_bool(), Some(true), "{shell}: {v}");
+        let pane = v["pane"].as_u64().unwrap();
+        d.wait_for(&format!("{shell}: claude --resume"), || {
+            std::fs::read_to_string(&ran).is_ok_and(|r| r.ends_with('\n'))
+        });
+        assert_eq!(std::fs::read_to_string(&ran).unwrap(), format!("--resume {ID}\n"), "{shell}");
+        let screen = d.get(&format!("/api/panes/{pane}/capture"));
+        assert!(!screen.as_str().unwrap_or_default().contains("not found"), "{shell}: {screen}");
+    }
+}
+
 /// Under systemd (#82), where panes and agents run in scopes: a Claude Code
 /// that left its pane's process tree (under tmux, say) is still placed in
 /// the pane by its scope, and the block points there. Once it's gone and

@@ -2,8 +2,11 @@
 // machine that transcribed the call's end posts once everyone has left,
 // drawn from its `summary` in place of its Markdown. What was decided and
 // what's still open, as lists; what someone said should be done, as a row
-// each, with "Make this issue" (or, in an issue's thread, "Make this ask",
-// whom to ask filled in from the call) and "Dismiss". A click writes as
+// each, with "Make this issue in Arugula" (or, in an issue's thread, "Make
+// this ask", whom to ask filled in from the call) and "Dismiss". One the
+// reader can't make (no project to file in, no row to ask on, or no right
+// to write there: control says, Arugula #2067) is plain text, with no
+// buttons. A click writes as
 // whoever clicks, with their rights, through
 // `POST /api/chat/rooms/:room/summaries/:seq/proposals/:id`; then it's a
 // dim receipt for everyone ("Made by Ada now · #123"). Nothing is made by
@@ -15,7 +18,7 @@
 import { useState } from "preact/hooks";
 import { platformFetch, refusalOf } from "../maintenance";
 import { usePlatformApi } from "../platform-api";
-import type { CallMade, CallProposal, ChatCallSummary, ChatMessage, ChatRoom } from "../proto";
+import type { CallMade, CallProject, CallProposal, ChatCallSummary, ChatMessage, ChatRoom } from "../proto";
 import { Surface } from "../kit/surface";
 import { Row } from "../kit/row";
 import { Button } from "../kit/button";
@@ -23,7 +26,7 @@ import { TextField } from "../kit/field";
 import { receiptLine } from "../kit/need-row";
 import { Time } from "../ui/time";
 import { chat } from "../chat-store";
-import { alreadyLine, makeLabel, summaryHeading } from "./call-summary-words";
+import { alreadyLine, makeLabel, makes, summaryHeading } from "./call-summary-words";
 
 /** A made or dismissed proposal's receipt, from where the reader stands. */
 export function proposalReceipt(p: CallProposal, me: (account: string) => boolean): string | null {
@@ -40,7 +43,7 @@ const path = (room: string, seq: number, id: string) =>
 
 /** One proposal: its title and who proposed it, and, while nobody has
  * made or dismissed it, its buttons. */
-function Proposal({ room, seq, p: given }: { room: ChatRoom; seq: number; p: CallProposal }) {
+function Proposal({ room, seq, p: given, filesIn }: { room: ChatRoom; seq: number; p: CallProposal; filesIn?: CallProject }) {
   const [p, setP] = useState(given);
   const [who, setWho] = useState(given.who ?? "");
   const [busy, setBusy] = useState<"make" | "dismiss" | null>(null);
@@ -68,10 +71,6 @@ function Proposal({ room, seq, p: given }: { room: ChatRoom; seq: number; p: Cal
     }
   };
   const receipt = proposalReceipt(now, (a) => a === chat.me);
-  // An ask goes on the row of the issue whose thread this is: elsewhere it
-  // can only be dismissed.
-  const asks = room.kind === "object" && !!room.target?.startsWith("iss_");
-  const makes = now.kind !== "ask" || asks;
   const meta = [now.kind === "ask" ? (now.who ? `ask ${now.who}` : "ask") : "issue", ...(now.said_by ? [`said by ${now.said_by}`] : [])];
   if (receipt) {
     return (
@@ -85,22 +84,28 @@ function Proposal({ room, seq, p: given }: { room: ChatRoom; seq: number; p: Cal
       />
     );
   }
+  // Nowhere to make it, or not theirs to make (Arugula #2067): plain text,
+  // never a button that can only fail.
+  if (!makes(now, room)) {
+    return (
+      <Row kind="plain" title={now.title} meta={meta} open data-proposal={now.id} data-proposal-kind={now.kind} data-proposal-plain>
+        {now.body && <p class="dim">{now.body}</p>}
+      </Row>
+    );
+  }
   return (
     <Row kind="need" mark="waits" title={now.title} meta={meta} open data-proposal={now.id} data-proposal-kind={now.kind}>
       {now.body && <p class="dim">{now.body}</p>}
-      {now.kind === "ask" && !asks && <p class="dim">An ask goes on an issue's board row: this room isn't an issue's thread.</p>}
-      {now.kind === "ask" && asks && <TextField label="Ask whom" value={who} onInput={setWho} placeholder="A member of the project" data-proposal-who />}
+      {now.kind === "ask" && <TextField label="Ask whom" value={who} onInput={setWho} placeholder="A member of the project" data-proposal-who />}
       {error && (
         <p class="bad" role="alert">
           {error}
         </p>
       )}
       <div class="k-row-actions">
-        {makes && (
-          <Button kind="primary" disabled={busy !== null || (now.kind === "ask" && !who.trim())} onClick={() => act(true)} data-proposal-make>
-            {busy === "make" ? "Making…" : makeLabel(now)}
-          </Button>
-        )}
+        <Button kind="primary" disabled={busy !== null || (now.kind === "ask" && !who.trim())} onClick={() => act(true)} data-proposal-make>
+          {busy === "make" ? "Making…" : makeLabel(now, filesIn)}
+        </Button>
         <Button disabled={busy !== null} onClick={() => act(false)} data-proposal-dismiss>
           {busy === "dismiss" ? "Dismissing…" : "Dismiss"}
         </Button>
@@ -150,7 +155,7 @@ export function CallSummaryBody({ room, m, s }: { room: ChatRoom; m: ChatMessage
         <section data-summary-section="proposed">
           <strong>Proposed</strong>
           {s.proposals.map((p) => (
-            <Proposal key={`${p.id}:${p.done?.at ?? 0}`} room={room} seq={m.seq} p={p} />
+            <Proposal key={`${p.id}:${p.done?.at ?? 0}`} room={room} seq={m.seq} p={p} filesIn={s.files_in} />
           ))}
         </section>
       )}

@@ -21,6 +21,7 @@ import { render, type ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Client } from "../client";
 import type { CheckState, Draft, Event as ForgeEvent, ForgeState, PaneId, Pr, PrFiles, ReviewEvent } from "../../shared/proto";
+import { gateWords, needsWords, yoursWords } from "./merge-gate";
 import { Markdown } from "../../shared/ui/markdown";
 import { askText } from "../../shared/ui/menu";
 import { isNativeIssue, NativeIssueBlock, nativeIssueText, nativeIssueTitle, type NativeIssueState } from "./native-issue";
@@ -925,10 +926,13 @@ function nextStep(
       ),
     };
   }
+  // Arugula #1789: what the reviews still need, and whether yours counts.
+  const needs = s.gate ? needsWords(s.gate) : null;
+  const yours = s.gate?.decision === "review_required" ? yoursWords(s.gate.yours) : null;
   if (s.wants.some((w) => w.kind === "review")) {
     return {
       tone: "warn",
-      text: "Your review is asked for",
+      text: needs ? `Your review is asked for. ${needs}${yours ? `; ${yours}` : ""}` : "Your review is asked for",
       actions: mayWrite && (
         <>
           <Button kind="primary" keys="a" data-approve-review disabled={busy !== null} onClick={() => void on.review("approve")}>
@@ -965,6 +969,9 @@ function nextStep(
   }
   // In the merge queue (#878): it merges when its group passes, so no Merge.
   if (it.queued) return { tone: "info", mark: "working", text: "In the merge queue: it merges when its group passes" };
+  // Arugula #1789: why GitHub won't merge it yet, in its words.
+  const gated = !it.draft && s.gate && gateWords(s.gate, it.base.branch);
+  if (gated && (it.blocked || s.gate!.state === "behind" || s.gate!.decision === "changes_requested")) return { tone: "info", mark: "waits", text: gated };
   const settled = !it.draft && it.mergeable === true && !it.blocked && !pr.checks.some((c) => [...FAILED, ...RUNNING].includes(c.state));
   if (settled && mayWrite) {
     return {
@@ -1006,7 +1013,7 @@ function prFacts(s: ForgeState, pr: Pr): ItemFact[] {
     // null is the forge still working it out
     facts.push(
       it.blocked
-        ? { kind: "mergeable", state: "blocked", reason: BLOCKED }
+        ? { kind: "mergeable", state: "blocked", reason: (s.gate && gateWords(s.gate, it.base.branch)) || BLOCKED }
         : { kind: "mergeable", state: it.mergeable === null ? "checking" : it.mergeable ? "clean" : "conflicts" },
     );
   } else if (it.state === "merged") {
