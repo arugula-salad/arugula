@@ -459,6 +459,7 @@ pub fn pr_file(v: &Value) -> PrFile {
         del: v["deletions"].as_u64().unwrap_or_default() as u32,
         big: patch.is_none() && v["changes"].as_u64().unwrap_or_default() > 0,
         hunks: patch.map(hunks).unwrap_or_default(),
+        sha: v["sha"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
     }
 }
 
