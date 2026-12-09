@@ -11,6 +11,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { LineComment, Pending, PrFile, PrFiles, ReviewComment, ReviewEvent, ReviewThreads } from "../../shared/proto";
 import { Hunks, type DiffFile, type Line } from "./diff";
+import { byDir } from "./pr-files";
 import { BlockError, BlockLoading, EmptyState } from "./block-states";
 import { Markdown } from "../../shared/ui/markdown";
 import { Button } from "../../shared/kit/button";
@@ -74,6 +75,12 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
   const [busy, setBusy] = useState(false);
   const [threads, setThreads] = useState<Thread[] | string>([]);
   const [replying, setReplying] = useState<number | null>(null);
+  const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
+  const fold = (dir: string) => {
+    const next = new Set(shut);
+    if (!next.delete(dir)) next.add(dir);
+    setShut(next);
+  };
   const loadThreads = () => void src.threads?.().then((t) => setThreads(typeof t === "string" ? t : threadsOf(t.comments)));
   const load = () => {
     setRead(null);
@@ -153,99 +160,115 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
       setText("");
     }
   };
+  /** One changed file: its row, and open, its hunks with their threads and comments. */
+  const fileRow = (pf: PrFile, grouped: boolean) => {
+    const f = { ...asDiff(pf), open: open.has(pf.path) };
+    const mine = src.pending.filter((p) => p.path === f.path);
+    const theirs = all.filter((t) => t.root.path === f.path);
+    const outdated = theirs.filter((t) => t.root.line == null);
+    const slash = f.path.lastIndexOf("/");
+    return (
+      <div key={f.path} class={`diff-file${f.open ? " open" : ""}`} data-file={f.path}>
+        <button class="diff-file-head" aria-expanded={f.open} onClick={() => toggle(f.path)}>
+          <span class={`diff-st st-${f.status}`} title={f.status}>
+            {LETTER[f.status]}
+          </span>
+          <span class="diff-path">
+            {/* lint-icons: text — a rename's arrow, between the old name and the new */}
+            {f.old && <span class="dim">{f.old} → </span>}
+            {!grouped && <span class="dim">{f.path.slice(0, slash + 1)}</span>}
+            {f.path.slice(slash + 1)}
+          </span>
+          {theirs.length > 0 && <span class="dim" data-file-threads={theirs.length}>{`${theirs.length} thread${theirs.length === 1 ? "" : "s"}`}</span>}
+          {mine.length > 0 && <span class="dim">{lineComments(mine.length)}</span>}
+          <span class="adds">+{f.add}</span>
+          <span class="dels">−{f.del}</span>
+        </button>
+        {f.open && (
+          <Hunks
+            f={f}
+            can={false}
+            gutter={
+              src.add
+                ? (l) =>
+                    l[0] === "\\" || (f.status === "deleted" && l[0] !== "-")
+                      ? undefined
+                      : () => {
+                          setWriting({ path: f.path, ...target(l) });
+                          setReplying(null);
+                          setText("");
+                        }
+                : undefined
+            }
+            after={(l) => {
+              if (l[0] === "\\") return null;
+              const at = target(l);
+              const here = mine.filter((p) => p.side === at.side && p.line === at.line);
+              const said = theirs.filter((t) => t.root.side === at.side && t.root.line === at.line);
+              const box = writing && writing.path === f.path && writing.side === at.side && writing.line === at.line;
+              if (!here.length && !box && !said.length) return null;
+              return (
+                <div>
+                  {said.map(thread)}
+                  {here.map((p) => (
+                    <div key={p.id} class="pr-line-note" data-pending={p.id} data-pending-error={p.error ? "" : undefined}>
+                      <Markdown text={p.body} refs={null} />
+                      <p class="m-meta">
+                        {p.error ? `Not sent: ${p.error}` : "Pending"}
+                        {p.by ? `, by ${p.by}` : ""}
+                        {src.drop && (
+                          <>
+                            {" · "}
+                            <button class="link" data-pending-drop={p.id} onClick={() => void src.drop!(p.id)}>
+                              Remove
+                            </button>
+                          </>
+                        )}
+                      </p>
+                    </div>
+                  ))}
+                  {box && (
+                    <div class="pr-line-note" data-line-box>
+                      <TextField label={`Comment on line ${at.line}`} value={text} onInput={setText} lines={3} autoFocus disabled={busy} data-line-text />
+                      <div class="ws-actions">
+                        <Button kind="primary" disabled={busy || !text.trim()} onClick={() => void send()} data-line-save>
+                          Add comment
+                        </Button>
+                        <Button onClick={() => setWriting(null)}>Cancel</Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            }}
+          />
+        )}
+        {f.open && outdated.length > 0 && (
+          <div class="diff-note" data-file-outdated>
+            <p class="m-meta">On lines a later push changed</p>
+            {outdated.map(thread)}
+          </div>
+        )}
+      </div>
+    );
+  };
+  // Arugula #1789: grouped by directory, each folding, when it spans more than one.
+  const groups = byDir(read.files);
   return (
     <section class="pr-files" data-pr-files>
-      {read.files.map((pf) => {
-        const f = { ...asDiff(pf), open: open.has(pf.path) };
-        const mine = src.pending.filter((p) => p.path === f.path);
-        const theirs = all.filter((t) => t.root.path === f.path);
-        const outdated = theirs.filter((t) => t.root.line == null);
-        const slash = f.path.lastIndexOf("/");
-        return (
-          <div key={f.path} class={`diff-file${f.open ? " open" : ""}`} data-file={f.path}>
-            <button class="diff-file-head" aria-expanded={f.open} onClick={() => toggle(f.path)}>
-              <span class={`diff-st st-${f.status}`} title={f.status}>
-                {LETTER[f.status]}
-              </span>
-              <span class="diff-path">
-                {/* lint-icons: text — a rename's arrow, between the old name and the new */}
-                {f.old && <span class="dim">{f.old} → </span>}
-                <span class="dim">{f.path.slice(0, slash + 1)}</span>
-                {f.path.slice(slash + 1)}
-              </span>
-              {theirs.length > 0 && <span class="dim" data-file-threads={theirs.length}>{`${theirs.length} thread${theirs.length === 1 ? "" : "s"}`}</span>}
-              {mine.length > 0 && <span class="dim">{lineComments(mine.length)}</span>}
-              <span class="adds">+{f.add}</span>
-              <span class="dels">−{f.del}</span>
-            </button>
-            {f.open && (
-              <Hunks
-                f={f}
-                can={false}
-                gutter={
-                  src.add
-                    ? (l) =>
-                        l[0] === "\\" || (f.status === "deleted" && l[0] !== "-")
-                          ? undefined
-                          : () => {
-                              setWriting({ path: f.path, ...target(l) });
-                              setReplying(null);
-                              setText("");
-                            }
-                    : undefined
-                }
-                after={(l) => {
-                  if (l[0] === "\\") return null;
-                  const at = target(l);
-                  const here = mine.filter((p) => p.side === at.side && p.line === at.line);
-                  const said = theirs.filter((t) => t.root.side === at.side && t.root.line === at.line);
-                  const box = writing && writing.path === f.path && writing.side === at.side && writing.line === at.line;
-                  if (!here.length && !box && !said.length) return null;
-                  return (
-                    <div>
-                      {said.map(thread)}
-                      {here.map((p) => (
-                        <div key={p.id} class="pr-line-note" data-pending={p.id} data-pending-error={p.error ? "" : undefined}>
-                          <Markdown text={p.body} refs={null} />
-                          <p class="m-meta">
-                            {p.error ? `Not sent: ${p.error}` : "Pending"}
-                            {p.by ? `, by ${p.by}` : ""}
-                            {src.drop && (
-                              <>
-                                {" · "}
-                                <button class="link" data-pending-drop={p.id} onClick={() => void src.drop!(p.id)}>
-                                  Remove
-                                </button>
-                              </>
-                            )}
-                          </p>
-                        </div>
-                      ))}
-                      {box && (
-                        <div class="pr-line-note" data-line-box>
-                          <TextField label={`Comment on line ${at.line}`} value={text} onInput={setText} lines={3} autoFocus disabled={busy} data-line-text />
-                          <div class="ws-actions">
-                            <Button kind="primary" disabled={busy || !text.trim()} onClick={() => void send()} data-line-save>
-                              Add comment
-                            </Button>
-                            <Button onClick={() => setWriting(null)}>Cancel</Button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                }}
-              />
-            )}
-            {f.open && outdated.length > 0 && (
-              <div class="diff-note" data-file-outdated>
-                <p class="m-meta">On lines a later push changed</p>
-                {outdated.map(thread)}
-              </div>
-            )}
-          </div>
-        );
-      })}
+      {groups.length > 1
+        ? groups.map((g) => (
+            <div key={g.dir} class="pr-dir" data-dir={g.dir}>
+              <button class="diff-file-head" aria-expanded={!shut.has(g.dir)} onClick={() => fold(g.dir)} data-dir-head>
+                <span class="diff-path dim">{g.dir ? `${g.dir}/` : "(top level)"}</span>
+                <span class="dim">{`${g.files.length} file${g.files.length === 1 ? "" : "s"}`}</span>
+                <span class="adds">+{g.add}</span>
+                <span class="dels">−{g.del}</span>
+              </button>
+              {!shut.has(g.dir) && g.files.map((f) => fileRow(f, true))}
+            </div>
+          ))
+        : read.files.map((f) => fileRow(f, false))}
       {read.truncated && <div class="diff-note">More files changed than are shown here.</div>}
       {typeof threads === "string" && <div class="diff-note" data-threads-error>{`Its review threads couldn't be read: ${threads}`}</div>}
     </section>
