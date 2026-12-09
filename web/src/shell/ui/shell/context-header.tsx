@@ -90,8 +90,9 @@ export function SidebarToggle({ client }: { client: Client }) {
  * Getting started's join, then the cloud's tab, where they click Add. Gone
  * once it's joined. A dropped machine has its banner's Join again; a joined
  * one whose desktop app isn't signed in, its Sign the app in (#1580).
- * ControlBanner keeps the state fresh; this only reads it. */
-function SignIn({ client }: { client: Client }) {
+ * ControlBanner keeps the state fresh; this only reads it. A place's own
+ * bar (Settings, app-bar.tsx) has it too. */
+export function SignIn({ client }: { client: Client }) {
   useSubscribe(subscribeControlState);
   const mine = !client.e2e && !client.state?.roles;
   if (!mine || controlState()?.state !== "not_joined") return null;

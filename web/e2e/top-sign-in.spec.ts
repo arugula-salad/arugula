@@ -41,9 +41,11 @@ test("in no account: Sign in on every place, and it joins in the cloud's tab; jo
   // The top bar's own button, on the panes and on Settings.
   await expect(signIn(page)).toHaveText("Sign in");
   await expect(signIn(page)).toHaveClass(/k-top-act/);
+  // Settings draws a bar of its own, over the panes' (app-bar.tsx).
   await page.locator("[data-rail] [data-open-settings]").click();
-  await expect(signIn(page)).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-settings-page] [data-top] [data-top-sign-in]")).toHaveText("Sign in");
+  await page.locator("[data-rail] [data-open-machines]").first().click();
+  await expect(page.locator("[data-settings-page]")).toHaveCount(0);
 
   // A click: the join, in a tab of its own, and the page waits for it.
   const tab = context.waitForEvent("page");
