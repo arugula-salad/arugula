@@ -7,12 +7,15 @@
 // whoever clicks, with their rights, through
 // `POST /api/chat/rooms/:room/summaries/:seq/proposals/:id`; then it's a
 // dim receipt for everyone ("Made by Ada now · #123"). Nothing is made by
-// itself. "Read the transcript" jumps to the call's first transcript post.
+// itself. One done while the call ran, or found already there on a click,
+// says so instead ("Filed as #2058", Arugula #2060), with its link and no
+// buttons; an open question answered during the call links what answered
+// it. "Read the transcript" jumps to the call's first transcript post.
 
 import { useState } from "preact/hooks";
 import { platformFetch, refusalOf } from "../maintenance";
 import { usePlatformApi } from "../platform-api";
-import type { CallProposal, ChatCallSummary, ChatMessage, ChatRoom } from "../proto";
+import type { CallMade, CallProposal, ChatCallSummary, ChatMessage, ChatRoom } from "../proto";
 import { Surface } from "../kit/surface";
 import { Row } from "../kit/row";
 import { Button } from "../kit/button";
@@ -20,12 +23,14 @@ import { TextField } from "../kit/field";
 import { receiptLine } from "../kit/need-row";
 import { Time } from "../ui/time";
 import { chat } from "../chat-store";
-import { makeLabel, summaryHeading } from "./call-summary-words";
+import { alreadyLine, makeLabel, summaryHeading } from "./call-summary-words";
 
 /** A made or dismissed proposal's receipt, from where the reader stands. */
 export function proposalReceipt(p: CallProposal, me: (account: string) => boolean): string | null {
   const d = p.done;
   if (!d) return null;
+  const already = alreadyLine(p);
+  if (already) return already;
   const by = me(d.by) ? "you" : d.name || "someone";
   return receiptLine({ what: d.made ? "Made" : "Dismissed", by, at: "", note: d.made ? d.item ?? undefined : undefined });
 }
@@ -76,7 +81,7 @@ function Proposal({ room, seq, p: given }: { room: ChatRoom; seq: number; p: Cal
         title={now.done?.made && now.done.url ? <a href={now.done.url}>{now.title}</a> : now.title}
         meta={[...meta, receipt]}
         data-proposal={now.id}
-        data-proposal-done={now.done?.made ? "made" : "dismissed"}
+        data-proposal-done={now.done?.already ? "already" : now.done?.made ? "made" : "dismissed"}
       />
     );
   }
@@ -107,13 +112,28 @@ function Proposal({ room, seq, p: given }: { room: ChatRoom; seq: number; p: Cal
 /** A `summary` message's body, in place of its Markdown. */
 export function CallSummaryBody({ room, m, s }: { room: ChatRoom; m: ChatMessage; s: ChatCallSummary }) {
   const nav = usePlatformApi().nav;
+  // What answered an open question during the call: an issue or an ask by
+  // its link, a post in this room by its place.
+  const answered = (a: CallMade) => {
+    const href = a.url ?? (a.seq != null ? nav.roomLink(room.id, a.seq) : null);
+    const words = a.item ?? "in this room";
+    return (
+      <span class="dim" data-summary-answered>
+        {" · answered: "}
+        {href ? <a href={href}>{words}</a> : words}
+      </span>
+    );
+  };
   const points = (title: string, ps: ChatCallSummary["decisions"], key: string) =>
     ps.length > 0 && (
       <section data-summary-section={key}>
         <strong>{title}</strong>
         <ul>
           {ps.map((p, i) => (
-            <li key={i}>{p.text}</li>
+            <li key={i}>
+              {p.text}
+              {p.answered && answered(p.answered)}
+            </li>
           ))}
         </ul>
       </section>

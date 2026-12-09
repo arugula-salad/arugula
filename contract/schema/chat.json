@@ -381,6 +381,82 @@
       },
       "type": "object"
     },
+    "CallMade": {
+      "description": "One thing done while a call ran (Arugula #2060), in its room or its\nroom's project, as control saw it.",
+      "properties": {
+        "at": {
+          "description": "In ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "default": "",
+          "description": "Who did it, by name.",
+          "type": "string"
+        },
+        "item": {
+          "description": "An issue's `#N`, or an ask's row's item. None for a post.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/CallMadeKind"
+        },
+        "seq": {
+          "description": "A post's seq in the room.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "An issue's title, an ask's question (and its answer), or a post's\ntext, clipped.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Where an issue or an ask is, for a link.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "at"
+      ],
+      "type": "object"
+    },
+    "CallMadeKind": {
+      "description": "What a [`CallMade`] is.",
+      "oneOf": [
+        {
+          "const": "issue",
+          "description": "A native issue filed in the room's project.",
+          "type": "string"
+        },
+        {
+          "const": "ask",
+          "description": "An ask raised on a row of one of the project's boards.",
+          "type": "string"
+        },
+        {
+          "const": "answer",
+          "description": "An ask on one of them answered.",
+          "type": "string"
+        },
+        {
+          "const": "post",
+          "description": "A post in the room that isn't the transcript: a hand-off, or an\nagent saying what it did.",
+          "type": "string"
+        }
+      ]
+    },
     "CallPause": {
       "description": "Who paused or resumed a call's transcription, and when.",
       "properties": {
@@ -430,7 +506,7 @@
               "type": "null"
             }
           ],
-          "description": "Made or dismissed, and by whom: control's, never the machine's."
+          "description": "Made or dismissed, and by whom: control's, never the machine's,\nsave that a machine may say it was done during the call (`already`,\none of its [`CallSummaryTicket::made`]), which control checks."
         },
         "id": {
           "description": "Its id within the summary: `p1`, `p2`…",
@@ -495,6 +571,10 @@
     "CallProposalDone": {
       "description": "What became of a [`CallProposal`].",
       "properties": {
+        "already": {
+          "description": "It was there already (Arugula #2060), so nothing new was made:\ndone during the call (the summary came with it so), or found when\nsomeone clicked Make. `item` and `url` are what was there; `by` is\nempty when it was done during the call.",
+          "type": "boolean"
+        },
         "at": {
           "description": "In ms since the epoch.",
           "format": "uint64",
@@ -596,6 +676,13 @@
           "description": "What was said in them, oldest first, without deleted posts.",
           "items": {
             "$ref": "#/$defs/TranscriptItem"
+          },
+          "type": "array"
+        },
+        "made": {
+          "description": "What was done while the call ran, oldest first (Arugula #2060), so\nthe summary marks a proposal that's already done, or a question\nthat's answered, instead of proposing it again.",
+          "items": {
+            "$ref": "#/$defs/CallMade"
           },
           "type": "array"
         },
@@ -4292,6 +4379,17 @@
     "SummaryPoint": {
       "description": "One decision or open question in a [`ChatCallSummary`].",
       "properties": {
+        "answered": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallMade"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "An open question that something done during the call answered\n(Arugula #2060): that, for a link. Control keeps it only when it's\none of its [`CallSummaryTicket::made`]."
+        },
         "at": {
           "description": "When it was said, in ms since the epoch: the line it came from.",
           "format": "uint64",

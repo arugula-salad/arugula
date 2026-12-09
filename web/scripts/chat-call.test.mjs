@@ -86,6 +86,16 @@ test("a call's summary says how long it ran and who spoke, and what each proposa
   assert.equal(makeLabel({ kind: "ask" }), "Make this ask");
 });
 
+test("a proposal that was there already says where, and a made or dismissed one doesn't (Arugula #2060)", async () => {
+  const { alreadyLine } = await import("../src/shared/chat/call-summary-words.ts");
+  const done = (d) => ({ made: true, by: "", name: "Chief", at: 1, item: "#58", ...d });
+  assert.equal(alreadyLine({ kind: "issue", done: done({ already: true }) }), "Filed as #58");
+  assert.equal(alreadyLine({ kind: "ask", done: done({ already: true, item: "#57" }) }), "Asked on #57");
+  assert.equal(alreadyLine({ kind: "issue", done: done({}) }), null, "made from the summary");
+  assert.equal(alreadyLine({ kind: "issue", done: done({ already: true, made: false }) }), null);
+  assert.equal(alreadyLine({ kind: "issue" }), null);
+});
+
 test("a microphone that can't open says why (Arugula #2041)", () => {
   assert.match(micWords({ name: "NotAllowedError", message: "Permission denied" }), /blocked/);
   assert.match(micWords({ name: "NotFoundError" }), /No microphone/);

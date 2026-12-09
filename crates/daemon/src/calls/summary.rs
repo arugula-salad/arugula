@@ -7,7 +7,10 @@
 //! Haiku for what was decided, what's still open and what to do next, and
 //! posts it to the room as a `summary` message. What to do next goes as
 //! proposals: a person makes each with one click, as themselves, or
-//! dismisses it; nothing here writes it.
+//! dismisses it; nothing here writes it. What was done while the call
+//! ran (the ticket's `made`, Arugula #2060) goes to the model too: a
+//! proposal one of those already does goes as done, with its link, and an
+//! open question one answers as answered, so nobody files it twice.
 //!
 //! The model, as the talker reaches it (#2002): Anthropic's API when
 //! `ANTHROPIC_API_KEY` is in the daemon's environment, else Claude Code's
@@ -18,8 +21,8 @@
 use std::{path::PathBuf, process::Stdio, time::Duration};
 
 use arugula_control_wire::chat::{
-    CallProposal, CallProposalKind, CallSummary, CallSummaryTicket, ChatCallSummary, MAX_TEXT, SummaryPoint,
-    TranscriptItem, TranscriptLine, agent_room_call_summary, summary_text,
+    CallMade, CallMadeKind, CallProposal, CallProposalDone, CallProposalKind, CallSummary, CallSummaryTicket,
+    ChatCallSummary, MAX_TEXT, SummaryPoint, TranscriptItem, TranscriptLine, agent_room_call_summary, summary_text,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -38,6 +41,8 @@ const MAX_TRANSCRIPT: usize = 400 * 1024;
 const MAX_POINTS: usize = 12;
 const MAX_PROPOSALS: usize = 8;
 const MAX_OPTIONS: usize = 4;
+/// The most of what was done during the call the model reads.
+const MAX_MADE: usize = 60;
 /// The longest point, title or body kept.
 const MAX_POINT: usize = 300;
 const MAX_BODY: usize = 1500;
@@ -60,7 +65,16 @@ Answer with only a JSON object (no prose, no code fence):
 sentences). `ask` for a decision to put to one named person (title: the question; options: up to four \
 answers if the call named them; who: that person's name as said). said_by: who proposed it.
 - line: the number of the line it came from.
-- Leave out small talk. Empty lists are fine. Never invent what wasn't said.";
+- Leave out small talk. Empty lists are fine. Never invent what wasn't said.
+
+After the transcript may come what was done while the call ran, one per line, as `[dN] …`: issues filed, \
+asks raised or answered, posts in the room. When one of them already does a proposal (the same work filed as \
+an issue, the same decision asked or answered), still list the proposal, with \"done\": \"dN\". When one \
+answers an open question, still list the question, with \"done\": \"dN\". Only when it's plainly the same \
+thing; otherwise leave done out.";
+
+/// The line before what was done during the call, in the prompt.
+const MADE_HEADING: &str = "Done while the call ran:";
 
 /// Summarise the call `ticket` covers and post it to `room`: nothing when
 /// it's too short to summarise or the model fails, which the log says.
@@ -70,7 +84,8 @@ pub async fn summarise(app: &App, room: &str, ticket: CallSummaryTicket) {
         return;
     };
     let llm = Llm::pick();
-    let said = match tokio::time::timeout(LLM_TIME, llm.ask(&call.prompt())).await {
+    let made = &ticket.made[..ticket.made.len().min(MAX_MADE)];
+    let said = match tokio::time::timeout(LLM_TIME, llm.ask(&call.prompt(made))).await {
         Ok(Ok(said)) => said,
         Ok(Err(e)) => {
             tracing::warn!("call in {room}: no summary: the model ({}): {e}", llm.name());
@@ -81,7 +96,7 @@ pub async fn summarise(app: &App, room: &str, ticket: CallSummaryTicket) {
             return;
         }
     };
-    let summary = call.summary(said);
+    let summary = call.summary(said, made);
     let body = serde_json::to_value(CallSummary { ticket: ticket.ticket, summary }).unwrap_or_default();
     if let Err(e) = app.control.cloud(reqwest::Method::POST, &agent_room_call_summary(room), Some(&body)).await {
         tracing::warn!("call in {room}: posting its summary: {e:?}");
@@ -116,9 +131,34 @@ impl<'a> Call<'a> {
         (start, end)
     }
 
+    /// The transcript, then what was done while the call ran, as the model
+    /// reads them.
+    fn prompt(&self, made: &[CallMade]) -> String {
+        let transcript = self.transcript();
+        if made.is_empty() {
+            return transcript;
+        }
+        let made: Vec<String> = made
+            .iter()
+            .enumerate()
+            .map(|(n, m)| {
+                let what = match m.kind {
+                    CallMadeKind::Issue => "Issue filed",
+                    CallMadeKind::Ask => "Ask raised",
+                    CallMadeKind::Answer => "Ask answered",
+                    CallMadeKind::Post => "Posted",
+                };
+                let item = m.item.as_deref().map(|i| format!(" {i}")).unwrap_or_default();
+                let by = Some(m.by.trim()).filter(|b| !b.is_empty()).map(|b| format!(" by {b}")).unwrap_or_default();
+                format!("[d{n}] {what}{item}{by}: {}", clip(&m.title, MAX_POINT).replace('\n', " "))
+            })
+            .collect();
+        format!("{transcript}\n\n{MADE_HEADING}\n{}", made.join("\n"))
+    }
+
     /// The transcript, one numbered line per turn, its middle left out when
     /// it's longer than the model reads.
-    fn prompt(&self) -> String {
+    fn transcript(&self) -> String {
         let all: Vec<String> =
             self.lines.iter().enumerate().map(|(n, l)| format!("[{n}] {}: {}", l.name.trim(), l.text.trim())).collect();
         let total: usize = all.iter().map(|l| l.len() + 1).sum();
@@ -151,8 +191,13 @@ impl<'a> Call<'a> {
         n.and_then(|n| self.lines.get(n)).map(|l| l.at)
     }
 
-    /// The summary the model's answer makes, held to its limits.
-    fn summary(&self, said: Said) -> ChatCallSummary {
+    /// The summary the model's answer makes, held to its limits, with what
+    /// was done during the call (`made`) marked where the model saw it.
+    fn summary(&self, said: Said, made: &[CallMade]) -> ChatCallSummary {
+        let made_at = |d: &Option<String>| -> Option<&CallMade> {
+            let n: usize = d.as_deref()?.trim().trim_start_matches(['d', 'D']).parse().ok()?;
+            made.get(n)
+        };
         let (started_at, ended_at) = self.span();
         let mut people: Vec<String> = vec![];
         for l in &self.lines {
@@ -165,7 +210,11 @@ impl<'a> Call<'a> {
             ps.into_iter()
                 .filter(|p| !p.text.trim().is_empty())
                 .take(MAX_POINTS)
-                .map(|p| SummaryPoint { text: clip(&p.text, MAX_POINT), at: self.at(p.line) })
+                .map(|p| SummaryPoint {
+                    text: clip(&p.text, MAX_POINT),
+                    at: self.at(p.line),
+                    answered: made_at(&p.done).cloned(),
+                })
                 .collect()
         };
         let proposals = said
@@ -174,22 +223,26 @@ impl<'a> Call<'a> {
             .filter(|p| !p.title.trim().is_empty())
             .take(MAX_PROPOSALS)
             .enumerate()
-            .map(|(n, p)| CallProposal {
-                id: format!("p{}", n + 1),
-                kind: if p.kind.eq_ignore_ascii_case("ask") { CallProposalKind::Ask } else { CallProposalKind::Issue },
-                title: clip(&p.title, MAX_POINT),
-                body: clip(&p.body, MAX_BODY),
-                options: p
-                    .options
-                    .iter()
-                    .filter(|o| !o.trim().is_empty())
-                    .take(MAX_OPTIONS)
-                    .map(|o| clip(o, 80))
-                    .collect(),
-                who: name(p.who),
-                said_by: name(p.said_by),
-                at: self.at(p.line),
-                done: None,
+            .map(|(n, p)| {
+                let kind =
+                    if p.kind.eq_ignore_ascii_case("ask") { CallProposalKind::Ask } else { CallProposalKind::Issue };
+                CallProposal {
+                    id: format!("p{}", n + 1),
+                    kind,
+                    title: clip(&p.title, MAX_POINT),
+                    body: clip(&p.body, MAX_BODY),
+                    options: p
+                        .options
+                        .iter()
+                        .filter(|o| !o.trim().is_empty())
+                        .take(MAX_OPTIONS)
+                        .map(|o| clip(o, 80))
+                        .collect(),
+                    who: name(p.who),
+                    said_by: name(p.said_by),
+                    at: self.at(p.line),
+                    done: made_at(&p.done).and_then(|m| already(kind, m)),
+                }
             })
             .collect();
         let mut s = ChatCallSummary {
@@ -210,6 +263,25 @@ impl<'a> Call<'a> {
         }
         s
     }
+}
+
+/// A proposal of `kind` that `m`, done during the call, already does:
+/// done, with its link. Only an issue does an issue, and an ask raised or
+/// answered an ask; a post links nowhere to make it from.
+fn already(kind: CallProposalKind, m: &CallMade) -> Option<CallProposalDone> {
+    let fits = match kind {
+        CallProposalKind::Issue => m.kind == CallMadeKind::Issue,
+        CallProposalKind::Ask => matches!(m.kind, CallMadeKind::Ask | CallMadeKind::Answer),
+    };
+    (fits && m.item.is_some()).then(|| CallProposalDone {
+        made: true,
+        by: String::new(),
+        name: m.by.clone(),
+        at: m.at,
+        item: m.item.clone(),
+        url: m.url.clone(),
+        already: true,
+    })
 }
 
 fn clip(s: &str, most: usize) -> String {
@@ -242,6 +314,8 @@ struct Said {
 struct SaidPoint {
     text: String,
     line: Option<usize>,
+    /// What done during the call answers it: `dN`.
+    done: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -254,6 +328,8 @@ struct SaidProposal {
     who: Option<String>,
     said_by: Option<String>,
     line: Option<usize>,
+    /// What done during the call already does it: `dN`.
+    done: Option<String>,
 }
 
 /// The JSON object in a model's text: all of it, or between its first `{`
@@ -330,7 +406,8 @@ pub(crate) fn claude() -> PathBuf {
 /// Anthropic's API, its answer as a forced tool call.
 async fn api(key: &str, model: &str, transcript: &str) -> Result<Said, String> {
     let point = json!({ "type": "object", "properties": {
-        "text": { "type": "string" }, "line": { "type": "integer" } }, "required": ["text"] });
+        "text": { "type": "string" }, "line": { "type": "integer" }, "done": { "type": "string" } },
+        "required": ["text"] });
     let schema = json!({ "type": "object", "properties": {
         "decisions": { "type": "array", "items": point },
         "questions": { "type": "array", "items": point },
@@ -338,7 +415,8 @@ async fn api(key: &str, model: &str, transcript: &str) -> Result<Said, String> {
             "kind": { "type": "string", "enum": ["issue", "ask"] },
             "title": { "type": "string" }, "body": { "type": "string" },
             "options": { "type": "array", "items": { "type": "string" } },
-            "who": { "type": "string" }, "said_by": { "type": "string" }, "line": { "type": "integer" } },
+            "who": { "type": "string" }, "said_by": { "type": "string" }, "line": { "type": "integer" },
+            "done": { "type": "string" } },
             "required": ["kind", "title"] } } },
         "required": ["decisions", "questions", "proposals"] });
     let body = json!({
@@ -409,8 +487,21 @@ async fn cli(claude: &PathBuf, transcript: &str) -> Result<Said, String> {
 
 /// A model of no model, for tests: a line that says "we decided" is a
 /// decision, one that ends in `?` a question, and "file an issue to …" or
-/// "ask NAME whether …" a proposal.
-fn fake(transcript: &str) -> Said {
+/// "ask NAME whether …" a proposal. Something done during the call whose
+/// title holds a proposal's title, or a question's words, does it.
+fn fake(prompt: &str) -> Said {
+    let (transcript, made) = prompt.split_once(&format!("\n\n{MADE_HEADING}\n")).unwrap_or((prompt, ""));
+    let made: Vec<(String, String)> = made
+        .lines()
+        .filter_map(|l| {
+            let (id, rest) = l.strip_prefix('[')?.split_once("] ")?;
+            Some((id.to_owned(), rest.split_once(": ")?.1.to_lowercase()))
+        })
+        .collect();
+    let done = |what: &str| {
+        let what = what.trim().trim_end_matches(['.', '?']).to_lowercase();
+        made.iter().find(|(_, title)| !what.is_empty() && title.contains(&what)).map(|(id, _)| id.clone())
+    };
     let mut said = Said::default();
     for row in transcript.lines() {
         let Some((n, rest)) = row.strip_prefix('[').and_then(|r| r.split_once("] ")) else { continue };
@@ -418,7 +509,7 @@ fn fake(transcript: &str) -> Said {
         let line = n.parse().ok();
         let lower = text.to_lowercase();
         if lower.contains("we decided") {
-            said.decisions.push(SaidPoint { text: text.into(), line });
+            said.decisions.push(SaidPoint { text: text.into(), line, done: None });
         } else if let Some(i) = lower.find("file an issue to ") {
             let title = text[i + "file an issue to ".len()..].trim_end_matches('.');
             said.proposals.push(SaidProposal {
@@ -427,6 +518,7 @@ fn fake(transcript: &str) -> Said {
                 body: text.into(),
                 said_by: Some(who.into()),
                 line,
+                done: done(title),
                 ..Default::default()
             });
         } else if let Some(i) = lower.find("ask ") {
@@ -439,10 +531,11 @@ fn fake(transcript: &str) -> Said {
                 who: Some(name.into()),
                 said_by: Some(who.into()),
                 line,
+                done: done(question),
                 ..Default::default()
             });
         } else if text.trim_end().ends_with('?') {
-            said.questions.push(SaidPoint { text: text.into(), line });
+            said.questions.push(SaidPoint { text: text.into(), line, done: done(text) });
         }
     }
     said
@@ -494,12 +587,15 @@ mod tests {
         ];
         items.extend((0..8).map(|i| line("Cy", "mm", 20_000 + i * 1000)));
         let call = Call::of(&items).unwrap();
-        let prompt = call.prompt();
+        let prompt = call.prompt(&[]);
         assert!(prompt.starts_with("[0] Ada: So we decided"), "{prompt}");
-        let s = call.summary(fake(&prompt));
+        let s = call.summary(fake(&prompt), &[]);
         assert_eq!(s.people, ["Ada", "Bo", "Cy"]);
         assert_eq!((s.started_at, s.ended_at), (1000, 29_000));
-        assert_eq!(s.decisions, [SummaryPoint { text: "So we decided to ship it Thursday.".into(), at: Some(1000) }]);
+        assert_eq!(
+            s.decisions,
+            [SummaryPoint { text: "So we decided to ship it Thursday.".into(), at: Some(1000), answered: None }]
+        );
         assert_eq!(s.questions[0].at, Some(5000));
         assert_eq!(s.proposals.len(), 2);
         let (issue, ask) = (&s.proposals[0], &s.proposals[1]);
@@ -511,6 +607,82 @@ mod tests {
         assert_eq!((ask.id.as_str(), ask.kind, ask.who.as_deref()), ("p2", CallProposalKind::Ask, Some("Cy")));
         assert_eq!(ask.title, "we need a flag?");
         assert!(issue.done.is_none() && ask.done.is_none(), "nothing is made by itself");
+    }
+
+    /// A call where Chief filed an issue while it ran (Arugula #2060): the
+    /// summary shows that proposal filed, with its link and nothing to
+    /// click, the question it answered answered, and only the new one
+    /// waiting to be made. Something done that isn't an issue doesn't
+    /// mark an issue's proposal.
+    #[test]
+    fn what_was_done_during_the_call_is_marked_done() {
+        let mut items = vec![
+            line("Aaron", "Chief, file an issue to play a tone when Chief joins and leaves.", 1000),
+            line("Chief", "Filed as 2058.", 3000),
+            line("Aaron", "How long is the window?", 5000),
+            line("Aaron", "And file an issue to tune when Chief jumps in.", 7000),
+            line("Aaron", "Then file an issue to write the release notes.", 9000),
+            line("Aaron", "Ask Jake whether we ship the fix.", 11_000),
+        ];
+        items.extend((0..6).map(|i| line("Jake", "mm", 20_000 + i * 1000)));
+        let made = vec![
+            CallMade {
+                kind: CallMadeKind::Issue,
+                item: Some("#2058".into()),
+                url: Some("/issues/iss_58".into()),
+                title: "Play a tone when Chief joins and leaves; how long is the window: 8 s".into(),
+                by: "Chief".into(),
+                at: 2500,
+                ..Default::default()
+            },
+            CallMade {
+                kind: CallMadeKind::Post,
+                seq: Some(40),
+                title: "Handing off: tune when Chief jumps in".into(),
+                by: "Chief".into(),
+                at: 7500,
+                ..Default::default()
+            },
+            CallMade {
+                kind: CallMadeKind::Answer,
+                item: Some("#2057".into()),
+                url: Some("/boards/brd_1".into()),
+                title: "Do we ship the fix? Yes".into(),
+                by: "Jake".into(),
+                at: 12_000,
+                ..Default::default()
+            },
+        ];
+        let call = Call::of(&items).unwrap();
+        let prompt = call.prompt(&made);
+        assert!(
+            prompt.contains("\n\nDone while the call ran:\n[d0] Issue filed #2058 by Chief: Play a tone"),
+            "{prompt}"
+        );
+        assert!(prompt.contains("[d1] Posted by Chief: Handing off"), "{prompt}");
+        let s = call.summary(fake(&prompt), &made);
+        let [tone, tune, notes, ship] = &s.proposals[..] else { panic!("{:?}", s.proposals) };
+        let done = tone.done.as_ref().expect("filed during the call");
+        assert!(done.made && done.already && done.by.is_empty());
+        assert_eq!((done.item.as_deref(), done.url.as_deref()), (Some("#2058"), Some("/issues/iss_58")));
+        assert_eq!(done.name, "Chief");
+        assert!(tune.done.is_none(), "a post isn't an issue: it can still be made");
+        assert!(notes.done.is_none(), "nothing did it");
+        assert_eq!(ship.done.as_ref().and_then(|d| d.item.as_deref()), Some("#2057"), "an answered ask does an ask");
+        assert_eq!(s.questions[0].answered.as_ref().and_then(|m| m.item.as_deref()), Some("#2058"));
+        assert!(summary_text(&s).contains("- Issue: play a tone when Chief joins and leaves (filed as #2058)"));
+        // A model that names nothing there, or names a post for an issue, marks nothing.
+        let said = Said {
+            proposals: vec![
+                SaidProposal { kind: "issue".into(), title: "a".into(), done: Some("d9".into()), ..Default::default() },
+                SaidProposal { kind: "issue".into(), title: "b".into(), done: Some("d1".into()), ..Default::default() },
+                SaidProposal { kind: "issue".into(), title: "c".into(), done: Some("0".into()), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let s = call.summary(said, &made);
+        assert!(s.proposals[0].done.is_none() && s.proposals[1].done.is_none());
+        assert_eq!(s.proposals[2].done.as_ref().and_then(|d| d.item.as_deref()), Some("#2058"));
     }
 
     /// What a model says is held to the limits: too many, too long, empty,
@@ -529,7 +701,7 @@ mod tests {
             })
         ))
         .unwrap();
-        let s = call.summary(said);
+        let s = call.summary(said, &[]);
         assert!(summary_text(&s).len() <= MAX_TEXT);
         assert!(!s.decisions.is_empty() && s.decisions.len() <= MAX_POINTS);
         assert!(s.decisions[0].text.ends_with('…') && s.decisions[0].text.len() <= MAX_POINT + 3);
@@ -548,7 +720,7 @@ mod tests {
     fn a_long_transcript_keeps_both_ends() {
         let long = "y".repeat(1000);
         let items: Vec<_> = (0..1000).map(|i| line("Ada", &format!("{i} {long}"), i * 1000)).collect();
-        let p = Call::of(&items).unwrap().prompt();
+        let p = Call::of(&items).unwrap().prompt(&[]);
         assert!(p.len() <= MAX_TRANSCRIPT + 100);
         assert!(p.starts_with("[0] Ada: 0 ") && p.ends_with(&format!("999 {long}")));
         assert!(p.contains("lines left out"));

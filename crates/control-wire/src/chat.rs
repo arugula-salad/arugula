@@ -439,6 +439,59 @@ pub struct CallSummaryTicket {
     /// What was said in them, oldest first, without deleted posts.
     #[serde(default)]
     pub items: Vec<TranscriptItem>,
+    /// What was done while the call ran, oldest first (Arugula #2060), so
+    /// the summary marks a proposal that's already done, or a question
+    /// that's answered, instead of proposing it again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<CallMade>>"))]
+    pub made: Vec<CallMade>,
+}
+
+/// What a [`CallMade`] is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum CallMadeKind {
+    /// A native issue filed in the room's project.
+    #[default]
+    Issue,
+    /// An ask raised on a row of one of the project's boards.
+    Ask,
+    /// An ask on one of them answered.
+    Answer,
+    /// A post in the room that isn't the transcript: a hand-off, or an
+    /// agent saying what it did.
+    Post,
+}
+
+/// One thing done while a call ran (Arugula #2060), in its room or its
+/// room's project, as control saw it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallMade {
+    pub kind: CallMadeKind,
+    /// An issue's `#N`, or an ask's row's item. None for a post.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub item: Option<String>,
+    /// A post's seq in the room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub seq: Option<i64>,
+    /// Where an issue or an ask is, for a link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub url: Option<String>,
+    /// An issue's title, an ask's question (and its answer), or a post's
+    /// text, clipped.
+    pub title: String,
+    /// Who did it, by name.
+    #[serde(default)]
+    pub by: String,
+    /// In ms since the epoch.
+    pub at: u64,
 }
 
 /// `POST` a [`CallSummary`]: `room`'s call's summary (Arugula #1923),
@@ -500,6 +553,12 @@ pub struct SummaryPoint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub at: Option<u64>,
+    /// An open question that something done during the call answered
+    /// (Arugula #2060): that, for a link. Control keeps it only when it's
+    /// one of its [`CallSummaryTicket::made`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub answered: Option<CallMade>,
 }
 
 /// What a [`CallProposal`] would make.
@@ -547,7 +606,9 @@ pub struct CallProposal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub at: Option<u64>,
-    /// Made or dismissed, and by whom: control's, never the machine's.
+    /// Made or dismissed, and by whom: control's, never the machine's,
+    /// save that a machine may say it was done during the call (`already`,
+    /// one of its [`CallSummaryTicket::made`]), which control checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub done: Option<CallProposalDone>,
@@ -573,15 +634,25 @@ pub struct CallProposalDone {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub url: Option<String>,
+    /// It was there already (Arugula #2060), so nothing new was made:
+    /// done during the call (the summary came with it so), or found when
+    /// someone clicked Make. `item` and `url` are what was there; `by` is
+    /// empty when it was done during the call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub already: bool,
 }
 
 /// `POST` a [`CallProposalAct`]: make or dismiss proposal `id` of the
 /// summary at `seq` in `room` (Arugula #1923), as the person signed in.
 /// Making it writes as them, with what they may write: a native issue in
 /// the room's project, or an ask on the row of the issue whose thread the
-/// room is. The write and its mark go together, so a second click finds it
-/// done (409). Answered the [`CallProposal`] as it is now; the room hears
-/// [`ChatLive::Changed`].
+/// room is. The write and its mark go together: a second Make, even one
+/// racing the first, is answered what the first made, and any other second
+/// click finds it done (409). A Make that finds the same issue (or ask)
+/// made since the call started, by its normalised title, links that one
+/// as `already` instead (Arugula #2060). Answered the [`CallProposal`] as
+/// it is now; the room hears [`ChatLive::Changed`].
 pub fn chat_room_summary_proposal(room: &str, seq: i64, id: &str) -> String {
     format!("/api/chat/rooms/{room}/summaries/{seq}/proposals/{id}")
 }
@@ -617,7 +688,17 @@ pub fn summary_text(s: &ChatCallSummary) -> String {
         }
     };
     section("Decided", s.decisions.iter().map(|p| p.text.trim().to_owned()).collect());
-    section("Open questions", s.questions.iter().map(|p| p.text.trim().to_owned()).collect());
+    section(
+        "Open questions",
+        s.questions
+            .iter()
+            .map(|p| match &p.answered {
+                Some(CallMade { item: Some(item), .. }) => format!("{} (answered: {item})", p.text.trim()),
+                Some(_) => format!("{} (answered in this room)", p.text.trim()),
+                None => p.text.trim().to_owned(),
+            })
+            .collect(),
+    );
     section(
         "Proposed",
         s.proposals
@@ -627,11 +708,23 @@ pub fn summary_text(s: &ChatCallSummary) -> String {
                     CallProposalKind::Issue => "Issue",
                     CallProposalKind::Ask => "Ask",
                 };
-                format!("{kind}: {}", p.title.trim())
+                match p.done.as_ref().filter(|d| d.already).and_then(|d| d.item.as_deref()) {
+                    Some(item) => format!("{kind}: {} ({} {item})", p.title.trim(), already_word(p.kind)),
+                    None => format!("{kind}: {}", p.title.trim()),
+                }
             })
             .collect(),
     );
     out
+}
+
+/// What a proposal that was there already says before its item: "filed
+/// as #2058", "asked on #2057" (Arugula #2060).
+pub fn already_word(kind: CallProposalKind) -> &'static str {
+    match kind {
+        CallProposalKind::Issue => "filed as",
+        CallProposalKind::Ask => "asked on",
+    }
 }
 
 /// Whose a call's join is, as its token's metadata says (`kind` and `id`
@@ -2828,8 +2921,8 @@ mod tests {
             started_at: 1000,
             ended_at: 61_000,
             people: vec!["Ada".into(), "Bo".into()],
-            decisions: vec![SummaryPoint { text: "Ship it Thursday.".into(), at: Some(2000) }],
-            questions: vec![SummaryPoint { text: "Who tells support?".into(), at: None }],
+            decisions: vec![SummaryPoint { text: "Ship it Thursday.".into(), at: Some(2000), ..Default::default() }],
+            questions: vec![SummaryPoint { text: "Who tells support?".into(), ..Default::default() }],
             proposals: vec![CallProposal {
                 id: "p1".into(),
                 kind: CallProposalKind::Issue,
@@ -2855,6 +2948,61 @@ mod tests {
         let posted: ChatPosted =
             serde_json::from_value(json!({ "seq": 4, "mentions": [], "unreached": [], "pushed": [] })).unwrap();
         assert!(posted.call_summary.is_none());
+    }
+
+    /// What was done during a call (Arugula #2060) rides on its ticket, and
+    /// a summary says what was there already and what was answered.
+    #[test]
+    fn a_call_summary_knows_what_was_done() {
+        use super::{
+            CallMade, CallMadeKind, CallProposal, CallProposalDone, CallProposalKind, CallSummaryTicket,
+            ChatCallSummary, SummaryPoint, summary_text,
+        };
+        let t: CallSummaryTicket = serde_json::from_value(json!({ "ticket": "cst_1", "from": 1, "to": 2 })).unwrap();
+        assert!(t.made.is_empty(), "an older control's ticket reads with nothing made");
+        let filed = CallMade {
+            kind: CallMadeKind::Issue,
+            item: Some("#2058".into()),
+            url: Some("/issues/iss_1".into()),
+            title: "Play a tone when Chief joins".into(),
+            by: "Chief".into(),
+            at: 5000,
+            ..Default::default()
+        };
+        let t = CallSummaryTicket { made: vec![filed.clone()], ..t };
+        let v = serde_json::to_value(&t).unwrap();
+        assert_eq!(
+            v["made"][0],
+            json!({ "kind": "issue", "item": "#2058", "url": "/issues/iss_1", "title": "Play a tone when Chief joins", "by": "Chief", "at": 5000 })
+        );
+        let s = ChatCallSummary {
+            questions: vec![SummaryPoint {
+                text: "How long a window?".into(),
+                answered: Some(filed.clone()),
+                ..Default::default()
+            }],
+            proposals: vec![CallProposal {
+                id: "p1".into(),
+                kind: CallProposalKind::Issue,
+                title: "Play a tone".into(),
+                done: Some(CallProposalDone {
+                    made: true,
+                    name: "Chief".into(),
+                    at: 5000,
+                    item: Some("#2058".into()),
+                    url: Some("/issues/iss_1".into()),
+                    already: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(serde_json::to_value(&s).unwrap()["proposals"][0]["done"]["already"], true);
+        assert_eq!(
+            summary_text(&s),
+            "**Call summary**\n\n**Open questions**\n\n- How long a window? (answered: #2058)\n\n**Proposed**\n\n- Issue: Play a tone (filed as #2058)"
+        );
     }
 
     /// Tags go as the web types them (Arugula #1536): `kind`, `text`, and a
