@@ -39,16 +39,21 @@ import { asksFor, byTeammate, forTeammate, memberName, useInbox } from "../platf
 import { owners } from "../platform/owners";
 import { session } from "../platform/session";
 import { toast } from "../platform/toast";
-import { ALERTS, openItem, opens, paneOfItem, paneTarget, useNeeds } from "./needs";
+import { ALERTS, opens, paneOfItem, paneTarget, reviews, useNeeds } from "./needs";
 import "./inbox.css";
 
 /** What an Inbox row offers besides its answers: Open, and Dismiss for what isn't an ask (an ask is answered). Shared with the Inbox pane (./inbox-pane.tsx). */
 export const rowExtra = (needs: ReturnType<typeof useNeeds>) => (i: InboxItem) => (
   <>
     {opens(i) && (
-      <Button keys="↵" onClick={() => openItem(i)}>
+      <Button keys="↵" onClick={() => needs.open(i)}>
         Open
       </Button>
+    )}
+    {reviews(i) && (
+      <a class="k-button is-plain" href={i.subject.url} target="_blank" rel="noopener" data-inbox-github={i.id}>
+        On GitHub
+      </a>
     )}
     {i.group !== "decide" && (
       <Button data-inbox-done={i.id} disabled={needs.busy === i.id} onClick={() => void needs.dismiss(i)}>

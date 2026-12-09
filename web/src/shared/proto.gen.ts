@@ -4084,7 +4084,12 @@ merge_styles?: Array<string>,
 /**
  * The agent that opened the PR is holding its merge (#495).
  */
-hold?: Hold, };
+hold?: Hold, 
+/**
+ * Why GitHub will or won't merge an open PR, and whether your approval
+ * counts (Arugula #1789). None until it's read, and on other forges.
+ */
+gate?: MergeGate, };
 
 /**
  * A body, a comment, a review's text or a review comment.
@@ -5559,6 +5564,45 @@ runs_note: string | null,
  * How long chant's intent read took.
  */
 ms: number | null, };
+
+/**
+ * What stands between an open PR and its merge, as GitHub's GraphQL says
+ * (Arugula #1789): the review decision, the merge state, the approvals
+ * the base branch's rules ask for (branch protection or rulesets), and
+ * whether the reader's approval would count toward them.
+ */
+export type MergeGate = { 
+/**
+ * GitHub's `reviewDecision`. None when no review is required.
+ */
+decision?: ReviewDecision, 
+/**
+ * GitHub's `mergeStateStatus`, lowercase: `behind`, `blocked`,
+ * `clean`, `dirty`, `draft`, `has_hooks`, `unknown` or `unstable`.
+ */
+state: string, 
+/**
+ * The approvals the rules ask for, the most any rule does; None when
+ * the reader can't see the rules (or there are none).
+ */
+needed?: number, 
+/**
+ * The approvals it has that count: the latest from people who can
+ * write to the repository.
+ */
+approvals: number, 
+/**
+ * The rules ask a code owner's approval.
+ */
+code_owners?: boolean, 
+/**
+ * The code owners still asked: logins, and teams as `org/slug`.
+ */
+owners?: Array<string>, 
+/**
+ * Whether the reader's approval would count.
+ */
+yours: YourApproval, };
 
 /**
  * `POST` [`PROJECT_DOC_MOVE`]: move a Doc written on the platform to `to`.
@@ -7286,6 +7330,11 @@ at: number,
  */
 reply_to?: number, url: string, };
 
+/**
+ * GitHub's `reviewDecision` on a pull request.
+ */
+export type ReviewDecision = "approved" | "changes_requested" | "review_required";
+
 export type ReviewEvent = "approve" | "request_changes" | "comment";
 
 export type ReviewState = "approved" | "changes_requested" | "commented" | "dismissed" | "pending";
@@ -8898,6 +8947,11 @@ decisions: Array<string>,
  * is open.
  */
 pane: number | null, };
+
+/**
+ * Whether the reader's approval counts toward a PR's merge (Arugula #1789).
+ */
+export type YourApproval = "counts" | "not_owner" | "given" | "author" | "cant_write" | "unknown";
 
 /**
  * A project a zone read covered (Arugula #1912): its id and name, so each
