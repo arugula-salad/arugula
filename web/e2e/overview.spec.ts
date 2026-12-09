@@ -14,7 +14,7 @@
 // And on a phone, one column with Needs you on top.
 import { devices, expect, test, type Page } from "@playwright/test";
 import { TEAM_PROJECT_GRANTS } from "../src/platform/settings/grants";
-import { B, chatOn, cli, hookInput, LATER, overview, OV_FIRST, ovView, P, proposing, RUN, spyOpened, opened, staffRoomOn, startsOnLaptop, START, suiteHost } from "./overview-fixture";
+import { B, board, chatOn, cli, hookInput, LATER, overview, OV_FIRST, ovView, P, proposing, RUN, spyOpened, opened, staffRoomOn, startsOnLaptop, START, suiteHost } from "./overview-fixture";
 
 // A page a route fulfils has no address of its own, so Chrome counts it as
 // public and won't let it reach the daemon on loopback without this.
@@ -109,6 +109,20 @@ test.describe("on a computer", () => {
     expect(mine(/^GET \/api\/projects\/[^/]+\/boards\/views$/)).toHaveLength(1);
     expect(mine(/^GET \/api\/boards\//)).toHaveLength(0);
     expect(await opened(page)).toEqual([]);
+  });
+
+  test("a board closed this week waits for the open ones' views, so the list draws in one step (Arugula #2043)", async ({ page }) => {
+    let release!: () => void;
+    const hold = new Promise<void>((done) => (release = done));
+    const closed = { ...board("brd_e2e2shipped", "Shipped"), closed_at: Date.now() - 86_400_000 };
+    await overview(page, null, false, undefined, hold, [closed]);
+    // The list has answered, the views haven't: no row at all, not the closed one alone.
+    await expect(page.locator("[data-ov-boards]")).toHaveAttribute("aria-busy", "true");
+    await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").some((e) => /\/boards$/.test(e.name)))).toBe(true);
+    await expect(page.locator("[data-ov-board]")).toHaveCount(0);
+    release();
+    await expect(page.locator("[data-ov-board]")).toHaveCount(3);
+    await expect(page.locator("[data-ov-board][data-closed]")).toHaveCount(1);
   });
 
   test("until the boards' views land the title line says it's reading them, never 0 working (Arugula #1380)", async ({ page }) => {

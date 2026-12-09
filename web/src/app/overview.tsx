@@ -177,7 +177,12 @@ function useRefocus(): number {
  * `views` is null until they land. */
 function useBoardViews(project: string, refocus: number): { views: BoardView[] | null; put(v: BoardView): void; list: ProjectBoard[] | null } {
   const list = useBoards(project);
-  const [read, setRead] = useState<Map<string, BoardView> | null>(null);
+  // What the page last read of the project's boards, at once, until they're read again (Arugula #2043).
+  const kept = (p: string) => {
+    const v = boards.keptViews(p);
+    return v ? new Map(v.map((x) => [x.board.id, x] as const)) : null;
+  };
+  const [read, setRead] = useState<Map<string, BoardView> | null>(() => kept(project));
   // The hub makes each open board's thread as it answers the one read: that is what pushes a board's change.
   // A hub without the route (404) doesn't, so then the page opens the threads and reads each board, as it did
   // before the route. That fallback goes once every hub answers the route.
@@ -193,7 +198,7 @@ function useBoardViews(project: string, refocus: number): { views: BoardView[] |
   eachNow.current = each;
   useEffect(() => {
     let live = true;
-    setRead(null);
+    setRead(kept(project));
     setEach(false);
     asked.current = "";
     whole.current = () => {
@@ -319,17 +324,24 @@ const MARK: Record<Standing, State> = {
 function useClosedThisWeek(list: ProjectBoard[] | null, on: boolean): ClosedBoard[] {
   const since = Date.now() - CLOSED_FOR_MS;
   const recent = on ? (list ?? []).filter((b) => b.closed_at && b.closed_at >= since).sort((a, b) => b.closed_at! - a.closed_at!).slice(0, 12) : [];
+  const asksIn = (v: BoardView): ClosedBoard["asks"] => {
+    const open = asksOf(v.zones.flatMap((z) => z.rows));
+    return { count: open.length, who: open.every((a) => a.who === open[0]?.who) ? (open[0]?.who ?? "") : "" };
+  };
   const [asks, setAsks] = useState<Map<string, ClosedBoard["asks"]>>(new Map());
   const key = recent.map((b) => b.id).join(",");
   useEffect(() => {
     let live = true;
+    // What the page read of them before, at once (Arugula #2043); each is read again.
+    const had = recent.flatMap((b) => {
+      const v = boards.kept(b.id);
+      return v && !asks.has(b.id) ? [[b.id, asksIn(v)] as const] : [];
+    });
+    if (had.length) setAsks((m) => new Map([...m, ...had]));
     for (const b of recent)
       if (!asks.has(b.id))
         void boards.get(b.id).then(
-          (v) => {
-            const open = asksOf(v.zones.flatMap((z) => z.rows));
-            live && setAsks((m) => new Map(m).set(b.id, { count: open.length, who: open.every((a) => a.who === open[0]?.who) ? (open[0]?.who ?? "") : "" }));
-          },
+          (v) => live && setAsks((m) => new Map(m).set(b.id, asksIn(v))),
           () => {},
         );
     return () => void (live = false);
@@ -459,7 +471,8 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   };
 
   const moved = o.boards.filter(moving);
-  const closedWeek = useClosedThisWeek(boardList, !phone);
+  // The closed rows wait for the open ones, so the list draws in one step (Arugula #2043).
+  const closedWeek = useClosedThisWeek(views === null ? null : boardList, !phone);
   const quiet = o.boards.filter((b) => !moving(b));
   const [quietOpen, setQuietOpen] = useState(false);
   const failing = ovCards.filter((c) => c.standing === "failed" || c.standing === "checks_failing").length;

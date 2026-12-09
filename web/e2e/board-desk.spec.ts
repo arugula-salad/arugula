@@ -631,3 +631,27 @@ test("an ask's link opens its board at the ask: open in Needs you, as its row's 
   await expect(ask.getByRole("button", { name: /Truncate middle/ })).toBeVisible();
   await expect(page.locator("[data-board-drawer]")).toHaveCount(0);
 });
+
+test("a board the page has read opens from what it read at once, never a blank page, while it's read again (Arugula #2043)", async ({ page }) => {
+  await openDesk(page);
+  const rows = page.locator(`[data-board-desk="${B}"] [data-board-row]`);
+  await expect(rows.first()).toBeVisible();
+  const n = await rows.count();
+  // Off to the project's Boards, then back, with the board's read held.
+  let release!: () => void;
+  const hold = new Promise<void>((done) => (release = done));
+  let asked = 0;
+  await page.route(`**/api/boards/${B}`, async (r) => {
+    asked++;
+    await hold;
+    await r.fulfill({ json: VIEW });
+  });
+  await page.locator('[data-path="boards"]').click();
+  await expect(page.locator(`[data-board-desk="${B}"]`)).toHaveCount(0);
+  await page.goBack();
+  await expect(page.locator(`[data-board-desk="${B}"] [data-board-heading]`)).toHaveText("Product improvements");
+  await expect(rows).toHaveCount(n);
+  // Drawn while it's being read again.
+  await expect.poll(() => asked).toBeGreaterThan(0);
+  release();
+});
