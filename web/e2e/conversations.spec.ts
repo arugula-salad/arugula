@@ -339,7 +339,8 @@ test.describe("codex", () => {
     const { id } = seedCodex("plover");
     // A stand-in Codex TUI in another terminal (Arugula #2079): node named
     // codex holding the thread's writer lock open, as Codex does. A link,
-    // not a copy of `sleep`: macOS kills a copied system binary.
+    // not a copy of `sleep`: macOS kills a copied system binary. Its title
+    // too, or node names itself node on Linux.
     const locks = join(codexHome, "thread-writer-locks");
     mkdirSync(locks, { recursive: true });
     const lock = join(locks, `${id}.lock`);
@@ -351,7 +352,7 @@ test.describe("codex", () => {
     } catch {
       copyFileSync(process.execPath, join(bin, "codex"));
     }
-    const other = spawn(join(bin, "codex"), ["-e", "setTimeout(() => {}, 300000)"], { stdio: [openSync(lock, "r"), "ignore", "ignore"] });
+    const other = spawn(join(bin, "codex"), ["-e", "process.title = 'codex'; setTimeout(() => {}, 300000)"], { stdio: [openSync(lock, "r"), "ignore", "ignore"] });
     const ended = new Promise<NodeJS.Signals | null>((resolve) => other.on("exit", (_, signal) => resolve(signal)));
     try {
       await reset(page);
