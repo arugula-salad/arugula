@@ -4,10 +4,11 @@ call's transcriber (`transcriber.py`), never a second pass over the audio.
 The transcriber hears each person's turns and transcribes them once; with a
 talker on, each finished line also goes to `Talker.hear_line`, which holds
 it until its speaker has been quiet for the turn's wait (`TURN_WAIT_S`,
-longer for a line that stops mid-thought: `dangling`, #2059), joined with
-what they say next, then hears the whole turn (`Talker.heard`). The talker joins
-the call a second time, with the character's own token, only to speak (and
-to be seen by its name), and:
+longer for a line that stops mid-thought: `dangling`, #2059, or LiveKit's
+turn model, `Eou`, #2068), joined with what they say next, then hears the
+whole turn (`Talker.heard`). The talker joins the call a second time,
+with the character's own token, only to speak (and to be seen by its
+name), and:
 
 - **speaks only when addressed** (#1900's approach (d)): its spoken name,
   fuzzily (`Gate`); the same speaker again within `FOLLOWUP_S` of its
@@ -68,6 +69,7 @@ log says why. The talker never writes the voice. The LLM's key, when there is on
 import asyncio
 import importlib.util
 import json
+import logging
 import math
 import os
 import re
@@ -143,6 +145,15 @@ MAX_HOLD_S = 30.0
 # beside the worker, `{"wait_s": 1.4, "dangling_wait_s": 3}`, read at
 # each turn. Not a setting people see: for tuning them with Aaron.
 TURN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "turn.json")
+# A second opinion on mid-thought (#2068): LiveKit's text turn detector
+# (`Eou`), the chance the turn is over. Below its threshold for English
+# (the model's own, from its `languages.json`) the turn waits
+# `DANGLING_WAIT_S`, as a `dangling` one does: either one saying so is
+# enough. The model drops punctuation, so "before…" is `dangling`'s;
+# "Chief can you check" is the model's. `turn.json`'s `eou_threshold`
+# overrides it, for tuning.
+# A guess that hasn't come back this soon is no opinion.
+EOU_TIMEOUT_S = 1.0
 # A line that ends on one of these is mid-thought, unless it's a question
 # ("What's it for?").
 TRAILING = {
@@ -223,24 +234,140 @@ def dangling(text):
     return w[-1] in TRAILING_OPEN and not re.search(r"[.!?]\s*$", t)
 
 
-def turn_waits(path=TURN_FILE):
-    """The end-of-turn waits, `(wait_s, dangling_wait_s)`: `turn.json`'s
-    where it gives a sensible one, else the defaults. Read at each turn."""
+def turn_file(path=TURN_FILE):
+    """`turn.json`, or `{}`."""
     try:
         with open(path) as f:
             given = json.load(f)
     except (OSError, ValueError):
         given = None
-    if not isinstance(given, dict):
-        given = {}
+    return given if isinstance(given, dict) else {}
 
-    def num(key, default):
-        v = given.get(key)
-        ok = isinstance(v, (int, float)) and not isinstance(v, bool) and VAD_SILENCE_S <= v <= 10
-        return float(v) if ok else default
 
-    wait = num("wait_s", TURN_WAIT_S)
-    return wait, max(wait, num("dangling_wait_s", DANGLING_WAIT_S))
+def turn_num(given, key, default, low, high):
+    v = given.get(key)
+    ok = isinstance(v, (int, float)) and not isinstance(v, bool) and low <= v <= high
+    return float(v) if ok else default
+
+
+def turn_waits(path=TURN_FILE):
+    """The end-of-turn waits, `(wait_s, dangling_wait_s)`: `turn.json`'s
+    where it gives a sensible one, else the defaults. Read at each turn."""
+    given = turn_file(path)
+    wait = turn_num(given, "wait_s", TURN_WAIT_S, VAD_SILENCE_S, 10)
+    return wait, max(wait, turn_num(given, "dangling_wait_s", DANGLING_WAIT_S, VAD_SILENCE_S, 10))
+
+
+class Eou:
+    """LiveKit's text turn detector (#2068): the chance a turn is over,
+    from its words and the line before it. It's livekit-agents' own
+    `EnglishModel` (the model's licence allows it only with LiveKit
+    Agents), run in this worker rather than an `AgentSession`'s job: its
+    inference runner on a thread of its own, ~2 ms a turn on a CPU, with
+    no Cloud and no key.
+
+    The worker loads it once, as its first talker comes on (`load`), never
+    on a turn: the weights come from Hugging Face once, then from its
+    cache (~1 s to load). Until it's loaded, or if it can't be, `dangling`
+    decides alone, and the log says why once."""
+
+    def __init__(self):
+        self.model = None
+        self.threshold = None
+        self.runner = None
+        self.failed = False
+        self.slow = False  # a guess timed out, said once
+        self.loading = None  # its `load`, once the worker has begun it
+        self.pool = ThreadPoolExecutor(1, thread_name_prefix="eou")
+
+    def fail(self, what, e):
+        if not self.failed:
+            self.failed = True
+            log(f"the turn model {what}: {e!r}; `dangling` decides alone")
+        self.model = None
+
+    def begin(self):
+        """Its packages, on the main thread: livekit-agents registers a
+        plugin as it's imported, only there."""
+        try:
+            import warnings
+
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                import livekit.plugins.turn_detector  # noqa: F401
+            return True
+        except Exception as e:
+            self.fail("isn't installed", e)
+            return False
+
+    async def load(self):
+        """Fetch the model if it isn't cached, and load it, off the event
+        loop."""
+        if not self.begin():
+            return
+        t0 = time.monotonic()
+        try:
+            from livekit.agents import LanguageCode
+            from livekit.plugins.turn_detector.english import EnglishModel, _EUORunnerEn
+
+            def runner():
+                # Not in the cache yet is no error: it's fetched next.
+                quiet = logging.getLogger("livekit.plugins.turn_detector")
+                quiet.disabled = True
+                try:
+                    r = _EUORunnerEn()
+                    r.initialize()  # from the cache only
+                    return r
+                except RuntimeError:
+                    log("fetching the turn model, once")
+                finally:
+                    quiet.disabled = False
+                _EUORunnerEn._download_files()
+                r = _EUORunnerEn()
+                r.initialize()
+                return r
+
+            loop = asyncio.get_running_loop()
+            self.runner = await loop.run_in_executor(self.pool, runner)
+            this = self
+
+            class Here:
+                """The framework's inference executor, in this process."""
+
+                async def do_inference(self, method, data):
+                    return await asyncio.get_running_loop().run_in_executor(this.pool, this.runner.run, data)
+
+            model = EnglishModel.__new__(EnglishModel)
+            super(EnglishModel, model).__init__(model_type="en", inference_executor=Here())
+            self.threshold = await model.unlikely_threshold(LanguageCode("en"))
+            if self.threshold is None:
+                raise RuntimeError("no threshold for English")
+            self.model = model
+            log(f"the turn model is loaded in {time.monotonic() - t0:.1f} s (threshold {self.threshold:.3f})")
+        except Exception as e:
+            self.fail("didn't load", e)
+
+    async def end_chance(self, text, before=None):
+        """The chance that `text`, said after the talker's `before`, is the
+        end of its speaker's turn; None if there's no model."""
+        if self.model is None:
+            return None
+        try:
+            from livekit.agents import llm
+
+            ctx = llm.ChatContext.empty()
+            if before:
+                ctx.add_message(role="assistant", content=before)
+            ctx.add_message(role="user", content=text)
+            return await self.model.predict_end_of_turn(ctx, timeout=EOU_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            if not self.slow:
+                self.slow = True
+                log(f"a turn model guess took over {EOU_TIMEOUT_S} s: no opinion on that turn")
+            return None
+        except Exception as e:
+            self.fail("failed", e)
+            return None
 
 
 def near(a, b):
@@ -1183,6 +1310,8 @@ class Talker:
         self.quiet_at = {}  # speaker id -> when their last line ended
         self.pending = {}  # speaker id -> their lines being transcribed
         self.turn_file = TURN_FILE
+        self.eou = None  # the worker's turn model (#2068), when it has one
+        self.last_said = None  # its own last line, until someone's turn is heard
 
     # -- its own connection, to speak --
 
@@ -1342,9 +1471,30 @@ class Talker:
             h = self.holding[key] = {"who": who, "name": name, "parts": [], "pushed": False, "at": self.now(), "began": at}
             h["task"] = asyncio.ensure_future(self.settle(key))
         h["parts"].append(text)
+        if self.eou is not None:
+            asyncio.ensure_future(self.guess(h, self.last_said))
         # Push-to-ask counts for the turn if it was held for any line of it.
         h["pushed"] = h["pushed"] or self.gate.pushed(key)
         return h["task"]
+
+    async def guess(self, h, before):
+        """The turn model's chance that `h`'s turn so far is over, kept
+        with how many lines it saw: a later line makes it stale."""
+        n = len(h["parts"])
+        p = await self.eou.end_chance(" ".join(h["parts"]), before)
+        if p is not None:
+            h["eou"] = (n, p)
+
+    def mid_thought(self, h):
+        """Whether `h`'s turn stops mid-thought: `dangling`, or the turn
+        model's chance it's over is under its threshold (#2068)."""
+        if dangling(h["parts"][-1]):
+            return True
+        n, p = h.get("eou", (0, None))
+        if n != len(h["parts"]) or p is None or self.eou is None or self.eou.threshold is None:
+            return False
+        threshold = turn_num(turn_file(self.turn_file), "eou_threshold", self.eou.threshold, 0, 1)
+        return p < threshold
 
     def settled(self, key):
         """Whether `key`'s held turn is over: they're quiet, nothing of
@@ -1356,7 +1506,7 @@ class Talker:
         if key in self.talking or self.pending.get(key):
             return False
         wait, dangling_wait = turn_waits(self.turn_file)
-        h["wait"] = dangling_wait if dangling(h["parts"][-1]) else wait
+        h["wait"] = dangling_wait if self.mid_thought(h) else wait
         quiet = self.now() - self.quiet_at.get(key, h["at"]) + VAD_SILENCE_S
         return quiet >= h["wait"]
 
@@ -1365,7 +1515,8 @@ class Talker:
             await asyncio.sleep(poll)
         h = self.holding.pop(key)
         held = self.now() - h["at"]
-        log(f"turn of {len(h['parts'])} line(s), held {held:.2f} s (wait {h.get('wait', 0):.1f} s)")
+        chance = f", end chance {h['eou'][1]:.3f}" if "eou" in h else ""
+        log(f"turn of {len(h['parts'])} line(s), held {held:.2f} s (wait {h.get('wait', 0):.1f} s{chance})")
         await self.heard(h["who"], h["name"], " ".join(h["parts"]), h["pushed"], h["began"])
 
     async def heard(self, who, name, text, pushed=False, at=None):
@@ -1373,6 +1524,7 @@ class Talker:
         (ms since the epoch), when it's known, so a follow-up counts from
         there (#2058)."""
         self.gate.met(name)
+        self.last_said = None
         began = None if at is None else self.now() - max(0.0, (now_ms() - at) / 1000)
         why = "push" if pushed else self.gate.check(who.get("id", ""), text, began)
         if not why:
@@ -1418,6 +1570,7 @@ class Talker:
             log(f"answered in {time.monotonic() - t0:.2f} s")
             reply = " ".join(turn.kept)
             self.window.add(f"{self.name} (you)", reply)
+            self.last_said = reply
             self.gate.answered(who.get("id", ""))
             await self.written(reply, turn.at)
         except NoModel as e:
@@ -1528,6 +1681,7 @@ class Talker:
         except asyncio.CancelledError:
             log("talked over: stopped")
         self.window.add(f"{self.name} (you)", text)
+        self.last_said = text
         await self.written(text, start)
 
     def gap_but_mine(self):
@@ -2592,6 +2746,76 @@ CUT_OFF_REST = "You start answering, like it seems to me like I kind of have to 
 JAKE_ASK = "If Jake is online, can you send him a message to let him know?"
 JAKE_REST = "That he can try with calls now with the latest updates."
 
+# The spike's (#2064) 15 lines, with what each truly is (True: mid-thought,
+# more was coming), the talker's line before it if any, and the turn model's
+# chance it's over (`livekit/turn-detector` v1.2.2-en, measured on dust).
+EOU_LINES = [
+    (CUT_OFF, True, None, 0.687),
+    (CUT_OFF_REST, True, None, 0.445),
+    (JAKE_ASK, False, None, 0.837),
+    (f"{JAKE_ASK} {JAKE_REST}", False, None, 0.820),
+    ("I guess maybe just how long you wait before", True, None, 0.016),
+    ("So, um.", True, None, 0.381),
+    ("Check the board and", True, None, 0.0),
+    ("I've seen it before.", False, None, 0.036),
+    ("What's it for?", False, None, 0.935),
+    ("Chief, are you there?", False, None, 0.769),
+    ("Chief, what's left on the board?", False, None, 0.740),
+    ("I think so.", False, None, 0.064),
+    ("Yeah.", False, "Want me to file it?", 0.331),
+    ("My number is five five five one two", True, None, 0.051),
+    ("Chief can you check", True, None, 0.004),
+]
+# Neither catches a number read out in pieces: it reads as said.
+EOU_MISSED = {"My number is five five five one two"}
+
+
+class FakeEou(Eou):
+    """A turn model that answers from a table (#2068), with the real
+    model's English threshold."""
+
+    def __init__(self, chances):
+        super().__init__()
+        self.chances = chances
+        self.threshold = 0.0289
+        self.model = "fake"
+        self.asked = []
+
+    async def end_chance(self, text, before=None):
+        self.asked.append((text, before))
+        return self.chances.get(text)
+
+
+def _eou_tests():
+    """The turn model itself (#2068), where its packages are: the worker's
+    `uv run --script transcriber.py eou`. It loads (fetching it if need
+    be), its guesses with `dangling` call the spike's lines as they are,
+    and a guess takes milliseconds."""
+    eou = Eou()
+
+    async def run():
+        await eou.load()
+        assert eou.model is not None and not eou.failed, "the model loaded"
+        wrong = []
+        for text, mid, before, _ in EOU_LINES:
+            p = await eou.end_chance(text, before)
+            got = dangling(text) or p < eou.threshold
+            if got != mid and text not in EOU_MISSED:
+                wrong.append((text, p))
+        assert not wrong, wrong
+        times = []
+        for _ in range(20):
+            for text, _, before, _ in EOU_LINES:
+                t0 = time.perf_counter()
+                await eou.end_chance(text, before)
+                times.append(time.perf_counter() - t0)
+        times.sort()
+        median, p95 = times[len(times) // 2], times[int(len(times) * 0.95)]
+        print(f"turn model: median {median * 1000:.1f} ms, p95 {p95 * 1000:.1f} ms a guess")
+        assert median < 0.05, median
+
+    asyncio.run(run())
+
 
 def _turn_tests():
     """The end of a turn (#2059): a person's lines are held, joined, and
@@ -2614,6 +2838,49 @@ def _turn_tests():
         with open(path, "w") as f:
             f.write('{"wait_s": 2, "dangling_wait_s": 1}')
         assert turn_waits(path) == (2.0, 2.0), "a mid-thought line never waits less"
+
+        # The turn model (#2068): either it or `dangling` saying
+        # mid-thought is enough; a guess about fewer lines than the turn
+        # has now is stale; with no model, `dangling` decides alone.
+        t = Talker({"name": "Chief"}, FakeLlm(), None, lambda m: None)
+        t.turn_file = path
+        t.eou = FakeEou({})
+        for text, mid, _, p in EOU_LINES:
+            h = {"parts": [text], "eou": (1, p)}
+            assert t.mid_thought(h) == (mid and text not in EOU_MISSED), text
+        check = {"parts": ["Chief can you check"], "eou": (1, 0.004)}
+        assert not dangling("Chief can you check") and t.mid_thought(check)
+        assert not t.mid_thought({**check, "eou": (0, 0.004)}), "stale"
+        with open(path, "w") as f:
+            f.write('{"eou_threshold": 0.001}')
+        assert not t.mid_thought(check), "turn.json's threshold"
+        for bad in ['{"eou_threshold": 2}', '{"eou_threshold": "0.5"}']:
+            with open(path, "w") as f:
+                f.write(bad)
+            assert t.mid_thought(check), bad
+        t.eou = None
+        assert not t.mid_thought(check), "no model: dangling alone"
+        assert t.mid_thought({"parts": [CUT_OFF]})
+
+        # One that can't load, or fails on a turn, is no opinion from
+        # then on, said once.
+        async def broken():
+            e = Eou()
+            if importlib.util.find_spec("livekit") is None:
+                await e.load()
+                assert e.failed and e.model is None, "not installed"
+
+            class Boom:
+                async def predict_end_of_turn(self, ctx, timeout=None):
+                    raise RuntimeError("onnx")
+
+            e = Eou()
+            e.model, e.threshold = Boom(), 0.0289
+            p = await e.end_chance("Chief can you check")
+            assert p is None and e.failed and e.model is None
+            assert await e.end_chance("Chief can you check") is None
+
+        asyncio.run(broken())
 
         async def run():
             clock = [100.0]
@@ -2716,6 +2983,28 @@ def _turn_tests():
             await tick(5.0)
             await turn
             assert len(t.llm.prompts) == n + 1, "past the window"
+
+            # "Chief can you check" stops on a content word: no word list
+            # has it, but the turn model's chance is 0.004, so it waits the
+            # longer wait, and its guess saw the talker's last line (#2068).
+            t.eou = FakeEou({"Chief can you check": 0.004, "Chief, anything new?": 0.9})
+            t.last_said = None
+            n = len(t.llm.prompts)
+            turn = line("Chief can you check")
+            await tick(0.1)  # its guess is back (~2 ms on a call)
+            await tick(1.8)
+            assert len(t.llm.prompts) == n, "mid-thought by the model: not turn.json's 2.0 s"
+            await tick(0.2)
+            await turn
+            assert len(t.llm.prompts) == n + 1
+            t.last_said = "Want me to file it?"
+            turn = line("Chief, anything new?")
+            await tick(0.1)
+            await tick(1.5)
+            await turn
+            assert len(t.llm.prompts) == n + 2, "done by both: the short wait"
+            assert t.eou.asked[-1] == ("Chief, anything new?", "Want me to file it?"), t.eou.asked
+            t.eou = None
 
             # Hanging up drops a held turn.
             line("Chief, one more")
@@ -2834,5 +3123,7 @@ def _worker_tests():
 
 if __name__ == "__main__" and sys.argv[1:] == ["test"]:
     _tests()
+if __name__ == "__main__" and sys.argv[1:] == ["eou"]:
+    _eou_tests()
 if __name__ == "__main__" and sys.argv[1:] == ["talk"]:
     print(json.dumps(_talk(json.load(sys.stdin))))
