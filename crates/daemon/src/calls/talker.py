@@ -944,8 +944,14 @@ class Turn:
     def fixed(self, s):
         """Say one of the talker's fixed lines, unless this turn has said it
         already: a filler, then a hand-off's "One sec.", is said once."""
-        if s not in self.kept:
-            self.add(s)
+        if s in self.kept:
+            return
+        if self.kept and self.kept[-1][-1:] in ",;:—":
+            # A clause whose promise was dropped ("I don't have that, I'll
+            # put it in the thread."): the line reads "I don't have that.
+            # One sec.", not "that, One sec."
+            self.kept[-1] = self.kept[-1][:-1].rstrip() + "."
+        self.add(s)
 
     async def stream(self, chunks, gated=True):
         """Say an LLM's reply as it streams: its tool calls. `gated`, it may
@@ -1876,6 +1882,10 @@ def _tests():
         llm = Script(["I don't have that. ", "I'll put it in the thread."])
         up, lines = await turn(llm, posts=False)
         assert lines == [f"I don't have that. {ACT_FAILED}"], (up, lines)
+        # A clause before the promise ends its sentence (real Haiku, #2058).
+        llm = Script(["I don", "'t have churn numbers on hand, I'll", " put that in the thread."])
+        up, lines = await turn(llm)
+        assert lines == ["I don't have churn numbers on hand. One sec."], lines
         # With a second tool call too: one post, not two.
         llm = Script(["I'll put it in the thread. ", board, act], ["Two rows."])
         up, lines = await turn(llm, {"ok": True, "text": "x"})
