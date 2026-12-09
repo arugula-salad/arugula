@@ -1037,8 +1037,9 @@ export class Client {
   /** Continue here: a Claude Code or Codex conversation going on in a
    * terminal pane running `claude --resume` or `codex resume`, in a new tab
    * named after it, or the pane or block that has it already, shown. `home`: its folder is gone, run it
-   * there. `move`: stop it in the other terminal first (Move here); if it
-   * won't stop (409), `refused` hears why instead of a toast. The answer
+   * there. `move`: stop it in the other terminal first (Move here). A
+   * refusal (409: it won't stop, or its program isn't installed, #2080)
+   * goes to `refused` instead of a toast. The answer
    * (`folder_gone` and no pane: ask about home), or null (and the error as
    * a toast). */
   async continueConversation(o: {
@@ -1061,7 +1062,7 @@ export class Client {
       const v = await res.json<Partial<ContinueConversationResponse> & { error?: string }>().catch(() => null);
       if (!res.ok || !v || typeof v.conversation !== "string") {
         const why = v?.error ?? `couldn't continue it (${res.status})`;
-        if (o.move && res.status === 409 && o.refused) o.refused(why);
+        if (res.status === 409 && o.refused) o.refused(why);
         else this.toast(why);
         return null;
       }

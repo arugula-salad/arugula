@@ -584,25 +584,40 @@ async fn continue_conversation(
     if let Some(p) = there {
         return Ok(answer(Some(p), false, c.cwd.clone(), false));
     }
-    if let Some(l) = &live {
-        if req.move_here && movable(c.agent, l) {
-            move_here(&c.id, l).await?;
-        } else {
-            let or = if c.agent == "claude" { ", or open it as an agent block and fork it" } else { "" };
-            return Err(ApiError(StatusCode::CONFLICT, format!("it's {}: go on there{or}", l.place)));
-        }
+    if let Some(l) = &live
+        && !(req.move_here && movable(c.agent, l))
+    {
+        let or = if c.agent == "claude" { ", or open it as an agent block and fork it" } else { "" };
+        return Err(ApiError(StatusCode::CONFLICT, format!("it's {}: go on there{or}", l.place)));
     }
-    let home = if req.home {
-        Some(app.mux.api(Api::AgentEnv).await.map(|(h, _)| h).unwrap_or_else(crate::home))
-    } else {
-        None
-    };
-    let (dir, command) = resume_here(c.agent, &c.id, &c.cwd, c.cwd_exists, home.as_deref()).map_err(bad)?;
+    let agent_home = app.mux.api(Api::AgentEnv).await.map(|(h, _)| h).unwrap_or_else(crate::home);
+    let home = req.home.then_some(agent_home.as_path());
+    let (dir, command) = resume_here(c.agent, &c.id, &c.cwd, c.cwd_exists, home).map_err(bad)?;
+    // Before Move here stops it anywhere: a program this machine's shell
+    // can't find would leave a dead tab (`command not found`, 127).
+    let program = command.split(' ').next().unwrap_or_default();
+    let cwd = dir.as_deref().map_or(agent_home.as_path(), std::path::Path::new);
+    if app.mux.shell_env.finds(program, cwd).await == Some(false) {
+        return Err(ApiError(StatusCode::CONFLICT, not_installed(c.agent)));
+    }
+    if let Some(l) = &live {
+        move_here(&c.id, l).await?;
+    }
     let Some(dir) = dir else {
         return Ok(answer(None, false, c.cwd.clone(), true));
     };
     let pane = resume_in_pane(app, &c.title, command, dir.clone(), req.session, req.from_pane).await?;
     Ok(answer(Some(pane), true, dir, false))
+}
+
+/// #2080: Continue here's answer when the shell a resume runs in
+/// ([`resume_in_pane`]) can't find `agent`'s program, with how to get it.
+fn not_installed(agent: &str) -> String {
+    match agent {
+        "codex" => "Codex isn't installed on this machine. Install it with \"npm install -g @openai/codex\", then continue here.".into(),
+        "claude" => "Claude Code isn't installed on this machine. Install it with \"curl -fsSL https://claude.ai/install.sh | bash\", then continue here.".into(),
+        a => format!("{} isn't installed on this machine.", arugula_mux::resume::name(a)),
+    }
 }
 
 /// Whether Move here can take it: Claude Code or Codex at a terminal's

@@ -369,7 +369,7 @@ export function YourWork({
     setBusy(true);
     try {
       let v: ContinueConversationResponse | null;
-      if (move) setRefused(null);
+      setRefused(null);
       if (there) {
         // Moving waits for it to stop there, which takes as long as it takes.
         const asked = fleet.request(host, OPS["conversation.continue"].method, opPath("conversation.continue"), { id: c.id, home, ...(move ? { move_here: true } : {}) } satisfies ContinueConversationRequest);
@@ -377,7 +377,7 @@ export function YourWork({
         const body = await res.json<Partial<ContinueConversationResponse> & { error?: string }>().catch(() => null);
         v = res.ok && typeof body?.conversation === "string" ? (body as ContinueConversationResponse) : null;
         const why = body?.error ?? `couldn't continue it on ${host} (${res.status})`;
-        if (!v && move && res.status === 409) setRefused({ id: c.id, host, why });
+        if (!v && res.status === 409) setRefused({ id: c.id, host, why });
         else if (!v) toast(why);
       } else {
         v = await client!.continueConversation({
@@ -386,7 +386,7 @@ export function YourWork({
           move,
           from: where.split,
           session: where.session,
-          refused: move ? (why) => setRefused({ id: c.id, host, why }) : undefined,
+          refused: (why) => setRefused({ id: c.id, host, why }),
         });
       }
       // Moving refused: it's still running there; show it as it is.

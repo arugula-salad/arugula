@@ -41,6 +41,10 @@ use crate::provider::Provider;
 /// How long this host's shell may take to start.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long Continue here waits to learn whether the shell finds the
+/// agent's program ([`ShellEnv::finds`]).
+const FINDS_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// A machine's, which may first have to wake.
 const MACHINE_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -191,6 +195,20 @@ impl ShellEnv {
         })
         .await
         .clone()
+    }
+
+    /// #2080: whether this host's shell, started as an agent's pane starts
+    /// it (login and interactive, #2075) in `cwd`, finds `program`:
+    /// `command -v`, so an alias or function from an rc file counts as the
+    /// person's terminal would count it. `None` when it can't tell (the
+    /// shell won't start, an rc file hangs or exits first): go ahead then.
+    pub async fn finds(&self, program: &str, cwd: &Path) -> Option<bool> {
+        // On the click's path: a shell that slow goes ahead unchecked.
+        let r = probe(&self.shell, &self.args, cwd, &self.env, program, self.timeout.min(FINDS_TIMEOUT)).await;
+        if let Err(e) = &r {
+            tracing::info!(program, error = %e, "can't tell whether the shell finds it; going ahead");
+        }
+        r.ok()
     }
 
     /// A machine's, resolved through its provider the first time.
@@ -382,6 +400,88 @@ async fn resolve(
     }
 }
 
+/// What [`ShellEnv::finds`] runs: `yes` or `no` and the mark, so rc noise
+/// and an rc file's own `exit` aren't read as an answer. Only a plain word
+/// (`claude`, `codex`) is asked about.
+#[cfg(windows)]
+async fn probe(
+    _shell: &str,
+    _args: &[String],
+    _cwd: &Path,
+    _env: &[(String, String)],
+    _program: &str,
+    _timeout: Duration,
+) -> Result<bool, String> {
+    Err("not asked on Windows".into())
+}
+
+#[cfg(unix)]
+async fn probe(
+    shell: &str,
+    args: &[String],
+    cwd: &Path,
+    env: &[(String, String)],
+    program: &str,
+    timeout: Duration,
+) -> Result<bool, String> {
+    if program.is_empty() || !program.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(format!("{program:?} isn't a program name"));
+    }
+    let flags = flags(shell).ok_or_else(|| format!("{shell} isn't a shell this reads (bash, zsh, fish, ksh, sh)"))?;
+    let m = mark();
+    // `&&` and `||` read the same in sh, bash, zsh and fish 3.
+    let script = format!("command -v {program} >/dev/null 2>&1 && printf 'yes%s\\n' {m} || printf 'no%s\\n' {m}");
+    let mut c = tokio::process::Command::new(shell);
+    c.args(args)
+        .args(flags)
+        .arg(script)
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    // SAFETY: as in `resolve`.
+    unsafe {
+        c.pre_exec(|| nix::unistd::setsid().map(|_| ()).map_err(std::io::Error::from));
+    }
+    let mut child = c.spawn().map_err(|e| format!("can't start {shell}: {e}"))?;
+    let pid = child.id();
+    let mut stdout = child.stdout.take().expect("piped");
+    let (yes, no) = (format!("yes{m}\n"), format!("no{m}\n"));
+    let read = async {
+        let (mut out, mut buf) = (Vec::new(), [0u8; 4 << 10]);
+        loop {
+            match stdout.read(&mut buf).await {
+                Ok(0) | Err(_) => return None,
+                Ok(n) => out.extend_from_slice(&buf[..n]),
+            }
+            let has = |w: &str| out.windows(w.len()).any(|x| x == w.as_bytes());
+            if has(&yes) {
+                return Some(true);
+            }
+            if has(&no) {
+                return Some(false);
+            }
+        }
+    };
+    match tokio::time::timeout(timeout, read).await {
+        Ok(found) => {
+            // It ends on its own now; don't wait long.
+            let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
+            found.ok_or_else(|| format!("{shell} gave no answer"))
+        }
+        Err(_) => {
+            // The shell, and whatever its rc files started with it.
+            if let Some(pid) = pid {
+                let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid as i32), nix::sys::signal::SIGKILL);
+            }
+            let _ = child.wait().await;
+            Err(format!("{shell} took longer than {}s to start", timeout.as_secs()))
+        }
+    }
+}
+
 /// A local block's environment with the shell's over it: `block` is what
 /// it would get otherwise (the daemon's additions, `ARUGULA_*`), and
 /// `bin` (the Arugula CLI's directory) stays on `PATH`.
@@ -543,6 +643,41 @@ mod tests {
         let exits = ShellEnv::new("bash".into(), vec![], home.0.clone(), home.env(), TIMEOUT);
         let e = exits.local().await.error.clone().unwrap();
         assert!(e.contains("printed no environment"), "{e}");
+    }
+
+    /// #2080: a program only an rc file puts on PATH (nvm, `~/.local/bin`)
+    /// or aliases is found; one that's nowhere isn't; a shell that can't
+    /// say gives no answer, so the launch goes ahead.
+    // Unix: runs bash, and zsh where there is one.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn finds_what_the_rc_files_put_on_path() {
+        let rc = "echo noise\nexport PATH=\"$HOME/tools/bin:$PATH\"\nalias aliased=true\n";
+        let home = Home::new("finds", rc);
+        std::fs::write(home.0.join(".zshrc"), rc).unwrap();
+        let bin = home.0.join("tools/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let fake = bin.join("arugula-fake-claude");
+        std::fs::write(&fake, "#!/bin/sh\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut shells = vec!["bash"];
+        if std::process::Command::new("zsh").arg("-fc").arg("true").status().is_ok_and(|s| s.success()) {
+            shells.push("zsh");
+        }
+        for shell in shells {
+            let s = ShellEnv::new(shell.into(), vec![], home.0.clone(), home.env(), TIMEOUT);
+            assert_eq!(s.finds("arugula-fake-claude", &home.0).await, Some(true), "{shell}");
+            assert_eq!(s.finds("aliased", &home.0).await, Some(true), "{shell}");
+            assert_eq!(s.finds("arugula-no-such-codex", &home.0).await, Some(false), "{shell}");
+            assert_eq!(s.finds("x; rm -rf ~", &home.0).await, None, "{shell}");
+        }
+        let exits = Home::new("finds-exits", "exit 3\n");
+        let s = ShellEnv::new("bash".into(), vec![], exits.0.clone(), exits.env(), TIMEOUT);
+        assert_eq!(s.finds("sh", &exits.0).await, None);
+        let slow = Home::new("finds-slow", "sleep 30\n");
+        let s = ShellEnv::new("bash".into(), vec![], slow.0.clone(), slow.env(), Duration::from_millis(500));
+        assert_eq!(s.finds("sh", &slow.0).await, None);
     }
 
     #[test]
