@@ -8,8 +8,6 @@
 // draft); until then, Merge is GitHub's. One it can't find is its link.
 // Review (Arugula #1800) opens it as a forge block on your machine, whose
 // Files tab comments on lines; it reviews in place once cloud can (#1808).
-// It opens on its Files, beside its row's agent when a board knows one on
-// your machine, else alone: a coworker's PR has none (Arugula #1789).
 
 import { useEffect, useState } from "preact/hooks";
 import type { DraftSent, ForgeDraft } from "../proto";
@@ -109,7 +107,7 @@ function nextOf(r: Read, href: string): NextStep | null {
   return null;
 }
 
-export function PrPane({ project, item: at, title, id, agent }: { project: string; item: string; title: string; /** Its `fi_…`, when the place knows it (a board's open PR). */ id?: string; /** Its row's agent block, when a board knows one (Arugula #1789). */ agent?: { machine: string; pane: number } }) {
+export function PrPane({ project, item: at, title, id }: { project: string; item: string; title: string; /** Its `fi_…`, when the place knows it (a board's open PR). */ id?: string }) {
   const api = usePlatformApi();
   const [read, setRead] = useState<Read | null | undefined>(undefined);
   const [said, setSaid] = useState<string | null>(null);
@@ -164,7 +162,7 @@ export function PrPane({ project, item: at, title, id, agent }: { project: strin
   const review = async () => {
     setSaid("Opening it on your machine…");
     try {
-      const at = await api.openForge!(`${ref.repo}#${ref.number}`, { review: true, beside: agent });
+      const at = await api.openForge!(`${ref.repo}#${ref.number}`);
       setSaid(null);
       api.goToPane(at.machine, String(at.pane), null);
     } catch (e) {

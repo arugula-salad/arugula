@@ -572,18 +572,6 @@ export interface OpenPr {
   label: string;
 }
 
-/** The agent block a row's PR reviews beside (Arugula #1789): the newest
- * one holding the row, as its machine and pane. None for a row no agent
- * holds, such as a coworker's PR. */
-export function rowAgent(r: Pick<BoardRow, "attachments">): { machine: string; pane: number } | undefined {
-  for (const a of [...r.attachments].reverse()) {
-    const p = a.pointer;
-    const pane = p.kind === "block" ? Number(p.pane.replace(/^%/, "")) : NaN;
-    if (p.kind === "block" && holdsRow(a) && Number.isInteger(pane)) return { machine: p.machine, pane };
-  }
-  return undefined;
-}
-
 /** The board's open PRs, each once, in the board's order: a row's own PR, then those attached to it as work. */
 export function openPrs(v: Pick<BoardView, "zones">): OpenPr[] {
   const out: OpenPr[] = [];

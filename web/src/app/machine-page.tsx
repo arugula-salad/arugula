@@ -293,20 +293,14 @@ export async function endShell(id: string, pane: number, place: string, session:
 
 /** A pull request (`owner/repo#N`) as a forge block on the reader's first
  * own machine that answers, to review it there (Arugula #1800: a place
- * pane's Review, until the pane reviews in place, #1808). Opened to review
- * (Arugula #1789), its Files lead; `beside`, its row's agent block, puts it
- * beside that agent when the agent is on one of the reader's own machines
- * that answers, else it opens alone as before. */
-export async function openForge(pr: string, session: AppSession | null, opts: { review?: boolean; beside?: { machine: string; pane: number } } = {}): Promise<{ machine: string; pane: number }> {
+ * pane's Review, until the pane reviews in place, #1808). */
+export async function openForge(pr: string, session: AppSession | null): Promise<{ machine: string; pane: number }> {
   const { machines } = await boot(session);
   // With no session, the home daemon's own page: its machine (as `hostById`).
   const fleet = machines.fleet.list;
-  const by = opts.beside && machines.fleet.hostById(opts.beside.machine);
-  const near = by && !by.owner && by.state === "connected" ? by : undefined;
-  const h = near ?? fleet.find((h) => h.id && !h.owner && h.state === "connected") ?? (session ? undefined : fleet.find((h) => h.name === directory.home));
+  const h = fleet.find((h) => h.id && !h.owner && h.state === "connected") ?? (session ? undefined : fleet.find((h) => h.name === directory.home));
   if (!h) throw new Error("none of your machines is online");
-  const split = near ? { split: opts.beside!.pane, from_pane: opts.beside!.pane } : {};
-  const res = await machines.fleet.request(h.name, "POST", "/api/blocks", { type: "forge", config: { pr, ...(opts.review ? { review: true } : {}) }, local: true, ...split });
+  const res = await machines.fleet.request(h.name, "POST", "/api/blocks", { type: "forge", config: { pr }, local: true });
   const v = await res.json<{ block?: number; error?: string }>().catch(() => null);
   if (!res.ok || typeof v?.block !== "number") throw new Error(v?.error ?? `${h.name} said ${res.status}`);
   return { machine: h.id ?? h.name, pane: v.block };

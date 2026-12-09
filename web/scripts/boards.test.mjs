@@ -3,7 +3,7 @@
 // the board routes' paths. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { askNeed, closedWithLine, planeHint, holdsRow, stalledFor, settledFacts, LANE_GLYPH, asCheck, groupMove, liveTone, prsOf, assigneesLine, chipOf, counted, debounced, epicLine, firstLine, groupLine, isCard, laneCount, liveWord, marksOf, waitingOf, notFinishedLine, readyCount, relationLine, UNSEEN_BLOCKER, needsDot, needsYou, needsYouLine, parsePointer, pointerHref, pointerLabel, pointerToSend, proofMark, rowGlyph, sections, stepActive, workLabel, rowRef, workChip, onIssueChip, boardGroup, NO_BOARD, sourceLine, sourceLinked, leftOutLine, docWords, docHref, onBoardWords, pointerText, rowMatches, findLine, boardMatches, rowHasLabel, rowHasPerson, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, NO_GROUP, topAndMore, liveSessions, LANES, openPrs, rowAgent, prWord, redLine, deskLine, progressWords, tileState, tileMeta, liveInOf, needsFirst, boardItems, itemFor, itemNeed, itemWord, answeredWords, leadReachWords } from "../src/shared/boards/text.ts";
+import { askNeed, closedWithLine, planeHint, holdsRow, stalledFor, settledFacts, LANE_GLYPH, asCheck, groupMove, liveTone, prsOf, assigneesLine, chipOf, counted, debounced, epicLine, firstLine, groupLine, isCard, laneCount, liveWord, marksOf, waitingOf, notFinishedLine, readyCount, relationLine, UNSEEN_BLOCKER, needsDot, needsYou, needsYouLine, parsePointer, pointerHref, pointerLabel, pointerToSend, proofMark, rowGlyph, sections, stepActive, workLabel, rowRef, workChip, onIssueChip, boardGroup, NO_BOARD, sourceLine, sourceLinked, leftOutLine, docWords, docHref, onBoardWords, pointerText, rowMatches, findLine, boardMatches, rowHasLabel, rowHasPerson, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, NO_GROUP, topAndMore, liveSessions, LANES, openPrs, prWord, redLine, deskLine, progressWords, tileState, tileMeta, liveInOf, needsFirst, boardItems, itemFor, itemNeed, itemWord, answeredWords, leadReachWords } from "../src/shared/boards/text.ts";
 import { parse, pathOf } from "../src/platform/paths.ts";
 
 const P = "prj_8f2ec0ffee00112233445566778899aa";
@@ -783,15 +783,4 @@ test("Steps: bars sit in their step, or their place with done rows shown; rows n
   assert.deepEqual(all.phases[0].lines[1].waits, ["after #1 (done)"]);
   assert.equal(all.links.find((l) => l.from === "row_a").met, true);
   assert.deepEqual([all.phases[0].open, all.phases[0].done], [3, 1]);
-});
-
-test("a PR reviews beside its row's agent: the newest block holding the row; a coworker's PR has none (Arugula #1789)", () => {
-  const block = (pane, over = {}) => ({ id: `att_${pane}`, role: "work", pointer: { kind: "block", machine: "m_dust", pane }, block: { state: "working" }, ...over });
-  assert.equal(rowAgent({ attachments: [] }), undefined);
-  assert.equal(rowAgent({ attachments: [{ id: "att_pr", role: "work", pointer: { kind: "forge_item", id: "fi_1" } }] }), undefined);
-  assert.deepEqual(rowAgent({ attachments: [block("%4"), block("9")] }), { machine: "m_dust", pane: 9 });
-  // An earlier agent, a closed one or one that never reported isn't it.
-  assert.deepEqual(rowAgent({ attachments: [block("4"), block("9", { released: true })] }), { machine: "m_dust", pane: 4 });
-  assert.equal(rowAgent({ attachments: [block("4", { block: { state: "closed" } })] }), undefined);
-  assert.equal(rowAgent({ attachments: [block("4", { block: null })] }), undefined);
 });
