@@ -28,6 +28,9 @@ Each participant's track is heard on its own (one listener per track):
 silero finds the turns (a line at each half-second pause), and Whisper
 `small.en` transcribes each, with the call's names as a hint (mlx-whisper
 on an Apple GPU, faster-whisper on a CPU elsewhere). Audio is kept in memory for one turn and never written.
+What Whisper makes of laughter and noise (#2061) is dropped before it's a
+line, by its own scores and the text's shape (`junk`), and logged without
+its words.
 
 In: `join` {url, token, hint, paused, stt}; `stop`; and for a talker,
 `talker.start`, `talker.stop`, `talker.read.done`, `talker.act.done`,
@@ -64,8 +67,10 @@ that it keeps (#2007) only says there was a pause.
 import asyncio
 import json
 import os
+import re
 import sys
 import time
+import zlib
 
 import numpy as np
 from livekit import rtc
@@ -83,6 +88,71 @@ EMPTY_S = 30.0
 # A turn this short is a cough or a click: Whisper makes words up for it.
 MIN_TURN_S = 0.3
 WHISPER = "small.en"
+
+# What Whisper makes of laughter and noise (#2061). Measured on spoken short
+# lines (yeah, ok, ha nice, mm, no: no_speech at most 0.21, logprob at least
+# -0.76) and laughter, hum and noise clips (the call's names echoed back at
+# no_speech 0.63 to 0.87, or a hum's made-up words at logprob -7).
+NO_SPEECH = 0.5  # with LOW_LOGPROB: Whisper thinks there was no speech
+NO_SPEECH_SURE = 0.8  # alone
+LOW_LOGPROB = -0.4
+WORST_LOGPROB = -1.0  # Whisper's own retry line: a guess
+MOST_REPEATS = 2.4  # gzip ratio, as Whisper reckons it: a loop
+# A unit of up to 12 characters said 8 times or more in a row, over 40% of
+# the text: `C!C!C!…`, `the the the…`.
+LOOP = re.compile(r"(.{1,12}?)\1{7,}", re.S)
+LOOP_SHARE = 0.4
+# Whisper's own marks for what isn't speech: [Laughter], (laughs), *music*.
+TAG = re.compile(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪+")
+
+
+def _norm(text):
+    return re.sub(r"[^a-z0-9']+", " ", text.lower()).strip()
+
+
+def junk(seg, hint=""):
+    """Why a segment of Whisper's isn't speech, or None when it's a line.
+    `seg`: its text and, when Whisper gave them, `no_speech_prob`,
+    `avg_logprob` and `compression_ratio`."""
+    text = TAG.sub(" ", seg.get("text") or "").strip()
+    if not text:
+        return "empty"
+    nsp = seg.get("no_speech_prob")
+    lp = seg.get("avg_logprob")
+    cr = seg.get("compression_ratio")
+    if nsp is not None and (nsp > NO_SPEECH_SURE or (nsp > NO_SPEECH and lp is not None and lp < LOW_LOGPROB)):
+        return f"no speech ({nsp:.2f})"
+    if lp is not None and lp < WORST_LOGPROB:
+        return f"unsure ({lp:.2f})"
+    if cr is not None and cr > MOST_REPEATS:
+        return f"repeats ({cr:.1f})"
+    loop = max((m.end() - m.start() for m in LOOP.finditer(text)), default=0)
+    if loop >= LOOP_SHARE * len(text):
+        return "loops"
+    if len(text) > 24 and len(text) / len(zlib.compress(text.encode())) > MOST_REPEATS:
+        return "repeats"
+    words = [c for c in text if c.isalnum() or c == "'"]
+    if len(words) < 0.5 * len(text.replace(" ", "")):
+        return "symbols"
+    said = _norm(text)
+    if not said:
+        return "symbols"
+    if hint and said == _norm(hint) and "," in hint:  # the names it was given, back
+        return "the hint"
+    return None
+
+
+def heard(segs, hint=""):
+    """The text of the segments that are speech; the rest are logged (why
+    and how long, never what) and dropped."""
+    kept = []
+    for seg in segs:
+        why = junk(seg, hint)
+        if why:
+            log(f"dropped a segment: {why}, {len(seg.get('text') or '')} chars")
+        else:
+            kept.append(TAG.sub(" ", seg["text"]).strip())
+    return re.sub(r"\s+", " ", " ".join(kept)).strip()
 
 
 def log(*a):
@@ -156,7 +226,7 @@ class Stt:
                 condition_on_previous_text=False,
                 without_timestamps=True,
             )
-            return out["text"].strip()
+            return heard(out["segments"], hint)
         segs, _ = self.model.transcribe(
             pcm,
             language="en",
@@ -164,7 +234,7 @@ class Stt:
             condition_on_previous_text=False,
             without_timestamps=True,
         )
-        return " ".join(s.text.strip() for s in segs).strip()
+        return heard([vars(s) for s in segs], hint)
 
 
 class Transcriber:
@@ -456,6 +526,59 @@ async def main():
     await t.quiet()
     say({"type": "leaving", "why": why})
     await room.disconnect()
+
+
+def _tests():
+    """`junk` and `heard` (#2061), run by `talker.py test` with this file's
+    packages stubbed. The segments are what mlx-whisper `small.en` made of
+    clips: lines said by macOS `say`, and made laughter, hum and noise."""
+    hint = "Aaron, Jake, Chief."
+
+    def seg(text, nsp, lp, cr):
+        return {"text": text, "no_speech_prob": nsp, "avg_logprob": lp, "compression_ratio": cr}
+
+    lines = [
+        seg(" Yeah.", 0.001, -0.125, 0.385),
+        seg(" Yeah", 0.013, -0.614, 0.333),
+        seg(" Okay", 0.021, -0.724, 0.333),
+        seg(" Ha! Nice!", 0.006, -0.591, 0.529),
+        seg(" Mm.", 0.207, -0.76, 0.273),
+        seg(" No.", 0.094, -0.41, 0.273),
+        seg(" Thank you.", 0.022, -0.184, 0.556),
+        seg(" Sure, go ahead.", 0.009, -0.123, 0.652),
+        seg(" Ha ha ha ha ha ha.", 0.001, -0.258, 1.286),
+        seg(" Yeah.", 0.05, -0.164, 0.385),  # after six seconds of laughter
+        {"text": " ok"},  # no stats: the text alone decides
+        {"text": " no, no, no"},
+        seg(" Jake.", 0.02, -0.3, 0.3),  # one name is a line
+    ]
+    for s in lines:
+        assert junk(s, hint) is None, (s, junk(s, hint))
+
+    noise = [
+        seg(" Aaron, Jake, Chief.", 0.633, -0.709, 0.704),  # laughter, 3s
+        seg(" Aaron, Jake, Chief.", 0.766, -0.636, 0.704),  # laughter, 45s
+        seg(" Aaron, Jake, Chief.", 0.824, -0.682, 0.704),  # laughter in noise
+        seg(" you", 0.926, -0.97, 0.273),  # pink noise, no hint
+        seg(" Welcome home against fireworks superpowers", 0.597, -7.273, 0.894),  # a hum
+        seg(" Aaron, Jake, Chief.", 0.1, -0.3, 0.704),  # the hint back, however sure
+        # The call's (#2061): a loop, with Whisper's stats or without.
+        seg(" mh!" + "IC!" + "C!" * 300, 0.3, -0.9, 9.8),
+        {"text": " mh!" + "IC!" + "C!" * 300},
+        {"text": " mh!IC!C!C!C!C!C!C!C!C!"},
+        {"text": " the the the the the the the the the the"},
+        {"text": " !?!?!.."},
+        {"text": " [Laughter]"},
+        {"text": " (laughs) *music* ♪♪"},
+        {"text": ""},
+    ]
+    for s in noise:
+        assert junk(s, hint), s
+
+    # A turn keeps its speech and drops the rest, tags taken out.
+    turn = [noise[0], seg(" Okay, so the deploy", 0.01, -0.2, 0.8), noise[6], {"text": " [laughter] went fine."}]
+    assert heard(turn, hint) == "Okay, so the deploy went fine.", heard(turn, hint)
+    assert heard(noise, hint) == ""
 
 
 if __name__ == "__main__":
