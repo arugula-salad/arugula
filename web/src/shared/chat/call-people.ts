@@ -117,6 +117,16 @@ export function micWords(e: { name?: string; message?: string }, secure = true):
   }
 }
 
+/** When the desktop app on macOS was refused the microphone, what macOS
+ * says of it (Arugula #2045): off for Arugula in System Settings, which the
+ * bar offers to open (`settings`), or held by a profile. Null when macOS
+ * isn't why. */
+export function macMicWords(access: string | null): { words: string; settings: boolean } | null {
+  if (access === "denied") return { words: "macOS has the microphone off for Arugula: turn it on in System Settings, then Unmute.", settings: true };
+  if (access === "restricted") return { words: "Your Mac's settings don't let Arugula use the microphone.", settings: false };
+  return null;
+}
+
 /** The call's transcriber (Arugula #1922): a machine's worker that writes
  * what's said into the thread. Its attributes say whether it's paused, and
  * by whom. */

@@ -37,6 +37,10 @@
 //!   a number for mentions and DMs, a dot for unread alone. And what control would
 //!   push this device, while the app runs, once control's page turns
 //!   *Notify this device* on (`notices.rs`).
+//! - **The microphone for calls** (Arugula #2045): the client's pages and
+//!   the platform page have it (`may_capture`); when macOS has it off for
+//!   the app, the call bar says so and opens its pane in System Settings
+//!   (`mic.rs`).
 //! - **Every machine, through Arugula cloud** (M48, #159): once this
 //!   machine is joined, the window is control's own client, signed in
 //!   through the person's browser (`cloud.rs`). A join (or a leave) while
@@ -121,6 +125,7 @@ mod daemon;
 mod finder;
 mod frames;
 mod links;
+mod mic;
 mod notices;
 #[cfg(target_os = "macos")]
 mod notify_mac;
@@ -716,6 +721,9 @@ fn allow_control(app: &AppHandle) {
         cap = cap.permission("allow-open-outside");
         // Both have chat, whose unread goes on the badge (#498).
         cap = cap.permission("allow-chat-badge");
+        // Both have calls, whose bar says when macOS has the microphone off
+        // and opens its settings (`mic.rs`, Arugula #2045).
+        cap = cap.permission("allow-mic-access").permission("allow-mic-settings");
         // Control's page turns the app's notifications on and off
         // (`notices.rs`); the platform page doesn't.
         if control.as_deref() == Some(origin.as_str()) {
@@ -753,6 +761,8 @@ fn allow_daemon(app: &AppHandle) {
             "core:window:allow-close",
             "core:window:allow-start-dragging",
             "allow-chat-badge",
+            "allow-mic-access",
+            "allow-mic-settings",
         ] {
             cap = cap.permission(p);
         }
@@ -1491,7 +1501,9 @@ fn main() {
         own_daemon::own_open,
         own_daemon::own_send,
         own_daemon::own_close,
-        chat_badge::chat_badge
+        chat_badge::chat_badge,
+        mic::mic_access,
+        mic::mic_settings
     ]);
     builder
         .menu(|app| {

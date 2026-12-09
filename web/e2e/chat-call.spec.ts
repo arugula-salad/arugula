@@ -325,6 +325,27 @@ test("a microphone that can't open says why, and Unmute tries again (Arugula #20
   await expect(mute).toHaveAttribute("data-call-mute", "on");
   await expect(bar(sam).locator("[data-call-no-mic]")).toHaveCount(0);
   await expect(who(sam, "acct_a")).toHaveAttribute("data-muted", "false");
+  await expect(bar(sam).locator("[data-call-mic-settings]")).toHaveCount(0);
+  await bar(sam).locator("[data-call-leave]").click();
+});
+
+test("in the desktop app on macOS, a microphone macOS has off says so and opens its settings (Arugula #2045)", async ({ browser }) => {
+  test.setTimeout(60_000);
+  const sam = await person(browser, "acct_a", "Sam", [], false);
+  // The app on macOS (crates/desktop/src/mic.rs), as its init script and
+  // commands would be, with the microphone off for it in System Settings:
+  // WebKit refuses getUserMedia.
+  await sam.evaluate(() => {
+    const w = window as unknown as { __arugulaApp: unknown; __TAURI__: unknown; __invoked: string[] };
+    w.__invoked = [];
+    w.__arugulaApp = { name: "Arugula", platform: "macos" };
+    w.__TAURI__ = { core: { invoke: async (cmd: string) => (w.__invoked.push(cmd), cmd === "mic_access" ? "denied" : undefined) } };
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("Permission denied", "NotAllowedError"));
+  });
+  await join(sam);
+  await expect(bar(sam).locator("[data-call-no-mic]")).toContainText("macOS has the microphone off for Arugula");
+  await bar(sam).locator("[data-call-mic-settings]").click();
+  await expect.poll(() => sam.evaluate(() => (window as unknown as { __invoked: string[] }).__invoked.filter((c) => c.startsWith("mic_")))).toEqual(["mic_access", "mic_settings"]);
   await bar(sam).locator("[data-call-leave]").click();
 });
 

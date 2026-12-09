@@ -121,3 +121,22 @@ export function followChatBadge(store: { subscribe(fn: () => void): () => void; 
   store.subscribe(send);
   send();
 }
+
+/** What macOS says of the desktop app and the microphone (Arugula #2045,
+ * crates/desktop/src/mic.rs): `denied` when it's off for Arugula in System
+ * Settings. Null outside the app on macOS, and from an app before it. */
+export async function macMicAccess(): Promise<"granted" | "denied" | "restricted" | "undetermined" | "unknown" | null> {
+  const invoke = desktopPlatform() === "macos" ? tauriInvoke() : null;
+  if (!invoke) return null;
+  try {
+    return await invoke("mic_access");
+  } catch {
+    return null;
+  }
+}
+
+/** Open System Settings → Privacy & Security → Microphone, from the app
+ * on macOS. */
+export async function openMicSettings(): Promise<void> {
+  await tauriInvoke()?.("mic_settings");
+}
