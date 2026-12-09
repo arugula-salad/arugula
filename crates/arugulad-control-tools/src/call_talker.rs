@@ -85,14 +85,7 @@ impl TalkerSession for Session {
             let id = ask["id"].as_str().unwrap_or_default().to_owned();
             let done = match serde_json::from_value::<ReadAsk>(ask) {
                 Ok(ask) => self.talker.answer(app, ask).await,
-                Err(e) => ReadDone {
-                    kind: call_reads::READ_DONE.into(),
-                    id,
-                    ok: false,
-                    text: None,
-                    tokens: None,
-                    error: Some(format!("that read isn't one: {e}")),
-                },
+                Err(e) => ReadDone::failed(&id, format!("that read isn't one: {e}")),
             };
             serde_json::to_value(done).unwrap_or_default()
         })

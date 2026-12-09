@@ -124,6 +124,9 @@ LATER = FILLER
 ACT_FAILED = "I couldn't pass that on just now."
 # A read that failed or timed out.
 READ_FAILED = "I couldn't find that."
+# A read of a DM, a staff room or a private channel, which the daemon
+# refuses on a call (#2063): said as it is, and handed off nowhere.
+PRIVATE = "That's private, so I can't read it out on a call."
 # No model to answer with (`NoModel`): said once a call (#2054).
 NO_MODEL = "I can't think right now, my model isn't set up on this machine."
 # A gap in the talk, for the session's reply: nobody talking for this long.
@@ -1756,6 +1759,12 @@ class Talker:
         waiting = asyncio.ensure_future(filler())
         try:
             done = await self.read(call.get("tool", ""), call.get("args") or {})
+            if done.get("private"):
+                # Its kind only, never the room.
+                log(f"a read refused: {done['private']} room")
+                waiting.cancel()
+                turn.fixed(PRIVATE)
+                return []
             if not done.get("ok"):
                 log(f"a read failed: {done.get('error')}")
                 waiting.cancel()
@@ -2292,6 +2301,15 @@ def _tests():
         llm = Script([board])
         up, lines = await turn(llm, {"ok": False, "error": "not in your zone"})
         assert lines == [READ_FAILED] and len(llm.calls) == 1, lines
+
+        # A private room's read (#2063): said so, no second LLM call, and
+        # nothing handed off.
+        for kind in ("dm", "staff", "private"):
+            dm = {"tool": "read_thread", "args": {"room": "dm_1"}, "id": "t1"}
+            llm = Script([dm], ["SAY Aaron told Sam the offer is 180k."])
+            up, lines = await turn(llm, {"ok": False, "error": "a private room isn't read on a call", "private": kind})
+            assert lines == [PRIVATE] and len(llm.calls) == 1, (kind, lines)
+            assert [m["type"] for m in up] == ["talker.read", "item"], (kind, up)
         t = Talker({"name": "Chief", "owner": "acc_a"}, FakeLlm(), None, lambda m: None)
         assert (await t.read("notes", {}, timeout=0.01))["ok"] is False and not t.reads
 

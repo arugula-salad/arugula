@@ -20,6 +20,10 @@
 //!   soon. A question that needs more goes to the character's session.
 //! - **Never a session's own state:** a Doc's `Place` sections are left
 //!   out, as they are from the pack.
+//! - **Never a private room** (#2063): a DM, a staff room or an
+//!   invite-only channel isn't read, unless it's the call's own room, since
+//!   whatever the talker reads it may say aloud to everyone on the call.
+//!   The refusal says which kind ([`Private`]), so the talker says so.
 
 use std::{
     sync::{
@@ -31,7 +35,7 @@ use std::{
 
 use arugula_control_wire::{
     boards::{BoardList, BoardView, agent_board, agent_project_boards},
-    chat::{AgentMessages, agent_messages},
+    chat::{AgentMessages, AgentRoom, ChatKind, agent_messages},
     events::{AGENT_DIGEST, Digest, SCOPE_ZONE},
     issues::{Issue, agent_issue, agent_project_issue},
     project_docs::{DocView, agent_project_doc},
@@ -167,6 +171,48 @@ pub struct ReadDone {
     pub tokens: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// A read refused as private (#2063): the room's kind, never the room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private: Option<Private>,
+}
+
+/// A room a call's read never reads, unless it's the call's own (#2063).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Private {
+    /// A DM, of two people or more.
+    Dm,
+    /// A person's staff room with their agents.
+    Staff,
+    /// An invite-only channel.
+    Private,
+}
+
+impl Private {
+    /// What makes `room` private, if anything does.
+    pub fn of(room: &AgentRoom) -> Option<Self> {
+        if room.kind == ChatKind::Dm || room.with.is_some() || !room.others.is_empty() {
+            Some(Self::Dm)
+        } else if room.staff {
+            Some(Self::Staff)
+        } else if room.private {
+            Some(Self::Private)
+        } else {
+            None
+        }
+    }
+}
+
+/// Why a read wasn't made.
+enum Refused {
+    Failed(String),
+    Private(Private),
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
 }
 
 /// [`ReadDone`]'s `type`.
@@ -181,11 +227,25 @@ impl ReadDone {
             tokens: Some(tokens(&text)),
             text: Some(text),
             error: None,
+            private: None,
         }
     }
 
-    fn failed(id: &str, why: String) -> Self {
-        Self { kind: READ_DONE.into(), id: id.to_owned(), ok: false, text: None, tokens: None, error: Some(why) }
+    /// A read that wasn't made, and why.
+    pub fn failed(id: &str, why: String) -> Self {
+        Self {
+            kind: READ_DONE.into(),
+            id: id.to_owned(),
+            ok: false,
+            text: None,
+            tokens: None,
+            error: Some(why),
+            private: None,
+        }
+    }
+
+    fn private(id: &str, kind: Private) -> Self {
+        Self { private: Some(kind), ..Self::failed(id, "a private room isn't read on a call".into()) }
     }
 }
 
@@ -231,30 +291,31 @@ impl Talker {
         let _busy = Busy(&self.busy);
         match tokio::time::timeout(self.timeout, self.read(r, &ask, now)).await {
             Ok(Ok(text)) => ReadDone::ok(&ask.id, cut(text)),
-            Ok(Err(why)) => ReadDone::failed(&ask.id, why),
+            Ok(Err(Refused::Failed(why))) => ReadDone::failed(&ask.id, why),
+            Ok(Err(Refused::Private(kind))) => ReadDone::private(&ask.id, kind),
             Err(_) => ReadDone::failed(&ask.id, format!("it took more than {} ms", self.timeout.as_millis())),
         }
     }
 
     /// The read `ask` names, as text.
-    async fn read(&self, r: &dyn Reads, ask: &ReadAsk, now: u64) -> Result<String, String> {
+    async fn read(&self, r: &dyn Reads, ask: &ReadAsk, now: u64) -> Result<String, Refused> {
         let arg = |k: &str| ask.args.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
         let need = |k: &str| arg(k).ok_or_else(|| format!("{} needs {k}", ask.tool));
-        match ask.tool.as_str() {
-            "digest_since_join" => self.digest(r, now).await,
+        Ok(match ask.tool.as_str() {
+            "digest_since_join" => self.digest(r, now).await?,
             "notes" => {
                 let zone = self.zone(r).await?;
-                Ok(notes(&read_notes(r, &self.ask, &zone).await, NOTES_BUDGETS).0)
+                notes(&read_notes(r, &self.ask, &zone).await, NOTES_BUDGETS).0
             }
-            "board_read" => self.board(r, need("board")?).await,
-            "forge_read" => self.item(r, need("item")?).await,
+            "board_read" => self.board(r, need("board")?).await?,
+            "forge_read" => self.item(r, need("item")?).await?,
             "read_thread" => {
                 let room = arg("room").unwrap_or(&self.ask.room);
-                self.thread(r, room, ask.args.get("thread").and_then(Value::as_i64), now).await
+                return self.thread(r, room, ask.args.get("thread").and_then(Value::as_i64), now).await;
             }
-            "doc_read" => self.doc(r, need("doc")?, arg("project")).await,
-            other => Err(format!("no read {other}: the talker reads only {}", names())),
-        }
+            "doc_read" => self.doc(r, need("doc")?, arg("project")).await?,
+            other => return Err(format!("no read {other}: the talker reads only {}", names()).into()),
+        })
     }
 
     /// The zone's projects: from the digest, read once.
@@ -361,7 +422,7 @@ impl Talker {
         Ok(forge_item(&i, checks.as_ref()))
     }
 
-    async fn thread(&self, r: &dyn Reads, room: &str, seq: Option<i64>, now: u64) -> Result<String, String> {
+    async fn thread(&self, r: &dyn Reads, room: &str, seq: Option<i64>, now: u64) -> Result<String, Refused> {
         let mut path = format!("{}?limit={THREAD_POSTS}", agent_messages(room));
         if let Some(s) = seq {
             path += &format!("&thread={s}");
@@ -373,7 +434,13 @@ impl Talker {
             (None, None) => false,
         };
         if !ok {
-            return Err(format!("room {room} isn't in this character's zone"));
+            return Err(format!("room {room} isn't in this character's zone").into());
+        }
+        // Checked on the room control answered for, never on the id asked;
+        // the call's own is named by its id or its object's.
+        let own = m.room.id == self.ask.room || m.room.target.as_deref() == Some(&self.ask.room);
+        if !own && let Some(kind) = Private::of(&m.room) {
+            return Err(Refused::Private(kind));
         }
         let what = if room == self.ask.room { "This call's thread" } else { "Thread" };
         Ok(thread(Some(&m), now, what, READ_MAX_TOKENS).0)
