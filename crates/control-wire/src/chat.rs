@@ -647,9 +647,12 @@ pub struct CallProposalDone {
 /// summary at `seq` in `room` (Arugula #1923), as the person signed in.
 /// Making it writes as them, with what they may write: a native issue in
 /// the room's project, or an ask on the row of the issue whose thread the
-/// room is. The write and its mark go together, so a second click finds it
-/// done (409). Answered the [`CallProposal`] as it is now; the room hears
-/// [`ChatLive::Changed`].
+/// room is. The write and its mark go together: a second Make, even one
+/// racing the first, is answered what the first made, and any other second
+/// click finds it done (409). A Make that finds the same issue (or ask)
+/// made since the call started, by its normalised title, links that one
+/// as `already` instead (Arugula #2060). Answered the [`CallProposal`] as
+/// it is now; the room hears [`ChatLive::Changed`].
 pub fn chat_room_summary_proposal(room: &str, seq: i64, id: &str) -> String {
     format!("/api/chat/rooms/{room}/summaries/{seq}/proposals/{id}")
 }
