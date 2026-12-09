@@ -5,8 +5,12 @@
 // cards were done today) over its default pane, Boards (each moving board
 // a card: its mark, title, lane bar, count and what's going on in words; the
 // quiet ones folded into one card two wide, three to a row as brand v2 drew
-// them, #1567). Under the panes, Running is a footer one line high (what
-// runs in the project and its CI runs; it opens the Running drawer, #1626).
+// them, #1567), and under them, on the reader's personal project, Your work
+// (Arugula #1400, #2078): the Claude Code and Codex conversations on their
+// own machines, the daemon page's list (../shell/ui/conversations.tsx), so
+// signing in never empties the screen; Continue here opens its pane on its machine's page. Under the
+// panes, Running is a footer one line high (what runs in the project and
+// its CI runs; it opens the Running drawer, #1626).
 // The chief of staff and you open Docs, PRs, runs and a blocked agent's
 // prompt beside Boards or in tabs; Boards compacts to a list while they're
 // open. The right column, on every tab, is Needs you, To do and a
@@ -77,6 +81,7 @@ import { PERSONAL, ownerKey } from "../platform/owners";
 import { isStaffRoom } from "../shared/chat/agent-rooms";
 import { where } from "../platform/where";
 import { boot } from "./machine-page";
+import { YourWork } from "../shell/ui/conversations";
 import type { AppSession } from "./session";
 
 export function OverviewPlace({ project, board, card, zoom, session }: { project: string; board?: string; card?: string; zoom?: OverviewZoom; session: AppSession | null }) {
@@ -500,6 +505,14 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     ciRuns && plural(ciRuns, "CI run"),
   ].filter(Boolean);
   const machines = pathOf({ page: "machines", project, at: { at: "machines", running: true } }, names);
+  // Your work's machines: on the reader's personal project, their own; on a team's, none (Arugula #1400).
+  const ownMachines = p && ownerKey(p) === PERSONAL ? fleet.list.filter((h) => !h.owner && !h.teamBox && !h.hosted).map((h) => h.name) : [];
+  const [convs, setConvs] = useState<number | null>(null);
+  /** Pane `id` of machine `host`, on its machine's page, as Open in Panes shows one. */
+  const paneAt = (host: string, id: number) => {
+    const machine = fleet.host(host)?.id;
+    go(pathOf({ page: "machines", project, at: machine ? { at: "machine", machine, pane: id } : { at: "machines", name: host, pane: id } }, names));
+  };
 
   /** A board's tile; on Home, with who leads it, as iPhone's row says, and it opens on its channel (Arugula #1813). */
   const tile = (b: OvBoard, led = false) => {
@@ -675,6 +688,16 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       </p>
     </header>
   );
+  // Your work (Arugula #1400, #2078), on the reader's personal project: their own machines' conversations, never a teammate's, a team's box or a hosted one; shown once it lists one, under the boards in their pane.
+  const yourWork = ownMachines.length > 0 && (
+    <section class="ov-your-work" aria-label="Your work" data-ov-your-work hidden={!convs}>
+      <header class="ov-head">
+        <h2>Your work</h2>
+        <span class="m-meta">Claude Code and Codex conversations on {ownMachines.length > 1 ? "your machines" : ownMachines[0]}, newest first</span>
+      </header>
+      <YourWork phone={phone} on={{ fleet, hosts: ownMachines, show: paneAt, toast: (t) => api.toast(t), counted: setConvs }} />
+    </section>
+  );
   const boardsPane = (
     <section class="ov-pane" aria-label="Boards" data-ov-boards-pane>
       <header class="ov-head">
@@ -709,6 +732,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
           )}
         </ul>
       )}
+      {yourWork}
     </section>
   );
   // Running (#1626): one line under the panes, its counts; it opens the

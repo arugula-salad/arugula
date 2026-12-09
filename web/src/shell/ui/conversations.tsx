@@ -23,7 +23,7 @@
 // each asked through the page's fleet, not control: none of them is "here",
 // so Continue here and Move here run on its machine and a pane they open
 // shows on its machine's page, as Open in Panes does. One open in a pane
-// already isn't listed: it's in Not on a card.
+// already is listed with Go to pane, which shows that pane there (#2078).
 //
 // With more than one host (#78), the dialog lists every host's, grouped by
 // host and then repo: each host is asked over the fleet's connection (M25)
@@ -308,8 +308,6 @@ export function YourWork({
     return hosts.map((h) => {
       const home = homeOf(h.list.map((c) => c.cwd));
       const hits = h.list.filter((c) => {
-        // On the Overview, one open in a pane is in Not on a card instead.
-        if (on && openHere(c, h.host)) return false;
         const hay = `${c.title} ${c.first_prompt ?? ""} ${c.last_prompt ?? ""} ${c.cwd}`.toLowerCase();
         return words.every((w) => hay.includes(w));
       });
@@ -327,7 +325,7 @@ export function YourWork({
       });
       return { h, repos: order.map((f) => ({ host: h.host, cwd: f, home, convs: groups.get(f)! })) };
     });
-  }, [hosts, query, where.cwd, here, on && fleet!.panes]);
+  }, [hosts, query, where.cwd, here]);
   /** A repo's rows as shown: three, or all of them once asked, or while searching. */
   const shown = (r: Repo) => (query || more.has(`${r.host}:${r.cwd}`) ? r.convs : r.convs.slice(0, PER_REPO));
   const convs: Conv[] = view.flatMap((v) => v.repos.flatMap((r) => shown(r).map((c) => ({ c, host: r.host }))));
@@ -569,7 +567,7 @@ export function YourWork({
                         <span class="yw-meta">
                           {(c.live || c.block !== null) && (
                             <span class="yw-live" data-live>
-                              ● {openHere(c, r.host) ? "in a pane here" : `running in ${elsewhere(c)}`}
+                              ● {openHere(c, r.host) ? (on ? "in a pane" : "in a pane here") : `running in ${elsewhere(c)}`}
                             </span>
                           )}
                           <span class="yw-tool">{codex ? "Codex" : "Claude Code"}</span>
@@ -636,7 +634,7 @@ export function YourWork({
   );
   return (
     <div class={dialog ? "your-work in-dialog" : on ? "your-work on-overview" : phone ? "your-work page phone" : "your-work page"} data-your-work onKeyDown={dialog ? onKey : undefined}>
-      {/* The Overview heads it as it heads Not on a card. */}
+      {/* The Overview heads it with its own pane head. */}
       {on ? null : dialog ? (
         <div class="yw-dialog-head">
           <h2>Your work</h2>
