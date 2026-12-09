@@ -551,6 +551,11 @@ def _tests():
         {"text": " ok"},  # no stats: the text alone decides
         {"text": " no, no, no"},
         seg(" Jake.", 0.02, -0.3, 0.3),  # one name is a line
+        # Someone addressing a person: only the whole hint, back, is junk.
+        seg(" Chief?", 0.03, -0.35, 0.3),
+        {"text": " Chief?"},
+        {"text": " Jake, hold on."},
+        {"text": " Aaron, Jake?"},
     ]
     for s in lines:
         assert junk(s, hint) is None, (s, junk(s, hint))
