@@ -496,6 +496,22 @@ test.describe("Tags (Arugula #1522)", () => {
     await expect(issue.locator('[data-msg="3"] .receipt-icon')).toHaveAttribute("data-receipt", "1");
   });
 
+  test("Arugula's own post is Arugula's, with its mark, and its ask's card shows no raw age (Arugula #2049)", async ({ page }, info) => {
+    await open(page, `/p/${P}/chat/dm_00000003`);
+    const post = page.locator('[data-room-view="dm_00000003"] [data-msg="5"]');
+    await expect(post).toBeVisible();
+    // Arugula, its mark and no "via": never a deleted account's letters.
+    await expect(post.locator(".thread-name")).toHaveText("Arugula");
+    await expect(post.locator("[data-arugula-avatar] svg.mark")).toBeVisible();
+    await expect(post.locator("[data-via]")).toHaveCount(0);
+    await expect(post).not.toContainText("deleted account");
+    // The withdrawn ask's receipt: who and why, but no age since 1970.
+    const card = post.locator('[data-link-card-ask="ask_cleared"][data-ask-state="withdrawn"]');
+    await expect(card).toContainText("the issue closed");
+    await expect(card).not.toContainText(/\d{3,}d\b/);
+    await post.screenshot({ path: info.outputPath("arugula-post.png") });
+  });
+
   test("a thread agent's read mark is a row in its reply's receipt, not a pill of its own (#1560)", async ({ page }) => {
     await open(page, `/p/${P}/chat/${AGENTS}`);
     await page.locator('[data-thread-footer="2"]').click();

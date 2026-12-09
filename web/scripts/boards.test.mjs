@@ -3,7 +3,7 @@
 // the board routes' paths. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { closedWithLine, planeHint, holdsRow, stalledFor, settledFacts, LANE_GLYPH, asCheck, groupMove, liveTone, prsOf, assigneesLine, chipOf, counted, debounced, epicLine, firstLine, groupLine, isCard, laneCount, liveWord, marksOf, waitingOf, notFinishedLine, readyCount, relationLine, UNSEEN_BLOCKER, needsDot, needsYou, needsYouLine, parsePointer, pointerHref, pointerLabel, pointerToSend, proofMark, rowGlyph, sections, stepActive, workLabel, rowRef, workChip, onIssueChip, boardGroup, NO_BOARD, sourceLine, sourceLinked, leftOutLine, docWords, docHref, onBoardWords, pointerText, rowMatches, findLine, boardMatches, rowHasLabel, rowHasPerson, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, NO_GROUP, topAndMore, liveSessions, LANES, openPrs, prWord, redLine, deskLine, progressWords, tileState, tileMeta, liveInOf, needsFirst, boardItems, itemFor, itemNeed, itemWord, answeredWords, leadReachWords } from "../src/shared/boards/text.ts";
+import { askNeed, closedWithLine, planeHint, holdsRow, stalledFor, settledFacts, LANE_GLYPH, asCheck, groupMove, liveTone, prsOf, assigneesLine, chipOf, counted, debounced, epicLine, firstLine, groupLine, isCard, laneCount, liveWord, marksOf, waitingOf, notFinishedLine, readyCount, relationLine, UNSEEN_BLOCKER, needsDot, needsYou, needsYouLine, parsePointer, pointerHref, pointerLabel, pointerToSend, proofMark, rowGlyph, sections, stepActive, workLabel, rowRef, workChip, onIssueChip, boardGroup, NO_BOARD, sourceLine, sourceLinked, leftOutLine, docWords, docHref, onBoardWords, pointerText, rowMatches, findLine, boardMatches, rowHasLabel, rowHasPerson, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, NO_GROUP, topAndMore, liveSessions, LANES, openPrs, prWord, redLine, deskLine, progressWords, tileState, tileMeta, liveInOf, needsFirst, boardItems, itemFor, itemNeed, itemWord, answeredWords, leadReachWords } from "../src/shared/boards/text.ts";
 import { parse, pathOf } from "../src/platform/paths.ts";
 
 const P = "prj_8f2ec0ffee00112233445566778899aa";
@@ -400,6 +400,13 @@ test("a blocked row says what blocks it, or that it can't say, and the board cou
   assert.equal(relationLine({ kind: "blocks", direction: "out", other: live }), "Blocks #7 Design");
   assert.equal(relationLine({ kind: "duplicate_of", direction: "in" }), "Duplicated by something you can't see");
   assert.equal(relationLine({ kind: "discovered_from", direction: "out", other: live }), "Discovered from #7 Design");
+});
+
+test("an answered ask's card, with no asked-at, shows no age (#2049)", () => {
+  const ask = { id: "ask_1", question: "Ship?", options: [], mine: false, raised: false, can_answer: false, who: "", who_name: "", asked_by: "an agent", created_at: 0 };
+  const now = Date.UTC(2026, 11, 9);
+  assert.equal(askNeed(ask, 2045, now).age, "", "not 20796d, the days since 1970");
+  assert.equal(askNeed({ ...ask, created_at: now - 5 * 60_000 }, 2045, now).age, "5m");
 });
 
 test("a stalled row says how long, takes the danger tone, and a block holds its row until it closes or is released", () => {

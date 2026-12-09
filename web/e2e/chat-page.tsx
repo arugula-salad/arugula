@@ -206,6 +206,9 @@ const messages: Record<string, ChatMessage[]> = {
     msg(3, "Sam", "Thanks.", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: COS.session, state: "read" }] }),
     // Its answer, under its ✦ (Arugula #1880).
     msg(4, "Sam", "Two cards left: #2920 goes first, then #2929.", { agent: COS }),
+    // Arugula's own line, as control writes it (#1870): no author, `via`
+    // `arugula`, and the cleared ask's link, which unfurls (Arugula #2049).
+    msg(5, "", `#2045 closed when its PR merged before you answered [“OK as written?”](${location.origin}/p/${P}/boards/${boardList[0]!.id}/asks/ask_cleared), so the recommended pick was kept: “Yes”. Reply here to change it.`, { author: "", via: "arugula" }),
   ],
   ob_00000009: [
     msg(1, "Sam", "Is the copy final?", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: "1412", state: "delivered" }] }),
@@ -365,6 +368,13 @@ window.fetch = async (input, init) => {
       r.id === "ch_00000002"
         ? [hears("acct_a", "Sam", "m_dust", "dust", ["cos", "Design lift"]), hears("acct_b", "Jake", "hw_jake", "workspace", ["cos"]), hears("acct_c", "Mira", "m_jake", "jake", ["docs"])]
         : [];
+    // The cleared ask's card, as control unfurls an answered one: no asked-at (Arugula #2049).
+    if (m[2] === "previews" && r.id === "dm_00000003") {
+      const url = list.find((x) => x.seq === 5)!.text.match(/\((http[^)]+)\)/)![1]!;
+      const ask = { id: "ask_cleared", who: "", who_name: "", question: "OK as written?", options: [], asked_by: "Design lift", raised: false, mine: false, can_answer: false, created_at: 0 };
+      const answered = { id: "ask_cleared", question: "OK as written?", answer: "Yes", asked_by: "Design lift", answered_by: "Arugula", answered_at: T0, kind: "withdrawn", note: "the issue closed" };
+      return json({ previews: { 5: [{ kind: "ask", url, board: B1, board_title: boardList[0]!.title, issue: 2045, ask, answered }] }, web: true });
+    }
     if (m[2] === undefined) return json({ room: r, people: [person("acct_a", "Sam"), person("acct_b", "Jake"), ...(agents.length ? [person("acct_c", "Mira")] : [])], can_manage: true, agents });
     return json({});
   }
