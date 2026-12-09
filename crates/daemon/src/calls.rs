@@ -1008,13 +1008,14 @@ mod tests {
         Some(said.iter().filter_map(|m| m["item"]["text"].as_str().map(String::from)).collect())
     }
 
-    /// A stand-in for Claude Code's `claude -p`: one streamed answer.
+    /// A stand-in for Claude Code's `claude -p`: one streamed answer, a
+    /// `SAY` line (#2062).
     #[cfg(unix)]
     fn fake_claude(path: &Path) {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let delta = json!({ "type": "stream_event", "event": { "type": "content_block_delta",
-            "delta": { "type": "text_delta", "text": "I hear you." } } });
+            "delta": { "type": "text_delta", "text": "SAY I hear you." } } });
         std::fs::write(path, format!("#!/bin/sh\nread line\necho '{delta}'\necho '{{\"type\":\"result\"}}'\n"))
             .unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
