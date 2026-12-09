@@ -1,7 +1,7 @@
 // Needs you, the one list (Arugula #1654; Lift 4, #1480): the project's
 // Inbox, the same rows and the same count on every page that draws it (the
-// Overview, a board, a Doc, Chat, Machines). Its asks, then To do (counted
-// too), then a teammate's asks folded into one line each ("2 asks for Jake
+// Overview, a board, a Doc, Chat, Machines). Its asks, then the reviews
+// asked of you (Arugula #1789), then To do (counted too), then a teammate's asks folded into one line each ("2 asks for Jake
 // ›"). A page's own rows (`here`: this board's) come first under its label;
 // the rest follow, never hidden. Each is the Inbox's row (./needs), answered
 // in place, with its keys; what an agent put in a tab on this page (Lift 9)
@@ -51,12 +51,15 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
   const isHere = (i: InboxItem) => !!here?.has(i);
   const first = (l: InboxItem[]) => [...l.filter(isHere), ...l.filter((i) => !isHere(i))];
   const mine = all.filter((i) => !forTeammate(i, me));
-  const asks = first(mine.filter((i) => i.kind !== "todo"));
+  // Arugula #1789: the reviews asked of you are their own group, after the asks and before To do, and only there.
+  const isReview = (i: InboxItem) => i.kind === "review_request";
+  const asks = first(mine.filter((i) => i.kind !== "todo" && !isReview(i)));
+  const toReview = first(mine.filter(isReview));
   const todos = first(mine.filter((i) => i.kind === "todo"));
   const theirs = byTeammate(all, me);
   const shownAsks = more ? asks : asks.slice(0, Math.max(SHOWN, asks.filter(isHere).length));
   const folded = asks.length - shownAsks.length;
-  needs.order([...shownAsks, ...todos, ...theirs.flatMap(([who, list]) => (unfolded.has(who) ? list : []))]);
+  needs.order([...shownAsks, ...toReview, ...todos, ...theirs.flatMap(([who, list]) => (unfolded.has(who) ? list : []))]);
 
   const count = needsCount(live, me);
   // The count going from some to none, in this project, is a win; an ask
@@ -103,7 +106,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
             </button>
           )}
         </header>
-        {asks.length === 0 && todos.length === 0 ? (
+        {asks.length === 0 && todos.length === 0 && toReview.length === 0 ? (
           <p class="k-needs-quiet" data-needs-none>
             <Shapes />
             Nothing needs you.
@@ -124,6 +127,14 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
           <button type="button" class="k-needs-more" data-needs-more onClick={() => setMore(true)}>
             {folded} more <ChevronIcon dir="right" size="xs" />
           </button>
+        )}
+        {toReview.length > 0 && (
+          <>
+            <header class="k-needs-head" data-needs-reviews>
+              <h3>Needs your review</h3>
+            </header>
+            <NeedList label="Needs your review">{toReview.map((i) => row(i))}</NeedList>
+          </>
         )}
         {todos.length > 0 && (
           <>
