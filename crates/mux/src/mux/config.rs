@@ -229,6 +229,7 @@ impl Config {
         } else {
             "set -m; \"$@\""
         };
+        let agent = matches!(run, Run::Argv(_));
         let (script, words) = match (run, fish) {
             (Run::Argv(argv), false) => (format!("{set_m}; exec {then}"), argv),
             (Run::Argv(argv), true) => (format!("status job-control full; $argv; exec {then}"), argv),
@@ -236,6 +237,9 @@ impl Config {
             (Run::Note(note), true) => (format!("printf '\\033[2m[%s]\\033[0m\\n' $argv[1]; exec {then}"), vec![note]),
         };
         let mut args: Vec<String> = self.shell_args.iter().filter(|a| *a != "--posix").cloned().collect();
+        if agent {
+            interactive(&mut args, &self.shell);
+        }
         args.extend(["-c".into(), script]);
         // `sh -c SCRIPT NAME ARGS…`: NAME is $0. fish has no $0.
         if !fish {
@@ -246,9 +250,13 @@ impl Config {
     }
 
     /// Run `command` by itself (`arugula run`): the pane holds when it
-    /// ends, so its output and exit code can still be read.
-    pub(super) fn run_only(&self, pane: PaneId, cwd: PathBuf, command: &str) -> Spawn {
+    /// ends, so its output and exit code can still be read. An `agent`'s
+    /// (Continue here) in an [`interactive`] shell.
+    pub(super) fn run_only(&self, pane: PaneId, cwd: PathBuf, command: &str, agent: bool) -> Spawn {
         let mut args = self.shell_args.clone();
+        if agent {
+            interactive(&mut args, &self.shell);
+        }
         match Dialect::of(&self.shell) {
             // Its exit code is the program's (`$LASTEXITCODE`), or 1 when a
             // cmdlet failed, as `sh -c` gives the last command's.
@@ -359,6 +367,20 @@ impl Config {
     }
 }
 
+/// Arugula #2075: an agent (Continue here, a restart that resumes one)
+/// runs in a login shell that is interactive too, as the person's own
+/// terminal is: what `~/.zshrc` or `~/.bashrc` puts on PATH (nvm, fnm,
+/// volta, Homebrew's shellenv, `~/.local/bin`) is where `claude` and
+/// `codex` are, and their `node`. A login shell alone reads only the
+/// profile files. The pane is a terminal, so this costs what opening a
+/// terminal tab costs, and anything an rc file asks is asked there. fish
+/// reads its config either way, and PowerShell and cmd their profiles.
+fn interactive(args: &mut Vec<String>, shell: &str) {
+    if Dialect::of(shell) == Dialect::Posix && !args.iter().any(|a| a == "-i") {
+        args.push("-i".into());
+    }
+}
+
 /// What [`Config::argv_then_shell`] runs before the shell.
 pub(super) enum Run {
     Argv(Vec<String>),
@@ -387,5 +409,18 @@ mod tests {
         assert_eq!(Dialect::of(r"C:\Program Files\PowerShell\7\pwsh.exe"), Dialect::PowerShell);
         assert_eq!(Dialect::of("powershell.exe"), Dialect::PowerShell);
         assert_eq!(Dialect::of(r"C:\WINDOWS\system32\cmd.exe"), Dialect::Cmd);
+    }
+
+    #[test]
+    fn agents_run_in_an_interactive_shell() {
+        let with = |shell: &str, args: &[&str]| {
+            let mut args = args.iter().map(|a| a.to_string()).collect();
+            interactive(&mut args, shell);
+            args
+        };
+        assert_eq!(with("/bin/zsh", &["-l"]), ["-l", "-i"]);
+        assert_eq!(with("bash", &["-l", "-i"]), ["-l", "-i"]);
+        assert_eq!(with("fish", &["-l"]), ["-l"]);
+        assert_eq!(with("pwsh", &["-NoLogo"]), ["-NoLogo"]);
     }
 }

@@ -631,7 +631,9 @@ async fn move_here(id: &str, l: &crate::conversations::Live) -> Result<(), ApiEr
 }
 
 /// A new tab in `dir` whose pane's shell runs `command` (a resume, checked
-/// by [`resume_here`]), named after the conversation's `title`.
+/// by [`resume_here`]), named after the conversation's `title`. The shell
+/// is interactive, so the agent is found where the person's own terminal
+/// finds it (Arugula #2075).
 async fn resume_in_pane(
     app: &App,
     title: &str,
@@ -647,7 +649,7 @@ async fn resume_in_pane(
         from_pane,
         ..Default::default()
     };
-    let pane = match app.mux.api(|r| Api::Run(run, r)).await {
+    let pane = match app.mux.api(|r| Api::RunAgent(run, r)).await {
         Some(Ok(p)) => p,
         Some(Err(e)) => return Err(bad(e)),
         None => return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "daemon is shutting down".into())),
