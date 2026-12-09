@@ -224,8 +224,10 @@ export interface PlatformApi {
   machinePanes?: { watch(fn: () => void): () => void; list(): MachinePanes[]; newShell(machine: string, place?: string): Promise<number>; newAgent?(machine: string, config: Record<string, unknown>): Promise<number>; here?(machine: string, pane: number): boolean | null; end?(machine: string, pane: number, place: string): Promise<void> };
   /** A pull request (`owner/repo#N`) opened as a forge block on one of the
    * reader's machines, to review it there (Arugula #1800): its machine and
-   * pane; throws why not. A page with no machines leaves it out. */
-  openForge?(pr: string): Promise<{ machine: string; pane: number }>;
+   * pane; throws why not. A page with no machines leaves it out. `review`
+   * leads with its Files, and `beside` (its row's agent block) opens it
+   * beside that agent where the reader's machine has it (Arugula #1789). */
+  openForge?(pr: string, opts?: { review?: boolean; beside?: { machine: string; pane: number } }): Promise<{ machine: string; pane: number }>;
   /** A live pane in a fixed slot: the shell draws its own PaneSlot; a page that can't draw one leaves it out and the drawer shows the session's state card. */
   LivePane?: ComponentType<{ machine: string; pane: string }>;
   /** A pane at the Overview's Work level (Arugula #1289): the view Panes mounts, filling its slot, typed into unless `watch` (a teammate's session) or the reader only views it. Where the page reaches machines itself (the app). */

@@ -33,7 +33,8 @@ import { boards, type ForgeChecks } from "./store";
 import { DocLink, DocPicker } from "./docs";
 import { rowSessions, type RowSession } from "./row-sessions";
 import type { SessionsByCard } from "../project-sessions";
-import { LANES, closedWithLine, planeHint, asCheck, liveTone, liveInOf, prsOf, assigneesLine, blockFacts, BLOCK_LABEL, chipOf, settledFacts, holdsRow, isCard, liveWord, queueChip, marksOf, waitingOf, type NotFinished, pointerHref, pointerLabel, relationLine, RELATION_KINDS, liveSessions, type LiveSession, tileState, topAndMore } from "./text";
+import { LANES, closedWithLine, planeHint, asCheck, liveTone, liveInOf, prsOf, assigneesLine, blockFacts, BLOCK_LABEL, chipOf, settledFacts, holdsRow, isCard, liveWord, queueChip, marksOf, waitingOf, type NotFinished, pointerHref, pointerLabel, relationLine, RELATION_KINDS, liveSessions, type LiveSession, rowAgent, tileState, topAndMore } from "./text";
+import { openReview } from "../review-open";
 
 export type Act = (write: () => Promise<BoardView>) => Promise<boolean>;
 
@@ -95,7 +96,7 @@ export function RowSessionChip({ s, project }: { s: RowSession; project: string 
 }
 
 /** An attachment as an object chip: what it points at, and its state. An agent block is one chip, its title and its state (no second status line), a link to its pane where the reader can reach it: control's page on the platform page, the pane itself in the shell. `facts` says its branch and the rest after the chip, dim: `settled`, once it has stopped; `all`, in the drawer. */
-export function AttachmentChip({ a, platform, facts = "settled", stalled, waiting }: { a: BoardAttachment; platform: (path: string) => string | undefined; facts?: "settled" | "all"; stalled?: string | null; waiting?: { words: string; mine: boolean } | null }) {
+export function AttachmentChip({ a, platform, facts = "settled", stalled, waiting, row }: { a: BoardAttachment; platform: (path: string) => string | undefined; facts?: "settled" | "all"; stalled?: string | null; waiting?: { words: string; mine: boolean } | null; /** Its row: an open PR's chip reviews it beside the row's agent (Arugula #1789). */ row?: Pick<BoardRow, "attachments"> }) {
   const api = usePlatformApi();
   const c = chipOf(a, stalled, waiting);
   const p = a.pointer;
@@ -126,9 +127,18 @@ export function AttachmentChip({ a, platform, facts = "settled", stalled, waitin
   const live = a.live;
   if (p.kind === "forge_item" && live && (live.kind === "pr" || live.kind === "issue") && a.role !== "proof" && !a.block) {
     const q = live.kind === "pr" ? queueChip(live) : null;
+    // An open PR reviews here, where the page reaches your machines (Arugula #1789); ⌘-click is still its page on GitHub.
+    const pr = live.kind === "pr" && live.state === "open" && live.repo && api.openForge ? `${live.repo}#${live.number}` : null;
+    const review = pr
+      ? (e: MouseEvent) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          e.preventDefault();
+          void openReview(api, pr, row && rowAgent(row)).catch(() => href && window.open(href, "_blank", "noopener"));
+        }
+      : undefined;
     return (
       <span class="board-ref" data-board-attachment={a.id} data-attach-role={a.role} data-board-chip-state={c.state ? c.tone : undefined}>
-        <ForgeRef of={live.kind === "pr" ? { kind: "pr", ...prMarkOf(live) } : { kind: "issue", state: live.state === "open" ? "open" : "closed" }} id={c.label} href={href} />
+        <ForgeRef of={live.kind === "pr" ? { kind: "pr", ...prMarkOf(live) } : { kind: "issue", state: live.state === "open" ? "open" : "closed" }} id={c.label} href={href} onClick={review} data-board-pr-review={pr ? "" : undefined} />
         {q && <span class={`board-ref-word tone-${q.tone}`}>{q.word}</span>}
       </span>
     );
@@ -488,7 +498,7 @@ export function Drawer({ r, platform, close, project, others, write, act, id, wh
           <h3>Attached</h3>
           {attached.map((a) => (
             <div key={a.id} class="board-drawer-attached">
-              <AttachmentChip a={a} platform={platform} facts="all" stalled={marks.stalled?.words} waiting={waiting} />
+              <AttachmentChip a={a} platform={platform} facts="all" stalled={marks.stalled?.words} waiting={waiting} row={r} />
               {write && holdsRow(a) && (
                 <button type="button" class="secondary small" data-board-release={a.id} title="Take this agent off the row; it keeps running, and another may take the row" onClick={() => void act(() => boards.detach(id, a.id))}>
                   Release
@@ -507,7 +517,7 @@ export function Drawer({ r, platform, close, project, others, write, act, id, wh
             </p>
           )}
           {evidence.map((a) => (
-            <AttachmentChip key={a.id} a={a} platform={platform} />
+            <AttachmentChip key={a.id} a={a} platform={platform} row={r} />
           ))}
         </section>
       )}
