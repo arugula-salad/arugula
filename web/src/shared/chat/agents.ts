@@ -13,6 +13,14 @@ export function isSystemLine(m: ChatMessage): boolean {
   return m.via === "system" && !m.author;
 }
 
+/** A message Arugula itself wrote (control's `via` `arugula`, no author: a
+ * taken row #765, a closed session #1691, a cleared ask #1870, shared
+ * characters #1931): drawn as a message, Arugula's, with its mark, never as
+ * a deleted account's (Arugula #2049). */
+export function isArugulaLine(m: ChatMessage): boolean {
+  return m.via === "arugula" && !m.author;
+}
+
 /** The GitHub login of a comment brought in from GitHub (M205: an issue
  * opened there, whose comments cross): no author, `via` `github:<login>`.
  * Null for any other message. */
@@ -36,7 +44,7 @@ export function webhookName(m: ChatMessage): string | null {
 /** Who wrote a message, as it's shown: its author's name, or "<owner>'s
  * agent on <machine>" for one an agent wrote (M197), everywhere it shows. */
 export function authorLabel(m: ChatMessage): string {
-  if (isSystemLine(m)) return "Arugula";
+  if (isSystemLine(m) || isArugulaLine(m)) return "Arugula";
   const gh = githubLogin(m);
   if (gh) return gh;
   const ci = ciName(m);

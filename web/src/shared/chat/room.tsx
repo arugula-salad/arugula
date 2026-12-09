@@ -20,7 +20,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { chat, type PaneQuote } from "../chat-store";
 import type { ChatMessage, ChatRoom, ChatThreadAgent, ChatToGithub } from "../proto";
 import { AgentsChip } from "./agents-chip";
-import { authorLabel, ciName, cosMentions, githubLogin, isSystemLine, machineHandle, machineMentions, sessionSlug, webhookName } from "./agents";
+import { authorLabel, ciName, cosMentions, githubLogin, isArugulaLine, isSystemLine, machineHandle, machineMentions, sessionSlug, webhookName } from "./agents";
 import { targets, ToRow, wakes } from "./thread-agents";
 import { ChatMarkdown } from "./chat-markdown";
 import { mentionToken } from "../ui/markup";
@@ -55,7 +55,7 @@ import { answerVia, SaidAvatar, SaidHead, saidOf, SessionCardMessage, sessionOf 
 import { dmLabel } from "./members";
 import { handled } from "./escape";
 import { savedAnchor, useAnchor } from "./use-anchor";
-import { ArrowIcon, BookmarkIcon, CloseIcon, IconButton, MachineIcon, MoreIcon, QuotePaneIcon, ReactIcon, SendIcon, ThreadIcon } from "../ui/icons";
+import { ArrowIcon, BookmarkIcon, CloseIcon, IconButton, MachineIcon, Mark, MoreIcon, QuotePaneIcon, ReactIcon, SendIcon, ThreadIcon } from "../ui/icons";
 import { presence } from "./presence";
 import { BlockLoading, EmptyState } from "../ui/block-states";
 import { Time } from "../ui/time";
@@ -136,6 +136,14 @@ const COS_FACE = { glyph: "✦" };
  * lead's or the chief of staff's by its role (Arugula #1715). */
 export function AuthorAvatar({ m }: { m: ChatMessage }) {
   const led = useLedBoards();
+  // Arugula's own message (#2049): its mark on its own tile, not a person's
+  // letters; with no `--id` the circle has no tint.
+  if (isArugulaLine(m))
+    return (
+      <span class="msg-avatar" aria-hidden="true" data-arugula-avatar>
+        <Mark />
+      </span>
+    );
   const gh = githubLogin(m);
   if (gh) return <MsgAvatar who={`github:${gh}`} name={gh} dot />;
   const ci = ciName(m);
@@ -781,7 +789,7 @@ export function RoomMessage({
                 webhook
               </Chip>
             )}
-            {m.via && !said && !githubLogin(m) && !ciName(m) && !webhookName(m) && (
+            {m.via && !said && !githubLogin(m) && !ciName(m) && !webhookName(m) && !isArugulaLine(m) && (
               <Chip kind="tag" title={answerVia(m, name)?.title ?? `Posted for ${name} by ${m.via}, where they wrote it`} data-via={m.via}>
                 via {answerVia(m, name)?.label ?? m.via}
               </Chip>

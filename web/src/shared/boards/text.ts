@@ -838,7 +838,8 @@ export function askNeed(a: BoardAsk, number: number | undefined, now: number): N
     subject: number ? { kind: "issue", id: `#${number}` } : undefined,
     why: a.why || undefined,
     answer: a.can_answer ? { via: "card", even: true, options: options.map((o) => ({ id: o, label: o, recommended: o === a.recommend })) } : undefined,
-    age: stalledFor(a.created_at, now),
+    // An answered ask's card (chat's preview) has no asked-at: no age, not one since 1970 (#2049).
+    age: a.created_at ? stalledFor(a.created_at, now) : "",
   };
 }
 
