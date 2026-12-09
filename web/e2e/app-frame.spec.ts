@@ -362,6 +362,30 @@ test.describe("where you were", () => {
     await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/docs$`));
   });
 
+  test("signed in for the first time, nothing kept: your one project's Overview; with several, the Projects list (#2077)", async ({ page }) => {
+    await reset(page);
+    const body = await fixturePage("./app-frame-page.tsx");
+    await page.route(/^https?:\/\/[^/]+\/(p\/.*)?$/, (r) => r.fulfill({ contentType: "text/html", body }));
+    // Several projects: the list stays.
+    await page.goto("/");
+    await expect(page.locator("[data-platform-home] [data-project]")).toHaveCount(3);
+    await expect(page).toHaveURL(/^https?:\/\/[^/]+\/$/);
+    // A new account's one project, its personal one: straight to its Overview,
+    // even when the first answer lists none yet and it comes after.
+    const personal = { id: "prj_aaaa0001", name: "Default", owner: { kind: "personal" }, team: null };
+    await page.addInitScript(() => void ((window as unknown as { __projectList: unknown[] }).__projectList = []));
+    await page.goto("/");
+    await expect(page.locator("[data-platform-home]")).toBeVisible();
+    await expect(page.locator("[data-platform-home] [data-project]")).toHaveCount(0);
+    await page.evaluate((p) => {
+      const w = window as unknown as { __projectList: unknown[]; __loadProjects(): Promise<void> };
+      w.__projectList = [p];
+      return w.__loadProjects();
+    }, personal);
+    await expect(page).toHaveURL(/\/p\/prj_aaaa0001[^/]*$/);
+    await lit(page, "overview");
+  });
+
   test("Machines marks the pane you had open last; it opens again, and a reload stays on it", async ({ page }) => {
     const pane = await openApp(page, (p) => `/p/${P}/machines?pane=${p}`);
     await expect(page.locator(`[data-pane="${pane}"]`)).toBeVisible();
