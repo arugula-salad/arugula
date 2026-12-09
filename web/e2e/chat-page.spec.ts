@@ -204,6 +204,32 @@ test.describe("computer", () => {
     await expect(room.locator("[data-attach-chip]")).toHaveCount(0);
   });
 
+  test("cut, undo, redo, paste and select all are the text field's own in the composer, a thread's reply and an edit (Arugula #2044)", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
+    await open(page, `/p/${P}/chat/${GENERAL}?thread=1`);
+    const edits = async (field: Locator) => {
+      await field.fill("");
+      await field.pressSequentially("one two");
+      for (let i = 0; i < 3; i++) await field.press("Shift+ArrowLeft");
+      await field.press("ControlOrMeta+x");
+      await expect(field).toHaveValue("one ");
+      await field.press("ControlOrMeta+z");
+      await expect(field).toHaveValue("one two");
+      await field.press("ControlOrMeta+Shift+z");
+      await expect(field).toHaveValue("one ");
+      await field.press("ControlOrMeta+v");
+      await expect(field).toHaveValue("one two");
+      await field.press("ControlOrMeta+a");
+      await field.press("Backspace");
+      await expect(field).toHaveValue("");
+    };
+    await edits(page.locator(`[data-room-view="${GENERAL}"]`).getByRole("textbox", { name: "Message #general" }));
+    await edits(page.locator('[data-thread-panel="1"]').getByRole("textbox", { name: "Reply in thread" }));
+    // ↑ in an empty composer edits your last message.
+    await page.locator(`[data-room-view="${GENERAL}"]`).getByRole("textbox", { name: "Message #general" }).press("ArrowUp");
+    await edits(page.getByRole("textbox", { name: "Edit message" }));
+  });
+
   test("a dialog of Chat's (New direct message) opens over the stream, and a click on it reaches it", async ({ page }) => {
     await open(page, `/p/${P}/chat/${GENERAL}`);
     await page.locator('[data-room-new="tm_1/dms"]').click();

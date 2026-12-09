@@ -26,7 +26,8 @@
 //!   page, never updated unasked (#661, `compat.rs`).
 //! - **Every key reaches the page** (S25), except a Mac's own: on macOS
 //!   the app menu has Hide (Cmd-H), Hide Others and Quit (Cmd-Q, #320) and
-//!   Close Window (Cmd-Shift-W, #323), and the rest is Edit only, so Cmd-W,
+//!   Close Window (Cmd-Shift-W, #323), and the rest is Edit only (undo,
+//!   redo, cut, copy, paste, select all: #2044), so Cmd-W,
 //!   T, N, M and U are the client's; on Linux GTK's F10 menu-bar key is
 //!   turned off.
 //! - **Native notifications** (S25: a webview has no push): a thread
@@ -1486,8 +1487,8 @@ fn main() {
         .menu(|app| {
             #[cfg(target_os = "macos")]
             {
-                // The app menu, and Edit (copy, paste, select all, which
-                // WKWebView needs a menu for). Not Tauri's default menu: it
+                // The app menu, and Edit (`EDIT_MENU`, which WKWebView
+                // needs a menu for). Not Tauri's default menu: it
                 // takes Cmd-W and M, which are the page's. Cmd-Q, H and
                 // Option-H are the Mac's (#320): the page doesn't use them,
                 // and the terminal never gets Cmd keys. Quitting needs no
@@ -1517,16 +1518,18 @@ fn main() {
                         &PredefinedMenuItem::quit(app, Some("Quit Arugula"))?,
                     ],
                 )?;
-                let edit = Submenu::with_items(
-                    app,
-                    "Edit",
-                    true,
-                    &[
-                        &PredefinedMenuItem::copy(app, None)?,
-                        &PredefinedMenuItem::paste(app, None)?,
-                        &PredefinedMenuItem::select_all(app, None)?,
-                    ],
-                )?;
+                let edit = Submenu::new(app, "Edit", true)?;
+                for e in EDIT_MENU {
+                    edit.append(&match e {
+                        Edit::Undo => PredefinedMenuItem::undo(app, None)?,
+                        Edit::Redo => PredefinedMenuItem::redo(app, None)?,
+                        Edit::Separator => PredefinedMenuItem::separator(app)?,
+                        Edit::Cut => PredefinedMenuItem::cut(app, None)?,
+                        Edit::Copy => PredefinedMenuItem::copy(app, None)?,
+                        Edit::Paste => PredefinedMenuItem::paste(app, None)?,
+                        Edit::SelectAll => PredefinedMenuItem::select_all(app, None)?,
+                    })?;
+                }
                 Menu::with_items(app, &[&app_menu, &edit])
             }
             #[cfg(not(target_os = "macos"))]
@@ -1717,9 +1720,38 @@ fn main() {
         });
 }
 
+/// The macOS Edit menu's items, each a standard role. WKWebView does only
+/// the edits a menu item asks for: one missing here is a key that does
+/// nothing in every text field (Cmd-X, Cmd-Z and Cmd-Shift-Z did nothing
+/// until Arugula #2044).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+enum Edit {
+    Undo,
+    Redo,
+    Separator,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const EDIT_MENU: [Edit; 7] =
+    [Edit::Undo, Edit::Redo, Edit::Separator, Edit::Cut, Edit::Copy, Edit::Paste, Edit::SelectAll];
+
 #[cfg(test)]
 mod tests {
     use arugula_proto::service::{APP_ID, APP_LABEL};
+
+    /// Every text field's edits work in the app on a Mac: undo, redo, cut,
+    /// copy, paste and select all each have their item, in the Mac's order
+    /// (Arugula #2044).
+    #[test]
+    fn the_edit_menu_has_every_edit() {
+        use super::{EDIT_MENU, Edit::*};
+        assert_eq!(EDIT_MENU, [Undo, Redo, Separator, Cut, Copy, Paste, SelectAll]);
+    }
 
     /// A pane popped out is a window of its own, from control's page and
     /// from the app; nothing else is (#1032).
