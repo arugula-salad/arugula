@@ -697,15 +697,22 @@ class FakeSpeaker:
     def __init__(self, voice=None):
         self.voice = voice
         self.said = []
+        self.warmed = 0  # words made by `ready`, never said
         self.broken = None  # why `ready` says it can't speak
 
+    def _tone(self):
+        n = self.rate // 10
+        return b"".join(struct.pack("<h", int(3000 * math.sin(2 * math.pi * 440 * i / self.rate))) for i in range(n))
+
     async def ready(self):
+        """As Kokoro's: a word made and dropped."""
+        if self.broken is None and self._tone():
+            self.warmed += 1
         return self.broken
 
     async def pcm(self, text):
         self.said.append(text)
-        n = self.rate // 10
-        return b"".join(struct.pack("<h", int(3000 * math.sin(2 * math.pi * 440 * i / self.rate))) for i in range(n))
+        return self._tone()
 
 
 class SaySpeaker:
@@ -1997,9 +2004,10 @@ def _voice_tests():
 
     class Source:
         sample_rate = FakeSpeaker.rate
+        frames = 0
 
         async def capture_frame(self, frame):
-            pass
+            self.frames += 1
 
         async def wait_for_playout(self):
             pass
@@ -2026,6 +2034,11 @@ def _voice_tests():
         await speaking
         assert (old.said, t.speaker.said) == (["One."], ["Two."]), (old.said, t.speaker.said)
         assert t.speaker.voice == "kokoro:bm_george", "as `talker.start`'s speaker kind makes it"
+        # Its warm-up is made and dropped: nothing of it goes to the call.
+        frames = t.source.frames
+        assert await t.revoice("kokoro:am_michael") is True
+        assert t.speaker.warmed == 1 and t.speaker.said == [], "warmed, and nothing said"
+        assert t.source.frames == frames, "no audio on the call for a warm-up"
 
         # One that can't speak, or has none here: the old voice stays.
         now = t.speaker
