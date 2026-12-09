@@ -305,7 +305,8 @@ class Transcriber:
             line = {"kind": "line", "speaker": who, "name": name, "text": text, "at": at, "end": end}
             say({"type": "item", "item": line})
             if self.talker:
-                asyncio.ensure_future(self.talker.heard(who, name, text))
+                # When it started, so a follow-up counts from there (#2058).
+                asyncio.ensure_future(self.talker.heard(who, name, text, at=at))
             self.segment += 1
             try:
                 await self.room.local_participant.send_text(

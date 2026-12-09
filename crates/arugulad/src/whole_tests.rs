@@ -138,7 +138,8 @@ fn every_tool_a_recipe_names_is_granted() {
 /// recipe's notes file on another machine (#1927), and a wider grant's card
 /// that leaves session and machine out (#1988), its GitHub doorbells
 /// taking the zone (#1957), requests from a call (#2006), and what its
-/// talker couldn't handle live, posted to the call's thread (#2036).
+/// talker couldn't handle live, posted to the call's thread (#2036), which
+/// the call heard only "One sec." of (#2058).
 #[test]
 fn cos_prompt_is_unchanged() {
     use sha2::{Digest, Sha256};
@@ -146,7 +147,7 @@ fn cos_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("535839f3a516d4243f2cb4ab8f407ba6508b436e1e7214988f49a350e10bd38e", 49235)
+        ("cd8dc71b1640ce469715284efe661fbff5da05f59cecd37c5cf1d99184acd734", 49316)
     );
     let cos = arugula_proto::characters::by_recipe(arugulad_base::mcp::registry::CHIEF_OF_STAFF);
     assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));

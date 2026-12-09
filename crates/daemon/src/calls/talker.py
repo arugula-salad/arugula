@@ -32,12 +32,18 @@ the daemon hands it to the character's session in the call's thread;
 aren't made. What it can't handle live (those, a read that didn't answer
 it, a question its LLM says it'll put in the thread: `PROMISE`) it leaves
 to the session the same way (#2036): a `talker.act` with `later`, posted as
-"not handled live", and only then says `LATER`, or `ACT_FAILED` if it
-couldn't (`Talker.leave`). The LLM's own promise is never said.
-Its fixed lines are constants, together.
-When the session replies in the thread, the daemon sends `talker.say`
-{text}, and the talker says it at the next gap in the talk
-(`Talker.later`), never over anyone.
+"not handled live", and only then says `LATER` ("One sec."), or
+`ACT_FAILED` if it couldn't (`Talker.leave`). The LLM's own promise is
+never said, nor is the thread (#2058: "just say one sec, then give me the
+answer"). Its fixed lines are constants, together. When the session
+replies in the thread, the daemon sends `talker.say` {text}, and the
+talker says it at the next gap in the talk (`Talker.later`), never over
+anyone. Its own name is never said as a prefix ("Chief of staff: I'm
+listening", `unname`).
+
+It plays a soft two-note chime (`tone`, made here) when it joins the call
+and when it leaves it (#2058), on its own track, so people hear it come
+and go.
 
 The LLM and the speaker are each one of several (`llm_of`, `speaker_of`),
 with fakes for tests. Claude Code's CLI has no tools of its own, so there
@@ -66,7 +72,8 @@ import wave
 from concurrent.futures import ThreadPoolExecutor
 
 # The same speaker within this long after the talker answered them needn't
-# say its name again.
+# say its name again: a line they start inside it, however long it runs
+# (#2058).
 FOLLOWUP_S = 8.0
 # A turn that ends this soon after push-to-ask is let go still counts.
 PTT_GRACE_S = 1.5
@@ -95,13 +102,15 @@ FILLER_S = 0.7
 READ_WAIT_S = 4.0
 
 # What the talker says by itself, never the LLM: its only fixed lines.
-# Asked for more than it can do on a call, or a second tool call in a turn:
-# said once it's posted (`Talker.leave`), as the daemon's `SAY_LATER`.
-LATER = "I'll put that in the thread."
-# A hand-off the daemon didn't post, a left one too.
-ACT_FAILED = "I couldn't put that in the thread just now."
 # A read that's slow to answer.
 FILLER = "One sec."
+# Asked for more than it can do on a call, or a second tool call in a turn:
+# said once it's posted (`Talker.leave`), as the daemon's `SAY_HANDED`. The
+# session's answer is said when it comes (#2058: never "I'll put that in the
+# thread").
+LATER = FILLER
+# A hand-off the daemon didn't post, a left one too.
+ACT_FAILED = "I couldn't pass that on just now."
 # A read that failed or timed out.
 READ_FAILED = "I couldn't find that."
 # No model to answer with (`NoModel`): said once a call (#2054).
@@ -119,6 +128,21 @@ CLAUSE_WORDS = 4
 # Kokoro-82M, as mlx-audio loads it, and the voice when none is given.
 KOKORO_REPO = "prince-canuma/Kokoro-82M"
 KOKORO_VOICE = "af_heart"
+
+# Its join and leave chime (#2058): two soft notes, rising as it joins and
+# falling as it leaves, made here (`tone`) rather than shipped as files. E5
+# and A5, a fourth apart: short, quiet and unlike anyone's voice.
+TONE_NOTES = {"join": (659.25, 880.0), "leave": (880.0, 659.25)}
+# The second note starts this far in, and each rings this long.
+TONE_STEP_S = 0.12
+TONE_RING_S = 0.2
+# Its loudest, of full scale: well under a voice.
+TONE_LEVEL = 0.12
+# The join chime waits this long after its track is published, so people's
+# clients have it before it plays.
+TONE_DELAY_S = 0.6
+# The leave chime may take this long before it disconnects anyway.
+TONE_WAIT_S = 1.0
 
 # One thread for the Apple GPU: Whisper and Kokoro (both MLX) take turns
 # on it, never at once.
@@ -238,16 +262,19 @@ class Gate:
                     return False
         return True
 
-    def check(self, who, text):
+    def check(self, who, text, began=None):
         """Why the turn is for the talker (`push`, `name`, `follow`), or
-        None."""
+        None. `began` is when the speaker started the line, on `now`'s
+        clock: a follow-up counts from there, so a long one started inside
+        the window still does (#2058)."""
         if self.pushed(who):
             return "push"
         if self.elsewhere(text):
             return None
         if self.named(text):
             return "name"
-        if self.now() <= self.until.get(who, 0):
+        until = self.until.get(who, 0)
+        if self.now() <= until or (began is not None and began <= until):
             return "follow"
         return None
 
@@ -391,6 +418,24 @@ def says_no(sentence):
     """A sentence with NO in it ("NO", "Answer NO."): the LLM's no, which
     after words ends the reply. Nobody on a call says it in capitals."""
     return re.search(r"\bNO\b", sentence) is not None
+
+
+def unname(text, names):
+    """`text` without the talker's own name said as a prefix: "Chief of
+    staff: I'm listening" (#2058), as the call so far writes its lines
+    (`Chief (you): "…"`). And whether that's settled: False while `text`
+    is short enough to still become one."""
+    s = text.lstrip()
+    alts = "|".join(re.escape(n) for n in sorted({n for n in names if n}, key=len, reverse=True))
+    if not alts:
+        return text, True
+    m = re.match(rf"[*\s]*(?:{alts})(?:\s*\(you\))?[*\s]*:[*\s]*[\"“]?\s*", s, re.I)
+    if m:
+        return s[m.end() :], True
+    head = " ".join(re.sub(r"^[*\s]+", "", s).lower().split())
+    if any(f"{n.lower()}{you}:".startswith(head) for n in names if n for you in ("", " (you)")):
+        return text, False
+    return text, True
 
 
 # ---- the LLM: one streaming call, either NO or the reply ----
@@ -684,6 +729,24 @@ def llm_of(kind, prefix, claude=None):
 # ---- the speaker: text to 16-bit mono PCM ----
 
 
+def tone(kind, rate):
+    """The join or leave chime (`TONE_NOTES[kind]`) as 16-bit mono PCM at
+    `rate`: two soft notes, each a sine with a touch of its octave, a 5 ms
+    attack and a quick decay, faded to silence at its end so it never
+    clicks. Under 400 ms, at most `TONE_LEVEL`."""
+    first, second = TONE_NOTES[kind]
+    step, ring = int(rate * TONE_STEP_S), int(rate * TONE_RING_S)
+    attack, fade = rate * 0.005, rate * 0.03
+    out = [0.0] * (step + ring)
+    for start, f in ((0, first), (step, second)):
+        for i in range(ring):
+            env = min(1.0, i / attack) * math.exp(-12.0 * i / rate) * min(1.0, (ring - 1 - i) / fade)
+            w = 2 * math.pi * f * i / rate
+            out[start + i] += env * (math.sin(w) + 0.15 * math.sin(2 * w)) / 1.15
+    peak = max(abs(x) for x in out) or 1.0
+    return b"".join(struct.pack("<h", int(TONE_LEVEL * 32767 * x / peak)) for x in out)
+
+
 class FakeSpeaker:
     """For tests: a short tone per sentence."""
 
@@ -878,10 +941,17 @@ class Turn:
         self.kept.append(s)
         self.queue.put_nowait(s)
 
+    def fixed(self, s):
+        """Say one of the talker's fixed lines, unless this turn has said it
+        already: a filler, then a hand-off's "One sec.", is said once."""
+        if s not in self.kept:
+            self.add(s)
+
     async def stream(self, chunks, gated=True):
         """Say an LLM's reply as it streams: its tool calls. `gated`, it may
         start NO (`decide`): nothing is said, and none are."""
         said, buf, decided, calls = "", "", None if gated else True, []
+        named = False  # whether a leading name has been looked for (`unname`)
         async for chunk in chunks:
             if isinstance(chunk, dict):
                 calls.append(chunk)
@@ -898,6 +968,10 @@ class Turn:
                     continue
             if decided:
                 buf += chunk
+                if not named:
+                    buf, named = unname(buf, self.talker.names)
+                    if not named:
+                        continue
                 done, buf = sentences(buf)
                 if not done and not self.kept:
                     clause, buf = first_clause(buf)
@@ -907,7 +981,7 @@ class Turn:
         if decided is None:
             decided = decide(said + "   ") is True
         if decided:
-            self.put(buf)
+            self.put(buf if named else unname(buf, self.talker.names)[0])
         return [] if self.ended else calls
 
 
@@ -921,7 +995,8 @@ class Talker:
         self.owner = start.get("owner", "")
         self.tools = start.get("tools") or None
         self.llm, self.speaker, self.out = llm, speaker, out
-        self.gate = Gate([self.name, *start.get("names", [])], now=now)
+        self.names = [self.name, *start.get("names", [])]
+        self.gate = Gate(self.names, now=now)
         self.window = Window()  # the call so far (#2007)
         self.labels = {}  # a name on the call -> whose it is ({kind, id})
         self.speaking = None  # the reply being said
@@ -940,6 +1015,7 @@ class Talker:
         self.talking = set()  # who's mid-turn now
         self.last_voice = now()  # when someone last started or stopped
         self.no_model = False  # it said `NO_MODEL` on this call
+        self.chiming = None  # its join chime, until it has played
 
     # -- its own connection, to speak --
 
@@ -955,15 +1031,39 @@ class Talker:
                 track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
             )
             self.track_sid = pub.sid
+            self.chiming = asyncio.ensure_future(self.chime("join", TONE_DELAY_S))
         for part in (self.speaker, self.llm):
             warm = getattr(part, "warm", None)
             if warm:
                 warm()
 
+    async def chime(self, kind, after=0.0):
+        """Play its join or leave chime (`tone`) on its track, after `after`
+        seconds: nothing when it has no voice."""
+        if self.speaker is None or self.source is None:
+            return
+        if after:
+            await asyncio.sleep(after)
+        try:
+            await self.play(tone(kind, self.speaker.rate))
+            await self.source.wait_for_playout()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # a chime is never worth a failed join or leave
+            log(f"the {kind} chime didn't play: {e!r}")
+
     async def hang_up(self):
         """Off the call (`talker.stop`, or the call's end): stop talking
-        and disconnect. Not `leave`, which leaves a request to the thread."""
+        and disconnect, after its leave chime. Not `leave`, which leaves a
+        request to the thread."""
         self.barge()
+        if self.chiming is not None:
+            self.chiming.cancel()
+        if self.room is not None:
+            try:
+                await asyncio.wait_for(self.chime("leave"), TONE_WAIT_S)
+            except asyncio.TimeoutError:
+                log("the leave chime took too long: left anyway")
         close = getattr(self.llm, "close", None)
         if close:
             close()
@@ -1013,10 +1113,12 @@ class Talker:
         push = " [push-to-ask]" if why == "push" else ""
         return f'{self.window.render()}{CURRENT}, from {self.label(who, name)}:\n"{text}"{push}'
 
-    async def heard(self, who, name, text):
-        """A person's line, as the transcriber wrote it."""
+    async def heard(self, who, name, text, at=None):
+        """A person's line, as the transcriber wrote it: started at `at`
+        (ms since the epoch), when it knows."""
         self.gate.met(name)
-        why = self.gate.check(who.get("id", ""), text)
+        began = None if at is None else self.now() - max(0.0, (now_ms() - at) / 1000)
+        why = self.gate.check(who.get("id", ""), text, began)
         if not why:
             self.window.add(self.label(who, name), text)
             return
@@ -1038,7 +1140,7 @@ class Talker:
                     # The daemon's words, said as they are: its post keeps
                     # any promise in the words before it.
                     turn.left = True
-                    turn.add(await self.act(call.get("args") or {}))
+                    turn.fixed(await self.act(call.get("args") or {}))
                 else:
                     # The read keeps a promise before it ("Let me find
                     # out."); only one in its answer is left (#2037).
@@ -1049,7 +1151,7 @@ class Talker:
                     log(f"{len(rest)} more tool call(s) this turn: not made")
             if rest or (turn.promised and not turn.left):
                 turn.left = True
-                turn.add(await self.leave(text, unmade(rest)))
+                turn.fixed(await self.leave(text, unmade(rest)))
             if not turn.kept:
                 return
             turn.queue.put_nowait(None)
@@ -1080,10 +1182,6 @@ class Talker:
             while await queue.get() is not None:
                 pass
             return
-        from livekit import rtc
-
-        rate = self.speaker.rate
-        frame = rate // 50 * 2  # 20 ms, in bytes
         made = asyncio.Queue(maxsize=2)
 
         async def make():
@@ -1098,12 +1196,20 @@ class Talker:
                 if pcm and first:
                     first = False
                     log(f"first audio in {(time.monotonic() - self.turn_at) * 1000:.0f} ms")
-                for i in range(0, len(pcm), frame):
-                    chunk = pcm[i : i + frame].ljust(frame, b"\0")
-                    await self.source.capture_frame(rtc.AudioFrame(chunk, rate, 1, frame // 2))
+                await self.play(pcm)
             await self.source.wait_for_playout()
         finally:
             maker.cancel()
+
+    async def play(self, pcm):
+        """`pcm` onto its track, 20 ms at a time."""
+        from livekit import rtc
+
+        rate = self.speaker.rate
+        frame = rate // 50 * 2  # 20 ms, in bytes
+        for i in range(0, len(pcm), frame):
+            chunk = pcm[i : i + frame].ljust(frame, b"\0")
+            await self.source.capture_frame(rtc.AudioFrame(chunk, rate, 1, frame // 2))
 
     async def written(self, text, at):
         """Its line in the transcript, as the character's, and on the
@@ -1152,6 +1258,7 @@ class Talker:
     async def line(self, text):
         """Say `text` as it is, a sentence at a time, and write it: a fixed
         line, or the session's reply. Its caller holds `replying`."""
+        text = unname(text, self.names)[0]
         queue = asyncio.Queue()
         done, rest = sentences(text.strip() + " ")
         for s in done + ([rest.strip()] if rest.strip() else []):
@@ -1234,7 +1341,7 @@ class Talker:
             await asyncio.sleep(max(0.0, FILLER_S - (time.monotonic() - turn.t0)))
             if not turn.kept:
                 filled.append(FILLER)
-                turn.add(FILLER)
+                turn.fixed(FILLER)
 
         waiting = asyncio.ensure_future(filler())
         try:
@@ -1255,7 +1362,7 @@ class Talker:
                 # Nothing said, or only its promise: left to the thread.
                 what = f"Read {call.get('tool')} {json.dumps(call.get('args') or {})}: it didn't answer it."
                 turn.left = True
-                turn.add(await self.leave((self.turn or ({}, "", ""))[2], what))
+                turn.fixed(await self.leave((self.turn or ({}, "", ""))[2], what))
             return calls
         finally:
             waiting.cancel()
@@ -1320,6 +1427,10 @@ def _tests():
     assert g.check("b", "And the one after that?") is None, "someone else's follow-up needs the name"
     clock[0] += 4
     assert g.check("a", "And the one after that?") is None, "past the window"
+    # A follow-up started inside the window counts, however long it ran
+    # (#2058): Aaron's "only if the message finishes within that window".
+    assert g.check("a", "And the one after that, which ran long?", began=clock[0] - 2) == "follow"
+    assert g.check("a", "And the one after that?", began=clock[0] - 0.5) is None, "started past it"
     g.ptt("b", "down")
     assert g.check("b", "what's the plan") == "push"
     g.ptt("b", "up")
@@ -1355,6 +1466,20 @@ def _tests():
     ]:
         assert g.check("a", line) == "name", line
 
+    # Its own name is never said as a prefix (#2058).
+    names = ["Chief of staff", "Chief of staff", "Chief"]
+    for said, rest in [
+        ("Chief of staff: I'm listening. Go ahead.", "I'm listening. Go ahead."),
+        ("Chief of staff (you): \"I'm listening.", "I'm listening."),
+        ("chief: Yes, I can hear you.", "Yes, I can hear you."),
+        ("**Chief:** On it.", "On it."),
+    ]:
+        assert unname(said, names) == (rest, True), (said, unname(said, names))
+    for said in ["Chief of staff work is mostly notes.", "Chiefly, the export fix.", "Yes, I can hear you.", "Jake: said it's done."]:
+        assert unname(said, names) == (said, True), said
+    for said in ["Chi", "Chief of sta", "Chief (yo"]:
+        assert unname(said, names) == (said, False), "it may still be one"
+    _tone_tests()
     _cli_tests()
     _no_model_tests()
 
@@ -1471,6 +1596,13 @@ def _tests():
         # A follow-up inside the window reaches the LLM, which says NO.
         await t.heard(me, "Aaron", "Thanks, good.")
         assert len(t.llm.prompts) == 2 and len(said) == 1, "NO: nothing said"
+        # One started inside it and heard after it (a long line, #2058) does.
+        t.gate.until["acc_a"] = time.monotonic() - 3
+        await t.heard(me, "Aaron", "And the one after that?", at=now_ms() - 12_000)
+        assert len(t.llm.prompts) == 3, "started 12 s ago, inside the window"
+        await t.heard(me, "Aaron", "And the one after that?", at=now_ms() - 1_000)
+        assert len(t.llm.prompts) == 3, "started after it: not a follow-up"
+        t.llm.prompts.pop()
 
         # Every turn sees the whole call so far, not only the last few
         # lines (#2007): the first line, many lines later.
@@ -1517,6 +1649,14 @@ def _tests():
         await t.heard(me, "Aaron", "Chief, can you hear me?")
         assert said[-1]["item"]["text"] == "Yes, I can hear you.", said[-1]
         assert t.window.lines[-1] == 'Chief (you): "Yes, I can hear you."', t.window.lines
+        # Its name as a prefix, streamed in pieces, is never said (#2058).
+        t.llm = Says("Chief of staff: I'm listening, go ahead and finish your thought.")
+        await t.heard(me, "Aaron", "Chief, well, I'm wondering...")
+        assert said[-1]["item"]["text"] == "I'm listening, go ahead and finish your thought.", said[-1]
+        t.llm = Says("Chief (you): NO")
+        n, w = len(said), len(t.window.lines)
+        await t.heard(me, "Aaron", "Chief, never mind, that was for Jake.")
+        assert len(said) == n and len(t.window.lines) == w + 1, "a NO behind its name is a NO"
         # The first clause is said alone, then whole sentences.
         os.environ["ARUGULA_TALKER_FAKE_REPLY"] = "The export fix landed this morning, and Jake merged it. Anything else?"
         t.llm, pieces = FakeLlm(), []
@@ -1594,6 +1734,10 @@ def _tests():
         assert await task is True
         assert said[-1]["item"]["text"] == "Decision's in my notes. The card is up."
         assert t2.window.lines[-1] == 'Chief (you): "Decision\'s in my notes. The card is up."'
+        # The session's reply behind the talker's name: said without it.
+        clock[0] += 2
+        assert await t2.later("Chief: The card is up.", poll=0) is True
+        assert said[-1]["item"]["text"] == "The card is up.", said[-1]
         # With no gap in time, it's left to the thread.
         t2.barge("acc_j")
         task = asyncio.ensure_future(t2.later("Never said.", wait=1.0, poll=0))
@@ -1711,7 +1855,8 @@ def _tests():
         assert left[0]["reading"] == 'Read board_read {"board": "Voice calls"}: it didn\'t answer it.', left
         llm = Script([board], ["Aaron's line is a question. NO"])
         up, lines = await turn(llm, {"ok": True, "text": "x"}, after=0.05, filler=0.01)
-        assert lines == [f"{FILLER} {LATER}"], lines
+        assert lines == [FILLER], "the filler, then a post: \"One sec.\" once (#2058)"
+        assert [m["type"] for m in up].count("talker.act") == 1, up
         # One that says it'll put it in the thread: posted, then said.
         llm = Script([board], ["That's not on the board. ", "I'll put it in the thread for my session."])
         up, lines = await turn(llm, {"ok": True, "text": "x"})
@@ -1919,6 +2064,79 @@ def _cli_tests():
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+
+
+def _tone_tests():
+    """Its join and leave chime (#2058): short, quiet, click-free, rising
+    in and falling out, and played on its track as it joins and leaves."""
+    rate = FakeSpeaker.rate
+    for kind in TONE_NOTES:
+        pcm = tone(kind, rate)
+        x = struct.unpack(f"<{len(pcm) // 2}h", pcm)
+        assert len(x) / rate < 0.4, f"{kind}: {len(x) / rate:.3f} s"
+        peak = max(abs(v) for v in x)
+        assert 0.05 * 32767 < peak <= TONE_LEVEL * 32767 + 1, f"{kind}: quiet, never silent ({peak})"
+        assert abs(x[0]) < 100 and max(abs(v) for v in x[-int(rate * 0.005) :]) < 100, f"{kind}: no click at either end"
+
+        def pitch(a, b):  # by zero crossings
+            seg = x[int(a * rate) : int(b * rate)]
+            return sum(1 for p, q in zip(seg, seg[1:]) if p < 0 <= q) / (b - a)
+
+        early, late = pitch(0.01, 0.1), pitch(0.17, 0.27)
+        assert abs(early - TONE_NOTES[kind][0]) < 40 and abs(late - TONE_NOTES[kind][1]) < 40, (kind, early, late)
+    assert tone("join", rate) != tone("leave", rate)
+
+    # With the fake speaker: the join chime after the delay, the leave chime
+    # before it disconnects; and none with no voice.
+    import types
+
+    played = []
+
+    class Source:
+        def clear_queue(self):
+            pass
+
+        async def capture_frame(self, f):
+            played.append(f)
+
+        async def wait_for_playout(self):
+            played.append("playout")
+
+    class Room:
+        async def disconnect(self):
+            played.append("disconnect")
+
+    rtc = types.ModuleType("livekit.rtc")
+    rtc.AudioFrame = lambda data, rate, channels, n: bytes(data)
+    lk = types.ModuleType("livekit")
+    lk.rtc = rtc
+    saved = {k: sys.modules.get(k) for k in ("livekit", "livekit.rtc")}
+    sys.modules.update({"livekit": lk, "livekit.rtc": rtc})
+
+    async def run():
+        t = Talker({"name": "Chief"}, FakeLlm(), FakeSpeaker(), lambda m: None)
+        t.source, t.room = Source(), Room()
+        t.chiming = asyncio.ensure_future(t.chime("join", 0.01))
+        await t.chiming
+        assert b"".join(played[:-1]).rstrip(b"\0") == tone("join", rate).rstrip(b"\0") and played[-1] == "playout", "join"
+        played.clear()
+        await t.hang_up()
+        assert played[-1] == "disconnect" and played[-2] == "playout", played[-3:]
+        assert b"".join(played[:-2]).rstrip(b"\0") == tone("leave", rate).rstrip(b"\0"), "the leave chime, then off"
+        played.clear()
+        quiet = Talker({"name": "Chief"}, FakeLlm(), None, lambda m: None)
+        quiet.room = Room()
+        await quiet.hang_up()
+        assert played == ["disconnect"], "no voice, no chime"
+
+    try:
+        asyncio.run(run())
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
 
 
 def _no_model_tests():
