@@ -326,7 +326,7 @@ class Transcriber:
         await self.quiet()
         t = talking.Talker(
             start,
-            talking.llm_of(start.get("llm") or "auto", start.get("prefix") or ""),
+            talking.llm_of(start.get("llm") or "auto", start.get("prefix") or "", start.get("claude")),
             talking.speaker_of(start.get("speaker") or "auto", start.get("voice")),
             say,
         )

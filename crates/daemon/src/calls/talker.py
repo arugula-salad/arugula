@@ -122,10 +122,12 @@ KOKORO_VOICE = "af_heart"
 # on it, never at once.
 GPU = ThreadPoolExecutor(1, thread_name_prefix="gpu")
 
-# What Whisper makes of some names (from #1900's runs), and short forms.
+# What Whisper makes of some names (from #1900's runs), and short forms:
+# control names the chief of staff "Chief of staff", and people call it
+# "Chief" (#2054).
 SOUNDS_LIKE = {
     "chief": ["chiefs", "chief's", "cheap", "cheat", "chef"],
-    "chief of staff": ["cos"],
+    "chief of staff": ["cos", "chief"],
 }
 
 
@@ -162,15 +164,18 @@ class Gate:
         self.now = now
         self.phrases = []
         for n in names:
-            w = words(n or "")
-            if w and w not in self.phrases:
-                self.phrases.append(w)
-            for alt in SOUNDS_LIKE.get(" ".join(w), []):
-                if words(alt) not in self.phrases:
-                    self.phrases.append(words(alt))
+            self.hear(words(n or ""))
         self.until = {}  # speaker id -> follow-up window's end
         self.others = set()  # the first names of the people on the call
         self.held = {}  # speaker id -> [down, up]
+
+    def hear(self, w):
+        """A name, and what it sounds like or is short for, and theirs."""
+        if not w or w in self.phrases:
+            return
+        self.phrases.append(w)
+        for alt in SOUNDS_LIKE.get(" ".join(w), []):
+            self.hear(words(alt))
 
     def named(self, text):
         said = words(text)
@@ -513,6 +518,17 @@ async def text_tools(chunks):
         yield held
 
 
+def claude_of(given=None):
+    """Claude Code's `claude`: the daemon's (`talker.start`'s `claude`), on
+    `PATH`, or where its installer puts it. A daemon under launchd has only
+    the system's `PATH` (#2054). None when there's none."""
+    home = os.path.expanduser("~")
+    for p in [given, shutil.which("claude"), os.path.join(home, ".local/bin/claude"), os.path.join(home, ".claude/local/claude")]:
+        if p and os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
+
+
 class CliLlm:
     """Claude Code's `claude -p`, streaming, with no tools of its own (the
     talker's go by text, `text_tools`): one fresh process per turn, started
@@ -520,9 +536,12 @@ class CliLlm:
 
     name = "cli"
 
-    def __init__(self, prefix):
+    def __init__(self, prefix, claude=None):
+        found = claude_of(claude)
+        if not found:
+            log("no `claude` here: it can't answer")
         self.cmd = [
-            shutil.which("claude") or "claude",
+            found or "claude",
             "-p",
             "--model",
             "haiku",
@@ -580,7 +599,14 @@ class CliLlm:
                     if ev.get("type") == "content_block_delta" and ev["delta"].get("type") == "text_delta":
                         yield ev["delta"]["text"]
                 elif e.get("type") == "result":
+                    if e.get("is_error"):
+                        log(f"claude -p failed: {e.get('subtype')}")
                     return
+            try:
+                code = await asyncio.wait_for(p.wait(), 2)
+            except asyncio.TimeoutError:
+                code = None
+            log(f"claude -p ended with no answer (exit {code})")
         finally:
             if p.returncode is None:
                 p.kill()
@@ -622,16 +648,16 @@ class FakeLlm:
             yield out[i : i + 7]
 
 
-def llm_of(kind, prefix):
-    """`api` with a key in the environment, else Claude Code's CLI, unless
-    `kind` says which."""
+def llm_of(kind, prefix, claude=None):
+    """`api` with a key in the environment, else Claude Code's CLI (at
+    `claude`, the daemon's pick), unless `kind` says which."""
     if kind == "auto":
         kind = "api" if os.environ.get("ANTHROPIC_API_KEY") else "cli"
     if kind == "api":
         return ApiLlm(prefix)
     if kind == "fake":
         return FakeLlm(prefix)
-    return CliLlm(prefix)
+    return CliLlm(prefix, claude)
 
 
 # ---- the speaker: text to 16-bit mono PCM ----
@@ -1242,8 +1268,10 @@ def unmade(calls):
 
 def _tests():
     clock = [100.0]
-    g = Gate(["Chief", "Chief of staff"], now=lambda: clock[0])
-    assert g.check("a", "Chief, what's left on the board?") == "name"
+    # The names control and the template give it (#2054): never "Chief" alone.
+    g = Gate(["Chief of staff", "Chief of staff"], now=lambda: clock[0])
+    assert g.check("a", "Chief, what's left on the board?") == "name", "its short form"
+    assert g.check("a", "Chief of staff, are you there?") == "name"
     assert g.check("a", "Cheap, can you hear me?") == "name", "what Whisper makes of it"
     assert g.check("a", "The C.O.S. should run stand-up") == "name"
     assert g.check("a", "Can you take the oldest one, Jake?") is None
@@ -1263,7 +1291,7 @@ def _tests():
     assert g.check("b", "what's the plan") is None
     assert near("chief", "chiefs") and not near("chief", "thief s") and not near("cos", "cot")
     # A line said by name to someone else on the call isn't for it (#2031).
-    g = Gate(["Chief", "Chief of staff"], now=lambda: clock[0])
+    g = Gate(["Chief of staff", "Chief of staff"], now=lambda: clock[0])
     for n in ["Aaron Biller", "Jake", "Chief"]:
         g.met(n)
     assert g.others == {"aaron", "jake"}, g.others
@@ -1288,6 +1316,8 @@ def _tests():
         "Chief's, can you hear me, Aaron?",
     ]:
         assert g.check("a", line) == "name", line
+
+    _cli_tests()
 
     assert decide("") is None and decide("N") is None and decide("NO") is None
     assert decide("NO.") is False and decide("NO ") is False and decide("No") is None
@@ -1783,6 +1813,57 @@ def _tests():
     print("talker: ok")
 
 
+def _cli_tests():
+    """Claude Code's CLI is found where its installer puts it, under a
+    daemon's bare `PATH` (#2054: launchd's has no `~/.local/bin`), and its
+    answer streams."""
+    if os.name != "posix":
+        return
+    home = tempfile.mkdtemp()
+    bin_ = os.path.join(home, ".local", "bin")
+    os.makedirs(bin_)
+    claude = os.path.join(bin_, "claude")
+    with open(claude, "w") as f:
+        f.write(
+            "#!/bin/sh\nread line\n"
+            """echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"I hear you."}}}'\n"""
+            """echo '{"type":"result"}'\n"""
+        )
+    os.chmod(claude, 0o755)
+    saved = {k: os.environ.get(k) for k in ("HOME", "PATH")}
+    os.environ.update(HOME=home, PATH="/usr/bin:/bin:/usr/sbin:/sbin")
+    try:
+        assert claude_of() == claude, claude_of()
+        assert claude_of("/nowhere/claude") == claude, "a pick that isn't there falls back"
+        llm = llm_of("cli", "You're Chief.")
+        assert llm.cmd[0] == claude, llm.cmd
+
+        async def answer():
+            said = "".join([c async for c in llm.stream("Chief, can you hear me?")])
+            warm = await llm.next  # the next turn's, started ahead
+            warm.kill()
+            await warm.wait()
+            return said
+
+        assert asyncio.run(answer()) == "I hear you."
+        os.environ["HOME"] = tempfile.mkdtemp()
+        assert claude_of() is None and claude_of(claude) == claude, "the daemon's pick"
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def _gate(start):
+    """`talker.py gate`: which of `lines` the talker that `start` (a
+    `talker.start`) begins would take, and why: the daemon's tests check
+    its names against the gate (#2054)."""
+    t = Talker(start["start"], FakeLlm(), None, lambda m: None)
+    return [t.gate.check("a", line) for line in start["lines"]]
+
+
 def _methods_once(path):
     """Every class in `path` defines each method once: a second `def` of a
     name hides the first (#2038: two `leave`s, one never called)."""
@@ -1856,3 +1937,5 @@ def _worker_tests():
 
 if __name__ == "__main__" and sys.argv[1:] == ["test"]:
     _tests()
+if __name__ == "__main__" and sys.argv[1:] == ["gate"]:
+    print(json.dumps(_gate(json.load(sys.stdin))))

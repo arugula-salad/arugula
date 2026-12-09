@@ -474,7 +474,9 @@ async fn begin(app: &App, ask: &CallTalkAsk, people: Vec<Value>) -> Ready {
 }
 
 /// The worker's `talker.start`: the character's token (never a control
-/// credential), its names, its voice, its pack, and which LLM and speaker.
+/// credential), its names, its voice, its pack, and which LLM and speaker,
+/// with Claude Code's `claude` as the daemon finds it: under launchd the
+/// worker's `PATH` has no `~/.local/bin` (Arugula #2054).
 fn talker_start(
     ticket: &ChatCallTicket,
     template: &arugula_proto::characters::Template,
@@ -497,7 +499,15 @@ fn talker_start(
         "tools": pack["tools"],
         "llm": env("ARUGULA_TALKER_LLM"),
         "speaker": env("ARUGULA_TALKER_SPEAKER"),
+        "claude": summary::claude().to_string_lossy(),
     })
+}
+
+/// The worker's log for `room`'s call, beside it: one per room, so two
+/// calls at once don't write over each other's (Arugula #2054).
+fn log_name(room: &str) -> String {
+    let room: String = room.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
+    format!("transcriber-{room}.log")
 }
 
 /// One call's worker, start to end.
@@ -518,7 +528,7 @@ async fn run(
         .map_err(|e| format!("its token: {}", said(&e)))?;
     let ticket: ChatCallTicket = serde_json::from_value(ticket).map_err(|e| format!("its token: {e}"))?;
     let path = script(state).map_err(|e| format!("writing the worker: {e}"))?;
-    let log = std::fs::File::create(state.join("calls").join("transcriber.log")).ok();
+    let log = std::fs::File::create(state.join("calls").join(log_name(room))).ok();
     let mut child = tokio::process::Command::new(uv)
         .args(["run", "--quiet", "--script"])
         .arg(&path)
@@ -782,7 +792,8 @@ mod tests {
             room: "arugula-x".into(),
             token: "lk-character".into(),
             identity: "character:chr_1:00".into(),
-            name: "Chief".into(),
+            // What control names it: the chief of staff's title (#2054).
+            name: "Chief of staff".into(),
             expires_at: 1,
             transcribed: true,
         };
@@ -803,8 +814,9 @@ mod tests {
         assert_eq!(start["type"], "talker.start");
         assert_eq!(
             (&start["url"], &start["token"], &start["name"]),
-            (&json!("wss://lk.test"), &json!("lk-character"), &json!("Chief"))
+            (&json!("wss://lk.test"), &json!("lk-character"), &json!("Chief of staff"))
         );
+        assert_eq!(start["claude"], json!(summary::claude().to_string_lossy()), "found as the summary finds it");
         assert_eq!(start["names"], json!([template.title]));
         assert_eq!((&start["character"], &start["owner"]), (&json!("chr_1"), &json!("acc_a")));
         assert_eq!(start["voice"], template.voice_of(Some("kokoro:bm_george")));
@@ -837,6 +849,70 @@ mod tests {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    /// The talker the daemon starts hears its name as people say it: a
+    /// real `talker.start` for the chief of staff, through the talker's own
+    /// gate (#2054: "Chief, …" never passed, as its names were all "Chief
+    /// of staff" and the gate's tests used "Chief").
+    #[cfg(unix)]
+    #[test]
+    fn the_talker_hears_chief_by_the_names_it_is_started_with() {
+        use std::io::Write as _;
+        let Ok(out) = std::process::Command::new("python3").arg("-c").arg("pass").output() else { return };
+        if !out.status.success() {
+            return;
+        }
+        let ticket = ChatCallTicket {
+            url: "wss://lk.test".into(),
+            room: "arugula-x".into(),
+            token: "lk-character".into(),
+            identity: "character:chr_1:00".into(),
+            name: "Chief of staff".into(),
+            expires_at: 1,
+            transcribed: true,
+        };
+        let template = arugula_proto::characters::template("cos").expect("the chief of staff's template");
+        let ask = CallTalkAsk {
+            room: "ch_general".into(),
+            lease: "cwk_2".into(),
+            character: "chr_1".into(),
+            zone: "team:t".into(),
+            session: "Chief of staff".into(),
+            voice: None,
+            by: "acc_a".into(),
+            hint: vec![],
+            paused: None,
+        };
+        let start = talker_start(&ticket, template, &ask, "acc_a", &json!({}));
+        let lines = ["Chief, are you able to hear me?", "Chief of staff, what's left?", "Are you able to hear me?"];
+        let dir = std::env::temp_dir().join(format!("arugula-talker-gate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("talker.py");
+        std::fs::write(&path, TALKER).unwrap();
+        let mut child = std::process::Command::new("python3")
+            .arg(&path)
+            .arg("gate")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let ask = json!({ "start": start, "lines": lines }).to_string();
+        child.stdin.take().unwrap().write_all(ask.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let why: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(why, json!(["name", "name", null]), "{lines:?}");
+    }
+
+    /// Two calls at once each keep their own worker log.
+    #[test]
+    fn each_call_has_its_own_worker_log() {
+        assert_eq!(log_name("dm_6d9fe4bf438b64d4"), "transcriber-dm_6d9fe4bf438b64d4.log");
+        assert_ne!(log_name("ob_1"), log_name("ob_2"));
+        assert_eq!(log_name("../x"), "transcriber-x.log", "never a path");
     }
 
     /// The worker imports its talker from beside it.
