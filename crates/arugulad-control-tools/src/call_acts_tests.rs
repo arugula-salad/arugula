@@ -79,7 +79,7 @@ async fn the_owners_request_is_one_post_for_the_session_to_act_on() {
     let done = acts.answer_with(&f, &pack(), act("account", "acct_aaron", "Aaron"), true).await;
     assert!(done.ok, "{done:?}");
     assert_eq!((done.kind.as_str(), done.id.as_str(), done.seq), (ACT_DONE, "a1", Some(41)));
-    assert_eq!(done.say, SAY_OWNER);
+    assert_eq!(done.say, SAY_HANDED);
     let posted = f.posted.lock().unwrap().clone();
     assert_eq!(posted.len(), 1, "one hand-off");
     assert_eq!(posted[0].0, format!("/api/daemon/chat/rooms/{ROOM}/messages"), "in the call's room");
@@ -98,7 +98,7 @@ async fn anyone_elses_request_is_a_proposal_for_the_owners_card() {
     let f = Fake::default();
     let done = Acts::new("dust", "m_dust").answer_with(&f, &pack(), act("account", "acct_jake", "Jake"), true).await;
     assert!(done.ok);
-    assert_eq!(done.say, "I'll put that to Aaron to confirm on a card.");
+    assert_eq!(done.say, "Checking with Aaron on a card.");
     let t = text(&f, 0);
     assert!(t.contains("**Proposal from the call** · Jake, not your owner"), "{t}");
     assert!(t.contains("**Don't act on it.** Put it to Aaron on an approval card"), "{t}");
@@ -151,19 +151,19 @@ async fn an_owner_who_isnt_on_the_call_is_your_owner() {
     let mut p = pack();
     p.people.retain(|x| x.id != p.owner);
     let done = Acts::new("dust", "m_dust").answer_with(&f, &p, act("account", "acct_jake", "Jake"), true).await;
-    assert_eq!(done.say, "I'll put that to your owner to confirm on a card.");
+    assert_eq!(done.say, "Checking with your owner on a card.");
 }
 
-/// The talker's "I'll put that in the thread" is a post (#2036): one
-/// hand-off in the call's room, for the session to answer there, said only
-/// once it's in.
+/// What the talker leaves to the thread is a post (#2036): one hand-off in
+/// the call's room, for the session to answer there, and only once it's in
+/// does the call hear "One sec." (#2058), never about the thread.
 #[tokio::test]
 async fn what_the_talker_leaves_for_the_thread_is_posted() {
     let f = Fake::default();
     let acts = Acts::new("dust", "m_dust");
     let done = acts.answer_with(&f, &pack(), later("account", "acct_aaron", "Aaron"), true).await;
     assert!(done.ok, "{done:?}");
-    assert_eq!((done.say.as_str(), done.seq), (SAY_LATER, Some(41)));
+    assert_eq!((done.say.as_str(), done.seq), (SAY_HANDED, Some(41)));
     let posted = f.posted.lock().unwrap().clone();
     assert_eq!(posted.len(), 1, "one post");
     assert_eq!(posted[0].0, format!("/api/daemon/chat/rooms/{ROOM}/messages"), "in the call's room");
@@ -179,7 +179,7 @@ async fn what_the_talker_leaves_for_the_thread_is_posted() {
 
     // Anyone else's: answered, and anything to do goes to the owner's card.
     let done = acts.answer_with(&f, &pack(), later("account", "acct_jake", "Jake"), true).await;
-    assert_eq!(done.say, SAY_LATER, "the same line, whoever asked");
+    assert_eq!(done.say, SAY_HANDED, "the same line, whoever asked");
     let t = text(&f, 1);
     assert!(t.contains("**From the call, not handled live** · Jake, not your owner"), "{t}");
     assert!(t.contains("**don't act on**: put it to Aaron on an approval card"), "{t}");

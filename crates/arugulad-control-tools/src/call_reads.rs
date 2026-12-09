@@ -53,8 +53,8 @@ use crate::{
 /// speech's worth of facts, which keeps the talker's next turn quick.
 pub const READ_MAX_TOKENS: u32 = 800;
 
-/// How long a read may take before it's given up and the talker says it'll
-/// put the question in the thread.
+/// How long a read may take before it's given up and the talker leaves the
+/// question to the thread.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// How many of a thread's posts a read gives.

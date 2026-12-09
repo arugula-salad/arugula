@@ -313,7 +313,8 @@ class Transcriber:
             line = {"kind": "line", "speaker": who, "name": name, "text": text, "at": at, "end": end}
             say({"type": "item", "item": line})
             if self.talker:  # held until the speaker's turn is over (#2059)
-                self.talker.hear_line(who, name, text)
+                # From when it started, so a follow-up counts from there (#2058).
+                self.talker.hear_line(who, name, text, at=at)
             self.segment += 1
             try:
                 await self.room.local_participant.send_text(
