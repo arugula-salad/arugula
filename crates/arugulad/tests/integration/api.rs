@@ -767,12 +767,20 @@ fn prompting_and_answering_an_agent_need_the_owners_trust() {
         (format!("/api/blocks/{pane}/call/terminal"), json!({})),
         (format!("/api/blocks/{block}/call/approve"), json!({})),
         (format!("/api/blocks/{block}/call/continue"), json!({})),
-        (format!("/api/blocks/{block}/call/send"), json!({ "text": "x" })),
-        (format!("/api/blocks/{block}/call/followup"), json!({ "text": "x" })),
     ];
     for (path, body) in &calls {
         let got = as_friend(path, body);
         assert!(refused(&got), "untrusted: {path} {body}: {got:?}");
+    }
+    // A method an editor doesn't list is refused before anyone's trust is
+    // asked, the owner's too (#1796).
+    for name in ["send", "followup"] {
+        let path = format!("/api/blocks/{block}/call/{name}");
+        let want = format!("editor blocks have no method \"{name}\"");
+        let got = as_friend(&path, &json!({ "text": "x" }));
+        assert!(got.0 == 400 && got.1.contains(&want), "guest: {name}: {got:?}");
+        let got = d.raw("POST", &path, Some(json!({ "text": "x" })));
+        assert!(got.0 == 400 && got.1.contains(&want), "owner: {name}: {got:?}");
     }
     // Dismissing a card types nothing.
     let got = as_friend("/api/attention/act", &json!({ "pane": pane, "action": "dismiss" }));
