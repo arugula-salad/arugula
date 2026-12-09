@@ -29,6 +29,8 @@ let item: Record<string, any>;
 let runs: Record<string, any>[] = [];
 const writes: { route: string; auth: string; body?: any }[] = [];
 let notModified = 0;
+/** Arugula #1789: reviews a test adds to the fixture's. */
+let moreReviews: Record<string, unknown>[] = [];
 /** Arugula #1789: what GraphQL says stands before the merge, when a test sets it. */
 let gate: Record<string, unknown> | null = null;
 
@@ -86,7 +88,10 @@ test.beforeAll(async () => {
       if (p === `/pulls/${N}`) return answer(res, inm, item);
       if (p.endsWith("/check-runs")) return answer(res, inm, { total_count: runs.length, check_runs: runs });
       if (p.endsWith("/status")) return answer(res, inm, { state: "pending", total_count: 0, statuses: [] });
-      if (p === `/pulls/${N}/reviews`) return answer(res, inm, fixture("reviews.json"));
+      if (p === `/pulls/${N}/reviews`) return answer(res, inm, [...fixture("reviews.json"), ...moreReviews]);
+      // Arugula #1789: what changed since a review.
+      if (p.startsWith("/compare/"))
+        return answer(res, inm, { files: [{ filename: "internal/url.go", sha: "blob1", status: "modified", additions: 1, deletions: 0, changes: 1, patch: "@@ -11,1 +11,2 @@\n \treturn u.EscapedPath()\n+\t// since your review" }] });
       // Arugula #1789: the threads already on it, one on a line a later push changed.
       if (p === `/pulls/${N}/comments`)
         return answer(res, inm, [
@@ -328,6 +333,38 @@ test("a PR's file marked viewed folds and is counted, and can be unmarked", asyn
   await file.locator('[data-file-view="off"]').click();
   await expect(file).not.toHaveAttribute("data-viewed", "");
   await expect(el.locator("[data-files-viewed]")).toHaveCount(0);
+});
+
+// Arugula #1789: once you've reviewed, Files can show only what changed
+// since, to read (no comments there), and go back to all of it.
+test("a PR you reviewed shows what changed since your review", async ({ page }) => {
+  await reset(page);
+  moreReviews = [{ id: 77, user: { login: "jhgaylor" }, state: "COMMENTED", body: "", commit_id: "abc1234", submitted_at: "2026-10-03T00:00:00Z", html_url: "" }];
+  try {
+    const block = await page.evaluate(
+      ([api, repo, number]) =>
+        window.__arugula.client
+          .request("POST", "/api/blocks", { type: "forge", config: { provider: "github", api, repo, number }, local: true })
+          .then((r) => r.json<{ block: number }>())
+          .then((r) => r.block),
+      [origin, REPO, N] as const,
+    );
+    const el = page.locator(`[data-forge-block="${block}"]`);
+    await el.locator('[data-item-tab="files"]').click();
+    const scope = el.locator("[data-files-scope]");
+    await expect(scope).toBeVisible();
+    await scope.getByRole("radio", { name: "Since your review" }).click();
+    await expect(el.locator("[data-files-since]")).toBeVisible();
+    await expect(el.locator('[data-file="README.md"]')).toHaveCount(0);
+    const file = el.locator('[data-file="internal/url.go"]');
+    await expect(file).toContainText("since your review");
+    await expect(file.locator("[data-line-add]")).toHaveCount(0);
+    await expect(file.locator("[data-file-view]")).toHaveCount(0);
+    await scope.getByRole("radio", { name: "All changes" }).click();
+    await expect(el.locator('[data-file="README.md"]')).toBeVisible();
+  } finally {
+    moreReviews = [];
+  }
 });
 
 // Arugula #1800: a PR reviewed in place. Files shows the patch; a line's "+"

@@ -58,7 +58,8 @@
 //! `state`; and (#1800) `line_comment {path, line, side?, body}`, which
 //! holds a comment on a line of the diff (kept in config) until a person's
 //! next `review` sends it, `pending`, `unpend {id}`, and `files`, the PR's
-//! changed files as the diff block's hunks; and (Arugula #1789) `threads`,
+//! changed files as the diff block's hunks (`files {since}`: from that
+//! commit to the head, Arugula #1789); and (Arugula #1789) `threads`,
 //! its review comments, `reply {to, body}`, a person's reply in one, and
 //! `viewed {path, sha, on?}`, a file marked viewed at its blob. An agent's line comments go in
 //! its review draft (`comments`), never the held ones. There's no `approve`: on a block holding an ask that name
@@ -402,6 +403,12 @@ pub trait Adapter: Send + Sync {
     fn merge_queued<'a>(&'a self, repo: &'a str, number: u64) -> BoxFuture<'a, Result<Option<bool>, Error>> {
         let _ = (repo, number);
         Box::pin(async { Ok(None) })
+    }
+    /// What changed from one commit to another, file by file (Arugula
+    /// #1789: the changes since a review).
+    fn compare<'a>(&'a self, repo: &'a str, from: &'a str, to: &'a str) -> BoxFuture<'a, Result<PrFiles, Error>> {
+        let _ = (repo, from, to);
+        Box::pin(async { Err(Error::Http("this forge's changes between commits aren't read here yet".into())) })
     }
     /// A pull request's review threads (Arugula #1789).
     fn review_comments<'a>(&'a self, repo: &'a str, number: u64) -> BoxFuture<'a, Result<ReviewThreads, Error>> {
@@ -1494,10 +1501,20 @@ impl ForgeBlock {
     }
 
     /// `files`: what the PR changes, read from the forge.
-    async fn files(&self) -> Result<Value, String> {
+    /// With `since` (a commit, Arugula #1789), what changed from it to the
+    /// head: the changes since the person's last review.
+    async fn files(&self, args: Value) -> Result<Value, String> {
         let a = self.connect().await?;
         let (repo, number) = self.repo();
-        to_value(a.files(&repo, number).await.map_err(|e| e.to_string())?)
+        let since = args["since"].as_str().filter(|s| !s.is_empty());
+        let Some(since) = since else {
+            return to_value(a.files(&repo, number).await.map_err(|e| e.to_string())?);
+        };
+        if !(7..=64).contains(&since.len()) || !since.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("since is a commit's sha, not {since:?}"));
+        }
+        let head = self.head().ok_or("its head isn't read yet: refresh, then ask again")?;
+        to_value(a.compare(&repo, since, &head).await.map_err(|e| e.to_string())?)
     }
 
     /// `threads`: the PR's review comments, for its Files (Arugula #1789).
@@ -2621,7 +2638,7 @@ impl Block for ForgeBlock {
                 let pending = self.config.lock().unwrap().pending.clone();
                 Box::pin(async move { to_value(PendingList { pending }) })
             }
-            "files" => Box::pin(async move { me.ok_or("closed")?.files().await }),
+            "files" => Box::pin(async move { me.ok_or("closed")?.files(args).await }),
             "threads" => Box::pin(async move { me.ok_or("closed")?.threads().await }),
             "viewed" => Box::pin(async move { me.ok_or("closed")?.viewed(args) }),
             "reply" => Box::pin(async move { me.ok_or("closed")?.reply(args, by).await }),

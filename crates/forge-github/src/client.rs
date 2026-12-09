@@ -631,6 +631,15 @@ impl<T: TokenSource> Github<T> {
         Ok(PrFiles { files, truncated: true })
     }
 
+    /// What changed from `from` to `to`, file by file (Arugula #1789: a
+    /// PR's changes since a review): `compare/FROM...TO`, whose files are
+    /// `pulls/N/files`' shape. GitHub lists at most 300 of them.
+    pub async fn compare_files(&self, repo: &str, from: &str, to: &str) -> Result<PrFiles, Error> {
+        let v = self.get(repo, &format!("repos/{repo}/compare/{from}...{to}")).await?;
+        let list = v["files"].as_array().cloned().unwrap_or_default();
+        Ok(PrFiles { truncated: list.len() >= FILES_MAX, files: list.iter().map(crate::parse::pr_file).collect() })
+    }
+
     /// A pull request's review comments, oldest first (Arugula #1789):
     /// `pulls/N/comments`, at most [`FILES_MAX`] of them.
     pub async fn review_comments(&self, repo: &str, number: u64) -> Result<ReviewThreads, Error> {

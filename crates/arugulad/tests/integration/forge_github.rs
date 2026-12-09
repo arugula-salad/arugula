@@ -325,6 +325,20 @@ async fn review_comments(State(f): State<Fake>, h: HeaderMap) -> Response {
     answer(&f, "review_comments", &h, list, None)
 }
 
+/// Arugula #1789: what changed from a commit to the head.
+async fn compare(
+    State(f): State<Fake>,
+    h: HeaderMap,
+    UrlPath((_, _, range)): UrlPath<(String, String, String)>,
+) -> Response {
+    let Some((from, to)) = range.split_once("...") else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "message": "Not Found" }))).into_response();
+    };
+    let files = json!([{ "filename": "src/a.rs", "sha": "blob9", "status": "modified", "additions": 1, "deletions": 0,
+        "changes": 1, "patch": format!("@@ -2,1 +2,2 @@\n     2\n+    // since {from} to {to}\n") }]);
+    answer(&f, "compare", &h, json!({ "files": files }), None)
+}
+
 /// Arugula #1789: a reply in a review thread.
 async fn reply(
     State(f): State<Fake>,
@@ -472,6 +486,7 @@ impl Hub {
                 .route(&format!("{p}/pulls/{{n}}/merge"), put(merge))
                 .route(&format!("{p}/pulls/{{n}}/files"), get(files))
                 .route(&format!("{p}/pulls/{{n}}/comments"), get(review_comments))
+                .route(&format!("{p}/compare/{{range}}"), get(compare))
                 .route(&format!("{p}/pulls/{{n}}/comments/{{id}}/replies"), post(reply))
                 .route(&format!("{p}/commits/{{sha}}/check-runs"), get(check_runs))
                 .route(&format!("{p}/commits/{{sha}}/status"), get(status))
@@ -795,6 +810,29 @@ fn review_threads_and_a_persons_reply() {
     let w = hub.f.writes();
     assert_eq!(w.len(), 1);
     assert_eq!((w[0].0.as_str(), &w[0].1), ("reply", &json!({ "pr": N, "to": 71, "body": "fixed in the next push" })));
+}
+
+/// Arugula #1789: `files {since}` is what changed from that commit to the
+/// head, read through `compare`; a `since` that isn't a sha is refused.
+#[test]
+fn files_since_a_review() {
+    let dir = scratch("files-since");
+    let hub = Hub::start(&dir, "someone", &[], &[]);
+    let d = hub.daemon();
+    let block = open_pr(&d);
+    read(&d, block);
+    let head = d.state(block)["pr"]["item"]["head"]["sha"].as_str().unwrap().to_owned();
+    let f = d.call(block, "files", json!({ "since": "abc1234" }));
+    assert_eq!(
+        (f["files"][0]["path"].as_str(), f["files"][0]["sha"].as_str()),
+        (Some("src/a.rs"), Some("blob9")),
+        "{f}"
+    );
+    let added = f["files"][0]["hunks"][0]["lines"][1][3].as_str().unwrap();
+    assert_eq!(added, format!("    // since abc1234 to {head}"));
+    let (status, body) = d.raw("POST", &format!("/api/blocks/{block}/call/files"), Some(json!({ "since": "../../x" })));
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("a commit's sha"), "{body}");
 }
 
 /// #1800: a person's line comments wait on the block (and through a
