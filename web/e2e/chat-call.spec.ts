@@ -462,14 +462,14 @@ test("a character on the call: its owner adds it, everyone sees it, push-to-ask 
   const ask = bar(jake).locator("[data-call-ask]");
   const looks = () => ask.evaluate((b) => getComputedStyle(b).backgroundColor);
   await expect(ask).toHaveAccessibleName("Hold to ask Chief");
-  await expect(ask).toHaveText("Hold to ask Chief", { useInnerText: true });
+  await expect(ask).toHaveText("Hold to ask Chief");
   await ask.hover();
   const hovered = await looks();
   await jake.mouse.down();
   await expect(ask).toHaveAttribute("data-call-ask", "held");
   await expect(ask).toHaveAttribute("aria-pressed", "true");
   await expect(ask).toHaveAccessibleName("Listening…");
-  await expect(ask).toHaveText("Listening…", { useInnerText: true });
+  await expect(ask).toHaveText("Listening…");
   expect(await looks()).not.toBe(hovered);
   await jake.mouse.up();
   await expect(ask).toHaveAttribute("aria-pressed", "false");

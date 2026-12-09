@@ -213,7 +213,7 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           {on && <AddCharacter call={call} act={act} />}
           {on && character && call.transcriber && !call.transcriber.pausedBy && (
             <Button
-              class="chat-call-ask"
+              kind={call.asking ? "primary" : "plain"}
               aria-pressed={call.asking}
               title={`While you hold it, what you say is for ${character.name}`}
               data-call-ask={call.asking ? "held" : "up"}
@@ -224,12 +224,9 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
               onKeyUp={(e) => (e.key === " " || e.key === "Enter") && (e.preventDefault(), void setAsking(false))}
               onBlur={() => call.asking && void setAsking(false)}
             >
-              {/* Held, it's pressed and says so (Arugula #2054); both labels
-                  share one cell, so it never shrinks out from under you. */}
-              <span class="chat-call-ask-label">
-                <span>Hold to ask {character.name}</span>
-                <span>Listening…</span>
-              </span>
+              {/* Held, it's lit and says so (Arugula #2054); the pointer's
+                  capture keeps it held as its label changes width. */}
+              {call.asking ? "Listening…" : `Hold to ask ${character.name}`}
             </Button>
           )}
           {on && call.transcriber && (

@@ -296,21 +296,6 @@
 .chat-call-actions {
   margin-left: auto;
 }
-/* Push-to-ask held: pressed as the bars' toggles are; its labels share a cell (#2054). */
-.chat-call-ask[aria-pressed="true"] {
-  background: var(--on-fill);
-  color: var(--accent);
-}
-.chat-call-ask-label {
-  display: inline-grid;
-}
-.chat-call-ask-label > span {
-  grid-area: 1 / 1;
-}
-.chat-call-ask[aria-pressed="true"] .chat-call-ask-label > :first-child,
-.chat-call-ask:not([aria-pressed="true"]) .chat-call-ask-label > :last-child {
-  visibility: hidden;
-}
 .chat-call-dock {
   position: fixed;
   z-index: 40;
