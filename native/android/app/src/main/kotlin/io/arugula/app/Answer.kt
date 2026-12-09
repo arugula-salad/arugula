@@ -102,7 +102,9 @@ fun NeedAnswer(need: Need, api: Api, model: HomeModel, inbox: InboxModel? = null
                     if (a.options.isEmpty()) {
                         Own("Your answer", !busy) { text -> submit { answer(JSONObject().put("text", text))(); "Answered" } }
                     } else {
-                        Choices(a.options, !busy) { c -> submit { answer(JSONObject().put("option", c))(); c } }
+                        Choices(a.options, !busy, other = { text -> submit { answer(JSONObject().put("text", text))(); "Answered" } }) { c ->
+                            submit { answer(JSONObject().put("option", c))(); c }
+                        }
                     }
                 }
             }
@@ -143,7 +145,7 @@ private fun Hosted(v: SessionView, enabled: Boolean, send: (Pair<JSONObject, Str
                 send(a to label)
             }
         }
-        v.options.isNotEmpty() -> Choices(v.options, enabled) { c -> send(answer(c) to c) }
+        v.options.isNotEmpty() -> Choices(v.options, enabled, other = { text -> send(answer(text) to "Answered") }) { c -> send(answer(c) to c) }
         else -> Own("Your answer", enabled) { text -> send(answer(text) to "Answered") }
     }
 }
@@ -154,11 +156,19 @@ fun optionLabel(id: String): String {
     return if (w.isEmpty()) id else w.replaceFirstChar { it.uppercase() }
 }
 
-/** A button per choice, the first one prominent unless [primary] is off (an approval starts work: no default, Arugula #1593). */
+/**
+ * A button per choice, the first one prominent unless [primary] is off (an approval starts work: no default, Arugula #1593).
+ * With [other], a question's choices end with "Something else…", which opens the asker's own words (Arugula #2048).
+ */
 @Composable
-internal fun Choices(all: List<String>, enabled: Boolean, primary: Boolean = true, pick: (String) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        all.forEachIndexed { i, c -> AnswerButton(c, Modifier.testTag("answer-$c"), primary = primary && i == 0, enabled = enabled) { pick(c) } }
+internal fun Choices(all: List<String>, enabled: Boolean, primary: Boolean = true, other: ((String) -> Unit)? = null, pick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            all.forEachIndexed { i, c -> AnswerButton(c, Modifier.testTag("answer-$c"), primary = primary && i == 0, enabled = enabled) { pick(c) } }
+            if (other != null) AnswerButton("Something else…", Modifier.testTag("answer-other"), primary = open, enabled = enabled) { open = !open }
+        }
+        if (open && other != null) Own("Your answer", enabled, other)
     }
 }
 
@@ -176,20 +186,39 @@ internal fun Own(prompt: String, enabled: Boolean, send: (String) -> Unit) {
 @Composable
 private fun Questions(qs: List<PaneRow.Question>, enabled: Boolean, send: (JSONObject) -> Unit) {
     if (qs.size == 1 && !qs[0].multiSelect) {
-        Choices(qs[0].options.map { it.label }, enabled) { c -> send(JSONObject().put("question_0", c)) }
+        // Words alone are the answer: the daemon reads question_0_custom without a question_0.
+        Choices(qs[0].options.map { it.label }, enabled, other = { text -> send(JSONObject().put("question_0_custom", text)) }) { c ->
+            send(JSONObject().put("question_0", c))
+        }
         return
     }
     val picks = remember { mutableStateMapOf<Int, String>() }
+    // Questions answered in words instead of a pick, as question_<n>_custom.
+    val others = remember { mutableStateMapOf<Int, String>() }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         qs.forEachIndexed { n, q ->
             Text(q.header ?: q.question, style = Face.mono(11.sp, FontWeight.Bold), color = Palette.dim)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (o in q.options) AnswerButton(o.label, primary = picks[n] == o.label, enabled = enabled) { picks[n] = o.label }
+                for (o in q.options) AnswerButton(o.label, primary = picks[n] == o.label, enabled = enabled) {
+                    picks[n] = o.label
+                    others.remove(n)
+                }
+                AnswerButton("Something else…", Modifier.testTag("answer-other-$n"), primary = n in others, enabled = enabled) {
+                    picks.remove(n)
+                    if (others.remove(n) == null) others[n] = ""
+                }
+            }
+            if (n in others) {
+                OutlinedTextField(
+                    others[n].orEmpty(), { others[n] = it }, Modifier.fillMaxWidth().testTag("answer-words-$n"),
+                    placeholder = { Text("Your answer") }, singleLine = true, textStyle = Face.ui(14.sp),
+                )
             }
         }
-        AnswerButton("Send", Modifier.testTag("answer-send"), primary = true, enabled = enabled && picks.size == qs.size) {
+        AnswerButton("Send", Modifier.testTag("answer-send"), primary = true, enabled = enabled && qs.indices.all { n -> n in picks || !others[n].isNullOrBlank() }) {
             val content = JSONObject()
             for ((n, c) in picks) content.put("question_$n", if (qs[n].multiSelect) JSONArray().put(c) else c)
+            for ((n, t) in others) content.put("question_${n}_custom", t.trim())
             send(content)
         }
     }

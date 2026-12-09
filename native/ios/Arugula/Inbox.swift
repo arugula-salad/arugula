@@ -563,6 +563,8 @@ private struct ItemAnswer: View {
     @State private var busy = false
     @State private var problem: String?
     @State private var words = ""
+    /// "Something else…" is open: the reader's own words instead of an option.
+    @State private var other = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -594,7 +596,10 @@ private struct ItemAnswer: View {
                         return "Answered"
                     }
                 } else {
-                    choices(options) { c in
+                    choices(options, other: { text in
+                        _ = try await control.call("POST", "/api/boards/\(board)/asks/\(ask)/answer", body: ["text": text])
+                        return "Answered"
+                    }) { c in
                         _ = try await control.call("POST", "/api/boards/\(board)/asks/\(ask)/answer", body: ["option": c])
                         return c
                     }
@@ -611,13 +616,25 @@ private struct ItemAnswer: View {
         }
     }
 
-    /// A button per choice, the first one prominent.
-    private func choices(_ all: [String], primary: Bool = true, _ send: @escaping (String) async throws -> String) -> some View {
-        FlowRow(spacing: 6) {
-            ForEach(Array(all.enumerated()), id: \.offset) { i, c in
-                Button(c) { run { try await send(c) } }
-                    .buttonStyle(AnswerButton(primary: primary && i == 0))
-                    .accessibilityIdentifier("answer-\(c)")
+    /// A button per choice, the first one prominent. A question's choices
+    /// end with "Something else…", which opens the reader's own words
+    /// (Arugula #2048); an approval's don't.
+    private func choices(_ all: [String], primary: Bool = true, other typed: ((String) async throws -> String)? = nil, _ send: @escaping (String) async throws -> String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            FlowRow(spacing: 6) {
+                ForEach(Array(all.enumerated()), id: \.offset) { i, c in
+                    Button(c) { run { try await send(c) } }
+                        .buttonStyle(AnswerButton(primary: primary && i == 0))
+                        .accessibilityIdentifier("answer-\(c)")
+                }
+                if typed != nil {
+                    Button("Something else…") { other.toggle() }
+                        .buttonStyle(AnswerButton(primary: other))
+                        .accessibilityIdentifier("answer-other")
+                }
+            }
+            if other, let typed {
+                own(typed)
             }
         }
     }
