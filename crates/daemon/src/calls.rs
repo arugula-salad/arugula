@@ -490,7 +490,7 @@ fn talker_start(
         "url": ticket.url,
         "token": ticket.token,
         "name": ticket.name,
-        "names": [template.title],
+        "names": [&template.title, &template.spoken],
         "character": ask.character,
         "owner": owner,
         "voice": template.voice_of(ask.voice.as_deref()),
@@ -817,7 +817,7 @@ mod tests {
             (&json!("wss://lk.test"), &json!("lk-character"), &json!("Chief of staff"))
         );
         assert_eq!(start["claude"], json!(summary::claude().to_string_lossy()), "found as the summary finds it");
-        assert_eq!(start["names"], json!([template.title]));
+        assert_eq!(start["names"], json!(["Chief of staff", "Chief"]), "its title and the name it's called by");
         assert_eq!((&start["character"], &start["owner"]), (&json!("chr_1"), &json!("acc_a")));
         assert_eq!(start["voice"], template.voice_of(Some("kokoro:bm_george")));
         assert_eq!((&start["prefix"], &start["tools"]), (&pack["prefix"], &pack["tools"]));
@@ -851,18 +851,16 @@ mod tests {
         );
     }
 
-    /// The talker the daemon starts hears its name as people say it: a
-    /// real `talker.start` for the chief of staff, through the talker's own
-    /// gate (#2054: "Chief, …" never passed, as its names were all "Chief
-    /// of staff" and the gate's tests used "Chief").
+    /// What the talker a real `talker.start` for the chief of staff begins
+    /// says to `lines`, each its owner's (`talker.py talk`), with its
+    /// environment cleared but a bare `PATH`, as launchd runs the daemon,
+    /// and `home` (#2054). `claude`: what the daemon passes as it.
     #[cfg(unix)]
-    #[test]
-    fn the_talker_hears_chief_by_the_names_it_is_started_with() {
+    fn talk(home: &Path, claude: &str, lines: &[&str]) -> Option<Vec<String>> {
         use std::io::Write as _;
-        let Ok(out) = std::process::Command::new("python3").arg("-c").arg("pass").output() else { return };
-        if !out.status.success() {
-            return;
-        }
+        let python = ["/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"]
+            .into_iter()
+            .find(|p| Path::new(p).is_file())?;
         let ticket = ChatCallTicket {
             url: "wss://lk.test".into(),
             room: "arugula-x".into(),
@@ -884,15 +882,16 @@ mod tests {
             hint: vec![],
             paused: None,
         };
-        let start = talker_start(&ticket, template, &ask, "acc_a", &json!({}));
-        let lines = ["Chief, are you able to hear me?", "Chief of staff, what's left?", "Are you able to hear me?"];
-        let dir = std::env::temp_dir().join(format!("arugula-talker-gate-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("talker.py");
+        let mut start = talker_start(&ticket, template, &ask, "acc_a", &json!({ "prefix": "You're Chief." }));
+        start["claude"] = json!(claude);
+        let path = home.join("talker.py");
         std::fs::write(&path, TALKER).unwrap();
-        let mut child = std::process::Command::new("python3")
+        let mut child = std::process::Command::new(python)
             .arg(&path)
-            .arg("gate")
+            .arg("talk")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .env("HOME", home)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -901,10 +900,58 @@ mod tests {
         let ask = json!({ "start": start, "lines": lines }).to_string();
         child.stdin.take().unwrap().write_all(ask.as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        let why: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(why, json!(["name", "name", null]), "{lines:?}");
+        let said: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+        Some(said.iter().filter_map(|m| m["item"]["text"].as_str().map(String::from)).collect())
+    }
+
+    /// A stand-in for Claude Code's `claude -p`: one streamed answer.
+    #[cfg(unix)]
+    fn fake_claude(path: &Path) {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let delta = json!({ "type": "stream_event", "event": { "type": "content_block_delta",
+            "delta": { "type": "text_delta", "text": "I hear you." } } });
+        std::fs::write(path, format!("#!/bin/sh\nread line\necho '{delta}'\necho '{{\"type\":\"result\"}}'\n"))
+            .unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// The talker the daemon starts answers "Chief, …" end to end (#2054):
+    /// with control's and the template's real names, under launchd's bare
+    /// `PATH`, by the `claude` the daemon passes or where its installer puts
+    /// it; and a line not said to it gets no answer.
+    #[cfg(unix)]
+    #[test]
+    fn the_talker_answers_chief_under_a_bare_path() {
+        let lines = ["Are you able to hear me?", "Chief, are you able to hear me?"];
+        let dir = std::env::temp_dir().join(format!("arugula-talk-{}", std::process::id()));
+        // The daemon's pick, with nothing in the talker's home.
+        let pick = dir.join("bin").join("claude");
+        fake_claude(&pick);
+        let home = dir.join("a");
+        std::fs::create_dir_all(&home).unwrap();
+        let Some(said) = talk(&home, &pick.to_string_lossy(), &lines) else { return };
+        assert_eq!(said, ["I hear you."], "the daemon's claude");
+        // None found by the daemon (it passes the bare name): the installer's place.
+        let home = dir.join("b");
+        fake_claude(&home.join(".local/bin/claude"));
+        let said = talk(&home, "claude", &lines).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(said, ["I hear you."], "~/.local/bin/claude");
+    }
+
+    /// With no `claude` anywhere, the talker says so once on the call,
+    /// never nothing (#2054).
+    #[cfg(unix)]
+    #[test]
+    fn the_talker_says_once_when_it_has_no_model() {
+        let home = std::env::temp_dir().join(format!("arugula-talk-none-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let said = talk(&home, "claude", &["Chief, can you hear me?", "Chief, are you there?"]);
+        let _ = std::fs::remove_dir_all(&home);
+        let Some(said) = said else { return };
+        assert_eq!(said, ["I can't think right now, my model isn't set up on this machine."]);
     }
 
     /// Two calls at once each keep their own worker log.

@@ -36,6 +36,11 @@ pub struct Template {
     /// out.
     #[serde(default)]
     pub handle: String,
+    /// The name people call a character of it by on a call ("Chief"):
+    /// its talker hears it as well as its title (Arugula #2054, spike
+    /// #1900). Its title when left out.
+    #[serde(default)]
+    pub spoken: String,
     /// What it does, in a line: the Overview's empty tab says it.
     pub about: String,
     /// The name `start_agent {recipe}` starts it by, from before
@@ -136,6 +141,9 @@ impl Template {
         t.body = &rest[end + "\n---\n".len()..];
         if t.handle.is_empty() {
             t.handle = t.word.clone();
+        }
+        if t.spoken.is_empty() {
+            t.spoken = t.title.clone();
         }
         t.voice = voice(&t.voice).map_err(|e| format!("its voice: {e}"))?;
         Ok(t)
@@ -309,11 +317,23 @@ mod tests {
         assert_eq!(recipes.len(), named, "a recipe name is taken twice");
     }
 
+    /// A template's talker is called by its title unless it names a
+    /// shorter `spoken`: no rule takes a title's first word (#2054).
+    #[test]
+    fn a_template_is_called_by_its_title_unless_it_says() {
+        let t = Template::parse(
+            "---\nword: scout\ntitle: Research lead\nabout: Reads.\ntools: []\nvoice: kokoro:af_heart\n---\nRead.",
+        )
+        .unwrap();
+        assert_eq!(t.spoken, "Research lead");
+    }
+
     /// The CoS's facts, as the code that reads them today has them.
     #[test]
     fn the_chief_of_staff_is_the_first_template() {
         let c = cos();
         assert_eq!((c.title.as_str(), c.handle.as_str()), ("Chief of staff", "cos"));
+        assert_eq!(c.spoken, "Chief", "what people call it on a call (#1900)");
         assert_eq!(by_recipe(" chief-of-staff "), Some(c));
         assert_eq!(by_recipe("cos"), None, "`recipe: cos` isn't a start's yet");
         assert_eq!(c.owner, [Owner::Person]);

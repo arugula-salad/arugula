@@ -104,6 +104,8 @@ ACT_FAILED = "I couldn't put that in the thread just now."
 FILLER = "One sec."
 # A read that failed or timed out.
 READ_FAILED = "I couldn't find that."
+# No model to answer with (`NoModel`): said once a call (#2054).
+NO_MODEL = "I can't think right now, my model isn't set up on this machine."
 # A gap in the talk, for the session's reply: nobody talking for this long.
 GAP_S = 1.0
 # How long a reply waits for a gap before it's left to the thread.
@@ -122,12 +124,12 @@ KOKORO_VOICE = "af_heart"
 # on it, never at once.
 GPU = ThreadPoolExecutor(1, thread_name_prefix="gpu")
 
-# What Whisper makes of some names (from #1900's runs), and short forms:
-# control names the chief of staff "Chief of staff", and people call it
-# "Chief" (#2054).
+# What Whisper makes of some names (from #1900's runs), and short forms.
+# The name people call it by ("Chief") is its template's `spoken`, among
+# `talker.start`'s names (#2054).
 SOUNDS_LIKE = {
     "chief": ["chiefs", "chief's", "cheap", "cheat", "chef"],
-    "chief of staff": ["cos", "chief"],
+    "chief of staff": ["cos"],
 }
 
 
@@ -394,6 +396,12 @@ def says_no(sentence):
 # ---- the LLM: one streaming call, either NO or the reply ----
 
 
+class NoModel(Exception):
+    """No model answered: there's no `claude`, it or the API refused (no
+    login, no key), or it ended with no answer. The talker says `NO_MODEL`
+    once a call instead of nothing (#2054)."""
+
+
 class ApiLlm:
     """Anthropic's API, with the pack as a cached system prompt."""
 
@@ -407,6 +415,15 @@ class ApiLlm:
         self.model = model
 
     async def stream(self, prompt, tools=None):
+        import anthropic
+
+        try:
+            async for c in self._stream(prompt, tools):
+                yield c
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError, anthropic.NotFoundError, anthropic.APIConnectionError) as e:
+            raise NoModel(type(e).__name__) from e
+
+    async def _stream(self, prompt, tools):
         kw = {"tools": tools} if tools else {}
         async with self.client.messages.stream(
             model=self.model,
@@ -583,7 +600,11 @@ class CliLlm:
     async def _stream(self, prompt):
         if self.next is None:
             self.warm()
-        p = await self.next
+        try:
+            p = await self.next
+        except OSError as e:  # no `claude`, or not one it may run
+            self.next = None
+            raise NoModel(f"claude: {e.strerror or e}") from e
         self.warm()
         msg = {"type": "user", "message": {"role": "user", "content": prompt}}
         p.stdin.write((json.dumps(msg) + "\n").encode())
@@ -600,13 +621,13 @@ class CliLlm:
                         yield ev["delta"]["text"]
                 elif e.get("type") == "result":
                     if e.get("is_error"):
-                        log(f"claude -p failed: {e.get('subtype')}")
+                        raise NoModel(f"claude -p failed: {e.get('subtype')}")
                     return
             try:
                 code = await asyncio.wait_for(p.wait(), 2)
             except asyncio.TimeoutError:
                 code = None
-            log(f"claude -p ended with no answer (exit {code})")
+            raise NoModel(f"claude -p ended with no answer (exit {code})")
         finally:
             if p.returncode is None:
                 p.kill()
@@ -918,6 +939,7 @@ class Talker:
         self.now = now
         self.talking = set()  # who's mid-turn now
         self.last_voice = now()  # when someone last started or stopped
+        self.no_model = False  # it said `NO_MODEL` on this call
 
     # -- its own connection, to speak --
 
@@ -1040,6 +1062,13 @@ class Talker:
             self.window.add(f"{self.name} (you)", reply)
             self.gate.answered(who.get("id", ""))
             await self.written(reply, turn.at)
+        except NoModel as e:
+            log(f"no model to answer with: {e}")
+            if turn.speak is not None:
+                turn.speak.cancel()
+            if not self.no_model:  # said once a call, then only logged
+                self.no_model = True
+                await self.line(NO_MODEL)
         except Exception as e:  # one bad turn mustn't end the call
             log(f"a reply failed: {e!r}")
             if turn.speak is not None:
@@ -1117,21 +1146,26 @@ class Talker:
             async with self.replying:
                 if not self.gap_but_mine():
                     continue
-                queue = asyncio.Queue()
-                done, rest = sentences(text.strip() + " ")
-                for s in done + ([rest.strip()] if rest.strip() else []):
-                    queue.put_nowait(s)
-                queue.put_nowait(None)
-                start = now_ms()
-                self.turn_at = time.monotonic()
-                speak = self.speaking = asyncio.ensure_future(self.say(queue))
-                try:
-                    await speak
-                except asyncio.CancelledError:
-                    log("talked over: stopped")
-                self.window.add(f"{self.name} (you)", text)
-                await self.written(text, start)
+                await self.line(text)
                 return True
+
+    async def line(self, text):
+        """Say `text` as it is, a sentence at a time, and write it: a fixed
+        line, or the session's reply. Its caller holds `replying`."""
+        queue = asyncio.Queue()
+        done, rest = sentences(text.strip() + " ")
+        for s in done + ([rest.strip()] if rest.strip() else []):
+            queue.put_nowait(s)
+        queue.put_nowait(None)
+        start = now_ms()
+        self.turn_at = time.monotonic()
+        speak = self.speaking = asyncio.ensure_future(self.say(queue))
+        try:
+            await speak
+        except asyncio.CancelledError:
+            log("talked over: stopped")
+        self.window.add(f"{self.name} (you)", text)
+        await self.written(text, start)
 
     def gap_but_mine(self):
         """`gap`, inside the talker's own turn."""
@@ -1268,10 +1302,14 @@ def unmade(calls):
 
 def _tests():
     clock = [100.0]
-    # The names control and the template give it (#2054): never "Chief" alone.
-    g = Gate(["Chief of staff", "Chief of staff"], now=lambda: clock[0])
-    assert g.check("a", "Chief, what's left on the board?") == "name", "its short form"
+    # The names the daemon gives it (#2054): control's, the template's title
+    # and the name it's called by (`spoken`).
+    g = Gate(["Chief of staff", "Chief of staff", "Chief"], now=lambda: clock[0])
+    assert g.check("a", "Chief, what's left on the board?") == "name", "the name it's called by"
     assert g.check("a", "Chief of staff, are you there?") == "name"
+    r = Gate(["Research lead", "Research lead", "Research lead"])
+    assert r.check("a", "Research, what did you find?") is None, "no rule takes a title's first word"
+    assert r.check("a", "Research lead, what did you find?") == "name"
     assert g.check("a", "Cheap, can you hear me?") == "name", "what Whisper makes of it"
     assert g.check("a", "The C.O.S. should run stand-up") == "name"
     assert g.check("a", "Can you take the oldest one, Jake?") is None
@@ -1291,7 +1329,7 @@ def _tests():
     assert g.check("b", "what's the plan") is None
     assert near("chief", "chiefs") and not near("chief", "thief s") and not near("cos", "cot")
     # A line said by name to someone else on the call isn't for it (#2031).
-    g = Gate(["Chief of staff", "Chief of staff"], now=lambda: clock[0])
+    g = Gate(["Chief of staff", "Chief of staff", "Chief"], now=lambda: clock[0])
     for n in ["Aaron Biller", "Jake", "Chief"]:
         g.met(n)
     assert g.others == {"aaron", "jake"}, g.others
@@ -1318,6 +1356,7 @@ def _tests():
         assert g.check("a", line) == "name", line
 
     _cli_tests()
+    _no_model_tests()
 
     assert decide("") is None and decide("N") is None and decide("NO") is None
     assert decide("NO.") is False and decide("NO ") is False and decide("No") is None
@@ -1846,6 +1885,32 @@ def _cli_tests():
             return said
 
         assert asyncio.run(answer()) == "I hear you."
+        # A `claude` that answers nothing (no login): no model, not silence.
+        mute = os.path.join(home, "mute")
+        with open(mute, "w") as f:
+            f.write("#!/bin/sh\nread line\nexit 1\n")
+        os.chmod(mute, 0o755)
+        for pick in [mute, "/nowhere/claude"]:
+            if pick != mute:  # and none anywhere
+                os.environ["HOME"] = tempfile.mkdtemp()
+            llm = llm_of("cli", "", pick)
+
+            async def none():
+                try:
+                    [c async for c in llm.stream("Chief?")]
+                except NoModel:
+                    return True
+                finally:
+                    if llm.next is not None:
+                        try:
+                            warm = await llm.next
+                            warm.kill()
+                            await warm.wait()
+                        except OSError:
+                            pass
+                return False
+
+            assert asyncio.run(none()), llm.cmd[0]
         os.environ["HOME"] = tempfile.mkdtemp()
         assert claude_of() is None and claude_of(claude) == claude, "the daemon's pick"
     finally:
@@ -1856,12 +1921,60 @@ def _cli_tests():
                 os.environ[k] = v
 
 
-def _gate(start):
-    """`talker.py gate`: which of `lines` the talker that `start` (a
-    `talker.start`) begins would take, and why: the daemon's tests check
-    its names against the gate (#2054)."""
-    t = Talker(start["start"], FakeLlm(), None, lambda m: None)
-    return [t.gate.check("a", line) for line in start["lines"]]
+def _no_model_tests():
+    """With no model to answer, it says so once a call, then only logs it."""
+
+    class Away:
+        name = "away"
+
+        async def stream(self, prompt, tools=None):
+            raise NoModel("no claude")
+            yield  # an async generator, as the others are
+
+    async def run():
+        said = []
+        t = Talker({"name": "Chief of staff", "names": ["Chief"], "character": "chr_1", "owner": "acc_a"}, Away(), FakeSpeaker(), said.append)
+        spoken = []
+
+        async def say(queue):  # what goes to the speaker
+            while (s := await queue.get()) is not None:
+                spoken.append(s)
+
+        t.say = say
+        me = {"kind": "account", "id": "acc_a"}
+        await t.heard(me, "Aaron", "Chief, can you hear me?")
+        await t.heard(me, "Aaron", "Chief, are you there?")
+        lines = [m["item"]["text"] for m in said if m.get("type") == "item"]
+        assert lines == [NO_MODEL], lines
+        assert spoken == [NO_MODEL], spoken
+
+    asyncio.run(run())
+
+
+def _talk(ask):
+    """`talker.py talk`: the talker a `talker.start` (`ask["start"]`) begins,
+    with the LLM it names and no speaker, hears `ask["lines"]`, each said by
+    its owner: what it says up the pipe. The daemon's tests run it with its
+    real names, under a bare `PATH` (#2054)."""
+    said = []
+    start = ask["start"]
+
+    async def run():
+        llm = llm_of(start.get("llm") or "auto", start.get("prefix") or "", start.get("claude"))
+        t = Talker(start, llm, None, said.append)
+        me = {"kind": "account", "id": start.get("owner", "")}
+        for line in ask["lines"]:
+            await t.heard(me, "Aaron", line)
+        if getattr(llm, "next", None) is not None:  # the next turn's, started ahead
+            try:
+                warm = await llm.next
+                warm.kill()
+                await warm.wait()
+            except OSError:
+                pass
+
+    asyncio.run(run())
+    return said
 
 
 def _methods_once(path):
@@ -1937,5 +2050,5 @@ def _worker_tests():
 
 if __name__ == "__main__" and sys.argv[1:] == ["test"]:
     _tests()
-if __name__ == "__main__" and sys.argv[1:] == ["gate"]:
-    print(json.dumps(_gate(json.load(sys.stdin))))
+if __name__ == "__main__" and sys.argv[1:] == ["talk"]:
+    print(json.dumps(_talk(json.load(sys.stdin))))
