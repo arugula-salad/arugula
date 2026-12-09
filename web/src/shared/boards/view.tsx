@@ -140,7 +140,8 @@ export function BoardPanel({
   openCard?: (issue: string) => void;
 }) {
   const { toast } = usePlatformApi();
-  const [view, setView] = useState<BoardView | null>(null);
+  // What the page last read of it, at once, until it's read again (Arugula #2043).
+  const [view, setView] = useState<BoardView | null>(() => boards.kept(id) ?? null);
   useDeskWins(view, id);
   const [missing, setMissing] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
@@ -181,6 +182,8 @@ export function BoardPanel({
   useEffect(() => {
     if (was.current === id) return;
     was.current = id;
+    // Another board: what the page has of it, never the last one's rows.
+    setView(boards.kept(id) ?? null);
     setFind("");
     setLabels([]);
     setPeople([]);
@@ -324,6 +327,26 @@ export function BoardPanel({
   useCurrentInView(viewsBar, ".is-current", `${showSteps}${channel}`);
 
   if (missing && !view) return <BlockError inline data-board-missing title="Can't read this board." detail={missing} retry={again} />;
+  // A board the page hasn't read yet: on the desk, its title (from a list of boards) at once, never a blank page (Arugula #2043).
+  const title = boards.title(id);
+  if (!view && desk && title)
+    return (
+      <div class="board-desk" data-board-reading={id} aria-busy="true">
+        <section class="board-desk-main" aria-label={title}>
+          <header class="board-desk-head">
+            <div class="board-desk-title">
+              <div class="board-desk-name" style={idStyle(id)}>
+                <h1>
+                  <IdChip id={id} big />
+                  {title}
+                </h1>
+              </div>
+            </div>
+          </header>
+          <BlockLoading inline what="the board" />
+        </section>
+      </div>
+    );
   if (!view) return <BlockLoading inline what="the board" />;
 
   /** Run a write; on 409 read again and say so. */
