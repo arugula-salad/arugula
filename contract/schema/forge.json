@@ -491,6 +491,35 @@
       ],
       "type": "object"
     },
+    "CallVoiceAsk": {
+      "description": "`calls.voice` (Arugula #2057): the call, and its character's voice now.",
+      "properties": {
+        "character": {
+          "description": "The character, `chr_…`: its talker alone changes voice.",
+          "type": "string"
+        },
+        "lease": {
+          "description": "The call's lease, which this machine holds.",
+          "type": "string"
+        },
+        "room": {
+          "type": "string"
+        },
+        "voice": {
+          "description": "Its owner's pick (a voice id, `kokoro:bm_george`); none for its\ntemplate's, as [`CallTalkAsk::voice`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "room",
+        "lease",
+        "character"
+      ],
+      "type": "object"
+    },
     "Change": {
       "description": "What happened to a passkey.",
       "enum": [
@@ -837,6 +866,20 @@
           "properties": {
             "op": {
               "const": "calls.quiet",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CallVoiceAsk",
+          "description": "A character on a room's call has a new voice (Arugula #2057): its\nowner changed it (`CHARACTER_VOICE`) while its talker is on this\nmachine's worker. The talker speaks its next line in it, keeping the\nold one if the new one won't load. It answers `done`, also when\nthat character's talker isn't on; a daemon before it answers\n`unknown`, and the voice reaches the talker at its next join.",
+          "properties": {
+            "op": {
+              "const": "calls.voice",
               "type": "string"
             }
           },
