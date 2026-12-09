@@ -18,6 +18,7 @@ import { sessionItems, sessionMenuHint } from "../commands";
 import { openFresh } from "../open-fresh";
 import { closePlace, currentPlace, machinesAt, openMachinesAt } from "../place-links";
 import { sessionUnread } from "../threads";
+import { leaveFirstStart } from "../conversations";
 import { BranchIcon, Caret, MoreIcon, PanesIcon, PinIcon, PlusIcon, TabsIcon } from "../../../shared/ui/icons";
 import { PINNED, sessionGroups, type Group as ListGroup } from "../../../shared/session-pins";
 import { sessionPins } from "../../../shared/session-pins-store";
@@ -111,6 +112,7 @@ export function noteLastTab(client: Client) {
 export function showSession(client: Client, id: SessionId) {
   const at = currentPlace();
   if (at !== "panes") closePlace(at);
+  leaveFirstStart(client, id);
   const last = lastTabs.get(lastKey(client, id));
   const session = client.state?.sessions.find((s) => s.id === id);
   if (last !== undefined && session?.tabs.includes(last)) client.selectTab(last);

@@ -29,7 +29,7 @@ import { RulesLayer } from "./rules";
 import { SharingLayer } from "./sharing";
 import { AccessLayer } from "./access";
 import { DocShareLayer } from "./doc-share";
-import { ConversationsLayer, openYourWork, YourWork, yourWorkHome } from "./conversations";
+import { ConversationsLayer, firstStartHome, openYourWork, YourWork, yourWorkHome } from "./conversations";
 import { PickerLayer } from "./picker";
 import { InstallHint } from "./notify";
 import { DeploysWaitingNote } from "./deploys-waiting";
@@ -154,7 +154,7 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
       <PageGuard at={`${client.session}:${client.tab}`}>
         {!state ? (
           <HostPicker />
-        ) : client.shownSessions().length === 0 ? (
+        ) : client.shownSessions().length === 0 || firstStartHome(client) ? (
           <NoSessions client={client} phone={phone} />
         ) : tab ? (
           <TabArea client={client} tab={tab} cell={cell} phone={phone} />
