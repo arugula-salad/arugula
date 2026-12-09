@@ -2,7 +2,10 @@
 call's transcriber (`transcriber.py`), never a second pass over the audio.
 
 The transcriber hears each person's turns and transcribes them once; with a
-talker on, each finished line also goes to `Talker.heard`. The talker joins
+talker on, each finished line also goes to `Talker.hear_line`, which holds
+it until its speaker has been quiet for the turn's wait (`TURN_WAIT_S`,
+longer for a line that stops mid-thought: `dangling`, #2059), joined with
+what they say next, then hears the whole turn (`Talker.heard`). The talker joins
 the call a second time, with the character's own token, only to speak (and
 to be seen by its name), and:
 
@@ -111,6 +114,34 @@ GAP_S = 1.0
 # How long a reply waits for a gap before it's left to the thread.
 LATER_WAIT_S = 120.0
 
+# The end of a person's turn (#2059). The transcriber's VAD cuts a line at
+# `VAD_SILENCE_S` of quiet, so Whisper starts early; the talker holds it
+# until the speaker has been quiet `TURN_WAIT_S` in all (from their last
+# word), joining what they say next, and answers the whole turn once. A
+# turn that ends mid-thought (`dangling`) waits `DANGLING_WAIT_S`.
+VAD_SILENCE_S = 0.5
+TURN_WAIT_S = 1.2
+DANGLING_WAIT_S = 2.5
+# Past this, a held turn is answered even if its speaker hasn't stopped.
+MAX_HOLD_S = 30.0
+# Both waits may be tuned on a live call, with no release: `turn.json`
+# beside the worker, `{"wait_s": 1.4, "dangling_wait_s": 3}`, read at
+# each turn. Not a setting people see: for tuning them with Aaron.
+TURN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "turn.json")
+# A line that ends on one of these is mid-thought, unless it's a question
+# ("What's it for?").
+TRAILING = {
+    "and", "but", "or", "nor", "because", "cause", "cuz", "the", "a", "an", "to", "of", "with", "for",
+    "from", "into", "um", "uh", "uhm", "umm", "er", "erm", "hmm", "if", "than", "my", "your", "our",
+    "their", "his", "her", "its", "whether", "although", "though", "unless", "until", "while",
+}  # fmt: skip
+# These end a thought only with a stop after them: "I've seen it before."
+# is whole, "how long you wait before" isn't.
+TRAILING_OPEN = {
+    "so", "like", "before", "after", "then", "that", "when", "which", "about", "just", "maybe",
+    "is", "are", "was", "were", "i", "we", "it's", "i'm", "there's", "also", "actually", "basically",
+}  # fmt: skip
+
 # Words that may come before a name said to someone: "Thanks Chief, …".
 OPENERS = {"hey", "hi", "hello", "ok", "okay", "so", "and", "right", "thanks", "well", "morning", "yes", "yeah", "no", "sorry"}
 # The first clause of a reply is spoken on its own once it has this many
@@ -144,6 +175,42 @@ def now_ms():
 def words(text):
     """Lower-case words, with dots dropped so "C.O.S." is "cos"."""
     return re.findall(r"[a-z0-9']+", text.lower().replace(".", ""))
+
+
+def dangling(text):
+    """Whether a line stops mid-thought: on "and", "um", "…", a comma, or
+    on "before" with no stop after it (#2059)."""
+    t = text.strip()
+    if not t:
+        return False
+    if re.search(r"(\.\.|…|,|-|—|–|:)\s*$", t):
+        return True
+    w = words(t)
+    if not w:
+        return False
+    if w[-1] in TRAILING:
+        return not t.endswith("?")
+    return w[-1] in TRAILING_OPEN and not re.search(r"[.!?]\s*$", t)
+
+
+def turn_waits(path=TURN_FILE):
+    """The end-of-turn waits, `(wait_s, dangling_wait_s)`: `turn.json`'s
+    where it gives a sensible one, else the defaults. Read at each turn."""
+    try:
+        with open(path) as f:
+            given = json.load(f)
+    except (OSError, ValueError):
+        given = None
+    if not isinstance(given, dict):
+        given = {}
+
+    def num(key, default):
+        v = given.get(key)
+        ok = isinstance(v, (int, float)) and not isinstance(v, bool) and VAD_SILENCE_S <= v <= 10
+        return float(v) if ok else default
+
+    wait = num("wait_s", TURN_WAIT_S)
+    return wait, max(wait, num("dangling_wait_s", DANGLING_WAIT_S))
 
 
 def near(a, b):
@@ -940,6 +1007,10 @@ class Talker:
         self.talking = set()  # who's mid-turn now
         self.last_voice = now()  # when someone last started or stopped
         self.no_model = False  # it said `NO_MODEL` on this call
+        self.holding = {}  # speaker id -> their turn so far, held (#2059)
+        self.quiet_at = {}  # speaker id -> when their last line ended
+        self.pending = {}  # speaker id -> their lines being transcribed
+        self.turn_file = TURN_FILE
 
     # -- its own connection, to speak --
 
@@ -964,6 +1035,9 @@ class Talker:
         """Off the call (`talker.stop`, or the call's end): stop talking
         and disconnect. Not `leave`, which leaves a request to the thread."""
         self.barge()
+        for h in self.holding.values():
+            h["task"].cancel()
+        self.holding.clear()
         close = getattr(self.llm, "close", None)
         if close:
             close()
@@ -976,6 +1050,11 @@ class Talker:
     def barge(self, who=None):
         """Someone started talking: stop."""
         if who is not None:
+            if who in self.quiet_at and who not in self.talking:
+                # How long people pause mid-turn, to tune `TURN_WAIT_S` by.
+                pause = self.now() - self.quiet_at[who] + VAD_SILENCE_S
+                if pause < 10:
+                    log(f"pause {pause:.2f} s{' (held)' if who in self.holding else ''}")
             self.talking.add(who)
             self.last_voice = self.now()
         if self.speaking and not self.speaking.done():
@@ -986,7 +1065,14 @@ class Talker:
     def stopped(self, who):
         """Someone's turn ended."""
         self.talking.discard(who)
-        self.last_voice = self.now()
+        self.last_voice = self.quiet_at[who] = self.now()
+
+    def queued(self, who):
+        """A line of `who`'s is being transcribed: their turn waits for it."""
+        self.pending[who] = self.pending.get(who, 0) + 1
+
+    def transcribed(self, who):
+        self.pending[who] = max(0, self.pending.get(who, 0) - 1)
 
     def ptt(self, who, state):
         self.gate.ptt(who, state)
@@ -1008,15 +1094,53 @@ class Talker:
         """Transcription paused or resumed: what's said meanwhile is never
         heard, so the call so far says there's a gap."""
         self.window.note(f"Transcript paused by {name}: nothing said until it resumed is here" if pause else "Transcript resumed")
+        self.pending.clear()  # what was waiting to be transcribed isn't
 
     def prompt(self, who, name, text, why):
         push = " [push-to-ask]" if why == "push" else ""
         return f'{self.window.render()}{CURRENT}, from {self.label(who, name)}:\n"{text}"{push}'
 
-    async def heard(self, who, name, text):
-        """A person's line, as the transcriber wrote it."""
+    def hear_line(self, who, name, text):
+        """A person's line, as the transcriber cut it: held, with what they
+        say next, until they've been quiet for the turn's wait, then heard
+        as one turn (`settle`). "If Jake is online, can you message him?"
+        and "That he can try calls now." after a breath are one request."""
+        key = who.get("id", "")
+        h = self.holding.get(key)
+        if h is None:
+            h = self.holding[key] = {"who": who, "name": name, "parts": [], "pushed": False, "at": self.now()}
+            h["task"] = asyncio.ensure_future(self.settle(key))
+        h["parts"].append(text)
+        # Push-to-ask counts for the turn if it was held for any line of it.
+        h["pushed"] = h["pushed"] or self.gate.pushed(key)
+        return h["task"]
+
+    def settled(self, key):
+        """Whether `key`'s held turn is over: they're quiet, nothing of
+        theirs is being transcribed, and it's been the turn's wait since
+        their last word."""
+        h = self.holding[key]
+        if self.now() - h["at"] >= MAX_HOLD_S:
+            return True
+        if key in self.talking or self.pending.get(key):
+            return False
+        wait, dangling_wait = turn_waits(self.turn_file)
+        h["wait"] = dangling_wait if dangling(h["parts"][-1]) else wait
+        quiet = self.now() - self.quiet_at.get(key, h["at"]) + VAD_SILENCE_S
+        return quiet >= h["wait"]
+
+    async def settle(self, key, poll=0.05):
+        while not self.settled(key):
+            await asyncio.sleep(poll)
+        h = self.holding.pop(key)
+        held = self.now() - h["at"]
+        log(f"turn of {len(h['parts'])} line(s), held {held:.2f} s (wait {h.get('wait', 0):.1f} s)")
+        await self.heard(h["who"], h["name"], " ".join(h["parts"]), h["pushed"])
+
+    async def heard(self, who, name, text, pushed=False):
+        """A person's turn, as the transcriber wrote it."""
         self.gate.met(name)
-        why = self.gate.check(who.get("id", ""), text)
+        why = "push" if pushed else self.gate.check(who.get("id", ""), text)
         if not why:
             self.window.add(self.label(who, name), text)
             return
@@ -1357,6 +1481,7 @@ def _tests():
 
     _cli_tests()
     _no_model_tests()
+    _turn_tests()
 
     assert decide("") is None and decide("N") is None and decide("NO") is None
     assert decide("NO.") is False and decide("NO ") is False and decide("No") is None
@@ -1949,6 +2074,129 @@ def _no_model_tests():
         assert spoken == [NO_MODEL], spoken
 
     asyncio.run(run())
+
+
+# Lines from Aaron's call of Dec 9 (#2059), as Whisper wrote them.
+CUT_OFF = (
+    "Okay, Chief, we're gonna have to work with the voice agent on some tweaks to when and how "
+    "you interject and detect, like, I guess maybe just how long you wait before..."
+)
+CUT_OFF_REST = "You start answering, like it seems to me like I kind of have to keep my voice moving at all times under the..."
+JAKE_ASK = "If Jake is online, can you send him a message to let him know?"
+JAKE_REST = "That he can try with calls now with the latest updates."
+
+
+def _turn_tests():
+    """The end of a turn (#2059): a person's lines are held, joined, and
+    answered once, on a clock the test moves."""
+    for line in [CUT_OFF, CUT_OFF_REST, "I guess maybe just how long you wait before", "So, um.", "and", "Check the board and"]:
+        assert dangling(line), line
+    for line in [JAKE_ASK, JAKE_REST, "I've seen it before.", "What's it for?", "I think so.", "Chief, are you there?", ""]:
+        assert not dangling(line), line
+
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "turn.json")
+        assert turn_waits(path) == (TURN_WAIT_S, DANGLING_WAIT_S), "no file: the defaults"
+        for bad in ["not json", "[1]", '{"wait_s": "2"}', '{"wait_s": 0.1}', '{"wait_s": 60}', '{"wait_s": true}']:
+            with open(path, "w") as f:
+                f.write(bad)
+            assert turn_waits(path) == (TURN_WAIT_S, DANGLING_WAIT_S), bad
+        with open(path, "w") as f:
+            f.write('{"wait_s": 1.5}')
+        assert turn_waits(path) == (1.5, DANGLING_WAIT_S)
+        with open(path, "w") as f:
+            f.write('{"wait_s": 2, "dangling_wait_s": 1}')
+        assert turn_waits(path) == (2.0, 2.0), "a mid-thought line never waits less"
+
+        async def run():
+            clock = [100.0]
+            said = []
+            os.environ["ARUGULA_TALKER_FAKE_WORD"] = ""
+            t = Talker({"name": "Chief", "names": ["Chief of staff"], "owner": "acc_a"}, FakeLlm(), FakeSpeaker(), said.append, now=lambda: clock[0])
+            t.turn_file = path
+            os.remove(path)
+            me = {"kind": "account", "id": "acc_a"}
+
+            async def tick(s):
+                clock[0] += s
+                for _ in range(3):
+                    await asyncio.sleep(0.06)
+
+            def line(text):
+                """`me` says `text`: their line ends, is transcribed, and
+                comes to the talker."""
+                t.stopped("acc_a")
+                return t.hear_line(me, "Aaron", text)
+
+            # Two lines with a breath between: one request, one answer.
+            t.gate.answered("acc_a")  # in the follow-up window, as on the call
+            turn = line(JAKE_ASK)
+            await tick(0.3)  # quiet 0.8 s from the last word
+            assert not t.llm.prompts, "not yet: they may go on"
+            t.barge("acc_a")
+            await tick(2.0)
+            line(JAKE_REST)
+            await tick(0.5)
+            assert not t.llm.prompts, "quiet 1.0 s: still theirs"
+            await tick(0.3)
+            await turn
+            assert len(t.llm.prompts) == 1, t.llm.prompts
+            assert f'"{JAKE_ASK} {JAKE_REST}"' in t.llm.prompts[0], t.llm.prompts[0]
+            assert not t.holding
+
+            # Cut off at "before…": waits the longer wait, and the rest
+            # joins it, though it came 1.6 s later.
+            turn = line(CUT_OFF)
+            await tick(1.0)
+            assert not t.llm.prompts[1:], "mid-thought: not 1.5 s"
+            t.barge("acc_a")
+            await tick(3.0)
+            line(CUT_OFF_REST)  # ends on "the…": still waits
+            await tick(1.6)
+            assert not t.llm.prompts[1:]
+            await tick(0.5)
+            await turn
+            assert len(t.llm.prompts) == 2 and f'"{CUT_OFF} {CUT_OFF_REST}"' in t.llm.prompts[1], t.llm.prompts
+
+            # A line still being transcribed holds the turn past its wait.
+            turn = line("Chief, what's left on the board?")
+            t.barge("acc_a")
+            t.stopped("acc_a")
+            t.queued("acc_a")
+            await tick(2.0)
+            assert len(t.llm.prompts) == 2, "its next line isn't written yet"
+            t.transcribed("acc_a")
+            t.hear_line(me, "Aaron", "And for Jake?")
+            await tick(0.1)
+            await turn
+            assert '"Chief, what\'s left on the board? And for Jake?"' in t.llm.prompts[2], t.llm.prompts[2]
+
+            # The wait is read at each turn: a longer one in turn.json
+            # holds the next turn, with no release.
+            with open(path, "w") as f:
+                f.write('{"wait_s": 2.0}')
+            turn = line("Chief, anything else?")
+            await tick(1.2)
+            assert len(t.llm.prompts) == 3, "2.0 s now"
+            await tick(0.4)
+            await turn
+            assert len(t.llm.prompts) == 4
+
+            # Push-to-ask held for any line of the turn counts for it.
+            t.gate.until.clear()
+            t.gate.ptt("acc_a", "down")
+            turn = line("what's the plan")
+            t.gate.ptt("acc_a", "up")
+            await tick(5.0)
+            await turn
+            assert t.llm.prompts[-1].endswith("[push-to-ask]"), t.llm.prompts[-1]
+
+            # Hanging up drops a held turn.
+            line("Chief, one more")
+            await t.hang_up()
+            assert not t.holding
+
+        asyncio.run(run())
 
 
 def _talk(ask):

@@ -25,9 +25,9 @@ token (never control's credential, nor LiveKit's secret), and reads what
 happened on stdout. Logs go to stderr.
 
 Each participant's track is heard on its own (one listener per track):
-silero finds the turns, and Whisper `small.en` transcribes each, with the
-call's names as a hint (mlx-whisper on an Apple GPU, faster-whisper on a
-CPU elsewhere). Audio is kept in memory for one turn and never written.
+silero finds the turns (a line at each half-second pause), and Whisper
+`small.en` transcribes each, with the call's names as a hint (mlx-whisper
+on an Apple GPU, faster-whisper on a CPU elsewhere). Audio is kept in memory for one turn and never written.
 
 In: `join` {url, token, hint, paused, stt}; `stop`; and for a talker,
 `talker.start`, `talker.stop`, `talker.read.done`, `talker.act.done` and
@@ -53,7 +53,9 @@ more consumer of each line, and a connection of its own to speak.
 owner, voice, prefix (its pack, #2004), tools (its reads, #2005), llm,
 speaker} turns it on, at join or later, and `talker.stop` off; the
 transcript goes on either way. Its own track isn't transcribed: it writes
-its lines itself. Push-to-ask is a person's data packet on `ptt`. While
+its lines itself. It answers a person's whole turn, not each line: it
+holds their lines until they've been quiet a while (`Talker.hear_line`,
+#2059). Push-to-ask is a person's data packet on `ptt`. While
 transcription is paused, the talker hears nothing either: the call so far
 that it keeps (#2007) only says there was a pause.
 """
@@ -287,6 +289,8 @@ class Transcriber:
             end = now_ms() - int(ev.silence_duration * 1000)
             at = end - int(len(pcm) * 1000 / SR)
             self.turns.put_nowait((whose(participant), participant.name, pcm, at, end, track.sid))
+            if self.talker:
+                self.talker.queued(who)  # its turn waits for this line
 
     async def transcribe(self):
         # One at a time, in the order the turns ended.
@@ -300,12 +304,14 @@ class Transcriber:
                 continue
             finally:
                 self.busy = False
+                if self.talker:
+                    self.talker.transcribed(who["id"])
             if not text or self.paused:
                 continue
             line = {"kind": "line", "speaker": who, "name": name, "text": text, "at": at, "end": end}
             say({"type": "item", "item": line})
-            if self.talker:
-                asyncio.ensure_future(self.talker.heard(who, name, text))
+            if self.talker:  # held until the speaker's turn is over (#2059)
+                self.talker.hear_line(who, name, text)
             self.segment += 1
             try:
                 await self.room.local_participant.send_text(
@@ -357,7 +363,7 @@ async def main():
         say({"type": "error", "error": "the first message is join"})
         return
     stt = Stt(join.get("stt") or "auto")
-    vad_model = silero.VAD.load(min_silence_duration=0.5)
+    vad_model = silero.VAD.load(min_silence_duration=talking.VAD_SILENCE_S)
     await stt.run(stt.warm)
     room = rtc.Room()
     await room.connect(join["url"], join["token"], rtc.RoomOptions(auto_subscribe=True))
