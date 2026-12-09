@@ -726,6 +726,11 @@ pub struct ForgeState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub gate: Option<MergeGate>,
+    /// Whether its base branch has a merge queue, so Merge joins it
+    /// (Arugula #1789); None until the forge has said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub merge_queue: Option<bool>,
 }
 
 /// What stands between an open PR and its merge, as GitHub's GraphQL says

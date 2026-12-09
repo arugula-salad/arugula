@@ -4093,7 +4093,12 @@ review?: boolean,
  * Why GitHub will or won't merge an open PR, and whether your approval
  * counts (Arugula #1789). None until it's read, and on other forges.
  */
-gate?: MergeGate, };
+gate?: MergeGate, 
+/**
+ * Whether its base branch has a merge queue, so Merge joins it
+ * (Arugula #1789); None until the forge has said.
+ */
+merge_queue?: boolean, };
 
 /**
  * A body, a comment, a review's text or a review comment.
