@@ -29,6 +29,8 @@ let item: Record<string, any>;
 let runs: Record<string, any>[] = [];
 const writes: { route: string; auth: string; body?: any }[] = [];
 let notModified = 0;
+/** Arugula #1789: what GraphQL says stands before the merge, when a test sets it. */
+let gate: Record<string, unknown> | null = null;
 
 function answer(res: ServerResponse, inm: string | undefined, v: unknown) {
   const body = JSON.stringify(v);
@@ -55,6 +57,9 @@ test.beforeAll(async () => {
     req.on("data", (c) => (sent += c));
     req.on("end", () => {
       // Each poll of an open PR asks whether it's in a merge queue (#878): no queue here. Not a write.
+      if (req.method === "POST" && u.pathname === "/graphql" && gate && sent.includes("mergeStateStatus")) {
+        return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: gate }));
+      }
       if (req.method === "POST" && u.pathname === "/graphql") {
         const pullRequest = { id: "PR_node", isInMergeQueue: false, isMergeQueueEnabled: false };
         return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { repository: { pullRequest } } }));
@@ -181,6 +186,47 @@ test("a squash-only repository's Merge… offers only Squash", async ({ page }) 
   await el.locator("[data-item-foot]").getByRole("button", { name: "Merge…", exact: true }).click();
   const choices = page.locator("[data-merge-sheet] [role=radio]");
   await expect(choices).toHaveText(["Squash"]);
+});
+
+// Arugula #1789: a blocked PR says why, from GitHub's GraphQL: the
+// approvals its rules need, the code owners asked, and whether yours counts.
+test("a blocked PR says what its reviews need and whether your approval counts", async ({ page }) => {
+  await reset(page);
+  const saved = { runs: structuredClone(runs), state: item.mergeable_state, mergeable: item.mergeable };
+  try {
+    for (const c of runs) Object.assign(c, { status: "completed", conclusion: "success" });
+    Object.assign(item, { mergeable_state: "blocked", mergeable: true });
+    gate = {
+      viewer: { login: "jhgaylor" },
+      repository: {
+        viewerPermission: "WRITE",
+        pullRequest: {
+          reviewDecision: "REVIEW_REQUIRED",
+          mergeStateStatus: "BLOCKED",
+          author: { login: "mislav" },
+          baseRef: { branchProtectionRule: null, rules: { nodes: [{ type: "PULL_REQUEST", parameters: { requiredApprovingReviewCount: 2, requireCodeOwnerReview: true } }] } },
+          reviewRequests: { nodes: [{ asCodeOwner: true, requestedReviewer: { combinedSlug: "cli/core" } }] },
+          latestOpinionatedReviews: { nodes: [] },
+        },
+      },
+    };
+    const block = await page.evaluate(
+      ([api, repo, number]) =>
+        window.__arugula.client
+          .request("POST", "/api/blocks", { type: "forge", config: { provider: "github", api, repo, number }, local: true })
+          .then((r) => r.json<{ block: number }>())
+          .then((r) => r.block),
+      [origin, REPO, N] as const,
+    );
+    const el = page.locator(`[data-forge-block="${block}"]`);
+    const why = "Needs 2 approvals, one from @cli/core; yours counts toward the number, not as a code owner's";
+    await expect(el.locator("[data-item-next] .item-next-text")).toHaveText(why, { timeout: 15_000 });
+    await expect(el.locator('[data-item-fact="mergeable"]')).toHaveAttribute("title", `Blocked: ${why}`);
+  } finally {
+    gate = null;
+    runs.splice(0, runs.length, ...saved.runs);
+    Object.assign(item, { mergeable_state: saved.state, mergeable: saved.mergeable });
+  }
 });
 
 // Arugula #1800: a PR reviewed in place. Files shows the patch; a line's "+"
