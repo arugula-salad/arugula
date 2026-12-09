@@ -9,7 +9,8 @@
 // bar, and anyone in it can pause and resume it for everyone.
 // A character's owner adds it to the call ("Add Chief", Arugula #2002);
 // anyone on the call removes it from its face's menu, and holds "Hold to
-// ask" to speak to it without its name.
+// ask" to speak to it without its name. Anyone turns its voice off for
+// themselves (Arugula #2066) and reads its lines instead.
 // The call itself is ./call's.
 
 import { useEffect, useState } from "preact/hooks";
@@ -33,6 +34,7 @@ import {
   seeCallBanner,
   setAsking,
   setCallMuted,
+  setCallVoices,
   setTranscriptPaused,
   startCallAudio,
   subscribeCall,
@@ -227,6 +229,16 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
               {/* Held, it's lit and says so (Arugula #2054); the pointer's
                   capture keeps it held as its label changes width. */}
               {call.asking ? "Listening…" : `Hold to ask ${character.name}`}
+            </Button>
+          )}
+          {on && character && (
+            <Button
+              aria-pressed={!call.voices}
+              title={call.voices ? `Stop hearing ${character.name}, for you only: its replies still show as text` : `Hear ${character.name} again`}
+              data-call-voices={call.voices ? "on" : "off"}
+              onClick={() => setCallVoices(!call.voices)}
+            >
+              {`${character.name}'s voice: ${call.voices ? "On" : "Off"}`}
             </Button>
           )}
           {on && call.transcriber && (

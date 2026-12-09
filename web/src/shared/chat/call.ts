@@ -26,6 +26,13 @@
 // machine running it, which then speaks as it when it's addressed. Anyone
 // on the call removes it. Holding push-to-ask sends `ptt` packets to the
 // worker, so what you say while holding is for the character.
+//
+// Each person turns characters' voices off for themselves (Arugula #2066):
+// their page plays no character's audio, by the track's participant,
+// while its lines still show in the live panel and the thread. Off, a
+// character's track stays subscribed but has no element, which LiveKit
+// can't unmute (it resets `muted` on its own), and on attaches one at once.
+// This browser remembers it, for every call.
 
 import type { Participant, RemoteTrack, Room } from "livekit-client";
 import { call as controlCall } from "../chat-store";
@@ -42,6 +49,16 @@ const LINES_TOPIC = "lk.transcription";
 const CONTROL_TOPIC = "transcript.control";
 /** Push-to-ask: held, then let go, to the worker. */
 const PTT_TOPIC = "ptt";
+/** Where this browser keeps characters' voices off. */
+const VOICES_KEY = "arugula.call.voices";
+
+function voicesKept(): boolean {
+  try {
+    return localStorage.getItem(VOICES_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
 
 /** Control's token for `room`'s call: the one call the web makes for it. */
 export function callTicket(room: string): Promise<ChatCallTicket> {
@@ -81,6 +98,9 @@ export interface CallState {
   characters: CallCharacter[];
   /** You're holding push-to-ask. */
   asking: boolean;
+  /** Characters' voices play for you (Arugula #2066): off, you read what
+   * they say instead. */
+  voices: boolean;
   /** You've closed the join banner saying the call is transcribed. */
   bannerSeen: boolean;
   /** Why it ended, in words, unless you left. */
@@ -90,7 +110,10 @@ export interface CallState {
 let state: CallState | null = null;
 /** Each join's number: a join that isn't the latest stops where it is. */
 let attempts = 0;
-let live: { room: Room; players: Map<RemoteTrack, HTMLMediaElement> } | null = null;
+/** The call's room, each remote audio track playing and its element, and
+ * the characters' audio tracks (Arugula #2066), by whose they are. */
+type Live = { room: Room; players: Map<RemoteTrack, HTMLMediaElement>; voices: Map<RemoteTrack, { identity: string; id: string }> };
+let live: Live | null = null;
 const listeners = new Set<() => void>();
 
 const tell = () => {
@@ -116,7 +139,7 @@ export async function joinCall(room: string): Promise<void> {
   if (state && state.room === room && state.phase !== "ended") return;
   await leaveCall();
   const attempt = ++attempts;
-  state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], asking: false, bannerSeen: false };
+  state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], asking: false, voices: voicesKept(), bannerSeen: false };
   tell();
   const latest = () => attempt === attempts && state !== null;
   let ticket: ChatCallTicket;
@@ -133,7 +156,9 @@ export async function joinCall(room: string): Promise<void> {
   const { Room: LkRoom, RoomEvent, Track, DisconnectReason } = lk;
   const r = new LkRoom({ adaptiveStream: false, dynacast: false });
   const players = new Map<RemoteTrack, HTMLMediaElement>();
-  live = { room: r, players };
+  const voices: Live["voices"] = new Map();
+  const here: Live = { room: r, players, voices };
+  live = here;
   let connected = false;
   const joinOf = (p: Participant, me: boolean, speaking: Set<string>): CallJoin => {
     const mic = p.getTrackPublication(Track.Source.Microphone);
@@ -183,22 +208,19 @@ export async function joinCall(room: string): Promise<void> {
   r.registerTextStreamHandler(LINES_TOPIC, (reader, from) => {
     void reader.readAll().then((text) => said(text, reader.info.attributes, `${from.identity}:${reader.info.id}`, from.identity));
   });
-  // Every remote audio track plays from an element of its own, out of
-  // sight, whoever published it and whenever they joined.
-  const play = (track: RemoteTrack) => {
-    if (track.kind !== Track.Kind.Audio || players.has(track)) return;
-    const el = track.attach();
-    el.hidden = true;
-    el.dataset.callAudio = "";
-    document.body.append(el);
-    players.set(track, el);
+  // Every remote audio track plays, whoever published it and whenever
+  // they joined; a character's only while voices are on.
+  const play = (track: RemoteTrack, p: Participant) => {
+    if (track.kind !== Track.Kind.Audio) return;
+    const whose = whoseJoin(p.identity, p.metadata);
+    if (whose.agent) voices.set(track, { identity: p.identity, id: whose.id });
+    if (!whose.agent || state?.voices) attach(here, track, p.identity);
   };
   const stop = (track: RemoteTrack) => {
-    for (const el of track.detach()) el.remove();
-    players.get(track)?.remove();
-    players.delete(track);
+    voices.delete(track);
+    detach(here, track);
   };
-  r.on(RoomEvent.TrackSubscribed, (track) => (play(track), people()))
+  r.on(RoomEvent.TrackSubscribed, (track, _pub, p) => (play(track, p), people()))
     .on(RoomEvent.TrackUnsubscribed, (track) => (stop(track), people()))
     .on(RoomEvent.ParticipantConnected, people)
     .on(RoomEvent.ParticipantDisconnected, people)
@@ -240,7 +262,7 @@ export async function joinCall(room: string): Promise<void> {
   // Those who were here first: their tracks may have come before the
   // handlers saw them.
   for (const p of r.remoteParticipants.values())
-    for (const pub of p.trackPublications.values()) if (pub.track) play(pub.track as RemoteTrack);
+    for (const pub of p.trackPublications.values()) if (pub.track) play(pub.track as RemoteTrack, p);
   set({ phase: "on", blocked: !r.canPlaybackAudio });
   try {
     await openMic(r);
@@ -310,6 +332,49 @@ export async function startCallAudio(): Promise<void> {
   if (!r) return;
   await r.startAudio();
   set({ blocked: !r.canPlaybackAudio });
+}
+
+/** `track` playing from an element of its own, out of sight. */
+function attach(on: Live, track: RemoteTrack, identity: string) {
+  if (on.players.has(track)) return;
+  const el = track.attach();
+  el.hidden = true;
+  el.dataset.callAudio = identity;
+  // LiveKit recycles a detached element for the next track: clear what
+  // it said of the last.
+  const voice = on.voices.get(track);
+  if (voice) el.dataset.callVoice = voice.id;
+  else delete el.dataset.callVoice;
+  document.body.append(el);
+  on.players.set(track, el);
+}
+
+function detach(on: Live, track: RemoteTrack) {
+  for (const el of track.detach()) el.remove();
+  on.players.get(track)?.remove();
+  on.players.delete(track);
+}
+
+/** Characters' tracks playing, or not, as the state has them. */
+function hearVoices() {
+  if (!live) return;
+  for (const [track, voice] of live.voices) {
+    if (!state?.voices) detach(live, track);
+    else attach(live, track, voice.identity);
+  }
+}
+
+/** Turn characters' voices on or off for you (Arugula #2066), at once, on
+ * this call and the next: this browser remembers it. */
+export function setCallVoices(on: boolean): void {
+  try {
+    if (on) localStorage.removeItem(VOICES_KEY);
+    else localStorage.setItem(VOICES_KEY, "off");
+  } catch {
+    // A private window: off for this page.
+  }
+  set({ voices: on });
+  hearVoices();
 }
 
 export const seeCallBanner = () => set({ bannerSeen: true });
