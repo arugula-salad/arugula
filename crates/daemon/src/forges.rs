@@ -303,6 +303,7 @@ pub fn op_from_control(app: &Arc<App>, text: &str, answers: &tokio::sync::mpsc::
             DaemonOp::CallStop(a) => crate::calls::stop(&a),
             DaemonOp::CallTalk(a) => crate::calls::talk(&app, a).await,
             DaemonOp::CallQuiet(a) => crate::calls::quiet(&a),
+            DaemonOp::CallVoice(a) => crate::calls::voice(&a),
         };
         let _ = answers.send(serde_json::to_string(&OpDone::new(ask.id, answer)).unwrap_or_default());
     });

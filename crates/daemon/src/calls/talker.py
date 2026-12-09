@@ -2,7 +2,10 @@
 call's transcriber (`transcriber.py`), never a second pass over the audio.
 
 The transcriber hears each person's turns and transcribes them once; with a
-talker on, each finished line also goes to `Talker.heard`. The talker joins
+talker on, each finished line also goes to `Talker.hear_line`, which holds
+it until its speaker has been quiet for the turn's wait (`TURN_WAIT_S`,
+longer for a line that stops mid-thought: `dangling`, #2059), joined with
+what they say next, then hears the whole turn (`Talker.heard`). The talker joins
 the call a second time, with the character's own token, only to speak (and
 to be seen by its name), and:
 
@@ -50,7 +53,11 @@ with fakes for tests. Claude Code's CLI has no tools of its own, so there
 the talker's tools go by text (`text_tools`, `TOOL <name> <json>`). The
 character's voice (#2008) is `<engine>:<id>`; the speaker for `kokoro` is
 Kokoro-82M (#2009), made here on an Apple GPU with mlx-audio. A hosted
-engine is one more speaker, chosen by its engine word. The LLM's key, when there is one, is
+engine is one more speaker, chosen by its engine word. When its owner
+changes the voice during the call, the daemon sends `talker.voice` {voice}
+(#2057): the new speaker is warmed, then takes over from the next sentence
+(`Talker.revoice`); one that can't speak leaves the old voice on, and the
+log says why. The talker never writes the voice. The LLM's key, when there is one, is
 `ANTHROPIC_API_KEY` in the worker's environment, and is never logged.
 
 `python3 talker.py test` runs its own tests, with no packages.
@@ -120,6 +127,34 @@ GAP_S = 1.0
 # How long a reply waits for a gap before it's left to the thread.
 LATER_WAIT_S = 120.0
 
+# The end of a person's turn (#2059). The transcriber's VAD cuts a line at
+# `VAD_SILENCE_S` of quiet, so Whisper starts early; the talker holds it
+# until the speaker has been quiet `TURN_WAIT_S` in all (from their last
+# word), joining what they say next, and answers the whole turn once. A
+# turn that ends mid-thought (`dangling`) waits `DANGLING_WAIT_S`.
+VAD_SILENCE_S = 0.5
+TURN_WAIT_S = 1.2
+DANGLING_WAIT_S = 2.5
+# Past this, a held turn is answered even if its speaker hasn't stopped.
+MAX_HOLD_S = 30.0
+# Both waits may be tuned on a live call, with no release: `turn.json`
+# beside the worker, `{"wait_s": 1.4, "dangling_wait_s": 3}`, read at
+# each turn. Not a setting people see: for tuning them with Aaron.
+TURN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "turn.json")
+# A line that ends on one of these is mid-thought, unless it's a question
+# ("What's it for?").
+TRAILING = {
+    "and", "but", "or", "nor", "because", "cause", "cuz", "the", "a", "an", "to", "of", "with", "for",
+    "from", "into", "um", "uh", "uhm", "umm", "er", "erm", "hmm", "if", "than", "my", "your", "our",
+    "their", "his", "her", "its", "whether", "although", "though", "unless", "until", "while",
+}  # fmt: skip
+# These end a thought only with a stop after them: "I've seen it before."
+# is whole, "how long you wait before" isn't.
+TRAILING_OPEN = {
+    "so", "like", "before", "after", "then", "that", "when", "which", "about", "just", "maybe",
+    "is", "are", "was", "were", "i", "we", "it's", "i'm", "there's", "also", "actually", "basically",
+}  # fmt: skip
+
 # Words that may come before a name said to someone: "Thanks Chief, …".
 OPENERS = {"hey", "hi", "hello", "ok", "okay", "so", "and", "right", "thanks", "well", "morning", "yes", "yeah", "no", "sorry"}
 # The first clause of a reply is spoken on its own once it has this many
@@ -168,6 +203,42 @@ def now_ms():
 def words(text):
     """Lower-case words, with dots dropped so "C.O.S." is "cos"."""
     return re.findall(r"[a-z0-9']+", text.lower().replace(".", ""))
+
+
+def dangling(text):
+    """Whether a line stops mid-thought: on "and", "um", "…", a comma, or
+    on "before" with no stop after it (#2059)."""
+    t = text.strip()
+    if not t:
+        return False
+    if re.search(r"(\.\.|…|,|-|—|–|:)\s*$", t):
+        return True
+    w = words(t)
+    if not w:
+        return False
+    if w[-1] in TRAILING:
+        return not t.endswith("?")
+    return w[-1] in TRAILING_OPEN and not re.search(r"[.!?]\s*$", t)
+
+
+def turn_waits(path=TURN_FILE):
+    """The end-of-turn waits, `(wait_s, dangling_wait_s)`: `turn.json`'s
+    where it gives a sensible one, else the defaults. Read at each turn."""
+    try:
+        with open(path) as f:
+            given = json.load(f)
+    except (OSError, ValueError):
+        given = None
+    if not isinstance(given, dict):
+        given = {}
+
+    def num(key, default):
+        v = given.get(key)
+        ok = isinstance(v, (int, float)) and not isinstance(v, bool) and VAD_SILENCE_S <= v <= 10
+        return float(v) if ok else default
+
+    wait = num("wait_s", TURN_WAIT_S)
+    return wait, max(wait, num("dangling_wait_s", DANGLING_WAIT_S))
 
 
 def near(a, b):
@@ -753,13 +824,25 @@ class FakeSpeaker:
     name = "fake"
     rate = 24000
 
-    def __init__(self):
+    def __init__(self, voice=None):
+        self.voice = voice
         self.said = []
+        self.warmed = 0  # words made by `ready`, never said
+        self.broken = None  # why `ready` says it can't speak
+
+    def _tone(self):
+        n = self.rate // 10
+        return b"".join(struct.pack("<h", int(3000 * math.sin(2 * math.pi * 440 * i / self.rate))) for i in range(n))
+
+    async def ready(self):
+        """As Kokoro's: a word made and dropped."""
+        if self.broken is None and self._tone():
+            self.warmed += 1
+        return self.broken
 
     async def pcm(self, text):
         self.said.append(text)
-        n = self.rate // 10
-        return b"".join(struct.pack("<h", int(3000 * math.sin(2 * math.pi * 440 * i / self.rate))) for i in range(n))
+        return self._tone()
 
 
 class SaySpeaker:
@@ -838,6 +921,22 @@ class KokoroSpeaker:
     def _pcm(self, model, text):
         return b"".join(to_pcm(r.audio) for r in model.generate(text=text, voice=self.voice, lang_code=self.lang))
 
+    async def ready(self):
+        """Say a word in this voice, not on the call (a voice change,
+        #2057): None once it can speak, so its first line isn't slow; else
+        why it can't (Kokoro didn't load, or the voice didn't)."""
+        if KokoroSpeaker.model is None:
+            KokoroSpeaker.model = asyncio.get_running_loop().run_in_executor(GPU, self._load)
+        try:
+            model = await asyncio.shield(KokoroSpeaker.model)
+            pcm = await asyncio.get_running_loop().run_in_executor(GPU, self._pcm, model, "Ready.")
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            return repr(e)
+        KokoroSpeaker.langs.add(self.lang)
+        return None if pcm else "it made no sound"
+
     async def pcm(self, text):
         """`text` said, or nothing when Kokoro can't: never the call's end."""
         if self.failed:
@@ -878,7 +977,7 @@ def speaker_of(kind, voice):
     (macOS's, for trying it by hand) only where there is one. `fake` is
     for tests."""
     if kind == "fake":
-        return FakeSpeaker()
+        return FakeSpeaker(voice)
     if kind == "say":
         if sys.platform == "darwin" and shutil.which("say"):
             return SaySpeaker(voice)
@@ -1002,6 +1101,8 @@ class Talker:
         self.tools = start.get("tools") or None
         self.llm, self.speaker, self.out = llm, speaker, out
         self.names = [self.name, *start.get("names", [])]
+        self.speaker_kind = start.get("speaker") or "auto"  # for a new voice (#2057)
+        self.n_voices = 0  # voice changes asked, so an older one never lands last
         self.gate = Gate(self.names, now=now)
         self.window = Window()  # the call so far (#2007)
         self.labels = {}  # a name on the call -> whose it is ({kind, id})
@@ -1022,6 +1123,10 @@ class Talker:
         self.last_voice = now()  # when someone last started or stopped
         self.no_model = False  # it said `NO_MODEL` on this call
         self.chiming = None  # its join chime, until it has played
+        self.holding = {}  # speaker id -> their turn so far, held (#2059)
+        self.quiet_at = {}  # speaker id -> when their last line ended
+        self.pending = {}  # speaker id -> their lines being transcribed
+        self.turn_file = TURN_FILE
 
     # -- its own connection, to speak --
 
@@ -1031,12 +1136,7 @@ class Talker:
         self.room = rtc.Room()
         await self.room.connect(url, token, rtc.RoomOptions(auto_subscribe=False))
         if self.speaker:
-            self.source = rtc.AudioSource(self.speaker.rate, 1, queue_size_ms=60)
-            track = rtc.LocalAudioTrack.create_audio_track("voice", self.source)
-            pub = await self.room.local_participant.publish_track(
-                track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
-            )
-            self.track_sid = pub.sid
+            await self._publish(self.speaker)
             self.chiming = asyncio.ensure_future(self.chime("join", TONE_DELAY_S))
         for part in (self.speaker, self.llm):
             warm = getattr(part, "warm", None)
@@ -1058,11 +1158,52 @@ class Talker:
         except Exception as e:  # a chime is never worth a failed join or leave
             log(f"the {kind} chime didn't play: {e!r}")
 
+    async def _publish(self, speaker):
+        """Its voice's track on the call, at `speaker`'s rate."""
+        from livekit import rtc
+
+        self.source = rtc.AudioSource(speaker.rate, 1, queue_size_ms=60)
+        track = rtc.LocalAudioTrack.create_audio_track("voice", self.source)
+        pub = await self.room.local_participant.publish_track(
+            track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
+        )
+        self.track_sid = pub.sid
+
+    async def revoice(self, voice, make=None):
+        """Its owner changed its voice (`talker.voice`, #2057): the new
+        speaker, warmed first, says the next sentence on; the one being
+        said finishes in the old. One that can't speak leaves the old voice
+        on, and the log says why. Whether it changed."""
+        self.n_voices += 1
+        n = self.n_voices
+        new = (make or speaker_of)(self.speaker_kind, voice)
+        if new is None:
+            log(f"no speaker for {voice}: the voice stays as it was")
+            return False
+        ready = getattr(new, "ready", None)
+        why = await ready() if ready else None
+        if why:
+            log(f"{voice} didn't load, so the voice stays as it was: {why}")
+            return False
+        if n != self.n_voices:
+            return False  # a newer change came while this one warmed
+        if self.source is not None and self.source.sample_rate != new.rate:
+            log(f"{voice} speaks at another rate than the call's track: the voice stays as it was")
+            return False
+        if self.source is None and self.room is not None:
+            await self._publish(new)
+        self.speaker = new
+        log(f"{self.name} speaks in {voice} from its next line")
+        return True
+
     async def hang_up(self):
         """Off the call (`talker.stop`, or the call's end): stop talking
         and disconnect, after its leave chime. Not `leave`, which leaves a
         request to the thread."""
         self.barge()
+        for h in self.holding.values():
+            h["task"].cancel()
+        self.holding.clear()
         if self.chiming is not None:
             self.chiming.cancel()
         if self.room is not None:
@@ -1082,6 +1223,11 @@ class Talker:
     def barge(self, who=None):
         """Someone started talking: stop."""
         if who is not None:
+            if who in self.quiet_at and who not in self.talking:
+                # How long people pause mid-turn, to tune `TURN_WAIT_S` by.
+                pause = self.now() - self.quiet_at[who] + VAD_SILENCE_S
+                if pause < 10:
+                    log(f"pause {pause:.2f} s{' (held)' if who in self.holding else ''}")
             self.talking.add(who)
             self.last_voice = self.now()
         if self.speaking and not self.speaking.done():
@@ -1092,7 +1238,14 @@ class Talker:
     def stopped(self, who):
         """Someone's turn ended."""
         self.talking.discard(who)
-        self.last_voice = self.now()
+        self.last_voice = self.quiet_at[who] = self.now()
+
+    def queued(self, who):
+        """A line of `who`'s is being transcribed: their turn waits for it."""
+        self.pending[who] = self.pending.get(who, 0) + 1
+
+    def transcribed(self, who):
+        self.pending[who] = max(0, self.pending.get(who, 0) - 1)
 
     def ptt(self, who, state):
         self.gate.ptt(who, state)
@@ -1114,17 +1267,58 @@ class Talker:
         """Transcription paused or resumed: what's said meanwhile is never
         heard, so the call so far says there's a gap."""
         self.window.note(f"Transcript paused by {name}: nothing said until it resumed is here" if pause else "Transcript resumed")
+        self.pending.clear()  # what was waiting to be transcribed isn't
 
     def prompt(self, who, name, text, why):
         push = " [push-to-ask]" if why == "push" else ""
         return f'{self.window.render()}{CURRENT}, from {self.label(who, name)}:\n"{text}"{push}'
 
-    async def heard(self, who, name, text, at=None):
-        """A person's line, as the transcriber wrote it: started at `at`
-        (ms since the epoch), when it knows."""
+    def hear_line(self, who, name, text, at=None):
+        """A person's line, as the transcriber cut it: held, with what they
+        say next, until they've been quiet for the turn's wait, then heard
+        as one turn (`settle`). "If Jake is online, can you message him?"
+        and "That he can try calls now." after a breath are one request. `at`
+        is when the line started (ms since the epoch), when it's known: the
+        turn's first line's is the turn's (#2058)."""
+        key = who.get("id", "")
+        h = self.holding.get(key)
+        if h is None:
+            h = self.holding[key] = {"who": who, "name": name, "parts": [], "pushed": False, "at": self.now(), "began": at}
+            h["task"] = asyncio.ensure_future(self.settle(key))
+        h["parts"].append(text)
+        # Push-to-ask counts for the turn if it was held for any line of it.
+        h["pushed"] = h["pushed"] or self.gate.pushed(key)
+        return h["task"]
+
+    def settled(self, key):
+        """Whether `key`'s held turn is over: they're quiet, nothing of
+        theirs is being transcribed, and it's been the turn's wait since
+        their last word."""
+        h = self.holding[key]
+        if self.now() - h["at"] >= MAX_HOLD_S:
+            return True
+        if key in self.talking or self.pending.get(key):
+            return False
+        wait, dangling_wait = turn_waits(self.turn_file)
+        h["wait"] = dangling_wait if dangling(h["parts"][-1]) else wait
+        quiet = self.now() - self.quiet_at.get(key, h["at"]) + VAD_SILENCE_S
+        return quiet >= h["wait"]
+
+    async def settle(self, key, poll=0.05):
+        while not self.settled(key):
+            await asyncio.sleep(poll)
+        h = self.holding.pop(key)
+        held = self.now() - h["at"]
+        log(f"turn of {len(h['parts'])} line(s), held {held:.2f} s (wait {h.get('wait', 0):.1f} s)")
+        await self.heard(h["who"], h["name"], " ".join(h["parts"]), h["pushed"], h["began"])
+
+    async def heard(self, who, name, text, pushed=False, at=None):
+        """A person's turn, as the transcriber wrote it: started at `at`
+        (ms since the epoch), when it's known, so a follow-up counts from
+        there (#2058)."""
         self.gate.met(name)
         began = None if at is None else self.now() - max(0.0, (now_ms() - at) / 1000)
-        why = self.gate.check(who.get("id", ""), text, began)
+        why = "push" if pushed else self.gate.check(who.get("id", ""), text, began)
         if not why:
             self.window.add(self.label(who, name), text)
             return
@@ -1488,6 +1682,8 @@ def _tests():
     _tone_tests()
     _cli_tests()
     _no_model_tests()
+    _voice_tests()
+    _turn_tests()
 
     assert decide("") is None and decide("N") is None and decide("NO") is None
     assert decide("NO.") is False and decide("NO ") is False and decide("No") is None
@@ -2142,11 +2338,101 @@ def _tone_tests():
     try:
         asyncio.run(run())
     finally:
-        for k, v in saved.items():
-            if v is None:
-                sys.modules.pop(k, None)
+        for n, mod in saved.items():
+            if mod is None:
+                sys.modules.pop(n, None)
             else:
-                sys.modules[k] = v
+                sys.modules[n] = mod
+
+
+def _voice_tests():
+    """A voice change on the call (#2057): the sentence being made finishes
+    in the old voice and the next is in the new; one that can't speak, or
+    has no speaker here, leaves the old; a newer change wins."""
+    import types
+
+    rtc = types.ModuleType("livekit.rtc")
+    rtc.AudioFrame = lambda *a: a
+    livekit = types.ModuleType("livekit")
+    livekit.rtc = rtc
+    saved = {n: sys.modules.get(n) for n in ("livekit", "livekit.rtc")}
+    sys.modules.update({"livekit": livekit, "livekit.rtc": rtc})
+
+    class Source:
+        sample_rate = FakeSpeaker.rate
+        frames = 0
+
+        async def capture_frame(self, frame):
+            self.frames += 1
+
+        async def wait_for_playout(self):
+            pass
+
+    async def run():
+        old = FakeSpeaker("kokoro:af_heart")
+        t = Talker({"name": "Chief", "character": "chr_1", "speaker": "fake"}, FakeLlm(), old, [].append)
+        t.source = Source()
+        made = asyncio.Event()
+        fake_pcm = old.pcm
+
+        async def slow(text):
+            await made.wait()
+            return await fake_pcm(text)
+
+        old.pcm = slow
+        queue = asyncio.Queue()
+        for s in ("One.", "Two.", None):
+            queue.put_nowait(s)
+        speaking = asyncio.ensure_future(t.say(queue))
+        await asyncio.sleep(0.01)  # "One." is being made in the old voice
+        assert await t.revoice("kokoro:bm_george") is True
+        made.set()
+        await speaking
+        assert (old.said, t.speaker.said) == (["One."], ["Two."]), (old.said, t.speaker.said)
+        assert t.speaker.voice == "kokoro:bm_george", "as `talker.start`'s speaker kind makes it"
+        # Its warm-up is made and dropped: nothing of it goes to the call.
+        frames = t.source.frames
+        assert await t.revoice("kokoro:am_michael") is True
+        assert t.speaker.warmed == 1 and t.speaker.said == [], "warmed, and nothing said"
+        assert t.source.frames == frames, "no audio on the call for a warm-up"
+
+        # One that can't speak, or has none here: the old voice stays.
+        now = t.speaker
+        broken = FakeSpeaker("kokoro:bf_nope")
+        broken.broken = "no such voice"
+        assert await t.revoice("kokoro:bf_nope", make=lambda kind, voice: broken) is False
+        assert await t.revoice("inworld:ashley", make=lambda kind, voice: None) is False
+        assert t.speaker is now
+
+        # Two changes at once: the newer lands, even when the older warms
+        # slower.
+        warmed = asyncio.Event()
+
+        class Slow(FakeSpeaker):
+            async def ready(self):
+                await warmed.wait()
+
+        first = asyncio.ensure_future(t.revoice("kokoro:am_adam", make=lambda kind, voice: Slow(voice)))
+        await asyncio.sleep(0)
+        assert await t.revoice("kokoro:bf_emma") is True
+        warmed.set()
+        assert await first is False
+        assert t.speaker.voice == "kokoro:bf_emma", t.speaker.voice
+
+        # No track yet (no speaker at join, so none was published) and no
+        # room: the new speaker is kept for the lines, written only until
+        # there's a track.
+        t2 = Talker({"name": "Chief", "speaker": "fake"}, FakeLlm(), None, [].append)
+        assert await t2.revoice("kokoro:af_heart") is True and t2.speaker.voice == "kokoro:af_heart"
+
+    try:
+        asyncio.run(run())
+    finally:
+        for n, mod in saved.items():
+            if mod is None:
+                sys.modules.pop(n, None)
+            else:
+                sys.modules[n] = mod
 
 
 def _no_model_tests():
@@ -2177,6 +2463,148 @@ def _no_model_tests():
         assert spoken == [NO_MODEL], spoken
 
     asyncio.run(run())
+
+
+# Lines from Aaron's call of Dec 9 (#2059), as Whisper wrote them.
+CUT_OFF = (
+    "Okay, Chief, we're gonna have to work with the voice agent on some tweaks to when and how "
+    "you interject and detect, like, I guess maybe just how long you wait before..."
+)
+CUT_OFF_REST = "You start answering, like it seems to me like I kind of have to keep my voice moving at all times under the..."
+JAKE_ASK = "If Jake is online, can you send him a message to let him know?"
+JAKE_REST = "That he can try with calls now with the latest updates."
+
+
+def _turn_tests():
+    """The end of a turn (#2059): a person's lines are held, joined, and
+    answered once, on a clock the test moves."""
+    for line in [CUT_OFF, CUT_OFF_REST, "I guess maybe just how long you wait before", "So, um.", "and", "Check the board and"]:
+        assert dangling(line), line
+    for line in [JAKE_ASK, JAKE_REST, "I've seen it before.", "What's it for?", "I think so.", "Chief, are you there?", ""]:
+        assert not dangling(line), line
+
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "turn.json")
+        assert turn_waits(path) == (TURN_WAIT_S, DANGLING_WAIT_S), "no file: the defaults"
+        for bad in ["not json", "[1]", '{"wait_s": "2"}', '{"wait_s": 0.1}', '{"wait_s": 60}', '{"wait_s": true}']:
+            with open(path, "w") as f:
+                f.write(bad)
+            assert turn_waits(path) == (TURN_WAIT_S, DANGLING_WAIT_S), bad
+        with open(path, "w") as f:
+            f.write('{"wait_s": 1.5}')
+        assert turn_waits(path) == (1.5, DANGLING_WAIT_S)
+        with open(path, "w") as f:
+            f.write('{"wait_s": 2, "dangling_wait_s": 1}')
+        assert turn_waits(path) == (2.0, 2.0), "a mid-thought line never waits less"
+
+        async def run():
+            clock = [100.0]
+            said = []
+            os.environ["ARUGULA_TALKER_FAKE_WORD"] = ""
+            t = Talker({"name": "Chief", "names": ["Chief of staff"], "owner": "acc_a"}, FakeLlm(), FakeSpeaker(), said.append, now=lambda: clock[0])
+            t.turn_file = path
+            os.remove(path)
+            me = {"kind": "account", "id": "acc_a"}
+
+            async def tick(s):
+                clock[0] += s
+                for _ in range(3):
+                    await asyncio.sleep(0.06)
+
+            def line(text):
+                """`me` says `text`: their line ends, is transcribed, and
+                comes to the talker."""
+                t.stopped("acc_a")
+                return t.hear_line(me, "Aaron", text)
+
+            # Two lines with a breath between: one request, one answer.
+            t.gate.answered("acc_a")  # in the follow-up window, as on the call
+            turn = line(JAKE_ASK)
+            await tick(0.3)  # quiet 0.8 s from the last word
+            assert not t.llm.prompts, "not yet: they may go on"
+            t.barge("acc_a")
+            await tick(2.0)
+            line(JAKE_REST)
+            await tick(0.5)
+            assert not t.llm.prompts, "quiet 1.0 s: still theirs"
+            await tick(0.3)
+            await turn
+            assert len(t.llm.prompts) == 1, t.llm.prompts
+            assert f'"{JAKE_ASK} {JAKE_REST}"' in t.llm.prompts[0], t.llm.prompts[0]
+            assert not t.holding
+
+            # Cut off at "before…": waits the longer wait, and the rest
+            # joins it, though it came 1.6 s later.
+            turn = line(CUT_OFF)
+            await tick(1.0)
+            assert not t.llm.prompts[1:], "mid-thought: not 1.5 s"
+            t.barge("acc_a")
+            await tick(3.0)
+            line(CUT_OFF_REST)  # ends on "the…": still waits
+            await tick(1.6)
+            assert not t.llm.prompts[1:]
+            await tick(0.5)
+            await turn
+            assert len(t.llm.prompts) == 2 and f'"{CUT_OFF} {CUT_OFF_REST}"' in t.llm.prompts[1], t.llm.prompts
+
+            # A line still being transcribed holds the turn past its wait.
+            turn = line("Chief, what's left on the board?")
+            t.barge("acc_a")
+            t.stopped("acc_a")
+            t.queued("acc_a")
+            await tick(2.0)
+            assert len(t.llm.prompts) == 2, "its next line isn't written yet"
+            t.transcribed("acc_a")
+            t.hear_line(me, "Aaron", "And for Jake?")
+            await tick(0.1)
+            await turn
+            assert '"Chief, what\'s left on the board? And for Jake?"' in t.llm.prompts[2], t.llm.prompts[2]
+
+            # The wait is read at each turn: a longer one in turn.json
+            # holds the next turn, with no release.
+            with open(path, "w") as f:
+                f.write('{"wait_s": 2.0}')
+            turn = line("Chief, anything else?")
+            await tick(1.2)
+            assert len(t.llm.prompts) == 3, "2.0 s now"
+            await tick(0.4)
+            await turn
+            assert len(t.llm.prompts) == 4
+
+            # Push-to-ask held for any line of the turn counts for it.
+            t.gate.until.clear()
+            t.gate.ptt("acc_a", "down")
+            turn = line("what's the plan")
+            t.gate.ptt("acc_a", "up")
+            await tick(5.0)
+            await turn
+            assert t.llm.prompts[-1].endswith("[push-to-ask]"), t.llm.prompts[-1]
+
+            # A held turn's follow-up counts from its first line's start
+            # (#2058): begun inside the window, which ended while they
+            # talked on.
+            n = len(t.llm.prompts)
+            t.gate.until["acc_a"] = clock[0] - 3  # the window ended 3 s ago
+            t.stopped("acc_a")
+            turn = t.hear_line(me, "Aaron", "And the export fix too?", at=now_ms() - 10_000)
+            await tick(0.5)
+            line("It ran long last time.")
+            await tick(5.0)
+            await turn
+            assert len(t.llm.prompts) == n + 1, "began 10 s ago, inside the window"
+            assert '"And the export fix too? It ran long last time."' in t.llm.prompts[-1], t.llm.prompts[-1]
+            t.gate.until["acc_a"] = clock[0] - 3  # its answer opened a new one
+            turn = line("And the export fix too?")  # no start known: counted from now
+            await tick(5.0)
+            await turn
+            assert len(t.llm.prompts) == n + 1, "past the window"
+
+            # Hanging up drops a held turn.
+            line("Chief, one more")
+            await t.hang_up()
+            assert not t.holding
+
+        asyncio.run(run())
 
 
 def _talk(ask):
@@ -2272,6 +2700,15 @@ def _worker_tests():
         assert tr.talker is None and said == [{"type": "quiet"}], said
         await tr.quiet()
         assert said == [{"type": "quiet"}], "quiet twice says it once"
+
+        # A new voice (#2057) that comes while the talker joins is kept
+        # for it; once it's on, it goes to it.
+        tr.next_voice = None
+        await tr.revoice("kokoro:bm_george")
+        assert tr.next_voice == "kokoro:bm_george"
+        tr.talker = worker.talking.Talker({"name": "Chief", "speaker": "fake"}, worker.talking.FakeLlm(), None, said.append)
+        await tr.revoice("kokoro:af_heart")
+        assert tr.next_voice is None and tr.talker.speaker.voice == "kokoro:af_heart"
 
     asyncio.run(run())
 
