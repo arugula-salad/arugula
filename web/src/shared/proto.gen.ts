@@ -4086,6 +4086,10 @@ merge_styles?: Array<string>,
  */
 hold?: Hold, 
 /**
+ * Opened to review it (Arugula #1789): its Files lead.
+ */
+review?: boolean, 
+/**
  * Why GitHub will or won't merge an open PR, and whether your approval
  * counts (Arugula #1789). None until it's read, and on other forges.
  */

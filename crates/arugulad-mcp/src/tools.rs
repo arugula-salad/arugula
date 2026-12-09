@@ -186,6 +186,9 @@ struct ForgeOpen {
     /// A project's own issue's project (M203): `#N` is its issue then.
     #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<String>,
+    /// Arugula #1789: a PR opened to review it, its Files first.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    review: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -762,6 +765,9 @@ pub struct OpenPrArgs {
     /// Hold its merge while you finish: why, in a few words (shown as "Held by you: …"). Shows the block and holds it in one call; draft kind merge or release lets it go.
     #[serde(default)]
     pub hold: Option<String>,
+    /// For the user to review it: it opens on its Files.
+    #[serde(default)]
+    pub review: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -996,7 +1002,7 @@ static SHOW: &[ShowSpec] = &[
     ShowSpec {
         kind: Kind {
             name: "pr",
-            description: "A pull request on the user's Forgejo or GitHub, or a GitLab merge request: its checks, reviews and timeline, read with the user's own tea, gh (or glab) login, and what it waits on them for (a review, red checks) as attention on the phone and the swarm. Returns the PR as text; draft writes to it.",
+            description: "A pull request on the user's Forgejo or GitHub, or a GitLab merge request: its checks, reviews and timeline, read with the user's own forge login, and what it waits on them for (a review, red checks) as attention on the phone and the swarm. Returns the PR as text; draft writes to it.",
             schema: schema_for_type::<OpenPrArgs>,
             flag: None,
         },
@@ -3612,7 +3618,7 @@ impl ToolCall<'_, '_> {
     /// `show` kind `pr`, held in the same call when `hold` is given.
     async fn show_pr(&self, a: OpenPrArgs) -> Out {
         let hold = a.hold.filter(|h| !h.trim().is_empty());
-        let what = ForgeOpen { pr: Some(a.pr), ..Default::default() };
+        let what = ForgeOpen { pr: Some(a.pr), review: a.review, ..Default::default() };
         let mut out = self.open_forge(what, a.dir, a.beside).await?;
         if let (Some(reason), Some(block)) = (hold, out["block"].as_u64().and_then(|b| PaneId::try_from(b).ok())) {
             let b = self.app.mux.api(|r| Api::Block(block, r)).await.flatten().ok_or("the block closed")?;
@@ -5358,6 +5364,7 @@ mod tests {
         let (k, a) = kind("draft", json!({ "kind": "release", "block": 4 })).unwrap();
         assert_eq!((k, a), (Some("release"), json!({ "block": 4 })));
         assert!(kind("show", json!({ "kind": "pr", "pr": "o/r#1", "hold": "e2e" })).is_ok());
+        assert!(kind("show", json!({ "kind": "pr", "pr": "o/r#1", "review": true })).is_ok());
         let e = kind("draft", json!({ "kind": "release", "block": 4, "reason": "x" })).unwrap_err();
         assert!(e.contains("reason isn't an argument of draft kind release"), "{e}");
         // history isn't a group: its kind is its own argument, passed on.
