@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,22 +55,33 @@ import kotlinx.coroutines.launch
  * Something that loads: a spinner, then [content], or what went wrong with
  * Try again. Pulled down, it loads again; [every] looks again on a timer, and
  * [trigger] whenever it changes (a live stream's cue). [key] starts it over.
+ * [cached] is what it showed last time, shown at once while it looks again
+ * (Arugula #2120); [waiting] stands for the spinner while nothing is there
+ * yet: a list's skeleton.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun <T> Loaded(key: Any?, every: Long? = null, trigger: Int = 0, load: suspend () -> T, content: @Composable (T, refresh: () -> Unit) -> Unit) {
-    var value by remember(key) { mutableStateOf<T?>(null) }
+fun <T> Loaded(
+    key: Any?, every: Long? = null, trigger: Int = 0, load: suspend () -> T, cached: (() -> T?)? = null, waiting: (@Composable () -> Unit)? = null,
+    content: @Composable (T, refresh: () -> Unit) -> Unit,
+) {
+    var value by remember(key) { mutableStateOf<T?>(cached?.invoke()) }
     var problem by remember(key) { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val current by rememberUpdatedState(key)
     suspend fun refresh() {
+        val asked = key
         try {
-            value = load()
+            val got = load()
+            // A read for the key before, come in after it changed, is that key's: not shown for this one.
+            if (current != asked) return
+            value = got
             problem = null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            problem = describe(e)
+            if (current == asked) problem = describe(e)
         }
     }
     LaunchedEffect(key) {
@@ -91,6 +103,7 @@ fun <T> Loaded(key: Any?, every: Long? = null, trigger: Int = 0, load: suspend (
     when {
         v != null -> PullToRefreshBox(refreshing, again, Modifier.fillMaxSize()) { content(v, again) }
         problem != null -> Problem(problem!!, again)
+        waiting != null -> waiting()
         else -> Loading()
     }
 }

@@ -193,6 +193,32 @@ struct ChatRoom: Decodable, Identifiable, Hashable {
 
 struct ChatRooms: Decodable { var rooms: [ChatRoom] }
 
+extension Control {
+    /// Whose rooms list a read with `project` open is (Arugula #2120): none
+    /// without a project, or a session that doesn't say whose it is.
+    func roomsKey(project: String?) -> RoomsCache.Key? {
+        guard let url, let account, !account.isEmpty, let project else { return nil }
+        return RoomsCache.Key(control: url, account: account, project: project)
+    }
+
+    /// The reader's rooms (`GET /api/chat`), kept for Chat's next open in
+    /// `project`.
+    func rooms(project: String?) async throws -> ChatRooms {
+        let asked = Date()
+        let data = try await call("GET", "/api/chat")
+        let rooms = try JSONDecoder().decode(ChatRooms.self, from: data)
+        if let key = roomsKey(project: project) { RoomsCache.shared.keep(data, for: key, asked: asked) }
+        return rooms
+    }
+
+    /// The list last read with `project` open, kept for Chat to show at once;
+    /// never another project's or account's.
+    func keptRooms(project: String?) -> ChatRooms? {
+        guard let key = roomsKey(project: project) else { return nil }
+        return RoomsCache.shared.last(for: key).flatMap { try? JSONDecoder().decode(ChatRooms.self, from: $0) }
+    }
+}
+
 struct ChatMessage: Decodable, Identifiable {
     struct Agent: Decodable { var machine_name: String }
     struct Reaction: Decodable { var emoji: String; var count: Int; var mine: Bool }

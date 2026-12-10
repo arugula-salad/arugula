@@ -36,6 +36,7 @@ class App : Application() {
         // Android's trust store through it.
         Core.init(this)
         Push.setUp(this)
+        RoomsCache.shared = RoomsCache(File(cacheDir, "chat-rooms"))
         model = AppModel(this)
     }
 
@@ -93,6 +94,7 @@ class AppModel(private val context: Context) {
                 if (control === api) {
                     store.forget()
                     forgetWebCookies()
+                    RoomsCache.shared.forget()
                     control = null
                     notice = "Your sign-in has ended. Sign in again."
                 }
@@ -150,6 +152,7 @@ class AppModel(private val context: Context) {
         val c = control
         store.forget()
         forgetWebCookies()
+        RoomsCache.shared.forget()
         control = null
         // This device hears nothing more for the account: unsubscribed while the session still works.
         if (c != null) scope.launch {
