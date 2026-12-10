@@ -688,6 +688,13 @@
         },
         "issue": {
           "$ref": "#/$defs/Issue"
+        },
+        "said": {
+          "description": "What the patch did that the issue alone doesn't say (Arugula #2096):\nthe open asks its close cleared unanswered. None from a server\nbefore it.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
