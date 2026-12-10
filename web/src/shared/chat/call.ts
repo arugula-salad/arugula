@@ -38,7 +38,7 @@ import type { Participant, RemoteTrack, Room } from "livekit-client";
 import { chat, call as controlCall } from "../chat-store";
 import { macMicAccess } from "../desktop";
 import type { CallCharacter, CallCharacters, ChatCallTicket } from "../proto";
-import { endedWords, macMicWords, micWords, pausedBy, peopleOf, pttPacket, whoseJoin, withLine, type CallJoin, type CallLine, type CallPerson, type CallTranscriber } from "./call-people.ts";
+import { endedWords, macMicWords, micWords, pausedBy, peopleOf, pttPacket, textOnly, whoseJoin, withLine, type CallJoin, type CallLine, type CallPerson, type CallTranscriber } from "./call-people.ts";
 
 export type { CallLine, CallPerson, CallTranscriber } from "./call-people.ts";
 export type { CallCharacter } from "../proto";
@@ -96,6 +96,9 @@ export interface CallState {
   /** The characters you may add, and the one on the call (Arugula #2002),
    * as control lists them. */
   characters: CallCharacter[];
+  /** Why the character on the call can't speak, from its join (Arugula
+   * #2102): its replies are only written. */
+  textOnly: string | null;
   /** You're holding push-to-ask. */
   asking: boolean;
   /** Characters' voices play for you (Arugula #2066): off, you read what
@@ -159,7 +162,7 @@ export async function joinCall(room: string): Promise<void> {
     clearTimeout(soon);
     unheard();
   };
-  state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], asking: false, voices: voicesKept(), bannerSeen: false };
+  state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], textOnly: null, asking: false, voices: voicesKept(), bannerSeen: false };
   tell();
   const latest = () => attempt === attempts && state !== null;
   let ticket: ChatCallTicket;
@@ -210,6 +213,7 @@ export async function joinCall(room: string): Promise<void> {
       people: peopleOf([joinOf(me, true, speaking), ...remote.filter((p) => p !== worker).map((p) => joinOf(p, false, speaking))]),
       muted: !me.isMicrophoneEnabled,
       transcriber,
+      textOnly: textOnly(remote.filter((p) => whoseJoin(p.identity, p.metadata).agent)),
       ...(transcriber ? { transcribed: !transcriber.pausedBy } : {}),
     });
   };

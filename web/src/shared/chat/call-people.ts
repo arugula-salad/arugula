@@ -143,6 +143,12 @@ export function pausedBy(attributes: Record<string, string> | undefined): string
   return attributes.paused_by || "someone";
 }
 
+/** Why a character's talker can't speak on its machine (Arugula #2102),
+ * from its join's `text_only` attribute: the first one's, or null. */
+export function textOnly(joins: { attributes?: Record<string, string> }[]): string | null {
+  return joins.map((j) => j.attributes?.text_only?.trim()).find(Boolean) || null;
+}
+
 /** One line of the live transcript: who said it, as the call shows them. */
 export interface CallLine {
   id: string;
