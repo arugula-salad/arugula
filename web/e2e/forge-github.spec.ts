@@ -94,7 +94,7 @@ test.beforeAll(async () => {
           { id: 72, path: "internal/url.go", line: 11, side: "RIGHT", user: { login: "jhgaylor" }, body: "Spaces in names.", in_reply_to_id: 71, created_at: "2026-10-03T01:05:00Z", html_url: "" },
           { id: 73, path: "internal/url.go", line: null, side: "RIGHT", user: { login: "mislav" }, body: "Gone now.", created_at: "2026-10-02T01:00:00Z", html_url: "" },
         ]);
-      if (p === `/pulls/${N}/files`) return answer(res, inm, [{ filename: "internal/url.go", status: "modified", additions: 1, deletions: 1, changes: 2, patch: "@@ -10,3 +10,3 @@ func DisplayURL(u string) string {\n \tp := u.Path\n-\treturn p\n+\treturn u.EscapedPath()\n }" }]);
+      if (p === `/pulls/${N}/files`) return answer(res, inm, [{ filename: "internal/url.go", status: "modified", additions: 1, deletions: 1, changes: 2, patch: "@@ -10,3 +10,3 @@ func DisplayURL(u string) string {\n \tp := u.Path\n-\treturn p\n+\treturn u.EscapedPath()\n }" }, { filename: "README.md", status: "modified", additions: 1, deletions: 0, changes: 1, patch: "@@ -1,1 +1,2 @@\n # cli\n+Paths are escaped." }]);
       if (p === `/issues/${N}/timeline`) return answer(res, inm, fixture("timeline.json"));
       res.writeHead(404).end('{"message":"Not Found"}');
     });
@@ -228,6 +228,30 @@ test("a PR's review threads show under their lines, and Reply sends yours", asyn
   await expect.poll(() => writes.length).toBe(before + 1);
   expect(writes.at(-1)).toEqual({ route: `/pulls/${N}/comments/71/replies`, auth: `Bearer ${TOKEN}`, body: { body: "Fixed in the next push." } });
   await expect(t.locator("[data-reply-box]")).toHaveCount(0);
+});
+
+// Arugula #1789: a PR's Files by directory; a directory folds.
+test("a PR's Files are grouped by directory, each folding", async ({ page }) => {
+  await reset(page);
+  const block = await page.evaluate(
+    ([api, repo, number]) =>
+      window.__arugula.client
+        .request("POST", "/api/blocks", { type: "forge", config: { provider: "github", api, repo, number }, local: true })
+        .then((r) => r.json<{ block: number }>())
+        .then((r) => r.block),
+    [origin, REPO, N] as const,
+  );
+  const el = page.locator(`[data-forge-block="${block}"]`);
+  await el.locator('[data-item-tab="files"]').click();
+  await expect(el.locator("[data-dir]")).toHaveCount(2);
+  await expect(el.locator("[data-dir-head]").first()).toContainText("(top level)");
+  const dir = el.locator('[data-dir="internal"]');
+  await expect(dir.locator("[data-dir-head]")).toContainText("internal/");
+  await expect(dir.locator('[data-file="internal/url.go"]')).toBeVisible();
+  await dir.locator("[data-dir-head]").click();
+  await expect(dir.locator("[data-dir-head]")).toHaveAttribute("aria-expanded", "false");
+  await expect(dir.locator("[data-file]")).toHaveCount(0);
+  await expect(el.locator('[data-file="README.md"]')).toBeVisible();
 });
 
 // Arugula #1789: a PR opened to review it (a board's or the Overview's
