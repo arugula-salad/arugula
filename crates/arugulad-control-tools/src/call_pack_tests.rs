@@ -22,11 +22,13 @@ pub(crate) const SESSION: &str = "Chief of staff · prj_home";
 pub(crate) struct Fake {
     answers: BTreeMap<String, Vec<Value>>,
     asked: Mutex<Vec<String>>,
+    /// How long each read takes.
+    delay: std::time::Duration,
 }
 
 impl Fake {
     pub(crate) fn new() -> Self {
-        Self { answers: BTreeMap::new(), asked: Mutex::new(vec![]) }
+        Self { answers: BTreeMap::new(), asked: Mutex::new(vec![]), delay: std::time::Duration::ZERO }
     }
 
     /// Answer `path` with `v` (again and again; several are given in turn).
@@ -49,6 +51,9 @@ impl Reads for Fake {
                 let base = path.split('?').next().unwrap();
                 asked.iter().filter(|p| p.split('?').next() == Some(base)).count()
             };
+            if !self.delay.is_zero() {
+                tokio::time::sleep(self.delay).await;
+            }
             let base = path.split('?').next().unwrap();
             let got = self.answers.get(base).ok_or_else(|| format!("control says: no route {base}"))?;
             Ok(got[(n - 1).min(got.len() - 1)].clone())
@@ -252,19 +257,55 @@ async fn it_reads_as_the_talker_with_the_calls_read_only_credential() {
 }
 
 #[tokio::test]
-async fn it_reads_the_zones_last_four_hours_and_follows_the_pages() {
-    let f =
-        control().on(AGENT_DIGEST, digest(vec![event(12, NOW - MIN, HOME, "#2101", "Second page")], "d1.12.0", false));
-    // The first page says there's more.
+async fn it_reads_the_zones_last_four_hours_in_one_page() {
+    let f = control();
+    let p = pack(&f).await;
+    let digests: Vec<String> = f.asked().into_iter().filter(|p| p.starts_with(AGENT_DIGEST)).collect();
+    let since = NOW - 4 * 60 * MIN;
+    assert_eq!(digests, [format!("{AGENT_DIGEST}?project={HOME}&scope=zone&limit=200&since={since}")]);
+    assert!(p.prefix.contains("## In your zone, the last 4 hours (Arugula, Site)"), "{}", p.prefix);
+}
+
+/// More than a page in four hours: the last hour is read instead, since
+/// only the newest lines are kept (Arugula #2089).
+#[tokio::test]
+async fn a_busy_zone_has_its_last_hour_read() {
+    let f = control().on(AGENT_DIGEST, digest(vec![event(12, NOW - MIN, HOME, "#2101", "Last hour")], "d1.12.0", true));
     let mut f = f;
     f.answers.get_mut(AGENT_DIGEST).unwrap()[0]["more"] = json!(true);
     let p = pack(&f).await;
     let digests: Vec<String> = f.asked().into_iter().filter(|p| p.starts_with(AGENT_DIGEST)).collect();
-    let since = NOW - 4 * 60 * MIN;
-    assert_eq!(digests[0], format!("{AGENT_DIGEST}?project={HOME}&scope=zone&limit=200&since={since}"));
-    assert_eq!(digests[1], format!("{AGENT_DIGEST}?project={HOME}&scope=zone&limit=200&after=d1.11.0"));
-    assert_eq!(digests.len(), 2);
-    assert!(p.prefix.contains("\"Second page\""), "{}", p.prefix);
+    let (four, one) = (NOW - 4 * 60 * MIN, NOW - 60 * MIN);
+    assert_eq!(
+        digests,
+        [
+            format!("{AGENT_DIGEST}?project={HOME}&scope=zone&limit=200&since={four}"),
+            format!("{AGENT_DIGEST}?project={HOME}&scope=zone&limit=200&since={one}"),
+        ]
+    );
+    assert!(p.prefix.contains("## In your zone, the last hour (Arugula, Site)"), "{}", p.prefix);
+    assert!(p.prefix.contains("\"Last hour\""), "{}", p.prefix);
+    assert!(!p.prefix.contains("Old thing"), "{}", p.prefix);
+}
+
+/// Arugula #2089: with every read taking as long, a pack takes three
+/// reads' time, not eight: the thread, the digest and the notes' home at
+/// once, then the notes Doc and the issue at once.
+#[tokio::test(start_paused = true)]
+async fn a_pack_takes_three_reads_time() {
+    let read = std::time::Duration::from_millis(400);
+    let f = Fake { delay: read, ..control() };
+    let start = tokio::time::Instant::now();
+    pack(&f).await;
+    assert_eq!(start.elapsed(), 3 * read, "{:?}", f.asked());
+
+    // A busy zone's second digest page runs while the notes' home is read.
+    let mut f = Fake { delay: read, ..control() };
+    f.answers.get_mut(AGENT_DIGEST).unwrap()[0]["more"] = json!(true);
+    let f = f.on(AGENT_DIGEST, digest(vec![], "d1.12.0", false));
+    let start = tokio::time::Instant::now();
+    pack(&f).await;
+    assert_eq!(start.elapsed(), 3 * read, "{:?}", f.asked());
 }
 
 #[tokio::test]
