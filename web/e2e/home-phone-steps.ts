@@ -1,7 +1,9 @@
 // A phone's Home and its places (navigation option B, Arugula #1813), at
 // 390×844 and 844×390: Home is the Overview's first phone pane, in
-// iPhone's order (the chief of staff, Needs you, Boards, the tabs placed
-// here, people), each row one tap to its pane or page; the places are
+// iPhone's order (the chief of staff, Needs you, New ideas, Boards, the tabs
+// placed here), each row one tap to its pane or page, its long lists cut
+// short with Show all (Arugula #2115) and people in Chat, not here (Arugula
+// #2116); the places are
 // Home · Boards · ＋ · Chat · More along the bottom (a slim rail on its
 // side), More a sheet of Docs, Machines, Running, Look and Settings that
 // Back closes, ＋ New's sheet (tell a board, or a new idea). The #1550
@@ -12,8 +14,8 @@
 // fixture (./overview-fixture.ts). Run in Chrome (home-phone.spec.ts) and
 // WebKit (home-phone.webkit.spec.ts).
 
-import { expect, type Page, type TestInfo } from "@playwright/test";
-import { B, chatOn, LATER, overview, OV_FIRST, ovView, P, say } from "./overview-fixture";
+import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { B, board, chatOn, LATER, overview, OV_FIRST, ovView, P, say, view } from "./overview-fixture";
 import { fakeLayouts } from "./place-layout-fake";
 
 export const SIZES = [
@@ -62,17 +64,15 @@ export async function homeRows(page: Page, size: Size, info: TestInfo) {
   const home = page.locator("[data-home]");
   await expect(home).toBeVisible();
   await expect(page.locator("[data-ov-pager-name]")).toContainText("Home");
-  // iPhone's order: the chief of staff, Needs you, Boards, what's placed here, people.
-  const order = await home.locator(":scope > *").evaluateAll((els) => els.map((e) => (e.hasAttribute("data-needs-list") ? "needs" : ([...e.attributes].find((a) => a.name.startsWith("data-home-"))?.name.slice(10) ?? ""))));
-  expect(order).toEqual(["chief", "needs", "boards", "placed", "people"]);
+  // iPhone's order: the chief of staff, Needs you, Boards, what's placed here (New ideas, when there are some: collapsed below). No people: they're Chat's.
+  expect(await sections(home)).toEqual(["chief", "needs", "boards", "placed"]);
+  await expect(home.locator("[data-home-room], [data-home-people]")).toHaveCount(0);
   // Needs you is the Overview's own list, its ask answered in its row.
   await expect(home.locator('[data-need-item="fy_standup"]')).toBeVisible();
   // Each board its tile, with who leads it.
   const launch = home.locator(`[data-home-boards] [data-ov-board="${B}"]`);
   await expect(launch).toBeVisible();
   await expect(launch.locator("[data-ov-board-lead]")).toHaveText("No lead");
-  // People: the team's channels and DMs, news first, never the chief of staff's room.
-  expect(await home.locator("[data-home-room]").evaluateAll((els) => els.map((e) => e.getAttribute("data-home-room")))).toEqual(["room_news", "room_general", "dm_jo"]);
   expect(await sideways(page)).toBeLessThanOrEqual(0);
   await page.screenshot({ path: info.outputPath(`home-${size.name}.png`), fullPage: true });
 
@@ -91,9 +91,70 @@ export async function homeRows(page: Page, size: Size, info: TestInfo) {
   await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/boards/`));
   await page.goBack();
   await ovView(page, "Home");
-  // A person's room: Chat, the room open.
-  await home.locator('[data-home-room="dm_jo"]').click();
-  await expect(page).toHaveURL(/\/dm\/dm_jo|\/chat/);
+  // People are Chat's: its rooms list their DMs, one tap from Home's places.
+  await place(page, size, "chat").click();
+  await expect(page).toHaveURL(/\/chat/);
+  await expect(page.getByText("Direct messages")).toBeVisible();
+  await expect(page.locator(".chat-room-list, [data-chat]").getByText("Jo", { exact: true }).first()).toBeVisible();
+  await page.screenshot({ path: info.outputPath(`chat-dms-${size.name}.png`) });
+}
+
+/** Home's sections, by their hooks, in order. */
+const sections = (home: Locator) => home.locator(":scope > *").evaluateAll((els) => els.map((e) => (e.hasAttribute("data-needs-list") ? "needs" : ([...e.attributes].find((a) => a.name.startsWith("data-home-"))?.name.slice(10) ?? ""))));
+
+/** Home's long lists cut short (Arugula #2115): five to-dos, three New ideas and four boards show 3, 2 and 3 rows, each heading its count, and each Show all opens the whole: the pager's Needs you, its New ideas, the Boards place. */
+export async function collapsed(page: Page, size: Size, info: TestInfo) {
+  await page.setViewportSize(size);
+  const idea = (n: number, title: string) => ({ id: `iss_${n}`, number: n, project: P, title, body: "A new idea from me", state: "open", labels: [], assignees: [], author: "acct_a", created_at: n, updated_at: n });
+  await page.route(`**/api/projects/${P}/issues?*`, (r) =>
+    r.request().method() === "GET" ? r.fulfill({ json: { issues: [idea(31, "Idea: A weekly digest"), idea(33, "Idea: Dark mode for Docs"), idea(32, "The idea of a fix, not an idea"), idea(30, "Idea: Ship on Fridays")], more: false } }) : r.fallback(),
+  );
+  const extra = [board("brd_e2e2docs", "Docs"), board("brd_e2e3site", "Site")];
+  await overview(page, null, false, undefined, undefined, extra, [view("brd_e2e2docs", "Docs", [["row_x", "doing", 41, "Write it"]]), view("brd_e2e3site", "Site", [["row_y", "next", 42, "Draw it"]])]);
+  const todo = (n: number) => ({ id: `prp_${n}`, kind: "todo", group: "decide", counts: true, title: `To do ${n}`, lines: [], from: { agent: "claude@dust", machine: "mch_dust" }, subject: { type: "proposal", id: `prp_${n}`, url: "/inbox", project: P }, answer: { via: "todo", options: ["Done", "Can't"] }, since: Date.now() - n * 60_000 });
+  await say(page, [1, 2, 3, 4, 5].map(todo));
+  await ovView(page, "Home");
+  const home = page.locator("[data-home]");
+  // The order Aaron chose: the chief of staff (a team's; none on this project), Needs you, New ideas, Boards, what's placed.
+  expect(await sections(home)).toEqual(["needs", "ideas", "boards"]);
+
+  // Needs you: 3 of its 5, the count whole, then Show all.
+  const needs = home.locator("[data-needs-list]");
+  await expect(needs.locator("[data-needs-count]")).toHaveText("5");
+  await expect(needs.locator("[data-need-item]")).toHaveCount(3);
+  // New ideas: the "Idea: …" issues only, newest first, 2 of 3.
+  const ideas = home.locator("[data-home-ideas]");
+  await expect(ideas.locator("[data-home-count]")).toHaveText("3");
+  expect(await ideas.locator("[data-home-idea]").evaluateAll((els) => els.map((e) => e.getAttribute("data-home-idea")))).toEqual(["33", "31"]);
+  await expect(ideas.locator("[data-home-idea]").first()).toContainText("Dark mode for Docs");
+  // Boards: 3 of its 4 tiles.
+  const boards = home.locator("[data-home-boards]");
+  await expect(boards.locator("[data-home-count]")).toHaveText("4");
+  await expect(boards.locator("[data-ov-board]")).toHaveCount(3);
+  for (const k of ["needs", "ideas", "boards"]) await expect(home.locator(`[data-home-all="${k}"]`)).toHaveText(/Show all/);
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: info.outputPath(`home-collapsed-${size.name}.png`), fullPage: true });
+
+  // Needs you's Show all: its pane, every row.
+  await home.locator('[data-home-all="needs"]').click();
+  await expect(page.locator("[data-ov-pager]")).toHaveAttribute("data-ov-pager", "ov:needs");
+  await expect(page.locator("[data-ov-pager] [data-need-item]")).toHaveCount(5);
+  await expect(page.locator("[data-home-all]")).toHaveCount(0);
+  await ovView(page, "Home");
+  // New ideas' Show all: its pane, named in the pager, every idea; a row opens its issue.
+  await home.locator('[data-home-all="ideas"]').click();
+  await expect(page.locator("[data-ov-pager]")).toHaveAttribute("data-ov-pager", "ov:ideas");
+  await expect(page.locator("[data-ov-pager-name]")).toContainText("New ideas");
+  await expect(page.locator("[data-ideas-page] [data-home-idea]")).toHaveCount(3);
+  await expect(page.locator("[data-home-all]")).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath(`ideas-all-${size.name}.png`) });
+  await page.locator('[data-ideas-page] [data-home-idea="30"]').click();
+  await expect(page).toHaveURL(/\/issues\/|iss_30/);
+  await page.goBack();
+  await ovView(page, "Home");
+  // Boards' Show all: the Boards place.
+  await home.locator('[data-home-all="boards"]').click();
+  await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/boards$`));
 }
 
 export async function places(page: Page, size: Size, info: TestInfo) {

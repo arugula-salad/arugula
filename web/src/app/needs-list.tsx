@@ -28,11 +28,12 @@ import { useSubscribe } from "../shared/ui/hooks";
 import { asksFor, byTeammate, forTeammate, memberName, useProjectInbox } from "../platform/inbox";
 import { needsCount, needsOf, useNeeds } from "./needs";
 import { TeamInviteNeeds, useTeamInvites } from "./team-invite-needs";
+import { ShowAll } from "./home";
 
 /** The rows past which the list folds ("N more ›"), so the panel keeps its room. */
 const SHOWN = 5;
 
-export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fleet, toast, keyed = false }: NeedsYouProps & { fleet: Fleet | null; toast: (text: string) => void; keyed?: boolean }) {
+export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fleet, toast, keyed = false, cap }: NeedsYouProps & { fleet: Fleet | null; toast: (text: string) => void; keyed?: boolean; cap?: { rows: number; all: () => void } }) {
   useSubscribe((fn) => platform.subscribe(fn));
   const me = platform.me?.account;
   const inbox = useProjectInbox(project);
@@ -60,10 +61,17 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
   const asks = first(mine.filter((i) => i.kind !== "todo" && !isReview(i)));
   const toReview = first(mine.filter(isReview));
   const todos = first(mine.filter((i) => i.kind === "todo"));
-  const theirs = byTeammate(all, me);
-  const shownAsks = more ? asks : asks.slice(0, Math.max(SHOWN, asks.filter(isHere).length));
-  const folded = asks.length - shownAsks.length;
-  needs.order([...shownAsks, ...toReview, ...todos, ...theirs.flatMap(([who, list]) => (unfolded.has(who) ? list : []))]);
+  const everyones = byTeammate(all, me);
+  // Cut short (a phone's Home, Arugula #2115): its first `cap.rows` rows, then "Show all".
+  const kept = cap && new Set([...asks, ...toReview, ...todos].slice(0, cap.rows));
+  const keep = (l: InboxItem[]) => (kept ? l.filter((i) => kept.has(i)) : l);
+  const theirs = kept ? [] : everyones;
+  const hidden = kept ? asks.length + toReview.length + todos.length - kept.size + everyones.length : 0;
+  const shownAsks = kept ? keep(asks) : more ? asks : asks.slice(0, Math.max(SHOWN, asks.filter(isHere).length));
+  const folded = kept ? 0 : asks.length - shownAsks.length;
+  const reviews = keep(toReview);
+  const todo = keep(todos);
+  needs.order([...shownAsks, ...reviews, ...todo, ...theirs.flatMap(([who, list]) => (unfolded.has(who) ? list : []))]);
 
   const count = needsCount(live, me) + invites.length;
   // The count going from some to none, in this project, is a win; an ask
@@ -111,7 +119,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
           )}
         </header>
         <TeamInviteNeeds invites={invites} toast={toast} />
-        {asks.length === 0 && todos.length === 0 && toReview.length === 0 ? (
+        {asks.length === 0 && todo.length === 0 && reviews.length === 0 ? (
           invites.length === 0 && (
             <p class="k-needs-quiet" data-needs-none>
               <Shapes />
@@ -135,20 +143,20 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
             {folded} more <ChevronIcon dir="right" size="xs" />
           </button>
         )}
-        {toReview.length > 0 && (
+        {reviews.length > 0 && (
           <>
             <header class="k-needs-head" data-needs-reviews>
               <h3>Needs your review</h3>
             </header>
-            <NeedList label="Needs your review">{toReview.map((i) => row(i))}</NeedList>
+            <NeedList label="Needs your review">{reviews.map((i) => row(i))}</NeedList>
           </>
         )}
-        {todos.length > 0 && (
+        {todo.length > 0 && (
           <>
             <header class="k-needs-head" data-needs-todo>
               <h3>To do</h3>
             </header>
-            <NeedList label="To do">{todos.map((i) => row(i))}</NeedList>
+            <NeedList label="To do">{todo.map((i) => row(i))}</NeedList>
           </>
         )}
         {theirs.map(([who, list]) => (
@@ -163,6 +171,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
             </Row>
           </div>
         ))}
+        {cap && hidden > 0 && <ShowAll hook="needs" open={cap.all} />}
       </Surface>
     </div>
   );
