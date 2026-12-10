@@ -100,10 +100,11 @@ pub trait ControlTools: Send + Sync + 'static {
         notice: &'a str,
         by: &'a str,
     ) -> BoxFuture<'a, Out>;
-    /// Post `text` in `room` as this machine's agent `session` (Arugula
-    /// #1771: a chief of staff's log line in its staff room), so it doesn't
-    /// come back to that session.
-    fn post_as<'a>(&'a self, app: &'a App, room: &'a str, session: &'a str, text: &'a str) -> BoxFuture<'a, Out>;
+    /// Post `text` in `room` as this machine's agent `session`, as a log
+    /// line (Arugula #1771: a chief of staff's in its staff room; drawn as
+    /// a system line and never unread, #2091), so it doesn't come back to
+    /// that session.
+    fn post_line<'a>(&'a self, app: &'a App, room: &'a str, session: &'a str, text: &'a str) -> BoxFuture<'a, Out>;
 }
 
 static CONTROL_TOOLS: OnceLock<Box<dyn ControlTools>> = OnceLock::new();
@@ -267,10 +268,10 @@ pub async fn stand_down(app: &App, room: &str, session: &str, notice: &str, by: 
     }
 }
 
-/// [`ControlTools::post_as`].
-pub async fn post_as(app: &App, room: &str, session: &str, text: &str) -> Out {
+/// [`ControlTools::post_line`].
+pub async fn post_line(app: &App, room: &str, session: &str, text: &str) -> Out {
     match CONTROL_TOOLS.get() {
-        Some(c) => c.post_as(app, room, session, text).await,
+        Some(c) => c.post_line(app, room, session, text).await,
         None => Err(format!("{NO_CONTROL_TOOLS}: it can't post in a room")),
     }
 }

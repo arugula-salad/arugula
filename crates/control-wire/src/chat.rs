@@ -19,7 +19,8 @@ use serde::{Deserialize, Serialize};
 pub const CHAT_READERS: &str = "/api/daemon/chat/readers";
 
 /// The `via` of a line the platform wrote in a room, with no author (#122:
-/// an agent grant reached the room).
+/// an agent grant reached the room), or of an agent's log line
+/// ([`ChatPost::line`], Arugula #2091).
 pub const SYSTEM_VIA: &str = "system";
 
 /// The most text a message carries, and the most of a pane it quotes.
@@ -1090,7 +1091,8 @@ pub struct ChatMessage {
     /// Posted for the author by a product (M237): a hud box's name, for a
     /// review written there. Shown as "<name> via <via>". [`SYSTEM_VIA`]
     /// with no author: a line the platform wrote (#122), shown apart, as
-    /// plain text.
+    /// plain text; with an agent: its log line ([`ChatPost::line`],
+    /// Arugula #2091), shown apart likewise, under who wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub via: Option<String>,
@@ -1682,6 +1684,13 @@ pub struct ChatPost {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub key: Option<String>,
+    /// An agent's post as a log line (Arugula #2091): kept with `via`
+    /// [`SYSTEM_VIA`], still its author's and agent's, so it's drawn small
+    /// and centered, under who wrote it, and is never unread. The chief of
+    /// staff's "Done alone" lines. A person's post ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub line: Option<bool>,
 }
 
 /// The longest [`ChatPost::key`].

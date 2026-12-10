@@ -1908,7 +1908,7 @@
           "type": "array"
         },
         "via": {
-          "description": "Posted for the author by a product (M237): a hud box's name, for a\nreview written there. Shown as \"<name> via <via>\". [`SYSTEM_VIA`]\nwith no author: a line the platform wrote (#122), shown apart, as\nplain text.",
+          "description": "Posted for the author by a product (M237): a hud box's name, for a\nreview written there. Shown as \"<name> via <via>\". [`SYSTEM_VIA`]\nwith no author: a line the platform wrote (#122), shown apart, as\nplain text; with an agent: its log line ([`ChatPost::line`],\nArugula #2091), shown apart likewise, under who wrote it.",
           "type": [
             "string",
             "null"

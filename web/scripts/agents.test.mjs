@@ -3,7 +3,7 @@
 // switches read of the grants. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentLines, agentOwners, authorLabel, chipLabel, ciName, githubLogin, isArugulaLine, isSystemLine, cosMentions, machineHandle, machineMentions, sessionSlug, webhookName } from "../src/shared/chat/agents.ts";
+import { agentLines, agentOwners, authorLabel, chipLabel, ciName, githubLogin, isArugulaLine, isLogLine, isSystemLine, lineApart, lineParts, cosMentions, machineHandle, machineMentions, sessionSlug, webhookName } from "../src/shared/chat/agents.ts";
 import {
   blindLine,
   blindMachines,
@@ -49,6 +49,29 @@ test("a comment from GitHub on an issue opened there is its login's, and only wi
   assert.equal(githubLogin(msg({ via: "github:dana-gh" })), null);
   assert.equal(githubLogin(msg({})), null);
   assert.equal(isSystemLine(gh), false);
+});
+
+test("an agent's log line is a line, under its agent; a system line's links are links (Arugula #2091)", () => {
+  const agent = { machine: "m1", machine_name: "dust", session: "cos" };
+  const done = msg({ via: "system", agent, text: "Done alone (1 of 50 today): read %3" });
+  assert.equal(isLogLine(done), true);
+  assert.equal(isSystemLine(done), false, "it keeps its author");
+  assert.equal(lineApart(done), true);
+  // The chief of staff's real message, and the platform's line, aren't.
+  assert.equal(isLogLine(msg({ agent, text: "hi" })), false);
+  assert.equal(lineApart(msg({ agent, text: "hi" })), false);
+  assert.equal(isLogLine(msg({ author: "", name: "", via: "system" })), false);
+  assert.equal(lineApart(msg({ author: "", name: "", via: "system" })), true);
+
+  assert.deepEqual(lineParts("F-12 · agent bug · it broke → [#108](/issues/iss_1a)"), [
+    { text: "F-12 · agent bug · it broke → " },
+    { link: "#108", href: "/issues/iss_1a" },
+  ]);
+  assert.deepEqual(lineParts("see [docs](https://arugula.io/docs) now"), [{ text: "see " }, { link: "docs", href: "https://arugula.io/docs" }, { text: " now" }]);
+  // Only our pages and http(s): any other stays as written.
+  for (const t of ["[x](javascript:alert(1))", "[x](//evil.example)", "no links here", ""]) {
+    assert.deepEqual(lineParts(t), t ? [{ text: t }] : []);
+  }
 });
 
 test("what an agent session said is the session's, not a person's (Arugula #215)", () => {

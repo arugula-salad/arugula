@@ -233,8 +233,8 @@ impl ControlTools for Reach {
         Box::pin(threads::stand_down(app, room, session, notice, by))
     }
 
-    fn post_as<'a>(&'a self, app: &'a App, room: &'a str, session: &'a str, text: &'a str) -> BoxFuture<'a, Out> {
-        Box::pin(threads::post_as(app, room, session, text))
+    fn post_line<'a>(&'a self, app: &'a App, room: &'a str, session: &'a str, text: &'a str) -> BoxFuture<'a, Out> {
+        Box::pin(threads::post_as(app, room, session, text, true))
     }
 }
 

@@ -1658,6 +1658,8 @@ fn a_chief_of_staff_closes_what_its_card_started_and_reads_any_pane_alone_until_
     assert!(lines[2].starts_with(&format!("Done alone (3 of 50 today): closed %{mine} ")), "{lines:?}");
     assert!(lines[2].ends_with(", an agent your card started"), "{lines:?}");
     assert!(posted.iter().all(|b| b["session"] == session), "as the chief of staff's own session: {posted:?}");
+    // Arugula #2091: each a log line, drawn as a system line, never unread.
+    assert!(posted.iter().all(|b| b["line"] == true), "as log lines: {posted:?}");
     let log = std::fs::read_to_string(d.state.join("chief-alone.jsonl")).unwrap();
     assert_eq!(log.lines().count(), 3, "{log}");
 
