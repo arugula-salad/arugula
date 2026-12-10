@@ -61,7 +61,8 @@ The LLM and the speaker are each one of several (`llm_of`, `speaker_of`),
 with fakes for tests. Claude Code's CLI has no tools of its own, so there
 the talker's tools go by text (`text_tools`, `TOOL <name> <json>`). The
 character's voice (#2008) is `<engine>:<id>`; the speaker for `kokoro` is
-Kokoro-82M (#2009), made here on an Apple GPU with mlx-audio. A hosted
+Kokoro-82M (#2009), made here on an Apple GPU with mlx-audio, or on a CPU
+elsewhere with kokoro-onnx (#2101), in the same voices. A hosted
 engine is one more speaker, chosen by its engine word. When its owner
 changes the voice during the call, the daemon sends `talker.voice` {voice}
 (#2057): the new speaker is warmed, then takes over from the next sentence
@@ -195,6 +196,13 @@ OPENERS = {"hey", "hi", "hello", "ok", "okay", "so", "and", "right", "thanks", "
 CLAUSE_WORDS = 4
 # Kokoro-82M, as mlx-audio loads it, and the voice when none is given.
 KOKORO_REPO = "prince-canuma/Kokoro-82M"
+# Kokoro-82M as ONNX, for kokoro-onnx on a CPU (#2101): the full model
+# (310 MB; the 8-bit one was no quicker to a first word on geek's Ryzen),
+# and each voice as its own file.
+KOKORO_ONNX_REPO = "onnx-community/Kokoro-82M-v1.0-ONNX"
+KOKORO_ONNX_MODEL = "onnx/model.onnx"
+# A Kokoro voice's accent (its first letter) as espeak's language.
+KOKORO_LANGS = {"a": "en-us", "b": "en-gb"}
 KOKORO_VOICE = "af_heart"
 
 # Its join and leave chime (#2058): two soft notes, rising as it joins and
@@ -213,7 +221,8 @@ TONE_DELAY_S = 0.6
 TONE_WAIT_S = 1.0
 
 # One thread for the Apple GPU: Whisper and Kokoro (both MLX) take turns
-# on it, never at once.
+# on it, never at once. On a CPU, Kokoro's lines are made on it one at a
+# time.
 GPU = ThreadPoolExecutor(1, thread_name_prefix="gpu")
 
 # What Whisper makes of some names (from #1900's runs), and short forms.
@@ -1207,12 +1216,62 @@ NO_ENGINE = "its voice engine doesn't run on this machine yet"
 NOT_INSTALLED = "its voice engine isn't installed here"
 DIDNT_LOAD = "its voice engine didn't load"
 
+class KokoroCpuSpeaker(KokoroSpeaker):
+    """Kokoro-82M on a CPU, off Apple silicon (#2101): the same model as
+    ONNX, through kokoro-onnx, with the same voices, a blend their mean as
+    Kokoro makes one. It comes from Hugging Face the first time, the model
+    once per worker and each voice as it's first said."""
+
+    styles = {}  # a voice or blend, as kokoro-onnx takes it
+
+    @staticmethod
+    def missing():
+        """None off Apple silicon with kokoro-onnx (the worker's packages
+        have it there); on an Apple GPU, mlx-audio's speaker is Kokoro."""
+        if sys.platform == "darwin" and os.uname().machine == "arm64":
+            return NO_ENGINE
+        if importlib.util.find_spec("kokoro_onnx") is None:
+            return NOT_INSTALLED
+        return None
+
+    @staticmethod
+    def _load():
+        import numpy as np
+        from huggingface_hub import hf_hub_download
+        from kokoro_onnx import Kokoro
+
+        t0 = time.monotonic()
+        path = hf_hub_download(KOKORO_ONNX_REPO, KOKORO_ONNX_MODEL)
+        # It reads a file of voices as it loads; each line is given its own.
+        with tempfile.TemporaryDirectory() as d:
+            np.savez(os.path.join(d, "none.npz"), none=np.zeros(1, dtype=np.float32))
+            model = Kokoro(path, os.path.join(d, "none.npz"))
+        log(f"kokoro (onnx, cpu) loaded in {time.monotonic() - t0:.1f} s")
+        return model
+
+    def _style(self):
+        if self.voice not in KokoroCpuSpeaker.styles:
+            import numpy as np
+            from huggingface_hub import hf_hub_download
+
+            packs = [
+                np.fromfile(hf_hub_download(KOKORO_ONNX_REPO, f"voices/{v}.bin"), dtype=np.float32).reshape(-1, 1, 256)
+                for v in self.voice.split(",")
+            ]
+            KokoroCpuSpeaker.styles[self.voice] = np.mean(packs, axis=0)
+        return KokoroCpuSpeaker.styles[self.voice]
+
+    def _pcm(self, model, text):
+        audio, _ = model.create(text, voice=self._style(), lang=KOKORO_LANGS[self.lang])
+        return to_pcm(audio)
+
+
 # Kokoro's speakers, first that can run here wins. Each has the same
 # interface (#2102): `missing()`, None when it can run here, else why
 # not (NO_ENGINE, NOT_INSTALLED); built with the voices; `failed`, None,
 # or DIDNT_LOAD once its model couldn't load; and `pcm`, `ready`, `warm`,
 # `rate`, `name`, `voice` and `lang` as KokoroSpeaker has them.
-KOKORO = [KokoroSpeaker]
+KOKORO = [KokoroSpeaker, KokoroCpuSpeaker]
 
 
 def kokoro_of(voices):
@@ -2140,12 +2199,18 @@ def _tests():
     assert says_no("NO") and says_no(" NO.") and says_no("Answer NO.") and says_no("So the answer is NO.")
     assert not says_no("No problem.") and not says_no("Nope") and not says_no("NOW") and not says_no("Not yet.")
     assert speaker_of("fake", None).name == "fake"
-    missing = KokoroSpeaker.missing
+    missing, cpu_missing = KokoroSpeaker.missing, KokoroCpuSpeaker.missing
     try:
         KokoroSpeaker.missing = staticmethod(lambda: NO_ENGINE)
-        assert speaker_of("auto", "kokoro:af_heart") is None, "no Apple GPU: written only, never a failure"
+        KokoroCpuSpeaker.missing = staticmethod(lambda: NOT_INSTALLED)
+        assert speaker_of("auto", "kokoro:af_heart") is None, "no Kokoro: written only, never a failure"
+        KokoroCpuSpeaker.missing = staticmethod(lambda: None)
+        k = speaker_of("auto", "kokoro:bm_george")
+        assert type(k) is KokoroCpuSpeaker and k.name == "kokoro" and k.voice == "bm_george", "off Apple silicon (#2101)"
+        assert KOKORO_LANGS[k.lang] == "en-gb"
         KokoroSpeaker.missing = staticmethod(lambda: None)
         k = speaker_of("auto", "kokoro:af_heart,bf_emma")
+        assert type(k) is KokoroSpeaker, "mlx-audio on an Apple GPU"
         assert k.name == "kokoro" and k.voice == "af_heart,bf_emma" and k.lang == "a", "the blend, as Kokoro reads it"
         assert speaker_of("auto", "kokoro:bm_george").lang == "b"
         assert speaker_of("kokoro", None).voice == KOKORO_VOICE
@@ -2153,7 +2218,7 @@ def _tests():
         assert speaker_of("auto", "kokoro:jf_alpha") is None, "English voices only"
         assert speaker_of("auto", "kokoro:") is None
     finally:
-        KokoroSpeaker.missing = missing
+        KokoroSpeaker.missing, KokoroCpuSpeaker.missing = missing, cpu_missing
     if not (sys.platform == "darwin" and shutil.which("say")):
         assert speaker_of("say", None) is None, "no `say`: written only, never a failure"
 
