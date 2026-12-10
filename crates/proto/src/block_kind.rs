@@ -215,6 +215,11 @@ const FORGE: &[Method] = &[
     m("pending", Write, false),
     // The PR's changed files, from the forge.
     m("files", Write, false),
+    // The PR's review threads, and a person's reply in one (Arugula #1789).
+    m("threads", Write, false),
+    m("reply", Write, true),
+    // A file marked viewed, at its blob (Arugula #1789).
+    m("viewed", Write, false),
     m("merge", Write, true),
     m("rerun_checks", Write, true),
     // A webhook on the repository.

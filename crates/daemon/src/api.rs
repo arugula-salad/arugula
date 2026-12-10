@@ -966,11 +966,7 @@ async fn call(
         let gate = method == "approve" && ["key", "member"].iter().any(|k| args.get(*k).is_some());
         let answering = !gate && matches!(method.as_str(), "answer" | "decline" | "terminal" | "approve" | "deny");
         if !(answering && app.mux.api(|r| Api::Holds(id, r)).await.unwrap_or(false)) {
-            let out = block_call(&app, id, &b, &method, args, by).await;
-            if !called.listed {
-                crate::block_calls::unlisted(kind, &method, caller, &out);
-            }
-            return out.map(Json).map_err(bad);
+            return block_call(&app, id, &b, &method, args, by).await.map(Json).map_err(bad);
         }
         return answer_terminal(&app, id, &method, args, by).await.map(answered);
     }

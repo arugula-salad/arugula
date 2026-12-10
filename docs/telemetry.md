@@ -146,13 +146,11 @@ Once on, the preview looks like this:
   away (`telemetry.note`, owner only; nothing is kept while it's off, and
   one note adds at most 1,000 to a count). Control's page sends its own to
   control instead (M104), never to the machine.
-- **`would_refuse`** (in a `daily`, only when there are any): block
-  methods a block answered that its kind doesn't declare (#1796), as
-  `KIND.METHOD.WHO`, such as `forge.hold.guest`, and how many times.
-  `WHO` is `owner`, `agent` (on the owner's CLI), `team-owner` or `guest`,
-  never who. Only our own method names: a call a block has no method for
-  isn't counted. At most 64 a day. They show what refusing undeclared
-  methods would refuse, before it does.
+- **`would_refuse`** (in a `daily`): no longer sent. Daemons from
+  v0.70.205 until undeclared block methods were refused (#1796) counted
+  the methods a block answered that its kind didn't declare, as
+  `KIND.METHOD.WHO`, such as `forge.hold.guest` (`WHO` is `owner`,
+  `agent`, `team-owner` or `guest`, never who), at most 64 a day.
 - **Clients** by where: the desktop app's window says it's the app (its
   webview's User-Agent is a browser's), so it counts as `desktop`.
 - **`crashes`**: the panics of `arugulad`, `arugula` and the desktop app,
