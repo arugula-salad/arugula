@@ -2,7 +2,7 @@
 // and its receipts, apart from the card (`./call-summary`) so the node
 // tests read them.
 
-import type { CallProject, CallProposal, ChatCallSummary, ChatRoom } from "../proto";
+import type { CallMade, CallProject, CallProposal, ChatCallSummary, ChatRoom } from "../proto";
 
 /** How long the call ran, in words: "under a minute", "14 min", "1 h 5 min". */
 export function callLength(s: Pick<ChatCallSummary, "started_at" | "ended_at">): string {
@@ -34,9 +34,19 @@ export function makes(p: Pick<CallProposal, "kind" | "makes">, room: Pick<ChatRo
 
 /** What a proposal that was there already says (Arugula #2060): done
  * during the call, or found when someone clicked Make. "Filed as #2058",
- * "Asked on #2057"; null when it wasn't. */
+ * "Asked on #2057"; tracked apart from the call (#2127), "Already tracked:
+ * #224"; null when it wasn't. */
 export function alreadyLine(p: Pick<CallProposal, "kind" | "done">): string | null {
   const d = p.done;
   if (!d?.already || !d.made || !d.item) return null;
+  if (d.tracked) return `Already tracked: ${d.item}`;
   return `${p.kind === "ask" ? "Asked on" : "Filed as"} ${d.item}`;
+}
+
+/** What a point's link says before it (Arugula #2127): a decision just
+ * links where it's recorded; an open question already asked on a row
+ * says "asked on", one answered "answered". */
+export function pointLinkWords(section: "decided" | "questions", a: Pick<CallMade, "kind">): string {
+  if (section === "decided") return "";
+  return a.kind === "ask" ? "asked on: " : "answered: ";
 }

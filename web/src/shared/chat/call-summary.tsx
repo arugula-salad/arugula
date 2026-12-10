@@ -11,9 +11,11 @@
 // `POST /api/chat/rooms/:room/summaries/:seq/proposals/:id`; then it's a
 // dim receipt for everyone ("Made by Ada now · #123"). Nothing is made by
 // itself. One done while the call ran, or found already there on a click,
-// says so instead ("Filed as #2058", Arugula #2060), with its link and no
-// buttons; an open question answered during the call links what answered
-// it. "Read the transcript" jumps to the call's first transcript post.
+// says so instead ("Filed as #2058", Arugula #2060; "Already tracked:
+// #224" for one tracked apart from the call, #2127), with its link and no
+// buttons; an open question answered during the call, or asked on a row,
+// links that, and a decision where it's recorded. "Read the transcript"
+// jumps to the call's first transcript post.
 
 import { useState } from "preact/hooks";
 import { platformFetch, refusalOf } from "../maintenance";
@@ -26,7 +28,7 @@ import { TextField } from "../kit/field";
 import { receiptLine } from "../kit/need-row";
 import { Time } from "../ui/time";
 import { chat } from "../chat-store";
-import { alreadyLine, makeLabel, makes, summaryHeading } from "./call-summary-words";
+import { alreadyLine, makeLabel, makes, pointLinkWords, summaryHeading } from "./call-summary-words";
 
 /** A made or dismissed proposal's receipt, from where the reader stands. */
 export function proposalReceipt(p: CallProposal, me: (account: string) => boolean): string | null {
@@ -117,19 +119,20 @@ function Proposal({ room, seq, p: given, filesIn }: { room: ChatRoom; seq: numbe
 /** A `summary` message's body, in place of its Markdown. */
 export function CallSummaryBody({ room, m, s }: { room: ChatRoom; m: ChatMessage; s: ChatCallSummary }) {
   const nav = usePlatformApi().nav;
-  // What answered an open question during the call: an issue or an ask by
-  // its link, a post in this room by its place.
-  const answered = (a: CallMade) => {
+  // What answered an open question during the call, the ask it's already
+  // asked on, or where a decision is recorded (Arugula #2127): an issue or
+  // an ask by its link, a post in this room by its place.
+  const answered = (a: CallMade, key: "decided" | "questions") => {
     const href = a.url ?? (a.seq != null ? nav.roomLink(room.id, a.seq) : null);
     const words = a.item ?? "in this room";
     return (
       <span class="dim" data-summary-answered>
-        {" · answered: "}
+        {` · ${pointLinkWords(key, a)}`}
         {href ? <a href={href}>{words}</a> : words}
       </span>
     );
   };
-  const points = (title: string, ps: ChatCallSummary["decisions"], key: string) =>
+  const points = (title: string, ps: ChatCallSummary["decisions"], key: "decided" | "questions") =>
     ps.length > 0 && (
       <section data-summary-section={key}>
         <strong>{title}</strong>
@@ -137,7 +140,7 @@ export function CallSummaryBody({ room, m, s }: { room: ChatRoom; m: ChatMessage
           {ps.map((p, i) => (
             <li key={i}>
               {p.text}
-              {p.answered && answered(p.answered)}
+              {p.answered && answered(p.answered, key)}
             </li>
           ))}
         </ul>

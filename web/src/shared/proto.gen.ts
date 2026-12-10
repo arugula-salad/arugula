@@ -1413,7 +1413,11 @@ by: string,
 /**
  * In ms since the epoch.
  */
-at: number, };
+at: number, 
+/**
+ * A tracked issue that's closed (Arugula #2127): done, lately.
+ */
+closed?: boolean, };
 
 /**
  * What a [`CallMade`] is.
@@ -1479,7 +1483,8 @@ at?: number,
 /**
  * Made or dismissed, and by whom: control's, never the machine's,
  * save that a machine may say it was done during the call (`already`,
- * one of its [`CallSummaryTicket::made`]), which control checks.
+ * one of its [`CallSummaryTicket::made`], or tracked before it, one of
+ * its [`CallSummaryTicket::tracked`]), which control checks.
  */
 done?: CallProposalDone, 
 /**
@@ -1522,7 +1527,13 @@ url?: string,
  * someone clicked Make. `item` and `url` are what was there; `by` is
  * empty when it was done during the call.
  */
-already?: boolean, };
+already?: boolean, 
+/**
+ * What was there already was tracked apart from the call (Arugula
+ * #2127): an issue or an ask of [`CallSummaryTicket::tracked`], not
+ * one the call made. With `already`.
+ */
+tracked?: boolean, };
 
 /**
  * What a [`CallProposal`] would make.
@@ -1560,7 +1571,16 @@ items: Array<TranscriptItem>,
  * the summary marks a proposal that's already done, or a question
  * that's answered, instead of proposing it again.
  */
-made?: Array<CallMade>, };
+made?: Array<CallMade>, 
+/**
+ * What was tracked already, apart from the call (Arugula #2127): the
+ * open issues on the boards of the projects the call's work went to,
+ * the open asks on their rows, and the issues closed there lately, so
+ * the summary marks a proposal as already tracked instead of
+ * proposing it again. Only [`CallMadeKind::Issue`] and
+ * [`CallMadeKind::Ask`].
+ */
+tracked?: Array<CallMade>, };
 
 /**
  * A person's note asking an agent to change its draft.
@@ -8438,8 +8458,10 @@ export type SummaryPoint = { text: string,
 at?: number, 
 /**
  * An open question that something done during the call answered
- * (Arugula #2060): that, for a link. Control keeps it only when it's
- * one of its [`CallSummaryTicket::made`].
+ * (Arugula #2060), or a decision recorded on an issue or an ask
+ * (Arugula #2127): that, for a link. An open question already asked
+ * on a row links that ask. Control keeps it only when it's one of its
+ * [`CallSummaryTicket::made`] or [`CallSummaryTicket::tracked`].
  */
 answered?: CallMade, };
 
