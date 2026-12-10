@@ -65,12 +65,31 @@ impl Talkers for Hooks {
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
             let ask = PackAsk::of(c, owner, room, vec![])?;
-            let body = failed_post(&ask, why);
-            let path = agent_messages(&ask.room);
-            let post = app.control.cloud_now(reqwest::Method::POST, &path, Some(&body));
-            as_character(Some(ask.acting()), post).await.map(drop).map_err(|e| e.to_string())
+            post_as_talker(app, &ask, failed_post(&ask, why)).await
         })
     }
+
+    fn post<'a>(
+        &'a self,
+        app: &'a App,
+        c: &'a Character,
+        owner: &'a str,
+        room: &'a str,
+        text: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let ask = PackAsk::of(c, owner, room, vec![])?;
+            let body = json!({ "text": text, "session": talker_session(ask.template) });
+            post_as_talker(app, &ask, body).await
+        })
+    }
+}
+
+/// Post `body` in the call's thread as the talker.
+async fn post_as_talker(app: &App, ask: &PackAsk, body: Value) -> Result<(), String> {
+    let path = agent_messages(&ask.room);
+    let post = app.control.cloud_now(reqwest::Method::POST, &path, Some(&body));
+    as_character(Some(ask.acting()), post).await.map(drop).map_err(|e| e.to_string())
 }
 
 /// The post in the call's thread when its talker couldn't join after

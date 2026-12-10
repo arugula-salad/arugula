@@ -463,12 +463,16 @@ class Transcriber:
         """A character's talker joins the call (`talker.start`)."""
         self.next_voice = None
         await self.quiet()
+        speaker, mute = talking.speaker_why(start.get("speaker") or "auto", start.get("voice"))
         t = talking.Talker(
             start,
             talking.llm_of(start.get("llm") or "auto", start.get("prefix") or "", start.get("claude")),
-            talking.speaker_of(start.get("speaker") or "auto", start.get("voice")),
+            speaker,
             say,
         )
+        if mute:
+            # Never silent (#2102): the bar and the thread say why.
+            t.text_only = talking.text_only(t.name, t.machine, mute)
         if self.eou.loading is None:
             # The turn model (#2068) loads as the first talker comes on,
             # never for a call with none (it's ~400 MB), and nothing waits
@@ -482,8 +486,8 @@ class Transcriber:
                 self.hint.append(n)
         self.talker = t
         self.people()
-        say({"type": "talking", "llm": t.llm.name, "speaker": t.speaker.name if t.speaker else "none"})
-        log(f"{t.name} is on the call: llm={t.llm.name} speaker={t.speaker.name if t.speaker else 'none'}")
+        say({"type": "talking", "llm": t.llm.name, "speaker": t.speaker.name if t.speaker else "none", "text_only": t.text_only})
+        log(f"{t.name} is on the call: llm={t.llm.name} speaker={t.speaker.name if t.speaker else 'none'} ({mute or 'speaks'})")
         if self.next_voice is not None:
             await self.revoice(self.next_voice)
 

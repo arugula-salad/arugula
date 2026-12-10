@@ -179,6 +179,16 @@ pub trait Talkers: Send + Sync + 'static {
         room: &'a str,
         why: &'a str,
     ) -> BoxFuture<'a, Result<(), String>>;
+    /// Post `text` in `room`'s call thread as `c`'s talker, as it is: that
+    /// it can't speak here (Arugula #2102).
+    fn post<'a>(
+        &'a self,
+        app: &'a App,
+        c: &'a Character,
+        owner: &'a str,
+        room: &'a str,
+        text: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>>;
 }
 
 /// One character's talker on one call, as [`Talkers::start`] began it.
@@ -342,6 +352,19 @@ fn tell_failed(app: &Arc<App>, room: &str, off: CallCharacterOff, c: Character, 
     });
 }
 
+/// Say once in `room`'s thread, as `c`'s talker, the line its join shows
+/// the bar: it can't speak on this machine, and why (Arugula #2102).
+fn tell_text_only(app: &Arc<App>, room: &str, c: Character, line: String) {
+    tracing::info!("call talker for {room}: {line}");
+    let (app, room) = (app.clone(), room.to_owned());
+    crate::task::spawn(async move {
+        let (Some(talkers), Some(owner)) = (TALKERS.get(), app.control.account()) else { return };
+        if let Err(e) = talkers.post(&app, &c, &owner, &room, &line).await {
+            tracing::warn!("call talker for {room}: saying it can't speak: {e}");
+        }
+    });
+}
+
 /// The call to control that takes `off`'s character off `room`'s call,
 /// with this machine's own credential, as the lease's holder.
 fn character_off(room: &str, off: &CallCharacterOff) -> (reqwest::Method, String, Value) {
@@ -412,14 +435,24 @@ enum Said {
     Error {
         error: String,
     },
-    /// Its talker is on the call (Arugula #2002).
-    Talking {},
+    /// Its talker is on the call (Arugula #2002); `text_only` says why it
+    /// can't speak there, when it can't (Arugula #2102).
+    Talking {
+        #[serde(default)]
+        text_only: Option<String>,
+    },
     /// Its talker left it.
     Quiet {},
     /// Its talker couldn't join (Arugula #2088).
     #[serde(rename = "talker.failed")]
     TalkerFailed {
         error: String,
+    },
+    /// Its talker's voice failed on the call: it can't speak, and why
+    /// (Arugula #2102).
+    #[serde(rename = "talker.text_only")]
+    TalkerTextOnly {
+        text: String,
     },
     /// Its talker asks for one read (#2005).
     #[serde(rename = "talker.read")]
@@ -622,7 +655,8 @@ async fn begin(app: &App, ask: &CallTalkAsk, c: &Character, people: Vec<Value>) 
     .map_err(|e| format!("its token: {}", said(&e)))?;
     let ticket: ChatCallTicket = serde_json::from_value(ticket).map_err(|e| format!("its token: {e}"))?;
     let pack = session.pack();
-    let start = talker_start(&ticket, c.template, ask, &owner, &pack);
+    let machine = app.control.enrolled().map(|e| e.saved.cert.name.clone()).unwrap_or_default();
+    let start = talker_start(&ticket, c.template, ask, &owner, &machine, &pack);
     // How long Add waits on the pack before the talker can join.
     tracing::info!(
         "call talker for {}: joining, its pack read in {} ms, ready in {} ms",
@@ -636,12 +670,15 @@ async fn begin(app: &App, ask: &CallTalkAsk, c: &Character, people: Vec<Value>) 
 /// The worker's `talker.start`: the character's token (never a control
 /// credential), its names, its voice, its pack, and which LLM and speaker,
 /// with Claude Code's `claude` as the daemon finds it: under launchd the
-/// worker's `PATH` has no `~/.local/bin` (Arugula #2054).
+/// worker's `PATH` has no `~/.local/bin` (Arugula #2054). `machine` is
+/// this machine's name in control, for "can't speak on geek" (Arugula
+/// #2102).
 fn talker_start(
     ticket: &ChatCallTicket,
     template: &arugula_proto::characters::Template,
     ask: &CallTalkAsk,
     owner: &str,
+    machine: &str,
     pack: &Value,
 ) -> Value {
     let env = |k: &str| std::env::var(k).unwrap_or_else(|_| "auto".into());
@@ -653,6 +690,7 @@ fn talker_start(
         "names": [&template.title, &template.spoken],
         "character": ask.character,
         "owner": owner,
+        "machine": machine,
         "voice": template.voice_of(ask.voice.as_deref()),
         "prefix": pack["prefix"],
         "tokens": pack["tokens"],
@@ -724,6 +762,9 @@ async fn run(
     // The character last asked on, and control's key for it, to say so
     // in the call if it can't join (Arugula #2088, #2090).
     let mut asked: Option<(Character, String)> = None;
+    // The character whose talker is on, once it is: to say as it that it
+    // can't speak, should its voice fail later (Arugula #2102).
+    let mut speaking_as: Option<Character> = None;
     let (back, mut came) = mpsc::unbounded_channel();
     // Its hand-offs' threads being watched for a reply: let go when the
     // talker leaves, so a reply is never said by the next one.
@@ -746,6 +787,7 @@ async fn run(
                     // The talker's join failed in the worker: it isn't on.
                     Ok(Said::TalkerFailed { error }) => {
                         talker = None;
+                        speaking_as = None;
                         watching.drain(..).for_each(|w| w.abort());
                         if let Some((c, key)) = asked.take() {
                             let off = CallCharacterOff { lease: lease.clone(), character: key };
@@ -788,8 +830,19 @@ async fn run(
                         }
                     },
                     // It's on: nothing left to say if it fails.
-                    Ok(Said::Talking {}) => asked = None,
-                    Ok(Said::Joined | Said::Quiet {}) => {}
+                    Ok(Said::Talking { text_only }) => {
+                        speaking_as = asked.take().map(|(c, _)| c);
+                        if let (Some(line), Some(c)) = (text_only, &speaking_as) {
+                            tell_text_only(app, room, c.clone(), line);
+                        }
+                    }
+                    Ok(Said::TalkerTextOnly { text }) => {
+                        if let Some(c) = &speaking_as {
+                            tell_text_only(app, room, c.clone(), text);
+                        }
+                    }
+                    Ok(Said::Quiet {}) => speaking_as = None,
+                    Ok(Said::Joined) => {}
                     Err(_) => {}
                 },
                 // The worker is gone.
@@ -804,6 +857,7 @@ async fn run(
                     talk_n += 1;
                     let (ask, c) = *talk;
                     asked = Some((c.clone(), ask.character.clone()));
+                    speaking_as = None;
                     bring_on(talk_n, &back, begin_owned(app.clone(), ask, c, people.clone()));
                 }
                 Some(Down::Quiet) => {
@@ -811,6 +865,7 @@ async fn run(
                     talk_n += 1;
                     talker = None;
                     asked = None;
+                    speaking_as = None;
                     watching.drain(..).for_each(|w| w.abort());
                     tell_worker = Some(json!({ "type": "talker.stop" }));
                 }
@@ -965,7 +1020,17 @@ mod tests {
         let Said::TalkerAct { ask } = act else { panic!("{act:?}") };
         assert_eq!((&ask["id"], &ask["who"]["id"]), (&json!("a1"), &json!("a")));
         let talking: Said = serde_json::from_str(r#"{"type": "talking", "llm": "cli", "speaker": "say"}"#).unwrap();
-        assert!(matches!(talking, Said::Talking {}));
+        assert!(matches!(talking, Said::Talking { text_only: None }));
+        // A talker with no speaker says why (Arugula #2102).
+        let mute: Said = serde_json::from_str(
+            r#"{"type": "talking", "llm": "cli", "speaker": "none", "text_only": "Chief can't speak on geek (no voice engine for Linux yet), so its replies show here as text."}"#,
+        )
+        .unwrap();
+        assert!(matches!(mute, Said::Talking { text_only: Some(l) } if l.contains("can't speak on geek")));
+        assert!(SCRIPT.contains(r#""text_only": t.text_only"#), "the worker says why with talking");
+        let failed: Said = serde_json::from_str(r#"{"type": "talker.text_only", "text": "Chief can't speak on dust (its voice engine didn't load), so its replies show here as text."}"#).unwrap();
+        assert!(matches!(failed, Said::TalkerTextOnly { text } if text.contains("didn't load")));
+        assert!(TALKER.contains(r#""type": "talker.text_only""#), "the talker says talker.text_only");
         let people: Said =
             serde_json::from_str(r#"{"type": "people", "people": [{"kind": "account", "id": "a", "name": "Ada"}]}"#)
                 .unwrap();
@@ -999,7 +1064,7 @@ mod tests {
             paused: None,
         };
         let pack = json!({ "prefix": "You're Chief.", "tokens": 4, "tools": [{ "name": "notes" }] });
-        let start = talker_start(&ticket, template, &ask, "acc_a", &pack);
+        let start = talker_start(&ticket, template, &ask, "acc_a", "geek", &pack);
         assert_eq!(start["type"], "talker.start");
         assert_eq!(
             (&start["url"], &start["token"], &start["name"]),
@@ -1008,6 +1073,7 @@ mod tests {
         assert_eq!(start["claude"], json!(summary::claude().to_string_lossy()), "found as the summary finds it");
         assert_eq!(start["names"], json!(["Chief of staff", "Chief"]), "its title and the name it's called by");
         assert_eq!((&start["character"], &start["owner"]), (&json!("chr_1"), &json!("acc_a")));
+        assert_eq!(start["machine"], "geek", "for \"can't speak on geek\" (Arugula #2102)");
         assert_eq!(start["voice"], template.voice_of(Some("kokoro:bm_george")));
         assert_eq!((&start["prefix"], &start["tools"]), (&pack["prefix"], &pack["tools"]));
         let keys: Vec<&String> = start.as_object().unwrap().keys().collect();
@@ -1176,7 +1242,7 @@ mod tests {
             hint: vec![],
             paused: None,
         };
-        let mut start = talker_start(&ticket, template, &ask, "acc_a", &json!({ "prefix": "You're Chief." }));
+        let mut start = talker_start(&ticket, template, &ask, "acc_a", "geek", &json!({ "prefix": "You're Chief." }));
         start["claude"] = json!(claude);
         let path = home.join("talker.py");
         std::fs::write(&path, TALKER).unwrap();
