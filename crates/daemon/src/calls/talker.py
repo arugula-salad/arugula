@@ -14,7 +14,10 @@ name), and:
   fuzzily (`Gate`); the same speaker again within `FOLLOWUP_S` of its
   answer; or a turn said while that person holds push-to-ask (a data packet
   on `ptt`, `{"state": "down" | "up"}`); never a line said by name to
-  someone else on the call ("Aaron, did Chief file it?", #2031);
+  someone else on the call ("Aaron, did Chief file it?", #2031). On a call
+  with one person and the talker (`Talker.one_on_one`, #2094), every turn
+  of theirs is for it, named or not; its LLM may still answer `NO` to one
+  that needs no answer;
 - **answers with one streaming LLM call** whose words to say are a line
   that starts `SAY` (`spoken`, #2062): anything else it writes, its `NO`
   (it wasn't for it), its reasoning or a line saying it won't answer, is
@@ -373,6 +376,19 @@ class Eou:
             return None
 
 
+def joined_as(p):
+    """A join's kind and id, from its token's metadata, as the
+    transcriber's `whose` reads them: `account`, `character` or
+    `transcriber`."""
+    try:
+        m = json.loads(getattr(p, "metadata", "") or "{}")
+    except ValueError:
+        m = {}
+    if not isinstance(m, dict):
+        m = {}
+    return (str(m.get("kind", "")), str(m.get("id", "")))
+
+
 def near(a, b):
     """Within one edit, for words of four letters or more."""
     if a == b:
@@ -542,6 +558,13 @@ NO_LINE = None  # `spoken`'s word for a line with a NO in it
 # fake LLM reads the turn's words between them.
 REPLY_FORM = (
     f"Reply with one line: {SAY_LINE}, then what you say aloud; or NO when it isn't for you; "
+    f"or a tool call. Only a {SAY_LINE} line is spoken."
+)
+# Instead, on a call with only one person and the talker (#2094): every
+# turn is said to it, and NO is for one that needs no answer.
+REPLY_FORM_ALONE = (
+    "Only you and they are on the call, so they're talking to you, named or not. "
+    f"Reply with one line: {SAY_LINE}, then what you say aloud; or NO when it needs no answer; "
     f"or a tool call. Only a {SAY_LINE} line is spoken."
 )
 
@@ -1459,7 +1482,22 @@ class Talker:
 
     def prompt(self, who, name, text, why):
         push = " [push-to-ask]" if why == "push" else ""
-        return f'{self.window.render()}{CURRENT}, from {self.label(who, name)}:\n"{text}"{push}\n\n{REPLY_FORM}'
+        form = REPLY_FORM_ALONE if why == "alone" else REPLY_FORM
+        return f'{self.window.render()}{CURRENT}, from {self.label(who, name)}:\n"{text}"{push}\n\n{form}'
+
+    def one_on_one(self):
+        """Whether the call is one person and the talker (#2094), from its
+        room's joins: all but its own and the transcriber's, one person's
+        on two devices counted once, another character counted. Read at
+        each turn, so a second person joining brings back addressed-only,
+        and once they leave every turn counts again. With no room to read,
+        it isn't."""
+        joins = getattr(self.room, "remote_participants", None)
+        if not joins:
+            return False
+        others = {joined_as(p) for p in joins.values()}
+        others = {j for j in others if j[0] != "transcriber" and j != ("character", self.character)}
+        return len(others) == 1 and next(iter(others))[0] == "account"
 
     def hear_line(self, who, name, text, at=None):
         """A person's line, as the transcriber cut it: held, with what they
@@ -1529,7 +1567,12 @@ class Talker:
         self.gate.met(name)
         self.last_said = None
         began = None if at is None else self.now() - max(0.0, (now_ms() - at) / 1000)
-        why = "push" if pushed else self.gate.check(who.get("id", ""), text, began)
+        if pushed:
+            why = "push"
+        elif self.one_on_one():
+            why = "alone"
+        else:
+            why = self.gate.check(who.get("id", ""), text, began)
         if not why:
             self.window.add(self.label(who, name), text)
             return
@@ -1903,6 +1946,7 @@ def _tests():
     _no_model_tests()
     _voice_tests()
     _turn_tests()
+    _one_on_one_tests()
 
     async def said_of(*cs):
         async def chunks():
@@ -3030,6 +3074,104 @@ def _turn_tests():
             assert not t.holding
 
         asyncio.run(run())
+
+
+def _one_on_one_tests():
+    """A call with one person and the talker (#2094): every turn of theirs
+    is for it, named or not, counted again at each turn."""
+
+    class Join:
+        def __init__(self, kind, id_):
+            self.metadata = json.dumps({"kind": kind, "id": id_})
+
+    class Local:
+        async def send_text(self, text, **kw):
+            pass
+
+    class Room:
+        def __init__(self, *joins):
+            self.local_participant = Local()
+            self.remote_participants = {f"p{i}": j for i, j in enumerate(joins)}
+
+    aaron, jake = Join("account", "acc_a"), Join("account", "acc_j")
+    scribe = Join("transcriber", "")
+
+    async def run():
+        clock = [100.0]
+        said = []
+        os.environ["ARUGULA_TALKER_FAKE_WORD"] = "export"
+        t = Talker({"name": "Chief", "names": ["Chief of staff"], "character": "chr_1", "owner": "acc_a"}, FakeLlm(), FakeSpeaker(), said.append, now=lambda: clock[0])
+        me = {"kind": "account", "id": "acc_a"}
+        ask = "Did the export fix land?"
+
+        # Who's on: the transcriber and its own character's join aren't
+        # people; one person on two devices is one; another character, or
+        # no room to read, isn't one-on-one.
+        assert not t.one_on_one(), "no room"
+        t.room = Room(aaron, scribe, Join("character", "chr_1"), Join("account", "acc_a"))
+        assert t.one_on_one()
+        t.room = Room(aaron, scribe, Join("character", "chr_2"))
+        assert not t.one_on_one(), "another character"
+        t.room = Room(scribe, Join("guest", "g_1"))
+        assert not t.one_on_one(), "only an account is a person here"
+        t.room = Room(scribe, Join("character", "chr_2"))
+        assert not t.one_on_one(), "a character is never the person"
+        # A second talker on the same call (another person's chief of
+        # staff) sees Aaron and Chief: not one-on-one for it either.
+        other = Talker({"name": "Jake's chief", "character": "chr_2", "owner": "acc_j"}, FakeLlm(), None, [].append)
+        other.room = Room(aaron, scribe, Join("character", "chr_1"))
+        assert not other.one_on_one(), "the other talker: not one-on-one"
+        # With one there, a line that doesn't name it stays unanswered.
+        t.room = Room(aaron, scribe, Join("character", "chr_2"))
+        await t.heard(me, "Aaron", ask)
+        assert not t.llm.prompts and not said, "another character on: not for it"
+        clock[0] += FOLLOWUP_S + 1
+
+        # One-on-one: a line that never names it is answered.
+        t.room = Room(aaron, scribe)
+        await t.heard(me, "Aaron", ask)
+        assert len(t.llm.prompts) == 1 and t.llm.prompts[-1].endswith(REPLY_FORM_ALONE), t.llm.prompts
+        assert said[-1]["item"]["text"] == "I'm here. What do you need?", said
+        # Its LLM may still say NO to one that needs no answer.
+        n = len(said)
+        await t.heard(me, "Aaron", "Okay, thinking out loud.")
+        assert len(t.llm.prompts) == 2 and len(said) == n, "NO: nothing said"
+
+        # Jake joins: the same line, unaddressed, is left alone.
+        clock[0] += FOLLOWUP_S + 1
+        t.room.remote_participants["pj"] = jake
+        await t.heard(me, "Aaron", ask)
+        assert len(t.llm.prompts) == 2 and len(said) == n, "two people: not for it"
+        await t.heard(me, "Aaron", "Chief, " + ask)
+        assert len(t.llm.prompts) == 3 and t.llm.prompts[-1].endswith(REPLY_FORM), "named: for it"
+        assert REPLY_FORM_ALONE not in t.llm.prompts[-1]
+
+        # Jake leaves: every line counts again.
+        clock[0] += FOLLOWUP_S + 1
+        del t.room.remote_participants["pj"]
+        await t.heard(me, "Aaron", ask)
+        assert len(t.llm.prompts) == 4 and t.llm.prompts[-1].endswith(REPLY_FORM_ALONE)
+
+        # The end of a turn still waits: a line that stops mid-thought
+        # isn't answered at the turn's usual wait.
+        with tempfile.TemporaryDirectory() as d:
+            t.turn_file = os.path.join(d, "turn.json")
+
+            async def tick(s):
+                clock[0] += s
+                for _ in range(3):
+                    await asyncio.sleep(0.06)
+
+            clock[0] += FOLLOWUP_S + 1
+            t.stopped("acc_a")
+            turn = t.hear_line(me, "Aaron", "Did the export fix land because")
+            await tick(TURN_WAIT_S)
+            assert len(t.llm.prompts) == 4, "mid-thought: still theirs"
+            await tick(DANGLING_WAIT_S - TURN_WAIT_S)
+            await turn
+            assert len(t.llm.prompts) == 5 and t.llm.prompts[-1].endswith(REPLY_FORM_ALONE)
+
+    asyncio.run(run())
 
 
 def _talk(ask):
