@@ -24,7 +24,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { devices, expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
 import { closeContexts } from "./helpers";
 
@@ -138,8 +138,16 @@ const lkRoom = (room: string) => `e2e-${RUN}-${room}`;
  * minted here, one identity per join. */
 type Characters = (method: string, room: string, key: string | null) => Promise<[number, unknown]>;
 
-async function person(browser: Browser, account: string, name: string, joins: string[] = [], transcribed = true, characters?: Characters): Promise<Page> {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ["microphone"] });
+async function person(
+  browser: Browser,
+  account: string,
+  name: string,
+  joins: string[] = [],
+  transcribed = true,
+  characters?: Characters,
+  device: BrowserContextOptions = { viewport: { width: 1440, height: 900 } },
+): Promise<Page> {
+  const context = await browser.newContext({ ...device, permissions: ["microphone"] });
   if (characters) await context.exposeFunction("__fxCharacters", characters);
   await context.exposeFunction("__fxCall", (room: string) => {
     const identity = `account:${account}:${randomBytes(4).toString("hex")}`;
@@ -533,36 +541,50 @@ test("a character on the call: its owner adds it, everyone sees it, push-to-ask 
   await talker?.context().close();
 });
 
-test("a character that can't join says why in the bar, never nothing (#2083)", async ({ browser }) => {
-  test.setTimeout(60_000);
-  const zone = "Chief can't join the call: the call's room dm_home isn't in this character's zone";
-  let cant: string | undefined;
-  const asked: string[] = [];
-  // Control, as cloud's route answers: its 409 carries the daemon's refusal.
-  const control: Characters = async (method, _room, key) => {
-    asked.push(`${method}${key ? ` ${key}` : ""}`);
-    if (method === "GET") return [200, { characters: [{ key: "chr_1", name: "Chief", template: "cos", owner_name: "Sam", mine: true, on: false, cant }] }];
-    return [409, { error: zone }];
-  };
-  const sam = await person(browser, "acct_a", "Sam", [], true, control);
-  await join(sam);
-  const failed = bar(sam).locator("[data-call-character-failed]");
-  await bar(sam).locator('[data-call-add="chr_1"]').click();
-  await expect(failed).toContainText(zone);
-  expect(asked).toContain("POST chr_1");
-  await failed.getByRole("button", { name: "OK" }).click();
-  await expect(failed).toHaveCount(0);
+/** An Android phone, as Aaron's installed web app runs (Arugula #2083). */
+const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices["Pixel 7"];
+const PHONE: BrowserContextOptions = { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch };
 
-  // One control says can't join now is pressable, and says why without asking.
-  cant = "its machine is offline";
-  await bar(sam).locator("[data-call-leave]").click();
-  await join(sam);
-  const add = bar(sam).locator('[data-call-add="chr_1"]');
-  await expect(add).toHaveAttribute("data-call-cant", "");
-  await expect(add).toBeEnabled();
-  const posts = asked.filter((a) => a.startsWith("POST")).length;
-  await add.click();
-  await expect(failed).toContainText("Chief can't join the call: its machine is offline");
-  expect(asked.filter((a) => a.startsWith("POST")).length).toBe(posts);
-  await bar(sam).locator("[data-call-leave]").click();
-});
+for (const [on, device] of [
+  ["desktop", undefined],
+  ["an Android phone", PHONE],
+] as const) {
+  test(`a character that can't join says why in the bar, never nothing, on ${on} (#2083)`, async ({ browser }) => {
+    test.setTimeout(60_000);
+    const zone = "Chief can't join the call: the call's room dm_home isn't in this character's zone";
+    let cant: string | undefined;
+    const asked: string[] = [];
+    // Control, as cloud's route answers: its 409 carries the daemon's refusal.
+    const control: Characters = async (method, _room, key) => {
+      asked.push(`${method}${key ? ` ${key}` : ""}`);
+      if (method === "GET") return [200, { characters: [{ key: "chr_1", name: "Chief", template: "cos", owner_name: "Sam", mine: true, on: false, cant }] }];
+      return [409, { error: zone }];
+    };
+    const sam = await person(browser, "acct_a", "Sam", [], true, control, device);
+    // A finger on a phone, the mouse on a desktop.
+    const press = (l: ReturnType<Page["locator"]>) => (device ? l.tap() : l.click());
+    await join(sam);
+    const failed = bar(sam).locator("[data-call-character-failed]");
+    const add = bar(sam).locator('[data-call-add="chr_1"]');
+    await expect(add).toBeInViewport();
+    await press(add);
+    await expect(failed).toContainText(zone);
+    await expect(failed).toBeInViewport();
+    expect(asked).toContain("POST chr_1");
+    await press(failed.getByRole("button", { name: "OK" }));
+    await expect(failed).toHaveCount(0);
+
+    // One control says can't join now is pressable, and says why without asking.
+    cant = "its machine is offline";
+    await press(bar(sam).locator("[data-call-leave]"));
+    await join(sam);
+    await expect(add).toHaveAttribute("data-call-cant", "");
+    await expect(add).toBeEnabled();
+    const posts = asked.filter((a) => a.startsWith("POST")).length;
+    await press(add);
+    await expect(failed).toContainText("Chief can't join the call: its machine is offline");
+    await expect(failed).toBeInViewport();
+    expect(asked.filter((a) => a.startsWith("POST")).length).toBe(posts);
+    await press(bar(sam).locator("[data-call-leave]"));
+  });
+}
