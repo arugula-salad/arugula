@@ -8,4 +8,4 @@ A character's voice on a call used to need a Mac with Apple silicon. On
 any other machine its replies only showed as text. Now the same Kokoro
 voices run on the machine's CPU, so a voice you pick sounds the same
 wherever its session runs. The first call on a machine downloads the
-voice model, about 90 MB.
+voice model, about 310 MB.

@@ -182,10 +182,11 @@ OPENERS = {"hey", "hi", "hello", "ok", "okay", "so", "and", "right", "thanks", "
 CLAUSE_WORDS = 4
 # Kokoro-82M, as mlx-audio loads it, and the voice when none is given.
 KOKORO_REPO = "prince-canuma/Kokoro-82M"
-# Kokoro-82M as ONNX, for kokoro-onnx on a CPU (#2101): the 8-bit model
-# (88 MB), the quickest to a first word, and each voice as its own file.
+# Kokoro-82M as ONNX, for kokoro-onnx on a CPU (#2101): the full model
+# (310 MB; the 8-bit one was no quicker to a first word on geek's Ryzen),
+# and each voice as its own file.
 KOKORO_ONNX_REPO = "onnx-community/Kokoro-82M-v1.0-ONNX"
-KOKORO_ONNX_MODEL = "onnx/model_quantized.onnx"
+KOKORO_ONNX_MODEL = "onnx/model.onnx"
 # A Kokoro voice's accent (its first letter) as espeak's language.
 KOKORO_LANGS = {"a": "en-us", "b": "en-gb"}
 KOKORO_VOICE = "af_heart"
