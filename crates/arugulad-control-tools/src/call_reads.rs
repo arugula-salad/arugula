@@ -433,7 +433,7 @@ impl Talker {
             Some(p) if p != PERSONAL_HOME => self.zone(r).await?,
             _ => vec![],
         };
-        if !room_in_zone(&m.room, &self.ask.zone, &projects) {
+        if !room_in_zone(&m.room, &self.ask.zone, &projects, &self.ask.owner) {
             return Err(format!("room {room} isn't in this character's zone").into());
         }
         // Checked on the room control answered for, never on the id asked;

@@ -338,12 +338,17 @@ async fn a_call_in_the_personal_home_gets_a_pack() {
     let p = gather(&f, &ask, NOW).await.unwrap();
     assert!(p.prefix.contains("Copy for pricing"), "{}", p.prefix);
 
-    // Only its staff room, and only in an account's zone.
+    // Only its staff room, only in its owner's own zone: never another
+    // account's, nor a team's.
     let (f, ask) = personal_call(false);
     assert!(gather(&f, &ask, NOW).await.unwrap_err().contains("isn't in this character's zone"));
     let (mut f, ask) = personal_call(true);
     f.answers.get_mut(AGENT_DIGEST).unwrap()[0]["zone"] = json!(ZONE);
     assert!(gather(&f, &PackAsk { zone: ZONE.into(), ..ask }, NOW).await.is_err());
+    let (mut f, ask) = personal_call(true);
+    f.answers.get_mut(AGENT_DIGEST).unwrap()[0]["zone"] = json!("account:acct_jake");
+    let theirs = PackAsk { zone: "account:acct_jake".into(), ..ask };
+    assert!(gather(&f, &theirs, NOW).await.unwrap_err().contains("isn't in this character's zone"));
 }
 
 #[tokio::test]
