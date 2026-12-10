@@ -19,7 +19,8 @@
 // On a phone, one pane at a time, the whole screen, as a machine's panes
 // are (#815; Arugula #1714): Home (./home.tsx, Arugula #1813), the chief of
 // staff (the panel), Needs you, Boards (the title line, Boards and
-// Running), then each tab placed here.
+// Running), then each tab placed here; Home's Show all opens New ideas'
+// pane after Needs you while it's shown (Arugula #2115).
 // A swipe sideways moves between them, and the row under the top bar says
 // which, with the machine's dots; its name opens a menu of them all.
 //
@@ -66,7 +67,7 @@ import { BoardsLedger, CLOSED_FOR_MS, moving, type ClosedBoard } from "./overvie
 import { NeedsYou } from "./needs-list";
 import { askerOf, needsCount, paneOfItem, paneTarget } from "./needs";
 import { AgentPanel, CHIEF, ovPane } from "./panel";
-import { PhoneHome } from "./home";
+import { HOME_ROWS, Ideas, PhoneHome, useIdeas } from "./home";
 import { useProjectInbox } from "../platform/inbox";
 import { names } from "../platform/links";
 import { runs } from "../platform/runs";
@@ -366,9 +367,11 @@ const CHIEF_WORD = "chief of staff";
 const NEEDS_VIEW = "ov:needs";
 const CHIEF_VIEW = "ov:chief";
 const HOME_VIEW = "ov:home";
+/** Home's New ideas, whole (Arugula #2115): a pane while it's shown, not one a swipe comes back to. */
+const IDEAS_VIEW = "ov:ideas";
 /** The pane a phone's Overview opens on (Arugula #1813): Home, or the chief of staff's, as Aaron decides. */
 const FIRST: PhoneView = HOME_VIEW;
-type PhoneView = typeof HOME_VIEW | typeof NEEDS_VIEW | typeof CHIEF_VIEW;
+type PhoneView = typeof HOME_VIEW | typeof NEEDS_VIEW | typeof CHIEF_VIEW | typeof IDEAS_VIEW;
 /** The narrowest a pane gets before panes stack. */
 const PANE_MIN = 280;
 
@@ -555,6 +558,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   const [tab, setTabNow] = useState(HOME);
   /** A phone's pane besides the tabs: Home, the chief of staff or Needs you, else null for the tab. */
   const [phoneView, setPhoneView] = useState<PhoneView | null>(phone ? FIRST : null);
+  const ideas = useIdeas(phone ? project : null);
   const setTab = (t: string) => (busyNow(), setPhoneView(null), setTabNow(t));
   // A phone's panes, as a machine's (#815): a swipe moves to the next or previous one, read as it lands.
   const pager = useRef<HTMLDivElement>(null);
@@ -830,10 +834,10 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   // A phone's panes (Arugula #1714), in order: the chief of staff, Needs
   // you, Boards, then the tabs placed here.
   const needCount = needsCount(inbox?.items ?? [], platform.me?.account);
-  const phoneOrder = [{ id: HOME_VIEW, title: "Home" }, { id: CHIEF_VIEW, title: "Chief of staff" }, { id: NEEDS_VIEW, title: "Needs you", detail: needCount ? String(needCount) : undefined }, { id: HOME, title: "Boards" }, ...layout.tabs.slice(1).map((t) => ({ id: t.id, title: tabTitle(t, "Overview") }))];
+  const phoneOrder = [{ id: HOME_VIEW, title: "Home" }, { id: CHIEF_VIEW, title: "Chief of staff" }, { id: NEEDS_VIEW, title: "Needs you", detail: needCount ? String(needCount) : undefined }, ...(phoneView === IDEAS_VIEW ? [{ id: IDEAS_VIEW, title: "New ideas" }] : []), { id: HOME, title: "Boards" }, ...layout.tabs.slice(1).map((t) => ({ id: t.id, title: tabTitle(t, "Overview") }))];
   const shownId = phoneView ?? tabNow.id;
   const at = Math.max(0, phoneOrder.findIndex((x) => x.id === shownId));
-  const showPhone = (id: string) => (id === HOME_VIEW || id === NEEDS_VIEW || id === CHIEF_VIEW ? (busyNow(), setPhoneView(id)) : setTab(id));
+  const showPhone = (id: string) => (id === HOME_VIEW || id === NEEDS_VIEW || id === CHIEF_VIEW || id === IDEAS_VIEW ? (busyNow(), setPhoneView(id)) : setTab(id));
   paged.current = { near: (dir) => phoneOrder[at + dir]?.id, show: showPhone };
   const paneMenu = (e: MouseEvent) =>
     menuAt(e, [
@@ -916,14 +920,16 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     return n > 0 ? { n, go: () => setTab(i.subject.tab!) } : null;
   };
   const needs = <NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={tabOf} />;
-  // Home (Arugula #1813): each row one tap to its pane or page.
+  // Home (Arugula #1813): each row one tap to its pane or page; its long lists cut short (Arugula #2115).
   const home = phone && (
     <PhoneHome
+      project={project}
       chief={p?.team && chat.on ? { unread: staffRoom?.unread ?? 0, open: () => showPhone(CHIEF_VIEW) } : null}
-      needs={needs}
+      needs={<NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={tabOf} cap={{ rows: HOME_ROWS.needs, all: () => showPhone(NEEDS_VIEW) }} />}
+      ideas={ideas}
+      allIdeas={() => showPhone(IDEAS_VIEW)}
       boards={o.boards.map((b) => tile(b, true))}
       placed={layout.tabs.slice(1).map((t) => ({ id: t.id, title: tabTitle(t, "Overview"), open: () => showPhone(t.id) }))}
-      team={p?.team?.id ?? null}
     />
   );
   const panel = (above?: typeof needs) => (
@@ -935,7 +941,19 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
         <>
           <InViewsRow fallback={pagerHead}>{pagerHead}</InViewsRow>
           <div class="ov-pager" ref={pager} style={pagerHeight ? { height: `${pagerHeight}px` } : undefined} data-ov-pager={shownId}>
-            {phoneView === HOME_VIEW ? home : phoneView === NEEDS_VIEW ? needs : phoneView === CHIEF_VIEW ? panel() : main}
+            {phoneView === HOME_VIEW ? (
+              home
+            ) : phoneView === NEEDS_VIEW ? (
+              needs
+            ) : phoneView === IDEAS_VIEW ? (
+              <div class="ov-main" data-ideas-page>
+                <Ideas project={project} ideas={ideas} />
+              </div>
+            ) : phoneView === CHIEF_VIEW ? (
+              panel()
+            ) : (
+              main
+            )}
           </div>
           {phoneSheet}
         </>
