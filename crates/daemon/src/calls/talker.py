@@ -3114,6 +3114,18 @@ def _one_on_one_tests():
         assert not t.one_on_one(), "another character"
         t.room = Room(scribe, Join("guest", "g_1"))
         assert not t.one_on_one(), "only an account is a person here"
+        t.room = Room(scribe, Join("character", "chr_2"))
+        assert not t.one_on_one(), "a character is never the person"
+        # A second talker on the same call (another person's chief of
+        # staff) sees Aaron and Chief: not one-on-one for it either.
+        other = Talker({"name": "Jake's chief", "character": "chr_2", "owner": "acc_j"}, FakeLlm(), None, [].append)
+        other.room = Room(aaron, scribe, Join("character", "chr_1"))
+        assert not other.one_on_one(), "the other talker: not one-on-one"
+        # With one there, a line that doesn't name it stays unanswered.
+        t.room = Room(aaron, scribe, Join("character", "chr_2"))
+        await t.heard(me, "Aaron", ask)
+        assert not t.llm.prompts and not said, "another character on: not for it"
+        clock[0] += FOLLOWUP_S + 1
 
         # One-on-one: a line that never names it is answered.
         t.room = Room(aaron, scribe)
