@@ -38,7 +38,8 @@
 //!   by the daemon (`arugulad_base::schedules`) and kept to the session's
 //!   name, so a new conversation of that name gets them. `list` shows them
 //!   with their next fire; `cancel` takes one by id (`sch_…`), never with
-//!   `all`.
+//!   `all`. One made with `board` is that board's: the board's next lead
+//!   takes it over, and a session's others stay its own (Arugula #2073).
 //! - **A zone** (Arugula #1912, aru-145): `scope` `zone` on `create`,
 //!   `events` and `digest` reads or watches every project of the zone the
 //!   project is in (its team's, or its owner's own) that the calling
@@ -99,7 +100,7 @@ pub(crate) const KINDS: &[Kind] = &[
     },
     Kind {
         name: "schedule",
-        description: "Wake this session on a clock with a stored prompt: cron (\"47 8 * * *\") or at (\"in 1h\") in tz, kept by session name over restarts; check: a model-free command; wakes on a change.",
+        description: "Wake this session on a clock with a stored prompt: cron (\"47 8 * * *\") or at (\"in 1h\") in tz, kept by name over restarts; check: a model-free command; wakes on a change.",
         schema: schema_for_type::<ScheduleArgs>,
         flag: None,
     },
@@ -240,6 +241,11 @@ pub struct ScheduleArgs {
     /// Put the threshold in it: df -g / | awk 'NR==2{print ($4<20)?"low":"ok"}'.
     #[serde(default)]
     pub check: Option<String>,
+    /// The board it's for, when you make it as that board's lead (its brd_
+    /// id or title): the board's next lead takes it over. Without it, it
+    /// stays this session's when the board gets a new lead.
+    #[serde(default)]
+    pub board: Option<String>,
 }
 
 /// One id, or several. Whichever target happens first fires the watch.
@@ -684,8 +690,14 @@ async fn schedule(c: &Call<'_>, a: ScheduleArgs) -> Out {
     let Some(session_name) = name else {
         return Err("a schedule finds its session by name, and this one has none: name it (/rename in Claude Code, or an agent block's session) and schedule again".into());
     };
+    // Arugula #2073: a lead handover moves only the board's own schedules.
+    let board = match a.board.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+        Some(b) => Some(crate::boards::board_named(c, b, None).await?),
+        None => None,
+    };
     let checks = check.is_some();
-    let ask = schedules::Ask { session, session_name: session_name.clone(), cron, at_ms, tz: tz_name, prompt, check };
+    let ask =
+        schedules::Ask { session, session_name: session_name.clone(), cron, at_ms, tz: tz_name, prompt, check, board };
     let (id, next) = c.app().schedules.make(ask, now)?;
     if checks {
         let text = format!(

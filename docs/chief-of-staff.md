@@ -679,8 +679,10 @@ board's thread reaches it. The lead starts as the board-lead recipe starts
 its issue agents: `permission_mode` `auto`, your own Claude Code settings,
 and `allow` `Bash`, `Read`, `Edit`, `Write`, `Glob`, `Grep` and `WebFetch`,
 so its commands don't each raise a card. Never a mode that skips every
-check. A lead before it on that machine hands its schedules to the new
-one and is told it no longer leads; one on another machine is named to the
+check. A lead before it on that machine hands the new one the schedules it
+made for that board (`watch` `schedule` with `board`) and is told it no
+longer leads; its other schedules stay its own, so a chief of staff that
+makes a board and hands it on keeps its digests and stand-ups; one on another machine is named to the
 new lead, which asks it for what it had running. A card that keeps the
 board's lead only replaces the grant. Made, the grant replaces any the
 board had. A slow machine leaves the card "making the board's lead…" while

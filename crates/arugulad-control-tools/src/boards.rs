@@ -967,7 +967,7 @@ where
 /// A board as given: its `brd_…` id as it is, else its title, matched among
 /// the open boards of the project the call means (`project`, by the issues'
 /// rule), then of the others this machine reaches.
-async fn board_named(c: &Call<'_>, board: &str, project: Option<&str>) -> Result<String, String> {
+pub(crate) async fn board_named(c: &Call<'_>, board: &str, project: Option<&str>) -> Result<String, String> {
     let board = board.trim();
     if board.is_empty() || board.starts_with("brd_") {
         return Ok(board.to_owned());

@@ -50,8 +50,9 @@
 //!   "Lead this board" (Arugula #1829) the card may name a session already
 //!   running here instead (`lead_session`): it takes the lead by its pane
 //!   and is told it leads, with the grant. Either way a lead before it that
-//!   ran here hands its schedules over and is told it no longer leads, and
-//!   control asking again for the same card gets what the first did.
+//!   ran here hands over its schedules for the board (never its others,
+//!   Arugula #2073) and is told it no longer leads, and control asking
+//!   again for the same card gets what the first did.
 //!
 //! - **`agents.checkouts`** (Arugula #1458): before the person approves a
 //!   "Run this board" card, control asks each machine it offers which of
@@ -484,10 +485,12 @@ pub fn lead_prompt_of(board: &str) -> String {
 }
 
 /// How a lead made by a card hears what its board waits on: `lead_board`
-/// again arms the watch, as its own take of the lead does.
+/// again arms the watch, as its own take of the lead does. A schedule it
+/// makes for the board names it, so a later lead takes it over (Arugula
+/// #2073).
 fn arm_watch(board: &str) -> String {
     format!(
-        "Run board_write {{kind: lead_board, board: \"{board}\"}} once: you lead it already, and that arms your watch on work it waits on."
+        "Run board_write {{kind: lead_board, board: \"{board}\"}} once: you lead it already, and that arms your watch on work it waits on. A schedule you make for the board: give watch schedule board \"{board}\", so the board's next lead takes it over."
     )
 }
 
@@ -593,8 +596,9 @@ async fn lead_running(
     Ok((format!("{session} (%{pane}) on {machine} leads the board{told}"), pane, session))
 }
 
-/// A board's lead before this card (Arugula #1829): its schedules here are
-/// the new lead's, and it's told it no longer leads. One on another machine
+/// A board's lead before this card (Arugula #1829): its schedules here for
+/// the board are the new lead's, its others stay its own (Arugula #2073),
+/// and it's told it no longer leads. One on another machine
 /// keeps its schedules: the new lead was told to ask it for them.
 async fn hand_over(app: &Arc<App>, board: &str, old: &BoardLead, name: &str, block: PaneId) -> String {
     let here = app.control.enrolled().is_some_and(|e| e.keys.id() == old.machine);
@@ -603,22 +607,22 @@ async fn hand_over(app: &Arc<App>, board: &str, old: &BoardLead, name: &str, blo
         return String::new();
     }
     let conversation = crate::agent_mentions::conversation(app, block).await;
-    let moved = app.schedules.hand_over(&old.session, name, conversation.as_deref());
+    let moved = app.schedules.hand_over(board, &old.session, name, conversation.as_deref());
     if let Some(pane) = old.pane.filter(|&p| p != block) {
         let text = format!(
             "{name} leads the board {board} now: your person approved a \"Lead this board\" card for it. You no longer lead it{}. Say so in the board's thread if you were in the middle of something, then stop.",
             match moved {
                 0 => String::new(),
-                1 => ", and your 1 schedule is its now".into(),
-                n => format!(", and your {n} schedules are its now"),
+                1 => ", and your 1 schedule for the board is its now; your others stay yours".into(),
+                n => format!(", and your {n} schedules for the board are its now; your others stay yours"),
             }
         );
         crate::agent_mentions::tell(app, pane, format!("You no longer lead {board}"), text).await;
     }
     match moved {
         0 => String::new(),
-        1 => format!("; {}'s 1 schedule moved to it", old.session),
-        n => format!("; {}'s {n} schedules moved to it", old.session),
+        1 => format!("; {}'s 1 schedule for the board moved to it", old.session),
+        n => format!("; {}'s {n} schedules for the board moved to it", old.session),
     }
 }
 
