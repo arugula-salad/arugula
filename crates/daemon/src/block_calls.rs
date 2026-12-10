@@ -222,6 +222,8 @@ mod tests {
                     ("unpend", "yyyyn by"),
                     ("pending", W),
                     ("files", W),
+                    ("threads", W),
+                    ("reply", "yyyyn by"),
                     ("merge", "yyyyn by"),
                     ("rerun_checks", "yyyyn by"),
                     ("live", O),

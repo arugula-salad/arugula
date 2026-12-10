@@ -3,10 +3,13 @@
 // one Review sheet (Approve, Request changes or Comment) that sends the
 // comments held for it. The forge block holds the comments (`line_comment`,
 // `unpend`), so they're the same in every client drawing it, and outlast a
-// reload; the review takes them.
+// reload; the review takes them. The PR's review threads (Arugula #1789)
+// show under their lines, read with the files, and a person's Reply goes
+// out at once (`reply`); one on a line a later push changed is listed
+// after the file's hunks.
 
 import { useEffect, useState } from "preact/hooks";
-import type { LineComment, Pending, PrFile, PrFiles, ReviewEvent } from "../../shared/proto";
+import type { LineComment, Pending, PrFile, PrFiles, ReviewComment, ReviewEvent, ReviewThreads } from "../../shared/proto";
 import { Hunks, type DiffFile, type Line } from "./diff";
 import { BlockError, BlockLoading, EmptyState } from "./block-states";
 import { Markdown } from "../../shared/ui/markdown";
@@ -22,6 +25,32 @@ export interface ReviewSource {
   /** Hold a comment; none: it can't be commented on here. */
   add?: (c: LineComment) => Promise<boolean>;
   drop?: (id: string) => Promise<boolean>;
+  /** Its review threads (Arugula #1789), or why they can't be read. */
+  threads?: () => Promise<ReviewThreads | string>;
+  /** Reply in a thread, as the person; none: they can't here. */
+  reply?: (to: number, body: string) => Promise<boolean>;
+}
+
+/** A thread: its first comment and the replies to it, oldest first. */
+export interface Thread {
+  root: ReviewComment;
+  replies: ReviewComment[];
+}
+
+/** The review comments as threads, oldest first; a reply whose first comment isn't listed is a thread of its own. */
+export function threadsOf(comments: ReviewComment[]): Thread[] {
+  const byId = new Map<number, Thread>();
+  const out: Thread[] = [];
+  for (const c of [...comments].sort((a, b) => a.at - b.at)) {
+    const t = c.reply_to !== undefined ? byId.get(c.reply_to) : undefined;
+    if (t) t.replies.push(c);
+    else {
+      const n = { root: c, replies: [] };
+      byId.set(c.id, n);
+      out.push(n);
+    }
+  }
+  return out;
 }
 
 const STATUS: Record<string, DiffFile["status"]> = { added: "added", deleted: "deleted", renamed: "renamed" };
@@ -43,6 +72,9 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
   const [writing, setWriting] = useState<{ path: string; side: "left" | "right"; line: number } | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [threads, setThreads] = useState<Thread[] | string>([]);
+  const [replying, setReplying] = useState<number | null>(null);
+  const loadThreads = () => void src.threads?.().then((t) => setThreads(typeof t === "string" ? t : threadsOf(t.comments)));
   const load = () => {
     setRead(null);
     void src.files().then((r) => {
@@ -50,6 +82,7 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
       // A short PR opens whole.
       if (typeof r !== "string" && r.files.length <= 3) setOpen(new Set(r.files.map((f) => f.path)));
     });
+    loadThreads();
   };
   useEffect(load, []);
   if (read === null) return <BlockLoading what="the changed files" />;
@@ -60,6 +93,56 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
     if (!next.delete(path)) next.add(path);
     setOpen(next);
   };
+  const sendReply = async (to: number) => {
+    if (!text.trim() || !src.reply) return;
+    setBusy(true);
+    const ok = await src.reply(to, text);
+    setBusy(false);
+    if (ok) {
+      setReplying(null);
+      setText("");
+      loadThreads();
+    }
+  };
+  const all = typeof threads === "string" ? [] : threads;
+  /** A thread, its replies and, for a person, Reply. */
+  const thread = (t: Thread) => (
+    <div key={t.root.id} class="pr-line-note pr-thread" data-thread={t.root.id} data-thread-outdated={t.root.line == null ? "" : undefined}>
+      {[t.root, ...t.replies].map((c) => (
+        <div key={c.id} class="pr-thread-comment" data-thread-comment={c.id}>
+          <p class="m-meta">
+            <b>{c.author ?? "someone"}</b>
+          </p>
+          <Markdown text={c.body} refs={null} />
+        </div>
+      ))}
+      {replying === t.root.id ? (
+        <div data-reply-box>
+          <TextField label="Reply" value={text} onInput={setText} lines={3} autoFocus disabled={busy} data-reply-text />
+          <div class="ws-actions">
+            <Button kind="primary" disabled={busy || !text.trim()} onClick={() => void sendReply(t.root.id)} data-reply-send>
+              Reply
+            </Button>
+            <Button onClick={() => setReplying(null)}>Cancel</Button>
+          </div>
+        </div>
+      ) : (
+        src.reply && (
+          <button
+            class="link"
+            data-reply={t.root.id}
+            onClick={() => {
+              setReplying(t.root.id);
+              setWriting(null);
+              setText("");
+            }}
+          >
+            Reply
+          </button>
+        )
+      )}
+    </div>
+  );
   const send = async () => {
     if (!writing || !text.trim() || !src.add) return;
     setBusy(true);
@@ -75,6 +158,8 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
       {read.files.map((pf) => {
         const f = { ...asDiff(pf), open: open.has(pf.path) };
         const mine = src.pending.filter((p) => p.path === f.path);
+        const theirs = all.filter((t) => t.root.path === f.path);
+        const outdated = theirs.filter((t) => t.root.line == null);
         const slash = f.path.lastIndexOf("/");
         return (
           <div key={f.path} class={`diff-file${f.open ? " open" : ""}`} data-file={f.path}>
@@ -88,6 +173,7 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
                 <span class="dim">{f.path.slice(0, slash + 1)}</span>
                 {f.path.slice(slash + 1)}
               </span>
+              {theirs.length > 0 && <span class="dim" data-file-threads={theirs.length}>{`${theirs.length} thread${theirs.length === 1 ? "" : "s"}`}</span>}
               {mine.length > 0 && <span class="dim">{lineComments(mine.length)}</span>}
               <span class="adds">+{f.add}</span>
               <span class="dels">−{f.del}</span>
@@ -103,6 +189,7 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
                           ? undefined
                           : () => {
                               setWriting({ path: f.path, ...target(l) });
+                              setReplying(null);
                               setText("");
                             }
                     : undefined
@@ -111,10 +198,12 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
                   if (l[0] === "\\") return null;
                   const at = target(l);
                   const here = mine.filter((p) => p.side === at.side && p.line === at.line);
+                  const said = theirs.filter((t) => t.root.side === at.side && t.root.line === at.line);
                   const box = writing && writing.path === f.path && writing.side === at.side && writing.line === at.line;
-                  if (!here.length && !box) return null;
+                  if (!here.length && !box && !said.length) return null;
                   return (
                     <div>
+                      {said.map(thread)}
                       {here.map((p) => (
                         <div key={p.id} class="pr-line-note" data-pending={p.id} data-pending-error={p.error ? "" : undefined}>
                           <Markdown text={p.body} refs={null} />
@@ -148,10 +237,17 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
                 }}
               />
             )}
+            {f.open && outdated.length > 0 && (
+              <div class="diff-note" data-file-outdated>
+                <p class="m-meta">On lines a later push changed</p>
+                {outdated.map(thread)}
+              </div>
+            )}
           </div>
         );
       })}
       {read.truncated && <div class="diff-note">More files changed than are shown here.</div>}
+      {typeof threads === "string" && <div class="diff-note" data-threads-error>{`Its review threads couldn't be read: ${threads}`}</div>}
     </section>
   );
 }

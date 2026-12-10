@@ -311,6 +311,40 @@ async fn files(State(f): State<Fake>, h: HeaderMap) -> Response {
     answer(&f, "files", &h, list, None)
 }
 
+/// Arugula #1789: the PR's review threads: a comment on a line, a reply
+/// to it, and one whose line a later push moved away.
+async fn review_comments(State(f): State<Fake>, h: HeaderMap) -> Response {
+    let list = json!([
+        { "id": 71, "path": "src/a.rs", "line": 2, "side": "RIGHT", "user": { "login": "dana" }, "body": "why 2?",
+          "created_at": "2026-10-03T01:00:00Z", "html_url": format!("https://github.com/{REPO}/pull/{N}#discussion_r71") },
+        { "id": 72, "path": "src/a.rs", "line": 2, "side": "RIGHT", "user": { "login": "jhgaylor" }, "body": "it's 2 now",
+          "in_reply_to_id": 71, "created_at": "2026-10-03T01:05:00Z", "html_url": "" },
+        { "id": 73, "path": "src/a.rs", "line": null, "side": "RIGHT", "user": { "login": "dana" }, "body": "old",
+          "created_at": "2026-10-02T01:00:00Z", "html_url": "" },
+    ]);
+    answer(&f, "review_comments", &h, list, None)
+}
+
+/// Arugula #1789: a reply in a review thread.
+async fn reply(
+    State(f): State<Fake>,
+    h: HeaderMap,
+    UrlPath((_, _, n, id)): UrlPath<(String, String, u64, u64)>,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Some(r) = guard(&h) {
+        return r;
+    }
+    f.with(|i| {
+        i.writes.push(("reply".into(), json!({ "pr": n, "to": id, "body": body["body"] }), token_of(&h)));
+        (
+            StatusCode::CREATED,
+            Json(json!({ "id": 80, "html_url": format!("https://github.com/{REPO}/pull/{N}#discussion_r80") })),
+        )
+            .into_response()
+    })
+}
+
 async fn merge(State(f): State<Fake>, h: HeaderMap, Json(body): Json<Value>) -> Response {
     if let Some(r) = guard(&h) {
         return r;
@@ -437,6 +471,8 @@ impl Hub {
                 .route(&format!("{p}/pulls/{{n}}/reviews"), get(get_reviews).post(review))
                 .route(&format!("{p}/pulls/{{n}}/merge"), put(merge))
                 .route(&format!("{p}/pulls/{{n}}/files"), get(files))
+                .route(&format!("{p}/pulls/{{n}}/comments"), get(review_comments))
+                .route(&format!("{p}/pulls/{{n}}/comments/{{id}}/replies"), post(reply))
                 .route(&format!("{p}/commits/{{sha}}/check-runs"), get(check_runs))
                 .route(&format!("{p}/commits/{{sha}}/status"), get(status))
                 .route(&format!("{p}/issues/{{n}}/timeline"), get(timeline))
@@ -724,6 +760,41 @@ fn an_agents_writes_are_drafts_and_a_persons_go_out() {
     // A GitHub block's login is gh's, not picked.
     let (status, body) = d.raw("POST", &format!("/api/blocks/{block}/call/login"), Some(json!({ "name": "x" })));
     assert_eq!(status, 400, "{body}");
+}
+
+/// Arugula #1789: a PR's review threads read for its Files; a person's
+/// reply goes out at once with their login, and an agent's is refused.
+#[test]
+fn review_threads_and_a_persons_reply() {
+    let dir = scratch("review-threads");
+    let hub = Hub::start(&dir, "someone", &[], &[]);
+    let d = hub.daemon();
+    let block = open_pr(&d);
+    read(&d, block);
+    let t = d.call(block, "threads", json!({}));
+    let c = &t["comments"];
+    assert_eq!(c.as_array().unwrap().len(), 3, "{t}");
+    assert_eq!((c[0]["id"].as_u64(), c[0]["line"].as_u64(), c[0]["side"].as_str()), (Some(71), Some(2), Some("right")));
+    assert_eq!((c[1]["reply_to"].as_u64(), c[1]["author"].as_str()), (Some(71), Some("jhgaylor")));
+    assert!(c[2]["line"].is_null() && t["truncated"] == false, "{t}");
+
+    let (status, body) = d.raw(
+        "POST",
+        &format!("/api/blocks/{block}/call/reply"),
+        Some(json!({ "to": 71, "body": "x", "agent": true })),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("goes out as the person"), "{body}");
+    let (status, body) =
+        d.raw("POST", &format!("/api/blocks/{block}/call/reply"), Some(json!({ "to": 71, "body": " " })));
+    assert_eq!(status, 400, "{body}");
+    assert!(hub.f.writes().is_empty());
+
+    let out = d.call(block, "reply", json!({ "to": 71, "body": "fixed in the next push" }));
+    assert!(out["url"].as_str().unwrap().ends_with("#discussion_r80"), "{out}");
+    let w = hub.f.writes();
+    assert_eq!(w.len(), 1);
+    assert_eq!((w[0].0.as_str(), &w[0].1), ("reply", &json!({ "pr": N, "to": 71, "body": "fixed in the next push" })));
 }
 
 /// #1800: a person's line comments wait on the block (and through a
