@@ -2,8 +2,8 @@
   "schema": 1,
   "commit": "f9f8bb873f3377ef91a2169a841869cf847c8c8f",
   "branch": "main",
-  "state": "pending",
-  "at": "2026-12-10T06:16:39Z",
+  "state": "green",
+  "at": "2026-12-10T06:18:09Z",
   "phases": {
     "lint": {
       "verdict": "pass",
@@ -180,13 +180,13 @@
       ]
     },
     "windows": {
-      "verdict": "pending",
+      "verdict": "pass",
       "build": "newest",
       "runs": [
         {
           "name": "workspace",
           "id": 148939758333,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/48484369821/job/148939758333"
         },
         {
