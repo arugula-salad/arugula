@@ -47,8 +47,8 @@ use serde_json::{Value, json};
 
 use crate::{
     call_pack::{
-        Control, Keep, LINE_MAX, PackAsk, Reads, Target, clip, digest, fit, get, notes, one_line, read_notes, target,
-        thread, tokens,
+        Control, Keep, LINE_MAX, PERSONAL_HOME, PackAsk, Reads, Target, clip, digest, fit, get, notes, one_line,
+        read_notes, room_in_zone, target, thread, tokens,
     },
     server::App,
 };
@@ -428,12 +428,12 @@ impl Talker {
             path += &format!("&thread={s}");
         }
         let m: AgentMessages = get(r, &path).await?;
-        let ok = match (&m.room.project, &m.room.team) {
-            (Some(p), _) => self.zone(r).await?.contains(p),
-            (None, Some(t)) => self.ask.zone.strip_prefix("team:") == Some(t.as_str()),
-            (None, None) => false,
+        // The zone's projects are read only for a room in a project.
+        let projects = match &m.room.project {
+            Some(p) if p != PERSONAL_HOME => self.zone(r).await?,
+            _ => vec![],
         };
-        if !ok {
+        if !room_in_zone(&m.room, &self.ask.zone, &projects) {
             return Err(format!("room {room} isn't in this character's zone").into());
         }
         // Checked on the room control answered for, never on the id asked;

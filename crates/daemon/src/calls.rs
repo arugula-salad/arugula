@@ -58,7 +58,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    sync::mpsc,
+    sync::{mpsc, oneshot},
 };
 
 use crate::{
@@ -96,13 +96,22 @@ enum Down {
     /// The call's lease is now this one, here (`calls.talk` on a machine
     /// that already transcribes the call).
     Lease(String),
-    /// Bring this character on (`calls.talk`).
-    Talk(Box<CallTalkAsk>),
+    /// Bring this character on (`calls.talk`), and say whether its talker
+    /// began.
+    Talk(Box<CallTalkAsk>, Began),
     /// Take it off (`calls.quiet`).
     Quiet,
     /// Its voice changed (`calls.voice`, Arugula #2057).
     Voice(CallVoiceAsk),
 }
+
+/// Whether a talker began: why not, if it didn't (Arugula #2083).
+type Began = oneshot::Sender<Result<(), String>>;
+
+/// How long `calls.talk` waits for its talker to begin before it answers:
+/// under control's 5 seconds for the answer. One still beginning then is
+/// answered as started, and a refusal after that is only logged.
+const TALK_BEGIN: Duration = Duration::from_secs(4);
 
 /// A call transcribed here: its lease, and the way to its worker.
 type Running = (String, mpsc::UnboundedSender<Down>);
@@ -240,6 +249,7 @@ pub async fn talk(app: &Arc<App>, ask: CallTalkAsk) -> OpAnswer {
     }
     let Some(uv) = uv() else { return OpAnswer::Cant { why: "no uv here".into() } };
     let (tx, rx) = mpsc::unbounded_channel();
+    let (began, begun) = oneshot::channel();
     let fresh = {
         let mut running = RUNNING.lock().unwrap();
         match running.get_mut(&ask.room) {
@@ -248,11 +258,11 @@ pub async fn talk(app: &Arc<App>, ask: CallTalkAsk) -> OpAnswer {
                     return OpAnswer::Cant { why: "its transcriber here is leaving".into() };
                 }
                 *lease = ask.lease.clone();
-                let _ = worker.send(Down::Talk(Box::new(ask.clone())));
+                let _ = worker.send(Down::Talk(Box::new(ask.clone()), began));
                 false
             }
             None => {
-                let _ = tx.send(Down::Talk(Box::new(ask.clone())));
+                let _ = tx.send(Down::Talk(Box::new(ask.clone()), began));
                 running.insert(ask.room.clone(), (ask.lease.clone(), tx));
                 true
             }
@@ -267,7 +277,29 @@ pub async fn talk(app: &Arc<App>, ask: CallTalkAsk) -> OpAnswer {
         };
         spawn(app, uv, state, transcribe, rx);
     }
-    OpAnswer::Done { url: None, routed: None }
+    let Err(why) = talker_began(begun, TALK_BEGIN, &ask.room).await else {
+        return OpAnswer::Done { url: None, routed: None };
+    };
+    tracing::info!("call talker for {}: {why}", ask.room);
+    // A worker started only for this talker leaves with it: control gives
+    // the call its lease back.
+    if fresh {
+        tell(&ask.room, &ask.lease, Down::Stop);
+    }
+    OpAnswer::Cant { why }
+}
+
+/// Whether `room`'s talker began, as its worker says through `begun`
+/// within `wait`: one still beginning then counts as begun.
+async fn talker_began(begun: oneshot::Receiver<Result<(), String>>, wait: Duration, room: &str) -> Result<(), String> {
+    match tokio::time::timeout(wait, begun).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(_)) => Err("its transcriber here stopped before it could join".to_owned()),
+        Err(_) => {
+            tracing::info!("call talker for {room}: still beginning, answered as started");
+            Ok(())
+        }
+    }
 }
 
 /// Why a character can't join, after control's "… can't join the call: ".
@@ -652,11 +684,13 @@ async fn run(
                     tracing::info!("call transcriber for {room}: its lease moved here");
                     lease = l;
                 }
-                Some(Down::Talk(ask)) => {
+                Some(Down::Talk(ask, began)) => {
                     talk_n += 1;
                     let (n, app, back, people) = (talk_n, app.clone(), back.clone(), people.clone());
                     crate::task::spawn(async move {
-                        let _ = back.send((n, Ok(begin(&app, &ask, people).await)));
+                        let ready = begin(&app, &ask, people).await;
+                        let _ = began.send(ready.as_ref().map(|_| ()).map_err(Clone::clone));
+                        let _ = back.send((n, Ok(ready)));
                     });
                 }
                 Some(Down::Quiet) => {
@@ -1174,5 +1208,26 @@ mod tests {
         for why in [NOT_RUNNING, NOT_IT] {
             assert!(!why.contains("zone") && why.contains("add it again"), "{why}");
         }
+    }
+
+    /// A talker that can't begin is `calls.talk`'s refusal, not a log line
+    /// after it answered (Arugula #2083), so the call bar says why.
+    #[tokio::test]
+    async fn calls_talk_answers_with_its_talkers_refusal() {
+        let why = "the call's room dm_home isn't in this character's zone";
+        let (tx, rx) = oneshot::channel();
+        tx.send(Err(why.to_owned())).unwrap();
+        assert_eq!(talker_began(rx, TALK_BEGIN, "dm_home").await.unwrap_err(), why);
+        let (tx, rx) = oneshot::channel();
+        tx.send(Ok(())).unwrap();
+        assert!(talker_began(rx, TALK_BEGIN, "dm_home").await.is_ok());
+        // Its worker went first: said, never silent.
+        let (tx, rx) = oneshot::channel::<Result<(), String>>();
+        drop(tx);
+        assert!(talker_began(rx, TALK_BEGIN, "dm_home").await.unwrap_err().contains("stopped"));
+        // Still beginning when control's wait is nearly up: begun.
+        let (_tx, rx) = oneshot::channel::<Result<(), String>>();
+        assert!(talker_began(rx, Duration::from_millis(10), "dm_home").await.is_ok());
+        assert!(TALK_BEGIN < Duration::from_secs(5), "under control's wait");
     }
 }

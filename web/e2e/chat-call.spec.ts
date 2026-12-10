@@ -532,3 +532,37 @@ test("a character on the call: its owner adds it, everyone sees it, push-to-ask 
   await worker.context().close();
   await talker?.context().close();
 });
+
+test("a character that can't join says why in the bar, never nothing (#2083)", async ({ browser }) => {
+  test.setTimeout(60_000);
+  const zone = "Chief can't join the call: the call's room dm_home isn't in this character's zone";
+  let cant: string | undefined;
+  const asked: string[] = [];
+  // Control, as cloud's route answers: its 409 carries the daemon's refusal.
+  const control: Characters = async (method, _room, key) => {
+    asked.push(`${method}${key ? ` ${key}` : ""}`);
+    if (method === "GET") return [200, { characters: [{ key: "chr_1", name: "Chief", template: "cos", owner_name: "Sam", mine: true, on: false, cant }] }];
+    return [409, { error: zone }];
+  };
+  const sam = await person(browser, "acct_a", "Sam", [], true, control);
+  await join(sam);
+  const failed = bar(sam).locator("[data-call-character-failed]");
+  await bar(sam).locator('[data-call-add="chr_1"]').click();
+  await expect(failed).toContainText(zone);
+  expect(asked).toContain("POST chr_1");
+  await failed.getByRole("button", { name: "OK" }).click();
+  await expect(failed).toHaveCount(0);
+
+  // One control says can't join now is pressable, and says why without asking.
+  cant = "its machine is offline";
+  await bar(sam).locator("[data-call-leave]").click();
+  await join(sam);
+  const add = bar(sam).locator('[data-call-add="chr_1"]');
+  await expect(add).toHaveAttribute("data-call-cant", "");
+  await expect(add).toBeEnabled();
+  const posts = asked.filter((a) => a.startsWith("POST")).length;
+  await add.click();
+  await expect(failed).toContainText("Chief can't join the call: its machine is offline");
+  expect(asked.filter((a) => a.startsWith("POST")).length).toBe(posts);
+  await bar(sam).locator("[data-call-leave]").click();
+});

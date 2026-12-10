@@ -312,12 +312,29 @@ fn in_zone_room(ask: &PackAsk, d: &Digest, room: &AgentRoom) -> Result<(), Strin
     if zone != ask.zone {
         return Err(format!("the digest read zone {zone}, not this character's ({})", ask.zone));
     }
-    let ok = match (&room.project, &room.team) {
-        (Some(p), _) => d.projects.iter().any(|z| &z.id == p),
+    let projects: Vec<String> = d.projects.iter().map(|p| p.id.clone()).collect();
+    if room_in_zone(room, zone, &projects) {
+        Ok(())
+    } else {
+        Err(format!("the call's room {} isn't in this character's zone", room.id))
+    }
+}
+
+/// The project control names a person's personal home staff room by
+/// (cloud's `PERSONAL_HOME`, Arugula #1909): their account's zone, never a
+/// `prj_…` of it.
+pub const PERSONAL_HOME: &str = "personal";
+
+/// Whether `room` is in `zone`, whose projects are `projects`: in one of
+/// them, a channel of its team, or an account zone's personal home staff
+/// room (Arugula #2083), which names no `prj_…`.
+pub(crate) fn room_in_zone(room: &AgentRoom, zone: &str, projects: &[String]) -> bool {
+    match (&room.project, &room.team) {
+        (Some(p), None) if p == PERSONAL_HOME => room.staff && zone.starts_with("account:"),
+        (Some(p), _) => projects.contains(p),
         (None, Some(t)) => zone.strip_prefix("team:") == Some(t.as_str()),
         (None, None) => false,
-    };
-    if ok { Ok(()) } else { Err(format!("the call's room {} isn't in this character's zone", room.id)) }
+    }
 }
 
 /// The zone's notes Doc: the character's staff room (or its home, when

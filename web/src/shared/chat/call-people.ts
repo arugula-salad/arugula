@@ -175,8 +175,8 @@ export interface CallCharacterRow {
 
 /** What the bar's add control is: "Add Chief" for the one character you
  * may add, "Add a character ▾" for several (a menu), or nothing. Only your
- * own, off the call, are offered; one that can't join now is offered
- * disabled, with why. */
+ * own, off the call, are offered; one that can't join now says why when
+ * it's pressed. */
 export function addControl(rows: CallCharacterRow[]): { label: string; menu: boolean; rows: CallCharacterRow[] } | null {
   const yours = rows.filter((c) => c.mine && !c.on);
   if (!yours.length) return null;
