@@ -31,6 +31,26 @@ class Api(val control: Control, val stored: String? = null, private val signedOu
 
     suspend fun delete(path: String) = JSONObject(call("DELETE", path))
 
+    /** Whose rooms list a read with [project] open is (Arugula #2120): none without a project, or a session that doesn't say whose it is. */
+    fun roomsKey(project: String?): RoomsCache.Key? {
+        val s = stored?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
+        val url = s.optString("url").ifEmpty { return null }
+        val account = s.optString("account").ifEmpty { return null }
+        return RoomsCache.Key(url, account, project ?: return null)
+    }
+
+    /** The reader's rooms (`GET /api/chat`), kept for Chat's next open in [project]. */
+    suspend fun rooms(project: String?): List<ChatRoom> {
+        val asked = System.currentTimeMillis()
+        val text = call("GET", "/api/chat")
+        val rooms = JSONObject(text).list("rooms", ChatRoom::of)
+        roomsKey(project)?.let { key -> withContext(Dispatchers.IO) { RoomsCache.shared.keep(text, key, asked) } }
+        return rooms
+    }
+
+    /** The list last read with [project] open, kept for Chat to show at once; never another project's or account's. */
+    fun keptRooms(project: String?): List<ChatRoom>? = roomsKey(project)?.let { ChatRoom.kept(RoomsCache.shared.last(it)) }
+
     /** The thread of an object (a board, an issue): made the first time someone opens it. */
     suspend fun threadOf(target: String) =
         ChatRoom.of(post("/api/chat/targets", JSONObject().put("machine", "").put("kind", "object").put("target", target)))
@@ -203,6 +223,9 @@ data class ChatRoom(
             o.obj("with")?.optString("name"), o.list("others") { it.optString("name") },
             o.str("project"), o.optBoolean("staff"), Board.lead(o.obj("lead")),
         )
+
+        /** A rooms list kept as `/api/chat` sent it (Arugula #2120). */
+        fun kept(json: String?): List<ChatRoom>? = json?.let { runCatching { JSONObject(it).list("rooms", ::of) }.getOrNull() }
 
         /** A thread to read by its id, as a session's or an idea's. */
         fun thread(id: String, name: String) = ChatRoom(id, "thread", name, 0, 0, 0, false, true, null, null, emptyList())

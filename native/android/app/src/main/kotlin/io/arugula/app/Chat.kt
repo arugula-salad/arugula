@@ -207,7 +207,10 @@ fun ChatRoomsScreen(api: Api, live: LiveChat) {
     Column(Modifier.fillMaxSize()) {
         TabHeading("Chat")
         // The stream says when the list's counts move; a slow look again covers a stream that's down.
-        Loaded(key = scope.current?.id, every = 60_000, trigger = live.rooms, load = { api.get("/api/chat").list("rooms", ChatRoom::of) }) { all, _ ->
+        // The list last read in this project shows at once, and with none yet, its skeleton (Arugula #2120):
+        // a project picked starts over, never showing the last one's.
+        val project = scope.current?.id
+        Loaded(key = project, every = 60_000, trigger = live.rooms, load = { api.rooms(project) }, cached = { api.keptRooms(project) }, waiting = { RoomsSkeleton() }) { all, _ ->
             val rooms = all.filter { it.isConversation && !it.archived && scope.showsRoom(it) }
                 .sortedWith(compareByDescending<ChatRoom> { if (it.unread > 0) 1 else 0 }.thenByDescending { it.last })
             val channels = rooms.filter { it.kind == "channel" }
@@ -225,6 +228,24 @@ fun ChatRoomsScreen(api: Api, live: LiveChat) {
                         items(dms, key = { it.id }) { r -> RoomRow(r) { nav.push(Dest.Room(r)) } }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** The rooms list before control first answers: rows the shape of a room's, under the Channels heading. */
+@Composable
+fun RoomsSkeleton() {
+    Column(Modifier.fillMaxSize().testTag("rooms-skeleton")) {
+        SectionHead("Channels")
+        for (w in listOf(140, 96, 170, 120, 84, 150)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)).background(Palette.raised))
+                Box(Modifier.width(w.dp).height(12.dp).clip(RoundedCornerShape(4.dp)).background(Palette.raised))
             }
         }
     }
