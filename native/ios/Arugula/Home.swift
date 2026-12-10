@@ -172,6 +172,9 @@ final class HomeModel: ObservableObject {
     private(set) var loadedAt: Date?
     /// The project it reads.
     private(set) var project: String?
+    /// Invites to a team for the reader (Arugula #2100): the account's, so
+    /// Needs you lists them in every project.
+    @Published private(set) var invites: [TeamInvite] = []
 
     func load(_ control: Control, project: String) async {
         loadedAt = Date()
@@ -189,6 +192,7 @@ final class HomeModel: ObservableObject {
         async let s = control.get("/api/projects/\(project)/sessions", as: SessionWave.self)
         async let i = control.get("/api/projects/\(project)/issues", as: IssueList.self)
         async let who = control.get("/api/projects", as: Projects.self)
+        async let t = control.call("GET", "/api/teams")
         do {
             let open = try await b.boards.filter { $0.closed_at == nil }
             var read: [String: BoardDetail] = [:]
@@ -223,7 +227,9 @@ final class HomeModel: ObservableObject {
         let docs = await ideaDocs(control, project: project, ideas: ideas, hosted: hosted)
         var name = me
         if name == nil { name = try? await who.me.name }
+        let invites = try? TeamInvite.read(await t)
         guard self.project == project, !Task.isCancelled else { return }
+        if let invites { self.invites = invites }
         if let rooms { self.rooms = rooms }
         self.hosted = hosted
         opened = asks
@@ -455,6 +461,9 @@ struct Need: Identifiable {
         /// An agent's approval card for the reader (Arugula #1513), answered
         /// Approve or Deny in its row.
         case card(InboxModel.Item)
+        /// An invite to a team for the reader (Arugula #2100), answered Join
+        /// or Decline in its row.
+        case invite(TeamInvite)
     }
     let id: String
     /// What it asks, exactly: answered, the row folds away until it asks
@@ -629,6 +638,14 @@ struct HomeState {
                 id: "card:\(t.id)", ask: t.id, rank: 1, since: t.since,
                 who: t.from?.name ?? "Your agent", standing: .asks, on: "An approval card",
                 text: t.title, mono: false, target: .card(t), lines: t.lines ?? []))
+        }
+        // Invites to a team, first (Arugula #2100), as the web's Needs you:
+        // the account's, so every project lists them.
+        for i in model.invites {
+            needs.append(Need(
+                id: "invite:\(i.id)", ask: i.id, rank: 0, since: 0,
+                who: i.title, standing: .asks, on: i.expiresIn(),
+                text: i.line, mono: false, target: .invite(i)))
         }
         needs.sort { ($0.rank, $0.since, $0.id) < ($1.rank, $1.since, $1.id) }
 
@@ -1261,6 +1278,9 @@ struct PhoneHome: View {
                     if !t.seen { Task { try? await inbox.mark(control, item: t.id, seen: true) } }
                 case .card(let t):
                     if !t.seen { Task { try? await inbox.mark(control, item: t.id, seen: true) } }
+                case .invite:
+                    // Answered by its buttons.
+                    break
                 }
             } label: {
                 NeedRow(need: n)
@@ -1277,8 +1297,17 @@ struct PhoneHome: View {
             } else {
                 NeedAnswer(need: n, control: control, model: model) { said in
                     withAnimation { _ = folded.insert("\(n.id)|\(n.ask)") }
-                    show("\(n.who): \(said)")
-                    Task { await refresh(soon: true) }
+                    if case .invite = n.target {
+                        show(said)
+                        // Joined, the team's projects come with it.
+                        Task {
+                            await scope.load(control)
+                            await refresh()
+                        }
+                    } else {
+                        show("\(n.who): \(said)")
+                        Task { await refresh(soon: true) }
+                    }
                 }
             }
         }

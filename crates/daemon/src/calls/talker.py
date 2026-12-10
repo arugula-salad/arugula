@@ -26,7 +26,10 @@ name), and:
   every line heard and said, by speaker, newest kept within
   `WINDOW_TOKENS`), then the turn;
 - **speaks a sentence at a time**, starting at the first clause, making
-  the next while one plays, and stops when anyone talks over it.
+  the next while one plays, and stops when anyone talks over it: it
+  ducks at once when the VAD hears them start, and stops only once it's
+  speech (`BARGE_SPEECH_S`) or a line of theirs is kept; a click comes
+  to nothing and its volume comes back (#2097).
 
 Its own lines go into the transcript as the character's. It reads nothing
 itself: the pack's tools (`talker.start`'s `tools`) are the daemon's reads
@@ -137,6 +140,17 @@ NO_MODEL = "I can't think right now, my model isn't set up on this machine."
 GAP_S = 1.0
 # How long a reply waits for a gap before it's left to the thread.
 LATER_WAIT_S = 120.0
+# Someone talking over it (#2097). The VAD's start fires on a click as on a
+# word, so then it only ducks, to `DUCK_GAIN`; it stops once the VAD has
+# heard `BARGE_SPEECH_S` of speech in their turn, or a line of theirs is
+# kept, and comes back up when their turn comes to nothing. Measured on
+# #2093's calls (silero): noise had 0.06 to 0.22 s of speech, a fast
+# "thanks" at least 0.32 s. On `say` clips ("Wait, hold on.", "Sorry, can
+# I jump in?"), silero's start comes 0.06 to 0.09 s into the speech, and
+# 0.3 s of it 0.31 to 0.34 s in; a fast "No." (0.26 s) stops it when it's
+# transcribed.
+BARGE_SPEECH_S = 0.3
+DUCK_GAIN = 0.25  # -12 dB
 
 # The end of a person's turn (#2059). The transcriber's VAD cuts a line at
 # `VAD_SILENCE_S` of quiet, so Whisper starts early; the talker holds it
@@ -1313,6 +1327,14 @@ def text_only(name, machine, why):
 # ---- the talker ----
 
 
+def ramp(chunk, a, b):
+    """16-bit `chunk` with its gain going from `a` to `b` across it, so a
+    duck doesn't click."""
+    n = len(chunk) // 2
+    x = struct.unpack(f"<{n}h", chunk)
+    return struct.pack(f"<{n}h", *(max(-32768, min(32767, round(v * (a + (b - a) * i / n)))) for i, v in enumerate(x)))
+
+
 class Turn:
     """One reply being said: the LLM's sentences, less its reasoning, and
     the talker's own lines, into one queue the speaker drains."""
@@ -1423,6 +1445,8 @@ class Talker:
         self.turn = None  # (who, name, text) of the turn being answered
         self.now = now
         self.talking = set()  # who's mid-turn now
+        self.ducking = {}  # who it's ducked for -> since when (#2097)
+        self.gain = 1.0  # its voice's, as its last frame went out
         self.last_voice = now()  # when someone last started or stopped
         self.no_model = False  # it said `NO_MODEL` on this call
         self.chiming = None  # its join chime, until it has played
@@ -1551,19 +1575,48 @@ class Talker:
     # -- what the transcriber tells it --
 
     def barge(self, who=None):
-        """Someone started talking: stop."""
-        if who is not None:
-            if who in self.quiet_at and who not in self.talking:
-                # How long people pause mid-turn, to tune `TURN_WAIT_S` by.
-                pause = self.now() - self.quiet_at[who] + VAD_SILENCE_S
-                if pause < 10:
-                    log(f"pause {pause:.2f} s{' (held)' if who in self.holding else ''}")
-            self.talking.add(who)
-            self.last_voice = self.now()
+        """Someone started talking (the VAD's start), maybe only a click:
+        if it's speaking, it ducks (#2097), and stops once it's speech
+        (`speech`) or their line is kept (`hear_line`). With no one, it
+        stops."""
+        if who is None:
+            self.cut()
+            return
+        if who in self.quiet_at and who not in self.talking:
+            # How long people pause mid-turn, to tune `TURN_WAIT_S` by.
+            pause = self.now() - self.quiet_at[who] + VAD_SILENCE_S
+            if pause < 10:
+                log(f"pause {pause:.2f} s{' (held)' if who in self.holding else ''}")
+        self.talking.add(who)
+        self.last_voice = self.now()
+        if self.speaking and not self.speaking.done() and who not in self.ducking:
+            self.ducking[who] = self.now()
+
+    def speech(self, who, secs):
+        """The VAD has heard `secs` of speech in `who`'s turn so far: from
+        `BARGE_SPEECH_S`, they're talking over it, so it stops."""
+        if who in self.ducking and secs >= BARGE_SPEECH_S:
+            self.cut(who, f"{secs:.2f} s of speech")
+
+    def cut(self, who=None, why=""):
+        """Stop talking, with its voice back up for the next line."""
+        since = self.ducking.get(who)
+        self.ducking.clear()
         if self.speaking and not self.speaking.done():
+            if since is not None:
+                # How long a real interruption takes to land, from the VAD's start.
+                log(f"talked over ({why}): stopped {self.now() - since:.2f} s after they started")
             self.speaking.cancel()
             if self.source is not None:
                 self.source.clear_queue()
+
+    def dropped(self, who):
+        """A line of `who`'s came to nothing: noise, or too short to
+        transcribe. Once they're quiet with nothing being transcribed,
+        its voice comes back up."""
+        if who in self.ducking and who not in self.talking and not self.pending.get(who):
+            since = self.ducking.pop(who)
+            log(f"not speech: back up after {self.now() - since:.2f} s")
 
     def stopped(self, who):
         """Someone's turn ended."""
@@ -1598,6 +1651,7 @@ class Talker:
         heard, so the call so far says there's a gap."""
         self.window.note(f"Transcript paused by {name}: nothing said until it resumed is here" if pause else "Transcript resumed")
         self.pending.clear()  # what was waiting to be transcribed isn't
+        self.ducking.clear()  # nor heard
 
     def prompt(self, who, name, text, why):
         push = " [push-to-ask]" if why == "push" else ""
@@ -1626,6 +1680,8 @@ class Talker:
         is when the line started (ms since the epoch), when it's known: the
         turn's first line's is the turn's (#2058)."""
         key = who.get("id", "")
+        if key in self.ducking:  # a short "No." over it, but a line
+            self.cut(key, "a line")
         h = self.holding.get(key)
         if h is None:
             h = self.holding[key] = {"who": who, "name": name, "parts": [], "pushed": False, "at": self.now(), "began": at}
@@ -1785,6 +1841,10 @@ class Talker:
         frame = rate // 50 * 2  # 20 ms, in bytes
         for i in range(0, len(pcm), frame):
             chunk = pcm[i : i + frame].ljust(frame, b"\0")
+            gain = DUCK_GAIN if self.ducking else 1.0
+            if gain != 1.0 or self.gain != 1.0:
+                chunk = ramp(chunk, self.gain, gain)
+            self.gain = gain
             await self.source.capture_frame(rtc.AudioFrame(chunk, rate, 1, frame // 2))
 
     async def written(self, text, at):
@@ -2069,6 +2129,7 @@ def _tests():
     _text_only_tests()
     _turn_tests()
     _one_on_one_tests()
+    _barge_tests()
 
     async def said_of(*cs):
         async def chunks():
@@ -3436,6 +3497,147 @@ def _methods_once(path):
             assert not twice, f"{os.path.basename(path)}: {node.name} defines {sorted(twice)} twice"
 
 
+def _barge_tests():
+    """Someone talking over it (#2097): a click (a short VAD burst that
+    `junk` drops) ducks it and its volume comes back, its sentence
+    unbroken; speech stops it at `BARGE_SPEECH_S`, as does a short line
+    that's kept."""
+    import types
+
+    rtc = types.ModuleType("livekit.rtc")
+    rtc.AudioFrame = lambda data, rate, channels, n: bytes(data)
+    lk = types.ModuleType("livekit")
+    lk.rtc = rtc
+    saved = {k: sys.modules.get(k) for k in ("livekit", "livekit.rtc")}
+    sys.modules.update({"livekit": lk, "livekit.rtc": rtc})
+    peak = 3000  # FakeSpeaker's
+
+    class Source:
+        def __init__(self):
+            self.peaks, self.cleared = [], 0
+
+        def clear_queue(self):
+            self.cleared += 1
+
+        async def capture_frame(self, f):
+            self.peaks.append(max(abs(v) for v in struct.unpack(f"<{len(f) // 2}h", f)))
+            await asyncio.sleep(0.001)
+
+        async def wait_for_playout(self):
+            pass
+
+    # The duck's ramp: no step, from one gain to the other.
+    flat = struct.pack("<480h", *[10000] * 480)
+    x = struct.unpack("<480h", ramp(flat, 1.0, DUCK_GAIN))
+    assert x[0] == 10000 and abs(x[-1] - 10000 * DUCK_GAIN) < 50 and all(a >= b for a, b in zip(x, x[1:])), (x[0], x[-1])
+
+    async def frames(src, n):
+        """Wait for `n` more frames to go out."""
+        at = len(src.peaks)
+        while len(src.peaks) < at + n:
+            await asyncio.sleep(0.001)
+        return src.peaks[at + 1 :]  # the first may be mid-ramp
+
+    async def run():
+        clock = [100.0]
+        t = Talker({"name": "Chief", "owner": "acc_a"}, FakeLlm(), FakeSpeaker(), [].append, now=lambda: clock[0])
+        t.source = src = Source()
+
+        def talk():
+            queue = asyncio.Queue()
+            for s in ["One.", "Two.", "Three.", "Four.", "Five.", "Six.", None]:
+                queue.put_nowait(s)
+            t.speaking = asyncio.ensure_future(t.say(queue))
+            return t.speaking
+
+        def vad(who, *secs):
+            """The VAD's start, then its speech so far at each window."""
+            t.barge(who)
+            for s in secs:
+                clock[0] += 0.032
+                t.speech(who, s)
+
+        speaking = talk()
+        assert all(p == peak for p in await frames(src, 4)), "full voice"
+
+        # A click: ducked while the VAD hears it, back up once it's dropped
+        # as too short to transcribe; the sentence is never cut.
+        vad("acc_a", 0.06, 0.1, 0.12)
+        assert all(p <= peak * DUCK_GAIN + 1 for p in await frames(src, 3)), "ducked"
+        t.stopped("acc_a")
+        t.dropped("acc_a")
+        assert all(p == peak for p in await frames(src, 3)), "back up"
+
+        # One Whisper hears and `junk` drops: ducked until it's transcribed.
+        vad("acc_a", 0.1, 0.22)
+        t.stopped("acc_a")
+        t.queued("acc_a")
+        t.dropped("acc_a")  # not yet: it's being transcribed
+        assert all(p <= peak * DUCK_GAIN + 1 for p in await frames(src, 3)), "still ducked"
+        t.transcribed("acc_a")
+        t.dropped("acc_a")
+        assert all(p == peak for p in await frames(src, 3)), "back up"
+        assert not speaking.done() and not src.cleared, "never cut off"
+        assert not t.ducking
+
+        # Someone talking over it: stopped at the window that reaches
+        # `BARGE_SPEECH_S`, its queue cleared.
+        vad("acc_a", 0.1, 0.2, 0.28)
+        await asyncio.sleep(0.005)
+        assert not speaking.done(), "not speech yet"
+        vad("acc_a", 0.31)
+        try:
+            await speaking
+        except asyncio.CancelledError:
+            pass
+        assert speaking.cancelled() and src.cleared == 1, "stopped"
+        assert not t.ducking and t.gain == DUCK_GAIN
+        t.stopped("acc_a")
+
+        # A short "No." over it, shorter than `BARGE_SPEECH_S` but a line
+        # Whisper keeps: it stops when the line comes.
+        speaking = talk()
+        await frames(src, 2)
+        assert src.peaks[-1] == peak, "full voice for the next reply"
+        vad("acc_a", 0.1, 0.2)
+        t.stopped("acc_a")
+        t.queued("acc_a")
+        await frames(src, 2)
+        assert not speaking.done()
+        t.transcribed("acc_a")
+        t.hear_line({"kind": "account", "id": "acc_a"}, "Aaron", "No.")
+        try:
+            await speaking
+        except asyncio.CancelledError:
+            pass
+        assert speaking.cancelled() and src.cleared == 2, "stopped by the line"
+        for h in t.holding.values():
+            h["task"].cancel()
+
+        # A start before it speaks doesn't duck it once it does.
+        t.barge("acc_b")
+        speaking = talk()
+        assert all(p == peak for p in await frames(src, 3))
+        assert "acc_b" not in t.ducking
+        t.speech("acc_b", 1.0)
+        assert not speaking.done(), "only someone it ducked for stops it"
+        t.barge()  # hanging up
+        try:
+            await speaking
+        except asyncio.CancelledError:
+            pass
+        assert speaking.cancelled()
+
+    try:
+        asyncio.run(run())
+    finally:
+        for n, mod in saved.items():
+            if mod is None:
+                sys.modules.pop(n, None)
+            else:
+                sys.modules[n] = mod
+
+
 def _worker_tests():
     """The worker's side of a talker (`transcriber.py`, when it's beside
     this file): `quiet`, as `talker.stop` and a call's end run it, takes
@@ -3501,6 +3703,76 @@ def _worker_tests():
         tr.talker = worker.talking.Talker({"name": "Chief", "speaker": "fake"}, worker.talking.FakeLlm(), None, said.append)
         await tr.revoice("kokoro:af_heart")
         assert tr.next_voice is None and tr.talker.speaker.voice == "kokoro:af_heart"
+
+        # The VAD's events to the talker (#2097): a click only ducks it, and
+        # it's back up when the click is too short to transcribe; speech
+        # stops it.
+        E = types.SimpleNamespace(START_OF_SPEECH="start", INFERENCE_DONE="inference", END_OF_SPEECH="end")
+        worker.vad.VADEventType = E
+
+        class Pcm(list):
+            def astype(self, _):
+                return self
+
+            def __truediv__(self, _):
+                return self
+
+        worker.np = types.SimpleNamespace(
+            int16=None, float32=None, frombuffer=lambda d, dtype: Pcm([0] * (len(d) // 2)), concatenate=lambda xs: Pcm(sum(xs, []))
+        )
+
+        async def no_audio():
+            return
+            yield
+
+        worker.rtc.AudioStream = lambda track, **k: no_audio()
+
+        class Vad:
+            def __init__(self):
+                self.q = asyncio.Queue()
+
+            def stream(self):
+                return self
+
+            def push_frame(self, f):
+                pass
+
+            def end_input(self):
+                pass
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                ev = await self.q.get()
+                if ev is None:
+                    raise StopAsyncIteration
+                return ev
+
+        def ev(kind, speech=0.0, secs=0.0):
+            frames = [types.SimpleNamespace(data=b"\0" * int(secs * worker.SR * 2))]
+            return types.SimpleNamespace(type=kind, speaking=kind != "end", speech_duration=speech, silence_duration=0.5, frames=frames)
+
+        async def feed(*evs):
+            for e in evs:
+                tr.vad.q.put_nowait(e)
+            for _ in range(10):
+                await asyncio.sleep(0)
+
+        t = worker.talking.Talker({"name": "Chief"}, worker.talking.FakeLlm(), None, said.append)
+        t.speaking = asyncio.get_running_loop().create_future()  # mid-sentence
+        tr.talker, tr.paused, tr.listening, tr.vad = t, None, set(), Vad()
+        aaron = types.SimpleNamespace(metadata='{"kind": "account", "id": "acc_a"}', name="Aaron")
+        listening = asyncio.ensure_future(tr.listen(types.SimpleNamespace(sid="TR_1"), aaron))
+        await feed(ev(E.START_OF_SPEECH, 0.05), ev(E.INFERENCE_DONE, 0.06), ev(E.INFERENCE_DONE, 0.1))
+        assert "acc_a" in t.ducking and not t.speaking.done(), "a click ducks it"
+        await feed(ev(E.END_OF_SPEECH, 0.1, secs=0.2))
+        assert not t.ducking and not t.speaking.done() and not t.pending.get("acc_a"), "and comes to nothing"
+        await feed(ev(E.START_OF_SPEECH, 0.05), ev(E.INFERENCE_DONE, 0.2), ev(E.INFERENCE_DONE, worker.talking.BARGE_SPEECH_S))
+        assert t.speaking.cancelled(), "speech stops it"
+        await feed(None)
+        await listening
+        assert "acc_a" not in t.talking, "the track ended mid-turn"
 
     asyncio.run(run())
 
