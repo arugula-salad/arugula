@@ -184,7 +184,7 @@ pub async fn record(app: &App, chief: &Character, what: Alone, key: &str, did: &
     match crate::mcp::registry::staff_room(app, &chief.project).await {
         Ok(room) => match room["id"].as_str() {
             Some(id) => {
-                if let Err(e) = crate::mcp::registry::post_as(app, id, &chief.session, &line).await {
+                if let Err(e) = crate::mcp::registry::post_line(app, id, &chief.session, &line).await {
                     warn!(error = e, "couldn't post the chief of staff's log line");
                 }
             }

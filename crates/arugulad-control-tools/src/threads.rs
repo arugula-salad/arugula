@@ -652,14 +652,25 @@ pub(crate) async fn stand_down(app: &App, room: &str, session: &str, notice: &st
         let v = app.control.cloud(Method::POST, &agent_session_stop(session), Some(&body)).await.map_err(said)?;
         return done(format!("Stopped session {session}"), v);
     }
-    post_as(app, room, by, notice).await
+    post_as(app, room, by, notice, false).await
 }
 
-/// `text` in `room` as this machine's agent `session`.
-pub(crate) async fn post_as(app: &App, room: &str, session: &str, text: &str) -> Out {
-    let body = json!({ "text": text, "session": session });
+/// `text` in `room` as this machine's agent `session`; a log `line`
+/// ([`ChatPost::line`](arugula_control_wire::chat::ChatPost::line),
+/// Arugula #2091) is drawn as a system line and never unread.
+pub(crate) async fn post_as(app: &App, room: &str, session: &str, text: &str, line: bool) -> Out {
+    let body = post_as_body(session, text, line);
     let v = app.control.cloud(Method::POST, &agent_messages(room), Some(&body)).await.map_err(said)?;
     done(format!("Posted as seq {} in {room}", v["seq"]), v)
+}
+
+/// [`post_as`]'s body; a plain post leaves `line` out.
+fn post_as_body(session: &str, text: &str, line: bool) -> Value {
+    let mut body = json!({ "text": text, "session": session });
+    if line {
+        body["line"] = json!(true);
+    }
+    body
 }
 
 /// How this machine's agents are named in a message's mentions.
@@ -1344,7 +1355,9 @@ pub(super) async fn threads_reach(app: &crate::server::App) -> ThreadsReach {
 mod tests {
     use serde_json::json;
 
-    use super::{Lost, PostThreadArgs, ago, file_id, fingerprint, post_body, reach_note, saved_ext, sessions_text};
+    use super::{
+        Lost, PostThreadArgs, ago, file_id, fingerprint, post_as_body, post_body, reach_note, saved_ext, sessions_text,
+    };
     use arugula_control_wire::chat::signal_check;
 
     fn post(v: serde_json::Value) -> PostThreadArgs {
@@ -1362,6 +1375,17 @@ mod tests {
         assert_eq!(reply["signal"], "done");
         let without = post_body(&post(json!({ "room": "r", "text": "up" })), &[]);
         assert_eq!(without, json!({ "text": "up" }));
+    }
+
+    /// A chief of staff's log line says so to control (Arugula #2091); a
+    /// plain post as a session doesn't.
+    #[test]
+    fn a_log_line_is_marked_in_the_post_body() {
+        let line = post_as_body("cos", "Done alone (1 of 50 today): read %3", true);
+        assert_eq!(line, json!({ "text": "Done alone (1 of 50 today): read %3", "session": "cos", "line": true }));
+        let post: arugula_control_wire::chat::ChatPost = serde_json::from_value(line).unwrap();
+        assert_eq!((post.line, post.session.as_deref()), (Some(true), Some("cos")));
+        assert_eq!(post_as_body("cos", "moved", false), json!({ "text": "moved", "session": "cos" }));
     }
 
     /// A post whose answer was lost goes again with the same key; one that

@@ -209,6 +209,13 @@ const messages: Record<string, ChatMessage[]> = {
     // Arugula's own line, as control writes it (#1870): no author, `via`
     // `arugula`, and the cleared ask's link, which unfurls (Arugula #2049).
     msg(5, "", `#2045 closed when its PR merged before you answered [“OK as written?”](${location.origin}/p/${P}/boards/${boardList[0]!.id}/asks/ask_cleared), so the recommended pick was kept: “Yes”. Reply here to change it.`, { author: "", via: "arugula" }),
+    // Its log line (Arugula #2091): the daemon's post with `line`, kept by
+    // control under `via` `system` and still its agent's.
+    msg(6, "Sam", "Done alone (1 of 50 today): closed %12 \"lint\", an agent your card started", { agent: COS, via: "system" }),
+    // Its real message after it: a message of its own, with its head.
+    msg(7, "Sam", "The cut is green.", { agent: COS }),
+    // The platform's line, its Markdown link a link (Arugula #2091).
+    msg(8, "", "F-0042 · agent bug · the pin didn't move → [#108](/issues/iss_108)", { author: "", via: "system" }),
   ],
   ob_00000009: [
     msg(1, "Sam", "Is the copy final?", { mention_status: [{ machine: "m_dust", machine_name: "dust", session: "1412", state: "delivered" }] }),

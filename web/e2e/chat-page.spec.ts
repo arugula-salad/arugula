@@ -550,6 +550,33 @@ test.describe("Tags (Arugula #1522)", () => {
     await post.screenshot({ path: info.outputPath("arugula-post.png") });
   });
 
+  test("the chief of staff's log line is a small centered line under its name, its real message after it a message; a system line's link is a link (Arugula #2091)", async ({ page }, info) => {
+    await open(page, `/p/${P}/chat/dm_00000003`);
+    const view = page.locator('[data-room-view="dm_00000003"]');
+    const line = view.locator('[data-msg="6"]');
+    await expect(line).toHaveClass("msg-system");
+    await expect(line).toHaveAttribute("data-log-line", "");
+    await expect(line.locator("b")).toHaveText("Chief of staff:");
+    await expect(line).toContainText('Done alone (1 of 50 today): closed %12 "lint", an agent your card started');
+    await expect(line.locator("time")).toBeVisible();
+    await expect(line.locator(".msg-avatar, .thread-name")).toHaveCount(0);
+    const css = await line.evaluate((el) => ({ align: getComputedStyle(el).textAlign, size: parseFloat(getComputedStyle(el).fontSize) }));
+    const body = await view.locator('[data-msg="7"] .thread-text, [data-msg="7"] p').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(css.align).toBe("center");
+    expect(css.size).toBeLessThan(body);
+    // The real message after it starts its own run: its face and name.
+    const real = view.locator('[data-msg="7"]');
+    await expect(real).toHaveClass(/first/);
+    await expect(real.locator(".msg-avatar.is-chief")).toBeVisible();
+    // The platform's line: its link a link, not raw Markdown.
+    const platform = view.locator('[data-msg="8"]');
+    await expect(platform.locator('a[href="/issues/iss_108"]')).toHaveText("#108");
+    await expect(platform).not.toContainText("](");
+    await expect(platform.locator("b")).toHaveCount(0);
+    await view.locator('[data-msg="6"]').scrollIntoViewIfNeeded();
+    await view.screenshot({ path: info.outputPath("cos-log-line.png") });
+  });
+
   test("a thread agent's read mark is a row in its reply's receipt, not a pill of its own (#1560)", async ({ page }) => {
     await open(page, `/p/${P}/chat/${AGENTS}`);
     await page.locator('[data-thread-footer="2"]').click();

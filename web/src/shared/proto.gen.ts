@@ -1911,7 +1911,8 @@ agent: ChatAgent | null,
  * Posted for the author by a product (M237): a hud box's name, for a
  * review written there. Shown as "<name> via <via>". [`SYSTEM_VIA`]
  * with no author: a line the platform wrote (#122), shown apart, as
- * plain text.
+ * plain text; with an agent: its log line ([`ChatPost::line`],
+ * Arugula #2091), shown apart likewise, under who wrote it.
  */
 via?: string, 
 /**
@@ -2144,7 +2145,14 @@ tags?: Array<ChatTag>,
  * (`again`) instead of making another. A post whose answer was lost (a
  * timeout) can be sent again safely.
  */
-key?: string, };
+key?: string, 
+/**
+ * An agent's post as a log line (Arugula #2091): kept with `via`
+ * [`SYSTEM_VIA`], still its author's and agent's, so it's drawn small
+ * and centered, under who wrote it, and is never unread. The chief of
+ * staff's "Done alone" lines. A person's post ignores it.
+ */
+line?: boolean, };
 
 /**
  * An agent a message is for (#647), as [`ChatThreadAgent`] names it.

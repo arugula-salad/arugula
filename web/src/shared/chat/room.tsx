@@ -20,7 +20,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { chat, type PaneQuote } from "../chat-store";
 import type { ChatMessage, ChatRoom, ChatThreadAgent, ChatToGithub } from "../proto";
 import { AgentsChip } from "./agents-chip";
-import { authorLabel, ciName, cosMentions, githubLogin, isArugulaLine, isSystemLine, machineHandle, machineMentions, sessionSlug, webhookName } from "./agents";
+import { authorLabel, ciName, cosMentions, githubLogin, isArugulaLine, isLogLine, isSystemLine, lineApart, lineParts, machineHandle, machineMentions, sessionSlug, webhookName } from "./agents";
 import { targets, ToRow, wakes } from "./thread-agents";
 import { ChatMarkdown } from "./chat-markdown";
 import { mentionToken } from "../ui/markup";
@@ -358,7 +358,7 @@ export function RoomBody({
   // room opened (not mine), kept while it stays open.
   const newFrom = useRef<number | null | undefined>(undefined);
   if (newFrom.current === undefined && msgs) {
-    newFrom.current = room.unread > 0 ? (msgs.find((m) => m.seq > room.read && !chat.mine(m) && !m.system)?.seq ?? null) : null;
+    newFrom.current = room.unread > 0 ? (msgs.find((m) => m.seq > room.read && !chat.mine(m) && !m.system && m.via !== "system")?.seq ?? null) : null;
   }
   // Marked unread from a message (#116): the line is there, and stays.
   const newAt = chat.heldAt(room.id) ?? newFrom.current;
@@ -509,7 +509,8 @@ export function RoomBody({
               const m = row.m;
               // A message follows on from the one before it, unless something
               // else came between them.
-              const prev = !newDay && before?.m && !before.m.system && !m.system && m.seq !== newAt ? before.m : undefined;
+              // A system or log line (Arugula #2091) comes between too.
+              const prev = !newDay && before?.m && !lineApart(before.m) && !lineApart(m) && m.seq !== newAt ? before.m : undefined;
               return (
                 <Fragment key={m.seq}>
                   {dayLine}
@@ -710,10 +711,24 @@ export function RoomMessage({
       ? [{ label: save.label?.(ctx) ?? "Save for later", icon: <BookmarkIcon on={save.on?.(ctx)} size="md" />, run: () => save.run(ctx), attrs: { "data-msg-save": "", ...(save.on === undefined ? {} : { "aria-pressed": !!save.on(ctx) }) } }]
       : []),
   ];
-  if (isSystemLine(m)) {
+  // The platform's line (#122), or an agent's log line (Arugula #2091) under
+  // the agent's name: small, centered, its links live.
+  const log = isLogLine(m);
+  if (isSystemLine(m) || (log && m.deleted === null)) {
     return (
-      <div class="msg-system" data-msg={m.seq} data-system role="note">
-        <span>{m.text}</span>
+      <div class="msg-system" data-msg={m.seq} data-system role="note" data-log-line={log ? "" : undefined}>
+        {log && m.agent && <b>{chatAgentName(m.agent)}:</b>}
+        <span>
+          {lineParts(m.text).map((p, i) =>
+            "href" in p ? (
+              <a key={i} href={p.href} data-line-link {...(p.href.startsWith("/") ? {} : { target: "_blank", rel: "noopener noreferrer" })}>
+                {p.link}
+              </a>
+            ) : (
+              p.text
+            ),
+          )}
+        </span>
         <time title={new Date(m.at).toLocaleString()}>{when(m.at)}</time>
       </div>
     );
