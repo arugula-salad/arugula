@@ -71,6 +71,8 @@ up_gitlab() {
   out="$("${COMPOSE[@]}" exec -T gitlab gitlab-rails runner - <<'RUBY'
 s = ApplicationSetting.current
 # Hooks to the host only: GitLab's counterpart of Forgejo's ALLOWED_HOST_LIST.
+# Sidekiq sees this at once only because compose.yaml turns off the settings
+# cache (application_settings_cache_seconds = 0, #2086).
 s.update!(allow_local_requests_from_web_hooks_and_services: false,
           outbound_local_requests_allowlist_raw: 'host.docker.internal',
           signup_enabled: false)
