@@ -31,7 +31,8 @@ silero finds the turns (a line at each half-second pause), and Whisper
 on an Apple GPU, faster-whisper on a CPU elsewhere). Audio is kept in memory for one turn and never written.
 What Whisper makes of laughter and noise (#2061) is dropped before it's a
 line, by its own scores and the text's shape (`junk`), and logged without
-its words.
+its words; so is a stock phrase it makes of a click ("thank you", #2093)
+when it's unsure of it or the VAD heard little.
 
 In: `join` {url, token, hint, paused, stt}; `stop`; and for a talker,
 `talker.start`, `talker.stop`, `talker.read.done`, `talker.act.done`,
@@ -107,16 +108,38 @@ LOOP = re.compile(r"(.{1,12}?)\1{7,}", re.S)
 LOOP_SHARE = 0.4
 # Whisper's own marks for what isn't speech: [Laughter], (laughs), *music*.
 TAG = re.compile(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪+")
+# What Whisper says for a click, a tap or a bump (#2093): a phrase it learnt
+# from videos' silences. Said alone (once or over again), it's dropped when
+# Whisper isn't sure of it or the VAD heard little. Measured on mlx-whisper
+# `small.en`: "thank you", "thanks", "bye" said (macOS `say`, four voices,
+# fast and at -20 dB) at no_speech at most 0.10 and logprob at least -0.36
+# with the call's names as a hint (0.23 and -0.77 without one), and as
+# little as 0.32 s of speech; what it made of noise, "Thank you.", "you",
+# "Okay.", "Hello.", "Huh?", at no_speech 0.37 to 0.85 or logprob -0.84 to
+# -0.98, and on the call (#2093) "Thank you." at no_speech 0.53 to 0.58.
+PHRASES = [
+    "thank you", "thank you very much", "thank you so much", "thanks", "thanks a lot",
+    "thank you for watching", "thanks for watching", "thank you for listening",
+    "thanks for listening", "please subscribe", "like and subscribe", "subscribe",
+    "see you next time", "see you in the next video", "you", "bye", "bye bye", "goodbye",
+    "okay", "ok", "oh", "hello", "hi", "huh", "so", "the", "i", "uh", "um",
+]
+PHRASE = re.compile(r"(?:(?:%s)\b ?)+" % "|".join(sorted(map(re.escape, PHRASES), key=len, reverse=True)))
+PHRASE_NO_SPEECH = 0.25
+PHRASE_LOGPROB = -0.8
+PHRASE_SPEECH_S = 0.25  # the VAD's speech in the turn, padding aside
+PHRASE_QUIET_DB = -50.0  # its loudest 100 ms (said at -20 dB: -40)
 
 
 def _norm(text):
     return re.sub(r"[^a-z0-9']+", " ", text.lower()).strip()
 
 
-def junk(seg, hint=""):
+def junk(seg, hint="", turn=None):
     """Why a segment of Whisper's isn't speech, or None when it's a line.
     `seg`: its text and, when Whisper gave them, `no_speech_prob`,
-    `avg_logprob` and `compression_ratio`."""
+    `avg_logprob` and `compression_ratio`. `turn`, when the segment is the
+    whole turn: the VAD's `speech_s` and its loudest 100 ms, `loud_db`."""
     text = TAG.sub(" ", seg.get("text") or "").strip()
     if not text:
         return "empty"
@@ -142,20 +165,40 @@ def junk(seg, hint=""):
         return "symbols"
     if hint and said == _norm(hint) and "," in hint:  # the names it was given, back
         return "the hint"
+    if PHRASE.fullmatch(said + " "):
+        if nsp is not None and nsp > PHRASE_NO_SPEECH:
+            return f"a stock phrase, no speech ({nsp:.2f})"
+        if lp is not None and lp < PHRASE_LOGPROB:
+            return f"a stock phrase, unsure ({lp:.2f})"
+        turn = turn or {}
+        if turn.get("speech_s") is not None and turn["speech_s"] < PHRASE_SPEECH_S:
+            return f"a stock phrase, {turn['speech_s']:.2f} s of speech"
+        if turn.get("loud_db") is not None and turn["loud_db"] < PHRASE_QUIET_DB:
+            return f"a stock phrase, quiet ({turn['loud_db']:.0f} dB)"
     return None
 
 
-def heard(segs, hint=""):
+def heard(segs, hint="", turn=None):
     """The text of the segments that are speech; the rest are logged (why
-    and how long, never what) and dropped."""
+    and how long, never what) and dropped. `turn`: the VAD's measure of
+    the turn (`junk`), which speaks for a segment only when it's alone."""
     kept = []
     for seg in segs:
-        why = junk(seg, hint)
+        why = junk(seg, hint, turn if len(segs) == 1 else None)
         if why:
             log(f"dropped a segment: {why}, {len(seg.get('text') or '')} chars")
         else:
             kept.append(TAG.sub(" ", seg["text"]).strip())
     return re.sub(r"\s+", " ", " ".join(kept)).strip()
+
+
+def measure(pcm, ev):
+    """A turn as the VAD heard it, for `junk`: its speech, padding aside,
+    and its loudest 100 ms in dBFS."""
+    w = SR // 10
+    n = len(pcm) // w * w
+    rms = np.sqrt(np.mean(pcm[:n].reshape(-1, w) ** 2, axis=1)).max() if n else np.sqrt(np.mean(pcm**2))
+    return {"speech_s": float(ev.speech_duration), "loud_db": float(20 * np.log10(rms + 1e-9))}
 
 
 def log(*a):
@@ -215,7 +258,7 @@ class Stt:
         if self.kind != "fake":
             self.text(np.zeros(SR, dtype=np.float32), "")
 
-    def text(self, pcm, hint):
+    def text(self, pcm, hint, turn=None):
         if self.kind == "fake":
             return f"({len(pcm) / SR:.1f} seconds of speech)"
         if self.model is None:
@@ -229,7 +272,7 @@ class Stt:
                 condition_on_previous_text=False,
                 without_timestamps=True,
             )
-            return heard(out["segments"], hint)
+            return heard(out["segments"], hint, turn)
         segs, _ = self.model.transcribe(
             pcm,
             language="en",
@@ -237,7 +280,7 @@ class Stt:
             condition_on_previous_text=False,
             without_timestamps=True,
         )
-        return heard([vars(s) for s in segs], hint)
+        return heard([vars(s) for s in segs], hint, turn)
 
 
 class Transcriber:
@@ -246,7 +289,7 @@ class Transcriber:
         self.hint = list(hint)
         self.paused = paused
         self.listening = set()  # track sids: one listener each
-        self.turns = asyncio.Queue()  # (who, name, pcm, at, end, track sid), in the order they ended
+        self.turns = asyncio.Queue()  # (who, name, pcm, at, end, track sid, measure), in the order they ended
         self.segment = 0
         self.busy = False  # a turn is being transcribed
         self.talker = None  # a character's talker, when one is on
@@ -364,17 +407,17 @@ class Transcriber:
                 continue
             end = now_ms() - int(ev.silence_duration * 1000)
             at = end - int(len(pcm) * 1000 / SR)
-            self.turns.put_nowait((whose(participant), participant.name, pcm, at, end, track.sid))
+            self.turns.put_nowait((whose(participant), participant.name, pcm, at, end, track.sid, measure(pcm, ev)))
             if self.talker:
                 self.talker.queued(who)  # its turn waits for this line
 
     async def transcribe(self):
         # One at a time, in the order the turns ended.
         while True:
-            who, name, pcm, at, end, sid = await self.turns.get()
+            who, name, pcm, at, end, sid, turn = await self.turns.get()
             self.busy = True
             try:
-                text = await self.stt.run(self.stt.text, pcm, self.names())
+                text = await self.stt.run(self.stt.text, pcm, self.names(), turn)
             except Exception as e:  # one bad turn mustn't end the call's transcript
                 log(f"a turn failed: {e!r}")
                 continue
@@ -595,6 +638,45 @@ def _tests():
     turn = [noise[0], seg(" Okay, so the deploy", 0.01, -0.2, 0.8), noise[6], {"text": " [laughter] went fine."}]
     assert heard(turn, hint) == "Okay, so the deploy went fine.", heard(turn, hint)
     assert heard(noise, hint) == ""
+
+    # A stock phrase (#2093): said, it's a line; made of a click, it isn't.
+    # mlx-whisper's stats and silero's measure of clips: `say` at -20 dB and
+    # fast (450 words a minute), and macOS's sounds (Submarine, Basso) and a
+    # made bump and burst.
+    said = {"speech_s": 0.42, "loud_db": -39.3}
+    for s, turn in [
+        (seg(" Thank you.", 0.015, -0.037, 0.56), said),  # -20 dB, fast
+        (seg(" Thanks.", 0.101, -0.121, 0.47), {"speech_s": 0.32, "loud_db": -35.4}),
+        (seg(" Thanks.", 0.225, -0.247, 0.47), said),  # no hint
+        (seg(" Thank you.", 0.066, -0.269, 0.56), said),
+        (seg(" Bye.", 0.123, -0.426, 0.33), said),
+        (seg(" Okay", 0.021, -0.724, 0.333), said),
+        (seg(" Thanks", 0.096, -0.767, 0.47), said),  # no hint, -20 dB
+        (seg(" Thank you, Jake.", 0.4, -0.9, 0.6), said),  # not only the phrase
+        (seg(" So the deploy", 0.4, -0.5, 0.6), said),
+        ({"text": " Thank you."}, None),  # no stats, no measure
+    ]:
+        assert junk(s, hint, turn) is None, (s, junk(s, hint, turn))
+        assert heard([s], hint, turn), s
+    for s, turn in [
+        (seg(" Thank you.", 0.699, -0.98, 0.56), said),  # Submarine
+        (seg(" Thank you.", 0.3, -0.3, 0.56), said),
+        (seg(" Thank you.", 0.05, -0.85, 0.56), said),
+        (seg(" Okay.", 0.714, -0.98, 0.38), said),  # Basso
+        (seg(" Huh?", 0.366, -0.836, 0.33), said),  # a burst
+        (seg(" you", 0.846, -0.912, 0.27), said),  # a bump
+        (seg(" Thank you. Thank you.", 0.3, -0.5, 0.7), said),
+        (seg(" Thanks for watching!", 0.4, -0.6, 0.7), said),
+        (seg(" Thank you.", 0.02, -0.2, 0.56), {"speech_s": 0.12, "loud_db": -30.0}),  # a click
+        (seg(" Thank you.", 0.02, -0.2, 0.56), {"speech_s": 0.6, "loud_db": -58.0}),  # quiet
+    ]:
+        assert junk(s, hint, turn), s
+        assert heard([s], hint, turn) == "", s
+    # The VAD's measure is the whole turn's: it doesn't drop a phrase among
+    # other lines.
+    click = {"speech_s": 0.12, "loud_db": -30.0}
+    both = [seg(" So the deploy went fine.", 0.01, -0.2, 0.8), seg(" Thank you.", 0.02, -0.2, 0.56)]
+    assert heard(both, hint, click) == "So the deploy went fine. Thank you.", heard(both, hint, click)
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["eou"]:
