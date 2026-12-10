@@ -395,27 +395,37 @@ class Transcriber:
         asyncio.ensure_future(pump())
         who = whose(participant)["id"]
         async for ev in vs:
+            # Anyone talking over the talker ducks it; once it's speech, or
+            # their line is kept, it stops; a click comes to nothing (#2097).
             if ev.type == vad.VADEventType.START_OF_SPEECH and self.talker and not self.paused:
-                self.talker.barge(who)  # anyone talking over the talker stops it
+                self.talker.barge(who)
+            if ev.type == vad.VADEventType.INFERENCE_DONE and ev.speaking and self.talker:
+                self.talker.speech(who, ev.speech_duration)
             if ev.type == vad.VADEventType.END_OF_SPEECH and self.talker:
                 self.talker.stopped(who)
-            if ev.type != vad.VADEventType.END_OF_SPEECH or self.paused:
+            if ev.type != vad.VADEventType.END_OF_SPEECH:
                 continue
             pcm = np.concatenate([np.frombuffer(f.data, dtype=np.int16) for f in ev.frames])
             pcm = pcm.astype(np.float32) / 32768
-            if len(pcm) < MIN_TURN_S * SR:
+            if self.paused or len(pcm) < MIN_TURN_S * SR:
+                if self.talker:
+                    self.talker.dropped(who)
                 continue
             end = now_ms() - int(ev.silence_duration * 1000)
             at = end - int(len(pcm) * 1000 / SR)
             self.turns.put_nowait((whose(participant), participant.name, pcm, at, end, track.sid, measure(pcm, ev)))
             if self.talker:
                 self.talker.queued(who)  # its turn waits for this line
+        if self.talker and who in self.talker.talking:  # they left mid-turn
+            self.talker.stopped(who)
+            self.talker.dropped(who)
 
     async def transcribe(self):
         # One at a time, in the order the turns ended.
         while True:
             who, name, pcm, at, end, sid, turn = await self.turns.get()
             self.busy = True
+            text = ""
             try:
                 text = await self.stt.run(self.stt.text, pcm, self.names(), turn)
             except Exception as e:  # one bad turn mustn't end the call's transcript
@@ -425,6 +435,8 @@ class Transcriber:
                 self.busy = False
                 if self.talker:
                     self.talker.transcribed(who["id"])
+                    if not text or self.paused:
+                        self.talker.dropped(who["id"])
             if not text or self.paused:
                 continue
             line = {"kind": "line", "speaker": who, "name": name, "text": text, "at": at, "end": end}
