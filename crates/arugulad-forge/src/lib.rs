@@ -993,11 +993,18 @@ impl ForgeBlock {
         // an open PR that isn't a draft, until the forge says its branch has
         // no queue. A failed ask keeps what the block last had.
         use std::sync::atomic::Ordering::Relaxed;
+        // Arugula #1789: and whether the branch has one at all, for the
+        // Merge sheet to say what Merge will do.
+        let mut has_queue = self.no_queue.load(Relaxed).then_some(false);
         let queued = if polled.item.state == ItemState::Open && !polled.item.draft && !self.no_queue.load(Relaxed) {
             match a.merge_queued(&repo, number).await {
-                Ok(Some(q)) => q,
+                Ok(Some(q)) => {
+                    has_queue = Some(true);
+                    q
+                }
                 Ok(None) => {
                     self.no_queue.store(true, Relaxed);
+                    has_queue = Some(false);
                     false
                 }
                 Err(e) => {
@@ -1050,6 +1057,9 @@ impl ForgeBlock {
                 st.merge_styles = Some(s);
             }
             st.gate = gate;
+            if has_queue.is_some() {
+                st.merge_queue = has_queue;
+            }
             st.pr = Some(pr);
         }
         self.after_read(had.is_none());
