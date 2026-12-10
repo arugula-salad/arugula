@@ -29,6 +29,8 @@ let item: Record<string, any>;
 let runs: Record<string, any>[] = [];
 const writes: { route: string; auth: string; body?: any }[] = [];
 let notModified = 0;
+/** Arugula #1789: whether the base branch has a merge queue. */
+let queueOn = false;
 /** Arugula #1789: what GraphQL says stands before the merge, when a test sets it. */
 let gate: Record<string, unknown> | null = null;
 
@@ -61,7 +63,7 @@ test.beforeAll(async () => {
         return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: gate }));
       }
       if (req.method === "POST" && u.pathname === "/graphql") {
-        const pullRequest = { id: "PR_node", isInMergeQueue: false, isMergeQueueEnabled: false };
+        const pullRequest = { id: "PR_node", isInMergeQueue: false, isMergeQueueEnabled: queueOn };
         return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { repository: { pullRequest } } }));
       }
       // Arugula #1789: a reply in a review thread.
@@ -198,6 +200,33 @@ test("a squash-only repository's Merge… offers only Squash", async ({ page }) 
   await el.locator("[data-item-foot]").getByRole("button", { name: "Merge…", exact: true }).click();
   const choices = page.locator("[data-merge-sheet] [role=radio]");
   await expect(choices).toHaveText(["Squash"]);
+  // Arugula #1789: and says what Merge will do.
+  await expect(page.locator("[data-merge-says]")).toHaveText("Merges into trunk now (squash).");
+});
+
+// Arugula #1789: on a branch with a merge queue, the sheet says Merge joins
+// it, and offers no method: the queue merges it its own way.
+test("on a branch with a merge queue, Merge… says it joins the queue", async ({ page }) => {
+  await reset(page);
+  queueOn = true;
+  try {
+    const block = await page.evaluate(
+      ([api, repo, number]) =>
+        window.__arugula.client
+          .request("POST", "/api/blocks", { type: "forge", config: { provider: "github", api, repo, number }, local: true })
+          .then((r) => r.json<{ block: number }>())
+          .then((r) => r.block),
+      [origin, REPO, N] as const,
+    );
+    const el = page.locator(`[data-forge-block="${block}"]`);
+    await expect.poll(() => page.evaluate((b) => window.__arugula.client.request("POST", `/api/blocks/${b}/call/state`, {}).then((r) => r.json<{ merge_queue?: boolean }>()).then((v) => v.merge_queue), block)).toBe(true);
+    await el.locator("[data-item-foot]").getByRole("button", { name: "Merge…", exact: true }).click();
+    await expect(page.locator("[data-merge-says]")).toHaveText("Joins trunk's merge queue: it merges when its group passes, by the queue's own method.");
+    await expect(page.locator("[data-merge-sheet] [role=radio]")).toHaveCount(0);
+    await expect(page.locator("[data-merge-confirm]")).toContainText("Add to the merge queue");
+  } finally {
+    queueOn = false;
+  }
 });
 
 // Arugula #1789: the review threads already on a PR show under their

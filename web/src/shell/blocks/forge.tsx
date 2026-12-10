@@ -22,6 +22,7 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Client } from "../client";
 import type { CheckState, Draft, Event as ForgeEvent, ForgeState, PaneId, Pr, PrFiles, ReviewEvent, ReviewThreads } from "../../shared/proto";
 import { gateWords, needsWords, yoursWords } from "./merge-gate";
+import { mergeSays } from "./merge-says";
 import { Markdown } from "../../shared/ui/markdown";
 import { askText } from "../../shared/ui/menu";
 import { isNativeIssue, NativeIssueBlock, nativeIssueText, nativeIssueTitle, type NativeIssueState } from "./native-issue";
@@ -854,6 +855,8 @@ function MergeSheet({ s, go, close }: { s: ForgeState; go: (style: string) => Pr
   const styles = mergeStyles(s.provider, s.merge_styles);
   const [picked, setPicked] = useState<string | null>(null);
   const style = picked && styles.some(([v]) => v === picked) ? picked : styles[0]![0];
+  const queue = s.merge_queue === true;
+  const base = s.pr?.item.base.branch || "its base";
   return (
     <Sheet title={`Merge #${s.number}`} onClose={close}>
       <div
@@ -870,11 +873,15 @@ function MergeSheet({ s, go, close }: { s: ForgeState; go: (style: string) => Pr
             <Mark state="waits" /> Held by {s.hold.by}: {s.hold.reason}
           </p>
         )}
-        <Choice label="How to merge" options={styles.map(([id, label]) => ({ id, label }))} value={style} onChange={setPicked} />
-        {!s.merge_styles && <p class="m-meta forge-merge-note">Checking the repository's methods…</p>}
+        {/* Arugula #1789: a branch with a merge queue merges it the queue's way: no method to pick. */}
+        {!queue && <Choice label="How to merge" options={styles.map(([id, label]) => ({ id, label }))} value={style} onChange={setPicked} />}
+        {!queue && !s.merge_styles && <p class="m-meta forge-merge-note">Checking the repository's methods…</p>}
+        <p class="m-meta forge-merge-note" data-merge-says>
+          {mergeSays(base, s.merge_queue, s.provider === "github", mergeWord(style))}
+        </p>
         <div class="k-row-actions">
           <Button kind="primary" keys="↵" data-merge-confirm onClick={() => void go(style)}>
-            Confirm {mergeWord(style)}
+            {queue ? "Add to the merge queue" : `Confirm ${mergeWord(style)}`}
           </Button>
           <Button data-merge-cancel onClick={close}>
             Cancel
