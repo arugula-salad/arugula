@@ -525,6 +525,27 @@ device nobody trusted. Now:
     says yes to each, by name.
   - Links and pending requests from before #762 were dropped when control
     updated (`#invite=<team>.<code>` now says to ask for a new link).
+- An **invite to a person** (Arugula #1830) names someone, not a link's
+  holder: an owner types a GitHub login or an email address, and the
+  person sees the invite in the app (Settings, and Needs you) and joins in
+  one click. It's on control's word, like the rest (#1005):
+  - Nothing is secret and no device signs it. Control keeps the team, the
+    role (editor or viewer), the account the login or address matched when
+    it was made, or else the login or the address alone, who made it, and
+    its expiry (a week). Only the team's owners and the person it names see
+    it.
+  - A login or address with no account yet matches whoever later signs in
+    with that GitHub login, or whose verified address it is (GitHub's
+    primary verified address, or one verified by its link), when the
+    invite is read: nothing is copied at sign-up.
+  - *Join* checks again that the account signed in is the one it names,
+    then control writes the team's next version adding them, unsigned, as
+    an owner admitting a request does, so machines take it with no new
+    feature. A lock, a revoke or a decline drops it.
+  - **Accepted risk:** control decides whom it names. A control that lied
+    could add an account of its own this way, which it already can on its
+    word (#1005); an owner sees every new member in the roster, and their
+    push says who joined.
 
 **Verification on the daemon:**
 
@@ -2345,9 +2366,9 @@ sleeps, and control pushes and searches them itself.
 
 <!-- Written by `just control-tables` from crates/control/tables.toml. Edit that, not this. -->
 
-Control's database has 222 tables in two planes ("Two planes, two trust rules"):
+Control's database has 223 tables in two planes ("Two planes, two trust rules"):
 
-- **The machine plane** (58 tables) is what control needs to decide who reaches a machine and to route to it: ids, names, addresses, public keys and signed statements. What moves between a client and a machine passes through control's relay, which can read it and is built to keep none of it ([What control can do to your machines](#what-control-can-do-to-your-machines)).
+- **The machine plane** (59 tables) is what control needs to decide who reaches a machine and to route to it: ids, names, addresses, public keys and signed statements. What moves between a client and a machine passes through control's relay, which can read it and is built to keep none of it ([What control can do to your machines](#what-control-can-do-to-your-machines)).
 - **The platform plane** (164 tables) is what has to exist while every machine is asleep: billing and usage, chat and the threads on objects, Shared Docs, Cloud workspaces, linked repos' PRs and issues, and projects' native issues, runs and deploys. Control reads most of it, and says so here.
 
 Every table is listed in `crates/control/tables.toml`, and a test fails when one isn't. **Holds** is what's in it: metadata (ids, names, addresses, times, counts, public keys, signed statements), ciphertext (encrypted to keys control never holds), or plaintext (what people or their agents wrote, or a secret control can read). **Gone with the account** is what deleting an account does to its rows.
@@ -2404,6 +2425,7 @@ Every table is listed in `crates/control/tables.toml`, and a test fails when one
 | `invites` | metadata | An Ask me first invite: a hash of its code, the team, the role, its expiry, the owner's signed invite. | yes |  |
 | `presigned_invites` | metadata | A one-time invite an owner's device signed, waiting to be used. | yes |  |
 | `team_requests` | metadata | Someone asking to join a team: their account, root, name, the role, the invite and its proof. | yes |  |
+| `team_person_invites` | metadata | An invite to one person by GitHub login or email address: the team, the role, the account, login or address it's for, who made it and its expiry. | yes |  |
 | `daemon_watches` | metadata | A machine that checks a team's rosters because a session was shared with it. | yes |  |
 | `retained_certs` | metadata | A deleted account's device certificates and revocations, to check teams' signed history it signed. | kept: made when the account goes, if a team that stays has its signatures; gone once no such team is left. |  |
 | `retained_for` | metadata | Which teams a deleted account's certificates are kept for. | kept: as retained_certs. |  |
