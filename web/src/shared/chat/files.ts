@@ -24,6 +24,39 @@ export interface Pending {
   /** Control's row for it, once it's up. */
   file?: ChatFile;
   error?: string;
+  /** When it started up (ms): control forgets an upload nobody posts an
+   * hour after it (Arugula #2092). */
+  at?: number;
+}
+
+/** How long a staged upload is kept with its draft: under control's hour
+ * (`UNATTACHED_MS`), so a restored chip is never one control has already
+ * swept, and its send doesn't fail. */
+export const KEPT_MS = 50 * 60 * 1000;
+
+/** The uploads staged in a draft, kept beside its text (`chat.draft:…`)
+ * so leaving the room and coming back finds them still attached
+ * (Arugula #2092): only the ones that are up, and only while control still
+ * has them. What it dropped is said in `stale`. */
+export function keptFiles(raw: string | null, now = Date.now()): { items: Pending[]; stale: string[] } {
+  let all: Pending[] = [];
+  try {
+    const v: unknown = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(v)) all = v.filter((x): x is Pending => !!x && typeof x === "object" && typeof x.key === "string" && !!x.file?.id);
+  } catch {
+    // not ours, or cut short: none kept
+  }
+  const live = (x: Pending) => x.at !== undefined && now - x.at < KEPT_MS;
+  return {
+    items: all.filter(live).map((x): Pending => ({ ...x, state: "done", progress: 1 })).slice(0, MAX_FILES),
+    stale: all.filter((x) => !live(x)).map((x) => x.name),
+  };
+}
+
+/** What `keptFiles` reads back: the staged files that are up. */
+export function keepFiles(items: Pending[]): string | null {
+  const done = items.filter((x) => x.state === "done" && x.file);
+  return done.length ? JSON.stringify(done.map(({ key, name, size, file, at }) => ({ key, name, size, file, at }))) : null;
 }
 
 /** `1.4 MB`, `812 KB`, `37 B`. */

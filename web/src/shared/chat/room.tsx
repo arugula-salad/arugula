@@ -546,7 +546,7 @@ export function RoomBody({
         </div>
         {error && <p class="thread-error">{error}</p>}
         {current.writable ? (
-          <RoomCompose room={current} phone={phone} quote={quote} setQuote={setQuote} setError={setError} name={name} editLast={lastOwn ? () => setEditing(lastOwn.seq) : undefined} still={embedded || still} autofocus={autofocus} target={target} />
+          <RoomCompose key={current.id} room={current} phone={phone} quote={quote} setQuote={setQuote} setError={setError} name={name} editLast={lastOwn ? () => setEditing(lastOwn.seq) : undefined} still={embedded || still} autofocus={autofocus} target={target} />
         ) : (
           <p class="thread-note" data-room-readonly>
             {readOnly(current)}
@@ -1077,7 +1077,7 @@ export function RoomCompose({
   const [picking, setPicking] = useState(false);
   const [emoji, setEmoji] = useState(false);
   const [dropping, setDropping] = useState(false);
-  const files = useAttachments(room.id, setError);
+  const files = useAttachments(room.id, setError, key);
   // "Notify anyway" (#115): for the next message only.
   const [anyway, setAnyway] = useState(false);
   const paused = room.kind === "dm" && !!room.with?.dnd;
