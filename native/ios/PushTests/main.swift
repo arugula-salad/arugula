@@ -57,6 +57,8 @@ try await checkInvites()
 failed += failedInvite
 checkAges()
 failed += failedAge
+checkRoomsCache()
+failed += failedRooms
 
 if failed > 0 {
     print("\(failed) failed")
