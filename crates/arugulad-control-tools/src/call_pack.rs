@@ -342,27 +342,51 @@ pub(crate) fn room_in_zone(room: &AgentRoom, zone: &str, projects: &[String], ow
 
 /// The zone's notes Doc: the character's staff room (or its home, when
 /// it has one) pins it (#1914), and it's read as a project's Doc. `zone`
-/// is the zone's projects, as its digest gave them.
+/// is the zone's projects, as its digest gave them. A personal home
+/// (Arugula #2087) names no `prj_…`, and counts only as [`room_in_zone`]
+/// says: its notes Doc is in the personal project the chief of staff made
+/// it from (`doc new`'s chosen project), its own first.
 pub(crate) async fn read_notes(r: &dyn Reads, ask: &PackAsk, zone: &[String]) -> Result<DocView, String> {
     let rooms: AgentRooms = get(r, AGENT_ROOMS).await?;
+    let ours = |room: &AgentRoom| {
+        room.staff
+            && match room.project.as_deref() {
+                Some(PERSONAL_HOME) => room_in_zone(room, &ask.zone, zone, &ask.owner),
+                p => p == Some(ask.project.as_str()),
+            }
+    };
     let staff = rooms
         .rooms
         .iter()
         .find(|room| {
-            room.staff
-                && room.project.as_deref() == Some(&ask.project)
-                && room.lead.as_ref().is_some_and(|l| l.session.trim().eq_ignore_ascii_case(ask.session.trim()))
+            ours(room) && room.lead.as_ref().is_some_and(|l| l.session.trim().eq_ignore_ascii_case(ask.session.trim()))
         })
-        .or_else(|| rooms.rooms.iter().find(|room| room.staff && room.project.as_deref() == Some(&ask.project)))
+        .or_else(|| rooms.rooms.iter().find(|room| ours(room)))
         .ok_or("no staff room of this character's")?;
     let home = staff.home.as_ref().map_or(staff.id.as_str(), |h| h.id.as_str());
     let pins: AgentMessages = get(r, &format!("{}?limit=1", agent_messages(home))).await?;
     let project = pins.room.project.clone().ok_or("its home is in no project")?;
-    if !zone.contains(&project) {
+    let doc = || pins.pins.iter().find_map(|p| doc_id(&p.message.text)).ok_or("no notes Doc is pinned in its home");
+    if project != PERSONAL_HOME {
+        if !zone.contains(&project) {
+            return Err("its home isn't in this character's zone".into());
+        }
+        return get(r, &agent_project_doc(&project, &doc()?)).await;
+    }
+    if !room_in_zone(&pins.room, &ask.zone, zone, &ask.owner) {
         return Err("its home isn't in this character's zone".into());
     }
-    let doc = pins.pins.iter().find_map(|p| doc_id(&p.message.text)).ok_or("no notes Doc is pinned in its home")?;
-    get(r, &agent_project_doc(&project, &doc)).await
+    let doc = doc()?;
+    let mut last = "none of this character's projects holds it".to_owned();
+    for p in
+        std::iter::once(&ask.project).filter(|p| zone.contains(p)).chain(zone.iter().filter(|p| **p != ask.project))
+    {
+        match get(r, &agent_project_doc(p, &doc)).await {
+            Ok(v) => return Ok(v),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 
 /// The first `pdc_…` id in `text`.

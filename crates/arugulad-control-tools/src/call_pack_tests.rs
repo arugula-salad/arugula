@@ -351,6 +351,58 @@ async fn a_call_in_the_personal_home_gets_a_pack() {
     assert!(gather(&f, &theirs, NOW).await.unwrap_err().contains("isn't in this character's zone"));
 }
 
+/// [`personal_call`], with the personal home as the chief of staff's staff
+/// room, its notes Doc pinned there (Arugula #2087).
+fn personal_notes(staff: bool) -> (Fake, PackAsk) {
+    let (mut f, ask) = personal_call(staff);
+    let mut home = personal_home(staff);
+    home["lead"] = json!({ "machine": "m1", "machine_name": "dust", "session": SESSION });
+    f.answers.insert(AGENT_ROOMS.into(), vec![json!({ "rooms": [home], "reach": [] })]);
+    let pins = f.answers[&agent_messages("ob_staff")][0]["pins"].clone();
+    f.answers.get_mut(&agent_messages("dm_home")).unwrap()[0]["pins"] = pins;
+    (f, ask)
+}
+
+#[tokio::test]
+async fn a_personal_chief_of_staffs_notes_are_read_from_its_home() {
+    let (f, ask) = personal_notes(true);
+    let p = gather(&f, &ask, NOW).await.unwrap();
+    assert!(p.prefix.contains("### Open items\n- Ask the Site lead"), "{}", p.prefix);
+    let docs: Vec<String> = f.asked().into_iter().filter(|p| p.contains("pdc_")).collect();
+    assert_eq!(docs, [agent_project_doc(HOME, "pdc_notes1")]);
+
+    // Made from another of its owner's personal projects: read there.
+    let (mut f, ask) = personal_notes(true);
+    let notes = f.answers.remove(&agent_project_doc(HOME, "pdc_notes1")).unwrap();
+    f.answers.insert(agent_project_doc(SITE, "pdc_notes1"), notes);
+    let p = gather(&f, &ask, NOW).await.unwrap();
+    assert!(p.prefix.contains("### Open items\n- Ask the Site lead"), "{}", p.prefix);
+
+    // In no project of the zone: none read, and nothing outside it asked.
+    let (mut f, ask) = personal_notes(true);
+    f.answers.remove(&agent_project_doc(HOME, "pdc_notes1"));
+    let p = gather(&f, &ask, NOW).await.unwrap();
+    assert!(p.prefix.contains("## Your notes\n\nNone read ("), "{}", p.prefix);
+    assert!(f.asked().iter().filter(|p| p.contains("pdc_")).all(|p| p.contains(HOME) || p.contains(SITE)));
+}
+
+#[tokio::test]
+async fn a_personal_home_gives_notes_only_in_its_owners_zone() {
+    // Not a staff room: not this character's.
+    let (mut f, ask) = personal_notes(false);
+    let staff = &mut f.answers.get_mut(&agent_messages("dm_home")).unwrap()[0]["room"]["staff"];
+    *staff = json!(true);
+    let p = gather(&f, &ask, NOW).await.unwrap();
+    assert!(p.prefix.contains("## Your notes\n\nNone read (no staff room of this character's)."), "{}", p.prefix);
+
+    // A team chief of staff never takes a personal home's notes.
+    let (mut f, ask) = personal_notes(true);
+    f.answers.get_mut(AGENT_DIGEST).unwrap()[0]["zone"] = json!(ZONE);
+    let p = gather(&f, &PackAsk { zone: ZONE.into(), room: ROOM.into(), ..ask }, NOW).await.unwrap();
+    assert!(p.prefix.contains("## Your notes\n\nNone read (no staff room of this character's)."), "{}", p.prefix);
+    assert!(!f.asked().iter().any(|p| p.contains("pdc_")));
+}
+
 #[tokio::test]
 async fn notes_from_a_home_outside_the_zone_are_left_out() {
     let mut f = control();
