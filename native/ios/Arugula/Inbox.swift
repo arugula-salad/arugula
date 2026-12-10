@@ -361,8 +361,11 @@ struct InboxSheet: View {
                         }
                     }
                     Text(title).font(Face.ui(15, i.seen ? "Regular" : "SemiBold")).foregroundStyle(Palette.fg).lineLimit(3)
-                    let m = meta(i)
-                    if !m.isEmpty { Text(verbatim: m).font(Face.mono(11)).foregroundStyle(Palette.dim).lineLimit(2) }
+                    // Its age moves with the clock, not only with a read.
+                    TimelineView(.everyMinute) { t in
+                        let m = Self.meta(i, now: t.date)
+                        if !m.isEmpty { Text(verbatim: m).font(Face.mono(11)).foregroundStyle(Palette.dim).lineLimit(2) }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -464,8 +467,11 @@ struct InboxSheet: View {
         "thread_news": "New in its thread",
     ]
 
-    private func meta(_ i: InboxModel.Item) -> String {
-        let parts = [Self.kindWords[i.kind], i.from?.name.map { "from \($0)" }, i.escalated == true ? "no agent answered it" : nil]
+    /// What it is, from whom, and how long it has waited (the web's row ends
+    /// with its age), then what it says.
+    static func meta(_ i: InboxModel.Item, now: Date) -> String {
+        let age = needAge(i.since, now: now)
+        let parts = [kindWords[i.kind], i.from?.name.map { "from \($0)" }, i.escalated == true ? "no agent answered it" : nil, age.isEmpty ? nil : age]
         let line = parts.compactMap { $0 }.joined(separator: " · ")
         guard let s = i.snippet, !s.isEmpty else { return line }
         return line.isEmpty ? s : "\(line): \(s)"
