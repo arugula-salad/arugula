@@ -19,7 +19,8 @@
 //! - **Its notes:** the zone's notes Doc, through its home's pin (#1914):
 //!   Open items, Hazards and Decisions only ([`NOTES_SECTIONS`]), never a
 //!   `Place` section.
-//! - **The zone's last four hours** of its digest (#1912), newest kept.
+//! - **The zone's last four hours** of its digest (#1912), newest kept: its
+//!   last hour when four hours are more than a page (#2089).
 //! - **The call's thread:** its topic, pins and last posts, newest kept.
 //! - **What the thread is on:** its issue, or its board's rows.
 //!
@@ -51,9 +52,10 @@ pub const PACK_MAX_TOKENS: u32 = 6_000;
 /// How far back the zone's digest is read: four hours.
 pub const DIGEST_WINDOW_MS: u64 = 4 * 60 * 60 * 1000;
 
-/// How many pages of the digest at most (each at most 200 lines): a busy
-/// zone's oldest lines are the ones cut anyway.
-const DIGEST_PAGES: usize = 5;
+/// How far back a busy zone's digest is read: an hour. A zone with more
+/// than a page (200 lines) in [`DIGEST_WINDOW_MS`] has its last hour read
+/// instead: the oldest lines are the ones cut anyway.
+pub const DIGEST_BUSY_MS: u64 = 60 * 60 * 1000;
 
 /// How many of the thread's posts are read.
 const THREAD_POSTS: u32 = 20;
@@ -275,16 +277,23 @@ pub enum Target {
 }
 
 /// Read what `ask`'s pack holds through `r`, at `now`, and make it.
+///
+/// Three round trips to control at most, most of the time (Arugula
+/// #2089): the thread, the digest and the notes' home (the rooms list,
+/// then its pins) at once; then, once the zone is checked, the notes Doc
+/// and the thread's issue or board at once. Nothing the zone check
+/// guards (the Doc, the target) is read before it passes.
 pub async fn gather(r: &dyn Reads, ask: &PackAsk, now: u64) -> Result<TalkerPack, String> {
     let room_path = format!("{}?limit={THREAD_POSTS}", agent_messages(&ask.room));
-    let (room, digest) = futures_util::join!(get::<AgentMessages>(r, &room_path), read_digest(r, ask, now));
+    let (room, digest, home) =
+        futures_util::join!(get::<AgentMessages>(r, &room_path), read_digest(r, ask, now), notes_home(r, ask));
     let room = room.map_err(|e| format!("can't read the call's thread {}: {e}", ask.room))?;
-    let digest = digest.map_err(|e| format!("can't read the zone's digest: {e}"))?;
+    let (digest, when) = digest.map_err(|e| format!("can't read the zone's digest: {e}"))?;
     in_zone_room(ask, &digest, &room.room)?;
     let zone: Vec<String> = digest.projects.iter().map(|p| p.id.clone()).collect();
-    let (notes, target) = futures_util::join!(read_notes(r, ask, &zone), read_target(r, &room.room));
+    let (notes, target) = futures_util::join!(notes_in_home(r, ask, &zone, home), read_target(r, &room.room));
     let read = Read { room: Some(room), digest: Some(digest), notes, target };
-    Ok(assemble(ask, &read, now))
+    Ok(assemble(ask, &read, now, when))
 }
 
 pub(crate) async fn get<T: serde::de::DeserializeOwned>(r: &dyn Reads, path: &str) -> Result<T, String> {
@@ -292,40 +301,31 @@ pub(crate) async fn get<T: serde::de::DeserializeOwned>(r: &dyn Reads, path: &st
     serde_json::from_value(v).map_err(|e| format!("Arugula cloud's answer wasn't one: {e}"))
 }
 
-/// The zone's digest since [`DIGEST_WINDOW_MS`] ago, its pages joined. A
-/// control from before `since` gives its last hour.
-async fn read_digest(r: &dyn Reads, ask: &PackAsk, now: u64) -> Result<Digest, String> {
-    let since = now.saturating_sub(DIGEST_WINDOW_MS).to_string();
-    let mut after: Option<String> = None;
-    let mut all: Option<Digest> = None;
-    for _ in 0..DIGEST_PAGES {
-        // Finished before the read: the serializer isn't `Send`.
-        let query = {
-            let mut q = url::form_urlencoded::Serializer::new(String::new());
-            q.append_pair("project", &ask.project).append_pair("scope", SCOPE_ZONE).append_pair("limit", "200");
-            match &after {
-                Some(a) => q.append_pair("after", a),
-                None => q.append_pair("since", &since),
-            };
-            q.finish()
-        };
-        let page: Digest = get(r, &format!("{AGENT_DIGEST}?{query}")).await?;
-        let (more, next) = (page.more, page.next.clone());
-        match &mut all {
-            None => all = Some(page),
-            Some(d) => {
-                d.events.extend(page.events);
-                d.told.extend(page.told);
-                d.more = page.more;
-                d.next = page.next;
-            }
-        }
-        if !more || after.as_deref() == Some(next.as_str()) {
-            break;
-        }
-        after = Some(next);
+/// The zone's digest since [`DIGEST_WINDOW_MS`] ago, one page, and what
+/// it covers (`the last 4 hours`). A zone busier than a page over those
+/// hours has the last [`DIGEST_BUSY_MS`] read instead, one page: the pack
+/// keeps only the newest lines, and the pages run oldest first, so the
+/// 4 hours' later pages would be read only to cut most of them (Arugula
+/// #2089). A control from before `since` gives its last hour.
+async fn read_digest(r: &dyn Reads, ask: &PackAsk, now: u64) -> Result<(Digest, &'static str), String> {
+    let page = |window: u64| {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("project", &ask.project)
+            .append_pair("scope", SCOPE_ZONE)
+            .append_pair("limit", "200")
+            .append_pair("since", &now.saturating_sub(window).to_string())
+            .finish();
+        async move { get::<Digest>(r, &format!("{AGENT_DIGEST}?{query}")).await }
+    };
+    let mut d = page(DIGEST_WINDOW_MS).await?;
+    let mut when = "the last 4 hours";
+    if d.more {
+        d = page(DIGEST_BUSY_MS).await?;
+        when = "the last hour";
     }
-    all.ok_or_else(|| "no digest".to_owned())
+    // What was told to the talker's session isn't in a pack.
+    d.told.clear();
+    Ok((d, when))
 }
 
 /// The call's room is in the character's zone: one of its projects, or a
@@ -372,11 +372,21 @@ pub(crate) fn room_in_zone(room: &AgentRoom, zone: &str, projects: &[String], ow
 /// says: its notes Doc is in the personal project the chief of staff made
 /// it from (`doc new`'s chosen project), its own first.
 pub(crate) async fn read_notes(r: &dyn Reads, ask: &PackAsk, zone: &[String]) -> Result<DocView, String> {
+    let home = notes_home(r, ask).await;
+    notes_in_home(r, ask, zone, home).await
+}
+
+/// [`read_notes`]' first half, which needs no zone: the character's staff
+/// room in the rooms list, then its home's pins. [`gather`] reads it
+/// alongside the digest.
+async fn notes_home(r: &dyn Reads, ask: &PackAsk) -> Result<AgentMessages, String> {
     let rooms: AgentRooms = get(r, AGENT_ROOMS).await?;
+    // A personal home is in a zone by its owner alone, so [`room_in_zone`]
+    // needs none of the zone's projects for it.
     let ours = |room: &AgentRoom| {
         room.staff
             && match room.project.as_deref() {
-                Some(PERSONAL_HOME) => room_in_zone(room, &ask.zone, zone, &ask.owner),
+                Some(PERSONAL_HOME) => room_in_zone(room, &ask.zone, &[], &ask.owner),
                 p => p == Some(ask.project.as_str()),
             }
     };
@@ -389,7 +399,19 @@ pub(crate) async fn read_notes(r: &dyn Reads, ask: &PackAsk, zone: &[String]) ->
         .or_else(|| rooms.rooms.iter().find(|room| ours(room)))
         .ok_or("no staff room of this character's")?;
     let home = staff.home.as_ref().map_or(staff.id.as_str(), |h| h.id.as_str());
-    let pins: AgentMessages = get(r, &format!("{}?limit=1", agent_messages(home))).await?;
+    get(r, &format!("{}?limit=1", agent_messages(home))).await
+}
+
+/// [`read_notes`]' second half: the notes Doc pinned in `home`, once its
+/// home is known to be in the zone. A personal home's Doc is looked for in
+/// its own project first, then in the zone's others at once.
+async fn notes_in_home(
+    r: &dyn Reads,
+    ask: &PackAsk,
+    zone: &[String],
+    home: Result<AgentMessages, String>,
+) -> Result<DocView, String> {
+    let pins = home?;
     let project = pins.room.project.clone().ok_or("its home is in no project")?;
     let doc = || pins.pins.iter().find_map(|p| doc_id(&p.message.text)).ok_or("no notes Doc is pinned in its home");
     if project != PERSONAL_HOME {
@@ -403,10 +425,15 @@ pub(crate) async fn read_notes(r: &dyn Reads, ask: &PackAsk, zone: &[String]) ->
     }
     let doc = doc()?;
     let mut last = "none of this character's projects holds it".to_owned();
-    for p in
-        std::iter::once(&ask.project).filter(|p| zone.contains(p)).chain(zone.iter().filter(|p| **p != ask.project))
-    {
-        match get(r, &agent_project_doc(p, &doc)).await {
+    if zone.contains(&ask.project) {
+        match get(r, &agent_project_doc(&ask.project, &doc)).await {
+            Ok(v) => return Ok(v),
+            Err(e) => last = e,
+        }
+    }
+    let paths: Vec<String> = zone.iter().filter(|p| **p != ask.project).map(|p| agent_project_doc(p, &doc)).collect();
+    for read in futures_util::future::join_all(paths.iter().map(|p| get::<DocView>(r, p))).await {
+        match read {
             Ok(v) => return Ok(v),
             Err(e) => last = e,
         }
@@ -434,8 +461,9 @@ async fn read_target(r: &dyn Reads, room: &AgentRoom) -> Target {
     read.unwrap_or_else(|e| Target::Unread(format!("couldn't read {t}: {e}")))
 }
 
-/// The pack, from what was read.
-pub fn assemble(ask: &PackAsk, read: &Read, now: u64) -> TalkerPack {
+/// The pack, from what was read, its digest covering `when` (`the last 4
+/// hours`).
+pub fn assemble(ask: &PackAsk, read: &Read, now: u64, when: &str) -> TalkerPack {
     let zone: Vec<&str> =
         read.digest.as_ref().map(|d| d.projects.iter().map(|p| p.id.as_str()).collect()).unwrap_or_default();
     let owner_name = ask
@@ -456,7 +484,7 @@ pub fn assemble(ask: &PackAsk, read: &Read, now: u64) -> TalkerPack {
     add("persona", (persona(ask.template, &owner_name), 0));
     add("people", people(ask, BUDGETS.people));
     add("notes", notes(&read.notes, BUDGETS.notes));
-    add("digest", digest(read.digest.as_ref(), &zone, now, "the last 4 hours", BUDGETS.digest));
+    add("digest", digest(read.digest.as_ref(), &zone, now, when, BUDGETS.digest));
     add("thread", thread(read.room.as_ref(), now, "This call's thread", BUDGETS.thread));
     add("target", target(&read.target, BUDGETS.target));
 
