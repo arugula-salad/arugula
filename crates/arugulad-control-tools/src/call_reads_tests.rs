@@ -3,13 +3,15 @@
 
 use std::sync::Arc;
 
+use arugula_control_wire::chat::agent_messages;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 use super::*;
 use crate::call_pack::tests::{
-    ELSEWHERE, Fake, HOME, MIN, NOW, ROOM, ask, control, doc, event, issue, messages, notes_doc, post, room, section,
+    ELSEWHERE, Fake, HOME, MIN, NOW, ROOM, ask, control, digest as digest_page, doc, event, issue, messages, notes_doc,
+    post, room, section,
 };
 
 const JOINED: u64 = NOW - 10 * MIN;
@@ -219,7 +221,7 @@ async fn the_calls_thread_or_another_in_the_zone() {
     let f = control().on(&agent_messages("ob_site"), other);
     let t = text(&f, "read_thread", json!({ "room": "ob_site", "thread": 3 })).await;
     assert!(t.starts_with("## Thread (issue #2104)") && t.contains("Jake: Copy's in"), "{t}");
-    assert!(f.asked().contains(&format!("{}?limit=20&thread=3", agent_messages("ob_site"))), "{:?}", f.asked());
+    assert!(f.asked().contains(&format!("{}?limit=100&thread=3", agent_messages("ob_site"))), "{:?}", f.asked());
 
     let far = messages(room("ob_far", Some(ELSEWHERE), None), vec![post(1, NOW, "Eve", "secret")], vec![]);
     let f = control().on(&agent_messages("ob_far"), far);
@@ -394,4 +396,44 @@ fn an_answer_is_never_past_the_budget() {
 fn place_sections_are_known_by_their_heading() {
     assert!(is_place("Place") && is_place("Place · Chief of staff · prj_site") && is_place(" place "));
     assert!(!is_place("Places to visit") && !is_place("Open items"));
+}
+
+/// A transcript batch in the call's room, as the transcriber posts one.
+fn transcript(seq: i64, at: u64) -> Value {
+    let mut p = post(seq, at, "Call", "**Aaron:** let's start with number one");
+    p["via"] = json!("transcript");
+    p
+}
+
+#[tokio::test]
+async fn the_calls_thread_past_its_transcript() {
+    // #2124: the chief of staff posted six decisions in the call's room,
+    // then a long call posted its transcript there; `read_thread {}` read
+    // the newest 20, all transcript, and found nothing to answer from.
+    let decisions = (1..=6)
+        .map(|n| format!("{n}. Decision {n}: {} pick A or B?", "some words about it ".repeat(4)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(decisions.chars().count() > LINE_MAX, "longer than a pack's line");
+    let older: Vec<Value> = std::iter::once(post(1, NOW - 80 * MIN, "Chief of staff", &decisions))
+        .chain((2..=50).map(|s| transcript(s, NOW - 80 * MIN + s as u64 * 30_000)))
+        .collect();
+    let newest: Vec<Value> = (51..=150).map(|s| transcript(s, NOW - 80 * MIN + s as u64 * 30_000)).collect();
+    let mut first = messages(room("ob_call", Some(HOME), Some(ROOM)), newest, vec![]);
+    first["more"] = json!(true);
+    let second = messages(room("ob_call", Some(HOME), Some(ROOM)), older, vec![]);
+    let f = Fake::new()
+        .on(&agent_messages(ROOM), first)
+        .on(&agent_messages(ROOM), second)
+        .on(AGENT_DIGEST, digest_page(vec![], "d1.0.0", false));
+
+    let t = text(&f, "read_thread", json!({})).await;
+    assert!(t.starts_with("## This call's thread"), "{t}");
+    assert!(t.contains("Chief of staff: 1. Decision 1") && t.contains("6. Decision 6"), "the whole post: {t}");
+    assert!(!t.contains("let's start with number one"), "never the transcript: {t}");
+    let pages: Vec<String> = f.asked().into_iter().filter(|p| p.starts_with(&agent_messages(ROOM))).collect();
+    assert_eq!(
+        pages,
+        [format!("{}?limit=100", agent_messages(ROOM)), format!("{}?limit=100&before=51", agent_messages(ROOM))]
+    );
 }
