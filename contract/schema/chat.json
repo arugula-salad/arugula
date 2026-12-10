@@ -413,6 +413,10 @@
           "description": "Who did it, by name.",
           "type": "string"
         },
+        "closed": {
+          "description": "A tracked issue that's closed (Arugula #2127): done, lately.",
+          "type": "boolean"
+        },
         "item": {
           "description": "An issue's `#N`, or an ask's row's item. None for a post.",
           "type": [
@@ -542,7 +546,7 @@
               "type": "null"
             }
           ],
-          "description": "Made or dismissed, and by whom: control's, never the machine's,\nsave that a machine may say it was done during the call (`already`,\none of its [`CallSummaryTicket::made`]), which control checks."
+          "description": "Made or dismissed, and by whom: control's, never the machine's,\nsave that a machine may say it was done during the call (`already`,\none of its [`CallSummaryTicket::made`], or tracked before it, one of\nits [`CallSummaryTicket::tracked`]), which control checks."
         },
         "id": {
           "description": "Its id within the summary: `p1`, `p2`…",
@@ -642,6 +646,10 @@
         "name": {
           "type": "string"
         },
+        "tracked": {
+          "description": "What was there already was tracked apart from the call (Arugula\n#2127): an issue or an ask of [`CallSummaryTicket::tracked`], not\none the call made. With `already`.",
+          "type": "boolean"
+        },
         "url": {
           "description": "Where that is, for a link.",
           "type": [
@@ -736,6 +744,13 @@
         "to": {
           "format": "int64",
           "type": "integer"
+        },
+        "tracked": {
+          "description": "What was tracked already, apart from the call (Arugula #2127): the\nopen issues on the boards of the projects the call's work went to,\nthe open asks on their rows, and the issues closed there lately, so\nthe summary marks a proposal as already tracked instead of\nproposing it again. Only [`CallMadeKind::Issue`] and\n[`CallMadeKind::Ask`].",
+          "items": {
+            "$ref": "#/$defs/CallMade"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -4449,7 +4464,7 @@
               "type": "null"
             }
           ],
-          "description": "An open question that something done during the call answered\n(Arugula #2060): that, for a link. Control keeps it only when it's\none of its [`CallSummaryTicket::made`]."
+          "description": "An open question that something done during the call answered\n(Arugula #2060), or a decision recorded on an issue or an ask\n(Arugula #2127): that, for a link. An open question already asked\non a row links that ask. Control keeps it only when it's one of its\n[`CallSummaryTicket::made`] or [`CallSummaryTicket::tracked`]."
         },
         "at": {
           "description": "When it was said, in ms since the epoch: the line it came from.",

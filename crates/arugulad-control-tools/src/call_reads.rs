@@ -35,7 +35,7 @@ use std::{
 
 use arugula_control_wire::{
     boards::{BoardList, BoardView, agent_board, agent_project_boards},
-    chat::{AgentMessages, AgentRoom, ChatKind, agent_messages},
+    chat::{AgentRoom, ChatKind},
     events::{AGENT_DIGEST, Digest, SCOPE_ZONE},
     issues::{Issue, agent_issue, agent_project_issue},
     project_docs::{DocView, agent_project_doc},
@@ -47,7 +47,7 @@ use serde_json::{Value, json};
 
 use crate::{
     call_pack::{
-        Control, Keep, LINE_MAX, PERSONAL_HOME, PackAsk, Reads, Target, clip, digest, fit, get, notes, one_line,
+        Control, Keep, LINE_MAX, PERSONAL_HOME, PackAsk, Reads, Target, clip, digest, fit, get, notes, one_line, posts,
         read_notes, room_in_zone, target, thread, tokens,
     },
     server::App,
@@ -62,7 +62,12 @@ pub const READ_MAX_TOKENS: u32 = 800;
 pub const READ_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// How many of a thread's posts a read gives.
-const THREAD_POSTS: u32 = 20;
+const THREAD_POSTS: usize = 20;
+
+/// The most of one post a thread's read keeps, in characters: more than
+/// the pack's [`LINE_MAX`], so the talker can quote a long post, such as a
+/// list of decisions (#2124). The newest are kept first.
+const READ_LINE_MAX: usize = 1500;
 
 /// The notes' sections' budgets in a read: smaller than the pack's, so all
 /// three fit in [`READ_MAX_TOKENS`].
@@ -423,11 +428,7 @@ impl Talker {
     }
 
     async fn thread(&self, r: &dyn Reads, room: &str, seq: Option<i64>, now: u64) -> Result<String, Refused> {
-        let mut path = format!("{}?limit={THREAD_POSTS}", agent_messages(room));
-        if let Some(s) = seq {
-            path += &format!("&thread={s}");
-        }
-        let m: AgentMessages = get(r, &path).await?;
+        let m = posts(r, room, seq, THREAD_POSTS).await?;
         // The zone's projects are read only for a room in a project.
         let projects = match &m.room.project {
             Some(p) if p != PERSONAL_HOME => self.zone(r).await?,
@@ -443,7 +444,7 @@ impl Talker {
             return Err(Refused::Private(kind));
         }
         let what = if room == self.ask.room { "This call's thread" } else { "Thread" };
-        Ok(thread(Some(&m), now, what, READ_MAX_TOKENS).0)
+        Ok(thread(Some(&m), now, what, READ_MAX_TOKENS, READ_LINE_MAX).0)
     }
 
     async fn doc(&self, r: &dyn Reads, doc: &str, project: Option<&str>) -> Result<String, String> {

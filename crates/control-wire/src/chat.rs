@@ -468,6 +468,15 @@ pub struct CallSummaryTicket {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<CallMade>>"))]
     pub made: Vec<CallMade>,
+    /// What was tracked already, apart from the call (Arugula #2127): the
+    /// open issues on the boards of the projects the call's work went to,
+    /// the open asks on their rows, and the issues closed there lately, so
+    /// the summary marks a proposal as already tracked instead of
+    /// proposing it again. Only [`CallMadeKind::Issue`] and
+    /// [`CallMadeKind::Ask`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<CallMade>>"))]
+    pub tracked: Vec<CallMade>,
 }
 
 /// What a [`CallMade`] is.
@@ -515,6 +524,10 @@ pub struct CallMade {
     pub by: String,
     /// In ms since the epoch.
     pub at: u64,
+    /// A tracked issue that's closed (Arugula #2127): done, lately.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub closed: bool,
 }
 
 /// `POST` a [`CallSummary`]: `room`'s call's summary (Arugula #1923),
@@ -596,8 +609,10 @@ pub struct SummaryPoint {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub at: Option<u64>,
     /// An open question that something done during the call answered
-    /// (Arugula #2060): that, for a link. Control keeps it only when it's
-    /// one of its [`CallSummaryTicket::made`].
+    /// (Arugula #2060), or a decision recorded on an issue or an ask
+    /// (Arugula #2127): that, for a link. An open question already asked
+    /// on a row links that ask. Control keeps it only when it's one of its
+    /// [`CallSummaryTicket::made`] or [`CallSummaryTicket::tracked`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub answered: Option<CallMade>,
@@ -650,7 +665,8 @@ pub struct CallProposal {
     pub at: Option<u64>,
     /// Made or dismissed, and by whom: control's, never the machine's,
     /// save that a machine may say it was done during the call (`already`,
-    /// one of its [`CallSummaryTicket::made`]), which control checks.
+    /// one of its [`CallSummaryTicket::made`], or tracked before it, one of
+    /// its [`CallSummaryTicket::tracked`]), which control checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub done: Option<CallProposalDone>,
@@ -692,6 +708,12 @@ pub struct CallProposalDone {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
     pub already: bool,
+    /// What was there already was tracked apart from the call (Arugula
+    /// #2127): an issue or an ask of [`CallSummaryTicket::tracked`], not
+    /// one the call made. With `already`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub tracked: bool,
 }
 
 /// `POST` a [`CallProposalAct`]: make or dismiss proposal `id` of the
@@ -739,12 +761,24 @@ pub fn summary_text(s: &ChatCallSummary) -> String {
             }
         }
     };
-    section("Decided", s.decisions.iter().map(|p| p.text.trim().to_owned()).collect());
+    section(
+        "Decided",
+        s.decisions
+            .iter()
+            .map(|p| match &p.answered {
+                Some(CallMade { item: Some(item), .. }) => format!("{} ({item})", p.text.trim()),
+                _ => p.text.trim().to_owned(),
+            })
+            .collect(),
+    );
     section(
         "Open questions",
         s.questions
             .iter()
             .map(|p| match &p.answered {
+                Some(CallMade { kind: CallMadeKind::Ask, item: Some(item), .. }) => {
+                    format!("{} (asked on {item})", p.text.trim())
+                }
                 Some(CallMade { item: Some(item), .. }) => format!("{} (answered: {item})", p.text.trim()),
                 Some(_) => format!("{} (answered in this room)", p.text.trim()),
                 None => p.text.trim().to_owned(),
@@ -760,9 +794,14 @@ pub fn summary_text(s: &ChatCallSummary) -> String {
                     CallProposalKind::Issue => "Issue",
                     CallProposalKind::Ask => "Ask",
                 };
-                match p.done.as_ref().filter(|d| d.already).and_then(|d| d.item.as_deref()) {
-                    Some(item) => format!("{kind}: {} ({} {item})", p.title.trim(), already_word(p.kind)),
-                    None => format!("{kind}: {}", p.title.trim()),
+                match p.done.as_ref().filter(|d| d.already) {
+                    Some(CallProposalDone { item: Some(item), tracked: true, .. }) => {
+                        format!("{kind}: {} (already tracked: {item})", p.title.trim())
+                    }
+                    Some(CallProposalDone { item: Some(item), .. }) => {
+                        format!("{kind}: {} ({} {item})", p.title.trim(), already_word(p.kind))
+                    }
+                    _ => format!("{kind}: {}", p.title.trim()),
                 }
             })
             .collect(),
@@ -3062,6 +3101,74 @@ mod tests {
         assert_eq!(
             summary_text(&s),
             "**Call summary**\n\n**Open questions**\n\n- How long a window? (answered: #2058)\n\n**Proposed**\n\n- Issue: Play a tone (filed as #2058)"
+        );
+    }
+
+    /// What was tracked before a call (Arugula #2127) rides on its ticket
+    /// apart from what it made; a summary says a proposal is already
+    /// tracked, a question already asked on a row, and links a decision.
+    #[test]
+    fn a_call_summary_knows_what_was_tracked() {
+        use super::{
+            CallMade, CallMadeKind, CallProposal, CallProposalDone, CallProposalKind, CallSummaryTicket,
+            ChatCallSummary, SummaryPoint, summary_text,
+        };
+        let t: CallSummaryTicket = serde_json::from_value(json!({ "ticket": "cst_1", "from": 1, "to": 2 })).unwrap();
+        assert!(t.tracked.is_empty(), "an older control's ticket reads with nothing tracked");
+        let spike = CallMade {
+            kind: CallMadeKind::Issue,
+            item: Some("#224".into()),
+            url: Some("/issues/iss_224".into()),
+            title: "Spike: freight gantries".into(),
+            at: 900,
+            closed: true,
+            ..Default::default()
+        };
+        let asked = CallMade {
+            kind: CallMadeKind::Ask,
+            item: Some("#230".into()),
+            url: Some("/boards/brd_1".into()),
+            title: "Gantry drills on Fulgora too?".into(),
+            at: 800,
+            ..Default::default()
+        };
+        let t = CallSummaryTicket { tracked: vec![spike.clone(), asked.clone()], ..t };
+        let v = serde_json::to_value(&t).unwrap();
+        assert!(v.get("made").is_none());
+        assert_eq!(v["tracked"][0]["closed"], true);
+        assert!(v["tracked"][1].get("closed").is_none(), "an open one says nothing");
+        assert_eq!(serde_json::from_value::<CallSummaryTicket>(v).unwrap(), t);
+        let s = ChatCallSummary {
+            decisions: vec![SummaryPoint {
+                text: "Gantries stay their own mod.".into(),
+                answered: Some(spike.clone()),
+                ..Default::default()
+            }],
+            questions: vec![SummaryPoint {
+                text: "Gantry drills on Fulgora?".into(),
+                answered: Some(asked),
+                ..Default::default()
+            }],
+            proposals: vec![CallProposal {
+                id: "p1".into(),
+                kind: CallProposalKind::Issue,
+                title: "Research freight gantries".into(),
+                done: Some(CallProposalDone {
+                    made: true,
+                    at: 900,
+                    item: Some("#224".into()),
+                    already: true,
+                    tracked: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(serde_json::to_value(&s).unwrap()["proposals"][0]["done"]["tracked"], true);
+        assert_eq!(
+            summary_text(&s),
+            "**Call summary**\n\n**Decided**\n\n- Gantries stay their own mod. (#224)\n\n**Open questions**\n\n- Gantry drills on Fulgora? (asked on #230)\n\n**Proposed**\n\n- Issue: Research freight gantries (already tracked: #224)"
         );
     }
 

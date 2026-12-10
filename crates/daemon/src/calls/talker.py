@@ -2845,6 +2845,32 @@ def _tests():
         assert said[-1]["item"]["text"] == "It merged this morning.", said[-1]
         assert "TOOLS" not in t.llm.prompts[1] and "#3399 [merged]" in t.llm.prompts[1]
 
+        # #2124's call: "let's start with number one" of the decisions the
+        # chief of staff posted in the call's room. `read_thread {}` is
+        # the call's own room (the daemon's default, as the prompt says),
+        # and what it finds is answered live, never handed off.
+        thread_tool = {
+            "name": "read_thread",
+            "description": "A thread's last posts: this call's when no room is given.",
+            "input_schema": {"type": "object", "properties": {"room": {"type": "string", "description": "The room's id. Default: this call's."}}, "required": []},
+        }
+        said = []
+        t = Talker({"name": "Chief", "character": "chr_1", "owner": "acc_a", "tools": [thread_tool, {"name": ACT}]},
+                   Cli2(["TOOL read_thread {}"], ["SAY Number one: ship on Thursday, ", "A or B?"]), None, said.append)
+        turn = asyncio.ensure_future(t.heard(me, "Aaron", "Chief, let's start with number one."))
+        for _ in range(50):
+            await asyncio.sleep(0)
+            if said:
+                break
+        assert said[-1] == {"type": "talker.read", "id": "r1", "tool": "read_thread", "args": {}}, said
+        assert "this call's when no room is given" in t.llm.prompts[0] and "Default: this call's." in t.llm.prompts[0]
+        decisions = "## This call's thread (Aaron Biller)\n- 12 min ago · Chief of staff: 1. Ship on Thursday: A or B? 2. Price: A or B?"
+        t.read_done({"type": "talker.read.done", "id": "r1", "ok": True, "text": decisions})
+        await turn
+        assert said[-1]["item"]["text"] == "Number one: ship on Thursday, A or B?", said[-1]
+        assert not any(s.get("type") == "talker.act" for s in said), "answered live, not handed off"
+        assert "1. Ship on Thursday" in t.llm.prompts[1]
+
     asyncio.run(text())
     print("talker: ok")
 

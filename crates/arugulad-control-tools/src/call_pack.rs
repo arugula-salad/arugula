@@ -58,7 +58,15 @@ pub const DIGEST_WINDOW_MS: u64 = 4 * 60 * 60 * 1000;
 pub const DIGEST_BUSY_MS: u64 = 60 * 60 * 1000;
 
 /// How many of the thread's posts are read.
-const THREAD_POSTS: u32 = 20;
+const THREAD_POSTS: usize = 20;
+
+/// How many of a room's messages one page of [`posts`] asks for.
+const POSTS_PAGE: u32 = 100;
+
+/// How many pages [`posts`] reads back at most: a call posts a transcript
+/// batch about every 30 seconds, so three are about two and a half hours
+/// of call.
+const POSTS_PAGES: usize = 3;
 
 /// The most of one line (a post, a note, an event) kept, in characters.
 pub(crate) const LINE_MAX: usize = 300;
@@ -284,9 +292,8 @@ pub enum Target {
 /// and the thread's issue or board at once. Nothing the zone check
 /// guards (the Doc, the target) is read before it passes.
 pub async fn gather(r: &dyn Reads, ask: &PackAsk, now: u64) -> Result<TalkerPack, String> {
-    let room_path = format!("{}?limit={THREAD_POSTS}", agent_messages(&ask.room));
     let (room, digest, home) =
-        futures_util::join!(get::<AgentMessages>(r, &room_path), read_digest(r, ask, now), notes_home(r, ask));
+        futures_util::join!(posts(r, &ask.room, None, THREAD_POSTS), read_digest(r, ask, now), notes_home(r, ask));
     let room = room.map_err(|e| format!("can't read the call's thread {}: {e}", ask.room))?;
     let (digest, when) = digest.map_err(|e| format!("can't read the zone's digest: {e}"))?;
     in_zone_room(ask, &digest, &room.room)?;
@@ -294,6 +301,47 @@ pub async fn gather(r: &dyn Reads, ask: &PackAsk, now: u64) -> Result<TalkerPack
     let (notes, target) = futures_util::join!(notes_in_home(r, ask, &zone, home), read_target(r, &room.room));
     let read = Read { room: Some(room), digest: Some(digest), notes, target };
     Ok(assemble(ask, &read, now, when))
+}
+
+/// `room`'s newest `want` posts, or its thread `seq`'s replies, that
+/// [`thread`] shows (Arugula #2124): never counting the call's transcript.
+/// A page of the newest 20 is all transcript a few minutes into a call,
+/// so the posts people and agents wrote were never read; this pages back
+/// past it, up to [`POSTS_PAGES`]. The room and its pins are the first
+/// page's.
+pub(crate) async fn posts(r: &dyn Reads, room: &str, seq: Option<i64>, want: usize) -> Result<AgentMessages, String> {
+    let mut first: Option<AgentMessages> = None;
+    let mut kept: Vec<ChatMessage> = vec![];
+    let mut before: Option<i64> = None;
+    for _ in 0..POSTS_PAGES {
+        let mut path = format!("{}?limit={POSTS_PAGE}", agent_messages(room));
+        if let Some(s) = seq {
+            let _ = write!(path, "&thread={s}");
+        }
+        if let Some(b) = before {
+            let _ = write!(path, "&before={b}");
+        }
+        let mut m: AgentMessages = get(r, &path).await?;
+        let page = std::mem::take(&mut m.messages);
+        before = page.iter().map(|p| p.seq).min();
+        let more = m.more;
+        let mut older: Vec<ChatMessage> = page.into_iter().filter(shown).collect();
+        older.append(&mut kept);
+        kept = older;
+        first.get_or_insert(m);
+        if kept.len() >= want || !more || before.is_none() {
+            break;
+        }
+    }
+    let mut m = first.ok_or("no page read")?;
+    m.messages = kept.split_off(kept.len().saturating_sub(want));
+    Ok(m)
+}
+
+/// Whether [`thread`] shows `p`: a post with words, never the call's
+/// transcript (the talker has the call's words itself).
+fn shown(p: &ChatMessage) -> bool {
+    p.deleted.is_none() && p.system.is_none() && p.via.as_deref() != Some(TRANSCRIPT_VIA) && !p.text.trim().is_empty()
 }
 
 pub(crate) async fn get<T: serde::de::DeserializeOwned>(r: &dyn Reads, path: &str) -> Result<T, String> {
@@ -485,7 +533,7 @@ pub fn assemble(ask: &PackAsk, read: &Read, now: u64, when: &str) -> TalkerPack 
     add("people", people(ask, BUDGETS.people));
     add("notes", notes(&read.notes, BUDGETS.notes));
     add("digest", digest(read.digest.as_ref(), &zone, now, when, BUDGETS.digest));
-    add("thread", thread(read.room.as_ref(), now, "This call's thread", BUDGETS.thread));
+    add("thread", thread(read.room.as_ref(), now, "This call's thread", BUDGETS.thread, LINE_MAX));
     add("target", target(&read.target, BUDGETS.target));
 
     // The budgets keep it under; this keeps the promise if one is wrong.
@@ -599,8 +647,9 @@ pub(crate) fn digest(d: Option<&Digest>, zone: &[&str], now: u64, when: &str, bu
     fit(&head, lines, budget, Keep::Last)
 }
 
-/// A room's topic, pins and posts, newest kept, headed by `what` it is.
-pub(crate) fn thread(m: Option<&AgentMessages>, now: u64, what: &str, budget: u32) -> (String, u32) {
+/// A room's topic, pins and posts, newest kept, headed by `what` it is,
+/// each post cut to `line_max` characters.
+pub(crate) fn thread(m: Option<&AgentMessages>, now: u64, what: &str, budget: u32, line_max: usize) -> (String, u32) {
     let Some(m) = m else { return (format!("## {what}\n\nNot read.\n"), 0) };
     let mut head = format!("## {what} ({})", one_line(&m.room.name));
     if !m.room.topic.trim().is_empty() {
@@ -612,9 +661,8 @@ pub(crate) fn thread(m: Option<&AgentMessages>, now: u64, what: &str, budget: u3
     let lines: Vec<String> = m
         .messages
         .iter()
-        .filter(|p| p.deleted.is_none() && p.system.is_none() && p.via.as_deref() != Some(TRANSCRIPT_VIA))
-        .filter(|p| !p.text.trim().is_empty())
-        .map(|p| clip(&format!("- {} · {}: {}", ago(now, p.at), who(p), one_line(&p.text)), LINE_MAX))
+        .filter(|p| shown(p))
+        .map(|p| clip(&format!("- {} · {}: {}", ago(now, p.at), who(p), one_line(&p.text)), line_max))
         .collect();
     let lines = if lines.is_empty() { vec!["- No posts yet.".into()] } else { lines };
     fit(&head, lines, budget, Keep::Last)

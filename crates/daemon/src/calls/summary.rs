@@ -11,6 +11,13 @@
 //! ran (the ticket's `made`, Arugula #2060) goes to the model too: a
 //! proposal one of those already does goes as done, with its link, and an
 //! open question one answers as answered, so nobody files it twice.
+//! What was tracked apart from the call (the ticket's `tracked`, Arugula
+//! #2127: the open issues on the boards its work went to, their open
+//! asks, and issues closed lately) goes too: a proposal one of those
+//! already covers goes as already tracked, a question asked on a row
+//! links that ask, and a decision links where it's recorded. A proposal
+//! the model left unmarked whose title is exactly one of theirs (once
+//! normalised, never fuzzy) is marked all the same.
 //!
 //! The model, as the talker reaches it (#2002): Anthropic's API when
 //! `ANTHROPIC_API_KEY` is in the daemon's environment, else Claude Code's
@@ -43,6 +50,8 @@ const MAX_PROPOSALS: usize = 8;
 const MAX_OPTIONS: usize = 4;
 /// The most of what was done during the call the model reads.
 const MAX_MADE: usize = 60;
+/// The most of what was tracked apart from the call the model reads.
+const MAX_TRACKED: usize = 150;
 /// The longest point, title or body kept.
 const MAX_POINT: usize = 300;
 const MAX_BODY: usize = 1500;
@@ -63,18 +72,30 @@ Answer with only a JSON object (no prose, no code fence):
 - proposals: only work someone on the call said should be done, or a decision they said someone should make. \
 `issue` for work to track (title: what to do, as an issue's title; body: the context from the call, a few \
 sentences). `ask` for a decision to put to one named person (title: the question; options: up to four \
-answers if the call named them; who: that person's name as said). said_by: who proposed it.
+answers if the call named them; who: that person's name as said). said_by: who proposed it. A topic talked \
+over, an idea mused on or something to look into isn't a proposal unless someone said it should be filed or \
+done; it may be an open question.
 - line: the number of the line it came from.
 - Leave out small talk. Empty lists are fine. Never invent what wasn't said.
 
 After the transcript may come what was done while the call ran, one per line, as `[dN] …`: issues filed, \
-asks raised or answered, posts in the room. When one of them already does a proposal (the same work filed as \
-an issue, the same decision asked or answered), still list the proposal, with \"done\": \"dN\". When one \
-answers an open question, still list the question, with \"done\": \"dN\". Only when it's plainly the same \
-thing; otherwise leave done out.";
+asks raised or answered, posts in the room and agents' hand-offs. Then what was tracked already, apart from \
+the call, as `[tN] …`: open issues on the project's boards, open asks on their rows, issues closed lately. \
+Read both before you propose anything:
+- When one of them already does or tracks a proposal (the same work, or work an issue there already holds; \
+the same decision asked or answered), still list the proposal, with \"done\": \"dN\" or \"tN\".
+- When one answers an open question, or the question is already asked there as an ask, still list the \
+question, with \"done\" naming it.
+- When a decision is recorded in one (an issue filed for it, an ask answered with it), give the decision \
+\"done\" naming it.
+- A proposal or question that names an issue's #N there is about that one.
+Only when it's plainly the same thing; otherwise leave done out. What's listed there is only for done: never \
+write its words into a decision, question or proposal the call didn't say.";
 
 /// The line before what was done during the call, in the prompt.
 const MADE_HEADING: &str = "Done while the call ran:";
+/// The line before what was tracked apart from the call, in the prompt.
+const TRACKED_HEADING: &str = "Tracked already, apart from the call:";
 
 /// Summarise the call `ticket` covers and post it to `room`: nothing when
 /// it's too short to summarise or the model fails, which the log says.
@@ -85,7 +106,9 @@ pub async fn summarise(app: &App, room: &str, ticket: CallSummaryTicket) {
     };
     let llm = Llm::pick();
     let made = &ticket.made[..ticket.made.len().min(MAX_MADE)];
-    let said = match tokio::time::timeout(LLM_TIME, llm.ask(&call.prompt(made))).await {
+    let tracked = &ticket.tracked[..ticket.tracked.len().min(MAX_TRACKED)];
+    let seen = Seen { made, tracked };
+    let said = match tokio::time::timeout(LLM_TIME, llm.ask(&call.prompt(&seen))).await {
         Ok(Ok(said)) => said,
         Ok(Err(e)) => {
             tracing::warn!("call in {room}: no summary: the model ({}): {e}", llm.name());
@@ -96,10 +119,46 @@ pub async fn summarise(app: &App, room: &str, ticket: CallSummaryTicket) {
             return;
         }
     };
-    let summary = call.summary(said, made);
+    let summary = call.summary(said, &seen);
     let body = serde_json::to_value(CallSummary { ticket: ticket.ticket, summary }).unwrap_or_default();
     if let Err(e) = app.control.cloud(reqwest::Method::POST, &agent_room_call_summary(room), Some(&body)).await {
         tracing::warn!("call in {room}: posting its summary: {e:?}");
+    }
+}
+
+/// What the model is shown besides the transcript: what was done while
+/// the call ran, `[dN]`, and what was tracked apart from it, `[tN]`.
+#[derive(Debug, Default, Clone, Copy)]
+struct Seen<'a> {
+    made: &'a [CallMade],
+    tracked: &'a [CallMade],
+}
+
+impl<'a> Seen<'a> {
+    /// The one a model's `done` names: `dN` or `tN`, and whether it was
+    /// tracked apart from the call. A bare `N` is `dN`.
+    fn of(&self, done: &Option<String>) -> Option<(&'a CallMade, bool)> {
+        let d = done.as_deref()?.trim();
+        let (list, tracked, n) = match d.chars().next()? {
+            't' | 'T' => (self.tracked, true, &d[1..]),
+            'd' | 'D' => (self.made, false, &d[1..]),
+            _ => (self.made, false, d),
+        };
+        Some((list.get(n.parse::<usize>().ok()?)?, tracked))
+    }
+
+    /// The one that does proposal `title` of `kind` by its exact title,
+    /// once normalised (Arugula #2127): what the call made first, then what
+    /// was tracked. Never fuzzy.
+    fn same_title(&self, kind: CallProposalKind, title: &str) -> Option<(&'a CallMade, bool)> {
+        let key = title_key(title);
+        if key.is_empty() {
+            return None;
+        }
+        let found = |list: &'a [CallMade]| {
+            list.iter().find(|m| fits(kind, m) && m.item.is_some() && title_key(&m.title) == key)
+        };
+        found(self.made).map(|m| (m, false)).or_else(|| found(self.tracked).map(|m| (m, true)))
     }
 }
 
@@ -131,29 +190,50 @@ impl<'a> Call<'a> {
         (start, end)
     }
 
-    /// The transcript, then what was done while the call ran, as the model
-    /// reads them.
-    fn prompt(&self, made: &[CallMade]) -> String {
-        let transcript = self.transcript();
-        if made.is_empty() {
-            return transcript;
+    /// The transcript, then what was done while the call ran and what was
+    /// tracked apart from it, as the model reads them.
+    fn prompt(&self, seen: &Seen) -> String {
+        let mut out = self.transcript();
+        let line = |id: String, what: &str, m: &CallMade| {
+            let item = m.item.as_deref().map(|i| format!(" {i}")).unwrap_or_default();
+            let by = Some(m.by.trim()).filter(|b| !b.is_empty()).map(|b| format!(" by {b}")).unwrap_or_default();
+            format!("[{id}] {what}{item}{by}: {}", clip(&m.title, MAX_POINT).replace('\n', " "))
+        };
+        if !seen.made.is_empty() {
+            let made: Vec<String> = seen
+                .made
+                .iter()
+                .enumerate()
+                .map(|(n, m)| {
+                    let what = match m.kind {
+                        CallMadeKind::Issue => "Issue filed",
+                        CallMadeKind::Ask => "Ask raised",
+                        CallMadeKind::Answer => "Ask answered",
+                        CallMadeKind::Post => "Posted",
+                    };
+                    line(format!("d{n}"), what, m)
+                })
+                .collect();
+            out = format!("{out}\n\n{MADE_HEADING}\n{}", made.join("\n"));
         }
-        let made: Vec<String> = made
-            .iter()
-            .enumerate()
-            .map(|(n, m)| {
-                let what = match m.kind {
-                    CallMadeKind::Issue => "Issue filed",
-                    CallMadeKind::Ask => "Ask raised",
-                    CallMadeKind::Answer => "Ask answered",
-                    CallMadeKind::Post => "Posted",
-                };
-                let item = m.item.as_deref().map(|i| format!(" {i}")).unwrap_or_default();
-                let by = Some(m.by.trim()).filter(|b| !b.is_empty()).map(|b| format!(" by {b}")).unwrap_or_default();
-                format!("[d{n}] {what}{item}{by}: {}", clip(&m.title, MAX_POINT).replace('\n', " "))
-            })
-            .collect();
-        format!("{transcript}\n\n{MADE_HEADING}\n{}", made.join("\n"))
+        if !seen.tracked.is_empty() {
+            let tracked: Vec<String> = seen
+                .tracked
+                .iter()
+                .enumerate()
+                .map(|(n, m)| {
+                    let what = match (m.kind, m.closed) {
+                        (CallMadeKind::Issue, false) => "Open issue",
+                        (CallMadeKind::Issue, true) => "Closed issue",
+                        (CallMadeKind::Answer, _) => "Answered ask on",
+                        _ => "Open ask on",
+                    };
+                    line(format!("t{n}"), what, m)
+                })
+                .collect();
+            out = format!("{out}\n\n{TRACKED_HEADING}\n{}", tracked.join("\n"));
+        }
+        out
     }
 
     /// The transcript, one numbered line per turn, its middle left out when
@@ -192,12 +272,10 @@ impl<'a> Call<'a> {
     }
 
     /// The summary the model's answer makes, held to its limits, with what
-    /// was done during the call (`made`) marked where the model saw it.
-    fn summary(&self, said: Said, made: &[CallMade]) -> ChatCallSummary {
-        let made_at = |d: &Option<String>| -> Option<&CallMade> {
-            let n: usize = d.as_deref()?.trim().trim_start_matches(['d', 'D']).parse().ok()?;
-            made.get(n)
-        };
+    /// was done during the call or tracked apart from it (`seen`) marked
+    /// where the model saw it, and where a proposal's title is exactly one
+    /// of theirs.
+    fn summary(&self, said: Said, seen: &Seen) -> ChatCallSummary {
         let (started_at, ended_at) = self.span();
         let mut people: Vec<String> = vec![];
         for l in &self.lines {
@@ -213,7 +291,7 @@ impl<'a> Call<'a> {
                 .map(|p| SummaryPoint {
                     text: clip(&p.text, MAX_POINT),
                     at: self.at(p.line),
-                    answered: made_at(&p.done).cloned(),
+                    answered: seen.of(&p.done).map(|(m, _)| m.clone()),
                 })
                 .collect()
         };
@@ -241,7 +319,10 @@ impl<'a> Call<'a> {
                     who: name(p.who),
                     said_by: name(p.said_by),
                     at: self.at(p.line),
-                    done: made_at(&p.done).and_then(|m| already(kind, m)),
+                    done: seen
+                        .of(&p.done)
+                        .and_then(|(m, tracked)| already(kind, m, tracked))
+                        .or_else(|| seen.same_title(kind, &p.title).and_then(|(m, t)| already(kind, m, t))),
                     makes: None,
                 }
             })
@@ -267,15 +348,20 @@ impl<'a> Call<'a> {
     }
 }
 
-/// A proposal of `kind` that `m`, done during the call, already does:
-/// done, with its link. Only an issue does an issue, and an ask raised or
-/// answered an ask; a post links nowhere to make it from.
-fn already(kind: CallProposalKind, m: &CallMade) -> Option<CallProposalDone> {
-    let fits = match kind {
+/// Whether `m` can do a proposal of `kind`: only an issue does an issue,
+/// and an ask raised or answered an ask; a post links nowhere to make it
+/// from.
+fn fits(kind: CallProposalKind, m: &CallMade) -> bool {
+    match kind {
         CallProposalKind::Issue => m.kind == CallMadeKind::Issue,
         CallProposalKind::Ask => matches!(m.kind, CallMadeKind::Ask | CallMadeKind::Answer),
-    };
-    (fits && m.item.is_some()).then(|| CallProposalDone {
+    }
+}
+
+/// A proposal of `kind` that `m`, done during the call or `tracked` apart
+/// from it, already does: done, with its link.
+fn already(kind: CallProposalKind, m: &CallMade, tracked: bool) -> Option<CallProposalDone> {
+    (fits(kind, m) && m.item.is_some()).then(|| CallProposalDone {
         made: true,
         by: String::new(),
         name: m.by.clone(),
@@ -283,7 +369,19 @@ fn already(kind: CallProposalKind, m: &CallMade) -> Option<CallProposalDone> {
         item: m.item.clone(),
         url: m.url.clone(),
         already: true,
+        tracked,
     })
+}
+
+/// A title as it's compared (Arugula #2127), as control compares one on
+/// Make (#2060): its words, lower case, one space apart, without
+/// punctuation.
+fn title_key(s: &str) -> String {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn clip(s: &str, most: usize) -> String {
@@ -489,11 +587,12 @@ async fn cli(claude: &PathBuf, transcript: &str) -> Result<Said, String> {
 
 /// A model of no model, for tests: a line that says "we decided" is a
 /// decision, one that ends in `?` a question, and "file an issue to …" or
-/// "ask NAME whether …" a proposal. Something done during the call whose
-/// title holds a proposal's title, or a question's words, does it.
+/// "ask NAME whether …" a proposal. Something done during the call, or
+/// tracked apart from it, whose title holds a proposal's title, or a
+/// question's words, does it; it never marks a decision.
 fn fake(prompt: &str) -> Said {
-    let (transcript, made) = prompt.split_once(&format!("\n\n{MADE_HEADING}\n")).unwrap_or((prompt, ""));
-    let made: Vec<(String, String)> = made
+    let (transcript, rest) = prompt.split_once("\n\n").unwrap_or((prompt, ""));
+    let made: Vec<(String, String)> = rest
         .lines()
         .filter_map(|l| {
             let (id, rest) = l.strip_prefix('[')?.split_once("] ")?;
@@ -589,9 +688,9 @@ mod tests {
         ];
         items.extend((0..8).map(|i| line("Cy", "mm", 20_000 + i * 1000)));
         let call = Call::of(&items).unwrap();
-        let prompt = call.prompt(&[]);
+        let prompt = call.prompt(&Seen::default());
         assert!(prompt.starts_with("[0] Ada: So we decided"), "{prompt}");
-        let s = call.summary(fake(&prompt), &[]);
+        let s = call.summary(fake(&prompt), &Seen::default());
         assert_eq!(s.people, ["Ada", "Bo", "Cy"]);
         assert_eq!((s.started_at, s.ended_at), (1000, 29_000));
         assert_eq!(
@@ -656,13 +755,14 @@ mod tests {
             },
         ];
         let call = Call::of(&items).unwrap();
-        let prompt = call.prompt(&made);
+        let seen = Seen { made: &made, tracked: &[] };
+        let prompt = call.prompt(&seen);
         assert!(
             prompt.contains("\n\nDone while the call ran:\n[d0] Issue filed #2058 by Chief: Play a tone"),
             "{prompt}"
         );
         assert!(prompt.contains("[d1] Posted by Chief: Handing off"), "{prompt}");
-        let s = call.summary(fake(&prompt), &made);
+        let s = call.summary(fake(&prompt), &seen);
         let [tone, tune, notes, ship] = &s.proposals[..] else { panic!("{:?}", s.proposals) };
         let done = tone.done.as_ref().expect("filed during the call");
         assert!(done.made && done.already && done.by.is_empty());
@@ -682,9 +782,109 @@ mod tests {
             ],
             ..Default::default()
         };
-        let s = call.summary(said, &made);
+        let s = call.summary(said, &seen);
         assert!(s.proposals[0].done.is_none() && s.proposals[1].done.is_none());
         assert_eq!(s.proposals[2].done.as_ref().and_then(|d| d.item.as_deref()), Some("#2058"));
+    }
+
+    /// A call about work that's already on the board (Arugula #2127, the
+    /// Bradbury call): a proposal a row's issue holds goes as already
+    /// tracked, a question asked on a row links that ask, a decision links
+    /// where it's recorded, and one the model left unmarked is marked when
+    /// its title is exactly a tracked issue's, never when it's only like
+    /// one. What the call made wins over what was tracked.
+    #[test]
+    fn what_was_tracked_before_the_call_is_marked_tracked() {
+        let mut items = vec![
+            line("Aaron", "Bradbury, file an issue to add a gantry drill for direct loading.", 1000),
+            line("Aaron", "Should gantry drills work on Fulgora too?", 3000),
+            line("Aaron", "And file an issue to re-check the gantry tick counts.", 5000),
+        ];
+        items.extend((0..8).map(|i| line("Chief", "mm", 10_000 + i * 1000)));
+        let tracked = vec![
+            CallMade {
+                kind: CallMadeKind::Issue,
+                item: Some("#230".into()),
+                url: Some("/issues/iss_230".into()),
+                title: "Add a gantry drill for direct loading into trains".into(),
+                at: 100,
+                ..Default::default()
+            },
+            CallMade {
+                kind: CallMadeKind::Ask,
+                item: Some("#231".into()),
+                url: Some("/boards/brd_1".into()),
+                title: "Should gantry drills work on Fulgora too?".into(),
+                at: 200,
+                ..Default::default()
+            },
+            CallMade {
+                kind: CallMadeKind::Issue,
+                item: Some("#224".into()),
+                url: Some("/issues/iss_224".into()),
+                title: "Research freight gantries".into(),
+                at: 300,
+                closed: true,
+                ..Default::default()
+            },
+        ];
+        let call = Call::of(&items).unwrap();
+        let seen = Seen { made: &[], tracked: &tracked };
+        let prompt = call.prompt(&seen);
+        assert!(!prompt.contains(MADE_HEADING), "nothing made, no heading: {prompt}");
+        assert!(prompt.contains("\n\nTracked already, apart from the call:\n[t0] Open issue #230: Add a gantry drill"));
+        assert!(prompt.contains("[t1] Open ask on #231: Should gantry"), "{prompt}");
+        assert!(prompt.contains("[t2] Closed issue #224: Research"), "{prompt}");
+        let s = call.summary(fake(&prompt), &seen);
+        let [drill, ticks] = &s.proposals[..] else { panic!("{:?}", s.proposals) };
+        let done = drill.done.as_ref().expect("a row's issue holds it");
+        assert!(done.made && done.already && done.tracked);
+        assert_eq!((done.item.as_deref(), done.url.as_deref()), (Some("#230"), Some("/issues/iss_230")));
+        assert!(ticks.done.is_none(), "nothing tracks it");
+        assert_eq!(s.questions[0].answered.as_ref().and_then(|m| m.item.as_deref()), Some("#231"));
+        let text = summary_text(&s);
+        assert!(text.contains("- Should gantry drills work on Fulgora too? (asked on #231)"), "{text}");
+        assert!(text.contains("(already tracked: #230)"), "{text}");
+        // The model's own marks, and the exact-title check where it left one out.
+        let made = vec![CallMade {
+            kind: CallMadeKind::Issue,
+            item: Some("#240".into()),
+            title: "Research freight gantries".into(),
+            at: 12_000,
+            ..Default::default()
+        }];
+        let said = Said {
+            decisions: vec![SaidPoint {
+                text: "Gantries stay their own mod.".into(),
+                line: None,
+                done: Some("t2".into()),
+            }],
+            proposals: vec![
+                SaidProposal {
+                    kind: "issue".into(),
+                    title: "Add a gantry drill for direct loading into trains!".into(),
+                    ..Default::default()
+                },
+                SaidProposal { kind: "issue".into(), title: "Add a gantry drill".into(), ..Default::default() },
+                SaidProposal { kind: "issue".into(), title: "research freight gantries".into(), ..Default::default() },
+                SaidProposal {
+                    kind: "ask".into(),
+                    title: "Add a gantry drill for direct loading into trains".into(),
+                    ..Default::default()
+                },
+                SaidProposal { kind: "issue".into(), title: "x".into(), done: Some("t1".into()), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let s = call.summary(said, &Seen { made: &made, tracked: &tracked });
+        assert_eq!(s.decisions[0].answered.as_ref().and_then(|m| m.item.as_deref()), Some("#224"));
+        assert!(summary_text(&s).contains("- Gantries stay their own mod. (#224)"));
+        let p = &s.proposals;
+        assert_eq!(p[0].done.as_ref().map(|d| (d.item.as_deref(), d.tracked)), Some((Some("#230"), true)));
+        assert!(p[1].done.is_none(), "only like a tracked title: never fuzzy");
+        assert_eq!(p[2].done.as_ref().map(|d| (d.item.as_deref(), d.tracked)), Some((Some("#240"), false)));
+        assert!(p[3].done.is_none(), "an issue doesn't do an ask");
+        assert!(p[4].done.is_none(), "an ask doesn't do an issue");
     }
 
     /// What a model says is held to the limits: too many, too long, empty,
@@ -703,7 +903,7 @@ mod tests {
             })
         ))
         .unwrap();
-        let s = call.summary(said, &[]);
+        let s = call.summary(said, &Seen::default());
         assert!(summary_text(&s).len() <= MAX_TEXT);
         assert!(!s.decisions.is_empty() && s.decisions.len() <= MAX_POINTS);
         assert!(s.decisions[0].text.ends_with('…') && s.decisions[0].text.len() <= MAX_POINT + 3);
@@ -722,7 +922,7 @@ mod tests {
     fn a_long_transcript_keeps_both_ends() {
         let long = "y".repeat(1000);
         let items: Vec<_> = (0..1000).map(|i| line("Ada", &format!("{i} {long}"), i * 1000)).collect();
-        let p = Call::of(&items).unwrap().prompt(&[]);
+        let p = Call::of(&items).unwrap().prompt(&Seen::default());
         assert!(p.len() <= MAX_TRANSCRIPT + 100);
         assert!(p.starts_with("[0] Ada: 0 ") && p.ends_with(&format!("999 {long}")));
         assert!(p.contains("lines left out"));
