@@ -374,6 +374,11 @@ who_name: string, question: string, why?: string,
  */
 options: Array<string>, recommend?: string, 
 /**
+ * It asks for an approval (Arugula #2096): only its person's answer
+ * approves it, and a close that clears it approves nothing.
+ */
+approval?: boolean, 
+/**
  * Who asked, as a name: a person, or an agent and its machine. Empty
  * for a raised ask.
  */
@@ -5003,7 +5008,13 @@ picked?: string, labels: IssueListEdit | null, assignees: IssueListEdit | null, 
  * What a patch made of the issue, and the events it wrote (none when
  * nothing changed).
  */
-export type IssuePatched = { issue: NativeIssue, events: Array<IssueEvent>, };
+export type IssuePatched = { issue: NativeIssue, events: Array<IssueEvent>, 
+/**
+ * What the patch did that the issue alone doesn't say (Arugula #2096):
+ * the open asks its close cleared unanswered. None from a server
+ * before it.
+ */
+said?: string, };
 
 /**
  * `GET /api/projects/{project}/issues`'s query. Each that's given narrows

@@ -318,12 +318,21 @@ pub(crate) async fn issue_write(c: &Call<'_>, kind: &str, a: Value) -> Out {
 
 async fn change(c: &Call<'_>, id: &str, patch: Value) -> Out {
     let v = c.issues_call(Method::PATCH, &agent_issue(id), Some(patch)).await?;
+    done(patched_summary(&v), v)
+}
+
+/// What a patch's answer says first: what changed, and what else it did.
+fn patched_summary(v: &Value) -> String {
     let kinds: Vec<&str> = v["events"].as_array().into_iter().flatten().filter_map(|e| e["kind"].as_str()).collect();
     let s = match kinds.len() {
         0 => format!("Nothing changed on {}", line(&v["issue"])),
         _ => format!("{} {}, now, as your person's agent on this machine", kinds.join(", "), line(&v["issue"])),
     };
-    done(s, v)
+    // What the close did besides (Arugula #2096): the open asks it cleared.
+    match v["said"].as_str().filter(|t| !t.is_empty()) {
+        Some(t) => format!("{s}. Note: {t}"),
+        None => s,
+    }
 }
 
 /// A comment: a post in the issue's thread, by its id (M198).
@@ -370,6 +379,20 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(issue_query(&q), "state=all&q=dep*+fails&limit=5");
+    }
+
+    #[test]
+    fn a_close_says_the_asks_it_cleared() {
+        let issue = json!({ "number": 4, "title": "Load" });
+        let plain = json!({ "issue": issue, "events": [{ "kind": "closed" }] });
+        assert!(!patched_summary(&plain).contains("Note"), "{}", patched_summary(&plain));
+        let said = json!({ "issue": issue, "events": [{ "kind": "closed" }],
+            "said": "its open ask “Apply on prod?” to sam was withdrawn unanswered" });
+        assert!(
+            patched_summary(&said).ends_with(". Note: its open ask “Apply on prod?” to sam was withdrawn unanswered"),
+            "{}",
+            patched_summary(&said)
+        );
     }
 
     #[test]

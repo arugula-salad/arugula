@@ -275,6 +275,12 @@ pub struct IssueEvent {
 pub struct IssuePatched {
     pub issue: Issue,
     pub events: Vec<IssueEvent>,
+    /// What the patch did that the issue alone doesn't say (Arugula #2096):
+    /// the open asks its close cleared unanswered. None from a server
+    /// before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub said: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

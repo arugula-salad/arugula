@@ -148,6 +148,10 @@
     "Ask": {
       "description": "A question on a row that a person answers on the board (Arugula #367):\nasked by a person or an agent, or raised by the board itself from the\nstate of the row's items (`raised`, never stored, and with no answer).",
       "properties": {
+        "approval": {
+          "description": "It asks for an approval (Arugula #2096): only its person's answer\napproves it, and a close that clears it approves nothing.",
+          "type": "boolean"
+        },
         "asked_by": {
           "description": "Who asked, as a name: a person, or an agent and its machine. Empty\nfor a raised ask.",
           "type": "string"
@@ -2420,6 +2424,10 @@
       "additionalProperties": false,
       "description": "[`BOARD_ROW_ASK`]'s body: `who` is a member of the project, by account\nid, login, display name or `me` (Arugula #1552). `options` are 0 to\n[`ASK_OPTIONS_MAX`] (none: free text), and `recommend` is one of them.",
       "properties": {
+        "approval": {
+          "description": "It asks for an approval, such as a prod write, a deploy or spending\n(Arugula #2096): only its person's answer approves it. Cleared by its\nwork's close, it is withdrawn unanswered and a closer's `picked` is\nnever kept for it. Sent only when true, so an older control never\nsees it.",
+          "type": "boolean"
+        },
         "conversation": {
           "anyOf": [
             {

@@ -2030,6 +2030,11 @@ pub struct Ask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub recommend: Option<String>,
+    /// It asks for an approval (Arugula #2096): only its person's answer
+    /// approves it, and a close that clears it approves nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub approval: bool,
     /// Who asked, as a name: a person, or an agent and its machine. Empty
     /// for a raised ask.
     pub asked_by: String,
@@ -2401,6 +2406,14 @@ pub struct NewAsk {
     pub options: Vec<String>,
     #[serde(default)]
     pub recommend: Option<String>,
+    /// It asks for an approval, such as a prod write, a deploy or spending
+    /// (Arugula #2096): only its person's answer approves it. Cleared by its
+    /// work's close, it is withdrawn unanswered and a closer's `picked` is
+    /// never kept for it. Sent only when true, so an older control never
+    /// sees it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub approval: bool,
     /// A machine's agent's conversation (Arugula #1465): the answer is told
     /// to it, as a follow-up. A person's ask has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4316,6 +4329,7 @@ Done: People can sign up.
             why: None,
             options: vec!["Yes".into(), "No".into()],
             recommend: None,
+            approval: false,
             asked_by: "an agent on m1".into(),
             raised: false,
             mine: false,
