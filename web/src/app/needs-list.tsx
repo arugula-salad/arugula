@@ -6,7 +6,9 @@
 // the rest follow, never hidden. Each is the Inbox's row (./needs), answered
 // in place, with its keys; what an agent put in a tab on this page (Lift 9)
 // says which and opens it. Its keys are the Overview's alone (`keyed`): elsewhere `j` `k` are the page's. Alerts (checks or a run failed) aren't here:
-// they're the board's and Running's, and the Inbox's. Cleared to zero, the
+// they're the board's and Running's, and the Inbox's. Invites to a team
+// (Arugula #1830) come first, counted, on every project's list: they're the
+// account's, not a project's (./team-invite-needs). Cleared to zero, the
 // section wins (kit/win.ts).
 
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -25,6 +27,7 @@ import { session as platform } from "../platform/session";
 import { useSubscribe } from "../shared/ui/hooks";
 import { asksFor, byTeammate, forTeammate, memberName, useProjectInbox } from "../platform/inbox";
 import { needsCount, needsOf, useNeeds } from "./needs";
+import { TeamInviteNeeds, useTeamInvites } from "./team-invite-needs";
 
 /** The rows past which the list folds ("N more ›"), so the panel keeps its room. */
 const SHOWN = 5;
@@ -33,6 +36,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
   useSubscribe((fn) => platform.subscribe(fn));
   const me = platform.me?.account;
   const inbox = useProjectInbox(project);
+  const invites = useTeamInvites();
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const [more, setMore] = useState(false);
   // Folded to its line until it's clicked open, where the page asks (a Doc's, for reading).
@@ -61,7 +65,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
   const folded = asks.length - shownAsks.length;
   needs.order([...shownAsks, ...toReview, ...todos, ...theirs.flatMap(([who, list]) => (unfolded.has(who) ? list : []))]);
 
-  const count = needsCount(live, me);
+  const count = needsCount(live, me) + invites.length;
   // The count going from some to none, in this project, is a win; an ask
   // that comes in once it's read slides in (kit/news.ts).
   const box = useRef<HTMLDivElement>(null);
@@ -85,7 +89,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
             <span class="m-meta" data-needs-count>
               {count || ""}
             </span>
-            <span class="k-needs-top">{top?.title ?? "Nothing needs you."}</span>
+            <span class="k-needs-top">{invites[0] ? `Join ${invites[0].name}` : (top?.title ?? "Nothing needs you.")}</span>
             <ChevronIcon dir="down" size="xs" />
           </button>
         </Surface>
@@ -106,11 +110,14 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
             </button>
           )}
         </header>
+        <TeamInviteNeeds invites={invites} toast={toast} />
         {asks.length === 0 && todos.length === 0 && toReview.length === 0 ? (
-          <p class="k-needs-quiet" data-needs-none>
-            <Shapes />
-            Nothing needs you.
-          </p>
+          invites.length === 0 && (
+            <p class="k-needs-quiet" data-needs-none>
+              <Shapes />
+              Nothing needs you.
+            </p>
+          )
         ) : hereAsks.length > 0 ? (
           <>
             <p class="k-needs-sub m-meta" data-needs-here>

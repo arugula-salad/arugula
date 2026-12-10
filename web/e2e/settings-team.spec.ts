@@ -274,6 +274,77 @@ test("Just you in no team: Teams says a machine's team isn't your account's, and
   await expect(teams).toContainText("that team has the machine, not your account: ask one of its owners for an invite link");
 });
 
+test("An invite to you by login or email: Teams lists it, Decline drops it and Join opens the team (Arugula #1830)", async ({ page }) => {
+  const sent: string[] = [];
+  const invited = [
+    { id: "inv_pluto", team: "tm_9", name: "Pluto", role: "editor", by_name: "Sam", expires: Date.now() + 6 * 86_400_000 + 3600_000 },
+    { id: "inv_moon", team: "tm_8", name: "Moon", role: "viewer", by_name: "", expires: Date.now() + 5 * 3600_000 },
+  ];
+  await open(page, "/settings/team/personal", {
+    hub: async (p) => {
+      await p.route(/\/api\/teams$/, (r) => json(r, { teams: [], asked: [], invited: invited.filter((i) => !sent.some((s) => s.includes(i.id))) }));
+      await p.route(/\/api\/me\/team-invites\//, (r) => {
+        sent.push(new URL(r.request().url()).pathname);
+        return json(r, r.request().url().endsWith("/accept") ? { team: "tm_9", joined: true } : {});
+      });
+    },
+  });
+  await expect(row(page, "teams")).toHaveAttribute("data-settings-summary", "2 invites");
+  await line(page, "teams").click();
+  const teams = section(page, "teams");
+  await expect(teams.locator('[data-team-invite="inv_pluto"]')).toContainText("Sam invited you to Pluto as an editor");
+  await expect(teams.locator('[data-team-invite="inv_pluto"]')).toContainText("expires in 6 days");
+  await expect(teams.locator('[data-team-invite="inv_moon"]')).toContainText("An owner invited you to Moon as a viewer");
+  await expect(teams.locator('[data-team-invite="inv_moon"]')).toContainText("expires in 5 h");
+
+  await teams.locator('[data-team-invite-decline="inv_moon"]').click();
+  await expect.poll(() => sent).toEqual(["/api/me/team-invites/inv_moon/decline"]);
+  await expect(teams.locator('[data-team-invite="inv_moon"]')).toHaveCount(0);
+
+  await teams.locator('[data-team-invite-join="inv_pluto"]').click();
+  await expect.poll(() => sent.at(-1)).toBe("/api/me/team-invites/inv_pluto/accept");
+  await expect(page).toHaveURL(/\/settings\/team\/tm_9/);
+});
+
+test("a team's owner invites a person by login or email, sees who's invited, and revokes one (Arugula #1830)", async ({ page }) => {
+  const sent: { method: string; path: string; body: unknown }[] = [];
+  let pending = [{ id: "inv_dee", role: "viewer", to: "dee@example.com", to_name: "", email: true, by: "acct_a", by_name: "Sam", created: 1, expires: Date.now() + 7 * 86_400_000 }];
+  const hub = async (p: Page) => {
+    await p.route(/\/api\/teams(\/|$)/, async (r) => {
+      const path = new URL(r.request().url()).pathname;
+      const method = r.request().method();
+      if (method === "GET" && path === "/api/teams") return json(r, { teams: [acme()] });
+      if (method === "GET" && path === "/api/teams/tm_1/presigned") return json(r, { invites: [] });
+      if (method === "GET" && path === "/api/teams/tm_1/person-invites") return json(r, { invites: pending });
+      sent.push({ method, path, body: method === "POST" ? r.request().postDataJSON() : null });
+      if (method === "POST" && path === "/api/teams/tm_1/person-invites") {
+        const made = { id: "inv_cy", role: "editor", to: "cy", to_name: "Cy Young", email: false, by: "acct_a", by_name: "Sam", created: 2, expires: Date.now() + 7 * 86_400_000 };
+        pending = [...pending, made];
+        return json(r, { invite: made });
+      }
+      if (method === "DELETE") pending = pending.filter((i) => !path.endsWith(i.id));
+      return json(r, {});
+    });
+  };
+  await open(page, "/settings/team/tm_1/members", { hub });
+  const members = section(page, "members");
+  await expect(members.locator('[data-person-invite="inv_dee"]')).toContainText("dee@example.com as a viewer, when they sign up with that address");
+
+  await expect(members.locator("[data-invite-person-send]")).toBeDisabled();
+  await members.locator("[data-invite-person-to]").fill(" cy ");
+  await members.locator("[data-invite-person-send]").click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toMatchObject({ method: "POST", path: "/api/teams/tm_1/person-invites", body: { to: "cy", role: "editor" } });
+  await expect(members.locator("[data-invite-person-sent]")).toContainText("Invited cy.");
+  await expect(members.locator("[data-invite-person-to]")).toHaveValue("");
+  await expect(members.locator('[data-person-invite="inv_cy"]')).toContainText("Cy Young (cy) as an editor");
+
+  await members.locator('[data-revoke-person-invite="inv_dee"]').click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]).toMatchObject({ method: "DELETE", path: "/api/teams/tm_1/person-invites/inv_dee" });
+  await expect(members.locator('[data-person-invite="inv_dee"]')).toHaveCount(0);
+});
+
 test("Teams is on every team's page, with Make a team…: a second team opens its settings (Arugula #1709)", async ({ page }) => {
   const made: unknown[] = [];
   await open(page, "/settings/team/tm_1", {
@@ -364,6 +435,7 @@ test("a team's owner changes the roster in place, on control's word; owners stay
       if (method === "GET" && path === "/api/teams") return json(r, { teams: [acme()] });
       if (method === "GET" && path === "/api/teams/tm_1/presigned")
         return json(r, { invites: [{ key: "k_one", role: "viewer", expires: Date.now() + 3 * 3600_000, by: "acct_b", by_name: "Jo" }] });
+      if (method === "GET" && path === "/api/teams/tm_1/person-invites") return json(r, { invites: [] });
       sent.push({ method, path, body: r.request().postDataJSON() });
       return json(r, {});
     });
