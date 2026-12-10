@@ -224,6 +224,7 @@ mod tests {
                     ("files", W),
                     ("threads", W),
                     ("reply", "yyyyn by"),
+                    ("viewed", W),
                     ("merge", "yyyyn by"),
                     ("rerun_checks", "yyyyn by"),
                     ("live", O),
