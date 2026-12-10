@@ -4035,7 +4035,11 @@ rerun: Rerun | null, drafts: Array<Draft>,
 /**
  * Line comments held for the next review (#1800), oldest first.
  */
-pending?: Array<Pending>, updated_ms: number, polls: number, 
+pending?: Array<Pending>, 
+/**
+ * Files marked viewed (Arugula #1789), each at its blob.
+ */
+viewed?: Array<Viewed>, updated_ms: number, polls: number, 
 /**
  * M40: pokes heard (webhooks through control or straight here).
  */
@@ -6518,7 +6522,12 @@ status: string, add: number, del: number,
 /**
  * The forge sent no patch: binary, or too big.
  */
-big?: boolean, hunks: Array<PrHunk>, };
+big?: boolean, hunks: Array<PrHunk>, 
+/**
+ * Its blob at the head (Arugula #1789): a push that changes the file
+ * changes it, so Viewed lets go.
+ */
+sha?: string, };
 
 /**
  * `files`: what the pull request changes, at its head.
@@ -8772,6 +8781,11 @@ name: string, text: string,
  * When the turn started and ended, in ms since the epoch.
  */
 at: number, end: number, };
+
+/**
+ * A file of a PR marked viewed (Arugula #1789), at the blob it was.
+ */
+export type Viewed = { path: string, sha: string, };
 
 /**
  * One watch as a teammate sees it (Arugula #1036): whose agent waits, on

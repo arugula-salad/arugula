@@ -1,7 +1,7 @@
 // A pull request's changed files by directory (Arugula #1789), for the
 // PR block's Files tab (./pr-review.tsx).
 
-import type { PrFile } from "../../shared/proto";
+import type { PrFile, Viewed } from "../../shared/proto";
 
 /** A directory's changed files, and what they add and remove. */
 export interface DirGroup {
@@ -24,3 +24,6 @@ export function byDir(files: PrFile[]): DirGroup[] {
   }
   return [...groups.values()].sort((a, b) => a.dir.localeCompare(b.dir));
 }
+
+/** Whether a file is marked viewed at its blob now (Arugula #1789): a push that changed it isn't. */
+export const isViewed = (f: Pick<PrFile, "path" | "sha">, viewed: readonly Viewed[]): boolean => !!f.sha && viewed.some((v) => v.path === f.path && v.sha === f.sha);

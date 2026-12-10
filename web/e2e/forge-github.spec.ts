@@ -94,7 +94,7 @@ test.beforeAll(async () => {
           { id: 72, path: "internal/url.go", line: 11, side: "RIGHT", user: { login: "jhgaylor" }, body: "Spaces in names.", in_reply_to_id: 71, created_at: "2026-10-03T01:05:00Z", html_url: "" },
           { id: 73, path: "internal/url.go", line: null, side: "RIGHT", user: { login: "mislav" }, body: "Gone now.", created_at: "2026-10-02T01:00:00Z", html_url: "" },
         ]);
-      if (p === `/pulls/${N}/files`) return answer(res, inm, [{ filename: "internal/url.go", status: "modified", additions: 1, deletions: 1, changes: 2, patch: "@@ -10,3 +10,3 @@ func DisplayURL(u string) string {\n \tp := u.Path\n-\treturn p\n+\treturn u.EscapedPath()\n }" }, { filename: "README.md", status: "modified", additions: 1, deletions: 0, changes: 1, patch: "@@ -1,1 +1,2 @@\n # cli\n+Paths are escaped." }]);
+      if (p === `/pulls/${N}/files`) return answer(res, inm, [{ filename: "internal/url.go", sha: "blob1", status: "modified", additions: 1, deletions: 1, changes: 2, patch: "@@ -10,3 +10,3 @@ func DisplayURL(u string) string {\n \tp := u.Path\n-\treturn p\n+\treturn u.EscapedPath()\n }" }, { filename: "README.md", sha: "blob2", status: "modified", additions: 1, deletions: 0, changes: 1, patch: "@@ -1,1 +1,2 @@\n # cli\n+Paths are escaped." }]);
       if (p === `/issues/${N}/timeline`) return answer(res, inm, fixture("timeline.json"));
       res.writeHead(404).end('{"message":"Not Found"}');
     });
@@ -313,6 +313,41 @@ test("a blocked PR says what its reviews need and whether your approval counts",
     runs.splice(0, runs.length, ...saved.runs);
     Object.assign(item, { mergeable_state: saved.state, mergeable: saved.mergeable });
   }
+});
+
+// Arugula #1789: a file marked viewed folds, says so, and is counted; the
+// mark is the block's, so it's there after the tab is read again.
+test("a PR's file marked viewed folds and is counted, and can be unmarked", async ({ page }) => {
+  await reset(page);
+  const block = await page.evaluate(
+    ([api, repo, number]) =>
+      window.__arugula.client
+        .request("POST", "/api/blocks", { type: "forge", config: { provider: "github", api, repo, number }, local: true })
+        .then((r) => r.json<{ block: number }>())
+        .then((r) => r.block),
+    [origin, REPO, N] as const,
+  );
+  const el = page.locator(`[data-forge-block="${block}"]`);
+  await el.locator('[data-item-tab="files"]').click();
+  const file = el.locator('[data-file="internal/url.go"]');
+  await expect(file.locator(".dl").first()).toBeVisible();
+  await file.locator('[data-file-view="on"]').click();
+  await expect(file).toHaveAttribute("data-viewed", "");
+  await expect(file.locator(".dl")).toHaveCount(0);
+  await expect(el.locator("[data-files-viewed]")).toHaveText("1 of 2 files viewed");
+  const kept = () => page.evaluate((b) => window.__arugula.client.request("POST", `/api/blocks/${b}/call/state`, {}).then((r) => r.json<{ viewed?: unknown }>()).then((v) => v.viewed), block);
+  await expect.poll(kept).toEqual([{ path: "internal/url.go", sha: "blob1" }]);
+  // j moves to the next file not yet viewed, opening it; README.md is the only one.
+  const readme = el.locator('[data-file="README.md"]');
+  await readme.locator(".diff-file-head").click();
+  await expect(readme).not.toHaveClass(/open/);
+  await file.locator(".diff-file-head").focus();
+  await page.keyboard.press("j");
+  await expect(readme).toHaveClass(/open/);
+  await expect(readme.locator(".diff-file-head")).toBeFocused();
+  await file.locator('[data-file-view="off"]').click();
+  await expect(file).not.toHaveAttribute("data-viewed", "");
+  await expect(el.locator("[data-files-viewed]")).toHaveCount(0);
 });
 
 // Arugula #1800: a PR reviewed in place. Files shows the patch; a line's "+"

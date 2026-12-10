@@ -59,7 +59,8 @@
 //! holds a comment on a line of the diff (kept in config) until a person's
 //! next `review` sends it, `pending`, `unpend {id}`, and `files`, the PR's
 //! changed files as the diff block's hunks; and (Arugula #1789) `threads`,
-//! its review comments, and `reply {to, body}`, a person's reply in one. An agent's line comments go in
+//! its review comments, `reply {to, body}`, a person's reply in one, and
+//! `viewed {path, sha, on?}`, a file marked viewed at its blob. An agent's line comments go in
 //! its review draft (`comments`), never the held ones. There's no `approve`: on a block holding an ask that name
 //! answers the card.
 //!
@@ -105,7 +106,7 @@ use arugula_proto::{
     forge::{
         AgentLink, AgentStarted, ChangesAsked, CheckedOut, Diffed, Draft, DraftStatus, Drafted, Drafts, ForgeLive,
         ForgePin, ForgeState, ForgeWant, ForgeWantKind, Hold, LineComment, MergeGate, NewIssue, Pending, PendingList,
-        PrFiles, RateLimit, Refreshed, Rerun, ReviewEvent, ReviewThreads, Side, Write, Written,
+        PrFiles, RateLimit, Refreshed, Rerun, ReviewEvent, ReviewThreads, Side, Viewed, Write, Written,
     },
 };
 use futures_util::future::BoxFuture;
@@ -506,6 +507,9 @@ struct Config {
     /// #1800: line comments held for the next review.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pending: Vec<Pending>,
+    /// Arugula #1789: files marked viewed, each at its blob.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    viewed: Vec<Viewed>,
     /// M170: drafts that went up to the platform (a linked repo's), and
     /// the platform's id for each: the newest [`UPLOADED`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -645,6 +649,7 @@ impl ForgeBlock {
                     || config.new.as_ref().is_some_and(|n| !n.agent && n.status == DraftStatus::Waiting)),
             error: allowed.err(),
             pending: config.pending.clone(),
+            viewed: config.viewed.clone(),
             review: config.review && config.kind == ItemKind::Pr,
             ..ForgeState::default()
         };
@@ -1453,6 +1458,31 @@ impl ForgeBlock {
             return Err(format!("no line comment {id} is waiting"));
         }
         Ok(self.set_pending(|all| all.retain(|p| p.id != id)))
+    }
+
+    /// `viewed {path, sha, on?}`: mark a file viewed at its blob, or not
+    /// (`on: false`) (Arugula #1789). Kept on the block, so every client
+    /// sees it; a push that changes the file changes its blob, so the
+    /// mark no longer matches.
+    fn viewed(&self, args: Value) -> Result<Value, String> {
+        let path =
+            args["path"].as_str().filter(|p| !p.is_empty()).ok_or("viewed needs {\"path\", \"sha\", \"on\"?}")?;
+        let on = args["on"] != false;
+        let sha = args["sha"].as_str().filter(|s| !s.is_empty());
+        if on && sha.is_none() {
+            return Err("viewed needs the file's sha (files lists it)".into());
+        }
+        let now = {
+            let mut c = self.config.lock().unwrap();
+            c.viewed.retain(|v| v.path != path);
+            if let Some(sha) = sha.filter(|_| on) {
+                c.viewed.push(Viewed { path: path.to_owned(), sha: sha.to_owned() });
+            }
+            c.viewed.clone()
+        };
+        self.state.lock().unwrap().viewed = now.clone();
+        self.ctx.changed();
+        Ok(json!({ "viewed": now }))
     }
 
     /// Change the held line comments, keep them, and say what's held.
@@ -2567,7 +2597,9 @@ impl Block for ForgeBlock {
                 let e = format!("an issue has no {method}: comment on it, or open its pull request");
                 Box::pin(async move { Err(e) })
             }
-            "line_comment" | "files" | "threads" | "reply" if self.config.lock().unwrap().kind == ItemKind::Issue => {
+            "line_comment" | "files" | "threads" | "reply" | "viewed"
+                if self.config.lock().unwrap().kind == ItemKind::Issue =>
+            {
                 let e = format!("an issue has no {method}: open its pull request");
                 Box::pin(async move { Err(e) })
             }
@@ -2595,6 +2627,7 @@ impl Block for ForgeBlock {
             }
             "files" => Box::pin(async move { me.ok_or("closed")?.files().await }),
             "threads" => Box::pin(async move { me.ok_or("closed")?.threads().await }),
+            "viewed" => Box::pin(async move { me.ok_or("closed")?.viewed(args) }),
             "reply" => Box::pin(async move { me.ok_or("closed")?.reply(args, by).await }),
             "diff" => Box::pin(async move { me.ok_or("closed")?.diff(args).await }),
             "checkout" => Box::pin(async move { me.ok_or("closed")?.checkout(args).await }),

@@ -681,6 +681,10 @@ pub struct ForgeState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Pending>>", optional))]
     pub pending: Vec<Pending>,
+    /// Files marked viewed (Arugula #1789), each at its blob.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Viewed>>", optional))]
+    pub viewed: Vec<Viewed>,
     pub updated_ms: u64,
     pub polls: u64,
     /// M40: pokes heard (webhooks through control or straight here).
@@ -863,6 +867,19 @@ pub struct PrFile {
     #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub big: bool,
     pub hunks: Vec<PrHunk>,
+    /// Its blob at the head (Arugula #1789): a push that changes the file
+    /// changes it, so Viewed lets go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub sha: Option<String>,
+}
+
+/// A file of a PR marked viewed (Arugula #1789), at the blob it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Viewed {
+    pub path: String,
+    pub sha: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
