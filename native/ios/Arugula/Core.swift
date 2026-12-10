@@ -206,6 +206,8 @@ final class Control: @unchecked Sendable {
     /// Where control is, as the session was kept: its page opens here
     /// (Approvals.swift).
     let url: String?
+    /// The account signed in, as the session was kept.
+    let account: String?
 
     init(stored: String) throws {
         var err: UnsafeMutablePointer<CChar>?
@@ -213,6 +215,7 @@ final class Control: @unchecked Sendable {
         ptr = p
         let v = (try? JSONSerialization.jsonObject(with: Data(stored.utf8))) as? [String: Any]
         url = v?["url"] as? String
+        account = v?["account"] as? String
     }
 
     deinit { aru_control_free(ptr) }

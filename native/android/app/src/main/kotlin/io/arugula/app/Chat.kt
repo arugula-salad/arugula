@@ -207,8 +207,10 @@ fun ChatRoomsScreen(api: Api, live: LiveChat) {
     Column(Modifier.fillMaxSize()) {
         TabHeading("Chat")
         // The stream says when the list's counts move; a slow look again covers a stream that's down.
-        // The list last read shows at once, and with none yet, its skeleton (Arugula #2120).
-        Loaded(key = scope.current?.id, every = 60_000, trigger = live.rooms, load = { api.rooms() }, cached = { ChatRoom.kept() }, waiting = { RoomsSkeleton() }) { all, _ ->
+        // The list last read in this project shows at once, and with none yet, its skeleton (Arugula #2120):
+        // a project picked starts over, never showing the last one's.
+        val project = scope.current?.id
+        Loaded(key = project, every = 60_000, trigger = live.rooms, load = { api.rooms(project) }, cached = { api.keptRooms(project) }, waiting = { RoomsSkeleton() }) { all, _ ->
             val rooms = all.filter { it.isConversation && !it.archived && scope.showsRoom(it) }
                 .sortedWith(compareByDescending<ChatRoom> { if (it.unread > 0) 1 else 0 }.thenByDescending { it.last })
             val channels = rooms.filter { it.kind == "channel" }

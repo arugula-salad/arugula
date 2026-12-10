@@ -138,7 +138,7 @@ class HomeModel(private val api: Api) {
             hosted = emptyList()
             loaded = false
         }
-        val r = async { runCatching { api.rooms() }.getOrNull() }
+        val r = async { runCatching { api.rooms(project) }.getOrNull() }
         // A hub or an account without hosted sessions has none to wait on.
         val s = async { runCatching { api.get("/api/projects/$project/sessions").list("sessions", SessionRow::of) }.getOrDefault(emptyList()) }
         val i = async { runCatching { api.get("/api/projects/$project/issues").list("issues", Issue::of) }.getOrDefault(emptyList()) }

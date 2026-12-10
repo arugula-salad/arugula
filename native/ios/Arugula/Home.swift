@@ -204,7 +204,7 @@ final class HomeModel: ObservableObject {
             loaded = false
         }
         async let b = control.get("/api/projects/\(project)/boards", as: BoardList.self)
-        async let r = control.rooms()
+        async let r = control.rooms(project: project)
         async let s = control.get("/api/projects/\(project)/sessions", as: SessionWave.self)
         async let i = control.get("/api/projects/\(project)/issues", as: IssueList.self)
         async let who = control.get("/api/projects", as: Projects.self)

@@ -20,9 +20,11 @@ struct ChatRoomsView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
             // The stream says when the list's counts move; a slow look again
-            // covers a stream that's down. The list last read shows at once,
-            // and with none yet, its skeleton (Arugula #2120).
-            Loaded(load: { try await control.rooms() }, every: .seconds(60), trigger: live.rooms, cached: { ChatRooms.kept }, waiting: AnyView(RoomsSkeleton())) { r in
+            // covers a stream that's down. The list last read in this project
+            // shows at once, and with none yet, its skeleton (Arugula #2120):
+            // a project picked starts over, never showing the last one's.
+            let project = scope.current?.id
+            Loaded(load: { try await control.rooms(project: project) }, every: .seconds(60), trigger: live.rooms, cached: { control.keptRooms(project: project) }, waiting: AnyView(RoomsSkeleton())) { r in
                 let rooms = r.rooms.filter { $0.isConversation && !$0.archived && scope.showsRoom($0) }.sorted { ($0.unread > 0 ? 1 : 0, $0.last) > ($1.unread > 0 ? 1 : 0, $1.last) }
                 let channels = rooms.filter { $0.kind == "channel" }
                 let dms = rooms.filter { $0.kind == "dm" }
@@ -37,6 +39,7 @@ struct ChatRoomsView: View {
                 .voidList()
                 .overlay { if rooms.isEmpty { Caps("No rooms yet") } }
             }
+            .id(project)
             .tabHeading("Chat")
             .background(Palette.void)
         } detail: {
@@ -56,12 +59,12 @@ struct ChatRoomsView: View {
             guard case .room(let id)? = route else { return }
             push.route = nil
             // The room kept from the last list opens at once; else it waits for the list.
-            if let room = ChatRooms.kept?.rooms.first(where: { $0.id == id }) {
+            if let room = control.keptRooms(project: scope.current?.id)?.rooms.first(where: { $0.id == id }) {
                 picked = room
                 return
             }
             Task {
-                let rooms = try? await control.rooms()
+                let rooms = try? await control.rooms(project: scope.current?.id)
                 if let room = rooms?.rooms.first(where: { $0.id == id }) { picked = room }
             }
         }

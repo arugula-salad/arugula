@@ -36,7 +36,7 @@ class App : Application() {
         // Android's trust store through it.
         Core.init(this)
         Push.setUp(this)
-        RoomsCache.shared = RoomsCache(File(cacheDir, "chat-rooms.json"))
+        RoomsCache.shared = RoomsCache(File(cacheDir, "chat-rooms"))
         model = AppModel(this)
     }
 

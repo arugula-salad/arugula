@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,14 +69,19 @@ fun <T> Loaded(
     var problem by remember(key) { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val current by rememberUpdatedState(key)
     suspend fun refresh() {
+        val asked = key
         try {
-            value = load()
+            val got = load()
+            // A read for the key before, come in after it changed, is that key's: not shown for this one.
+            if (current != asked) return
+            value = got
             problem = null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            problem = describe(e)
+            if (current == asked) problem = describe(e)
         }
     }
     LaunchedEffect(key) {

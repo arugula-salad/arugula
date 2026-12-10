@@ -1,46 +1,53 @@
 // The last rooms list control gave (`GET /api/chat`, Arugula #2120), as it
 // came, as the iPhone's RoomsCache.swift: Chat shows it at once and reads
 // again behind it, instead of a spinner until control answers. Home and Chat
-// each read the list, and each keeps what it got here. It's kept in memory
-// and in the app's cache dir, so a launch has it too; signing out forgets it.
+// each read the list, and each keeps what it got here. It's kept by control,
+// account and project ([Key]): a list read for one is never shown for
+// another, which gets the skeleton until its own is read. It's kept in memory
+// and in the app's cache dir, which is never backed up, so a launch has it
+// too; signing out forgets it.
 
 package io.arugula.app
 
 import java.io.File
 
-class RoomsCache(private val file: File?) {
-    private var text: String? = null
-
-    /** When the list kept was asked for: an answer to an older ask, come in late, doesn't replace a newer one. */
-    private var asked: Long? = null
-    private var read = false
-
-    /** Keep what an ask made at [asked] was answered. */
-    @Synchronized
-    fun keep(json: String, asked: Long) {
-        this.asked?.let { if (asked < it) return }
-        this.asked = asked
-        text = json
-        read = true
-        file?.let { f -> runCatching { File(f.path + ".tmp").also { it.writeText(json) }.renameTo(f) } }
+class RoomsCache(private val folder: File?) {
+    /** Whose list: the control it came from, the account signed in, and the project open when it was asked for. */
+    data class Key(val control: String, val account: String, val project: String) {
+        /** Its file's name: the key's bytes in hex, so no id can reach outside the folder. */
+        val file: String get() = "$control\n$account\n$project".toByteArray().joinToString("") { "%02x".format(it) } + ".json"
     }
 
-    /** The last list kept, from memory, else from the last launch's. */
+    private val text = mutableMapOf<Key, String?>()
+
+    /** When each list kept was asked for: an answer to an older ask, come in late, doesn't replace a newer one. */
+    private val asked = mutableMapOf<Key, Long>()
+
+    /** Keep what an ask for [key] made at [asked] was answered. */
     @Synchronized
-    fun last(): String? {
-        if (!read) {
-            read = true
-            text = file?.let { runCatching { it.readText() }.getOrNull() }
+    fun keep(json: String, key: Key, asked: Long) {
+        this.asked[key]?.let { if (asked < it) return }
+        this.asked[key] = asked
+        text[key] = json
+        folder?.let { dir ->
+            runCatching {
+                dir.mkdirs()
+                val f = File(dir, key.file)
+                File(dir, key.file + ".tmp").also { it.writeText(json) }.renameTo(f)
+            }
         }
-        return text
     }
 
+    /** The last list kept for [key], from memory, else from the last launch's; never another key's. */
+    @Synchronized
+    fun last(key: Key): String? = text.getOrPut(key) { folder?.let { runCatching { File(it, key.file).readText() }.getOrNull() } }
+
+    /** Every account's and project's, at sign out. */
     @Synchronized
     fun forget() {
-        text = null
-        asked = null
-        read = true
-        file?.delete()
+        text.clear()
+        asked.clear()
+        folder?.deleteRecursively()
     }
 
     companion object {
