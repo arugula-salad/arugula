@@ -214,6 +214,34 @@ test.describe("computer", () => {
     await expect(room.locator("[data-attach-chip]")).toHaveCount(0);
   });
 
+  test("a draft's staged file is still there when you leave the room and come back, its upload reused, and sending posts it (Arugula #2092)", async ({ page }) => {
+    let n = 0;
+    await page.route(/\/api\/chat\/rooms\/[^/]+\/files/, (r) => r.fulfill({ json: { id: `fl_${++n}`, name: new URL(r.request().url()).searchParams.get("name"), mime: "image/png", kind: "file", size: 8, url: "/x" } }));
+    await open(page, `/p/${P}/chat/${GENERAL}`);
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await box.fill("the plan");
+    await page.locator(`[data-room-view="${GENERAL}"] [data-attach-input]`).setInputFiles({ name: "plan.png", mimeType: "image/png", buffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) });
+    const chip = page.locator(`[data-room-view="${GENERAL}"] [data-attach-chip="plan.png"]`);
+    await expect(chip).toBeVisible();
+    await expect(chip).not.toHaveClass(/uploading/);
+    // Away to #design, and back.
+    await page.locator('[data-chat-room="ch_00000002"]').click();
+    await expect(page.locator('[data-room-view="ch_00000002"]')).toBeVisible();
+    await expect(page.locator("[data-attach-chip]")).toHaveCount(0);
+    await page.locator(`[data-chat-room="${GENERAL}"]`).click();
+    await expect(box).toHaveValue("the plan");
+    await expect(chip).toBeVisible();
+    expect(n).toBe(1);
+    await box.press("Enter");
+    await expect.poll(() => page.evaluate(() => window.__fx.posted.at(-1))).toMatchObject({ text: "the plan", files: ["fl_1"] });
+    await expect(page.locator("[data-attach-chip]")).toHaveCount(0);
+    // Sent, it's gone from the draft: back again, no chip.
+    await page.locator('[data-chat-room="ch_00000002"]').click();
+    await page.locator(`[data-chat-room="${GENERAL}"]`).click();
+    await expect(box).toBeVisible();
+    await expect(page.locator("[data-attach-chip]")).toHaveCount(0);
+  });
+
   test("cut, undo, redo, paste and select all are the text field's own in the composer, a thread's reply and an edit (Arugula #2044)", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
     await open(page, `/p/${P}/chat/${GENERAL}?thread=1`);

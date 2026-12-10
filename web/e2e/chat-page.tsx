@@ -427,7 +427,7 @@ declare global {
       rooms: ChatRoom[];
       boards: ProjectBoard[];
       replies: Record<string, ChatMessage[]>;
-      posted: { text: string; tags?: ChatTag[] }[];
+      posted: { text: string; tags?: ChatTag[]; files?: string[] }[];
       /** The proposals clicked (Arugula #1923). */
       proposed: { room: string; seq: number; id: string; make: boolean; who?: string }[];
       layouts: Record<string, PlaceLayout>;
