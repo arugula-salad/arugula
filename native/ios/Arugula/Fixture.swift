@@ -6,7 +6,7 @@
 // Overview's Needs you, as HomeState merges it; `work` is the Work level of
 // the block that asks, with its question over it; `heading` is a place's
 // heading on an iPhone's bar, paged as Home in a team's project, with the
-// bell's count (Arugula #2114).
+// bell's count (Arugula #2114); `more` is an iPhone's More sheet over it.
 
 #if DEBUG
 import SwiftUI
@@ -70,7 +70,13 @@ struct FixtureScreen: View {
     @State private var session: MachineSession?
 
     var body: some View {
-        if name == "heading" { heading } else { screens }
+        switch name {
+        case "heading": heading
+        case "more": heading.sheet(isPresented: .constant(true)) {
+            MoreSheet(project: "prj_fixture") { _ in }
+        }
+        default: screens
+        }
     }
 
     private var screens: some View {

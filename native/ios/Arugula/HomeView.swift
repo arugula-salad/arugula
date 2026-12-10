@@ -115,7 +115,6 @@ struct HomeView: View {
                 if let t = item.tab { tab = t } else { picked = item.page(project: scope.current?.id) }
                 more = false
             }
-            .presentationDetents([.medium])
         }
         .fullScreenCover(item: $web) { page in
             SettingsScreen(control: control, page: page) { web = nil }
@@ -272,14 +271,25 @@ struct HomeView: View {
 
 /// An iPhone's More (Arugula #1928): the places off its bar, then the web's
 /// Running and Settings (Places.swift's MoreItem). Look stays out: the app
-/// has one look.
+/// has one look. The sheet is as tall as its four rows, with a hairline
+/// between them: a medium sheet left a blank block under them, and the
+/// list a stray line over Docs (Jake's QA).
 struct MoreSheet: View {
     let project: String?
     let pick: (MoreItem) -> Void
+    /// The rows' height, as last laid out: the sheet's.
+    @State private var height: CGFloat = 300
 
     var body: some View {
-        NavigationStack {
-            List(MoreItem.allCases) { item in
+        VStack(spacing: 0) {
+            Text("More")
+                .font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.fg)
+                .frame(maxWidth: .infinity, minHeight: 56)
+            Rectangle().fill(Palette.raised).frame(height: 0.5)
+            ForEach(MoreItem.allCases) { item in
+                if item != MoreItem.allCases.first {
+                    Rectangle().fill(Palette.raised).frame(height: 0.5).padding(.leading, 58).padding(.trailing, 20)
+                }
                 Button { pick(item) } label: {
                     HStack(spacing: 12) {
                         Image(systemName: item.symbol)
@@ -292,18 +302,23 @@ struct MoreSheet: View {
                         }
                         Spacer()
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 50)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 // Running is the project's: none before one is picked.
                 .disabled(item == .running && project == nil)
-                .voidRow()
                 .accessibilityIdentifier("more-\(item.rawValue)")
             }
-            .voidList()
-            .navigationTitle("More")
-            .navigationBarTitleDisplayMode(.inline)
         }
+        .padding(.bottom, 12)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Palette.void)
+        .presentationDetents([.height(height)])
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("more-sheet")
     }
 }
