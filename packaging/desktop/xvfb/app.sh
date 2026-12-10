@@ -105,6 +105,13 @@ RUST_LOG=arugulad=info,arugula_mux=info "$daemon" --listen 127.0.0.1:0 --state-d
 pids+=($!)
 wait_for 20 test -s "$state/listen" || { echo "the daemon didn't start" >&2; exit 1; }
 il() { "$cli" --socket "$state/sock" "$@"; }
+# A first start opens on Your work, not the daemon's idle first pane
+# (Arugula #2074); these claims drive that pane, so it's used first: a line
+# entered in it. (claim_keys empties what the recorder got before it types.)
+wait_for 20 test -n "$(il --json ls 2>/dev/null | python3 -c 'import json, sys; print(*[p["id"] for p in json.load(sys.stdin)][:1])' 2>/dev/null)" ||
+  { echo "the daemon made no first pane" >&2; exit 1; }
+il send --enter "%$(il --json ls | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["id"])')" used ||
+  { echo "couldn't use the first pane" >&2; exit 1; }
 
 start_app() {
   ARUGULA_STATE_DIR=$state ARUGULA_NO_DAEMON_UPGRADE=1 ARUGULA_DESKTOP_SETTINGS=$work/desktop.json \
