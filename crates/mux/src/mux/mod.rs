@@ -1754,16 +1754,21 @@ impl Daemon {
 
     /// Someone typed in a pane: whatever it wanted, it has their attention.
     /// `pane`'s session is used: it loses the first start's mark
-    /// ([`FIRST_START`]), for good.
+    /// ([`FIRST_START`]), for good. Saved, but no change of its own on the
+    /// wire: a new rev here would turn the typing's delta into a whole
+    /// `State`, which released clients' fixtures don't expect. Clients see
+    /// it with the next `State`; a web client typing there already picked
+    /// the session, which unmarked it.
     fn first_session_used(&mut self, pane: PaneId) {
         let Some(s) = self.session_of(pane) else { return };
-        if !self.mux.options.sessions.get(&s).is_some_and(|o| o.contains_key(FIRST_START)) {
+        let Some(o) = self.mux.options.sessions.get_mut(&s) else { return };
+        if o.remove(FIRST_START).is_none() {
             return;
         }
-        let unmark = Intent::SetOption { scope: OptionScope::Session(s), name: FIRST_START.into(), value: None };
-        if let Err(e) = self.intent(None, unmark) {
-            warn!(error = %e, "could not unmark the first session");
+        if o.is_empty() {
+            self.mux.options.sessions.remove(&s);
         }
+        self.save_due.get_or_insert_with(|| Instant::now() + SAVE_DEBOUNCE);
     }
 
     fn input(&mut self, pane: PaneId, data: Vec<u8>, by: Option<String>) {
