@@ -767,6 +767,7 @@ fn prompting_and_answering_an_agent_need_the_owners_trust() {
         (format!("/api/blocks/{pane}/call/terminal"), json!({})),
         (format!("/api/blocks/{block}/call/approve"), json!({})),
         (format!("/api/blocks/{block}/call/continue"), json!({})),
+        // Not an editor's methods, but driving: trust is asked first.
         (format!("/api/blocks/{block}/call/send"), json!({ "text": "x" })),
         (format!("/api/blocks/{block}/call/followup"), json!({ "text": "x" })),
     ];
@@ -793,6 +794,18 @@ fn prompting_and_answering_an_agent_need_the_owners_trust() {
     for (path, body) in &calls {
         let (status, why) = d.raw("POST", path, Some(body.clone()));
         assert_ne!(status, 403, "owner: {path} {body}: {why}");
+    }
+    // Once trusted, a method an editor doesn't list is refused as one it
+    // doesn't have, and the owner's call too (#1796).
+    for name in ["send", "followup"] {
+        let path = format!("/api/blocks/{block}/call/{name}");
+        let no_method = |(status, why): &(u16, String)| {
+            *status == 400 && why.contains("editor blocks have no method") && why.contains(name)
+        };
+        let got = as_friend(&path, &json!({ "text": "x" }));
+        assert!(no_method(&got), "guest: {name}: {got:?}");
+        let got = d.raw("POST", &path, Some(json!({ "text": "x" })));
+        assert!(no_method(&got), "owner: {name}: {got:?}");
     }
     let _ = std::fs::remove_file(&file);
 }

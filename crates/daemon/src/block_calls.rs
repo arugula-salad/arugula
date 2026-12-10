@@ -4,17 +4,15 @@
 //! guest's role on the session (viewer or editor) is `authz`'s, by the
 //! method's name, before that: the two agree (the tests here).
 //!
-//! An unlisted method isn't refused yet. It's allowed as [`today`] says,
-//! the rules `call` kept before methods were declared, and when its block
-//! answers it, [`unlisted`] logs it as a call that refusing would refuse.
-//! After a week of those, [`method`] refuses it instead.
+//! A method its kind doesn't list is refused, as one its block doesn't
+//! have: a week of logging them (daemon v0.70.205) found none a person
+//! called.
 
 use arugula_proto::{
     BlockType, PaneId,
     block_kind::{CARDS, May},
 };
-use axum::http::{Method, StatusCode};
-use tracing::warn;
+use axum::http::StatusCode;
 
 use crate::{
     acl::Principal,
@@ -27,19 +25,16 @@ use crate::{
 pub(crate) struct Called {
     pub may: May,
     pub records_by: bool,
-    /// Its kind lists it. An unlisted one goes by [`today`], and is logged.
-    pub listed: bool,
 }
 
 /// `name`'s row in `kind`'s methods; a pane that isn't a block is a
-/// terminal.
+/// terminal. One its kind doesn't list is refused before anyone's checked,
+/// in the words of a block that has no such method.
 pub(crate) fn method(kind: BlockType, name: &str) -> Res<Called> {
     let Some(m) = kind.spec().method(name) else {
-        // #1796's last step: `return Err(refuse_unlisted(kind, name));` here, and `today` goes.
-        let (may, records_by) = today(kind, name);
-        return Ok(Called { may, records_by, listed: false });
+        return Err(ApiError(StatusCode::BAD_REQUEST, crate::block::no_method(kind, name)));
     };
-    Ok(Called { may: m.may, records_by: m.records_by, listed: true })
+    Ok(Called { may: m.may, records_by: m.records_by })
 }
 
 /// Who's calling, as far as a method's `may` asks.
@@ -51,18 +46,6 @@ pub(crate) struct Caller {
     pub foreign: bool,
     /// An agent on the owner's CLI, which says so (`invite::agent`).
     pub agent: bool,
-}
-
-impl Caller {
-    /// Its word in a log line and a telemetry key: never who it is.
-    pub fn word(self) -> &'static str {
-        match self {
-            Caller { owner: false, .. } => "guest",
-            Caller { foreign: true, .. } => "team-owner",
-            Caller { agent: true, .. } => "agent",
-            _ => "owner",
-        }
-    }
 }
 
 /// Why a method is refused someone.
@@ -122,95 +105,12 @@ fn refusal(kind: BlockType, name: &str, why: Why) -> &'static str {
     }
 }
 
-/// Who might call a method `kind` doesn't list, and whether it's recorded
-/// as theirs: the rules `call` had before methods were declared, by the
-/// method's name, with the three holes #1796 found closed (an agent's
-/// `start`, `resume` and `fork` drive it; a Doc's `doc_rename` is the
-/// owner's; an invite is this machine's own account's). Each declared
-/// method is the same (tested). It goes when unlisted methods are refused.
-pub(crate) fn today(kind: BlockType, name: &str) -> (May, bool) {
-    use BlockType as T;
-    let card = CARDS.contains(&name);
-    let path = format!(
-        "/api/blocks/7/call/{}",
-        percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC)
-    );
-    let post = Method::POST;
-    let may = match kind {
-        T::Invite => May::AccountNotAgent,
-        T::Agent | T::Chat if matches!(name, "start" | "resume" | "fork") => May::Drive,
-        T::Doc if card || crate::doc_shares::METHODS.contains(&name) => May::AccountNotAgent,
-        T::Agents if card || matches!(name, "revoke" | "run_there") => May::Account,
-        T::Forge if name == "native_issue" => May::Account,
-        // The block refuses anyone it would name.
-        T::File if name == "open" => May::Owner,
-        _ => match crate::authz::policy(&post, &path) {
-            crate::authz::Policy::Owner => May::Owner,
-            _ if crate::ops::drives(&post, &path) => May::Drive,
-            _ if (card || name == "continue") && !matches!(kind, T::Workspace | T::App | T::Forge | T::Browser) => {
-                May::Drive
-            }
-            crate::authz::Policy::On(_, arugula_core::Role::Viewer) => May::Read,
-            _ => May::Write,
-        },
-    };
-    let records_by = matches!(
-        name,
-        "approve"
-            | "expire"
-            | "deny"
-            | "answer"
-            | "decline"
-            | "send"
-            | "terminal"
-            | "open"
-            | "comment"
-            | "review"
-            | "line_comment"
-            | "unpend"
-            | "merge"
-            | "rerun_checks"
-            | "revise"
-            | "drop"
-    );
-    (may, records_by)
-}
-
-/// An unlisted method's call, answered by its block as `out`: the
-/// telemetry key of a call refusing would refuse, or None when the block
-/// has no such method (refused already).
-pub(crate) fn would_refuse(
-    kind: BlockType,
-    name: &str,
-    c: Caller,
-    out: &Result<serde_json::Value, String>,
-) -> Option<String> {
-    if out.as_ref().is_err_and(|e| e.starts_with(&crate::block::no_method(kind, name))) {
-        return None;
-    }
-    let kind = serde_json::to_value(kind).ok()?.as_str()?.to_owned();
-    Some(format!("{kind}.{name}.{}", c.word()))
-}
-
-/// Logs an unlisted method's call that its block answered: a `warn!`
-/// naming the kind, the method and who (never its arguments), and a count
-/// in telemetry's day.
-pub(crate) fn unlisted(kind: BlockType, name: &str, c: Caller, out: &Result<serde_json::Value, String>) {
-    let Some(key) = would_refuse(kind, name, c, out) else { return };
-    warn!(
-        kind = ?kind,
-        method = ?name,
-        who = c.word(),
-        "a block method its kind doesn't list was called: unlisted methods will be refused (#1796)"
-    );
-    crate::telemetry::would_refuse(&key);
-}
-
 #[cfg(test)]
 mod tests {
     use arugula_core::Role;
     use arugula_proto::block_kind::KINDS;
-    use serde_json::json;
+
+    use axum::http::Method;
 
     use super::*;
     use crate::authz::{Policy, policy};
@@ -220,7 +120,7 @@ mod tests {
     const TEAM: Caller = Caller { owner: true, foreign: true, agent: false };
     const GUEST: Caller = Caller { owner: false, foreign: false, agent: false };
 
-    /// `method`'s answer, which refuses nothing yet.
+    /// `method`'s answer for a method `kind` lists.
     fn row(kind: BlockType, name: &str) -> Called {
         method(kind, name).unwrap_or_else(|e| panic!("{kind:?}'s {name} refused: {}", e.1))
     }
@@ -322,6 +222,8 @@ mod tests {
                     ("unpend", "yyyyn by"),
                     ("pending", W),
                     ("files", W),
+                    ("threads", W),
+                    ("reply", "yyyyn by"),
                     ("merge", "yyyyn by"),
                     ("rerun_checks", "yyyyn by"),
                     ("live", O),
@@ -389,19 +291,6 @@ mod tests {
         }
     }
 
-    /// Each declared method, and each kind's cards, are what `call` allowed
-    /// before they were declared: so day one is as before.
-    #[test]
-    fn each_declared_method_is_as_today() {
-        for k in KINDS {
-            let names = k.methods.iter().map(|m| m.name).chain(CARDS);
-            for name in names {
-                let m = k.method(name).unwrap();
-                assert_eq!((m.may, m.records_by), today(k.kind, name), "{:?}'s {name}", k.kind);
-            }
-        }
-    }
-
     /// `authz` checks a guest's role by the method's name, before `call`:
     /// a method a viewer may call is one `authz` lets a viewer reach, one a
     /// guest with write may call is an editor's there, and an owner's is
@@ -421,18 +310,41 @@ mod tests {
         }
     }
 
-    /// An unlisted method goes by today's rules, and is marked unlisted.
+    /// Every method a kind lists, and its cards, still reach the checks.
     #[test]
-    fn an_unlisted_method_goes_as_today() {
-        let c = row(BlockType::Forge, "suggest");
-        assert_eq!(c, Called { may: May::Write, records_by: false, listed: false });
-        let c = row(BlockType::Invite, "anything");
-        assert_eq!((c.may, c.listed), (May::AccountNotAgent, false));
-        let c = row(BlockType::Terminal, "mouse");
-        assert_eq!((c.may, c.listed), (May::Drive, false));
-        // A name the router decoded is checked as the router saw it.
-        assert_eq!(row(BlockType::Board, "a/b").may, May::Write);
-        assert!(row(BlockType::Forge, "merge").listed);
+    fn each_declared_method_is_called() {
+        for k in KINDS {
+            for name in k.methods.iter().map(|m| m.name).chain(CARDS) {
+                let m = k.method(name).unwrap();
+                assert_eq!(row(k.kind, name), Called { may: m.may, records_by: m.records_by }, "{:?}'s {name}", k.kind);
+            }
+        }
+    }
+
+    /// A method its kind doesn't list is refused, whoever calls it, as
+    /// one its block doesn't have; a card verb is every kind's.
+    #[test]
+    fn an_unlisted_method_is_refused() {
+        for (kind, name) in [
+            (BlockType::Forge, "suggest"),
+            (BlockType::Invite, "anything"),
+            (BlockType::Terminal, "mouse"),
+            (BlockType::Board, "pin"),
+            // A name the router decoded is refused as the router saw it.
+            (BlockType::Board, "a/b"),
+            // Another kind's method.
+            (BlockType::Diff, "merge"),
+            (BlockType::Agent, "doc_rename"),
+        ] {
+            let e = method(kind, name).expect_err(name);
+            assert_eq!(e.0, StatusCode::BAD_REQUEST, "{kind:?}'s {name}");
+            assert_eq!(e.1, crate::block::no_method(kind, name));
+        }
+        for k in KINDS {
+            for name in CARDS {
+                assert!(method(k.kind, name).is_ok(), "{:?}'s {name}", k.kind);
+            }
+        }
     }
 
     #[test]
@@ -448,60 +360,5 @@ mod tests {
         assert_eq!(refusal(BlockType::Invite, "draft", Why::Agent), crate::invite::OWNER_ONLY);
         assert_eq!(refusal(BlockType::Agents, "revoke", Why::NotOwner), crate::api::OWN_ACCOUNT_ONLY);
         assert_eq!(refusal(BlockType::Forge, "native_issue", Why::NotOwner), "only the owner can do that");
-    }
-
-    /// A captured log, for the test below.
-    #[derive(Clone, Default)]
-    struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-    impl std::io::Write for Log {
-        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(b);
-            Ok(b.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    /// An unlisted method its block answers is logged as a would-be
-    /// refusal, by kind, method and who, never its arguments; one the
-    /// block has no such method for isn't.
-    #[test]
-    fn an_unlisted_method_answered_is_logged_as_a_would_be_refusal() {
-        let answered = Ok(json!({ "ok": true }));
-        assert_eq!(would_refuse(BlockType::Forge, "suggest", GUEST, &answered).as_deref(), Some("forge.suggest.guest"));
-        let failed = Err("a bad line".to_owned());
-        assert_eq!(would_refuse(BlockType::TeamChat, "pin", AGENT, &failed).as_deref(), Some("team_chat.pin.agent"));
-        let none = Err(crate::block::no_method(BlockType::Forge, "nope"));
-        assert_eq!(would_refuse(BlockType::Forge, "nope", OWNER, &none), None);
-
-        let log = Log::default();
-        let w = log.clone();
-        let sub = tracing_subscriber::fmt().with_writer(move || w.clone()).with_ansi(false).finish();
-        tracing::subscriber::with_default(sub, || {
-            unlisted(BlockType::Forge, "suggest", TEAM, &answered);
-            unlisted(BlockType::Forge, "nope", OWNER, &none);
-            // A guest's: the case the week of logs is for.
-            unlisted(BlockType::Board, "pin", GUEST, &answered);
-        });
-        let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-        assert_eq!(text.lines().count(), 2, "{text}");
-        let guest = text.lines().nth(1).unwrap();
-        assert!(
-            guest.contains("kind=Board") && guest.contains("method=\"pin\"") && guest.contains("who=\"guest\""),
-            "{guest}"
-        );
-        assert!(text.contains("WARN"), "{text}");
-        assert!(
-            text.contains("kind=Forge") && text.contains("method=\"suggest\"") && text.contains("who=\"team-owner\""),
-            "{text}"
-        );
-
-        let mut counts = arugula_control_wire::telemetry::Counts::default();
-        crate::telemetry::add_would_refuse(&mut counts, "forge.line_comment.guest");
-        crate::telemetry::add_would_refuse(&mut counts, "forge.line_comment.guest");
-        crate::telemetry::add_would_refuse(&mut counts, "forge.what ever.guest");
-        assert_eq!(counts.would_refuse.into_iter().collect::<Vec<_>>(), [("forge.line_comment.guest".to_owned(), 2)]);
     }
 }

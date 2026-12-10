@@ -1273,10 +1273,16 @@ fn legacy_cloud_transcript_restores_without_launching_or_accepting_commands() {
     assert_eq!(state["status"], "stopped");
     assert_eq!(entries(&state), transcript);
     assert!(state["error"].as_str().unwrap().contains("retired"));
-    for method in ["start", "send", "approve", "answer", "wake", "terminate", "interrupt", "cancel", "resume"] {
+    for method in ["start", "send", "approve", "answer", "cancel", "resume"] {
         let (status, body) = d.raw("POST", &format!("/api/blocks/{id}/call/{method}"), Some(json!({"text":"hello"})));
         assert_eq!(status, 400, "{body}");
         assert!(body.contains("retired"), "{body}");
+    }
+    // A name an agent block doesn't declare never reaches it (#1796).
+    for method in ["wake", "terminate", "interrupt"] {
+        let (status, body) = d.raw("POST", &format!("/api/blocks/{id}/call/{method}"), Some(json!({"text":"hello"})));
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("agent blocks have no method") && body.contains(method), "{body}");
     }
 }
 
