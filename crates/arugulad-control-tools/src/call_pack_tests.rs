@@ -313,6 +313,44 @@ async fn a_call_outside_the_zone_gets_no_pack() {
     assert!(gather(&f, &ask(), NOW).await.unwrap_err().contains("no zone"));
 }
 
+/// A person's personal home staff room, as control lists it (Arugula
+/// #1909): its project reads `personal`, never a `prj_…`.
+fn personal_home(staff: bool) -> Value {
+    json!({
+        "id": "dm_home", "kind": "dm", "team": null, "name": "Chief of staff · Personal", "target": null,
+        "project": PERSONAL_HOME, "with": null, "last": 43, "last_mention": null, "powers": ["threads.read"],
+        "writable": true, "staff": staff,
+    })
+}
+
+/// Control for a call in an account zone's personal home (Arugula #2083).
+fn personal_call(staff: bool) -> (Fake, PackAsk) {
+    let mut f = control();
+    f.answers.insert(agent_messages("dm_home"), vec![messages(personal_home(staff), vec![], vec![])]);
+    f.answers.get_mut(AGENT_DIGEST).unwrap()[0]["zone"] = json!("account:acct_aaron");
+    let ask = PackAsk { zone: "account:acct_aaron".into(), room: "dm_home".into(), ..ask() };
+    (f, ask)
+}
+
+#[tokio::test]
+async fn a_call_in_the_personal_home_gets_a_pack() {
+    let (f, ask) = personal_call(true);
+    let p = gather(&f, &ask, NOW).await.unwrap();
+    assert!(p.prefix.contains("Copy for pricing"), "{}", p.prefix);
+
+    // Only its staff room, only in its owner's own zone: never another
+    // account's, nor a team's.
+    let (f, ask) = personal_call(false);
+    assert!(gather(&f, &ask, NOW).await.unwrap_err().contains("isn't in this character's zone"));
+    let (mut f, ask) = personal_call(true);
+    f.answers.get_mut(AGENT_DIGEST).unwrap()[0]["zone"] = json!(ZONE);
+    assert!(gather(&f, &PackAsk { zone: ZONE.into(), ..ask }, NOW).await.is_err());
+    let (mut f, ask) = personal_call(true);
+    f.answers.get_mut(AGENT_DIGEST).unwrap()[0]["zone"] = json!("account:acct_jake");
+    let theirs = PackAsk { zone: "account:acct_jake".into(), ..ask };
+    assert!(gather(&f, &theirs, NOW).await.unwrap_err().contains("isn't in this character's zone"));
+}
+
 #[tokio::test]
 async fn notes_from_a_home_outside_the_zone_are_left_out() {
     let mut f = control();
