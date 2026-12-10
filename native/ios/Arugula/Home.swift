@@ -4,8 +4,10 @@
 // project the chief of staff comes first (Arugula #1279): the reader's staff
 // room and who leads it. Then Needs you, merged from every machine's panes,
 // the boards' rows and the hosted sessions, worst first; then one row per open
-// board, with its lane bar, its count, its lead and what's going on in words;
-// then the people, its channels and DMs. It is the zoom's Project level
+// board, with its lane bar, its count, its lead and what's going on in words.
+// then the New ideas and one row per open board. Each folds to its top few
+// rows, with Show all to the whole list (Arugula #2115); the people are in
+// Chat, not here (Arugula #2116). It is the zoom's Project level
 // (Arugula #1304): a board's row zooms to its Board level and a ticket there
 // to its Work level (Zoom.swift), each at an address a link or a notification
 // opens. It is the first of the app's places (Arugula #1262). On an iPad it
@@ -38,9 +40,17 @@ enum Opened: Hashable {
     case idea(room: String?, parent: Int?, issue: String? = nil, title: String)
     /// A native issue, by its id: a notification about one opens it here.
     case issue(String)
+    /// Home's Needs you, whole: its Show all (Arugula #2115).
+    case needs
+    /// The New ideas, whole: their Show all.
+    case ideas
 }
 
 private struct GoOverviewKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
+
+private struct GoBoardsKey: EnvironmentKey {
     static let defaultValue: (() -> Void)? = nil
 }
 
@@ -65,6 +75,12 @@ extension EnvironmentValues {
     var goOverview: (() -> Void)? {
         get { self[GoOverviewKey.self] }
         set { self[GoOverviewKey.self] = newValue }
+    }
+
+    /// Select Boards: Home's Boards' Show all (Arugula #2115).
+    var goBoards: (() -> Void)? {
+        get { self[GoBoardsKey.self] }
+        set { self[GoBoardsKey.self] = newValue }
     }
 
     /// Open the current project's issues, from its menu.
@@ -746,6 +762,7 @@ struct PhoneHome: View {
     /// On an iPhone in a team's project: Home, or the chief of staff beside it.
     @State private var page = HomePage.home
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.goBoards) private var goBoards
 
     /// A pane's terminal, over everything.
     struct PaneOpen: Identifiable {
@@ -855,7 +872,7 @@ struct PhoneHome: View {
                 try? await Task.sleep(for: .seconds(30))
             }
         }
-        // A message anywhere moves the people's counts; a board's thread
+        // A message anywhere moves the staff room's count; a board's thread
         // changing is the board changing. At most every few seconds.
         .onChange(of: live.rooms) { _, _ in Task { await refresh(soon: true) } }
         .onChange(of: live.changed) { was, now in
@@ -916,30 +933,10 @@ struct PhoneHome: View {
 
     private var conversation: some View {
         NavigationStack(path: $path) {
-            Group {
-                switch opened {
-                case .board(let b):
-                    if let p = scope.current {
-                        BoardLevel(control: control, project: p, board: b, model: model, fleet: fleet, run: runBoard(b, in: p), revoke: { revokeGrant(b) })
-                    }
-                case .thread(let b):
-                    BoardThread(control: control, board: b, shown: scope.current?.shown, model: model, fleet: fleet, live: live, sessions: state.sessions[b.id] ?? []) { peek = $0 }
-                case .work(let key):
-                    if let p = scope.current {
-                        WorkLevel(control: control, project: p, session: key, model: model, fleet: fleet, peek: { peek = $0 }) { m, pane in
-                            terminal = PaneOpen(session: m, pane: pane)
-                        }
-                    }
-                case .room(let r): ChatRoomView(control: control, room: r, live: live)
-                case .staff(let project):
-                    StaffRoom(control: control, project: project, shown: scope.current?.shown, model: model, fleet: fleet, live: live) { peek = $0 }
-                case .session(let s): ChatRoomView(control: control, room: s.thread, live: live, thread: s.parent)
-                case .idea(let room, let parent, let issue, let title):
-                    IdeaThread(control: control, room: room, parent: parent, issue: issue, title: title, live: live)
-                case .issue(let id):
-                    Loaded(load: { try await control.get("/api/issues/\(id)", as: Issue.self) }) { IssueView(issue: $0) }
-                case nil: Empty(text: "Pick a conversation", symbol: "bubble.left.and.bubble.right")
-                }
+            screen(opened)
+            // What a row of a whole list opens, over it: Back is the list.
+            .navigationDestination(for: Opened.self) { o in
+                screen(o).backBesideTabs("Back") { path.removeLast() }
             }
             .navigationDestination(for: BoardLanes.self) {
                 BoardScreen(control: control, board: $0.board).backBesideTabs("Back") { path.removeLast() }
@@ -979,6 +976,35 @@ struct PhoneHome: View {
             }
         }
         .id(opened)
+    }
+
+    /// What's open in the conversation's column.
+    @ViewBuilder private func screen(_ opened: Opened?) -> some View {
+        switch opened {
+        case .board(let b):
+            if let p = scope.current {
+                BoardLevel(control: control, project: p, board: b, model: model, fleet: fleet, run: runBoard(b, in: p), revoke: { revokeGrant(b) })
+            }
+        case .thread(let b):
+            BoardThread(control: control, board: b, shown: scope.current?.shown, model: model, fleet: fleet, live: live, sessions: state.sessions[b.id] ?? []) { peek = $0 }
+        case .work(let key):
+            if let p = scope.current {
+                WorkLevel(control: control, project: p, session: key, model: model, fleet: fleet, peek: { peek = $0 }) { m, pane in
+                    terminal = PaneOpen(session: m, pane: pane)
+                }
+            }
+        case .room(let r): ChatRoomView(control: control, room: r, live: live)
+        case .staff(let project):
+            StaffRoom(control: control, project: project, shown: scope.current?.shown, model: model, fleet: fleet, live: live) { peek = $0 }
+        case .session(let s): ChatRoomView(control: control, room: s.thread, live: live, thread: s.parent)
+        case .idea(let room, let parent, let issue, let title):
+            IdeaThread(control: control, room: room, parent: parent, issue: issue, title: title, live: live)
+        case .issue(let id):
+            Loaded(load: { try await control.get("/api/issues/\(id)", as: Issue.self) }) { IssueView(issue: $0) }
+        case .needs: needsPage
+        case .ideas: ideasPage
+        case nil: Empty(text: "Pick a conversation", symbol: "bubble.left.and.bubble.right")
+        }
     }
 
     /// A Doc, opened: on an iPad in the right-hand column, with home's list
@@ -1152,9 +1178,10 @@ struct PhoneHome: View {
     private var list: some View {
         let state = self.state
         let needs = state.needs.filter { !folded.contains("\($0.id)|\($0.ask)") }
-        // The staff room has its own row, first.
-        let people = model.rooms.filter { $0.isConversation && !$0.isStaff && !$0.archived && scope.showsRoom($0) }
-            .sorted { ($0.unread > 0 ? 1 : 0, $0.last) > ($1.unread > 0 ? 1 : 0, $1.last) }
+        // Each list folds to its top few, with Show all past them (Arugula #2115).
+        let needsTop = HomeFold.needs.top(approvals.waiting.count, then: needs.count)
+        let ideasTop = HomeFold.ideas.top(ideaLines)
+        let boardsTop = HomeFold.boards.top(state.boards)
         return List(selection: $opened) {
             // The chief of staff, first (Arugula #1279): the reader's staff
             // room in the project, a team's only, as chat is a team's.
@@ -1174,41 +1201,21 @@ struct PhoneHome: View {
             Section {
                 // Deploys waiting on the reader, in any project they own,
                 // first: they open over the app (#604).
-                ForEach(approvals.waiting) { d in
-                    Button { approvals.open = .deploy(d.id) } label: { DeployNeedRow(deploy: d) }
-                        .buttonStyle(.plain)
-                        .voidRow()
-                        .accessibilityIdentifier("need-deploy-\(d.id)")
+                ForEach(approvals.waiting.prefix(needsTop.first)) { d in deployRow(d) }
+                if needs.isEmpty && approvals.waiting.isEmpty { needsNone }
+                ForEach(needs.prefix(needsTop.second)) { n in needRow(n) }
+                if needsTop.more {
+                    ShowAllRow(id: "needs") { opened = .needs }
                 }
-                if needs.isEmpty && approvals.waiting.isEmpty {
-                    Text(model.loaded ? "Nothing needs you." : "Looking…")
-                        .font(Face.ui(14)).foregroundStyle(Palette.dim)
-                        .voidRow()
-                        .accessibilityIdentifier("needs-none")
-                }
-                ForEach(needs) { n in needRow(n) }
             } header: {
                 let count = needs.count + approvals.waiting.count
                 Caps(count == 0 ? NEEDS_YOU : "\(NEEDS_YOU) · \(count)")
             }
             if !ideaLines.isEmpty {
                 Section {
-                    ForEach(ideaLines) { line in
-                        Button {
-                            // Its Doc, once posted, over its conversation (beside
-                            // it on an iPad): closing the Doc lands there.
-                            if let d = line.doc { present(d) }
-                            if let s = line.session {
-                                opened = .idea(room: s.room, parent: s.parent, title: line.issue.title)
-                            } else {
-                                opened = .idea(room: nil, parent: nil, issue: line.issue.id, title: line.issue.title)
-                            }
-                        } label: {
-                            IdeaRow(line: line)
-                        }
-                        .buttonStyle(.plain)
-                        .voidRow()
-                        .accessibilityIdentifier("home-idea-\(line.issue.number)")
+                    ForEach(ideasTop.rows) { line in ideaRow(line) }
+                    if ideasTop.more {
+                        ShowAllRow(id: "ideas") { opened = .ideas }
                     }
                 } header: {
                     Caps("New ideas")
@@ -1223,7 +1230,7 @@ struct PhoneHome: View {
                 // (Arugula #1305). On an iPhone the row opens the board's
                 // thread, whose Lanes is one tap away, and the button its
                 // Board level (Arugula #1928).
-                ForEach(state.boards) { b in
+                ForEach(boardsTop.rows) { b in
                     switch BoardOpens.fromHome(phone: isPhone) {
                     case .thread:
                         BoardLineRow(
@@ -1242,17 +1249,12 @@ struct PhoneHome: View {
                         .voidRow()
                     }
                 }
-            } header: {
-                Caps("Boards")
-            }
-            Section {
-                ForEach(people) { r in
-                    NavigationLink(value: Opened.room(r)) { PersonRow(room: r, open: opened == .room(r)) }
-                        .voidRow()
-                        .accessibilityIdentifier("home-room-\(r.name)")
+                // The whole list is the Boards place.
+                if boardsTop.more, let goBoards {
+                    ShowAllRow(id: "boards", action: goBoards)
                 }
             } header: {
-                Caps("People")
+                Caps("Boards")
             }
         }
         .voidList()
@@ -1260,6 +1262,72 @@ struct PhoneHome: View {
             await fleet.load(control)
             await refresh()
         }
+    }
+
+    /// Needs you, whole: Home's Show all (Arugula #2115).
+    private var needsPage: some View {
+        let needs = state.needs.filter { !folded.contains("\($0.id)|\($0.ask)") }
+        return List {
+            ForEach(approvals.waiting) { d in deployRow(d) }
+            if needs.isEmpty && approvals.waiting.isEmpty { needsNone }
+            ForEach(needs) { n in needRow(n) }
+        }
+        .voidList()
+        .refreshable { await refresh() }
+        .detailTitle(NEEDS_YOU)
+        .accessibilityIdentifier("home-needs-page")
+    }
+
+    /// The New ideas, whole.
+    private var ideasPage: some View {
+        List {
+            ForEach(ideaLines) { line in ideaRow(line) }
+        }
+        .voidList()
+        .refreshable { await refresh() }
+        .detailTitle("New ideas")
+        .accessibilityIdentifier("home-ideas-page")
+    }
+
+    /// Whether a whole list is open: what its rows open goes over it, so
+    /// Back comes back to the list.
+    private var listing: Bool { opened == .needs || opened == .ideas }
+
+    private func open(_ o: Opened) {
+        if listing { path.append(o) } else { opened = o }
+    }
+
+    private var needsNone: some View {
+        Text(model.loaded ? "Nothing needs you." : "Looking…")
+            .font(Face.ui(14)).foregroundStyle(Palette.dim)
+            .voidRow()
+            .accessibilityIdentifier("needs-none")
+    }
+
+    /// A deploy waiting on the reader: it opens over the app (#604).
+    private func deployRow(_ d: DeployView) -> some View {
+        Button { approvals.open = .deploy(d.id) } label: { DeployNeedRow(deploy: d) }
+            .buttonStyle(.plain)
+            .voidRow()
+            .accessibilityIdentifier("need-deploy-\(d.id)")
+    }
+
+    private func ideaRow(_ line: IdeaLine) -> some View {
+        Button {
+            // Its Doc, once posted, over its conversation (beside
+            // it on an iPad): closing the Doc lands there.
+            if let d = line.doc { present(d) }
+            if let s = line.session {
+                open(.idea(room: s.room, parent: s.parent, title: line.issue.title))
+            } else {
+                open(.idea(room: nil, parent: nil, issue: line.issue.id, title: line.issue.title))
+            }
+        } label: {
+            IdeaRow(line: line)
+        }
+        .buttonStyle(.plain)
+        .voidRow()
+        .accessibilityIdentifier("home-idea-\(line.issue.number)")
     }
 
     /// A row of Needs you: tapped, a session's peek or a board's thread;
@@ -1271,7 +1339,14 @@ struct PhoneHome: View {
                 case .pane(let m, let p): peek = .pane(m, p)
                 // A board's row zooms to its card's work (Arugula #1304).
                 case .board(let b, let r):
-                    if let r { zoom(.card(board: b.id, row: r.id)) } else { opened = .board(b) }
+                    if listing {
+                        path.append(Opened.board(b))
+                        if let r { path.append(ZoomCard(board: b.id, row: r.id)) }
+                    } else if let r {
+                        zoom(.card(board: b.id, row: r.id))
+                    } else {
+                        opened = .board(b)
+                    }
                 case .session(let s): peek = .hosted(s)
                 case .todo(let t):
                     if expanded.remove(t.id) == nil { expanded.insert(t.id) }
@@ -1345,6 +1420,26 @@ struct ProjectMenu: View {
                 .accessibilityIdentifier("project-runs")
             }
         }
+    }
+}
+
+/// Show all, under a list Home folds (Arugula #2115): to the whole list.
+struct ShowAllRow: View {
+    let id: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(HomeFold.showAll).font(Face.ui(14, "Medium")).foregroundStyle(Palette.accent)
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.accent)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .voidRow()
+        .accessibilityIdentifier("home-show-all-\(id)")
     }
 }
 
@@ -1470,35 +1565,6 @@ struct LeadChip: View {
         }
         .font(Face.mono(11))
         .lineLimit(1)
-    }
-}
-
-/// A channel or DM on home, with how many messages wait in it.
-struct PersonRow: View {
-    let room: ChatRoom
-    let open: Bool
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if room.kind == "channel" {
-                Text("#").font(Face.mono(15, "Bold")).foregroundStyle(Palette.dim).frame(width: 20)
-            } else {
-                Avatar(name: room.title, size: 20)
-            }
-            Text(room.kind == "channel" ? room.name : room.title)
-                .font(Face.ui(15, room.unread > 0 && !open ? "Bold" : "Regular"))
-                .foregroundStyle(room.unread > 0 && !open ? Palette.fg : Palette.subtle)
-                .lineLimit(1)
-            Spacer()
-            if room.unread > 0 && !open {
-                Text(verbatim: "\(room.unread)")
-                    .font(Face.mono(11, "Bold"))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(room.mentions > 0 ? Palette.danger : Palette.accent, in: Capsule())
-                    .foregroundStyle(Palette.void)
-            }
-        }
     }
 }
 

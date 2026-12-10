@@ -92,3 +92,24 @@ fun runningPath(project: String) = "/p/$project/runs"
 
 /** What the web view posts to `/auth/handoff`: the code (hex) and the page to land on. */
 fun handoffBody(code: String, to: String) = "code=$code&to=${URLEncoder.encode(to, "UTF-8")}"
+
+/**
+ * Home's long lists, folded to their top few rows (Arugula #2115, Aaron's
+ * pick 12-10), as the web's phone and the iPhone's: Needs you 3, New ideas 2,
+ * Boards 3, in that order. A heading keeps its whole count; with more than
+ * its limit, a Show all row follows, to the whole list (Boards' is the
+ * Boards place). People isn't on Home (Arugula #2116): Chat lists the DMs.
+ */
+enum class HomeFold(val limit: Int) {
+    NEEDS(3),
+    IDEAS(2),
+    BOARDS(3),
+    ;
+
+    /** The rows Home shows, and whether a Show all follows them. */
+    fun <T> top(all: List<T>): Pair<List<T>, Boolean> = all.take(limit) to (all.size > limit)
+
+    companion object {
+        const val SHOW_ALL = "Show all"
+    }
+}

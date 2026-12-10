@@ -145,6 +145,38 @@ enum HomePage: Hashable {
     }
 }
 
+/// Home's long lists, folded to their top few rows (Arugula #2115, Aaron's
+/// pick 12-10), as the web's phone and Android's: Needs you 3, New ideas 2,
+/// Boards 3. A heading keeps its whole count; with more than its limit, a
+/// Show all row follows, to the whole list (Boards' is the Boards place).
+/// People isn't on Home (Arugula #2116): Chat lists the DMs.
+enum HomeFold: CaseIterable {
+    case needs, ideas, boards
+
+    var limit: Int {
+        switch self {
+        case .needs: 3
+        case .ideas: 2
+        case .boards: 3
+        }
+    }
+
+    static let showAll = "Show all"
+
+    /// The rows Home shows, and whether a Show all follows them.
+    func top<T>(_ all: [T]) -> (rows: [T], more: Bool) {
+        (Array(all.prefix(limit)), all.count > limit)
+    }
+
+    /// Two lists shown as one, in order (Needs you's deploys, then the rest):
+    /// how many of each fit, and whether a Show all follows.
+    func top(_ first: Int, then second: Int) -> (first: Int, second: Int, more: Bool) {
+        let a = min(first, limit)
+        let b = min(second, limit - a)
+        return (a, b, first + second > limit)
+    }
+}
+
 /// What a board's row on Home opens: on an iPhone its thread (the channel),
 /// with Lanes one tap away, as the web's phone and Android open it; on an
 /// iPad its Board level, as before.

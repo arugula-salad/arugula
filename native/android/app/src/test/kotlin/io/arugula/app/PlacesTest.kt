@@ -66,4 +66,24 @@ class PlacesTest {
         assertEquals("code=ab12&to=%2Fsettings", handoffBody("ab12", "/settings"))
         assertEquals("code=ab12&to=%2Fp%2Fprj_1%2Fruns", handoffBody("ab12", runningPath("prj_1")))
     }
+
+    @Test
+    fun homeFoldsNeedsYouToThreeNewIdeasToTwoBoardsToThree() {
+        // In Home's order, as the web's phone and the iPhone's (Arugula #2115).
+        assertEquals(listOf(HomeFold.NEEDS, HomeFold.IDEAS, HomeFold.BOARDS), HomeFold.entries)
+        assertEquals(listOf(3, 2, 3), HomeFold.entries.map { it.limit })
+        assertEquals("Show all", HomeFold.SHOW_ALL)
+    }
+
+    @Test
+    fun showAllFollowsOnlyWhenThereAreMore() {
+        assertEquals(listOf(1, 2, 3) to true, HomeFold.BOARDS.top(listOf(1, 2, 3, 4, 5)))
+        assertEquals(listOf(1, 2, 3) to false, HomeFold.BOARDS.top(listOf(1, 2, 3)))
+        assertEquals(listOf(7, 8) to true, HomeFold.IDEAS.top(listOf(7, 8, 9)))
+        assertEquals(emptyList<Int>() to false, HomeFold.IDEAS.top(emptyList<Int>()))
+        val (rows, more) = HomeFold.NEEDS.top(listOf("a", "b"))
+        assertEquals(listOf("a", "b"), rows)
+        assertFalse(more)
+        assertTrue(HomeFold.NEEDS.top(listOf("a", "b", "c", "d")).second)
+    }
 }
