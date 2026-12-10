@@ -126,6 +126,10 @@ const set = (next: Partial<CallState>) => {
   tell();
 };
 
+/** How long the bar waits after the call's room changes before it reads
+ * its characters again, so a burst of changes reads them once. */
+const ROOM_RELOAD_MS = 500;
+
 /** Stops hearing that the call's room changed. */
 let roomHeard: (() => void) | null = null;
 
@@ -144,7 +148,17 @@ export async function joinCall(room: string): Promise<void> {
   const attempt = ++attempts;
   // A character that couldn't join is taken off in control, which says
   // the room changed: the bar reads its characters again (Arugula #2090).
-  roomHeard = chat.onRoom(room, () => void loadCharacters(room));
+  // Only while it's on, and once for a burst (people joining at once).
+  let soon: ReturnType<typeof setTimeout> | undefined;
+  const unheard = chat.onRoom(room, () => {
+    if (state?.room !== room || state.phase !== "on") return;
+    clearTimeout(soon);
+    soon = setTimeout(() => void loadCharacters(room), ROOM_RELOAD_MS);
+  });
+  roomHeard = () => {
+    clearTimeout(soon);
+    unheard();
+  };
   state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], asking: false, voices: voicesKept(), bannerSeen: false };
   tell();
   const latest = () => attempt === attempts && state !== null;
