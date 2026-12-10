@@ -674,9 +674,9 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
     if (await call("review", { event, body: body.trim() || undefined }, "couldn't review")) setReviewing(null);
   };
   const files: ReviewSource = {
-    files: async () => {
+    files: async (since) => {
       try {
-        const res = await client.request("POST", `/api/blocks/${id}/call/files`, {});
+        const res = await client.request("POST", `/api/blocks/${id}/call/files`, since ? { since } : {});
         const j = await res.json<PrFiles & { error?: string }>();
         return res.ok ? j : (j.error ?? `couldn't read them (${res.status})`);
       } catch {
@@ -700,6 +700,7 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
     viewed: s?.viewed ?? [],
     view: mayWrite ? (path, sha, on) => client.api(`/api/blocks/${id}/call/viewed`, { path, sha, on }, "couldn't mark it") : undefined,
     keysWhen: inBlock(id),
+    lastReview: lastReviewed(s),
   };
   // UI audit #178, #196, #427, Arugula #1629: Merge opens a sheet of the
   // ways the repository allows; picking one doesn't merge, its Confirm
@@ -846,6 +847,17 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
 }
 
 /** Whether focus is in this block, for its keys. */
+/** The commit of the reader's last review of the PR, when the head has
+ * moved on since (Arugula #1789): what "Since your review" compares from. */
+function lastReviewed(s: ForgeState | null): string | undefined {
+  const me = s?.me?.toLowerCase();
+  const pr = s?.pr;
+  if (!me || !pr) return undefined;
+  const mine = pr.reviews.filter((r) => r.author?.toLowerCase() === me && r.commit).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  const commit = mine.at(-1)?.commit ?? undefined;
+  return commit && commit !== pr.item.head.sha ? commit : undefined;
+}
+
 const inBlock = (id: PaneId) => () => !!document.activeElement?.closest(`[data-forge-block="${id}"]`);
 
 /** Merge's sheet (#427, Arugula #1629): the ways the repository allows,

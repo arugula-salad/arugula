@@ -22,8 +22,10 @@ import { Sheet } from "../../shared/kit/sheet";
 
 /** Where a PR's review is read and held: the forge block's methods. */
 export interface ReviewSource {
-  /** The PR's files, or why they can't be read. */
-  files: () => Promise<PrFiles | string>;
+  /** The PR's files, or why they can't be read; `since` a commit, what changed from it to the head. */
+  files: (since?: string) => Promise<PrFiles | string>;
+  /** The commit of the reader's last review, when the PR has moved on since (Arugula #1789). */
+  lastReview?: string;
   pending: Pending[];
   /** Hold a comment; none: it can't be commented on here. */
   add?: (c: LineComment) => Promise<boolean>;
@@ -90,16 +92,33 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
     setShut(next);
   };
   const loadThreads = () => void src.threads?.().then((t) => setThreads(typeof t === "string" ? t : threadsOf(t.comments)));
+  // Arugula #1789: all of it, or only what changed since your last review,
+  // read to look at (no comments, threads or Viewed: its lines are another diff's).
+  const [since, setSince] = useState(false);
+  const live = !since;
   const load = () => {
     setRead(null);
-    void src.files().then((r) => {
+    void src.files(since ? src.lastReview : undefined).then((r) => {
       setRead(r);
       // A short PR opens whole, but for what's viewed (Arugula #1789).
-      if (typeof r !== "string" && r.files.length <= 3) setOpen(new Set(r.files.filter((f) => !isViewed(f, src.viewed)).map((f) => f.path)));
+      if (typeof r !== "string" && r.files.length <= 3) setOpen(new Set(r.files.filter((f) => since || !isViewed(f, src.viewed)).map((f) => f.path)));
     });
     loadThreads();
   };
-  useEffect(load, []);
+  useEffect(load, [since]);
+  const scope = src.lastReview && (
+    <div class="diff-note" data-files-scope>
+      <Choice
+        label="Which changes"
+        options={[
+          { id: "all", label: "All changes" },
+          { id: "since", label: "Since your review" },
+        ]}
+        value={since ? "since" : "all"}
+        onChange={(v) => setSince(v === "since")}
+      />
+    </div>
+  );
   // Arugula #1789: j and k (the keymap's next and previous) move to the
   // next or previous file not yet viewed, in the order drawn, opening it.
   const box = useRef<HTMLElement>(null);
@@ -121,8 +140,20 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
   };
   useBindings(src.keysWhen && read && typeof read !== "string" ? [{ ...control("forge.next-file"), when: src.keysWhen, run: () => step(1) }, { ...control("forge.prev-file"), when: src.keysWhen, run: () => step(-1) }] : [], [read, open, shut, src.viewed]);
   if (read === null) return <BlockLoading what="the changed files" />;
-  if (typeof read === "string") return <BlockError title="Can't read the changed files" detail={read} retry={load} inline />;
-  if (!read.files.length) return <EmptyState title="No files changed." why="The pull request changes nothing yet." />;
+  if (typeof read === "string")
+    return (
+      <>
+        {scope}
+        <BlockError title="Can't read the changed files" detail={read} retry={load} inline />
+      </>
+    );
+  if (!read.files.length)
+    return (
+      <>
+        {scope}
+        {since ? <EmptyState title="Nothing changed since your review." why="Its head has moved, but no file differs." /> : <EmptyState title="No files changed." why="The pull request changes nothing yet." />}
+      </>
+    );
   const toggle = (path: string) => {
     const next = new Set(open);
     if (!next.delete(path)) next.add(path);
@@ -191,11 +222,11 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
   /** One changed file: its row, and open, its hunks with their threads and comments. */
   const fileRow = (pf: PrFile, grouped: boolean) => {
     const f = { ...asDiff(pf), open: open.has(pf.path) };
-    const mine = src.pending.filter((p) => p.path === f.path);
-    const theirs = all.filter((t) => t.root.path === f.path);
+    const mine = live ? src.pending.filter((p) => p.path === f.path) : [];
+    const theirs = live ? all.filter((t) => t.root.path === f.path) : [];
     const outdated = theirs.filter((t) => t.root.line == null);
     const slash = f.path.lastIndexOf("/");
-    const seen = isViewed(pf, src.viewed);
+    const seen = live && isViewed(pf, src.viewed);
     // Viewed (Arugula #1789): marked, it folds; a push that changes it lets go.
     const mark = async (on: boolean) => {
       if (!src.view || !pf.sha || !(await src.view(pf.path, pf.sha, on))) return;
@@ -221,7 +252,7 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
           <span class="adds">+{f.add}</span>
           <span class="dels">−{f.del}</span>
         </button>
-        {(f.open || seen) && src.view && pf.sha && (
+        {live && (f.open || seen) && src.view && pf.sha && (
           <div class="diff-file-acts">
             <button class="link" data-file-view={seen ? "off" : "on"} onClick={() => void mark(!seen)}>
               {seen ? "Not viewed" : "Mark viewed"}
@@ -233,7 +264,7 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
             f={f}
             can={false}
             gutter={
-              src.add
+              src.add && live
                 ? (l) =>
                     l[0] === "\\" || (f.status === "deleted" && l[0] !== "-")
                       ? undefined
@@ -298,9 +329,10 @@ export function PrFilesTab({ src }: { src: ReviewSource }) {
   };
   // Arugula #1789: grouped by directory, each folding, when it spans more than one.
   const groups = byDir(read.files);
-  const viewedCount = read.files.filter((f) => isViewed(f, src.viewed)).length;
+  const viewedCount = live ? read.files.filter((f) => isViewed(f, src.viewed)).length : 0;
   return (
-    <section class="pr-files" data-pr-files ref={box}>
+    <section class="pr-files" data-pr-files data-files-since={since ? "" : undefined} ref={box}>
+      {scope}
       {viewedCount > 0 && <div class="diff-note" data-files-viewed>{`${viewedCount} of ${read.files.length} files viewed`}</div>}
       {groups.length > 1
         ? groups.map((g) => (

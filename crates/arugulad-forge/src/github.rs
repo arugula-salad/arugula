@@ -211,6 +211,10 @@ impl Adapter for Github {
         Box::pin(Github::pr_files(self, repo, number))
     }
 
+    fn compare<'a>(&'a self, repo: &'a str, from: &'a str, to: &'a str) -> BoxFuture<'a, Result<PrFiles, Error>> {
+        Box::pin(Github::compare_files(self, repo, from, to))
+    }
+
     fn review_comments<'a>(&'a self, repo: &'a str, number: u64) -> BoxFuture<'a, Result<ReviewThreads, Error>> {
         Box::pin(Github::review_comments(self, repo, number))
     }
