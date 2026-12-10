@@ -513,7 +513,8 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
 /// running the board's lead (the asker, by `session` `me`), and asking again
 /// for the same card does nothing more; a session that isn't running is
 /// said so. A restart is the same card with a new session: the old lead's
-/// schedules move to it, and the old lead is told it no longer leads.
+/// schedules for the board move to it, its others stay its own (Arugula
+/// #2073), and the old lead is told it no longer leads.
 #[test]
 fn lead_this_board_makes_a_running_session_the_lead_and_a_new_one_takes_the_old_leads_schedules() {
     let f = Fake::default();
@@ -544,14 +545,20 @@ fn lead_this_board_makes_a_running_session_the_lead_and_a_new_one_takes_the_old_
     let state = state.lock().unwrap().clone();
     d.wait_for("the daemon on the relay", || f.said.lock().unwrap().iter().any(|v| v["t"] == "ops"));
 
-    // The feedback session: an agent block that runs now, with a schedule.
+    // The feedback session: an agent block that runs now, with a schedule
+    // for the board and one of its own, as a chief of staff's stand-up.
     let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": tmp, "title": "Feedback",
         "prompt": "hello" });
     let feedback = d.open_with(json!({ "type": "agent", "config": config }));
     d.wait(feedback, "idle");
     let mcp = Mcp::bridge(&d, Some(feedback));
-    mcp.call("watch", json!({ "kind": "schedule", "cron": "47 8 * * *", "tz": "America/New_York", "prompt": "Triage the new feedback" }))
+    mcp.call("watch", json!({ "kind": "schedule", "cron": "47 8 * * *", "tz": "America/New_York", "prompt": "Triage the new feedback", "board": BOARD }))
         .unwrap();
+    mcp.call(
+        "watch",
+        json!({ "kind": "schedule", "cron": "0 9 * * mon", "tz": "America/New_York", "prompt": "The weekly stand-up" }),
+    )
+    .unwrap();
 
     // It asks to lead the board itself: one card, naming it.
     mcp.call(
@@ -599,18 +606,22 @@ fn lead_this_board_makes_a_running_session_the_lead_and_a_new_one_takes_the_old_
     assert_eq!(a["answer"], "failed", "{a}");
     assert!(a["error"].as_str().unwrap().contains("Nobody isn't running on"), "{a}");
 
-    // A restart: a new session leads, the old lead's schedule is its, and
-    // the old lead is told.
+    // A restart: a new session leads, the old lead's schedule for the board
+    // is its, the stand-up stays the old lead's, and the old lead is told.
     let a = approve("lead-4", "prp_2", Some("new"));
     assert_eq!(a["answer"], "approved", "{a}");
     let said = a["said"].as_str().unwrap();
     assert!(said.starts_with("started the board's lead"), "{a}");
-    assert!(said.contains("Feedback's 1 schedule moved to it"), "{a}");
+    assert!(said.contains("Feedback's 1 schedule for the board moved to it"), "{a}");
     let leads = f.leads.lock().unwrap().clone();
     assert_eq!(leads.last().unwrap()["session"], "Lead · Launch", "{leads:?}");
     let kept: Value = serde_json::from_slice(&std::fs::read(state.join("schedules.json")).unwrap()).unwrap();
-    assert_eq!(kept[0]["session_name"], "Lead · Launch", "{kept}");
+    let whose =
+        |prompt: &str| kept.as_array().unwrap().iter().find(|s| s["prompt"] == prompt).unwrap()["session_name"].clone();
+    assert_eq!(whose("Triage the new feedback"), "Lead · Launch", "{kept}");
+    assert_eq!(whose("The weekly stand-up"), "Feedback", "{kept}");
     d.wait_for("the old lead hears it", || prompts(&d, feedback).contains("You no longer lead it"));
+    assert!(prompts(&d, feedback).contains("your others stay yours"));
 
     drop(mcp);
     drop(d);

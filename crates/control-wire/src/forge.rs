@@ -687,7 +687,8 @@ pub struct AskApproved {
     pub board: Option<String>,
     /// `run_board` (Arugula #1829): the session running here that leads
     /// the board, by name, instead of a new one. None: a new lead, and the
-    /// board's lead before, if it ran here, hands its schedules over.
+    /// board's lead before, if it ran here, hands over its schedules for
+    /// the board.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_session: Option<String>,
     /// `run_board`: the board's title, for its lead's block.
