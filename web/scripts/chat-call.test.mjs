@@ -107,6 +107,17 @@ test("a proposal that was there already says where, and a made or dismissed one 
   assert.equal(alreadyLine({ kind: "issue" }), null);
 });
 
+test("a proposal tracked apart from the call says so, and a point links its ask or its record (Arugula #2127)", async () => {
+  const { alreadyLine, pointLinkWords } = await import("../src/shared/chat/call-summary-words.ts");
+  const done = { made: true, by: "", name: "", at: 1, item: "#224", already: true, tracked: true };
+  assert.equal(alreadyLine({ kind: "issue", done }), "Already tracked: #224");
+  assert.equal(alreadyLine({ kind: "ask", done: { ...done, item: "#230" } }), "Already tracked: #230");
+  assert.equal(pointLinkWords("questions", { kind: "ask" }), "asked on: ");
+  assert.equal(pointLinkWords("questions", { kind: "answer" }), "answered: ");
+  assert.equal(pointLinkWords("questions", { kind: "issue" }), "answered: ");
+  assert.equal(pointLinkWords("decided", { kind: "issue" }), "");
+});
+
 test("a proposal is made only where control says the reader may, else as before (Arugula #2067)", async () => {
   const { makes } = await import("../src/shared/chat/call-summary-words.ts");
   const dm = { kind: "dm", target: null };
