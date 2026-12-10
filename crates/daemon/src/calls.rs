@@ -47,8 +47,8 @@ use std::{
 
 use arugula_control_wire::{
     chat::{
-        CallTranscriberAsk, CallTranscript, ChatCallTicket, ChatPosted, TranscriptItem, agent_room_call,
-        agent_room_call_transcriber, agent_room_call_transcript,
+        CallCharacterOff, CallTranscriberAsk, CallTranscript, ChatCallTicket, ChatPosted, TranscriptItem,
+        agent_room_call, agent_room_call_character, agent_room_call_transcriber, agent_room_call_transcript,
     },
     forge::{CallStopAsk, CallTalkAsk, CallTranscribeAsk, CallVoiceAsk, OpAnswer},
 };
@@ -236,7 +236,9 @@ fn spawn(app: &Arc<App>, uv: PathBuf, state: PathBuf, ask: CallTranscribeAsk, mu
             // A talker asked for that it never got to: said in the call.
             while let Ok(d) = rx.try_recv() {
                 if let Down::Talk(talk) = d {
-                    tell_failed(&app, &room, talk.1, format!("its call worker didn't start: {e}"));
+                    let (ask, c) = *talk;
+                    let off = CallCharacterOff { lease: ask.lease, character: ask.character };
+                    tell_failed(&app, &room, off, c, format!("its call worker didn't start: {e}"));
                 }
             }
         }
@@ -322,16 +324,28 @@ async fn checked(check: impl Future<Output = Result<(), String>>, wait: Duration
 }
 
 /// Tell the person, in `room`'s call, that `c`'s talker couldn't join, and
-/// `why`: never only a log line (Arugula #2088).
-fn tell_failed(app: &Arc<App>, room: &str, c: Character, why: String) {
+/// `why`: never only a log line (Arugula #2088). Control is told first,
+/// under the call's lease as it is now (`off`), so the call bar shows the
+/// character off and offers Add again (Arugula #2090).
+fn tell_failed(app: &Arc<App>, room: &str, off: CallCharacterOff, c: Character, why: String) {
     tracing::warn!("call talker for {room}: {why}");
     let (app, room) = (app.clone(), room.to_owned());
     crate::task::spawn(async move {
+        let (method, path, body) = character_off(&room, &off);
+        if let Err(e) = app.control.cloud(method, &path, Some(&body)).await {
+            tracing::warn!("call talker for {room}: taking it off the call: {}", said(&e));
+        }
         let (Some(talkers), Some(owner)) = (TALKERS.get(), app.control.account()) else { return };
         if let Err(e) = talkers.failed(&app, &c, &owner, &room, &why).await {
             tracing::warn!("call talker for {room}: saying it couldn't join: {e}");
         }
     });
+}
+
+/// The call to control that takes `off`'s character off `room`'s call,
+/// with this machine's own credential, as the lease's holder.
+fn character_off(room: &str, off: &CallCharacterOff) -> (reqwest::Method, String, Value) {
+    (reqwest::Method::DELETE, agent_room_call_character(room), serde_json::to_value(off).unwrap_or_default())
 }
 
 /// Why a character can't join, after control's "… can't join the call: ".
@@ -707,9 +721,9 @@ async fn run(
     let mut people: Vec<Value> = Vec::new();
     let mut talker: Option<On> = None;
     let mut talk_n = 0u64;
-    // The character last asked on, to say so in the call if it can't
-    // join (Arugula #2088).
-    let mut asked: Option<Character> = None;
+    // The character last asked on, and control's key for it, to say so
+    // in the call if it can't join (Arugula #2088, #2090).
+    let mut asked: Option<(Character, String)> = None;
     let (back, mut came) = mpsc::unbounded_channel();
     // Its hand-offs' threads being watched for a reply: let go when the
     // talker leaves, so a reply is never said by the next one.
@@ -733,8 +747,9 @@ async fn run(
                     Ok(Said::TalkerFailed { error }) => {
                         talker = None;
                         watching.drain(..).for_each(|w| w.abort());
-                        if let Some(c) = asked.take() {
-                            tell_failed(app, room, c, error);
+                        if let Some((c, key)) = asked.take() {
+                            let off = CallCharacterOff { lease: lease.clone(), character: key };
+                            tell_failed(app, room, off, c, error);
                         }
                     }
                     Ok(Said::People { people: p }) => people = p,
@@ -788,7 +803,7 @@ async fn run(
                 Some(Down::Talk(talk)) => {
                     talk_n += 1;
                     let (ask, c) = *talk;
-                    asked = Some(c.clone());
+                    asked = Some((c.clone(), ask.character.clone()));
                     bring_on(talk_n, &back, begin_owned(app.clone(), ask, c, people.clone()));
                 }
                 Some(Down::Quiet) => {
@@ -817,8 +832,9 @@ async fn run(
                     tell_worker = Some(msg);
                 }
                 Came::Failed(why) => {
-                    if let Some(c) = asked.take() {
-                        tell_failed(app, room, c, why);
+                    if let Some((c, key)) = asked.take() {
+                        let off = CallCharacterOff { lease: lease.clone(), character: key };
+                        tell_failed(app, room, off, c, why);
                     }
                 }
                 Came::Stale => {}
@@ -852,8 +868,9 @@ async fn run(
     }
     watching.drain(..).for_each(|w| w.abort());
     // A talker asked for and never on, with people still on the call.
-    if let Some(c) = asked.take().filter(|_| stopping.is_none() && !over) {
-        tell_failed(app, room, c, "its call worker stopped before it could join".into());
+    if let Some((c, key)) = asked.take().filter(|_| stopping.is_none() && !over) {
+        let off = CallCharacterOff { lease: lease.clone(), character: key };
+        tell_failed(app, room, off, c, "its call worker stopped before it could join".into());
     }
     let items = batch.take();
     let _ = child.start_kill();
@@ -1376,5 +1393,17 @@ mod tests {
             serde_json::from_str(r#"{"type":"talker.failed","error":"the talker didn't join: x"}"#).unwrap();
         assert!(matches!(said, Said::TalkerFailed { error } if error.contains("didn't join")));
         assert!(SCRIPT.contains(r#"{"type": "talker.failed""#), "the worker says talker.failed");
+    }
+
+    /// A talker that couldn't join is taken off the call in control, under
+    /// the lease and by the key control asked it on, so the bar offers Add
+    /// again (Arugula #2090).
+    #[test]
+    fn a_late_failure_takes_the_character_off() {
+        let off = CallCharacterOff { lease: "cwk_2".into(), character: "chr_1".into() };
+        let (method, path, body) = character_off("ch_general", &off);
+        assert_eq!(method, reqwest::Method::DELETE);
+        assert_eq!(path, "/api/daemon/chat/rooms/ch_general/call/character");
+        assert_eq!(body, json!({ "lease": "cwk_2", "character": "chr_1" }));
     }
 }

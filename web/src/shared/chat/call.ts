@@ -35,7 +35,7 @@
 // This browser remembers it, for every call.
 
 import type { Participant, RemoteTrack, Room } from "livekit-client";
-import { call as controlCall } from "../chat-store";
+import { chat, call as controlCall } from "../chat-store";
 import { macMicAccess } from "../desktop";
 import type { CallCharacter, CallCharacters, ChatCallTicket } from "../proto";
 import { endedWords, macMicWords, micWords, pausedBy, peopleOf, pttPacket, whoseJoin, withLine, type CallJoin, type CallLine, type CallPerson, type CallTranscriber } from "./call-people.ts";
@@ -126,6 +126,9 @@ const set = (next: Partial<CallState>) => {
   tell();
 };
 
+/** Stops hearing that the call's room changed. */
+let roomHeard: (() => void) | null = null;
+
 /** The call on this page, or null. */
 export const currentCall = (): CallState | null => state;
 
@@ -139,6 +142,9 @@ export async function joinCall(room: string): Promise<void> {
   if (state && state.room === room && state.phase !== "ended") return;
   await leaveCall();
   const attempt = ++attempts;
+  // A character that couldn't join is taken off in control, which says
+  // the room changed: the bar reads its characters again (Arugula #2090).
+  roomHeard = chat.onRoom(room, () => void loadCharacters(room));
   state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], asking: false, voices: voicesKept(), bannerSeen: false };
   tell();
   const latest = () => attempt === attempts && state !== null;
@@ -278,6 +284,8 @@ export async function joinCall(room: string): Promise<void> {
 /** Leave the call (nothing if there's none). */
 export async function leaveCall(): Promise<void> {
   attempts++;
+  roomHeard?.();
+  roomHeard = null;
   const was = live;
   live = null;
   state = null;
