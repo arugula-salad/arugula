@@ -376,6 +376,24 @@ test.describe("codex", () => {
       rmSync(lock, { force: true });
     }
   });
+
+  // #2080: the daemon's answer when its shell can't find `codex` (its own
+  // test runs the shell); the row says so, and no tab opens.
+  test("one whose program isn't installed says how to get it, and opens no tab", async ({ page }) => {
+    const { id } = seedCodex("egret");
+    await reset(page);
+    const [term] = await panes(page);
+    const said = 'Codex isn\'t installed on this machine. Install it with "npm install -g @openai/codex", then continue here.';
+    await page.route("**/api/conversations/continue", (r) =>
+      r.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: said }) }),
+    );
+    await menu(page, paneEl(page, term), "Your work…");
+    const row = picker(page).locator(`[data-conversation="${id}"]`);
+    await row.click();
+    await row.locator("[data-continue-here]").click();
+    await expect(row.locator("[data-move-refused]")).toHaveText(said);
+    expect(await panes(page)).toEqual([term]);
+  });
 });
 
 test.describe("phone", () => {
