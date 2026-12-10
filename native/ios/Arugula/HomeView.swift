@@ -449,6 +449,10 @@ struct TabHeading: ViewModifier {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal)
+                // The bell's count sits 4pt above the bell (InboxBell): room
+                // for it, or Home's pager (in a team's project) cuts its top
+                // off (Arugula #2114).
+                .padding(.top, InboxBell.overhang)
                 .padding(.bottom, 10)
                 .background(Palette.void)
             }
