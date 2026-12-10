@@ -46,6 +46,7 @@ import { sessionPins } from "./session-pins-store";
 import { ThreadState } from "./chat/thread-state";
 import type { ChatTag, TaggedPost } from "./chat/tags";
 import { burstOf, typingBody, Warming } from "./chat/warm";
+import { gapOf, plan, type Ran } from "./chat/catch-up";
 
 /** A refusal from control's chat API: its status, and `reason`
  * (`chat_off`, or `maintenance` for a window that outlasted the wait,
@@ -97,6 +98,12 @@ export interface PaneQuote {
 /** Room ids as control makes them (`ch_`, `dm_`, `th_` and 16 hex), and
  * any later prefix of the same shape (an archive's). */
 export const ROOM_ID = /^[a-z]{2}_[0-9a-f]{8,32}$/;
+
+/** Who hears an object change: whether a catch-up reads it again too. */
+interface Heeder {
+  fn: () => void;
+  catchUp: boolean;
+}
 
 export class ChatStore {
   /** Whether chat is on for this account: null until control has said. */
@@ -178,17 +185,35 @@ export class ChatStore {
 
   /** Who wants to hear that what an object's thread is on changed (M203:
    * a native issue), or that an agent session changed (M257), by its id. */
-  private objects = new Map<string, Set<() => void>>();
+  private objects = new Map<string, Set<Heeder>>();
+  /** Who reads again only when the stream comes back after missing what
+   * might have (`onCatchUp`). */
+  private catchUps = new Set<Heeder>();
 
-  /** Call `fn` when what `target`'s thread is on changes, or the stream
-   * comes back after missing what might have. A `target` ending in `*` is
-   * any object whose id starts with the rest (`brd_*`: any board). */
-  onObject(target: string, fn: () => void): () => void {
-    const fns = this.objects.get(target) ?? new Set<() => void>();
-    this.objects.set(target, fns.add(fn));
+  /** Call `fn` when what `target`'s thread is on changes, or (unless
+   * `catchUp` is false) the stream comes back after missing what might
+   * have. A `target` ending in `*` is any object whose id starts with the
+   * rest (`brd_*`: any board). */
+  onObject(target: string, fn: () => void, catchUp = true): () => void {
+    const h = { fn, catchUp };
+    const hs = this.objects.get(target) ?? new Set<Heeder>();
+    this.objects.set(target, hs.add(h));
     return () => {
-      fns.delete(fn);
-      if (!fns.size) this.objects.delete(target);
+      hs.delete(h);
+      this.owed.delete(h);
+      if (!hs.size) this.objects.delete(target);
+    };
+  }
+
+  /** Call `fn` when the stream comes back after missing what might have:
+   * for a page that reads many objects in one read (the Overview's boards),
+   * which then hears each with `onObject(id, fn, false)`. */
+  onCatchUp(fn: () => void): () => void {
+    const h = { fn, catchUp: true };
+    this.catchUps.add(h);
+    return () => {
+      this.catchUps.delete(h);
+      this.owed.delete(h);
     };
   }
 
@@ -199,9 +224,93 @@ export class ChatStore {
     return this.onObject(room, fn);
   }
 
-  private objectChanged(target?: string) {
-    const hit = (t: string) => target === undefined || t === target || (t.endsWith("*") && target.startsWith(t.slice(0, -1)));
-    for (const [t, fns] of this.objects) if (hit(t)) fns.forEach((fn) => fn());
+  private objectChanged(target: string) {
+    const hit = (t: string) => t === target || (t.endsWith("*") && target.startsWith(t.slice(0, -1)));
+    for (const [t, hs] of this.objects)
+      if (hit(t))
+        for (const h of hs) {
+          // Read now: a catch-up owes it nothing more.
+          this.owed.delete(h);
+          h.fn();
+        }
+  }
+
+  // ---- catching up (Arugula #2109)
+
+  /** The last catch-up, and the next one's timer while it waits. */
+  private ran: Ran | null = null;
+  private catchUpTimer: number | undefined;
+  private catchUpResync = false;
+  /** What a catch-up has yet to read again, and the timer of the next. */
+  private owed = new Set<Heeder>();
+  private paying: number | undefined;
+
+  /** Catch up with what the stream may have missed (`resync` says it did):
+   * once, however many ask while it waits, and later each time it's asked
+   * again soon (`plan`), so a stream that keeps lagging can't make the page
+   * re-read everything over and over. */
+  private catchUp(resync: boolean) {
+    this.catchUpResync ||= resync;
+    if (this.catchUpTimer !== undefined) return;
+    const now = Date.now();
+    const next = plan(now, this.ran);
+    this.catchUpTimer = window.setTimeout(() => {
+      this.catchUpTimer = undefined;
+      this.ran = { at: Date.now(), wait: next.wait };
+      const resync = this.catchUpResync;
+      this.catchUpResync = false;
+      this.caughtUp(resync);
+    }, next.at - now);
+  }
+
+  /** What's on the page, read again: the room list, the rooms shown (whole
+   * after a `resync`, else what's come since), their pins and open threads,
+   * and every object a view shows, a few at a time (`payOwed`). Rooms not
+   * shown are read when they're next read. */
+  private caughtUp(resync: boolean) {
+    const shown = new Set(this.open.values());
+    // Chat off but for the reader's home (Arugula #1935): only its rooms.
+    const home = this.on === false;
+    this.roomsSoon();
+    if (!home) {
+      void this.loadSaved();
+      void this.loadSidebar();
+      sessionPins.heard();
+    }
+    const pins = [...this.pinned.keys()].filter((r) => shown.has(r));
+    this.pinned.clear();
+    if (resync) {
+      this.detail.clear();
+      this.threads.clear();
+    } else this.threads.reloadAll();
+    // The rooms shown read again now; the rest when something next reads
+    // them (kept meanwhile: a view that loaded one may still show it).
+    for (const r of this.loaded.keys()) this.stale.set(r, resync || this.stale.get(r) === true);
+    for (const r of shown) this.freshen(r);
+    for (const r of this.loading()) this.again.add(r);
+    for (const r of pins) void this.loadPins(r);
+    // A home's stream tells of objects too (layouts, its sessions).
+    for (const hs of this.objects.values()) for (const h of hs) if (h.catchUp) this.owed.add(h);
+    for (const h of this.catchUps) this.owed.add(h);
+    this.payOwed();
+    this.emit();
+  }
+
+  /** Read again what a catch-up owes, one at a time, over a few seconds;
+   * none while the page is hidden: it goes on when it's shown. */
+  private payOwed() {
+    if (this.paying !== undefined) return;
+    const gap = gapOf(this.owed.size);
+    const next = () => {
+      this.paying = undefined;
+      if (document.visibilityState === "hidden") return;
+      const [h] = this.owed;
+      if (!h) return;
+      this.owed.delete(h);
+      h.fn();
+      if (this.owed.size) this.paying = window.setTimeout(next, gap);
+    };
+    next();
   }
 
   private emit() {
@@ -217,7 +326,10 @@ export class ChatStore {
     if (this.started) return;
     this.started = true;
     void this.check();
-    addEventListener("visibilitychange", () => this.tellOpen());
+    addEventListener("visibilitychange", () => {
+      this.tellOpen();
+      this.payOwed();
+    });
   }
 
   /** Ask control whether chat is on (and load the rooms if it is). */
@@ -264,7 +376,9 @@ export class ChatStore {
       this.saved = null;
       this.held.clear();
       this.loaded.clear();
+      this.stale.clear();
       this.detail.clear();
+      this.owed.clear();
       presence.stop();
     }
     this.rooms = home ?? [];
@@ -351,7 +465,8 @@ export class ChatStore {
       } catch {
         return;
       }
-      this.heard(ev);
+      // The id the stream last sent, which it resumes from (`hello`).
+      this.heard(ev, e.lastEventId);
     };
     es.onerror = () => {
       // EventSource reconnects by itself (with Last-Event-ID); a refusal
@@ -365,28 +480,18 @@ export class ChatStore {
     };
   }
 
-  private heard(ev: ChatLive) {
+  private heard(ev: ChatLive, lastId = "") {
     switch (ev.type) {
       case "hello":
         this.stream = ev.stream;
         this.tellOpen(true);
-        // Chat off but for the reader's home (Arugula #1935): only its rooms.
-        if (this.on === false) {
-          this.roomsSoon();
-          for (const room of this.loaded.keys()) void this.newer(room);
-          for (const room of this.loading()) this.again.add(room);
-          return;
-        }
-        void this.loadSaved();
-        // Anything missed while there was no stream.
-        this.roomsSoon();
-        void this.loadSidebar();
-        sessionPins.heard();
-        for (const room of this.loaded.keys()) void this.newer(room);
-        for (const room of this.loading()) this.again.add(room);
-        for (const room of this.pinned.keys()) void this.loadPins(room);
-        this.threads.reloadAll();
-        this.objectChanged();
+        // Back after a drop with the id it last sent (`Last-Event-ID`):
+        // control sends what was missed next, or `resync` if it can't, so
+        // nothing is read again here (Arugula #2109).
+        if (lastId) return;
+        // A new stream: anything missed while there was none (and Saved,
+        // read first here).
+        this.catchUp(false);
         return;
       case "object":
         this.objectChanged(ev.target);
@@ -463,23 +568,11 @@ export class ChatStore {
         this.typers.set(`${ev.room} ${ev.account}`, { ...ev, until: Date.now() + TYPING_MS });
         this.emit();
         return;
-      case "resync": {
-        void this.loadSaved();
+      case "resync":
         this.typers.clear();
-        this.threads.clear();
-        this.objectChanged();
-        // The rooms shown read again: a view loads its room only when it
-        // opens it, so one cleared here would say "Loading…" for good.
-        const shown = new Set([...this.loaded.keys()].filter((r) => [...this.open.values()].includes(r)));
-        this.loaded.clear();
-        this.detail.clear();
-        this.pinned.clear();
-        this.roomsSoon();
-        void this.loadSidebar();
-        for (const r of shown) void this.load(r).then(() => this.emit());
+        this.catchUp(true);
         this.emit();
         return;
-      }
     }
   }
 
@@ -816,12 +909,17 @@ export class ChatStore {
   // ---- messages
 
   messages(id: string): Loaded | undefined {
+    this.freshen(id);
     return this.loaded.get(id);
   }
 
-  /** The newest page of a room, once (later ones come by the stream). */
-  load(id: string): Promise<void> {
-    if (this.loaded.has(id)) return Promise.resolve();
+  /** The newest page of a room, once (later ones come by the stream);
+   * with `whole`, again, in place of what's loaded. */
+  load(id: string, whole = false): Promise<void> {
+    if (this.loaded.has(id) && !whole) {
+      this.freshen(id);
+      return Promise.resolve();
+    }
     return this.once(`load:${id}`, async () => {
       const r = await call<ChatMessages>("GET", `/api/chat/rooms/${enc(id)}/messages`);
       this.loaded.set(id, { list: r.messages, older: r.more });
@@ -829,6 +927,18 @@ export class ChatStore {
       // Told of a message while this was out: what's come since.
       if (this.again.delete(id)) void this.newer(id);
     });
+  }
+
+  /** Rooms loaded before a catch-up, read again when something next reads
+   * them: whole (`true`, after a `resync`: what was missed may be edits),
+   * or what's come since. */
+  private stale = new Map<string, boolean>();
+
+  private freshen(id: string) {
+    const whole = this.stale.get(id);
+    if (whole === undefined) return;
+    this.stale.delete(id);
+    void (whole ? this.load(id, true).then(() => this.emit(), () => {}) : this.newer(id));
   }
 
   /** The rooms whose first read is out. */

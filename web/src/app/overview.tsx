@@ -252,7 +252,10 @@ function useBoardViews(project: string, refocus: number): { views: BoardView[] |
         },
         () => {},
       );
-    const offs = ids.map((id) => chat.onObject(id, () => void again(id)));
+    // Each board read again when it changes; after the stream missed what
+    // might have, all of them in the one read (Arugula #2109).
+    const offs = ids.map((id) => chat.onObject(id, () => void again(id), false));
+    offs.push(chat.onCatchUp(() => (eachNow.current ? ids.forEach((id) => void again(id)) : whole.current())));
     if (each && list !== null) {
       // Together, as the one read paints them.
       void Promise.all(
