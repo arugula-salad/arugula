@@ -51,7 +51,7 @@ use crate::{
     provider::Provider,
     store::{PaneLog, PaneMeta, Saved, StateDir, now_ms},
 };
-use arugula_core::{Intent, Mux, Role};
+use arugula_core::{Intent, Mux, OptionScope, Role};
 use arugula_proto::{
     Action, Activity, Attention, BlockType, ClientId, ClientMsg, Driver, Event, EventKind, Machine, MachineId,
     MachineState, Owner, PaneId, Policy, Presence, Reason, ReasonKind, ServerMsg, SessionId, TabId, WorkKind,
@@ -880,9 +880,23 @@ pub fn start(
         card_of: HashMap::new(),
     };
     if !d.restore(kept) {
-        // Something to attach to on first start.
-        if let Err(e) = d.intent(None, Intent::NewSession { name: None, from_pane: None, project: None }) {
-            warn!(error = %e, "could not create the first session");
+        // Something to attach to on first start, marked so the owner's page
+        // opens on Your work until it's used (Arugula #2074).
+        match d.intent(None, Intent::NewSession { name: None, from_pane: None, project: None }) {
+            Ok(()) => {
+                let first = d.mux.sessions.last().map(|s| s.id);
+                if let Some(s) = first {
+                    let mark = Intent::SetOption {
+                        scope: OptionScope::Session(s),
+                        name: FIRST_START.into(),
+                        value: Some("1".into()),
+                    };
+                    if let Err(e) = d.intent(None, mark) {
+                        warn!(error = %e, "could not mark the first session");
+                    }
+                }
+            }
+            Err(e) => warn!(error = %e, "could not create the first session"),
         }
     }
     d.restore_followups();
@@ -891,6 +905,11 @@ pub fn start(
     tokio::spawn(d.run(rx, notices_rx));
     MuxHandle { tx, events, access, store, provider, daemon_id, fs, shell_env, kinds, inventory }
 }
+
+/// The session option that marks the session the daemon made on its first
+/// start, until a line is entered in it (Arugula #2074): while it's the
+/// only session, the owner's page shows Your work instead of its idle shell.
+pub const FIRST_START: &str = "@first-start";
 
 /// Whether `data` is nothing but focus reports (`ESC [ I` in, `ESC [ O`
 /// out), and if so, whether the last one says focus came in. A terminal
@@ -1734,7 +1753,30 @@ impl Daemon {
     }
 
     /// Someone typed in a pane: whatever it wanted, it has their attention.
+    /// `pane`'s session is used: it loses the first start's mark
+    /// ([`FIRST_START`]), for good. Saved, but no change of its own on the
+    /// wire: a new rev here would turn the typing's delta into a whole
+    /// `State`, which released clients' fixtures don't expect. Clients see
+    /// it with the next `State`; a web client typing there already picked
+    /// the session, which unmarked it.
+    fn first_session_used(&mut self, pane: PaneId) {
+        let Some(s) = self.session_of(pane) else { return };
+        let Some(o) = self.mux.options.sessions.get_mut(&s) else { return };
+        if o.remove(FIRST_START).is_none() {
+            return;
+        }
+        if o.is_empty() {
+            self.mux.options.sessions.remove(&s);
+        }
+        self.save_due.get_or_insert_with(|| Instant::now() + SAVE_DEBOUNCE);
+    }
+
     fn input(&mut self, pane: PaneId, data: Vec<u8>, by: Option<String>) {
+        // A line entered (not a terminal's own reply, which has no Enter)
+        // is the first session used (Arugula #2074).
+        if data.contains(&b'\r') {
+            self.first_session_used(pane);
+        }
         let Some(p) = self.panes.get(&pane) else { return };
         // A window gaining or losing focus (focus reporting) isn't a turn.
         let focus = focus_report(&data);

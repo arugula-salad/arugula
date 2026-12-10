@@ -50,6 +50,7 @@ import { CloseIcon, IconButton, MoreIcon } from "../../shared/ui/icons";
 import { useSubscribe } from "../../shared/ui/hooks";
 import { conversationContinued } from "./machine-telemetry";
 import { homeOf, tilde } from "./home-path";
+import { shownProject } from "../project-view";
 
 export interface Conversation {
   id: string;
@@ -130,6 +131,19 @@ export function ConversationsLayer() {
  * first screen as a person sees it opts in with `__arugulaFirstRun`. */
 export function yourWorkHome(): boolean {
   return !navigator.webdriver || !!(window as { __arugulaFirstRun?: boolean }).__arugulaFirstRun;
+}
+
+/** The owner's machine holds nothing but the session its first start made,
+ * one idle shell nobody has used: its home is Your work, not that shell
+ * (Arugula #2074). Picking the session or its tab ends it
+ * (`Client.selectSession`), as does a line entered in it, a second pane or a
+ * second session. */
+export function firstStartHome(client: Client): boolean {
+  const state = client.state;
+  if (!state || state.roles || !yourWorkHome() || shownProject()) return false;
+  const shown = client.shownSessions();
+  if (shown.length !== 1 || shown[0].tabs.length !== 1 || !client.firstStart(shown[0].id)) return false;
+  return client.tabView(shown[0].tabs[0])?.root.type === "pane";
 }
 
 /** A folder's name: its repo, as people call it. */

@@ -20,6 +20,7 @@ import { usePlace } from "./rail";
 import { ChevronIcon } from "../../../shared/ui/icons";
 import { controlState, subscribeControlState } from "../control-state";
 import { signInForPhone } from "../phone-offer";
+import { firstStartHome } from "../conversations";
 
 export type Connection = "direct" | "relayed" | "reconnecting" | "offline" | "waking" | "asleep";
 
@@ -114,7 +115,8 @@ export function ContextHeader({
   useSubscribe((fn) => directory.subscribe(fn));
   const at = usePlace(client);
   // The session's own parts (where you are in it, Share) are the panes'.
-  const panes = at === "panes";
+  // Your work stands in for the first start's idle shell (Arugula #2074).
+  const panes = at === "panes" && !firstStartHome(client);
   const state = client.state!;
   // The shown project's only (Arugula #1347): none when it has none here.
   const shown = client.shownSessions();
