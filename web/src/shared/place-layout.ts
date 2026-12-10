@@ -20,7 +20,8 @@
 //   its pane, and closing the pane (or its tab) ends a shell the place
 //   started on your own machine and shows nowhere else. Any other shell
 //   (one picked from your machines, open in Machines or another place)
-//   only loses this view of it.
+//   only loses this view of it. A close control refuses is said once and
+//   not sent again until the record changes (Arugula #2111).
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { LayoutChange, LayoutChanged, LayoutPane, PlaceLayout } from "./proto";
@@ -29,6 +30,7 @@ import { platformFetch, refusalOf } from "./maintenance";
 import { usePlatformApi } from "./platform-api";
 import { arrangeNew, placeIn, settle, withWeights } from "./place-tree";
 import { play } from "./kit/news";
+import { RefusedCloses } from "./refused-closes";
 
 /** The place's own tab, always first (`HOME_TAB`). */
 export const HOME = "home";
@@ -238,6 +240,8 @@ export function usePlaceLayout(place: string | null, refused: (why: string) => v
   const rev = useRef(-1);
   /** The platform has no layouts yet (404): changes are this page's alone. */
   const here = useRef(false);
+  /** Closes for a gone shell that control refused (Arugula #2111). */
+  const refusedCloses = useRef(new RefusedCloses());
   const now = useRef<PlaceLayout | null>(null);
   now.current = layout;
   const machines = usePlatformApi().machinePanes;
@@ -263,6 +267,7 @@ export function usePlaceLayout(place: string | null, refused: (why: string) => v
     rev.current = -1;
     known.current = null;
     here.current = false;
+    refusedCloses.current.clear();
     setLayout(null);
     const read = () =>
       here.current
@@ -282,8 +287,8 @@ export function usePlaceLayout(place: string | null, refused: (why: string) => v
       off();
     };
   }, [place]);
-  /** Send `c`; a refusal is said unless `quiet` (a pane closed for its shell, which another page may have closed first). */
-  const send = async (c: LayoutChange, quiet = false): Promise<LayoutChanged | null> => {
+  /** Send `c`; a refusal goes to `no`, said to the person unless given. */
+  const send = async (c: LayoutChange, no: (why: string) => void = refused): Promise<LayoutChanged | null> => {
     if (!place) return null;
     if (here.current) {
       const r = applyHere(now.current ?? blank(place), c);
@@ -297,7 +302,7 @@ export function usePlaceLayout(place: string | null, refused: (why: string) => v
       take(r.layout, true);
       return r;
     } catch (e) {
-      if (!quiet) refused((e as Error).message);
+      no((e as Error).message);
       // A drag shown at once and refused: the platform's record again.
       rev.current = -1;
       void placeLayouts.read(place).then(take, () => {});
@@ -316,10 +321,17 @@ export function usePlaceLayout(place: string | null, refused: (why: string) => v
       const s = shellOf(pane);
       const has = s && machines.here(s.machine, s.pane);
       if (!s || has === null || closing.current.has(pane.id)) continue;
-      if (has) had.current.add(shellKey(s));
-      else if (had.current.delete(shellKey(s)) || Date.now() - pane.opened_at > SHELL_GRACE_MS) {
+      if (has) {
+        had.current.add(shellKey(s));
+        refusedCloses.current.forget(pane.id);
+      } else if (refusedCloses.current.has(pane.id) || had.current.delete(shellKey(s)) || Date.now() - pane.opened_at > SHELL_GRACE_MS) {
+        // Refused, and still here in the record read since (not one another page closed first): say why, once.
+        const why = rev.current >= 0 ? refusedCloses.current.toSay(pane.id) : null;
+        if (why) refused(why);
+        if (!refusedCloses.current.may(pane.id, l.rev)) continue;
         closing.current.add(pane.id);
-        void send({ op: "close", pane: pane.id }, true).finally(() => closing.current.delete(pane.id));
+        const at = l.rev;
+        void send({ op: "close", pane: pane.id }, (why) => refusedCloses.current.refused(pane.id, at, why)).finally(() => closing.current.delete(pane.id));
       }
     }
   };
