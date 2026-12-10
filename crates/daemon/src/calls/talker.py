@@ -201,6 +201,10 @@ KOKORO_REPO = "prince-canuma/Kokoro-82M"
 # and each voice as its own file.
 KOKORO_ONNX_REPO = "onnx-community/Kokoro-82M-v1.0-ONNX"
 KOKORO_ONNX_MODEL = "onnx/model.onnx"
+# Its most CPU threads (#2104). ONNX Runtime's default is one per CPU, and
+# a clause is too short to share out: in an 8-CPU Linux VM, 4 threads made
+# a 4-word clause in 301 ms against 374 ms, and 16 took 743 ms.
+KOKORO_CPU_THREADS = 4
 # A Kokoro voice's accent (its first letter) as espeak's language.
 KOKORO_LANGS = {"a": "en-us", "b": "en-gb"}
 KOKORO_VOICE = "af_heart"
@@ -1235,18 +1239,30 @@ class KokoroCpuSpeaker(KokoroSpeaker):
         return None
 
     @staticmethod
+    def threads():
+        """How many CPU threads it runs on: KOKORO_CPU_THREADS, or fewer
+        when fewer CPUs are this process's to use (a container's limit
+        included, which ONNX Runtime's own count misses)."""
+        cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+        return max(1, min(KOKORO_CPU_THREADS, cpus or 1))
+
+    @staticmethod
     def _load():
         import numpy as np
+        import onnxruntime as rt
         from huggingface_hub import hf_hub_download
         from kokoro_onnx import Kokoro
 
         t0 = time.monotonic()
         path = hf_hub_download(KOKORO_ONNX_REPO, KOKORO_ONNX_MODEL)
+        options = rt.SessionOptions()
+        options.intra_op_num_threads = KokoroCpuSpeaker.threads()
+        session = rt.InferenceSession(path, options, providers=["CPUExecutionProvider"])
         # It reads a file of voices as it loads; each line is given its own.
         with tempfile.TemporaryDirectory() as d:
             np.savez(os.path.join(d, "none.npz"), none=np.zeros(1, dtype=np.float32))
-            model = Kokoro(path, os.path.join(d, "none.npz"))
-        log(f"kokoro (onnx, cpu) loaded in {time.monotonic() - t0:.1f} s")
+            model = Kokoro.from_session(session, os.path.join(d, "none.npz"))
+        log(f"kokoro (onnx, cpu, {options.intra_op_num_threads} threads) loaded in {time.monotonic() - t0:.1f} s")
         return model
 
     def _style(self):
@@ -2208,6 +2224,7 @@ def _tests():
         k = speaker_of("auto", "kokoro:bm_george")
         assert type(k) is KokoroCpuSpeaker and k.name == "kokoro" and k.voice == "bm_george", "off Apple silicon (#2101)"
         assert KOKORO_LANGS[k.lang] == "en-gb"
+        assert 1 <= KokoroCpuSpeaker.threads() <= KOKORO_CPU_THREADS, "a clause isn't spread over every CPU (#2104)"
         KokoroSpeaker.missing = staticmethod(lambda: None)
         k = speaker_of("auto", "kokoro:af_heart,bf_emma")
         assert type(k) is KokoroSpeaker, "mlx-audio on an Apple GPU"
