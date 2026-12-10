@@ -597,7 +597,9 @@ type Ready = Result<(On, Value), String>;
 async fn begin(app: &App, ask: &CallTalkAsk, c: &Character, people: Vec<Value>) -> Ready {
     let talkers = TALKERS.get().ok_or("this build has no talkers")?;
     let owner = app.control.account().ok_or("this machine isn't joined to control")?;
+    let t0 = Instant::now();
     let session = talkers.start(app, c, &owner, &ask.room, people).await?;
+    let packed = t0.elapsed();
     let ticket = as_character(
         Some(session.acting()),
         app.control.cloud(reqwest::Method::POST, &agent_room_call(&ask.room), None),
@@ -607,6 +609,13 @@ async fn begin(app: &App, ask: &CallTalkAsk, c: &Character, people: Vec<Value>) 
     let ticket: ChatCallTicket = serde_json::from_value(ticket).map_err(|e| format!("its token: {e}"))?;
     let pack = session.pack();
     let start = talker_start(&ticket, c.template, ask, &owner, &pack);
+    // How long Add waits on the pack before the talker can join.
+    tracing::info!(
+        "call talker for {}: joining, its pack read in {} ms, ready in {} ms",
+        ask.room,
+        packed.as_millis(),
+        t0.elapsed().as_millis()
+    );
     Ok((On { session, character: ask.character.clone(), template: c.template }, start))
 }
 
