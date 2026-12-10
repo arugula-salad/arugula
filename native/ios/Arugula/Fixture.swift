@@ -4,7 +4,9 @@
 //   xcrun simctl io booted screenshot cards.png
 // `session` is a session's tab stacked, as an iPhone shows it; `needs` is the
 // Overview's Needs you, as HomeState merges it; `work` is the Work level of
-// the block that asks, with its question over it.
+// the block that asks, with its question over it; `heading` is a place's
+// heading on an iPhone's bar, paged as Home in a team's project, with the
+// bell's count (Arugula #2114); `more` is an iPhone's More sheet over it.
 
 #if DEBUG
 import SwiftUI
@@ -68,6 +70,16 @@ struct FixtureScreen: View {
     @State private var session: MachineSession?
 
     var body: some View {
+        switch name {
+        case "heading": heading
+        case "more": heading.sheet(isPresented: .constant(true)) {
+            MoreSheet(project: "prj_fixture") { _ in }
+        }
+        default: screens
+        }
+    }
+
+    private var screens: some View {
         NavigationStack {
             if let m = session {
                 switch name {
@@ -104,6 +116,34 @@ struct FixtureScreen: View {
         .voidList()
         .navigationTitle("Overview")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// A place's heading on an iPhone's bar, paged as Home in a team's
+/// project, with 12 waiting on the bell.
+    private var heading: some View {
+        let scope = Scope()
+        scope.current = try? JSONDecoder().decode(Projects.Project.self, from: Data(#"{"id": "prj_fixture", "name": "Arugula"}"#.utf8))
+        InboxModel.shared.load(fixture: 12)
+        return TabView {
+            NavigationStack {
+                // Paged, as Home is in a team's project (Arugula #1928).
+                TabView {
+                    List {
+                        ForEach(1...12, id: \.self) { n in Text("Row \(n)").voidRow() }
+                    }
+                    .voidList()
+                    .tabHeading("Home")
+                    .background(Palette.void)
+                    Palette.bg
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .background(Palette.void)
+            }
+            .environment(\.showInbox, {})
+            .tabItem { Label("Home", systemImage: "house") }
+        }
+        .environmentObject(scope)
+        .environmentObject(AppModel())
     }
 
     /// The asking block's Work level: its question over it, as WorkLevel draws one.

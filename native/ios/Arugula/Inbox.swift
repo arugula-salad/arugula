@@ -98,6 +98,11 @@ final class InboxModel: ObservableObject {
     /// What the list shows: not a finished turn (`ready`), nor what's done.
     var shown: [Item] { (items ?? []).filter { $0.group != "ready" && $0.done_at == nil } }
 
+    #if DEBUG
+    /// The bell's count for a fixture (Fixture.swift), with nothing behind it.
+    func load(fixture count: Int) { self.count = count }
+    #endif
+
     /// A deploy waits on the reader: the bell's count wears the warning.
     var deployWaiting: Bool { shown.contains { $0.kind == "deploy_approval" && $0.counts } }
 
@@ -153,6 +158,9 @@ final class InboxModel: ObservableObject {
 struct InboxBell: View {
     let action: () -> Void
     @ObservedObject private var inbox = InboxModel.shared
+    /// How far the count rises above the bell: whatever holds the bell
+    /// leaves this much room over it (TabHeading).
+    static let overhang: CGFloat = 4
 
     var body: some View {
         let n = inbox.count
@@ -165,7 +173,7 @@ struct InboxBell: View {
                         .padding(.horizontal, 4)
                         .frame(minWidth: 17, minHeight: 17)
                         .background(inbox.deployWaiting ? Palette.warn : Palette.accent, in: Capsule())
-                        .offset(x: 5, y: -4)
+                        .offset(x: 5, y: -Self.overhang)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }

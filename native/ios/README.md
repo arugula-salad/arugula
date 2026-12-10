@@ -157,7 +157,7 @@ runner loads.
   the app reads it approved; then the project's Runs shows its grant.
   `ARUGULA_SIM_FAMILY=iPad` on the Mac runs it on an iPad.
 - **Screenshots without signing in** (debug builds only): `xcrun simctl launch
-  booted io.arugula.ios -fixture session` (or `needs`, `work`) draws the app's own views
+  booted io.arugula.ios -fixture session` (or `needs`, `work`, `heading`) draws the app's own views
   over a machine summary held in `Arugula/Fixture.swift`: a Doc that asks, a
   PR, a board, changes and a kind this build doesn't know, as cards (#1795).
   Then `xcrun simctl io booted screenshot FILE`. Release builds leave it out.
