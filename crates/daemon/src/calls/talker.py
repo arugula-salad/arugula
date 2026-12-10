@@ -1193,27 +1193,48 @@ def speaker_of(kind, voice):
     (into the transcript and the live panel), never a failure. `say`
     (macOS's, for trying it by hand) only where there is one. `fake` is
     for tests."""
+    speaker, why = speaker_why(kind, voice)
+    if why:
+        log(f"{why}: the talker's lines are only written")
+    return speaker
+
+
+def no_engine():
+    """Why Kokoro can't run here, for a person (#2102)."""
+    if sys.platform.startswith("linux"):
+        return "no voice engine for Linux yet"
+    if sys.platform != "darwin":
+        return "no voice engine for this system yet"
+    if os.uname().machine != "arm64":
+        return "its voice engine needs an Apple silicon Mac"
+    return "its voice engine isn't installed here"
+
+
+def speaker_why(kind, voice):
+    """`speaker_of`'s speaker, or None and why not, in words for the
+    person on the call (#2102)."""
     if kind == "fake":
-        return FakeSpeaker(voice)
+        return FakeSpeaker(voice), None
     if kind == "say":
         if sys.platform == "darwin" and shutil.which("say"):
-            return SaySpeaker(voice)
-        log("no `say` here: the talker's lines are only written")
-        return None
+            return SaySpeaker(voice), None
+        return None, "no `say` on this machine"
     engine, voices = voice_of(voice)
     if kind not in ("auto", engine):
-        log(f"no {kind} speaker: the talker's lines are only written")
-        return None
+        return None, f"this machine is set to speak with {kind}, and its voice is {engine}'s"
     if engine != "kokoro":
-        log(f"no {engine} voice yet: the talker's lines are only written")
-        return None
+        return None, f"its {engine} voice can't play here yet"
     if not voices or any(v[:1] not in "ab" for v in voices):
-        log(f"{voice} isn't an English Kokoro voice: the talker's lines are only written")
-        return None
+        return None, f"its voice {voice} isn't an English one, and only English voices speak for now"
     if not kokoro_here():
-        log("Kokoro needs an Apple GPU for now: the talker's lines are only written")
-        return None
-    return KokoroSpeaker(voices)
+        return None, no_engine()
+    return KokoroSpeaker(voices), None
+
+
+def text_only(name, machine, why):
+    """What the call bar and the thread say when the talker can't speak
+    (#2102): one line, why included."""
+    return f"{name} can't speak on {machine or 'this machine'} ({why}), so its replies show here as text."
 
 
 # ---- the talker ----
@@ -1338,6 +1359,7 @@ class Talker:
         self.turn_file = TURN_FILE
         self.eou = None  # the worker's turn model (#2068), when it has one
         self.last_said = None  # its own last line, until someone's turn is heard
+        self.text_only = None  # why it can't speak, as the bar shows it (#2102)
 
     # -- its own connection, to speak --
 
@@ -1349,6 +1371,8 @@ class Talker:
         if self.speaker:
             await self._publish(self.speaker)
             self.chiming = asyncio.ensure_future(self.chime("join", TONE_DELAY_S))
+        elif self.text_only:
+            await self.show_text_only()
         for part in (self.speaker, self.llm):
             warm = getattr(part, "warm", None)
             if warm:
@@ -1368,6 +1392,14 @@ class Talker:
             raise
         except Exception as e:  # a chime is never worth a failed join or leave
             log(f"the {kind} chime didn't play: {e!r}")
+
+    async def show_text_only(self):
+        """Its join's `text_only` attribute: why it can't speak, which the
+        call bar shows (#2102); empty once it can."""
+        try:
+            await self.room.local_participant.set_attributes({"text_only": self.text_only or ""})
+        except Exception as e:
+            log(f"the bar wasn't told why it can't speak: {e!r}")
 
     async def _publish(self, speaker):
         """Its voice's track on the call, at `speaker`'s rate."""
@@ -1404,6 +1436,9 @@ class Talker:
         if self.source is None and self.room is not None:
             await self._publish(new)
         self.speaker = new
+        if self.text_only and self.room is not None:
+            self.text_only = None
+            await self.show_text_only()
         log(f"{self.name} speaks in {voice} from its next line")
         return True
 
@@ -1945,6 +1980,7 @@ def _tests():
     _cli_tests()
     _no_model_tests()
     _voice_tests()
+    _text_only_tests()
     _turn_tests()
     _one_on_one_tests()
 
@@ -2669,6 +2705,69 @@ def _tone_tests():
         await quiet.hang_up()
         assert played == ["disconnect"], "no voice, no chime"
 
+    try:
+        asyncio.run(run())
+    finally:
+        for n, mod in saved.items():
+            if mod is None:
+                sys.modules.pop(n, None)
+            else:
+                sys.modules[n] = mod
+
+
+def _text_only_tests():
+    """A talker with no speaker says why, never silent (#2102): the reason
+    from `speaker_why`, one line from `text_only`, on its join for the
+    bar; cleared when a new voice can speak."""
+    global kokoro_here
+    here = kokoro_here
+    try:
+        kokoro_here = lambda: False
+        speaker, why = speaker_why("auto", "kokoro:af_heart")
+        assert speaker is None and why == no_engine(), why
+        kokoro_here = lambda: True
+        assert speaker_why("auto", "kokoro:af_heart")[1] is None
+        assert "isn't an English one" in speaker_why("auto", "kokoro:jf_alpha")[1]
+        assert speaker_why("auto", "inworld:ashley")[1] == "its inworld voice can't play here yet"
+    finally:
+        kokoro_here = here
+    line = text_only("Chief of staff", "geek", "no voice engine for Linux yet")
+    assert line == "Chief of staff can't speak on geek (no voice engine for Linux yet), so its replies show here as text.", line
+    assert "on this machine" in text_only("Chief", "", "x")
+
+    shown = []
+
+    class Local:
+        async def set_attributes(self, a):
+            shown.append(a)
+
+    class Room:
+        local_participant = Local()
+
+    async def run():
+        t = Talker({"name": "Chief"}, FakeLlm(), None, lambda m: None)
+        t.room, t.text_only = Room(), line
+        await t.show_text_only()
+        assert shown == [{"text_only": line}], shown
+        await t.revoice("x", make=lambda kind, voice: FakeSpeaker(voice))
+        assert t.text_only is None and shown[-1] == {"text_only": ""}, "a voice that speaks clears it"
+
+    import types
+
+    rtc = types.ModuleType("livekit.rtc")
+    rtc.AudioSource = lambda rate, ch, queue_size_ms=0: types.SimpleNamespace(sample_rate=rate)
+    rtc.LocalAudioTrack = types.SimpleNamespace(create_audio_track=lambda name, src: None)
+    rtc.TrackPublishOptions = lambda source=None: None
+    rtc.TrackSource = types.SimpleNamespace(SOURCE_MICROPHONE=0)
+    lk = types.ModuleType("livekit")
+    lk.rtc = rtc
+    saved = {k: sys.modules.get(k) for k in ("livekit", "livekit.rtc")}
+    sys.modules.update({"livekit": lk, "livekit.rtc": rtc})
+
+    async def publish_track(track, opts):
+        return types.SimpleNamespace(sid="TR_1")
+
+    Local.publish_track = staticmethod(publish_track)
     try:
         asyncio.run(run())
     finally:

@@ -278,6 +278,11 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           )}
         </p>
       )}
+      {on && call.textOnly && (
+        <p class="chat-call-banner" role="status" data-call-text-only>
+          <span>{call.textOnly}</span>
+        </p>
+      )}
       {failed && (
         <p class="chat-call-banner" role="alert" data-call-character-failed>
           <span>{failed}</span>

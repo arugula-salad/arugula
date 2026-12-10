@@ -47,6 +47,14 @@ test("a transcriber is nobody in the call, and its attributes say who paused it 
   assert.equal(pausedBy({ paused: "1" }), "someone");
 });
 
+test("a character that can't speak says why, from its join (Arugula #2102)", async () => {
+  const { textOnly } = await import("../src/shared/chat/call-people.ts");
+  assert.equal(textOnly([]), null);
+  assert.equal(textOnly([{ attributes: {} }, { attributes: { text_only: "" } }]), null, "cleared once it speaks");
+  const line = "Chief of staff can't speak on geek (no voice engine for Linux yet), so its replies show here as text.";
+  assert.equal(textOnly([{}, { attributes: { text_only: line } }]), line);
+});
+
 test("the live transcript keeps the newest lines, a line sent again once", () => {
   let lines = [];
   for (let i = 0; i < LINES_KEPT + 5; i++) lines = withLine(lines, { id: `seg_${i}`, name: "Sam", me: false, text: `line ${i}` });
