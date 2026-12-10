@@ -58,7 +58,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    sync::{mpsc, oneshot},
+    sync::mpsc,
 };
 
 use crate::{
@@ -96,29 +96,20 @@ enum Down {
     /// The call's lease is now this one, here (`calls.talk` on a machine
     /// that already transcribes the call).
     Lease(String),
-    /// Bring this character on (`calls.talk`), and say whether its talker
-    /// began.
-    Talk(Box<CallTalkAsk>, Began),
+    /// Bring this character, found running here, on (`calls.talk`): it
+    /// joins when it's ready, however long that takes.
+    Talk(Box<(CallTalkAsk, Character)>),
     /// Take it off (`calls.quiet`).
     Quiet,
-    /// Drop a talker still beginning when it's ready: `calls.talk` gave up
-    /// on it. One already on stays.
-    Abandon,
     /// Its voice changed (`calls.voice`, Arugula #2057).
     Voice(CallVoiceAsk),
 }
 
-/// Whether a talker began: why not, if it didn't (Arugula #2083).
-type Began = oneshot::Sender<Result<(), String>>;
-
-/// How long `calls.talk` waits for its talker to begin before it answers,
-/// under control's 5 seconds for the answer. One still beginning then is
-/// refused and dropped, so control never says a character is on that
-/// isn't.
-const TALK_BEGIN: Duration = Duration::from_secs(4);
-
-/// Why, when a talker took longer than [`TALK_BEGIN`].
-const SLOW: &str = "it took too long to start. Add it again";
+/// How long `calls.talk` waits on its talker's quick check (the call's
+/// room is in its zone) before it answers, under control's 5 seconds for
+/// the answer (Arugula #2088). A check still going then is passed: the
+/// pack checks the zone again, and a refusal there is posted in the call.
+const TALK_CHECK: Duration = Duration::from_secs(3);
 
 /// A call transcribed here: its lease, and the way to its worker.
 type Running = (String, mpsc::UnboundedSender<Down>);
@@ -169,6 +160,25 @@ pub trait Talkers: Send + Sync + 'static {
         room: &'a str,
         people: Vec<Value>,
     ) -> BoxFuture<'a, Result<Arc<dyn TalkerSession>, String>>;
+    /// What can refuse `c`'s talker on `room`'s call at once, before
+    /// `calls.talk` answers: its room is in `c`'s zone (Arugula #2088).
+    fn check<'a>(
+        &'a self,
+        app: &'a App,
+        c: &'a Character,
+        owner: &'a str,
+        room: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>>;
+    /// Say in `room`'s call, as `c`'s talker, that it couldn't join after
+    /// `calls.talk` answered, and `why` (Arugula #2088).
+    fn failed<'a>(
+        &'a self,
+        app: &'a App,
+        c: &'a Character,
+        owner: &'a str,
+        room: &'a str,
+        why: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>>;
 }
 
 /// One character's talker on one call, as [`Talkers::start`] began it.
@@ -217,12 +227,18 @@ pub async fn transcribe(app: &Arc<App>, ask: CallTranscribeAsk) -> OpAnswer {
 }
 
 /// Run `ask`'s worker, told what [`RUNNING`] says through `rx`.
-fn spawn(app: &Arc<App>, uv: PathBuf, state: PathBuf, ask: CallTranscribeAsk, rx: mpsc::UnboundedReceiver<Down>) {
+fn spawn(app: &Arc<App>, uv: PathBuf, state: PathBuf, ask: CallTranscribeAsk, mut rx: mpsc::UnboundedReceiver<Down>) {
     let app = app.clone();
     crate::task::spawn(async move {
         let room = ask.room.clone();
-        if let Err(e) = run(&app, &uv, &state, ask, rx).await {
+        if let Err(e) = run(&app, &uv, &state, ask, &mut rx).await {
             tracing::warn!("call transcriber for {room}: {e}");
+            // A talker asked for that it never got to: said in the call.
+            while let Ok(d) = rx.try_recv() {
+                if let Down::Talk(talk) = d {
+                    tell_failed(&app, &room, talk.1, format!("its call worker didn't start: {e}"));
+                }
+            }
         }
         // Its entry is gone with it, whatever lease it ended under: no
         // other worker runs for the room here.
@@ -246,17 +262,29 @@ pub fn stop(ask: &CallStopAsk) -> OpAnswer {
 
 /// `calls.talk` (Arugula #2002): bring the character on the call, with the
 /// call's worker here: the running one, under the new lease, or a new one.
+/// What can refuse it fast (its block, its zone) is the answer's `Cant`;
+/// past that it's Done, and the talker joins once its pack is read and the
+/// worker is up, with no limit on a cold start (Arugula #2088). A failure
+/// then is posted in the call's thread ([`Talkers::failed`]).
 pub async fn talk(app: &Arc<App>, ask: CallTalkAsk) -> OpAnswer {
     let state = app.control.state_dir().to_owned();
     if !can_talk(&state) {
         return OpAnswer::Cant { why: "this machine doesn't put characters on calls".into() };
     }
-    if let Err(why) = here(app, &ask).await {
+    let c = match here(app, &ask).await {
+        Ok(c) => c,
+        Err(why) => return OpAnswer::Cant { why },
+    };
+    let Some(owner) = app.control.account() else {
+        return OpAnswer::Cant { why: "this machine isn't joined to control".into() };
+    };
+    let Some(talkers) = TALKERS.get() else { return OpAnswer::Cant { why: "this build has no talkers".into() } };
+    if let Err(why) = checked(talkers.check(app, &c, &owner, &ask.room), TALK_CHECK).await {
+        tracing::info!("call talker for {}: {why}", ask.room);
         return OpAnswer::Cant { why };
     }
     let Some(uv) = uv() else { return OpAnswer::Cant { why: "no uv here".into() } };
     let (tx, rx) = mpsc::unbounded_channel();
-    let (began, begun) = oneshot::channel();
     let fresh = {
         let mut running = RUNNING.lock().unwrap();
         match running.get_mut(&ask.room) {
@@ -265,11 +293,11 @@ pub async fn talk(app: &Arc<App>, ask: CallTalkAsk) -> OpAnswer {
                     return OpAnswer::Cant { why: "its transcriber here is leaving".into() };
                 }
                 *lease = ask.lease.clone();
-                let _ = worker.send(Down::Talk(Box::new(ask.clone()), began));
+                let _ = worker.send(Down::Talk(Box::new((ask.clone(), c))));
                 false
             }
             None => {
-                let _ = tx.send(Down::Talk(Box::new(ask.clone()), began));
+                let _ = tx.send(Down::Talk(Box::new((ask.clone(), c))));
                 running.insert(ask.room.clone(), (ask.lease.clone(), tx));
                 true
             }
@@ -284,24 +312,26 @@ pub async fn talk(app: &Arc<App>, ask: CallTalkAsk) -> OpAnswer {
         };
         spawn(app, uv, state, transcribe, rx);
     }
-    let Err(why) = talker_began(begun, TALK_BEGIN).await else {
-        return OpAnswer::Done { url: None, routed: None };
-    };
-    tracing::info!("call talker for {}: {why}", ask.room);
-    // A worker started only for this talker leaves with it: control gives
-    // the call its lease back. A running one goes on as it was.
-    tell(&ask.room, &ask.lease, if fresh { Down::Stop } else { Down::Abandon });
-    OpAnswer::Cant { why }
+    OpAnswer::Done { url: None, routed: None }
 }
 
-/// Whether a talker began, as its worker says through `begun` within
-/// `wait`: one still beginning then didn't.
-async fn talker_began(begun: oneshot::Receiver<Result<(), String>>, wait: Duration) -> Result<(), String> {
-    match tokio::time::timeout(wait, begun).await {
-        Ok(Ok(r)) => r,
-        Ok(Err(_)) => Err("its transcriber here stopped before it could join".to_owned()),
-        Err(_) => Err(SLOW.to_owned()),
-    }
+/// What a talker's quick `check` says within `wait`: one still going then
+/// is passed, never a refusal (Arugula #2088).
+async fn checked(check: impl Future<Output = Result<(), String>>, wait: Duration) -> Result<(), String> {
+    tokio::time::timeout(wait, check).await.unwrap_or(Ok(()))
+}
+
+/// Tell the person, in `room`'s call, that `c`'s talker couldn't join, and
+/// `why`: never only a log line (Arugula #2088).
+fn tell_failed(app: &Arc<App>, room: &str, c: Character, why: String) {
+    tracing::warn!("call talker for {room}: {why}");
+    let (app, room) = (app.clone(), room.to_owned());
+    crate::task::spawn(async move {
+        let (Some(talkers), Some(owner)) = (TALKERS.get(), app.control.account()) else { return };
+        if let Err(e) = talkers.failed(&app, &c, &owner, &room, &why).await {
+            tracing::warn!("call talker for {room}: saying it couldn't join: {e}");
+        }
+    });
 }
 
 /// Why a character can't join, after control's "… can't join the call: ".
@@ -372,6 +402,11 @@ enum Said {
     Talking {},
     /// Its talker left it.
     Quiet {},
+    /// Its talker couldn't join (Arugula #2088).
+    #[serde(rename = "talker.failed")]
+    TalkerFailed {
+        error: String,
+    },
     /// Its talker asks for one read (#2005).
     #[serde(rename = "talker.read")]
     TalkerRead {
@@ -475,6 +510,49 @@ async fn post(
     app.control.cloud(reqwest::Method::POST, &agent_room_call_transcript(room), Some(&body)).await
 }
 
+/// What comes back to the worker's loop: a talker begun (`n` of
+/// [`Down::Talk`]) or a failure to, or a read's or hand-off's answer (`0`).
+type Back = mpsc::UnboundedSender<(u64, Result<Ready, Value>)>;
+
+/// Begin talk `n` in the background, however long it takes (a cold worker,
+/// a slow pack): what it comes to goes back to the loop ([`ready`]).
+fn bring_on(n: u64, back: &Back, begin: impl Future<Output = Ready> + Send + 'static) {
+    let back = back.clone();
+    crate::task::spawn(async move {
+        let _ = back.send((n, Ok(begin.await)));
+    });
+}
+
+/// [`begin`], owning what it needs, for [`bring_on`].
+async fn begin_owned(app: Arc<App>, ask: CallTalkAsk, c: Character, people: Vec<Value>) -> Ready {
+    begin(&app, &ask, &c, people).await
+}
+
+/// What the loop does with what came back.
+#[derive(Debug)]
+enum Came {
+    /// Tell the worker this: a `talker.start`, or a read's answer.
+    Tell(Value),
+    /// The latest talker couldn't begin: say why in the call.
+    Failed(String),
+    /// A talker asked before a later `calls.talk` or `calls.quiet`.
+    Stale,
+}
+
+/// What talk `n`'s result `c` means, with `talk_n` the latest asked: the
+/// latest one begun is `talker`, and its `talker.start` goes down.
+fn ready(n: u64, talk_n: u64, c: Result<Ready, Value>, talker: &mut Option<On>) -> Came {
+    match c {
+        Err(read_done) => Came::Tell(read_done),
+        Ok(_) if n != talk_n => Came::Stale,
+        Ok(Ok((on, start))) => {
+            *talker = Some(on);
+            Came::Tell(start)
+        }
+        Ok(Err(why)) => Came::Failed(why),
+    }
+}
+
 /// Write the worker where `uv` can run it, with its talker beside it, if
 /// they aren't there as they are.
 fn script(state: &Path) -> std::io::Result<PathBuf> {
@@ -514,13 +592,14 @@ fn talker_voice(on: Option<&On>, ask: &CallVoiceAsk) -> Option<Value> {
 /// What a talker coming on the call brings back to the worker's loop.
 type Ready = Result<(On, Value), String>;
 
-/// Begin `ask`'s talker, as it: its pack, then the character's token for
-/// the call. The worker gets `talker.start` with both.
-async fn begin(app: &App, ask: &CallTalkAsk, people: Vec<Value>) -> Ready {
+/// Begin `ask`'s talker, `c`, as it: its pack, then the character's token
+/// for the call. The worker gets `talker.start` with both.
+async fn begin(app: &App, ask: &CallTalkAsk, c: &Character, people: Vec<Value>) -> Ready {
     let talkers = TALKERS.get().ok_or("this build has no talkers")?;
-    let c = here(app, ask).await?;
     let owner = app.control.account().ok_or("this machine isn't joined to control")?;
-    let session = talkers.start(app, &c, &owner, &ask.room, people).await?;
+    let t0 = Instant::now();
+    let session = talkers.start(app, c, &owner, &ask.room, people).await?;
+    let packed = t0.elapsed();
     let ticket = as_character(
         Some(session.acting()),
         app.control.cloud(reqwest::Method::POST, &agent_room_call(&ask.room), None),
@@ -530,6 +609,13 @@ async fn begin(app: &App, ask: &CallTalkAsk, people: Vec<Value>) -> Ready {
     let ticket: ChatCallTicket = serde_json::from_value(ticket).map_err(|e| format!("its token: {e}"))?;
     let pack = session.pack();
     let start = talker_start(&ticket, c.template, ask, &owner, &pack);
+    // How long Add waits on the pack before the talker can join.
+    tracing::info!(
+        "call talker for {}: joining, its pack read in {} ms, ready in {} ms",
+        ask.room,
+        packed.as_millis(),
+        t0.elapsed().as_millis()
+    );
     Ok((On { session, character: ask.character.clone(), template: c.template }, start))
 }
 
@@ -576,7 +662,7 @@ async fn run(
     uv: &Path,
     state: &Path,
     ask: CallTranscribeAsk,
-    mut down: mpsc::UnboundedReceiver<Down>,
+    down: &mut mpsc::UnboundedReceiver<Down>,
 ) -> Result<(), String> {
     let room = ask.room.as_str();
     let mut lease = ask.lease.clone();
@@ -621,7 +707,10 @@ async fn run(
     let mut people: Vec<Value> = Vec::new();
     let mut talker: Option<On> = None;
     let mut talk_n = 0u64;
-    let (back, mut came) = mpsc::unbounded_channel::<(u64, Result<Ready, Value>)>();
+    // The character last asked on, to say so in the call if it can't
+    // join (Arugula #2088).
+    let mut asked: Option<Character> = None;
+    let (back, mut came) = mpsc::unbounded_channel();
     // Its hand-offs' threads being watched for a reply: let go when the
     // talker leaves, so a reply is never said by the next one.
     let mut watching: Vec<tokio::task::AbortHandle> = Vec::new();
@@ -640,6 +729,14 @@ async fn run(
                         ended = true;
                     }
                     Ok(Said::Error { error }) => tracing::warn!("call transcriber for {room}: {error}"),
+                    // The talker's join failed in the worker: it isn't on.
+                    Ok(Said::TalkerFailed { error }) => {
+                        talker = None;
+                        watching.drain(..).for_each(|w| w.abort());
+                        if let Some(c) = asked.take() {
+                            tell_failed(app, room, c, error);
+                        }
+                    }
                     Ok(Said::People { people: p }) => people = p,
                     Ok(Said::TalkerRead { ask }) => match &talker {
                         Some(t) => {
@@ -675,7 +772,9 @@ async fn run(
                                 "say": "", "error": "no talker is on" }));
                         }
                     },
-                    Ok(Said::Joined | Said::Talking {} | Said::Quiet {}) => {}
+                    // It's on: nothing left to say if it fails.
+                    Ok(Said::Talking {}) => asked = None,
+                    Ok(Said::Joined | Said::Quiet {}) => {}
                     Err(_) => {}
                 },
                 // The worker is gone.
@@ -686,21 +785,17 @@ async fn run(
                     tracing::info!("call transcriber for {room}: its lease moved here");
                     lease = l;
                 }
-                Some(Down::Talk(ask, began)) => {
+                Some(Down::Talk(talk)) => {
                     talk_n += 1;
-                    let (n, app, back, people) = (talk_n, app.clone(), back.clone(), people.clone());
-                    crate::task::spawn(async move {
-                        let ready = begin(&app, &ask, people).await;
-                        let _ = began.send(ready.as_ref().map(|_| ()).map_err(Clone::clone));
-                        let _ = back.send((n, Ok(ready)));
-                    });
+                    let (ask, c) = *talk;
+                    asked = Some(c.clone());
+                    bring_on(talk_n, &back, begin_owned(app.clone(), ask, c, people.clone()));
                 }
-                // The talker beginning is dropped when it's ready.
-                Some(Down::Abandon) => talk_n += 1,
                 Some(Down::Quiet) => {
                     // A talker still beginning is dropped when it's ready.
                     talk_n += 1;
                     talker = None;
+                    asked = None;
                     watching.drain(..).for_each(|w| w.abort());
                     tell_worker = Some(json!({ "type": "talker.stop" }));
                 }
@@ -714,15 +809,19 @@ async fn run(
                     tell_worker = Some(json!({ "type": "stop" }));
                 }
             },
-            Some((n, c)) = came.recv() => match c {
-                Err(read_done) => tell_worker = Some(read_done),
-                Ok(_) if n != talk_n => {}
-                Ok(Ok((on, start))) => {
-                    watching.drain(..).for_each(|w| w.abort());
-                    talker = Some(on);
-                    tell_worker = Some(start);
+            Some((n, c)) = came.recv() => match ready(n, talk_n, c, &mut talker) {
+                Came::Tell(msg) => {
+                    if msg["type"] == "talker.start" {
+                        watching.drain(..).for_each(|w| w.abort());
+                    }
+                    tell_worker = Some(msg);
                 }
-                Ok(Err(e)) => tracing::warn!("call talker for {room}: {e}"),
+                Came::Failed(why) => {
+                    if let Some(c) = asked.take() {
+                        tell_failed(app, room, c, why);
+                    }
+                }
+                Came::Stale => {}
             },
             _ = tick.tick() => {
                 post_now = batch.due(Instant::now());
@@ -752,6 +851,10 @@ async fn run(
         }
     }
     watching.drain(..).for_each(|w| w.abort());
+    // A talker asked for and never on, with people still on the call.
+    if let Some(c) = asked.take().filter(|_| stopping.is_none() && !over) {
+        tell_failed(app, room, c, "its call worker stopped before it could join".into());
+    }
     let items = batch.take();
     let _ = child.start_kill();
     let posted =
@@ -1214,25 +1317,64 @@ mod tests {
         }
     }
 
-    /// A talker that can't begin is `calls.talk`'s refusal, not a log line
-    /// after it answered (Arugula #2083), so the call bar says why.
-    #[tokio::test]
-    async fn calls_talk_answers_with_its_talkers_refusal() {
+    /// A refusal the quick check makes is `calls.talk`'s `Cant`, at once
+    /// (Arugula #2083, #2088).
+    #[tokio::test(start_paused = true)]
+    async fn a_zone_refusal_is_cant_at_once() {
         let why = "the call's room dm_home isn't in this character's zone";
-        let (tx, rx) = oneshot::channel();
-        tx.send(Err(why.to_owned())).unwrap();
-        assert_eq!(talker_began(rx, TALK_BEGIN).await.unwrap_err(), why);
-        let (tx, rx) = oneshot::channel();
-        tx.send(Ok(())).unwrap();
-        assert!(talker_began(rx, TALK_BEGIN).await.is_ok());
-        // Its worker went first: said, never silent.
-        let (tx, rx) = oneshot::channel::<Result<(), String>>();
-        drop(tx);
-        assert!(talker_began(rx, TALK_BEGIN).await.unwrap_err().contains("stopped"));
-        // Still beginning when control's wait is nearly up: refused, in
-        // words, never a hang.
-        let (_tx, rx) = oneshot::channel::<Result<(), String>>();
-        assert_eq!(talker_began(rx, Duration::from_millis(10)).await.unwrap_err(), SLOW);
-        assert!(TALK_BEGIN < Duration::from_secs(5), "under control's wait");
+        let t0 = tokio::time::Instant::now();
+        assert_eq!(checked(async { Err(why.to_owned()) }, TALK_CHECK).await.unwrap_err(), why);
+        assert_eq!(t0.elapsed(), Duration::ZERO, "no wait");
+        assert!(checked(async { Ok(()) }, TALK_CHECK).await.is_ok());
+    }
+
+    /// A talker whose worker takes 10 seconds to start: `calls.talk` is
+    /// Done within control's wait, and the talker joins once it's up, with
+    /// no limit (Arugula #2088).
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_start_is_done_at_once_and_joins_later() {
+        let t0 = tokio::time::Instant::now();
+        // A check that can't finish (control slow to answer) is passed.
+        assert!(checked(std::future::pending(), TALK_CHECK).await.is_ok());
+        assert!(t0.elapsed() < Duration::from_secs(5), "under control's wait: {:?}", t0.elapsed());
+
+        let template = arugula_proto::characters::template("cos").expect("the chief of staff's template");
+        let (back, mut came) = mpsc::unbounded_channel();
+        let start = json!({ "type": "talker.start", "character": "chr_1" });
+        let on = On { session: Arc::new(Idle), character: "chr_1".into(), template };
+        let begun = start.clone();
+        bring_on(1, &back, async move {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            Ok((on, begun))
+        });
+        tokio::time::sleep(Duration::from_secs(9)).await;
+        assert!(came.try_recv().is_err(), "still starting");
+        let (n, c) = came.recv().await.unwrap();
+        assert!(t0.elapsed() >= Duration::from_secs(10));
+        let mut talker = None;
+        match ready(n, 1, c, &mut talker) {
+            Came::Tell(msg) => assert_eq!(msg, start),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(talker.map(|t| t.character), Some("chr_1".to_owned()), "it's on");
+    }
+
+    /// A talker that fails after `calls.talk` answered is said in the call,
+    /// unless a later talk or a quiet took its place (Arugula #2088).
+    #[test]
+    fn a_late_failure_is_surfaced() {
+        let mut talker = None;
+        let failed = || Ok(Err("can't read the zone's digest: timed out".to_owned()));
+        match ready(2, 2, failed(), &mut talker) {
+            Came::Failed(why) => assert!(why.contains("digest"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(ready(1, 2, failed(), &mut talker), Came::Stale));
+        assert!(talker.is_none());
+        // The worker's own join failing is its own word, not a log line.
+        let said: Said =
+            serde_json::from_str(r#"{"type":"talker.failed","error":"the talker didn't join: x"}"#).unwrap();
+        assert!(matches!(said, Said::TalkerFailed { error } if error.contains("didn't join")));
+        assert!(SCRIPT.contains(r#"{"type": "talker.failed""#), "the worker says talker.failed");
     }
 }

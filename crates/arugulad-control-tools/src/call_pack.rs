@@ -229,6 +229,31 @@ pub async fn build(app: &App, ask: &PackAsk) -> Result<TalkerPack, String> {
     Box::pin(as_character(Some(ask.acting()), gather(&Control(app), ask, now))).await
 }
 
+/// Whether `ask`'s call may get a pack at all, read as its talker: its room
+/// is in the character's zone ([`in_zone_room`]). Two small reads, so
+/// `calls.talk` can refuse at once (Arugula #2088); [`gather`] checks it
+/// again.
+pub async fn check(app: &App, ask: &PackAsk) -> Result<(), String> {
+    Box::pin(as_character(Some(ask.acting()), check_with(&Control(app), ask))).await
+}
+
+/// [`check`], read through `r`: the room's thread with no posts, and one
+/// digest page with no events, for its zone and projects.
+pub async fn check_with(r: &dyn Reads, ask: &PackAsk) -> Result<(), String> {
+    let room_path = format!("{}?limit=1", agent_messages(&ask.room));
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("project", &ask.project)
+        .append_pair("scope", SCOPE_ZONE)
+        .append_pair("limit", "1")
+        .append_pair("since", &arugula_e2e::now_ms().to_string())
+        .finish();
+    let digest_path = format!("{AGENT_DIGEST}?{query}");
+    let (room, digest) = futures_util::join!(get::<AgentMessages>(r, &room_path), get::<Digest>(r, &digest_path));
+    let room = room.map_err(|e| format!("can't read the call's thread {}: {e}", ask.room))?;
+    let digest = digest.map_err(|e| format!("can't read the zone's digest: {e}"))?;
+    in_zone_room(ask, &digest, &room.room)
+}
+
 /// What a pack is made of, read.
 #[derive(Debug)]
 pub struct Read {

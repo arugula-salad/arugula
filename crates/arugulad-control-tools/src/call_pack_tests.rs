@@ -538,3 +538,27 @@ fn a_notes_doc_is_found_in_its_pin() {
     assert_eq!(doc_id("Your notes: X (pdc_ab12). Edit any").as_deref(), Some("pdc_ab12"));
     assert_eq!(doc_id("no doc here, pdc_"), None);
 }
+
+/// `calls.talk`'s quick check (Arugula #2088): two small reads, the room's
+/// thread and one digest page with no events, and the same zone refusal
+/// as the pack's, with nothing more read.
+#[tokio::test]
+async fn the_quick_check_refuses_a_call_outside_the_zone() {
+    let f = control();
+    check_with(&f, &ask()).await.unwrap();
+    let asked = f.asked();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked.contains(&format!("{}?limit=1", agent_messages(ROOM))), "{asked:?}");
+    assert!(asked.iter().any(|p| p.starts_with(&format!("{AGENT_DIGEST}?")) && p.contains("&limit=1&")), "{asked:?}");
+
+    let mut f = control();
+    f.answers.insert(
+        agent_messages(ROOM),
+        vec![messages(room("ob_call", Some(ELSEWHERE), Some("iss_call")), vec![], vec![])],
+    );
+    let e = check_with(&f, &ask()).await.unwrap_err();
+    assert!(e.contains("isn't in this character's zone"), "{e}");
+    let mut f = control();
+    f.answers.get_mut(AGENT_DIGEST).unwrap()[0]["zone"] = json!("team:other");
+    assert!(check_with(&f, &ask()).await.unwrap_err().contains("not this character's"));
+}

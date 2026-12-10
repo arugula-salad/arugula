@@ -478,7 +478,7 @@ async def main():
         try:
             await t.talk(msg)
         except Exception as e:
-            say({"type": "error", "error": f"the talker didn't join: {e!r}"})
+            say({"type": "talker.failed", "error": f"the talker didn't join: {e!r}"})
 
     async def stop_talking():
         try:
