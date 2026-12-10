@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +61,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -140,6 +142,18 @@ data class InboxItem(
 
 /** "1 ask for Jo ›", "3 asks for Jo ›". */
 fun asksFor(n: Int, name: String) = "$n ${if (n == 1) "ask" else "asks"} for $name ›"
+
+/**
+ * How long an item has waited since [since] (ms), short, as the web's
+ * `needAge` (Arugula #2119): "now", "7m", "2h", "3d"; "" when its time is
+ * missing or can't be one (0, or before 2001: seconds, not ms), so a row
+ * never says it waited since 1970.
+ */
+fun needAge(since: Long, now: Long = System.currentTimeMillis()): String {
+    if (since < 1_000_000_000_000L) return ""
+    val m = maxOf(0L, (now - since) / 60_000)
+    return if (m < 1) "now" else if (m < 60) "${m}m" else if (m < 1440) "${m / 60}h" else "${m / 1440}d"
+}
 
 /**
  * The one Inbox as it was last read, and the bell's count: the server's
@@ -308,6 +322,14 @@ fun InboxSheet(heading: Heading, onDismiss: () -> Unit) {
     /** The to-dos open in their rows (Todo.kt). */
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
     LaunchedEffect(Unit) { inbox.load() }
+    /** The clock the rows' ages read, a minute at a time: they move without a read. */
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000)
+            now = System.currentTimeMillis()
+        }
+    }
 
     /** Mark it seen, then open it; a to-do opens in its row instead, or folds. */
     fun open(i: InboxItem) {
@@ -342,7 +364,7 @@ fun InboxSheet(heading: Heading, onDismiss: () -> Unit) {
                         val folds = rows.filter { it.forTeammate(me) }.groupBy { it.forAccount!! }.entries.sortedByDescending { it.value.size }
                         group(id, words, yours.size)
                         items(yours, key = { it.id }) { i ->
-                            ItemRow(i, heading, Modifier.clickable { open(i) }, answers = true, expanded = expanded[i.id] == true) { dismiss(i) }
+                            ItemRow(i, heading, now, Modifier.clickable { open(i) }, answers = true, expanded = expanded[i.id] == true) { dismiss(i) }
                             HorizontalDivider(color = Palette.raised)
                         }
                         for ((who, theirs) in folds) {
@@ -355,7 +377,7 @@ fun InboxSheet(heading: Heading, onDismiss: () -> Unit) {
                             if (unfolded[key] == true) {
                                 items(theirs, key = { "$key:${it.id}" }) { i ->
                                     // Theirs to answer: it opens, and is put away, but isn't answered here.
-                                    ItemRow(i, heading, Modifier.clickable { open(i) }, answers = false) { dismiss(i) }
+                                    ItemRow(i, heading, now, Modifier.clickable { open(i) }, answers = false) { dismiss(i) }
                                     HorizontalDivider(color = Palette.raised)
                                 }
                             }
@@ -400,7 +422,7 @@ private fun titled(title: String): Pair<String?, String> {
 
 /** One item: whose or which, its title, what it says, what it is; and, when [answers], its answer under it. A kind this doesn't know is its title alone. */
 @Composable
-private fun ItemRow(i: InboxItem, heading: Heading, modifier: Modifier, answers: Boolean, expanded: Boolean = false, dismiss: () -> Unit) {
+private fun ItemRow(i: InboxItem, heading: Heading, now: Long, modifier: Modifier, answers: Boolean, expanded: Boolean = false, dismiss: () -> Unit) {
     val seen = i.seen
     val (ref, title) = titled(i.title)
     Entry(modifier.testTag("inbox-item-${i.id}"), dismiss, i.id) {
@@ -414,7 +436,8 @@ private fun ItemRow(i: InboxItem, heading: Heading, modifier: Modifier, answers:
         Text(title, style = Face.ui(15.sp, if (seen) FontWeight.Normal else FontWeight.SemiBold), color = Palette.fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
         i.snippet?.let { Text(it, style = Face.ui(14.sp), color = Palette.subtle, maxLines = 3, overflow = TextOverflow.Ellipsis) }
         if (!i.isTodo) for (l in i.lines) Text(l, style = Face.mono(12.sp), color = Palette.subtle, maxLines = 4, overflow = TextOverflow.Ellipsis)
-        val what = listOfNotNull(InboxItem.KINDS[i.kind], if (i.escalated) "no agent answered it" else null).joinToString(" · ")
+        // The web's row ends with its age.
+        val what = listOfNotNull(InboxItem.KINDS[i.kind], if (i.escalated) "no agent answered it" else null, needAge(i.since, now).takeIf { it.isNotEmpty() }).joinToString(" · ")
         if (what.isNotEmpty()) Caps(what)
         // A to-do opens in its row; a teammate's is theirs to answer.
         if (answers && i.isTodo) {

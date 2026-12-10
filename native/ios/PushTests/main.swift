@@ -55,6 +55,8 @@ checkPlaces()
 failed += failedPlaces
 try await checkInvites()
 failed += failedInvite
+checkAges()
+failed += failedAge
 
 if failed > 0 {
     print("\(failed) failed")
