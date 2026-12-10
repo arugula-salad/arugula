@@ -7,8 +7,9 @@
 
 use std::sync::Arc;
 
+use arugula_control_wire::chat::agent_messages;
 use arugulad_base::{
-    acting::Acting,
+    acting::{Acting, as_character},
     calls::{TalkerSession, Talkers},
     characters::Character,
 };
@@ -17,7 +18,7 @@ use serde_json::{Value, json};
 
 use crate::{
     call_acts::{self, ActAsk, ActDone, Acts},
-    call_pack::{self, CallPerson, PackAsk, TalkerPack},
+    call_pack::{self, CallPerson, PackAsk, TalkerPack, talker_session},
     call_reads::{self, ReadAsk, ReadDone, Talker},
     server::App,
 };
@@ -43,6 +44,43 @@ impl Talkers for Hooks {
             Ok(Arc::new(Session { pack, talker, acts: Acts::new(&machine, &id) }) as Arc<dyn TalkerSession>)
         })
     }
+
+    fn check<'a>(
+        &'a self,
+        app: &'a App,
+        c: &'a Character,
+        owner: &'a str,
+        room: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move { call_pack::check(app, &PackAsk::of(c, owner, room, vec![])?).await })
+    }
+
+    fn failed<'a>(
+        &'a self,
+        app: &'a App,
+        c: &'a Character,
+        owner: &'a str,
+        room: &'a str,
+        why: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let ask = PackAsk::of(c, owner, room, vec![])?;
+            let body = failed_post(&ask, why);
+            let path = agent_messages(&ask.room);
+            let post = app.control.cloud_now(reqwest::Method::POST, &path, Some(&body));
+            as_character(Some(ask.acting()), post).await.map(drop).map_err(|e| e.to_string())
+        })
+    }
+}
+
+/// The post in the call's thread when its talker couldn't join after
+/// `calls.talk` answered (Arugula #2088), as the talker.
+fn failed_post(ask: &PackAsk, why: &str) -> Value {
+    let title = &ask.template.title;
+    json!({
+        "text": format!("{title} couldn't join the call: {why}"),
+        "session": talker_session(ask.template),
+    })
 }
 
 /// Who's on the call, as the worker said (`{kind, id, name, identity}`):
@@ -140,5 +178,25 @@ mod tests {
             tools().as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
         assert_eq!(names.len(), call_reads::TOOLS.len() + 1);
         assert_eq!(names.last().map(String::as_str), Some(call_acts::ACT));
+    }
+
+    /// A talker that couldn't join after `calls.talk` answered says so in
+    /// the call's thread, as the talker (Arugula #2088).
+    #[test]
+    fn a_late_failure_is_posted_in_the_calls_thread() {
+        let template = arugula_proto::characters::cos();
+        let c = Character {
+            session: "Chief of staff · chr_1".into(),
+            template,
+            project: "prj_p".into(),
+            row: Some(("chr_1".into(), "account:a".into())),
+        };
+        let ask = PackAsk::of(&c, "a", "dm_home", vec![]).unwrap();
+        let post = failed_post(&ask, "can't read the zone's digest: timed out");
+        assert_eq!(
+            post["text"],
+            json!("Chief of staff couldn't join the call: can't read the zone's digest: timed out")
+        );
+        assert_eq!(post["session"], json!(talker_session(template)));
     }
 }
