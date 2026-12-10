@@ -576,13 +576,25 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
         extra={
           extra
             ? extra(i, !!a)
-            : tab || opens(i)
+            : !tab && reviews(i) && api.openForge
               ? (
-                <Button keys={keyed ? "↵" : undefined} onClick={() => goTo(i)}>
-                  Open
-                </Button>
+                // Arugula #1789: a PR to review, reviewed here; GitHub's page beside it.
+                <>
+                  <Button keys={keyed ? "↵" : undefined} onClick={() => goTo(i)} data-need-review={i.id}>
+                    Review
+                  </Button>
+                  <a class="k-button is-plain" href={i.subject.url} target="_blank" rel="noopener" data-need-github={i.id}>
+                    On GitHub
+                  </a>
+                </>
               )
-              : undefined
+              : tab || opens(i)
+                ? (
+                  <Button keys={keyed ? "↵" : undefined} onClick={() => goTo(i)}>
+                    Open
+                  </Button>
+                )
+                : undefined
         }
       />
     );

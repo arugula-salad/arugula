@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use arugula_proto::forge::{LineComment, MergeGate, PrFiles, RateLimit, ReviewEvent, Side};
+use arugula_proto::forge::{LineComment, MergeGate, PrFiles, RateLimit, ReviewEvent, ReviewThreads, Side};
 use serde_json::{Value, json};
 
 use crate::{
@@ -629,6 +629,29 @@ impl<T: TokenSource> Github<T> {
             }
         }
         Ok(PrFiles { files, truncated: true })
+    }
+
+    /// A pull request's review comments, oldest first (Arugula #1789):
+    /// `pulls/N/comments`, at most [`FILES_MAX`] of them.
+    pub async fn review_comments(&self, repo: &str, number: u64) -> Result<ReviewThreads, Error> {
+        let mut comments = Vec::new();
+        for page in 1..=FILES_MAX / 100 {
+            let v = self.get(repo, &format!("repos/{repo}/pulls/{number}/comments?per_page=100&page={page}")).await?;
+            let list = v.as_array().cloned().unwrap_or_default();
+            let full = list.len() == 100;
+            comments.extend(list.iter().filter_map(crate::parse::review_comment));
+            if !full {
+                return Ok(ReviewThreads { comments, truncated: false });
+            }
+        }
+        Ok(ReviewThreads { comments, truncated: true })
+    }
+
+    /// Reply in a review comment's thread (Arugula #1789).
+    pub async fn reply(&self, repo: &str, number: u64, to: u64, body: &str) -> Result<Sent, Error> {
+        let path = format!("repos/{repo}/pulls/{number}/comments/{to}/replies");
+        let (v, _) = self.send(reqwest::Method::POST, repo, &path, Some(&json!({ "body": body }))).await?;
+        Ok(Sent { url: v["html_url"].as_str().map(str::to_owned), said: "replied".into() })
     }
 
     /// Merge a pull request: `merge` (the default), `squash` or `rebase`.

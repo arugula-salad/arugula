@@ -19,7 +19,7 @@
 //! - **A `mentioned` event's actor is who was mentioned,** so it's kept as
 //!   the event's target, with no actor.
 
-use arugula_proto::forge::{MergeGate, PrFile, PrHunk, ReviewDecision, YourApproval};
+use arugula_proto::forge::{MergeGate, PrFile, PrHunk, ReviewComment, ReviewDecision, Side, YourApproval};
 use serde_json::{Value, json};
 
 use crate::{
@@ -422,6 +422,23 @@ pub fn me(user: &Value, teams: &Value) -> Me {
         }
     }
     Me { login: login(user).unwrap_or_default(), teams: t }
+}
+
+/// One of `GET pulls/N/comments` (Arugula #1789): a review comment on a
+/// line, or a reply in its thread. A comment whose line a later push moved
+/// has no `line`, as GitHub says.
+pub fn review_comment(v: &Value) -> Option<ReviewComment> {
+    Some(ReviewComment {
+        id: v["id"].as_u64()?,
+        path: v["path"].as_str()?.to_owned(),
+        line: v["line"].as_u64().map(|n| n as u32),
+        side: if v["side"] == "LEFT" { Side::Left } else { Side::Right },
+        author: login(&v["user"]),
+        body: v["body"].as_str().unwrap_or_default().to_owned(),
+        at: v["created_at"].as_str().and_then(crate::util::time).unwrap_or_default(),
+        reply_to: v["in_reply_to_id"].as_u64(),
+        url: v["html_url"].as_str().unwrap_or_default().to_owned(),
+    })
 }
 
 /// GraphQL's answer to [`crate::Github::merge_gate`]'s read as what stands

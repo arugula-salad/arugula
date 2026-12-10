@@ -273,18 +273,25 @@ test.describe("on a computer", () => {
     await expect(row(page, other.id)).toHaveCount(0, { timeout: 5_000 });
   });
 
-  test("one count for asks, to-dos and the reviews asked of you; a review is a row with Open to its PR (Arugula #1654)", async ({ page }) => {
+  test("one count for asks, to-dos and the reviews asked of you; reviews are their own group, between the asks and To do, each with Review and On GitHub (Arugula #1654, #1789)", async ({ page }) => {
     await overview(page);
-    const REVIEW = item("fi_7:review_requested", "review_request", "acme/app#7 Fix the installer", { group: "named", subject: { type: "pr", id: "fi_7", url: "https://github.com/acme/app/pull/7", project: P, pr_state: "open" } });
+    const REVIEW = item("fi_7:review_requested", "review_request", "acme/app#7 Fix the installer", { group: "named", subject: { type: "pr", id: "fi_7", url: "https://github.com/acme/app/pull/7", project: P, pr_state: "open", checks: "passed" } });
     await say(page, [APPROVAL, TODO, REVIEW]);
     await expect(needs(page).locator("[data-needs-count]")).toHaveText("3");
     await expect(page.locator("[data-needs-todo]")).toContainText("To do");
+    // Its own group, once, between the asks and To do.
+    const heads = needs(page).locator("[data-needs-reviews] h3, [data-needs-todo] h3");
+    await expect(heads).toHaveText(["Needs your review", "To do"]);
+    await expect(needs(page).locator(`[data-need-item="${REVIEW.id}"]`)).toHaveCount(1);
+    const groups = await needs(page).locator("[data-need-item]").evaluateAll((els) => els.map((e) => e.getAttribute("data-need-item")));
+    expect(groups).toEqual([APPROVAL.id, REVIEW.id, TODO.id]);
     const r = row(page, REVIEW.id);
     await expect(r).toHaveAttribute("data-need", "review");
+    await expect(r.locator('[data-inbox-pr="open"]')).toBeVisible();
     await r.locator("button[aria-expanded]").first().click();
-    await expect(r.getByRole("button", { name: /^Open/ })).toBeVisible();
-    // Arugula #1789: Open reviews it here, as a PR block on your machine, not on GitHub.
-    await r.getByRole("button", { name: /^Open/ }).click();
+    await expect(r.locator(`[data-need-github="${REVIEW.id}"]`)).toHaveAttribute("href", "https://github.com/acme/app/pull/7");
+    // Review opens it here, as a PR block on your machine (R1), not on GitHub.
+    await r.locator(`[data-need-review="${REVIEW.id}"]`).click();
     await expect(page).toHaveURL(/machines\?pane=\d+/);
   });
 
