@@ -31,6 +31,15 @@ class Api(val control: Control, val stored: String? = null, private val signedOu
 
     suspend fun delete(path: String) = JSONObject(call("DELETE", path))
 
+    /** The reader's rooms (`GET /api/chat`), kept for Chat's next open (Arugula #2120). */
+    suspend fun rooms(): List<ChatRoom> {
+        val asked = System.currentTimeMillis()
+        val text = call("GET", "/api/chat")
+        val rooms = JSONObject(text).list("rooms", ChatRoom::of)
+        withContext(Dispatchers.IO) { RoomsCache.shared.keep(text, asked) }
+        return rooms
+    }
+
     /** The thread of an object (a board, an issue): made the first time someone opens it. */
     suspend fun threadOf(target: String) =
         ChatRoom.of(post("/api/chat/targets", JSONObject().put("machine", "").put("kind", "object").put("target", target)))
@@ -203,6 +212,9 @@ data class ChatRoom(
             o.obj("with")?.optString("name"), o.list("others") { it.optString("name") },
             o.str("project"), o.optBoolean("staff"), Board.lead(o.obj("lead")),
         )
+
+        /** The rooms list last read, kept for Chat to show at once (Arugula #2120). */
+        fun kept(): List<ChatRoom>? = RoomsCache.shared.last()?.let { runCatching { JSONObject(it).list("rooms", ::of) }.getOrNull() }
 
         /** A thread to read by its id, as a session's or an idea's. */
         fun thread(id: String, name: String) = ChatRoom(id, "thread", name, 0, 0, 0, false, true, null, null, emptyList())

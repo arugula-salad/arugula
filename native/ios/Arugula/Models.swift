@@ -193,6 +193,22 @@ struct ChatRoom: Decodable, Identifiable, Hashable {
 
 struct ChatRooms: Decodable { var rooms: [ChatRoom] }
 
+extension ChatRooms {
+    /// The list last read, kept for Chat to show at once (Arugula #2120).
+    static var kept: ChatRooms? { RoomsCache.shared.last().flatMap { try? JSONDecoder().decode(ChatRooms.self, from: $0) } }
+}
+
+extension Control {
+    /// The reader's rooms (`GET /api/chat`), kept for Chat's next open.
+    func rooms() async throws -> ChatRooms {
+        let asked = Date()
+        let data = try await call("GET", "/api/chat")
+        let rooms = try JSONDecoder().decode(ChatRooms.self, from: data)
+        RoomsCache.shared.keep(data, asked: asked)
+        return rooms
+    }
+}
+
 struct ChatMessage: Decodable, Identifiable {
     struct Agent: Decodable { var machine_name: String }
     struct Reaction: Decodable { var emoji: String; var count: Int; var mine: Bool }

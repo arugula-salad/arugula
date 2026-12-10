@@ -545,6 +545,10 @@ struct Loaded<T, Content: View>: View {
     var every: Duration?
     /// Look again whenever this changes: a live stream's cue.
     var trigger: Int = 0
+    /// What it showed last time, shown at once while it looks again (Arugula #2120).
+    var cached: (() -> T?)?
+    /// Shown instead of the spinner while nothing is there yet: a list's skeleton.
+    var waiting: AnyView?
     @ViewBuilder var content: (T) -> Content
     @State private var value: T?
     @State private var problem: String?
@@ -555,11 +559,14 @@ struct Loaded<T, Content: View>: View {
                 content(value)
             } else if let problem {
                 Problem(message: problem) { Task { await refresh() } }
+            } else if let waiting {
+                waiting
             } else {
                 ProgressView().tint(Palette.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task {
+            if value == nil, let kept = cached?() { value = kept }
             await refresh()
             guard let every else { return }
             while !Task.isCancelled {

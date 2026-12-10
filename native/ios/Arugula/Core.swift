@@ -187,7 +187,10 @@ enum SessionStore {
         guard s == errSecSuccess else { throw CoreError("couldn't keep the sign-in (\(s))") }
     }
 
-    static func forget() { SecItemDelete(query("session") as CFDictionary) }
+    static func forget() {
+        SecItemDelete(query("session") as CFDictionary)
+        RoomsCache.shared.forget()
+    }
 
     /// What an app from before signing in kept (#999): a paired device. Gone
     /// once read: the app signs in instead. True if there was one.

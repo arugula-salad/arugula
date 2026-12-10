@@ -111,7 +111,7 @@ final class InboxModel: ObservableObject {
         self.project = project
         let path = project.map { "/api/inbox?project=\($0)" } ?? "/api/inbox"
         async let list = control.get(path, as: List.self)
-        async let chat = try? control.get("/api/chat", as: ChatRooms.self)
+        async let chat = try? control.rooms()
         do {
             let l = try await list
             guard project == self.project else { return }
