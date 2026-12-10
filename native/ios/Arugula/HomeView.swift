@@ -129,6 +129,7 @@ struct HomeView: View {
         .background(Palette.void)
         .environmentObject(scope)
         .environment(\.goOverview, { tab = .overview })
+        .environment(\.goBoards, { tab = .boards })
         .environment(\.showIssues, { issues = true })
         .environment(\.makeNew, { making = true })
         .environment(\.showInbox, { inbox = true })

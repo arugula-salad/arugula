@@ -46,6 +46,24 @@ func checkPlaces() {
     checkPlace(BoardOpens.fromHome(phone: true) == .thread, "a phone's board row opens its thread")
     checkPlace(BoardOpens.fromHome(phone: false) == .level, "an iPad's opens its Board level")
 
+    // Home's long lists fold (Arugula #2115): Needs you 3, New ideas 2,
+    // Boards 3, as the web's phone and Android's, with Show all past them.
+    checkPlace(HomeFold.allCases == [.needs, .ideas, .boards], "Home lists Needs you, New ideas, Boards in order")
+    checkPlace(HomeFold.allCases.map(\.limit) == [3, 2, 3], "Needs you 3, New ideas 2, Boards 3")
+    checkPlace(HomeFold.showAll == "Show all", "the row says Show all")
+    let five = HomeFold.boards.top([1, 2, 3, 4, 5])
+    checkPlace(five.rows == [1, 2, 3] && five.more, "five boards: three, and Show all")
+    let three = HomeFold.boards.top([1, 2, 3])
+    checkPlace(three.rows == [1, 2, 3] && !three.more, "three boards: all three, no Show all")
+    checkPlace(HomeFold.ideas.top([Int]()).rows.isEmpty && !HomeFold.ideas.top([Int]()).more, "no ideas: none, no Show all")
+    checkPlace(HomeFold.ideas.top([7, 8, 9]).rows == [7, 8] && HomeFold.ideas.top([7, 8, 9]).more, "three ideas: two, and Show all")
+    let deploys = HomeFold.needs.top(1, then: 4)
+    checkPlace(deploys.first == 1 && deploys.second == 2 && deploys.more, "a deploy and four needs: the deploy, two needs, Show all")
+    let many = HomeFold.needs.top(5, then: 2)
+    checkPlace(many.first == 3 && many.second == 0 && many.more, "five deploys: three of them, Show all")
+    let fits = HomeFold.needs.top(0, then: 3)
+    checkPlace(fits.first == 0 && fits.second == 3 && !fits.more, "three needs: all three, no Show all")
+
     // The hand-over's body: the path form-encoded, as control's safe_next takes it.
     checkPlace(handoffBody(code: "ab12", to: "/settings") == "code=ab12&to=%2Fsettings", "Settings' hand-over is as before")
     checkPlace(handoffBody(code: "ab12", to: runningPath(project: "prj_3e5d")) == "code=ab12&to=%2Fp%2Fprj_3e5d%2Fruns", "Running's hand-over")
