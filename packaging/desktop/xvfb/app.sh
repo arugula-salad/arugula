@@ -105,20 +105,16 @@ RUST_LOG=arugulad=info,arugula_mux=info "$daemon" --listen 127.0.0.1:0 --state-d
 pids+=($!)
 wait_for 20 test -s "$state/listen" || { echo "the daemon didn't start" >&2; exit 1; }
 il() { "$cli" --socket "$state/sock" "$@"; }
-# A first start opens on Your work, not the daemon's idle first pane
-# (Arugula #2074); these claims drive that pane, so it's used first: a line
-# entered in it. (claim_keys empties what the recorder got before it types.)
-wait_for 20 test -n "$(il --json ls 2>/dev/null | python3 -c 'import json, sys; print(*[p["id"] for p in json.load(sys.stdin)][:1])' 2>/dev/null)" ||
-  { echo "the daemon made no first pane" >&2; exit 1; }
-il send --enter "%$(il --json ls | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["id"])')" used ||
-  { echo "couldn't use the first pane" >&2; exit 1; }
 
-start_app() {
+launch_app() {
   ARUGULA_STATE_DIR=$state ARUGULA_NO_DAEMON_UPGRADE=1 ARUGULA_DESKTOP_SETTINGS=$work/desktop.json \
     WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 \
     "$app" >>"$work/app.log" 2>&1 &
   app_pid=$!
   wait_for 90 window >/dev/null || { echo "the app's window never showed" >&2; exit 1; }
+}
+start_app() {
+  launch_app
   # The client is up once it has opened a tab and sized it.
   wait_for 60 sized_panes_at_least 1 || { echo "the window never showed a pane" >&2; exit 1; }
   sleep 1
@@ -451,6 +447,19 @@ claim_hotkey() {
 for c in "${claims[@]}"; do
   declare -F "claim_$c" >/dev/null || { echo "no claim $c (keys, titlebar, bare, links, hotkey, nautilus)" >&2; done_=1; exit 2; }
 done
+# The first launch on a first start opens on Your work, not the daemon's
+# idle first pane (Arugula #2074).
+launch_app
+if wait_for 60 box "Your work"; then
+  ok first-start "the first window shows Your work"
+else
+  bad first-start "the first window doesn't show Your work"
+fi
+stop_app
+# The claims drive that pane: use it first, a line entered in it.
+# (claim_keys empties what the recorder got before it types.)
+il send --enter "%$(il --json ls | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["id"])')" used ||
+  { echo "couldn't use the first pane" >&2; exit 1; }
 start_app
 for c in "${claims[@]}"; do
   "claim_$c"
