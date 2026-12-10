@@ -1115,7 +1115,18 @@ class KokoroSpeaker:
     def __init__(self, voices):
         self.voice = ",".join(voices)
         self.lang = voices[0][0]  # `a` American, `b` British English
-        self.failed = False
+        self.failed = None  # why it can't speak, once it couldn't load (#2102)
+
+    @staticmethod
+    def missing():
+        """None when this Kokoro can run here: on an Apple GPU, with
+        mlx-audio (the worker's packages have it there). Else why not, in
+        words for the person on the call (#2102)."""
+        if not (sys.platform == "darwin" and os.uname().machine == "arm64"):
+            return NO_ENGINE
+        if importlib.util.find_spec("mlx_audio") is None:
+            return NOT_INSTALLED
+        return None
 
     def warm(self):
         """Start loading (once per worker), and say a word to warm this
@@ -1164,7 +1175,7 @@ class KokoroSpeaker:
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            self.failed = True
+            self.failed = DIDNT_LOAD
             log(f"kokoro didn't load, so lines are only written: {e!r}")
             return b""
         try:
@@ -1176,15 +1187,31 @@ class KokoroSpeaker:
             return b""
 
 
-def kokoro_here():
-    """Whether Kokoro can run here: on an Apple GPU, with mlx-audio (the
-    worker's packages have it there). A CPU Kokoro elsewhere would need
-    PyTorch or another model: not yet."""
-    return (
-        sys.platform == "darwin"
-        and os.uname().machine == "arm64"
-        and importlib.util.find_spec("mlx_audio") is not None
-    )
+# Why a talker can't speak, in words for the person on the call (#2102):
+# what failed, never the OS.
+NO_ENGINE = "its voice engine doesn't run on this machine yet"
+NOT_INSTALLED = "its voice engine isn't installed here"
+DIDNT_LOAD = "its voice engine didn't load"
+
+# Kokoro's speakers, first that can run here wins. Each has the same
+# interface (#2102): `missing()`, None when it can run here, else why
+# not (NO_ENGINE, NOT_INSTALLED); built with the voices; `failed`, None,
+# or DIDNT_LOAD once its model couldn't load; and `pcm`, `ready`, `warm`,
+# `rate`, `name`, `voice` and `lang` as KokoroSpeaker has them.
+KOKORO = [KokoroSpeaker]
+
+
+def kokoro_of(voices):
+    """The first of KOKORO that can run here, with `voices`; or None and
+    why not: one that's here but not installed says so before one that
+    can't run here at all."""
+    whys = []
+    for speaker in KOKORO:
+        why = speaker.missing()
+        if why is None:
+            return speaker(voices), None
+        whys.append(why)
+    return None, NOT_INSTALLED if NOT_INSTALLED in whys else NO_ENGINE
 
 
 def speaker_of(kind, voice):
@@ -1197,17 +1224,6 @@ def speaker_of(kind, voice):
     if why:
         log(f"{why}: the talker's lines are only written")
     return speaker
-
-
-def no_engine():
-    """Why Kokoro can't run here, for a person (#2102)."""
-    if sys.platform.startswith("linux"):
-        return "no voice engine for Linux yet"
-    if sys.platform != "darwin":
-        return "no voice engine for this system yet"
-    if os.uname().machine != "arm64":
-        return "its voice engine needs an Apple silicon Mac"
-    return "its voice engine isn't installed here"
 
 
 def speaker_why(kind, voice):
@@ -1226,9 +1242,7 @@ def speaker_why(kind, voice):
         return None, f"its {engine} voice can't play here yet"
     if not voices or any(v[:1] not in "ab" for v in voices):
         return None, f"its voice {voice} isn't an English one, and only English voices speak for now"
-    if not kokoro_here():
-        return None, no_engine()
-    return KokoroSpeaker(voices), None
+    return kokoro_of(voices)
 
 
 def text_only(name, machine, why):
@@ -1360,6 +1374,7 @@ class Talker:
         self.eou = None  # the worker's turn model (#2068), when it has one
         self.last_said = None  # its own last line, until someone's turn is heard
         self.text_only = None  # why it can't speak, as the bar shows it (#2102)
+        self.machine = start.get("machine") or ""
 
     # -- its own connection, to speak --
 
@@ -1392,6 +1407,16 @@ class Talker:
             raise
         except Exception as e:  # a chime is never worth a failed join or leave
             log(f"the {kind} chime didn't play: {e!r}")
+
+    async def cannot_speak(self, why):
+        """Its speaker failed on the call (its engine didn't load): say
+        so, once, in the bar and the thread (`talker.text_only`, #2102)."""
+        if self.text_only:
+            return
+        self.text_only = text_only(self.name, self.machine, why)
+        self.out({"type": "talker.text_only", "text": self.text_only})
+        if self.room is not None:
+            await self.show_text_only()
 
     async def show_text_only(self):
         """Its join's `text_only` attribute: why it can't speak, which the
@@ -1677,6 +1702,8 @@ class Talker:
         async def make():
             while (s := await queue.get()) is not None:
                 await made.put(await self.speaker.pcm(s))
+                if getattr(self.speaker, "failed", None):
+                    await self.cannot_speak(self.speaker.failed)
             await made.put(None)
 
         maker = asyncio.ensure_future(make())
@@ -2052,12 +2079,11 @@ def _tests():
     assert says_no("NO") and says_no(" NO.") and says_no("Answer NO.") and says_no("So the answer is NO.")
     assert not says_no("No problem.") and not says_no("Nope") and not says_no("NOW") and not says_no("Not yet.")
     assert speaker_of("fake", None).name == "fake"
-    global kokoro_here
-    here = kokoro_here
+    missing = KokoroSpeaker.missing
     try:
-        kokoro_here = lambda: False
+        KokoroSpeaker.missing = staticmethod(lambda: NO_ENGINE)
         assert speaker_of("auto", "kokoro:af_heart") is None, "no Apple GPU: written only, never a failure"
-        kokoro_here = lambda: True
+        KokoroSpeaker.missing = staticmethod(lambda: None)
         k = speaker_of("auto", "kokoro:af_heart,bf_emma")
         assert k.name == "kokoro" and k.voice == "af_heart,bf_emma" and k.lang == "a", "the blend, as Kokoro reads it"
         assert speaker_of("auto", "kokoro:bm_george").lang == "b"
@@ -2066,7 +2092,7 @@ def _tests():
         assert speaker_of("auto", "kokoro:jf_alpha") is None, "English voices only"
         assert speaker_of("auto", "kokoro:") is None
     finally:
-        kokoro_here = here
+        KokoroSpeaker.missing = missing
     if not (sys.platform == "darwin" and shutil.which("say")):
         assert speaker_of("say", None) is None, "no `say`: written only, never a failure"
 
@@ -2719,20 +2745,36 @@ def _text_only_tests():
     """A talker with no speaker says why, never silent (#2102): the reason
     from `speaker_why`, one line from `text_only`, on its join for the
     bar; cleared when a new voice can speak."""
-    global kokoro_here
-    here = kokoro_here
+    global KOKORO
+    kokoro = KOKORO
+
+    class Gone:
+        missing = staticmethod(lambda: NO_ENGINE)
+
+    class Uninstalled:
+        missing = staticmethod(lambda: NOT_INSTALLED)
+
+    class Here:
+        missing = staticmethod(lambda: None)
+
+        def __init__(self, voices):
+            self.voices = voices
+
     try:
-        kokoro_here = lambda: False
+        KOKORO = [Gone]
         speaker, why = speaker_why("auto", "kokoro:af_heart")
-        assert speaker is None and why == no_engine(), why
-        kokoro_here = lambda: True
-        assert speaker_why("auto", "kokoro:af_heart")[1] is None
+        assert speaker is None and why == NO_ENGINE, why
+        KOKORO = [Gone, Uninstalled]
+        assert speaker_why("auto", "kokoro:af_heart")[1] == NOT_INSTALLED, "not installed says more than can't run"
+        KOKORO = [Gone, Here]
+        speaker, why = speaker_why("auto", "kokoro:af_heart")
+        assert why is None and speaker.voices == ["af_heart"], "the first that can run here"
         assert "isn't an English one" in speaker_why("auto", "kokoro:jf_alpha")[1]
         assert speaker_why("auto", "inworld:ashley")[1] == "its inworld voice can't play here yet"
     finally:
-        kokoro_here = here
-    line = text_only("Chief of staff", "geek", "no voice engine for Linux yet")
-    assert line == "Chief of staff can't speak on geek (no voice engine for Linux yet), so its replies show here as text.", line
+        KOKORO = kokoro
+    line = text_only("Chief of staff", "geek", NO_ENGINE)
+    assert line == "Chief of staff can't speak on geek (its voice engine doesn't run on this machine yet), so its replies show here as text.", line
     assert "on this machine" in text_only("Chief", "", "x")
 
     shown = []
@@ -2751,6 +2793,24 @@ def _text_only_tests():
         assert shown == [{"text_only": line}], shown
         await t.revoice("x", make=lambda kind, voice: FakeSpeaker(voice))
         assert t.text_only is None and shown[-1] == {"text_only": ""}, "a voice that speaks clears it"
+
+        # Its engine doesn't load mid-call: said once, as it failed.
+        said = []
+        t2 = Talker({"name": "Chief", "machine": "dust"}, FakeLlm(), FakeSpeaker(), said.append)
+        t2.room, t2.source = Room(), object()
+        t2.speaker.failed = DIDNT_LOAD
+        t2.speaker.pcm = lambda text: asyncio.sleep(0, b"")
+        for _ in range(2):
+            q = asyncio.Queue()
+            for x in ("Hi.", "There.", None):
+                q.put_nowait(x)
+            try:
+                await t2.say(q)
+            except AttributeError:
+                pass  # the fake source can't play out: what's said is all this checks
+        failed = [m for m in said if m["type"] == "talker.text_only"]
+        assert failed == [{"type": "talker.text_only", "text": text_only("Chief", "dust", DIDNT_LOAD)}], said
+        assert shown[-1] == {"text_only": failed[0]["text"]}
 
     import types
 

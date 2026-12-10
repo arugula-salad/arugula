@@ -448,6 +448,12 @@ enum Said {
     TalkerFailed {
         error: String,
     },
+    /// Its talker's voice failed on the call: it can't speak, and why
+    /// (Arugula #2102).
+    #[serde(rename = "talker.text_only")]
+    TalkerTextOnly {
+        text: String,
+    },
     /// Its talker asks for one read (#2005).
     #[serde(rename = "talker.read")]
     TalkerRead {
@@ -756,6 +762,9 @@ async fn run(
     // The character last asked on, and control's key for it, to say so
     // in the call if it can't join (Arugula #2088, #2090).
     let mut asked: Option<(Character, String)> = None;
+    // The character whose talker is on, once it is: to say as it that it
+    // can't speak, should its voice fail later (Arugula #2102).
+    let mut speaking_as: Option<Character> = None;
     let (back, mut came) = mpsc::unbounded_channel();
     // Its hand-offs' threads being watched for a reply: let go when the
     // talker leaves, so a reply is never said by the next one.
@@ -778,6 +787,7 @@ async fn run(
                     // The talker's join failed in the worker: it isn't on.
                     Ok(Said::TalkerFailed { error }) => {
                         talker = None;
+                        speaking_as = None;
                         watching.drain(..).for_each(|w| w.abort());
                         if let Some((c, key)) = asked.take() {
                             let off = CallCharacterOff { lease: lease.clone(), character: key };
@@ -821,12 +831,18 @@ async fn run(
                     },
                     // It's on: nothing left to say if it fails.
                     Ok(Said::Talking { text_only }) => {
-                        if let (Some(line), Some((c, _))) = (text_only, asked.take()) {
-                            tell_text_only(app, room, c, line);
+                        speaking_as = asked.take().map(|(c, _)| c);
+                        if let (Some(line), Some(c)) = (text_only, &speaking_as) {
+                            tell_text_only(app, room, c.clone(), line);
                         }
-                        asked = None;
                     }
-                    Ok(Said::Joined | Said::Quiet {}) => {}
+                    Ok(Said::TalkerTextOnly { text }) => {
+                        if let Some(c) = &speaking_as {
+                            tell_text_only(app, room, c.clone(), text);
+                        }
+                    }
+                    Ok(Said::Quiet {}) => speaking_as = None,
+                    Ok(Said::Joined) => {}
                     Err(_) => {}
                 },
                 // The worker is gone.
@@ -841,6 +857,7 @@ async fn run(
                     talk_n += 1;
                     let (ask, c) = *talk;
                     asked = Some((c.clone(), ask.character.clone()));
+                    speaking_as = None;
                     bring_on(talk_n, &back, begin_owned(app.clone(), ask, c, people.clone()));
                 }
                 Some(Down::Quiet) => {
@@ -848,6 +865,7 @@ async fn run(
                     talk_n += 1;
                     talker = None;
                     asked = None;
+                    speaking_as = None;
                     watching.drain(..).for_each(|w| w.abort());
                     tell_worker = Some(json!({ "type": "talker.stop" }));
                 }
@@ -1010,6 +1028,9 @@ mod tests {
         .unwrap();
         assert!(matches!(mute, Said::Talking { text_only: Some(l) } if l.contains("can't speak on geek")));
         assert!(SCRIPT.contains(r#""text_only": t.text_only"#), "the worker says why with talking");
+        let failed: Said = serde_json::from_str(r#"{"type": "talker.text_only", "text": "Chief can't speak on dust (its voice engine didn't load), so its replies show here as text."}"#).unwrap();
+        assert!(matches!(failed, Said::TalkerTextOnly { text } if text.contains("didn't load")));
+        assert!(TALKER.contains(r#""type": "talker.text_only""#), "the talker says talker.text_only");
         let people: Said =
             serde_json::from_str(r#"{"type": "people", "people": [{"kind": "account", "id": "a", "name": "Ada"}]}"#)
                 .unwrap();

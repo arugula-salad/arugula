@@ -460,7 +460,7 @@ class Transcriber:
         )
         if mute:
             # Never silent (#2102): the bar and the thread say why.
-            t.text_only = talking.text_only(t.name, start.get("machine"), mute)
+            t.text_only = talking.text_only(t.name, t.machine, mute)
         if self.eou.loading is None:
             # The turn model (#2068) loads as the first talker comes on,
             # never for a call with none (it's ~400 MB), and nothing waits
