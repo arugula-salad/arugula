@@ -640,6 +640,25 @@ test("a terminal's shell exiting closes its pane in the board, as on Machines (A
   await expect(page.locator(`[data-layout-pane="${shown}"]`)).toHaveCount(0);
 });
 
+test("a close for an exited shell that control refuses is sent once and says why, not again on the re-read or the stream (Arugula #2111)", async ({ page }) => {
+  await suiteMachine(page);
+  const l = await openBoard(page);
+  const { shown } = await shellBeside(page, l);
+  l.refuse = (c) => (c.op === "close" && c.pane === shown ? "this pane isn't yours to close" : null);
+  const term = page.locator(`[data-layout-pane="${shown}"] [data-live-slot] .xterm`);
+  await expect(term).toBeVisible();
+  await term.click();
+  await page.keyboard.type("exit\n");
+  await expect.poll(() => l.posted).toContainEqual({ op: "close", pane: shown });
+  await expect(page.getByText("Couldn't change the layout: this pane isn't yours to close")).toBeVisible();
+  // The stream says the record changed (it didn't): read again, the close isn't sent again.
+  await l.say();
+  await l.say();
+  await page.waitForTimeout(2_000);
+  expect(l.posted.filter((c) => c.op === "close")).toEqual([{ op: "close", pane: shown }]);
+  await expect(page.locator(`[data-layout-pane="${shown}"]`)).toHaveCount(1);
+});
+
 test("closing the pane of a shell the board started ends the shell, as on Machines (Arugula #1863)", async ({ page }) => {
   await suiteMachine(page);
   const l = await openBoard(page);
