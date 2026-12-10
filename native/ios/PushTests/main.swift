@@ -53,6 +53,8 @@ checkIdeaDocs()
 failed += failedIdeaDoc
 checkPlaces()
 failed += failedPlaces
+try await checkInvites()
+failed += failedInvite
 
 if failed > 0 {
     print("\(failed) failed")

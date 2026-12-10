@@ -4,9 +4,10 @@
 // /api/attention/act`, as the web's attention drawer sends it); a hosted
 // session's to control (`POST /api/sessions/{ses}/actions`, as its card
 // does); a board row's ask to its board (`POST /api/boards/{id}/asks/{ask}/
-// answer`). A session's peek is a sheet: its last lines, a reply to its
-// agent, Silence, Stop (asked first) and its terminal or thread. What a
-// person may do is their role's: a viewer reads, with no buttons.
+// answer`), an invite to a team to control (TeamInviteRead.swift). A
+// session's peek is a sheet: its last lines, a reply to its agent, Silence,
+// Stop (asked first) and its terminal or thread. What a person may do is
+// their role's: a viewer reads, with no buttons.
 
 import SwiftUI
 
@@ -90,6 +91,10 @@ struct NeedAnswer: View {
             choices(item.answer?.options ?? ["Approve", "Deny"], primary: false) { c in
                 try await InboxModel.shared.answer(control, item: item.id, choice: c)
                 return c
+            }
+        case .invite(let i):
+            choices(["Join", "Decline"]) { c in
+                try await i.answer(join: c == "Join") { _ = try await control.call("POST", $0, body: [:]) }
             }
         }
     }

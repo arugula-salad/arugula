@@ -107,6 +107,10 @@ class HomeModel(private val api: Api) {
     var ideas by mutableStateOf<List<Issue>>(emptyList())
         private set
 
+    /** Invites to a team for the reader (Arugula #2100): the account's, so Needs you lists them in every project. */
+    var invites by mutableStateOf<List<TeamInvite>>(emptyList())
+        private set
+
     /** A board as a write answered it (its grant revoked, Arugula #1456). */
     fun put(id: String, view: BoardDetail) {
         views = views + (id to view)
@@ -133,6 +137,7 @@ class HomeModel(private val api: Api) {
         // A hub or an account without hosted sessions has none to wait on.
         val s = async { runCatching { api.get("/api/projects/$project/sessions").list("sessions", SessionRow::of) }.getOrDefault(emptyList()) }
         val i = async { runCatching { api.get("/api/projects/$project/issues").list("issues", Issue::of) }.getOrDefault(emptyList()) }
+        val t = async { runCatching { TeamInvite.read(api.get("/api/teams")) }.getOrNull() }
         try {
             val open = api.get("/api/projects/$project/boards").list("boards", Board::of).filter { it.closedAt == null }
             val read = open.map { b -> async { b.id to runCatching { BoardDetail.of(api.get("/api/boards/${b.id}")) }.getOrNull() } }.awaitAll()
@@ -155,7 +160,9 @@ class HomeModel(private val api: Api) {
             runCatching { w.session to SessionView.of(api.get("/api/sessions/${w.session}")) }.getOrNull()
         }.toMap()
         val ideas = i.await().filter { it.title.startsWith("Idea: ") }
+        val invites = t.await()
         if (this@HomeModel.project != project) return@coroutineScope
+        invites?.let { this@HomeModel.invites = it }
         rooms?.let { this@HomeModel.rooms = it }
         this@HomeModel.hosted = hosted
         opened = asks
@@ -265,6 +272,8 @@ data class Need(
         data class Todo(val item: InboxItem) : Target
         /** An agent's approval card for you (Arugula #1599): answered Approve or Deny in its row. */
         data class Card(val item: InboxItem) : Target
+        /** An invite to a team for you (Arugula #2100): answered Join or Decline in its row. */
+        data class Invite(val invite: TeamInvite) : Target
     }
 }
 
@@ -286,6 +295,11 @@ fun hostedNeed(s: SessionRow, model: HomeModel): Need? {
         s.question ?: waiting, false, Need.Target.Session(s),
     )
 }
+
+/** An invite to a team, as Needs you lists it first and answers it in the row (Arugula #2100): the web's words. */
+fun inviteNeed(i: TeamInvite, now: Long = System.currentTimeMillis()) = Need(
+    "invite:${i.id}", i.id, 0, 0, i.title, Standing.ASKS, i.expiresIn(now), i.line, false, Need.Target.Invite(i),
+)
 
 /** A session working on one of a board's cards, as its thread lists it. */
 /** [asks]: whom it waits on, when that's someone else ([Standing.WAITS]). */
@@ -420,6 +434,8 @@ class HomeState(project: Project?, fleet: HomeFleet, model: HomeModel, inbox: Li
             if (!i.isCard || (i.subject.project ?: project.id) != project.id || i.doneAt != null || i.forTeammate(me)) continue
             needs += Need("card:${i.id}", i.id, 1, i.since, i.from.name ?: "Your agent", Standing.ASKS, "An approval card", i.title, false, Need.Target.Card(i), i.lines)
         }
+        // Invites to a team, first (Arugula #2100), as the web's Needs you: the account's, so every project lists them.
+        for (i in model.invites) needs += inviteNeed(i)
         needs.sortWith(compareBy({ it.rank }, { it.since }, { it.id }))
 
         for (b in model.boards) {
@@ -590,6 +606,8 @@ private fun HomeList(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveCha
                                     is Need.Target.Session -> peek = Peeked.Hosted(t.s)
                                     is Need.Target.Deploy -> heading?.let { h -> h.inbox.later { openOnPlatform(context, h.model.url, t.item.subject.url) } }
                                     is Need.Target.Card -> if (!t.item.seen) heading?.inbox?.later { mark(t.item, seen = true) }
+                                    // Answered by its buttons.
+                                    is Need.Target.Invite -> {}
                                     is Need.Target.Todo -> {
                                         expanded[t.item.id] = expanded[t.item.id] != true
                                         if (!t.item.seen) heading?.inbox?.later { mark(t.item, seen = true) }
@@ -607,8 +625,17 @@ private fun HomeList(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveCha
                             } else {
                                 NeedAnswer(n, api, model, heading?.inbox) { said ->
                                     folded["${n.id}|${n.ask}"] = true
-                                    toast("${n.who}: $said")
-                                    coroutines.launch { refresh(soon = true) }
+                                    if (t is Need.Target.Invite) {
+                                        toast(said)
+                                        // Joined, the team's projects come with it.
+                                        coroutines.launch {
+                                            scope.load(api)
+                                            refresh()
+                                        }
+                                    } else {
+                                        toast("${n.who}: $said")
+                                        coroutines.launch { refresh(soon = true) }
+                                    }
                                 }
                             }
                         }
