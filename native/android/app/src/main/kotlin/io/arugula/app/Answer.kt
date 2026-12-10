@@ -2,9 +2,10 @@
 // is answered where it is on home, and the row folds away. A machine pane's
 // question or approval goes to its daemon over the link (`POST
 // /api/attention/act`); a hosted session's to control (`POST
-// /api/sessions/{ses}/actions`); a board row's ask to its board. A session's
-// peek is a sheet: its last lines, a reply to its agent, Silence, Stop (asked
-// first) and its terminal or thread. A viewer reads, with no buttons.
+// /api/sessions/{ses}/actions`); a board row's ask to its board; an invite to
+// a team to control (TeamInvites.kt). A session's peek is a sheet: its last
+// lines, a reply to its agent, Silence, Stop (asked first) and its terminal or
+// thread. A viewer reads, with no buttons.
 
 package io.arugula.app
 
@@ -113,6 +114,9 @@ fun NeedAnswer(need: Need, api: Api, model: HomeModel, inbox: InboxModel? = null
             // An approval starts work: plain buttons, none prominent (Arugula #1593).
             is Need.Target.Card -> if (inbox != null) {
                 Choices(t.item.answer?.options.orEmpty().ifEmpty { listOf("Approve", "Deny") }, !busy, primary = false) { c -> submit { inbox.choose(t.item, c); c } }
+            }
+            is Need.Target.Invite -> Choices(listOf("Join", "Decline"), !busy) { c ->
+                submit { t.invite.answer(c == "Join") { api.post(it) } }
             }
             is Need.Target.Session -> {
                 val v = model.opened[t.s.session]
