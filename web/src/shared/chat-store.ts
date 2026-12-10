@@ -192,6 +192,13 @@ export class ChatStore {
     };
   }
 
+  /** Call `fn` when room `room` changes, as control says (a character on
+   * its call couldn't join, Arugula #2090), or the stream comes back after
+   * missing what might have. */
+  onRoom(room: string, fn: () => void): () => void {
+    return this.onObject(room, fn);
+  }
+
   private objectChanged(target?: string) {
     const hit = (t: string) => target === undefined || t === target || (t.endsWith("*") && target.startsWith(t.slice(0, -1)));
     for (const [t, fns] of this.objects) if (hit(t)) fns.forEach((fn) => fn());
@@ -435,6 +442,7 @@ export class ChatStore {
       case "room":
         this.detail.delete(ev.room);
         this.roomsSoon();
+        this.objectChanged(ev.room);
         return;
       case "saved":
         void this.loadSaved();

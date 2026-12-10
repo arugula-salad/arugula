@@ -362,6 +362,28 @@ pub struct CallTranscriberAsk {
     pub lease: String,
 }
 
+/// `DELETE` with a [`CallCharacterOff`]: the character control has on
+/// `room`'s call couldn't join it after all (Arugula #2090), so the call
+/// bar shows it off and offers Add again. Signed by the machine holding the
+/// call's lease, which `calls.talk` gave it; answered 204. A character the
+/// call no longer has on (taken off, or another added since) stays as it is.
+pub fn agent_room_call_character(room: &str) -> String {
+    format!("/api/daemon/chat/rooms/{room}/call/character")
+}
+
+/// What a machine takes a character that couldn't join off the call with
+/// ([`agent_room_call_character`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallCharacterOff {
+    /// The call's lease, as `calls.talk` gave it.
+    pub lease: String,
+    /// The character `calls.talk` asked on
+    /// ([`crate::forge::CallTalkAsk::character`]).
+    pub character: String,
+}
+
 /// `POST` a [`CallTranscript`]: a batch of `room`'s call transcript
 /// (Arugula #1922), posted as a [`TRANSCRIPT_VIA`] message and answered
 /// [`ChatPosted`]. Signed by the machine holding the call's lease.

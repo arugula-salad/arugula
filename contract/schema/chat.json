@@ -368,6 +368,24 @@
       ],
       "type": "object"
     },
+    "CallCharacterOff": {
+      "description": "What a machine takes a character that couldn't join off the call with\n([`agent_room_call_character`]).",
+      "properties": {
+        "character": {
+          "description": "The character `calls.talk` asked on\n([`crate::forge::CallTalkAsk::character`]).",
+          "type": "string"
+        },
+        "lease": {
+          "description": "The call's lease, as `calls.talk` gave it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lease",
+        "character"
+      ],
+      "type": "object"
+    },
     "CallCharacters": {
       "description": "[`chat_room_call_characters`]' answer: the reader's own first.",
       "properties": {
