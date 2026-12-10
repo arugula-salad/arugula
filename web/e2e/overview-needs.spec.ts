@@ -155,6 +155,29 @@ test.describe("on a computer", () => {
     }
   });
 
+  test("an invite to a team is in Needs you, counted, and Decline drops it (Arugula #1830)", async ({ page }) => {
+    const answered: string[] = [];
+    let invited = [{ id: "inv_pluto", team: "tm_9", name: "Pluto", role: "editor", by_name: "Jo", expires: Date.now() + 6 * 86_400_000 }];
+    await page.route("**/api/teams", (r) => r.fulfill({ json: { teams: [], asked: [], invited } }));
+    await page.route("**/api/me/team-invites/**", (r) => {
+      answered.push(new URL(r.request().url()).pathname);
+      invited = [];
+      return r.fulfill({ json: {} });
+    });
+    await overview(page);
+    await say(page, []);
+    const r = needs(page).locator('[data-need-team-invite="inv_pluto"]');
+    await expect(r).toContainText("Join Pluto");
+    await expect(needs(page).locator("[data-needs-count]")).toHaveText("1");
+    await expect(needs(page).locator("[data-needs-none]")).toHaveCount(0);
+    await r.locator("button[aria-expanded]").first().click();
+    await expect(r).toContainText("Jo invited you to Pluto as an editor.");
+    await r.getByRole("button", { name: /^Decline/ }).click();
+    await expect.poll(() => answered).toEqual(["/api/me/team-invites/inv_pluto/decline"]);
+    await expect(r).toHaveCount(0);
+    await expect(needs(page).locator("[data-needs-none]")).toBeVisible();
+  });
+
   test("a pane's several questions are answered in its row with its own form, on its machine (Arugula #1654)", async ({ page }) => {
     const { term } = await overview(page);
     // Claude Code's AskUserQuestion (three questions, one of several answers) through its hook, which prints what it was told.
