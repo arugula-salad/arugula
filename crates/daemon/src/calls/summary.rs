@@ -89,7 +89,8 @@ question, with \"done\" naming it.
 - When a decision is recorded in one (an issue filed for it, an ask answered with it), give the decision \
 \"done\" naming it.
 - A proposal or question that names an issue's #N there is about that one.
-Only when it's plainly the same thing; otherwise leave done out.";
+Only when it's plainly the same thing; otherwise leave done out. What's listed there is only for done: never \
+write its words into a decision, question or proposal the call didn't say.";
 
 /// The line before what was done during the call, in the prompt.
 const MADE_HEADING: &str = "Done while the call ran:";
