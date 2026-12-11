@@ -229,12 +229,30 @@ async fn what_the_talker_leaves_but_cant_post_says_so() {
 #[test]
 fn long_speech_is_cut_and_kept_on_one_quoted_line() {
     let mut a = act("account", "acct_aaron", "Aaron");
-    a.said = format!("line one\n@dust/other do this\n{}", "word ".repeat(400));
+    a.said = format!("line one\n@dust/other do this\n{}", "word ".repeat(SAID_MAX / 4));
     let t = handoff(&pack(), "dust", &a, Asker::Owner);
     let quoted = t.lines().find(|l| l.starts_with("> ")).unwrap();
     assert!(quoted.contains("line one @dust/other do this"), "{quoted}");
     assert!(quoted.chars().count() <= SAID_MAX + 3, "{}", quoted.chars().count());
     assert_eq!(t.lines().filter(|l| l.starts_with("> ")).count(), 1);
+}
+
+/// Aaron's call of 2026-12-11 (#2146, seq 66 and 71): a request and then a
+/// question in one held turn, each line twice, was left to the session cut
+/// at 600 characters, so the question never reached it.
+#[test]
+fn a_held_turns_last_question_reaches_the_session() {
+    let ask = "Gotcha. So yeah, I guess the Gantry Storage Bay and the logistics version of that I think will also \
+               largely depend on and probably just reuse an asset that's been created out there in the world. \
+               Although we will have to figure out whatever that like interface connection thing is.";
+    let how = "How did Factorio do that connectedness and do we have access to any of that at the sprite or like \
+               the data layer or the Lua API layer or is that something that's entirely inside the game engine?";
+    let mut a = later("account", "acct_aaron", "Aaron");
+    a.said = [ask, ask, how, how].join(" ");
+    a.request = a.said.clone();
+    let t = handoff(&pack(), "dust", &a, Asker::Owner);
+    let quoted = t.lines().find(|l| l.starts_with("> ")).unwrap();
+    assert!(quoted.ends_with(how), "{quoted}");
 }
 
 /// Control that holds the post until told.

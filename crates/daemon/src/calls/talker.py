@@ -54,7 +54,9 @@ to the session the same way (#2036): a `talker.act` with `later`, posted as
 `ACT_FAILED` if it couldn't (`Talker.leave`). A hand-off slow to post
 (`ACT_WAIT_S`) gets "One sec." too, and `ACT_FAILED` only once the daemon
 says it didn't go in (#2129). A session mid-turn has the daemon say `BUSY`
-instead of `LATER` (#2142), and its answer is said whenever it comes. The LLM's own promise is
+instead of `LATER` (#2142), and its answer is said whenever it comes. A
+turn it only took in ("Got it.", `NOTED`), or whose reply failed, is left
+the same way (#2146): it keeps nothing, so the session does. The LLM's own promise is
 never said, nor is the thread (#2058: "just say one sec, then give me the
 answer"). A read that fails is left the same way (#2126), and the LLM's
 own "I couldn't find that" (`MISSING`) is held to the end of the turn and
@@ -821,6 +823,20 @@ PROMISE = re.compile(
     re.I,
 )
 
+# The LLM taking in what was said as if it kept it (#2146): "Got it.",
+# "Noted.", "We'll hold the loader fix until the research is back." It
+# keeps nothing, so a turn it only acknowledged is left to the session all
+# the same (`Talker.leave`): said as it is, then `LATER`. Aaron's call of
+# 2026-12-11 (Feedback #127) lost his loader notes to "Got it."
+NOTED = re.compile(
+    r"^(?:ok(?:ay)?,?\s+)?(got it|noted|understood|will do)\b"
+    r"|\bwe['’]ll\s+(?:just\s+)?(hold|wait|park|keep|leave|go with|stick with|use|start|fix|change|add|drop|skip)\b",
+    re.I,
+)
+# A turn of fewer words ("Okay, thanks.", "Hold on a sec.") is only
+# acknowledged: there's nothing in it to keep.
+NOTED_WORDS = 12
+
 
 # The LLM saying it couldn't find or doesn't have something (#2126): "The
 # lookup came back empty.", "I can't read the code from this call.", "That's
@@ -1491,6 +1507,7 @@ class Turn:
         self.kept = []  # what's said
         self.ended = False  # the LLM said NO after words
         self.promised = False  # it said it'd put it in the thread (`PROMISE`)
+        self.noted = False  # it said it took it in (`NOTED`)
         self.left = False  # it's been left to the thread (`Talker.leave`)
         self.handed = False  # a hand-off went in: the session's answer is coming
         self.held = []  # from its first `MISSING` sentence on, said at the end
@@ -1523,6 +1540,7 @@ class Turn:
             # Not yet: an answer may still be coming (#2126).
             self.held.append(s.strip())
         else:
+            self.noted = self.noted or NOTED.search(s.strip()) is not None
             self.add(s.strip())
 
     def hand(self, words, went):
@@ -1988,6 +2006,10 @@ class Talker:
                     log(f"{len(rest)} more tool call(s) this turn: not made")
             if rest or ((turn.promised or turn.unbacked) and not turn.left):
                 turn.hand(*await self.leave(text, unmade(rest)))
+            elif turn.noted and not turn.left and len(words(text)) >= NOTED_WORDS:
+                # "Got it." keeps nothing (#2146): the session does.
+                log("taken in with nothing handed on: left to the session")
+                turn.hand(*await self.leave(text))
             turn.finish()
             if not turn.kept:
                 return
@@ -2013,6 +2035,19 @@ class Talker:
             log(f"a reply failed: {e!r}")
             if turn.speak is not None:
                 turn.speak.cancel()
+            if not turn.left:
+                # Nor go unanswered (#2146): the session answers it.
+                await self.unanswered(text, e)
+
+    async def unanswered(self, text, e):
+        """A turn whose reply failed: left to the session, and `LATER` said,
+        or `ACT_FAILED` if that didn't go either. Its caller holds
+        `replying`."""
+        try:
+            said, _ = await self.leave(text, f"Its reply failed ({type(e).__name__}).")
+            await self.line(said)
+        except Exception as e2:
+            log(f"a failed reply wasn't left to the session: {e2!r}")
 
     async def say(self, queue):
         """Speak each piece as it comes, making the next while one plays."""
@@ -3182,6 +3217,158 @@ def _tests():
         assert lines == ["Yes, I can hear you."] and not left, lines
 
     asyncio.run(unseen())
+
+    async def between():
+        """Nothing said to it is dropped unheard (#2146): Aaron's call of
+        2026-12-11 (Feedback #127), replayed with a fake model."""
+
+        class Script(FakeLlm):
+            def __init__(self, *replies):
+                super().__init__()
+                self.replies, self.prompts = list(replies), []
+
+            async def stream(self, prompt, tools=None):
+                self.prompts.append(prompt)
+                reply = self.replies.pop(0)
+                if isinstance(reply, Exception):
+                    raise reply
+                for c in reply:
+                    await asyncio.sleep(0)
+                    yield c
+
+        class Join:
+            def __init__(self, kind, id_):
+                self.metadata = json.dumps({"kind": kind, "id": id_})
+
+        class Local:
+            async def send_text(self, text, **kw):
+                pass
+
+        class Room:  # Aaron and the talker, one-on-one (#2094)
+            local_participant = Local()
+            remote_participants = {"p0": Join("account", "acc_a")}
+
+        me = {"kind": "account", "id": "acc_a"}
+
+        def talker(llm, *done, after=0.0, now=time.monotonic):
+            """A talker on Aaron's call whose daemon answers each hand-off
+            with the next of `done`, `after` s on: it, and what went up."""
+            up, answers = [], list(done)
+
+            def out(m):
+                up.append(m)
+                if m["type"] == "talker.act":
+                    d = answers.pop(0) if answers else {"ok": True, "say": LATER, "seq": 41}
+
+                    async def answer():
+                        await asyncio.sleep(after)
+                        t.act_done({"type": "talker.act.done", "id": m["id"], **d})
+
+                    asyncio.ensure_future(answer())
+
+            t = Talker({"name": "Chief", "character": "chr_1", "owner": "acc_a", "tools": [{"name": ACT}]}, llm, FakeSpeaker(), out, now=now)
+            t.source, t.room, t.turn_file = None, Room(), os.devnull
+            return t, up
+
+        def said(up):
+            return [m["item"]["text"] for m in up if m["type"] == "item"]
+
+        def acts(up):
+            return [m for m in up if m["type"] == "talker.act"]
+
+        # Seq 63-65: his loader notes, with no hand-off in flight, got "Got
+        # it." and a promise for the team, and nothing went to the session.
+        # Now they're left to it, and "One sec." follows what it said.
+        notes = (
+            "Yeah, right now the loader kind of has like this vertical block in the model that got generated, which "
+            "really shouldn't be there. Yes, I do want to do that, but I think we maybe wait for the sprite stuff to "
+            "come back first before we try to change anything else."
+        )
+        for reply in [
+            ["SAY Got it. ", "We'll hold the loader fix until the sprite research list is back."],
+            ["SAY Got it, so the gantry support holds the vertical elevators. ", "Should we start with the loader?"],
+        ]:
+            t, up = talker(Script(reply))
+            await t.heard(me, "Aaron", notes)
+            left = acts(up)
+            assert len(left) == 1 and left[0]["later"] and left[0]["said"] == notes == left[0]["request"], (reply, up)
+            assert said(up) == ["".join(reply)[4:] + f" {LATER}"], (reply, said(up))
+        # A short turn is only acknowledged; an answer that takes nothing
+        # in is no hand-off.
+        for line, reply in [
+            ("Okay, thanks.", "SAY Got it."),
+            (notes, "SAY The loader is the two by two piece on the support."),
+            ("Can you hear me, and is the loader the two by two piece on the gantry support, or the bay?", "SAY Yes, it's the two by two piece."),
+        ]:
+            t, up = talker(Script([reply]))
+            await t.heard(me, "Aaron", line)
+            assert not acts(up) and said(up) == [reply[4:]], (line, up)
+        for s in ["Got it.", "Noted, the bays reuse an asset.", "Okay, got it.", "Understood.", "Will do.",
+                  "We'll hold the loader fix until the research is back.", "We’ll go with the strongboxes."]:
+            assert NOTED.search(s), s
+        for s in ["Yes, I can hear you.", "We'll see what comes back.", "I've got it here: two rows.",
+                  "The loader is what you've got it on.", "We're holding the loader fix."]:
+            assert not NOTED.search(s), s
+
+        # Seq 66 and 71: a request, then a question, in one held turn (each
+        # line twice, #2148), left to the session whole: its quote is no
+        # longer cut before the question (`call_acts.rs`).
+        ask = (
+            "Gotcha. So yeah, I guess the Gantry Storage Bay and the logistics version of that will also largely "
+            "reuse an asset that's been created out there in the world. Although we will have to figure out whatever "
+            "that interface connection thing is. That might be worth researching a little bit, like how..."
+        )
+        how = (
+            "How did Factorio do that connectedness and do we have access to any of that at the sprite or the data "
+            "layer or the Lua API layer, or is that entirely inside the game engine?"
+        )
+        clock = [100.0]
+        t, up = talker(Script(["SAY Good question. ", "I'll put that in the thread."]), now=lambda: clock[0])
+        for line in (ask, ask, how, how):
+            held = t.hear_line(me, "Aaron", line)
+        clock[0] += DANGLING_WAIT_S
+        await held
+        left = acts(up)
+        assert len(left) == 1 and left[0]["said"] == " ".join((ask, ask, how, how)), left
+        assert said(up) == [f"Good question. {LATER}"], said(up)
+
+        # Seq 72: a question while a hand-off is in flight waits for it, and
+        # is answered as its own turn after the session's "mid-task".
+        drill = "Is the gantry drill a part of the Freight gantries mod, or does it come with the Bradbury mod only?"
+        act = {"tool": ACT, "args": {"request": "Record the gantry drill's art direction."}, "id": "t1"}
+        llm = Script([act], ["SAY It's part of Freight gantries."])
+        t, up = talker(llm, {"ok": True, "say": BUSY, "seq": 74}, after=0.05)
+        first = asyncio.ensure_future(t.heard(me, "Aaron", "Gotcha, so the gantry drill wants the big mining drill in the centre, with rail supports for legs."))
+        await asyncio.sleep(0.01)
+        assert t.replying.locked() and len(acts(up)) == 1, "the hand-off is in flight"
+        await t.heard(me, "Aaron", drill)
+        await first
+        assert len(llm.prompts) == 2 and f'"{drill}"' in llm.prompts[1].split(CURRENT)[1], llm.prompts
+        assert f"Chief (you): \"{BUSY}\"" in llm.prompts[1], "it heard its own hand-off's words"
+        assert said(up) == [BUSY, "It's part of Freight gantries."], said(up)
+        # A second request then: queued behind the first, and if the
+        # daemon's guard drops it, said so (#2129), never silently.
+        llm = Script([act], [act])
+        guard = {"ok": False, "say": "", "error": "10 hand-offs in 120 s already: a loop's guard"}
+        t, up = talker(llm, {"ok": True, "say": BUSY, "seq": 74}, guard, after=0.05)
+        first = asyncio.ensure_future(t.heard(me, "Aaron", "Gotcha, the drill wants rail supports for legs."))
+        await asyncio.sleep(0.01)
+        await t.heard(me, "Aaron", "And file the bay's collar as its own issue.")
+        await first
+        assert len(acts(up)) == 2 and said(up) == [BUSY, ACT_FAILED], (up, said(up))
+
+        # A reply that fails is left to the session too, never only logged.
+        t, up = talker(Script(RuntimeError("the stream broke")))
+        await t.heard(me, "Aaron", drill)
+        left = acts(up)
+        assert len(left) == 1 and left[0]["later"] and left[0]["said"] == drill, up
+        assert left[0]["reading"] == "Its reply failed (RuntimeError).", left
+        assert said(up) == [LATER], said(up)
+        t, up = talker(Script(RuntimeError("the stream broke")), {"ok": False, "say": "", "error": "control is away"})
+        await t.heard(me, "Aaron", drill)
+        assert said(up) == [ACT_FAILED], said(up)
+
+    asyncio.run(between())
 
     async def text():
         async def chunks(*cs):

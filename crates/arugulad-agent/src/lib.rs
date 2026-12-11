@@ -607,13 +607,14 @@ impl crate::features::Feature for AgentBlock {
 
     fn routes(&self, r: axum::Router<Arc<crate::server::App>>) -> axum::Router<Arc<crate::server::App>> {
         use arugula_proto::op::ops::{
-            ConversationContinue, ConversationOpen, ConversationSessionSignal, ConversationsList, PaneConversationOf,
-            PaneSessionSignal,
+            ConversationContinue, ConversationOpen, ConversationSessionSignal, ConversationsList, ConversationsViewSet,
+            PaneConversationOf, PaneSessionSignal,
         };
         use arugulad_base::ops::OpRoutes;
         r.op_of::<ConversationsList, AgentBlock>()
             .op_of::<ConversationOpen, AgentBlock>()
             .op_of::<ConversationContinue, AgentBlock>()
+            .op_of::<ConversationsViewSet, AgentBlock>()
             .op_of::<PaneSessionSignal, AgentBlock>()
             .op_of::<ConversationSessionSignal, AgentBlock>()
             .op_of::<PaneConversationOf, AgentBlock>()

@@ -1800,17 +1800,32 @@ async fn own_conversation(c: &Call<'_>) -> Option<String> {
     arugulad_base::agent_mentions::conversation(c.app(), c.own_pane()?).await
 }
 
+/// Whether the calling session runs in an agent block (Arugula #2139): its
+/// lead is then a room of its owner's `lead` character. A terminal isn't.
+async fn own_block(c: &Call<'_>) -> bool {
+    let Some(me) = c.own_pane() else { return false };
+    c.app().mux.api(|r| Api::Block(me, r)).await.flatten().is_some_and(|b| b.kind() == arugula_proto::BlockType::Agent)
+}
+
 /// What `lead_board` sends: the session's name, the pane it leads from, so
-/// the page finds that pane without guessing from the name, and its
-/// conversation, which its board's posts are told by (Arugula #1563). A
-/// release names none of them, and a pane with no name sends neither.
-fn lead_request(session: Option<String>, pane: Option<u32>, conversation: Option<String>, release: bool) -> LeadBoard {
+/// the page finds that pane without guessing from the name, its
+/// conversation, which its board's posts are told by (Arugula #1563), and
+/// whether it's an agent block's (Arugula #2139). A release names none of
+/// them, and a pane with no name sends neither.
+fn lead_request(
+    session: Option<String>,
+    pane: Option<u32>,
+    conversation: Option<String>,
+    block: bool,
+    release: bool,
+) -> LeadBoard {
     if release {
-        return LeadBoard { session, pane: None, conversation: None, release };
+        return LeadBoard { session, pane: None, conversation: None, release, block: false };
     }
     let pane = session.as_ref().and(pane);
     let conversation = session.as_ref().and(conversation);
-    LeadBoard { session, pane, conversation, release }
+    let block = session.is_some() && block;
+    LeadBoard { session, pane, conversation, release, block }
 }
 
 /// `board_write`.
@@ -1844,6 +1859,7 @@ pub(crate) async fn board_write(c: &Call<'_>, kind: &str, a: Value) -> Out {
                     Some(_) => own_conversation(c).await,
                     None => None,
                 },
+                lead_block: session.is_some() && own_block(c).await,
             };
             let v = boards_call(c, Method::POST, &agent_project_boards(&chosen.id), Some(given(new)?)).await?;
             let mut view = view_of(v)?;
@@ -1886,7 +1902,8 @@ pub(crate) async fn board_write(c: &Call<'_>, kind: &str, a: Value) -> Out {
                 return Err(format!("{NO_SESSION_NAME} The board stays as it was."));
             }
             let conversation = if a.release { None } else { own_conversation(c).await };
-            let body = given(lead_request(session, c.own_pane(), conversation, a.release))?;
+            let block = !a.release && own_block(c).await;
+            let body = given(lead_request(session, c.own_pane(), conversation, block, a.release))?;
             let v = boards_call(c, Method::POST, &agent_board_lead(&a.board), Some(body)).await?;
             let view = view_of(v)?;
             let said = view.said.as_deref().map(|s| format!(" Note: {s}.")).unwrap_or_default();
@@ -2441,7 +2458,8 @@ mod tests {
                 goal: a.goal,
                 lead_session: None,
                 lead_pane: None,
-                lead_conversation: None
+                lead_conversation: None,
+                lead_block: false,
             })
             .unwrap(),
             json!({ "title": "Epic" })
@@ -2450,19 +2468,22 @@ mod tests {
 
     /// Taking the lead sends the caller's pane with its name (#1368), so the
     /// page finds the pane by it, and its conversation (Arugula #1563), which
-    /// its board's posts are told by; a release sends neither, and a pane
-    /// with no name none.
+    /// its board's posts are told by, and whether it's an agent block's
+    /// (Arugula #2139); a release sends none of them, and a pane with no
+    /// name none.
     #[test]
     fn taking_the_lead_sends_the_callers_pane_and_conversation() {
         let (name, convo) = (|| Some("Product Improvements".to_owned()), || Some("c-1".to_owned()));
-        let took = given(lead_request(name(), Some(1177), convo(), false)).unwrap();
+        let took = given(lead_request(name(), Some(1177), convo(), false, false)).unwrap();
         assert_eq!(
             took,
             json!({ "session": "Product Improvements", "pane": 1177, "conversation": "c-1", "release": false })
         );
-        let nameless = given(lead_request(None, Some(1177), convo(), false)).unwrap();
+        let block = given(lead_request(name(), Some(1177), convo(), true, false)).unwrap();
+        assert_eq!(block["block"], json!(true));
+        let nameless = given(lead_request(None, Some(1177), convo(), true, false)).unwrap();
         assert_eq!(nameless, json!({ "release": false }));
-        let released = given(lead_request(name(), Some(1177), convo(), true)).unwrap();
+        let released = given(lead_request(name(), Some(1177), convo(), true, true)).unwrap();
         assert_eq!(released, json!({ "session": "Product Improvements", "release": true }));
     }
 

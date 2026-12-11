@@ -24,6 +24,7 @@ pub mod moving;
 pub mod panel;
 pub mod signals;
 pub mod spend;
+pub mod view;
 
 use std::{
     collections::HashMap,
