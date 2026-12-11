@@ -541,6 +541,99 @@ test("a character on the call: its owner adds it, everyone sees it, push-to-ask 
   await talker?.context().close();
 });
 
+/** A talker joining `GENERAL`'s call as character `id`, called `name`. */
+async function talkerFor(browser: Browser, id: string, name: string): Promise<Page> {
+  const talker = await (await browser.newContext()).newPage();
+  const body = await fixturePage("./call-transcriber-page.tsx");
+  await talker.route(/\/call-transcriber-fixture$/, (r) => r.fulfill({ contentType: "text/html", body }));
+  await talker.goto("/call-transcriber-fixture");
+  const token = jwt({
+    sub: `character:${id}:${randomBytes(4).toString("hex")}`,
+    name,
+    metadata: JSON.stringify({ kind: "character", id, owner: "acct_a", zone: "team:tm_1", chat_room: GENERAL }),
+    video: { room: lkRoom(GENERAL), roomJoin: true, canPublish: true, canPublishSources: ["microphone"], canSubscribe: true, canPublishData: false },
+  });
+  await talker.evaluate(([u, t]) => (window as unknown as { __transcriber: { connect(u: string, t: string): Promise<void> } }).__transcriber.connect(u!, t!), [url, token]);
+  return talker;
+}
+
+test("a board's lead on its channel's call: offered with why it can't join yet, then adding it swaps it for Chief (Arugula #2145)", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const needsUpdate = "its machine needs an update";
+  let cant: string | undefined = needsUpdate;
+  let on: string | null = null;
+  const talkers = new Map<string, Page>();
+  const asked: string[] = [];
+  // Control, as cloud's route answers in a board's channel: Sam's Chief
+  // and Sam's lead of the board, named for it. One is on at a time: adding
+  // one takes the other's talker off the call.
+  const names: Record<string, string> = { chr_1: "Chief", chr_2: "Voice calls lead" };
+  const row = (key: string) => ({
+    key,
+    name: names[key],
+    template: key === "chr_1" ? "cos" : "lead",
+    owner_name: "Sam",
+    mine: true,
+    on: on === key,
+    cant: key === "chr_2" && on !== key ? cant : undefined,
+  });
+  const control: Characters = async (method, _room, key) => {
+    asked.push(`${method}${key ? ` ${key}` : ""}`);
+    if (method === "GET") return [200, { characters: [row("chr_1"), row("chr_2")] }];
+    if (method === "POST" && key) {
+      if (on) {
+        await talkers.get(on)?.evaluate(() => (window as unknown as { __transcriber: { leave(): Promise<void> } }).__transcriber.leave());
+        talkers.delete(on);
+      }
+      talkers.set(key, await talkerFor(browser, key, names[key]));
+      on = key;
+      return [200, row(key)];
+    }
+    return [404, { error: "no such character" }];
+  };
+  const sam = await person(browser, "acct_a", "Sam", [], true, control);
+  await join(sam);
+  const failed = bar(sam).locator("[data-call-character-failed]");
+
+  // Both are offered; the lead says why it can't join yet, and pressing it
+  // says so without asking control.
+  const menu = bar(sam).locator('[data-call-add="menu"]');
+  await expect(menu).toHaveText("Add a character");
+  await menu.click();
+  const leadItem = sam.locator('[data-call-add-item="chr_2"]');
+  await expect(leadItem).toContainText("Voice calls lead");
+  await expect(leadItem).toContainText(needsUpdate);
+  await leadItem.click();
+  await expect(failed).toContainText(`Voice calls lead can't join the call: ${needsUpdate}`);
+  expect(asked.filter((a) => a.startsWith("POST"))).toEqual([]);
+  await failed.getByRole("button", { name: "OK" }).click();
+
+  // Its machine is updated. Chief joins first.
+  cant = undefined;
+  await bar(sam).locator("[data-call-leave]").click();
+  await join(sam);
+  await bar(sam).locator('[data-call-add="menu"]').click();
+  await sam.locator('[data-call-add-item="chr_1"]').click();
+  await expect(bar(sam).locator('[data-call-character="chr_1"]')).toBeVisible({ timeout: 15_000 });
+
+  // Adding the lead swaps it in: Chief's face goes, the lead's comes, and
+  // Chief is offered again.
+  const addLead = bar(sam).locator('[data-call-add="chr_2"]');
+  await expect(addLead).toHaveText("Add Voice calls lead");
+  await addLead.click();
+  expect(asked).toContain("POST chr_2");
+  await expect(bar(sam).locator('[data-call-character="chr_2"]')).toBeVisible({ timeout: 15_000 });
+  await expect(bar(sam).locator('[data-call-character="chr_1"]')).toHaveCount(0, { timeout: 15_000 });
+  await expect(bar(sam).locator('[data-call-add="chr_1"]')).toHaveText("Add Chief");
+
+  // And back.
+  await bar(sam).locator('[data-call-add="chr_1"]').click();
+  await expect(bar(sam).locator('[data-call-character="chr_1"]')).toBeVisible({ timeout: 15_000 });
+  await expect(bar(sam).locator('[data-call-character="chr_2"]')).toHaveCount(0, { timeout: 15_000 });
+  await bar(sam).locator("[data-call-leave]").click();
+  for (const t of talkers.values()) await t.context().close();
+});
+
 /** An Android phone, as Aaron's installed web app runs (Arugula #2083). */
 const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices["Pixel 7"];
 const PHONE: BrowserContextOptions = { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch };
