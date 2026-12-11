@@ -279,9 +279,9 @@ export function StaffStart({ project, fleet, hostedIn }: { project: string; flee
   const personal = p !== undefined && ownerKey(p) === PERSONAL;
   return (
     <div data-ov-staff-start>
-      <h3>Start your chief of staff</h3>
+      <h3>Meet your chief of staff</h3>
       <p class="dim" data-ov-staff-about>
-        An agent that keeps up with {personal ? "your personal projects" : "this project"} for you: it reads the boards and threads, tells you what moved and what needs you, and answers here when you write to it. It runs on one of your machines and wakes when something happens.
+        It's your way into Arugula: the agent you talk to the whole time, about anything in {personal ? "your personal projects" : "this project"}. It keeps up with the boards and threads and tells you what needs you. From here you zoom in, through the Overview, a board, an agent, down to a running terminal you can take over. It runs on one of your machines and wakes when something happens.
       </p>
       {s.can.length > 0 && <StaffGo s={s} go="Start" />}
       <StaffCannot s={s} />
