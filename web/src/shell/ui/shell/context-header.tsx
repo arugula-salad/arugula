@@ -95,14 +95,16 @@ export function SidebarToggle({ client }: { client: Client }) {
  * bar (Settings, app-bar.tsx) has it too. Arugula #2158: Sign up beside it,
  * the same join on the cloud's new-account page, and one line of what an
  * account adds. */
+const WHY = "Signing in adds the Overview, boards, your phone and your chief of staff.";
+
 export function SignIn({ client }: { client: Client }) {
   useSubscribe(subscribeControlState);
   const mine = !client.e2e && !client.state?.roles;
   if (!mine || controlState()?.state !== "not_joined") return null;
   return (
     <>
-      <span class="m-meta dim" data-top-sign-in-why>
-        Signing in adds the Overview, boards, your phone and your chief of staff.
+      <span class="k-panel-meta" data-top-sign-in-why title={WHY}>
+        {WHY}
       </span>
       <button type="button" class="k-top-act" data-top-sign-up onClick={() => void signInForPhone({ phone: false, signup: true })}>
         Sign up
