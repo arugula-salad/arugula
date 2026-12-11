@@ -64,6 +64,7 @@ if [ "$kind" = archive ]; then
     | grep -E '^\*\* |error:|warning: unre' || true
   app="$out/Arugula.xcarchive/Products/Applications/Arugula.app"
   [ -d "$app" ] || { echo "build.sh: no archive was made" >&2; exit 1; }
+  ./check-info.sh "$app"
   # An unsigned bundle carries no entitlements, and the export signs with the
   # ones it finds (push, the keychain groups). So sign each ad hoc with its
   # NAME.entitlements here, its extensions first.

@@ -17,11 +17,11 @@
 			<array>
 				<string>arugula</string>
 			</array>
+		</dict>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
-	</array>
-		</dict>
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
