@@ -85,8 +85,9 @@ echo "ok: joined; the window moved to the app's sign-in and opened control's pag
 
 # 3. Allowed: the browser brings the grant to the loopback port the app
 # asked with.
-port=$(grep "^POST /auth/app " "$work/control.log" | head -1 | grep -o '"port":[0-9]*' | cut -d: -f2)
-[ -n "$port" ] || fail "no loopback port in the ask: $(grep '^POST /auth/app ' "$work/control.log")"
+# (The ask's JSON is pretty-printed, over several lines of the log.)
+port=$(grep -o '"port": *[0-9]*' "$work/control.log" | head -1 | grep -o '[0-9]*$')
+[ -n "$port" ] || fail "no loopback port in the ask"
 done_page=$(python3 -c 'import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1]).read().decode())' \
   "http://127.0.0.1:$port/arugula-signin?ticket=t1&grant=$zeros") || fail "the loopback port didn't take the grant"
 grep -q 'href="arugula://signed-in"' <<<"$done_page" || fail "the browser's last page doesn't lead back to the app: $done_page"
