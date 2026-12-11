@@ -457,6 +457,8 @@ fun Shell(api: Api, model: AppModel) {
         }
         if (inbox) InboxSheet(heading) { inbox = false }
         if (more) {
+            // Settings' web view warms and signs in while More is open (Arugula #2121).
+            LaunchedEffect(Unit) { WebPane.warm(api, context) }
             MoreSheet(tab, onDismiss = { more = false }) { item ->
                 more = false
                 when (item) {

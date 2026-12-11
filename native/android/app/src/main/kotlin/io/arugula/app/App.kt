@@ -92,6 +92,7 @@ class AppModel(private val context: Context) {
             // Only the session in use: an old one's late answer ends nothing.
             scope.launch {
                 if (control === api) {
+                    WebPane.end()
                     store.forget()
                     forgetWebCookies()
                     RoomsCache.shared.forget()
@@ -118,6 +119,9 @@ class AppModel(private val context: Context) {
         val stored = withContext(Dispatchers.IO) { s.finish(callback) }
         pending = null
         s.close()
+        // Another sign-in: nothing of the last one's web view or cookies is kept.
+        WebPane.end()
+        forgetWebCookies()
         store.save(stored)
         url = urlOf(stored) ?: url
         notice = null
@@ -150,6 +154,8 @@ class AppModel(private val context: Context) {
 
     fun signOut() {
         val c = control
+        // The web's pages' web session first: its end needs the cookies still there.
+        WebPane.end()
         store.forget()
         forgetWebCookies()
         RoomsCache.shared.forget()
