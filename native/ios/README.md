@@ -169,6 +169,40 @@ runner loads.
   key control's directory lists for it. It needs `ARUGULA_NATIVE_CLIENTS` on the
   hub; without it the app says this Arugula isn't taking its sign-in yet.
 
+## Talking to the chief of staff
+
+The chief of staff's row on Home and its room have a call button
+(`Arugula/CallBar.swift`, Arugula #2177). A tap joins the call in the
+staff room, and on the call it mutes or unmutes. A hold is "Hold to ask",
+which joins first if you're off the call. The room's call bar says who's
+on, with Mute, Hold to ask and Leave. `ChiefCall` (`Arugula/ChiefCall.swift`)
+keeps the one call. It joins with one request,
+`POST /api/chat/projects/{project}/staff/call` (#2180), which brings the
+chief of staff on, and it remembers the staff room opened last for a call
+with no screen to start from (#2178).
+
+- **LiveKit's Swift SDK** (`Arugula/CallLiveKit.swift`) is the project's
+  one Swift package, pinned in the pbxproj and `Package.resolved`. Its WebRTC
+  and FFI frameworks are embedded, and `build.sh archive` signs them ad hoc
+  before the export re-signs them.
+- **The web's packets** (`Arugula/CallPeople.swift`): `ptt` to the call's
+  worker while Hold to ask is held, and the `call.mic` claim between one
+  person's joins (#2153). The newest join speaks.
+- **CallKit** (`Arugula/CallSystem.swift`) reports each join as an
+  outgoing call, not in Recents. So the call keeps going while the phone is
+  locked, and shows in the Dynamic Island and on the lock screen. LiveKit's
+  audio engine runs only between CallKit's didActivate and didDeactivate.
+  The `audio` and `voip` background modes and the microphone's purpose are in
+  the Info.plists and the project, and `check-info.sh` checks them.
+- **In China** (the App Store's storefront `CHN`, or the phone's region
+  `CN`), and in the simulator, there's no CallKit. The call runs on the
+  `audio` background mode alone.
+- **Tests:** `ArugulaTests`, a unit test target in the scheme, covers the
+  call model and the CallKit provider with fakes for LiveKit and CallKit.
+  `xcodebuild test -scheme Arugula -only-testing:ArugulaTests` runs them
+  on a simulator. `-fixture call` draws the bar off and on a call.
+  CallKit, the lock screen and real audio need a phone.
+
 ## Push
 
 Notifications come through APNs (#1260), encrypted for this device the way

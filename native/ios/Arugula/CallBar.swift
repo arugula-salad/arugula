@@ -1,0 +1,198 @@
+// The chief of staff's call in the app (Arugula #2177): one control on Home
+// and in the staff room, tapped to join or to mute and unmute, held to ask
+// the chief of staff (joining first if you're off the call). In the staff
+// room, a call bar under it says who's on, with Mute, Hold to ask and Leave.
+
+import SwiftUI
+
+/// Tap, or hold: a tap is quick, and a hold starts once it's been down a
+/// moment and ends when it's let go.
+private struct TapOrHold: ViewModifier {
+    let tap: () -> Void
+    let hold: (Bool) -> Void
+    @State private var down = false
+    @State private var holding = false
+    @State private var wait: Task<Void, Never>?
+
+    func body(content: Content) -> some View {
+        content.gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    guard !down else { return }
+                    down = true
+                    wait = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(300))
+                        guard !Task.isCancelled, down else { return }
+                        holding = true
+                        hold(true)
+                    }
+                }
+                .onEnded { _ in
+                    wait?.cancel()
+                    if holding { hold(false) } else { tap() }
+                    down = false
+                    holding = false
+                })
+    }
+}
+
+extension View {
+    fileprivate func tapOrHold(tap: @escaping () -> Void, hold: @escaping (Bool) -> Void) -> some View {
+        modifier(TapOrHold(tap: tap, hold: hold))
+    }
+}
+
+/// The one control: off the call, Talk (a tap joins, a hold joins and asks);
+/// on it, your microphone (a tap mutes or unmutes, a hold asks).
+struct ChiefTalkButton: View {
+    let control: Control
+    let project: String
+    @ObservedObject var call: ChiefCall
+    var compact = false
+
+    private var here: Bool { call.isOn && call.project == project }
+    /// On a call in another project's staff room: this one waits.
+    private var away: Bool { call.isOn && call.project != project }
+
+    var body: some View {
+        let icon = !here ? "phone.fill" : call.asking ? "waveform" : call.muted ? "mic.slash.fill" : "mic.fill"
+        let words = !here ? "Talk" : call.asking ? "Listening…" : call.muted ? "Unmute" : "Mute"
+        Group {
+            if compact {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 40, height: 40)
+            } else {
+                Label(words, systemImage: icon)
+                    .font(Face.ui(15, "SemiBold"))
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+            }
+        }
+        .foregroundStyle(here && !call.muted || call.asking ? Palette.void : Palette.accent)
+        .background(here && !call.muted || call.asking ? Palette.accent : Palette.raised, in: Capsule())
+        .contentShape(Capsule())
+        .opacity(away ? 0.4 : 1)
+        .tapOrHold(
+            tap: { if !away { Task { await call.press(control, project: project) } } },
+            hold: { down in if !away { Task { await call.ask(down, control, project: project) } } })
+        .accessibilityElement()
+        .accessibilityLabel(here ? words : "Talk to your chief of staff")
+        .accessibilityHint("Tap to \(here ? (call.muted ? "unmute" : "mute") : "join the call"). Hold to ask your chief of staff.")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { Task { await call.press(control, project: project) } }
+        .accessibilityIdentifier(compact ? "chief-talk-home" : "chief-talk")
+    }
+}
+
+/// The call bar in the staff room: off the call, Talk; on it, who's on,
+/// Mute, Hold to ask and Leave.
+struct ChiefCallBar: View {
+    let control: Control
+    let project: String
+    @ObservedObject var call: ChiefCall
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if call.isOn, call.project == project {
+                on
+            } else {
+                HStack(spacing: 10) {
+                    ChiefTalkButton(control: control, project: project, call: call)
+                    Text(offWords).font(Face.ui(12)).foregroundStyle(Palette.dim)
+                }
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.surface)
+        .accessibilityIdentifier("chief-call-bar")
+    }
+
+    private var offWords: String {
+        if case .ended(let why) = call.phase, call.project == project { return why }
+        if call.isOn { return "You're on a call in another project." }
+        return "Tap to talk to your chief of staff, or hold to ask."
+    }
+
+    private var on: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Circle().fill(call.phase == .on ? Palette.ok : Palette.warn).frame(width: 7, height: 7)
+                Text(status).font(Face.mono(11, "Bold")).foregroundStyle(Palette.subtle)
+            }
+            if !call.people.isEmpty {
+                Text(call.people.map(name).joined(separator: " · "))
+                    .font(Face.ui(13)).foregroundStyle(Palette.fg).lineLimit(2)
+                    .accessibilityIdentifier("chief-call-people")
+            }
+            if let chief = chiefWords {
+                Text(chief).font(Face.ui(12)).foregroundStyle(Palette.warn)
+            }
+            if call.elsewhere {
+                HStack(spacing: 8) {
+                    Text("You're on the call on another device").font(Face.ui(12)).foregroundStyle(Palette.dim)
+                    Button("Use this device") { call.setMuted(false) }
+                        .font(Face.ui(12, "SemiBold"))
+                        .accessibilityIdentifier("chief-call-use-here")
+                }
+            }
+            HStack(spacing: 10) {
+                Button { call.setMuted(!call.muted) } label: {
+                    Label(call.muted ? "Unmute" : "Mute", systemImage: call.muted ? "mic.slash.fill" : "mic.fill")
+                        .font(Face.ui(14, "SemiBold"))
+                        .padding(.horizontal, 12).frame(height: 40)
+                        .background(Palette.raised, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(call.phase != .on)
+                .accessibilityIdentifier("chief-call-mute")
+                Text(call.asking ? "Listening…" : "Hold to ask \(chiefName)")
+                    .font(Face.ui(14, "SemiBold"))
+                    .foregroundStyle(call.asking ? Palette.void : Palette.accent)
+                    .frame(maxWidth: .infinity).frame(height: 40)
+                    .background(call.asking ? Palette.accent : Palette.raised, in: Capsule())
+                    .contentShape(Capsule())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { _ in if !call.asking { Task { await call.ask(true, control, project: project) } } }
+                            .onEnded { _ in Task { await call.ask(false, control, project: project) } })
+                    .accessibilityElement()
+                    .accessibilityLabel("Hold to ask \(chiefName)")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityIdentifier("chief-call-ask")
+                Button(role: .destructive) { call.leave() } label: {
+                    Label("Leave", systemImage: "phone.down.fill")
+                        .font(Face.ui(14, "SemiBold"))
+                        .padding(.horizontal, 12).frame(height: 40)
+                        .background(Palette.danger.opacity(0.2), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Palette.danger)
+                .accessibilityIdentifier("chief-call-leave")
+            }
+        }
+    }
+
+    private var status: String {
+        switch call.phase {
+        case .joining: "Joining the call…"
+        case .reconnecting: "Reconnecting…"
+        default: "On the call"
+        }
+    }
+
+    private var chiefName: String { call.chief?.name ?? "Chief" }
+
+    private var chiefWords: String? {
+        if call.noChief { return "No chief of staff of yours can join this call." }
+        if let cant = call.chief?.cant { return "\(chiefName) can't join: \(cant)" }
+        return nil
+    }
+
+    private func name(_ p: CallPerson) -> String {
+        let who = p.me ? "You" : p.name
+        return p.muted ? "\(who) (muted)" : p.speaking ? "\(who) (speaking)" : who
+    }
+}

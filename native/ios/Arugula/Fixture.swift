@@ -6,7 +6,9 @@
 // Overview's Needs you, as HomeState merges it; `work` is the Work level of
 // the block that asks, with its question over it; `heading` is a place's
 // heading on an iPhone's bar, paged as Home in a team's project, with the
-// bell's count (Arugula #2114); `more` is an iPhone's More sheet over it.
+// bell's count (Arugula #2114); `more` is an iPhone's More sheet over it;
+// `call` is the chief of staff's call bar off and on the call, and Home's
+// talk button (Arugula #2177).
 
 #if DEBUG
 import SwiftUI
@@ -75,6 +77,7 @@ struct FixtureScreen: View {
         case "more": heading.sheet(isPresented: .constant(true)) {
             MoreSheet(project: "prj_fixture") { _ in }
         }
+        case "call": call
         default: screens
         }
     }
@@ -146,6 +149,10 @@ struct FixtureScreen: View {
         .environmentObject(AppModel())
     }
 
+    /// The chief of staff's call bar off the call, then on it with the
+    /// chief of staff speaking and a teammate's laptop, and Home's button.
+    private var call: some View { FixtureCall() }
+
     /// The asking block's Work level: its question over it, as WorkLevel draws one.
     private func work(_ m: MachineSession) -> some View {
         let p = m.blocks[0]
@@ -165,6 +172,54 @@ struct FixtureScreen: View {
         .background(Palette.void)
         .navigationTitle(p.name)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct FixtureCall: View {
+    @StateObject private var off = ChiefCall(makeRoom: { _ in FixtureCallRoom() }, makeSystem: { (PlainAudioSystem(), false) })
+    @StateObject private var on = ChiefCall(makeRoom: { _ in FixtureCallRoom() }, makeSystem: { (PlainAudioSystem(), false) })
+    private let control = try? Control(stored: #"{"url": "https://control.arugula.io", "cookie": "", "account": "fixture"}"#)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            if let control {
+                ChiefCallBar(control: control, project: "prj_fixture", call: off)
+                ChiefCallBar(control: control, project: "prj_fixture", call: on)
+                HStack {
+                    StaffRow(room: nil, lead: nil, open: false)
+                    ChiefTalkButton(control: control, project: "prj_fixture", call: on, compact: true)
+                }
+                .padding(.horizontal)
+            }
+        }
+        .padding(.vertical, 60)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Palette.void)
+        .task {
+            await on.press(project: "prj_fixture") { _ in
+                let ticket = CallTicket(url: "wss://fixture", room: "r", token: "t", identity: "account:fixture:1", name: "Sam", expires_at: 0, transcribed: true)
+                let room = try JSONDecoder().decode(ChatRoom.self, from: Data(#"{"id":"r","kind":"dm","name":"","last":0,"unread":0,"mentions":0,"archived":false,"writable":true}"#.utf8))
+                return StaffCall(room: room, ticket: ticket, chief: CallCharacter(key: "k", name: "Chief", template: "cos", owner_name: "Sam", mine: true, on: true, cant: nil))
+            }
+        }
+    }
+}
+
+/// A call with nobody to reach: you, your chief of staff speaking and a
+/// teammate, as LiveKit would say them.
+@MainActor
+final class FixtureCallRoom: CallRoom {
+    weak var events: CallRoomEvents?
+    func connect(url _: String, token _: String) async throws {}
+    func disconnect() async {}
+    func setMicrophone(_: Bool) async throws {}
+    func releaseMicrophone() async {}
+    func send(_: Data, topic _: String, to _: [String]) async throws {}
+    var me: CallJoin? { CallJoin(identity: "account:fixture:1", metadata: #"{"kind":"account","id":"fixture"}"#, name: "Sam", me: true) }
+    var others: [CallJoin] {
+        [CallJoin(identity: "character:chr:2", metadata: #"{"kind":"character","id":"chr"}"#, name: "Chief", speaking: true),
+         CallJoin(identity: "account:jo:3", metadata: #"{"kind":"account","id":"jo"}"#, name: "Jo", muted: true),
+         CallJoin(identity: "transcriber:m:4", metadata: #"{"kind":"transcriber","id":"m"}"#, name: "Transcript")]
     }
 }
 

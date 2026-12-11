@@ -755,6 +755,7 @@ struct PhoneHome: View {
     /// The to-dos open in their rows.
     @State private var expanded: Set<String> = []
     @ObservedObject private var inbox = InboxModel.shared
+    @ObservedObject private var call = ChiefCall.shared
     /// The Doc open (Arugula #1259): the right-hand column on an iPad, over
     /// everything on a phone.
     @State private var doc: DocRef?
@@ -1188,12 +1189,16 @@ struct PhoneHome: View {
             if let project = scope.current, project.team != nil {
                 Section {
                     let room = model.staffListed(project: project.id)
-                    Button { openStaff(project.id) } label: {
-                        StaffRow(room: room, lead: room?.lead.map { LeadLine($0, fleet: fleet, in: project.shown) }, open: opened == .staff(project: project.id))
+                    HStack(spacing: 8) {
+                        Button { openStaff(project.id) } label: {
+                            StaffRow(room: room, lead: room?.lead.map { LeadLine($0, fleet: fleet, in: project.shown) }, open: opened == .staff(project: project.id))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home-staff")
+                        // Talk to it from here (Arugula #2177).
+                        ChiefTalkButton(control: control, project: project.id, call: call, compact: true)
                     }
-                    .buttonStyle(.plain)
                     .voidRow()
-                    .accessibilityIdentifier("home-staff")
                 } header: {
                     Caps("Chief of staff")
                 }
@@ -1808,6 +1813,7 @@ struct StaffRoom: View {
     @ObservedObject var fleet: HomeFleet
     @ObservedObject var live: LiveChat
     let peek: (Peeked) -> Void
+    @ObservedObject private var call = ChiefCall.shared
     @State private var room: ChatRoom?
     @State private var problem: String?
 
@@ -1826,6 +1832,9 @@ struct StaffRoom: View {
     }
 
     private func open() async {
+        // A call with no screen to start from goes to the staff room opened
+        // last (Jake's pick on #2178).
+        ChiefCall.remember(project: project)
         do {
             room = try await model.staff(control, project: project)
             problem = nil
@@ -1848,6 +1857,9 @@ struct StaffRoom: View {
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Palette.void)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ChiefCallBar(control: control, project: project, call: call)
+        }
     }
 }
 
