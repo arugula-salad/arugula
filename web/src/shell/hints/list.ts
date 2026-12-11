@@ -11,7 +11,7 @@ import { cdTyped } from "./cd";
 import { repoMoved } from "./changes";
 import { docOpen } from "./docs";
 import { editorStarted } from "./editor";
-import { claudeWaiting } from "./hooks";
+import { claudeBeforeHooks, claudeWaiting } from "./hooks";
 import { printedLink } from "./links";
 import { commandMarked } from "./marks";
 import { passkeyWanted } from "./passkeys";
@@ -37,6 +37,21 @@ export const HINTS: Hint[] = [
     copy: () => "Answer these from anywhere",
     action: { label: "Turn on", command: "hooks.turn-on" },
     seenOn: "answer",
+    takesOver: true,
+  },
+  {
+    // Arugula #2164: the hooks are in (Turn on, or by hand), and a Claude
+    // Code that started before still runs without them: they apply from
+    // its next start. Its button starts it again on the same conversation,
+    // and only it does. Said for each such Claude Code, seen once answered.
+    id: "claude-hooks-restart",
+    place: "chip",
+    fact: claudeBeforeHooks,
+    copy: () => "Hooks apply from Claude's next start",
+    action: { label: "Restart Claude", command: "hooks.restart-claude" },
+    seenOn: "answer",
+    repeat: "per-fact",
+    takesOver: true,
   },
   {
     // A dev server started in a pane: it can be beside the terminal.

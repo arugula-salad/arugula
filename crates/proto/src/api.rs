@@ -69,6 +69,7 @@
 //! | GET | `/api/sessions/N/secrets` | | `[SecretFinding]`: panes whose recent output looks like it holds a secret |
 //! | GET | `/api/conversations` | `all`, `q=`, `cwd=`, `live`, `limit=` | `ConversationList` (M33) |
 //! | GET | `/api/panes/N/conversation` | `rev=` | `PaneConversation`: the Claude Code conversation a terminal runs, as Markdown and an agent block's entries (Arugula #1591, #1793) |
+//! | POST | `/api/panes/N/restart-agent` | `Empty` | `Empty`: the Claude Code at a terminal pane's prompt, stopped and started again there on its conversation, so it loads hooks installed since (Arugula #2164) |
 //! | POST | `/api/push/subscribe`, `/api/push/test` | a browser's subscription | `PushSubscriptions` |
 //! | GET | `/api/hosts` | | `HostList`: the daemons a client can switch between |
 //! | POST | `/api/hosts` | `AddHost` | `Host` (replaces one with the same name) |

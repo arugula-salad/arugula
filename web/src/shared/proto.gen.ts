@@ -9177,6 +9177,7 @@ export const OPS = {
   "pane.ports": { method: "GET", path: "/api/panes/{id}/ports" },
   "pane.process": { method: "GET", path: "/api/panes/{id}/process" },
   "pane.prompt": { method: "POST", path: "/api/panes/{id}/prompt" },
+  "pane.restart_agent": { method: "POST", path: "/api/panes/{id}/restart-agent" },
   "pane.send": { method: "POST", path: "/api/panes/{id}/send" },
   "pane.session_signal": { method: "POST", path: "/api/panes/{id}/session-signal" },
   "pane.wait": { method: "GET", path: "/api/panes/{id}/wait" },

@@ -5,7 +5,12 @@
 // anywhere". Turn on runs `POST /api/setup/hooks` (the hooks alone) and
 // the status pill names the file it changed. Answered, Turn on or ×, it
 // doesn't come back. Never on Codex: the daemon's `unhooked` is Claude
-// Code's alone. Then the long pills, a phone's 360px wide: they wrap.
+// Code's alone. Once they're in, the same pane's Claude Code, started
+// before them, says they apply from its next start, and Restart Claude
+// asks the daemon to start it again there (`POST /api/panes/N/restart-agent`,
+// Arugula #2164). The offer comes in place of a chip said already (the
+// mark's), not after it. Then the long pills, a phone's 360px wide: they
+// wrap.
 //
 // Claude Code here is `sleep` under the name `claude` (the daemon knows a
 // pane's program by its name), its prompt the pane's attention set through
@@ -26,7 +31,7 @@ test.afterAll(closeContexts);
 let bin = "";
 test.beforeAll(() => {
   bin = mkdtempSync(join(tmpdir(), "arugula-e2e-hints-hooks-"));
-  for (const name of ["claude", "codex"]) symlinkSync("/usr/bin/sleep", join(bin, name));
+  for (const name of ["claude", "codex"]) symlinkSync("/bin/sleep", join(bin, name));
 });
 test.afterAll(() => rmSync(bin, { recursive: true, force: true }));
 
@@ -35,16 +40,21 @@ const SAID = "Added Arugula's hooks to ~/.claude/settings.json: a terminal Claud
 /** Hints on (the port's and the mark's seen already), and the daemon's
  * setup as a machine whose Claude Code lacks the hooks. Counts the clicks'
  * requests. */
-async function setUp(page: Page) {
-  await page.addInitScript(() => {
+async function setUp(page: Page, o: { mark?: boolean } = {}) {
+  await page.addInitScript((mark) => {
     Object.assign(window, { __arugulaHints: true });
-    if (!localStorage.getItem("arugula.seen")) localStorage.setItem("arugula.seen", JSON.stringify({ "seen:command-mark": 1, "seen:port-listening": 1 }));
-  });
+    const seen = mark ? { "seen:port-listening": 1 } : { "seen:command-mark": 1, "seen:port-listening": 1 };
+    if (!localStorage.getItem("arugula.seen")) localStorage.setItem("arugula.seen", JSON.stringify(seen));
+  }, !!o.mark);
   await page.route(/\/api\/setup\?part=agents$/, (r) => r.fulfill({ json: { claude: { installed: true, tools: true, hooks: false }, adapters: [] } }));
   const posted: string[] = [];
   await page.route(/\/api\/setup\/(hooks|agents\/claude|claude)$/, (r) => {
     posted.push(new URL(r.request().url()).pathname);
     return r.fulfill({ json: { ok: true, done: [SAID] } });
+  });
+  await page.route(/\/api\/panes\/\d+\/restart-agent$/, (r) => {
+    posted.push(new URL(r.request().url()).pathname);
+    return r.fulfill({ json: {} });
   });
   return posted;
 }
@@ -68,7 +78,7 @@ async function waits(page: Page, pane: PaneId) {
  * 5 s after the keys that started it. */
 const AFTER_TYPING = { timeout: 10_000 };
 
-const chipOf = (page: Page, pane: PaneId) => page.locator(`[data-pane-header="${pane}"] [data-hint="claude-hooks"]`);
+const chipOf = (page: Page, pane: PaneId, id = "claude-hooks") => page.locator(`[data-pane-header="${pane}"] [data-hint="${id}"]`);
 const seen = (page: Page) => page.evaluate(() => "seen:claude-hooks" in JSON.parse(localStorage.getItem("arugula.seen") ?? "{}"));
 
 test("Claude Code waiting without hooks: Turn on adds them and says where, once", async ({ page }) => {
@@ -91,6 +101,16 @@ test("Claude Code waiting without hooks: Turn on adds them and says where, once"
   await expect.poll(() => posted).toEqual(["/api/setup/hooks"]);
   await expect(page.locator("#status")).toContainText("~/.claude/settings.json");
   expect(await seen(page)).toBe(true);
+
+  // This Claude Code started before them: they apply from its next start,
+  // and only the click starts it again.
+  const restart = chipOf(page, pane, "claude-hooks-restart");
+  await expect(restart).toBeVisible(AFTER_TYPING);
+  await expect(restart.locator(".hint-copy")).toHaveText("Hooks apply from Claude's next start");
+  expect(posted).toEqual(["/api/setup/hooks"]);
+  await restart.getByRole("button", { name: "Restart Claude" }).click();
+  await expect.poll(() => posted).toEqual(["/api/setup/hooks", `/api/panes/${pane}/restart-agent`]);
+  await expect(restart).toHaveCount(0);
 
   // Answered: not again, at the next prompt or after a reload.
   await reset(page);
@@ -126,6 +146,19 @@ test("never on Codex; × puts it away for good", async ({ page }) => {
   await waits(page, next);
   await page.waitForTimeout(1000);
   await expect(chipOf(page, next)).toHaveCount(0);
+});
+
+test("comes in place of a chip said already: the mark's", async ({ page }) => {
+  await setUp(page, { mark: true });
+  await reset(page);
+  const [pane] = await panes(page);
+  await type(page, pane, "true\n");
+  const mark = chipOf(page, pane, "command-mark");
+  await expect(mark).toBeVisible(AFTER_TYPING);
+  await start(page, pane, "claude");
+  await waits(page, pane);
+  await expect(chipOf(page, pane)).toBeVisible(AFTER_TYPING);
+  await expect(mark).toHaveCount(0);
 });
 
 test.describe("a phone's 360px", () => {

@@ -21,6 +21,7 @@ import { countView, type View } from "../../shared/telemetry";
 import { dialogUp, subscribeDialogs } from "../../shared/ui/modal";
 import { COMMANDS } from "../ui/commands";
 import { factChanged, onFact } from "./facts";
+import { watchHooks } from "./hooks";
 import { HINTS } from "./list";
 
 /** The places a hint can be: in a pane's header, a toast, a view's empty
@@ -86,6 +87,10 @@ export interface Hint {
   /** Told each time it comes on screen (again, after a tab switch): nvim's
    * key tip takes its tip for a fact the first time. */
   said?: (f: Fact) => void;
+  /** Comes in place of a chip or a toast on screen that's been said
+   * already (seen as it showed), instead of waiting for it to go: a
+   * Claude Code waits on it now (Arugula #2164). */
+  takesOver?: boolean;
   /** Its own usage counts, beside every hint's (or every pane modal's)
    * together: views added to `View` for this hint (control-wire's
    * telemetry.rs). Opted out is a pane modal's alone. */
@@ -184,8 +189,11 @@ export function evaluate(client: Client, list: Hint[] = HINTS) {
     // The same as it was: nothing to draw again.
     if (was && shown && JSON.stringify(was.fact) === JSON.stringify(shown.fact)) shown = was;
   }
-  if (!shown && seenReady() && tipsOn() && client.state && !quiet() && !typing(client)) {
+  // One said already stays only until a hint that takes over holds.
+  const over = !!shown && !shown.asked && !shown.hint.takesOver && !seenOnAnswer(shown.hint);
+  if ((!shown || over) && seenReady() && tipsOn() && client.state && !quiet() && !typing(client)) {
     for (const hint of list === HINTS ? [...testHints(), ...HINTS] : list) {
+      if (shown && !hint.takesOver) continue;
       if (hint.repeat !== "per-fact" && seen(hint.id)) continue;
       // A big tip never opens under a dialog over the window.
       if (modal(hint) && dialogUp()) continue;
@@ -269,7 +277,7 @@ export function watchHints(client: Client): () => void {
   };
   addEventListener("keydown", onKey, true);
   // A dialog closing may let a big tip open.
-  const offs = [client.subscribe(again), subscribeSeen(again), onFact(again), subscribeDialogs(again)];
+  const offs = [client.subscribe(again), subscribeSeen(again), onFact(again), subscribeDialogs(again), watchHooks(client)];
   again();
   return () => {
     removeEventListener("keydown", onKey, true);
