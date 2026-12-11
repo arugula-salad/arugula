@@ -298,6 +298,7 @@ pub struct ChatRoomCall {
 /// `POST`, no body: a token for `room`'s call (Arugula #1920), answered a
 /// [`ChatCallTicket`]. Only a reader of the room gets one (403 otherwise),
 /// and the call's limits answer 429.
+/// A page or a native app asks it (Arugula #2179).
 pub fn chat_room_call(room: &str) -> String {
     format!("/api/chat/rooms/{room}/call")
 }
@@ -1087,6 +1088,38 @@ pub struct ChatRoomHome {
 /// chat is a team's.
 pub fn chat_staff_room(project: &str) -> String {
     format!("/api/chat/projects/{project}/staff")
+}
+
+/// `POST`, no body: join the call in the reader's staff room in `project`
+/// with their chief of staff on it (Arugula #2180), answered a
+/// [`ChatStaffCall`]. One request for what's otherwise three: the staff
+/// room ([`chat_staff_room`], made the first time), a token for its call
+/// ([`chat_room_call`], which starts it when nobody's on), and the chief
+/// of staff added ([`chat_room_call_characters`]) when it isn't on. Asked
+/// again, it's the same room and call, with a new token (each join is its
+/// own identity) and the chief of staff left as it is. Refused as
+/// [`chat_room_call`] is (403, 429, 503); a chief of staff that can't join
+/// doesn't refuse it.
+pub fn chat_staff_call(project: &str) -> String {
+    format!("/api/chat/projects/{project}/staff/call")
+}
+
+/// [`chat_staff_call`]'s answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatStaffCall {
+    /// The staff room, as [`chat_staff_room`] answers it.
+    pub room: ChatRoom,
+    /// The token to join its call with.
+    pub ticket: ChatCallTicket,
+    /// The reader's chief of staff, as [`chat_room_call_characters`] shows
+    /// it: `on` once it's on the call, else `cant` says why it couldn't
+    /// join (its machine is offline, or doesn't run talkers). None when the
+    /// reader has no chief of staff whose session runs where the room is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub chief: Option<CallCharacter>,
 }
 
 /// `GET /api/chat`: every room the reader sees.

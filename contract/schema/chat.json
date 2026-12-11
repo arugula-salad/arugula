@@ -3523,6 +3523,35 @@
       },
       "type": "object"
     },
+    "ChatStaffCall": {
+      "description": "[`chat_staff_call`]'s answer.",
+      "properties": {
+        "chief": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallCharacter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The reader's chief of staff, as [`chat_room_call_characters`] shows\nit: `on` once it's on the call, else `cant` says why it couldn't\njoin (its machine is offline, or doesn't run talkers). None when the\nreader has no chief of staff whose session runs where the room is."
+        },
+        "room": {
+          "$ref": "#/$defs/ChatRoom",
+          "description": "The staff room, as [`chat_staff_room`] answers it."
+        },
+        "ticket": {
+          "$ref": "#/$defs/ChatCallTicket",
+          "description": "The token to join its call with."
+        }
+      },
+      "required": [
+        "room",
+        "ticket"
+      ],
+      "type": "object"
+    },
     "ChatStaffReach": {
       "description": "What a post in a staff room (Arugula #1784) did with the people it\nnamed: only the room's person and their agents read it.",
       "properties": {
