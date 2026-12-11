@@ -819,6 +819,12 @@ pub(crate) async fn status(app: &Arc<App>, q: SetupQuery) -> Value {
     if q.part.as_deref() == Some("control") {
         return serde_json::json!({ "control": control_status(app) });
     }
+    // Arugula #2164: Claude Code's hooks alone (`arugula hooks status`, a
+    // file read), asked again when the page has reason to think they changed.
+    if q.part.as_deref() == Some("hooks") {
+        let HooksSaid { installed: hooks, blocked: hooks_blocked, partial: hooks_partial } = hooks_status(app).await;
+        return serde_json::json!({ "claude": ClaudeStatus { hooks, hooks_blocked, hooks_partial, ..Default::default() } });
+    }
     if q.part.as_deref() == Some("agents") {
         let (claude, adapters, cli, nvim) =
             tokio::join!(claude_status(app), adapters_status(app), cli_status(), nvim_found(app));

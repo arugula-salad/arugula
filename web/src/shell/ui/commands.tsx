@@ -21,7 +21,8 @@ import { openPicker } from "./picker";
 import { openGoTo } from "../../shared/kit/frame/goto";
 import { agentNotifyItems, notificationItems, notificationParts, notifyThisDevice } from "./notify";
 import { openGettingStarted, openTailscale } from "./welcome";
-import { turnOnHooks } from "./agents-setup";
+import { restartClaude, turnOnHooks } from "./agents-setup";
+import { hooksTurnedOn } from "../hints/hooks";
 import { openDeveloper } from "./developer";
 import { openMachineTelemetry } from "./machine-telemetry";
 import { openSharing } from "./sharing";
@@ -492,7 +493,9 @@ export const COMMANDS: Record<string, (client: Client, args: Record<string, stri
   "pane.attach": (client, { pane }) => void client.attachFiles(Number(pane)),
   "pane.picker": (client, { pane }) => openPicker(client, Number(pane)),
   "push.enable": (client) => notifyThisDevice(client),
-  "hooks.turn-on": (client) => void turnOnHooks(client),
+  "hooks.turn-on": (client) => void turnOnHooks(client).then((ok) => ok && hooksTurnedOn(client)),
+  /** Arugula #2164: a Claude Code from before the hooks, started again. */
+  "hooks.restart-claude": (client, { pane }) => void restartClaude(client, Number(pane)),
   /** The phone offer's Sign in (hints/phone): join, then a QR code. */
   "phone.sign-in": () => void signInForPhone(),
   /** Follow someone in the session (their client). */

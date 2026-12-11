@@ -354,6 +354,7 @@ macro_rules! every_op {
         $m!($crate::op::ops::PaneSessionSignal);
         $m!($crate::op::ops::ConversationSessionSignal);
         $m!($crate::op::ops::PaneConversationOf);
+        $m!($crate::op::ops::PaneRestartAgent);
         $m!($crate::op::ops::MachinesList);
         $m!($crate::op::ops::MachineReset);
         $m!($crate::op::ops::PushKeyGet);
@@ -1454,6 +1455,23 @@ pub mod ops {
         type Res = PaneConversation;
     }
 
+    /// `POST /api/panes/N/restart-agent` (Arugula #2164): the Claude Code
+    /// a terminal pane runs, stopped gently and started again in the same
+    /// pane with `claude --resume` on its conversation, so it loads
+    /// Arugula's hooks installed since it started. Only on a click.
+    pub struct PaneRestartAgent;
+
+    impl Op for PaneRestartAgent {
+        const NAME: &'static str = "pane.restart_agent";
+        const METHOD: Method = Method::Post;
+        const PATH: &'static str = "/api/panes/{id}/restart-agent";
+        const ACCESS: Access = Access::Owner;
+        const DRIVES: bool = true;
+        type Path = PaneId;
+        type Req = Empty;
+        type Res = Empty;
+    }
+
     /// `POST /api/conversations/open` (M33): a conversation as an agent
     /// block, stopped, showing its transcript; the block that already has
     /// it, if one does. `then` continues or forks it.
@@ -2223,6 +2241,7 @@ mod tests {
             ("detection", ops::PaneDetection::path(&7)),
             ("diff", ops::PaneDiffOf::path(&7)),
             ("conversation", ops::PaneConversationOf::path(&7)),
+            ("restart-agent", ops::PaneRestartAgent::path(&7)),
             ("drivers", ops::PaneDrivers::path(&7)),
             ("nvim", ops::PaneNvimOpen::path(&7)),
             ("nvim-block", ops::NvimBlockOpen::path(&7)),

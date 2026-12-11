@@ -81,6 +81,7 @@ pane.permit POST /api/panes/{id}/permit Pane(Editor) drives=true credential=fals
 pane.ports GET /api/panes/{id}/ports Owner drives=false credential=false
 pane.process GET /api/panes/{id}/process Pane(Viewer) drives=false credential=false
 pane.prompt POST /api/panes/{id}/prompt Pane(Editor) drives=true credential=false
+pane.restart_agent POST /api/panes/{id}/restart-agent Owner drives=true credential=false
 pane.send POST /api/panes/{id}/send Pane(Editor) drives=true credential=false
 pane.session_signal POST /api/panes/{id}/session-signal Pane(Editor) drives=false credential=false
 pane.wait GET /api/panes/{id}/wait Pane(Viewer) drives=false credential=false

@@ -14,12 +14,13 @@ use arugula_proto::{
     PaneId,
     api::{
         ContinueConversationRequest, ContinueConversationResponse, ConversationList, ConversationRow,
-        ConversationSignal, ConversationsQuery, ConversationsView, ConversationsViewRequest, OpenConversationRequest,
-        OpenConversationResponse, PaneConversation, PaneConversationQuery, SessionSignal, SessionSignaled,
+        ConversationSignal, ConversationsQuery, ConversationsView, ConversationsViewRequest, Empty,
+        OpenConversationRequest, OpenConversationResponse, PaneConversation, PaneConversationQuery, SessionSignal,
+        SessionSignaled,
     },
     op::ops::{
         ConversationContinue, ConversationOpen, ConversationSessionSignal, ConversationsList, ConversationsViewSet,
-        PaneConversationOf, PaneSessionSignal,
+        PaneConversationOf, PaneRestartAgent, PaneSessionSignal,
     },
 };
 use axum::http::StatusCode;
@@ -129,6 +130,12 @@ impl Handle<AgentBlock> for ConversationContinue {
         req: ContinueConversationRequest,
     ) -> Result<ContinueConversationResponse, OpError> {
         Ok(continue_conversation(cx.app, req).await?)
+    }
+}
+
+impl Handle<AgentBlock> for PaneRestartAgent {
+    async fn handle(cx: &Cx<'_>, id: PaneId, _: Empty) -> Result<Empty, OpError> {
+        Ok(restart_agent(cx.app, id).await?)
     }
 }
 
@@ -620,6 +627,78 @@ async fn continue_conversation(
     };
     let pane = resume_in_pane(app, &c.title, command, dir.clone(), req.session, req.from_pane).await?;
     Ok(answer(Some(pane), true, dir, false))
+}
+
+/// Arugula #2164: Claude Code at a terminal pane's prompt, started again
+/// there so it loads hooks installed since it started (Claude Code reads
+/// its hooks once, as it starts). It's stopped gently, as Move here stops
+/// one in another terminal, and once the pane's shell is back in front, the
+/// shell runs `claude --resume <id>`, typed as the person would, so it's
+/// found where their own terminal finds it (Arugula #2075). A pane whose own program is Claude
+/// Code has no shell to start it again, and is refused.
+/// With no transcript yet (nothing said), it's a plain `claude`.
+async fn restart_agent(app: &App, pane: PaneId) -> Result<Empty, ApiError> {
+    use std::time::{Duration, Instant};
+    let conflict = |why: &str| ApiError(StatusCode::CONFLICT, why.to_owned());
+    let h = app
+        .mux
+        .api(|r| Api::Pane(pane, r))
+        .await
+        .flatten()
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("no pane {pane}")))?;
+    let front = |h: &arugula_mux::pane::PaneHandle| h.command();
+    if front(&h).as_deref().and_then(arugula_mux::classify::agent) != Some("claude") {
+        return Err(conflict("Claude Code isn't running at this pane's prompt"));
+    }
+    let id = app.mux.api(|r| Api::Conversation(pane, r)).await.flatten();
+    let pids = our_pids(app).await;
+    let (live, resumable) = {
+        let id = id.clone();
+        crate::task::spawn_blocking(move || {
+            let Some(id) = id else { return (None, false) };
+            let mut ix = crate::conversations::Index::global().lock().unwrap();
+            ix.set_ours(pids);
+            (ix.live_for(&id), ix.find(&id).is_ok_and(|c| c.id == id && c.agent == "claude"))
+        })
+        .await
+        .map_err(|e| bad(e.to_string()))?
+    };
+    let id = id.filter(|i| arugula_mux::resume::valid_id(i));
+    let (Some(id), Some(live)) = (id, live.filter(|l| l.pane == Some(pane))) else {
+        return Err(conflict("couldn't tell which conversation the Claude Code in this pane holds"));
+    };
+    {
+        use crate::conversations::{Index, moving};
+        let (id, pid) = (id.clone(), live.pid);
+        let gone = move || Index::global().lock().unwrap().live_for(&id).is_none_or(|l| l.pid != pid);
+        crate::task::spawn_blocking(move || moving::stop(pid, gone, moving::Waits::DEFAULT))
+            .await
+            .map_err(|e| bad(e.to_string()))?
+            .map_err(|r| conflict(&format!("Quit it in the pane, then start it again ({})", r.why())))?;
+    }
+    // Its shell back in front: what's typed goes to the shell, not to a
+    // Claude Code on its way out.
+    let until = Instant::now() + Duration::from_secs(5);
+    while front(&h).is_some() {
+        if Instant::now() >= until {
+            return Err(conflict(
+                "Claude Code stopped, but this pane's shell isn't back yet: run claude --resume there",
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let command = match resumable.then(|| arugula_mux::resume::command("claude", &id)).flatten() {
+        Some(argv) => argv.join(" "),
+        None => "claude".into(),
+    };
+    let (data, enter) = arugula_proto::keys::send_text(&command, true, h.status().modes);
+    h.mark_input();
+    app.mux.send(crate::mux::Cmd::Input { client: None, pane, data });
+    if let Some(data) = enter {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        app.mux.send(crate::mux::Cmd::Input { client: None, pane, data });
+    }
+    Ok(Empty {})
 }
 
 /// #2080: Continue here's answer when the shell a resume runs in

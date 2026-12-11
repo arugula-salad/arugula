@@ -52,7 +52,8 @@ impl Outcome {
 #[serde(default)]
 pub struct SetupQuery {
     /// `control`: only that (cheap, for polling while a join waits);
-    /// `agents`: Claude Code's MCP server and the adapters (#335). The
+    /// `agents`: Claude Code's MCP server and the adapters (#335); `hooks`:
+    /// Claude Code's hooks alone (Arugula #2164), as `agents` says them. The
     /// whole runs `tailscale`, `claude` and `node`.
     pub part: Option<String>,
 }
