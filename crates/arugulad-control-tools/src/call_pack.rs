@@ -25,6 +25,12 @@
 //! - **What the thread is on:** its issue, or its board's rows and the
 //!   Docs it links, by title and id (#2147), so a Doc is a read away.
 //!
+//! A board's lead (Arugula #2141) has its board instead of a chief of
+//! staff's notes: no notes Doc, the board it leads with its open asks and a
+//! bigger budget ([`LEAD_BUDGETS`]), and the digest of the board's project
+//! alone. Its board is read with the thread and the digest, in one round
+//! trip ([`gather`]).
+//!
 //! Tokens are estimated, not counted: [`tokens`] errs high.
 
 use std::fmt::Write as _;
@@ -36,7 +42,7 @@ use arugula_control_wire::{
     issues::{Issue, agent_issue},
     project_docs::{DocView, agent_project_doc},
 };
-use arugula_proto::characters::Template;
+use arugula_proto::characters::{LEAD, Template};
 use arugulad_base::{
     acting::{Acting, as_character},
     characters::Character,
@@ -87,6 +93,12 @@ const TRANSCRIPT_VIA: &str = "transcript";
 /// [`PACK_MAX_TOKENS`].
 pub const BUDGETS: Budgets =
     Budgets { persona: 750, people: 100, notes: [800, 500, 700], digest: 1_000, thread: 1_000, target: 1_000 };
+
+/// A board lead's budgets (Arugula #2141): no notes, and its board
+/// (rows, their notes and its open asks) and its channel bigger. Their sum
+/// is under [`PACK_MAX_TOKENS`].
+pub const LEAD_BUDGETS: Budgets =
+    Budgets { persona: 850, people: 100, notes: [0, 0, 0], digest: 800, thread: 1_500, target: 2_500 };
 
 /// [`BUDGETS`]' shape.
 #[derive(Debug, Clone, Copy)]
@@ -153,6 +165,12 @@ pub struct PackAsk {
     /// The character's owner: this machine's account.
     pub owner: String,
     pub people: Vec<CallPerson>,
+    /// What it's called on the call, when it isn't its template's title: a
+    /// board's lead's "<board> lead".
+    pub name: Option<String>,
+    /// The board (`brd_…`) it leads, when it's a board's lead (Arugula
+    /// #2141).
+    pub board: Option<String>,
 }
 
 impl PackAsk {
@@ -171,7 +189,19 @@ impl PackAsk {
             room: room.trim().to_owned(),
             owner: owner.to_owned(),
             people,
+            name: c.name.clone(),
+            board: c.board.clone(),
         })
+    }
+
+    /// Whether it's a board's lead (Arugula #2141), whose pack is its board.
+    pub fn is_lead(&self) -> bool {
+        self.template.word == LEAD
+    }
+
+    /// What it's called on the call.
+    pub fn title(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.template.title)
     }
 
     /// Whom its reads are made as: the talker, with the call's read-only
@@ -297,7 +327,12 @@ pub enum Target {
 /// then its pins) at once; then, once the zone is checked, the notes Doc
 /// and the thread's issue or board at once. Nothing the zone check
 /// guards (the Doc, the target) is read before it passes.
+///
+/// A board's lead's is [`gather_lead`].
 pub async fn gather(r: &dyn Reads, ask: &PackAsk, now: u64) -> Result<TalkerPack, String> {
+    if ask.is_lead() {
+        return gather_lead(r, ask, now).await;
+    }
     let (room, digest, home) =
         futures_util::join!(posts(r, &ask.room, None, THREAD_POSTS), read_digest(r, ask, now), notes_home(r, ask));
     let room = room.map_err(|e| format!("can't read the call's thread {}: {e}", ask.room))?;
@@ -307,6 +342,58 @@ pub async fn gather(r: &dyn Reads, ask: &PackAsk, now: u64) -> Result<TalkerPack
     let (notes, target) = futures_util::join!(notes_in_home(r, ask, &zone, home), read_target(r, &room.room));
     let read = Read { room: Some(room), digest: Some(digest), notes, target };
     Ok(assemble(ask, &read, now, when))
+}
+
+/// A board's lead's pack (Arugula #2141): one round trip when it knows its
+/// board, the thread, the digest and the board at once. It keeps no notes
+/// Doc, so none is read. The board is read as the talker before the zone
+/// check, so control gives only what the character reads, and it's kept
+/// only once the call's room is in the zone, the room is on that board,
+/// and the board's project is in the zone. A call on another thread has
+/// its own target read after, as a chief of staff's does. The digest is
+/// the board's project's alone.
+async fn gather_lead(r: &dyn Reads, ask: &PackAsk, now: u64) -> Result<TalkerPack, String> {
+    let board = ask.board.as_deref().filter(|b| b.starts_with("brd_"));
+    let early = async {
+        match board {
+            Some(b) => Some(read_board(r, b).await),
+            None => None,
+        }
+    };
+    let (room, digest, early) =
+        futures_util::join!(posts(r, &ask.room, None, THREAD_POSTS), read_digest(r, ask, now), early);
+    let room = room.map_err(|e| format!("can't read the call's thread {}: {e}", ask.room))?;
+    let (digest, when) = digest.map_err(|e| format!("can't read the zone's digest: {e}"))?;
+    in_zone_room(ask, &digest, &room.room)?;
+    let zone: Vec<String> = digest.projects.iter().map(|p| p.id.clone()).collect();
+    let target = match early {
+        Some(t) if room.room.target.as_deref() == board => t,
+        _ => read_target(r, &room.room).await,
+    };
+    let target = match target {
+        Target::Board(b) if !zone.contains(&b.board.project) => {
+            Target::Unread(format!("board {} isn't in this character's zone", b.board.id))
+        }
+        t => t,
+    };
+    let project = match &target {
+        Target::Board(b) => Some(b.board.project.clone()),
+        _ => room.room.project.clone().filter(|p| zone.contains(p)),
+    };
+    let digest = match project {
+        Some(p) => narrow(digest, &p),
+        None => digest,
+    };
+    let notes = Err("a board's lead keeps no notes Doc".to_owned());
+    let read = Read { room: Some(room), digest: Some(digest), notes, target };
+    Ok(assemble(ask, &read, now, when))
+}
+
+/// `d` narrowed to `project`: its events and its name alone.
+fn narrow(mut d: Digest, project: &str) -> Digest {
+    d.projects.retain(|p| p.id == project);
+    d.events.retain(|e| e.project.as_deref() == Some(project));
+    d
 }
 
 /// `room`'s newest `want` posts, or its thread `seq`'s replies, that
@@ -505,14 +592,20 @@ fn doc_id(text: &str) -> Option<String> {
 /// The issue or board a thread is on.
 async fn read_target(r: &dyn Reads, room: &AgentRoom) -> Target {
     let Some(t) = room.target.as_deref() else { return Target::None };
-    let read = if t.starts_with("iss_") {
-        get::<Issue>(r, &agent_issue(t)).await.map(|i| Target::Issue(Box::new(i)))
-    } else if t.starts_with("brd_") {
-        get::<BoardView>(r, &agent_board(t)).await.map(|b| Target::Board(Box::new(b)))
-    } else {
+    if t.starts_with("brd_") {
+        return read_board(r, t).await;
+    }
+    if !t.starts_with("iss_") {
         return Target::None;
-    };
+    }
+    let read = get::<Issue>(r, &agent_issue(t)).await.map(|i| Target::Issue(Box::new(i)));
     read.unwrap_or_else(|e| Target::Unread(format!("couldn't read {t}: {e}")))
+}
+
+/// Board `id`, as a target.
+async fn read_board(r: &dyn Reads, id: &str) -> Target {
+    let read = get::<BoardView>(r, &agent_board(id)).await.map(|b| Target::Board(Box::new(b)));
+    read.unwrap_or_else(|e| Target::Unread(format!("couldn't read {id}: {e}")))
 }
 
 /// The pack, from what was read, its digest covering `when` (`the last 4
@@ -535,12 +628,26 @@ pub fn assemble(ask: &PackAsk, read: &Read, now: u64, when: &str) -> TalkerPack 
         out.push_str(&text);
         out.push('\n');
     };
-    add("persona", (persona(ask.template, &owner_name), 0));
-    add("people", people(ask, BUDGETS.people));
-    add("notes", notes(&read.notes, BUDGETS.notes));
-    add("digest", digest(read.digest.as_ref(), &zone, now, when, BUDGETS.digest));
-    add("thread", thread(read.room.as_ref(), now, "This call's thread", BUDGETS.thread, LINE_MAX));
-    add("target", target(&read.target, BUDGETS.target));
+    if ask.is_lead() {
+        // Its board first: it's what a lead is asked about.
+        let b = LEAD_BUDGETS;
+        let board = match &read.target {
+            Target::Board(v) => Some(v.board.title.as_str()),
+            _ => None,
+        };
+        add("persona", (lead_persona(ask, &owner_name, board), 0));
+        add("people", people(ask, b.people));
+        add("target", board_target(&read.target, b.target, true));
+        add("thread", thread(read.room.as_ref(), now, "This call's thread", b.thread, LINE_MAX));
+        add("digest", digest(read.digest.as_ref(), &zone, now, when, b.digest));
+    } else {
+        add("persona", (persona(ask.template, &owner_name), 0));
+        add("people", people(ask, BUDGETS.people));
+        add("notes", notes(&read.notes, BUDGETS.notes));
+        add("digest", digest(read.digest.as_ref(), &zone, now, when, BUDGETS.digest));
+        add("thread", thread(read.room.as_ref(), now, "This call's thread", BUDGETS.thread, LINE_MAX));
+        add("target", target(&read.target, BUDGETS.target));
+    }
 
     // The budgets keep it under; this keeps the promise if one is wrong.
     let mut prefix = out.trim_end().to_owned();
@@ -551,7 +658,7 @@ pub fn assemble(ask: &PackAsk, read: &Read, now: u64, when: &str) -> TalkerPack 
     }
     TalkerPack {
         character: ask.character.clone(),
-        title: ask.template.title.clone(),
+        title: ask.title().to_owned(),
         owner: ask.owner.clone(),
         tokens: tokens(&prefix),
         prefix,
@@ -574,6 +681,19 @@ fn persona(t: &Template, owner: &str) -> String {
         "# You are {title}, on a voice call\n\n{title}: {about} You act for {owner}, your owner.\n\n{CALL_RULES}\n",
         title = t.title,
         about = t.about.trim_end_matches('.').to_owned() + ".",
+    )
+}
+
+/// A board's lead's persona (Arugula #2141): named for its board, the
+/// voice of the session that leads it.
+fn lead_persona(ask: &PackAsk, owner: &str, board: Option<&str>) -> String {
+    let name = ask.title();
+    let leads = match board {
+        Some(b) => format!("{owner}'s lead of the board {}", one_line(b)),
+        None => format!("{owner}'s lead of one of their boards"),
+    };
+    format!(
+        "# You are {name}, on a voice call\n\n{name}: the voice of {leads}, the agent session that runs it. You act for {owner}, your owner. Below are the board (its rows, their notes and its open asks), its channel, and what happened in its project. A request goes to your session, which may be mid-task: it answers in this thread when its turn ends.\n\n{CALL_RULES}\n"
     )
 }
 
@@ -675,6 +795,12 @@ pub(crate) fn thread(m: Option<&AgentMessages>, now: u64, what: &str, budget: u3
 }
 
 pub(crate) fn target(t: &Target, budget: u32) -> (String, u32) {
+    board_target(t, budget, false)
+}
+
+/// [`target`], with a board's open asks first when `asks` (a board's
+/// lead's, Arugula #2141).
+pub(crate) fn board_target(t: &Target, budget: u32, asks: bool) -> (String, u32) {
     match t {
         Target::None => (String::new(), 0),
         Target::Unread(e) => (format!("## What this thread is on\n\nNot read ({e}).\n"), 0),
@@ -709,29 +835,72 @@ pub(crate) fn target(t: &Target, budget: u32) -> (String, u32) {
                 Lane::Next => 2,
                 Lane::Done => 3,
             });
-            let lines: Vec<String> = rows
-                .iter()
-                .map(|r| {
-                    let lane = match r.lane {
-                        Lane::Doing => "Doing",
-                        Lane::Review => "Review",
-                        Lane::Next => "Next",
-                        Lane::Done => "Done",
-                    };
-                    let what = r.live.as_ref().map(|l| {
-                        let n = if l.number > 0 { format!("#{} ", l.number) } else { String::new() };
-                        format!("{n}{}", one_line(&l.title))
-                    });
-                    let mut s = format!("- [{lane}] {}", what.unwrap_or_default());
-                    if !r.note.trim().is_empty() {
-                        let _ = write!(s, " · {}", one_line(&r.note));
-                    }
-                    clip(&s, LINE_MAX)
-                })
-                .collect();
+            let rows_lines = rows.iter().map(|r| {
+                let lane = match r.lane {
+                    Lane::Doing => "Doing",
+                    Lane::Review => "Review",
+                    Lane::Next => "Next",
+                    Lane::Done => "Done",
+                };
+                let what = r.live.as_ref().map(|l| {
+                    let n = if l.number > 0 { format!("#{} ", l.number) } else { String::new() };
+                    format!("{n}{}", one_line(&l.title))
+                });
+                let mut s = format!("- [{lane}] {}", what.unwrap_or_default());
+                if !r.note.trim().is_empty() {
+                    let _ = write!(s, " · {}", one_line(&r.note));
+                }
+                clip(&s, LINE_MAX)
+            });
+            if !asks {
+                return fit(&head, rows_lines.collect(), budget, Keep::First);
+            }
+            // Asks first, then rows: rows are what's cut.
+            let open: Vec<String> = rows.iter().filter_map(|r| r.ask.as_ref().map(|a| open_ask(r, a))).collect();
+            let mut lines = vec![];
+            if open.is_empty() {
+                lines.push("Open asks: none.".to_owned());
+            } else {
+                lines.push("Open asks (answered on their card, never by voice):".to_owned());
+                lines.extend(open);
+            }
+            lines.push("Rows:".to_owned());
+            lines.extend(rows_lines);
             fit(&head, lines, budget, Keep::First)
         }
     }
+}
+
+/// A row's open ask, as one line: its item, the question, whom it's for
+/// and its options.
+fn open_ask(r: &arugula_control_wire::boards::Row, a: &arugula_control_wire::boards::Ask) -> String {
+    let mut s = String::from("-");
+    if let Some(l) = &r.live {
+        if l.number > 0 {
+            let _ = write!(s, " #{}", l.number);
+        }
+        let _ = write!(s, " {}:", one_line(&l.title));
+    }
+    let _ = write!(s, " {}", one_line(&a.question));
+    let mut about = vec![];
+    if a.raised {
+        about.push("raised by the board".to_owned());
+    } else if !a.who_name.trim().is_empty() {
+        about.push(format!("for {}", one_line(&a.who_name)));
+    }
+    if a.approval {
+        about.push("an approval".to_owned());
+    }
+    if !a.options.is_empty() {
+        about.push(a.options.iter().map(|o| one_line(o)).collect::<Vec<_>>().join(" or "));
+    }
+    if let Some(rec) = &a.recommend {
+        about.push(format!("recommends {}", one_line(rec)));
+    }
+    if !about.is_empty() {
+        let _ = write!(s, " ({})", about.join("; "));
+    }
+    clip(&s, LINE_MAX)
 }
 
 /// The project Docs `b` links (#2147), on its Docs strip and then on its

@@ -68,6 +68,9 @@ pub struct Character {
     /// What this one is called on a call, when it isn't its template's
     /// title: a board's lead's "<board> lead" (Arugula #2140).
     pub name: Option<String>,
+    /// The board (`brd_…`) it leads, when it's a board's lead: its call
+    /// pack reads it with the call's thread (Arugula #2141).
+    pub board: Option<String>,
 }
 
 impl Character {
@@ -116,6 +119,7 @@ impl CallRow {
             project: self.row.project,
             row: Some((self.row.id, self.row.zone)),
             name: Some(self.name),
+            board: Some(self.board),
         })
     }
 }
@@ -172,6 +176,7 @@ impl Characters {
                 project: r.project.clone(),
                 row: Some((r.id.clone(), r.zone.clone())),
                 name: None,
+                board: None,
             });
         }
         let (word, project) = legacy_character(session)?;
@@ -181,6 +186,7 @@ impl Characters {
             project: project.to_owned(),
             row: None,
             name: None,
+            board: None,
         })
     }
 
@@ -226,6 +232,7 @@ pub fn of_config(characters: &Characters, config: &serde_json::Value) -> Option<
         project: r.project,
         row: Some((r.id, r.zone)),
         name: None,
+        board: None,
     })
 }
 

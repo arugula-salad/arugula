@@ -137,14 +137,23 @@ pub static TOOLS: &[Tool] = &[
 
 /// [`TOOLS`] as Anthropic tool definitions, for the worker: sent down the
 /// pipe with the pack, so it never names a read this daemon doesn't make.
-pub fn tools() -> Value {
+/// A board's lead (`lead`, Arugula #2141) keeps no notes, and its
+/// `board_read` needs no board: its own is read.
+pub fn tools(lead: bool) -> Value {
     let all: Vec<Value> = TOOLS
         .iter()
+        .filter(|t| !(lead && t.name == "notes"))
         .map(|t| {
+            let mut props = (t.properties)();
+            let mut required = t.required;
+            if lead && t.name == "board_read" {
+                props["board"]["description"] = json!("Its id (brd_...) or its title. Default: the board you lead.");
+                required = &[];
+            }
             json!({
                 "name": t.name,
                 "description": t.description,
-                "input_schema": { "type": "object", "properties": (t.properties)(), "required": t.required },
+                "input_schema": { "type": "object", "properties": props, "required": required },
             })
         })
         .collect();
@@ -315,7 +324,10 @@ impl Talker {
                 let zone = self.zone(r).await?;
                 notes(&read_notes(r, &self.ask, &zone).await, NOTES_BUDGETS).0
             }
-            "board_read" => self.board(r, need("board")?).await?,
+            "board_read" => {
+                let board = arg("board").or(self.ask.board.as_deref());
+                self.board(r, board.ok_or_else(|| format!("{} needs board", ask.tool))?).await?
+            }
             "forge_read" => self.item(r, need("item")?).await?,
             "read_thread" => {
                 let room = arg("room").unwrap_or(&self.ask.room);
