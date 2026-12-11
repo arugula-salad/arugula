@@ -187,6 +187,11 @@ pub struct Config {
     /// goes by it; its own calls stay the machine's. No secret.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call_character: Option<Value>,
+    /// Which recipe a character's block runs now (Arugula #2167): a mark of
+    /// the text its first prompt or a later wake gave it, so a wake knows
+    /// when Arugula's is newer. Set by the daemon, never a viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe_mark: Option<String>,
     /// The name a ladder start's answer gave it before its title named it
     /// (Arugula #1788). An @mention by it still reaches the block; it is
     /// shown to no one.
@@ -4123,6 +4128,15 @@ impl Block for Agent {
                 Ok(json!({}))
             }
             "set_call_character" => Err("set_call_character takes a character's row, or null".into()),
+            // Arugula #2167: the recipe it was given last.
+            "set_recipe_mark" => match args["mark"].as_str().map(str::trim).filter(|m| !m.is_empty()) {
+                Some(m) => {
+                    self.inner.lock().unwrap().cfg.recipe_mark = Some(m.to_owned());
+                    self.changed();
+                    Ok(json!({}))
+                }
+                None => Err("set_recipe_mark takes a mark".into()),
+            },
             "state" => Ok(self.state()),
             "spend" => {
                 let (cost, tokens) = self.inner.lock().unwrap().spend();

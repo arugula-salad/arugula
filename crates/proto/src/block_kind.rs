@@ -159,6 +159,9 @@ const AGENT: &[Method] = &[
     // Which character its talker is on a call (Arugula #2140): the
     // daemon's, from control's answer, never a viewer's.
     m("set_call_character", AccountNotAgent, false),
+    // Which recipe a character's block was given last (Arugula #2167):
+    // the daemon's, never a viewer's.
+    m("set_recipe_mark", AccountNotAgent, false),
     m("state", Write, false),
     m("spend", Write, false),
     m("turn_result", Write, false),

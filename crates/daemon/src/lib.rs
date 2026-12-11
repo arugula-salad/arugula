@@ -26,6 +26,7 @@ pub mod calls;
 pub mod characters;
 mod chat_readers;
 pub mod chief;
+pub mod chief_recipe;
 use arugula_mux::classify;
 pub mod control;
 // Windows panes on a pseudoconsole (M56).

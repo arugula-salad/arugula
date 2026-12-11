@@ -177,6 +177,7 @@ mod tests {
             ("set_work", W),
             ("set_model", W),
             ("set_call_character", "ynnnn"),
+            ("set_recipe_mark", "ynnnn"),
             ("state", W),
             ("spend", W),
             ("turn_result", W),
