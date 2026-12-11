@@ -2,15 +2,15 @@
 // owner's yes or no, which the daemon keeps (`telemetry.get`/`telemetry.set`,
 // M101), asked once on the web client and changed in the machine's settings.
 //
-// - **The question** is the card (shared/ui/telemetry-card.tsx), shown to
-//   the owner alone, only on a page talking to the daemon directly, while
+// - **The question** is the card (shared/ui/telemetry-card.tsx), among the
+//   notes above the panes (`TelemetryNote`), so it never covers the pane
+//   whose turn just ended (Arugula #2157). Shown to the owner alone, only on a page talking to the daemon directly, while
 //   the daemon says nobody has answered. On control's page it comes after the
 //   account's question (M104) has its answer, or straight away from a
 //   control that doesn't ask: each machine the person owns asks once, as
-//   it's shown there. Not on a read-only link. Not on a first visit to
-//   the daemon's page either, whose first screen asks nothing
-//   (https://app.arugula.io/issues/iss_fa949b979b607ef8f0414cbe674ab33b):
-//   it waits until a conversation is continued here, or the next visit.
+//   it's shown there. Not on a read-only link. Never before the person's
+//   own work has run on this load, on any launch (Arugula #2157): it waits
+//   for an agent's turn to end in a pane here (./work-ran).
 // - **The switch** is *Usage and crash reports…* in the machine's settings
 //   (the machine menu, or the account menu's *This machine*), on the
 //   phone's sheet, and in Settings › Machines' Advanced (Arugula #1107), with the
@@ -30,6 +30,8 @@ import type { TelemetryInfo } from "../../shared/proto.gen";
 import { automated, counting, flush, startCounting, stopCounting, type PageCounts } from "../../shared/telemetry";
 import { useSubscribe } from "../../shared/ui/hooks";
 import { TelemetryCard, TelemetryPreview } from "../../shared/ui/telemetry-card";
+import { TelemetryAsk } from "../../shared/ui/account-telemetry";
+import { subscribeWork, workRan } from "./work-ran";
 
 const ABOUT =
   "Send usage counts and crash reports from this machine: versions, which features are used and how often, and where our code crashed. Never what your terminals show, file names, commands or prompts.";
@@ -45,22 +47,14 @@ let mayAsk = () => false;
  * daemon from before M101). */
 let info: TelemetryInfo | null = null;
 let readFor: Client | null = null;
-/** This browser's first visit (none before it): the card waits for a
- * conversation continued (`conversationContinued`) or the next load.
- * Under a test runner every load is a later one, unless the spec opts into
- * a first run (`__arugulaFirstRun`). */
-const VISITED = "arugula.visited";
-let firstVisit = ((): boolean => {
-  try {
-    const before = localStorage.getItem(VISITED) !== null;
-    localStorage.setItem(VISITED, "1");
-    if (navigator.webdriver && !(window as { __arugulaFirstRun?: boolean }).__arugulaFirstRun) return false;
-    return !before;
-  } catch {
-    // No storage to remember a visit in: every one is a later one.
-    return false;
-  }
-})();
+/** Control's page's question about the account (M104), which comes first:
+ * whether it's due, and its answers (main.tsx, from the control session). */
+export interface AccountAsk {
+  due(): boolean;
+  answer(on: boolean): void;
+  later(): void;
+}
+let account: AccountAsk | null = null;
 /** The card was put away unanswered on this load: asked again next load. */
 let later = false;
 /** The settings dialog's machine, while it's open. */
@@ -157,10 +151,9 @@ function count() {
   } else if (counting()) stopCounting();
 }
 
-/** A conversation was continued here: a first visit's card may ask now. */
-export function conversationContinued() {
-  if (!firstVisit) return;
-  firstVisit = false;
+/** Control's page asks about the account too: in the same place, first. */
+export function askAccount(a: AccountAsk) {
+  account = a;
   changed();
 }
 
@@ -174,26 +167,37 @@ export function openMachineTelemetry(client: Client) {
   changed();
 }
 
-/** The card, and the settings dialog when open. */
+const subscribe = (fn: () => void) => {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+};
+
+/** The settings dialog, when open. */
 export function MachineTelemetryLayer() {
+  useSubscribe(subscribe);
+  if (!dialog) return null;
+  return (
+    <MachineTelemetrySettings
+      key={dialog.base}
+      client={dialog}
+      close={() => {
+        dialog = null;
+        changed();
+      }}
+    />
+  );
+}
+
+/** The question, the account's or else the machine's, as a note above the
+ * panes, once the person's work has run on this load (./work-ran). */
+export function TelemetryNote() {
   // The answer can come before this effect runs: useSubscribe catches up.
-  useSubscribe((fn) => {
-    listeners.add(fn);
-    return () => listeners.delete(fn);
-  });
-  if (dialog)
-    return (
-      <MachineTelemetrySettings
-        key={dialog.base}
-        client={dialog}
-        close={() => {
-          dialog = null;
-          changed();
-        }}
-      />
-    );
+  useSubscribe(subscribe);
+  useSubscribe(subscribeWork);
+  if (!workRan()) return null;
+  if (account?.due()) return <TelemetryAsk answer={account.answer} later={account.later} />;
   const c = followed;
-  if (!c || !mayAsk() || !info || info.why !== "not_asked" || later || firstVisit || automated() || !owner(c)) return null;
+  if (!c || !mayAsk() || !info || info.why !== "not_asked" || later || automated() || !owner(c)) return null;
   return (
     <TelemetryCard
       about={ABOUT}

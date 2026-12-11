@@ -1,9 +1,9 @@
 import { CloseIcon, IconButton } from "./icons";
 import { useSubscribe } from "./hooks";
 import { dialogUp, subscribeDialogs } from "./modal";
-// The question about usage counts (the telemetry track): a card in the
-// corner, not a dialog (#690), so nothing waits on it: no backdrop, no focus
-// trap, and the page under it stays usable. Its title and footer are the
+// The question about usage counts (the telemetry track): a card among the
+// notes above the panes, not a dialog (#690), so nothing waits on it: no
+// backdrop, no focus trap, and it covers no pane (Arugula #2157). Its title and footer are the
 // dialogs' (15/600; buttons.css order, Cancel first). Control's page asks for the
 // account (M104, ./account-telemetry.tsx); the machine's web client
 // asks for the machine (M103, shell/ui/machine-telemetry.tsx), with its own

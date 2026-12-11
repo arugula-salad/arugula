@@ -524,6 +524,9 @@ export class Client {
   readonly blocks = new Map<PaneId, BlockEntry>();
   /** Sticky modifiers from the phone key bar, applied to the next key. */
   modifiers: Modifiers = { ctrl: false, alt: false };
+  /** Panes this page has sent an Enter to, this load (./ui/work-ran): a
+   * line or a prompt of the person's, never a terminal's own answers. */
+  readonly typed = new Set<PaneId>();
   private focused: string | undefined = undefined;
 
   /** Tell the daemon which pane this client is looking at (`null`: none,
@@ -1467,7 +1470,9 @@ export class Client {
 
   input(pane: PaneId, data: Uint8Array) {
     data = this.applyModifiers(data);
-    if (this.link?.open) this.link.sendBinary(encodeFrame(FrameKind.Input, pane, data));
+    if (!this.link?.open) return;
+    if (data.includes(13)) this.typed.add(pane);
+    this.link.sendBinary(encodeFrame(FrameKind.Input, pane, data));
   }
 
   private applyModifiers(data: Uint8Array): Uint8Array {
