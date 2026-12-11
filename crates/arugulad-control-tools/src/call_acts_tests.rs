@@ -297,7 +297,7 @@ async fn the_sessions_reply_is_found_in_the_hand_offs_thread() {
             thread(vec![reply(45, "m_dust", SESSION, "**Done.** Decision's in my notes. The card is up. More.")]),
         );
     let said = Acts::new("dust", "m_dust").reply_with(&f, &pack(), 41, MS, Duration::from_secs(5)).await;
-    assert_eq!(said.as_deref(), Some("Done. Decision's in my notes."));
+    assert_eq!(said.as_deref(), Some("Done. Decision's in my notes. The card is up. More."), "all of it (#2126)");
     let asked = f.asked();
     assert_eq!(asked.len(), 3, "{asked:?}");
     assert!(asked[0].ends_with("?thread=41&after=41&limit=50"), "{asked:?}");
@@ -324,12 +324,83 @@ async fn a_deleted_or_empty_reply_is_passed_over() {
 }
 
 #[test]
-fn a_reply_is_said_as_plain_words_a_sentence_or_two() {
-    assert_eq!(spoken("Done. The card is up. And a third."), "Done. The card is up.");
-    assert_eq!(spoken("**Recorded** in [my notes](https://x/pdc_1).\n\nDetails follow."), "Recorded in my notes.");
+fn a_reply_is_said_as_plain_words_all_of_it() {
+    assert_eq!(spoken("Done. The card is up. And a third."), "Done. The card is up. And a third.");
+    assert_eq!(
+        spoken("**Recorded** in [my notes](https://x/pdc_1).\n\nDetails follow."),
+        "Recorded in my notes. Details follow."
+    );
     assert_eq!(spoken("# Heading\n> quoted `code` and_snake"), "Heading quoted code and_snake");
     assert_eq!(spoken("Version 1.2 is out. Next."), "Version 1.2 is out. Next.");
     assert_eq!(spoken("\n\n```\nx\n```"), "");
-    let long = spoken(&"word ".repeat(200));
+    assert_eq!(spoken("Merge bradbury#244 (#148, seq 229), for D75 (a)."), "Merge bradbury 244, for D75 (a).");
+    assert_eq!(
+        spoken("Two ways:\n\n- keep them\n- drop them\n  for good\n\nI'd drop them."),
+        "Two ways: keep them. drop them for good. I'd drop them."
+    );
+    let long = spoken(&"word ".repeat(1000));
     assert!(long.chars().count() <= SPOKEN_MAX + 1, "{}", long.chars().count());
+}
+
+/// The Chief's replies on Aaron's call of 2026-12-10 (#2126), of which the
+/// call heard only the first two sentences, so he agreed to options he
+/// never heard: every one is said now.
+#[test]
+fn a_long_reply_says_every_option_briefly() {
+    // Seq 256: the options under a list of their own.
+    let peninsulas = "Yes. The peninsulas are fingers of hot ground that jut out into the scorch, with volatile ore on \
+        their tips. The question is whether to keep them, now that the hot band is just a look and volatile mining is \
+        meant to be by train.\n\n\
+        - **What they are today (#148):** hot-band bulbs joined to the edge by a narrow neck, some with islets past \
+        them, and volatile ore on them. Hollow miners sit on them, and the ore is belted out through the neck before \
+        it spoils. That's the current volatile-ore puzzle.\n\
+        - **Why it's a question now:** under your answers, the hot band is ordinary buildable ground (#3), the scorch \
+        takes only rails, poles, gantry drills and stops (#2), and volatile mining is the timed train run after the \
+        first node in space (#5). The peninsulas would be a second, belt-based way to mine volatile ore beside the \
+        train one.\n\
+        - **Options:**\n\
+        \x20 - **(a)** Keep them as buildable ground. Hollow miners and belts work there, as an early or extra source \
+        next to the rail pockets.\n\
+        \x20 - **(b)** Make them fill. Then only trains and gantry drills go there, so they're just near pockets.\n\
+        \x20 - **(c) Drop them** (the lead's pick and mine). All volatile ore comes from rail pockets out in the \
+        scorch, the hollow miner has no job and joins the cut list, and the game has one clear pattern.";
+    assert_eq!(
+        spoken(peninsulas),
+        "Yes. The peninsulas are fingers of hot ground that jut out into the scorch, with volatile ore on their tips. \
+         What they are today: hot-band bulbs joined to the edge by a narrow neck, some with islets past them, and \
+         volatile ore on them. \
+         Why it's a question now: under your answers, the hot band is ordinary buildable ground, the scorch takes only \
+         rails, poles, gantry drills and stops, and volatile mining is the timed train run after the first node in space. \
+         Options: There are 3 options. (a) Keep them as buildable ground. (b) Make them fill. \
+         (c) Drop them (the lead's pick and mine)."
+    );
+
+    // Seq 253: five things waiting on him, numbered.
+    let waiting = "Yes, the lead's list came back, and early carbon is now settled. Four things are left: press Merge on \
+        Bradbury 0.3.0, the peninsulas, the scope cut, and whether to run the Freight gantries board.\n\n\
+        Sorry for the mix-up on the call: the list *had* come back (seq 229).\n\n\
+        **Recorded:** early carbon is (a). The gantry drill is available from landing, built from imported parts, and \
+        magnesium waits for the first dark-ice train (\"a fine progression\").\n\n\
+        **Still waiting on you, with the lead's pick:**\n\
+        1. **Press Merge on bradbury#244**, Bradbury 0.3.0 to main. It's in a tab on the Factorio mods Overview.\n\
+        2. **The peninsulas:** **(c) none**, since all edge-zone mining is now by train. The other choices were (a) \
+        buildable with hollow miners, or (b) fill.\n\
+        3. **The scope cut (D75):** cut **all five**: silicon, diamond substrate, the spent parts, the sodium \
+        oxidizer, and the hollow miner (which has no job without peninsulas). Keep anything that feeds the cluster.\n\
+        4. **The Freight gantries board:** **run it now**. It has no lead, and it's the long pole: the gantry drill \
+        blocks Bradbury's scorch and glacier work. Say \"run it\" and I'll put up the card.\n\
+        5. **Bradbury's info.json description** still says \"Matrioshka brain … lab productivity\". Reword it to the \
+        orbital data cluster before any portal release; it isn't needed for main.";
+    let said = spoken(waiting);
+    assert!(said.contains("Still waiting on you, with the lead's pick: There are 5 options. 1: Press Merge"), "{said}");
+    for item in [
+        "1: Press Merge on bradbury 244, Bradbury 0.3.0 to main.",
+        "2: The peninsulas: (c) none, since all edge-zone mining is now by train.",
+        "3: The scope cut: cut all five: silicon, diamond substrate,",
+        "4: The Freight gantries board: run it now.",
+        "5: Bradbury's info.json description still says",
+    ] {
+        assert!(said.contains(item), "{item} in {said}");
+    }
+    assert!(!said.contains("seq") && !said.contains("229") && !said.contains('*'), "{said}");
 }

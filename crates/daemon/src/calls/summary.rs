@@ -17,7 +17,10 @@
 //! already covers goes as already tracked, a question asked on a row
 //! links that ask, and a decision links where it's recorded. A proposal
 //! the model left unmarked whose title is exactly one of theirs (once
-//! normalised, never fuzzy) is marked all the same.
+//! normalised, never fuzzy) is marked all the same. Something only one
+//! person on the call can do goes as a to-do for them (Arugula #2133),
+//! when control takes one (the ticket's `todos`) and they spoke on the
+//! call; else as an open question, for them.
 //!
 //! The model, as the talker reaches it (#2002): Anthropic's API when
 //! `ANTHROPIC_API_KEY` is in the daemon's environment, else Claude Code's
@@ -92,6 +95,13 @@ question, with \"done\" naming it.
 Only when it's plainly the same thing; otherwise leave done out. What's listed there is only for done: never \
 write its words into a decision, question or proposal the call didn't say.";
 
+/// What the model is told of a to-do, when control takes one (Arugula
+/// #2133).
+const TODO_RULE: &str = "
+- A proposal may also be `todo`: something only one named person on the call must do themselves, outside \
+the software (share or open access to something, a credential, a sign-off, a purchase): title: what they're \
+to do; who: that person's name as said. Not work an agent or anyone else could do: that's an `issue`.";
+
 /// The line before what was done during the call, in the prompt.
 const MADE_HEADING: &str = "Done while the call ran:";
 /// The line before what was tracked apart from the call, in the prompt.
@@ -107,8 +117,8 @@ pub async fn summarise(app: &App, room: &str, ticket: CallSummaryTicket) {
     let llm = Llm::pick();
     let made = &ticket.made[..ticket.made.len().min(MAX_MADE)];
     let tracked = &ticket.tracked[..ticket.tracked.len().min(MAX_TRACKED)];
-    let seen = Seen { made, tracked };
-    let said = match tokio::time::timeout(LLM_TIME, llm.ask(&call.prompt(&seen))).await {
+    let seen = Seen { made, tracked, todos: ticket.todos };
+    let said = match tokio::time::timeout(LLM_TIME, llm.ask(&call.prompt(&seen), seen.todos)).await {
         Ok(Ok(said)) => said,
         Ok(Err(e)) => {
             tracing::warn!("call in {room}: no summary: the model ({}): {e}", llm.name());
@@ -127,11 +137,13 @@ pub async fn summarise(app: &App, room: &str, ticket: CallSummaryTicket) {
 }
 
 /// What the model is shown besides the transcript: what was done while
-/// the call ran, `[dN]`, and what was tracked apart from it, `[tN]`.
+/// the call ran, `[dN]`, and what was tracked apart from it, `[tN]`; and
+/// whether it may propose a to-do (control takes one, Arugula #2133).
 #[derive(Debug, Default, Clone, Copy)]
 struct Seen<'a> {
     made: &'a [CallMade],
     tracked: &'a [CallMade],
+    todos: bool,
 }
 
 impl<'a> Seen<'a> {
@@ -266,6 +278,19 @@ impl<'a> Call<'a> {
         format!("{}\n[… {} lines left out …]\n{}", head.join("\n"), j - i, tail.join("\n"))
     }
 
+    /// The account on the call named `who`, as a to-do's person (Arugula
+    /// #2133): the one person who spoke by that name, else none.
+    fn person(&self, who: Option<&str>) -> Option<String> {
+        let who = who?.trim();
+        let mut ids = self
+            .lines
+            .iter()
+            .filter(|l| l.speaker.kind == "account" && !who.is_empty() && l.name.trim().eq_ignore_ascii_case(who))
+            .map(|l| l.speaker.id.as_str());
+        let first = ids.next()?;
+        ids.all(|id| id == first).then(|| first.to_owned())
+    }
+
     /// When line `n` was said.
     fn at(&self, n: Option<usize>) -> Option<u64> {
         n.and_then(|n| self.lines.get(n)).map(|l| l.at)
@@ -274,8 +299,9 @@ impl<'a> Call<'a> {
     /// The summary the model's answer makes, held to its limits, with what
     /// was done during the call or tracked apart from it (`seen`) marked
     /// where the model saw it, and where a proposal's title is exactly one
-    /// of theirs.
-    fn summary(&self, said: Said, seen: &Seen) -> ChatCallSummary {
+    /// of theirs. A to-do goes as one only when control takes one and its
+    /// person spoke on the call; else as an open question, for them.
+    fn summary(&self, mut said: Said, seen: &Seen) -> ChatCallSummary {
         let (started_at, ended_at) = self.span();
         let mut people: Vec<String> = vec![];
         for l in &self.lines {
@@ -284,6 +310,29 @@ impl<'a> Call<'a> {
                 people.push(name.to_owned());
             }
         }
+        let mut todo = vec![];
+        let mut kept = vec![];
+        for p in std::mem::take(&mut said.proposals) {
+            if !p.kind.eq_ignore_ascii_case("todo") {
+                kept.push(p);
+                continue;
+            }
+            match self.person(p.who.as_deref()).filter(|_| seen.todos) {
+                Some(person) => {
+                    todo.push(person);
+                    kept.push(p);
+                }
+                None => {
+                    let who = p.who.as_deref().map(str::trim).filter(|w| !w.is_empty());
+                    let text = match who {
+                        Some(w) => format!("{} (for {w})", p.title.trim()),
+                        None => p.title.trim().to_owned(),
+                    };
+                    said.questions.push(SaidPoint { text, line: p.line, done: None });
+                }
+            }
+        }
+        let mut todo = todo.into_iter();
         let points = |ps: Vec<SaidPoint>| -> Vec<SummaryPoint> {
             ps.into_iter()
                 .filter(|p| !p.text.trim().is_empty())
@@ -295,15 +344,21 @@ impl<'a> Call<'a> {
                 })
                 .collect()
         };
-        let proposals = said
-            .proposals
+        let proposals = kept
             .into_iter()
-            .filter(|p| !p.title.trim().is_empty())
+            .map(|p| {
+                let person = p.kind.eq_ignore_ascii_case("todo").then(|| todo.next()).flatten();
+                (p, person)
+            })
+            .filter(|(p, _)| !p.title.trim().is_empty())
             .take(MAX_PROPOSALS)
             .enumerate()
-            .map(|(n, p)| {
-                let kind =
-                    if p.kind.eq_ignore_ascii_case("ask") { CallProposalKind::Ask } else { CallProposalKind::Issue };
+            .map(|(n, (p, person))| {
+                let kind = match p.kind.to_ascii_lowercase().as_str() {
+                    "ask" => CallProposalKind::Ask,
+                    "todo" => CallProposalKind::Todo,
+                    _ => CallProposalKind::Issue,
+                };
                 CallProposal {
                     id: format!("p{}", n + 1),
                     kind,
@@ -318,6 +373,7 @@ impl<'a> Call<'a> {
                         .collect(),
                     who: name(p.who),
                     said_by: name(p.said_by),
+                    person,
                     at: self.at(p.line),
                     done: seen
                         .of(&p.done)
@@ -355,6 +411,8 @@ fn fits(kind: CallProposalKind, m: &CallMade) -> bool {
     match kind {
         CallProposalKind::Issue => m.kind == CallMadeKind::Issue,
         CallProposalKind::Ask => matches!(m.kind, CallMadeKind::Ask | CallMadeKind::Answer),
+        // Control checks a to-do against its person's own.
+        CallProposalKind::Todo => false,
     }
 }
 
@@ -474,10 +532,13 @@ impl Llm {
         }
     }
 
-    async fn ask(&self, transcript: &str) -> Result<Said, String> {
+    /// Its summary of `transcript`, with to-dos among what it may propose
+    /// when `todos`.
+    async fn ask(&self, transcript: &str, todos: bool) -> Result<Said, String> {
+        let system = if todos { format!("{SYSTEM}{TODO_RULE}") } else { SYSTEM.to_owned() };
         match self {
-            Llm::Api { key, model } => api(key, model, transcript).await,
-            Llm::Cli(claude) => cli(claude, transcript).await,
+            Llm::Api { key, model } => api(key, model, &system, todos, transcript).await,
+            Llm::Cli(claude) => cli(claude, &system, transcript).await,
             Llm::Fake => Ok(fake(transcript)),
         }
     }
@@ -504,7 +565,8 @@ pub(crate) fn claude() -> PathBuf {
 }
 
 /// Anthropic's API, its answer as a forced tool call.
-async fn api(key: &str, model: &str, transcript: &str) -> Result<Said, String> {
+async fn api(key: &str, model: &str, system: &str, todos: bool, transcript: &str) -> Result<Said, String> {
+    let kinds = if todos { json!(["issue", "ask", "todo"]) } else { json!(["issue", "ask"]) };
     let point = json!({ "type": "object", "properties": {
         "text": { "type": "string" }, "line": { "type": "integer" }, "done": { "type": "string" } },
         "required": ["text"] });
@@ -512,7 +574,7 @@ async fn api(key: &str, model: &str, transcript: &str) -> Result<Said, String> {
         "decisions": { "type": "array", "items": point },
         "questions": { "type": "array", "items": point },
         "proposals": { "type": "array", "items": { "type": "object", "properties": {
-            "kind": { "type": "string", "enum": ["issue", "ask"] },
+            "kind": { "type": "string", "enum": kinds },
             "title": { "type": "string" }, "body": { "type": "string" },
             "options": { "type": "array", "items": { "type": "string" } },
             "who": { "type": "string" }, "said_by": { "type": "string" }, "line": { "type": "integer" },
@@ -522,7 +584,7 @@ async fn api(key: &str, model: &str, transcript: &str) -> Result<Said, String> {
     let body = json!({
         "model": model,
         "max_tokens": 4096,
-        "system": SYSTEM,
+        "system": system,
         "messages": [{ "role": "user", "content": transcript }],
         "tools": [{ "name": "summary", "description": "The call's summary.", "input_schema": schema }],
         "tool_choice": { "type": "tool", "name": "summary" },
@@ -551,7 +613,7 @@ async fn api(key: &str, model: &str, transcript: &str) -> Result<Said, String> {
 
 /// Claude Code's `claude -p`, with no tools, settings or MCP, the
 /// transcript on its stdin.
-async fn cli(claude: &PathBuf, transcript: &str) -> Result<Said, String> {
+async fn cli(claude: &PathBuf, system: &str, transcript: &str) -> Result<Said, String> {
     let mut child = tokio::process::Command::new(claude)
         .args([
             "-p",
@@ -566,7 +628,7 @@ async fn cli(claude: &PathBuf, transcript: &str) -> Result<Said, String> {
             "--output-format",
             "json",
             "--system-prompt",
-            SYSTEM,
+            system,
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -587,7 +649,7 @@ async fn cli(claude: &PathBuf, transcript: &str) -> Result<Said, String> {
 
 /// A model of no model, for tests: a line that says "we decided" is a
 /// decision, one that ends in `?` a question, and "file an issue to …" or
-/// "ask NAME whether …" a proposal. Something done during the call, or
+/// "ask NAME whether …" or "to-do for NAME: …" a proposal. Something done during the call, or
 /// tracked apart from it, whose title holds a proposal's title, or a
 /// question's words, does it; it never marks a decision.
 fn fake(prompt: &str) -> Said {
@@ -611,6 +673,16 @@ fn fake(prompt: &str) -> Said {
         let lower = text.to_lowercase();
         if lower.contains("we decided") {
             said.decisions.push(SaidPoint { text: text.into(), line, done: None });
+        } else if let Some(i) = lower.find("to-do for ") {
+            let (name, title) = text[i + "to-do for ".len()..].split_once(": ").unwrap_or(("", ""));
+            said.proposals.push(SaidProposal {
+                kind: "todo".into(),
+                title: title.trim_end_matches('.').into(),
+                who: Some(name.into()),
+                said_by: Some(who.into()),
+                line,
+                ..Default::default()
+            });
         } else if let Some(i) = lower.find("file an issue to ") {
             let title = text[i + "file an issue to ".len()..].trim_end_matches('.');
             said.proposals.push(SaidProposal {
@@ -755,7 +827,7 @@ mod tests {
             },
         ];
         let call = Call::of(&items).unwrap();
-        let seen = Seen { made: &made, tracked: &[] };
+        let seen = Seen { made: &made, ..Default::default() };
         let prompt = call.prompt(&seen);
         assert!(
             prompt.contains("\n\nDone while the call ran:\n[d0] Issue filed #2058 by Chief: Play a tone"),
@@ -829,7 +901,7 @@ mod tests {
             },
         ];
         let call = Call::of(&items).unwrap();
-        let seen = Seen { made: &[], tracked: &tracked };
+        let seen = Seen { tracked: &tracked, ..Default::default() };
         let prompt = call.prompt(&seen);
         assert!(!prompt.contains(MADE_HEADING), "nothing made, no heading: {prompt}");
         assert!(prompt.contains("\n\nTracked already, apart from the call:\n[t0] Open issue #230: Add a gantry drill"));
@@ -876,7 +948,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let s = call.summary(said, &Seen { made: &made, tracked: &tracked });
+        let s = call.summary(said, &Seen { made: &made, tracked: &tracked, todos: false });
         assert_eq!(s.decisions[0].answered.as_ref().and_then(|m| m.item.as_deref()), Some("#224"));
         assert!(summary_text(&s).contains("- Gantries stay their own mod. (#224)"));
         let p = &s.proposals;
@@ -885,6 +957,41 @@ mod tests {
         assert_eq!(p[2].done.as_ref().map(|d| (d.item.as_deref(), d.tracked)), Some((Some("#240"), false)));
         assert!(p[3].done.is_none(), "an issue doesn't do an ask");
         assert!(p[4].done.is_none(), "an ask doesn't do an issue");
+    }
+
+    /// Something only one person on the call can do (Arugula #2133): with
+    /// control taking to-dos, a to-do for the account that spoke by that
+    /// name; for a name nobody on the call spoke by, or a control that
+    /// takes none, an open question for them.
+    #[test]
+    fn a_to_do_goes_to_the_person_who_spoke_by_that_name() {
+        let mut items = vec![
+            line("Aaron", "Chief, a to-do for Aaron: share the design docs.", 1000),
+            line("Aaron", "And a to-do for Jake: sign the vendor form.", 3000),
+            line("Aaron", "Then file an issue to read the design docs.", 5000),
+        ];
+        items.extend((0..8).map(|i| line("Chief", "mm", 10_000 + i * 1000)));
+        let call = Call::of(&items).unwrap();
+        let seen = Seen { todos: true, ..Default::default() };
+        let s = call.summary(fake(&call.prompt(&seen)), &seen);
+        let [docs, read] = &s.proposals[..] else { panic!("{:?}", s.proposals) };
+        assert_eq!((docs.kind, docs.title.as_str()), (CallProposalKind::Todo, "share the design docs"));
+        assert_eq!((docs.who.as_deref(), docs.person.as_deref()), (Some("Aaron"), Some("aaron")));
+        assert_eq!((read.id.as_str(), read.kind, read.person.as_deref()), ("p2", CallProposalKind::Issue, None));
+        assert_eq!(s.questions[0].text, "sign the vendor form (for Jake)", "Jake wasn't on the call");
+        assert!(summary_text(&s).contains("- To-do for Aaron: share the design docs"));
+        // An older control: no to-dos, the same as questions.
+        let s = call.summary(fake(&call.prompt(&Seen::default())), &Seen::default());
+        assert!(s.proposals.iter().all(|p| p.kind != CallProposalKind::Todo), "{:?}", s.proposals);
+        assert_eq!(s.questions[0].text, "share the design docs (for Aaron)");
+        // A name two accounts spoke by is nobody's.
+        let mut two = items.clone();
+        if let TranscriptItem::Line(l) = &mut two[3] {
+            l.name = "Aaron".into();
+            l.speaker.kind = "account".into();
+        }
+        let s = Call::of(&two).unwrap().summary(fake(&call.prompt(&seen)), &seen);
+        assert!(s.proposals.iter().all(|p| p.kind != CallProposalKind::Todo), "{:?}", s.proposals);
     }
 
     /// What a model says is held to the limits: too many, too long, empty,

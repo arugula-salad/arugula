@@ -212,10 +212,31 @@ const SLOW: Duration = Duration::from_secs(180);
 const SETTLED: usize = 20;
 /// How often an issue an agent works on looks for its PR (M37).
 const LINKED: Duration = Duration::from_secs(30);
-/// M170: how often a block on a linked repo reads the platform's drafts
-/// again, at most, and how many uploads its config notes.
-const REREAD: Duration = Duration::from_secs(10);
+/// M170: how many uploads a block on a linked repo notes in its config.
 const UPLOADED: usize = 50;
+
+/// M170: how often a block on a linked repo reads the platform's drafts
+/// again, at most (a minute): a third of the slow poll, so tests scale it.
+/// Its own upload, a person's send or drop, and its first read list them at
+/// once.
+fn reread() -> Duration {
+    intervals().1 / 3
+}
+
+/// M172: how long a pinned block waits between reads (#2130). Control
+/// pushes nothing to a pin (M174 retired the poke relay), so it polls, but
+/// at no more than the platform's own pace: drawn, every six fast polls
+/// (30 s), never more often than slow; settled (merged or closed) or not
+/// drawn, slow. Each read the platform failed in a row doubles it, up to
+/// slow.
+fn pinned_wait(fast: Duration, slow: Duration, drawn: bool, settled: bool, misses: u32) -> Duration {
+    let base = if drawn && !settled { (fast * 6).min(slow) } else { slow };
+    if misses == 0 {
+        return base;
+    }
+    let backoff = fast.saturating_mul(1 << misses.min(16)).min(slow);
+    base.max(backoff)
+}
 
 // ---------------------------------------------------------------- adapters
 
@@ -553,6 +574,9 @@ struct Pinned {
     look_again: Option<std::time::Instant>,
     /// What the last `/content` read left (see [`pin::read`]).
     content: Option<pin::Kept>,
+    /// The platform's reads that failed in a row (#2130): the poll backs
+    /// off by them.
+    misses: u32,
 }
 
 /// M170: what the block knows of the platform's drafts, on a linked repo.
@@ -857,12 +881,21 @@ impl ForgeBlock {
         self.raise_draft().await;
         loop {
             let (fast, slow) = intervals();
-            // M172: a pin reads the platform, not GitHub: at half the rate.
-            let fast = if self.state.lock().unwrap().pin.is_some() { fast * 2 } else { fast };
             let wants = self.raised.lock().unwrap().as_ref().is_some_and(|(_, h)| !h.is_empty());
             let (p, host, repo, _) = self.live_key();
             let healthy = live::fresh(&live::key(p, &host, &repo));
-            let wait = if let Some(left) = healthy {
+            let (pinned, settled) = {
+                let st = self.state.lock().unwrap();
+                let state = st.pr.as_ref().map(|p| p.item.state).or(st.issue.as_ref().map(|i| i.item.state));
+                (st.pin.is_some(), state.is_some_and(|s| s != ItemState::Open))
+            };
+            // Only a block with a pin backs off: an unpinned one reads GitHub.
+            let misses = if self.config.lock().unwrap().pin.is_some() { self.pinned.lock().unwrap().misses } else { 0 };
+            let wait = if pinned || misses > 0 {
+                // M172: a pin (or one whose platform is failing) reads the
+                // platform, at its pace (#2130).
+                pinned_wait(fast, slow, self.live.drawn() || wants, settled, misses)
+            } else if let Some(left) = healthy {
                 // M40: pokes say when to read; poll slowly meanwhile, and
                 // look again when the webhook path would go quiet.
                 slow.min(left + Duration::from_millis(20))
@@ -1846,7 +1879,7 @@ impl ForgeBlock {
                 }
             }
         }
-        let stale = self.platform.lock().unwrap().read.is_none_or(|t| t.elapsed() >= REREAD);
+        let stale = self.platform.lock().unwrap().read.is_none_or(|t| t.elapsed() >= reread());
         if force || changed || stale {
             match platform::list(&link, &repo, number).await {
                 Ok(list) => {
@@ -2040,7 +2073,11 @@ impl ForgeBlock {
                 // Not away, but refusing (a 400 or 409): nothing of what it
                 // said last is worth waiting on. GitHub's reader reads now,
                 // and the config keeps the pin for when it answers again.
-                self.pinned.lock().unwrap().down_since = None;
+                {
+                    let mut p = self.pinned.lock().unwrap();
+                    p.down_since = None;
+                    p.misses = p.misses.saturating_add(1);
+                }
                 self.github_instead(&why);
                 false
             }
@@ -2056,7 +2093,11 @@ impl ForgeBlock {
             crate::review::log(&self.ctx, &json!({ "e": "pinned", "item": pin.global_id }));
             self.config.lock().unwrap().pin = Some(pin.clone());
         }
-        self.pinned.lock().unwrap().down_since = None;
+        {
+            let mut p = self.pinned.lock().unwrap();
+            p.down_since = None;
+            p.misses = 0;
+        }
         // "You", as the platform knows the owner on GitHub (without teams).
         if self.you.lock().unwrap().is_none()
             && let Some(login) = link.login.clone()
@@ -2107,7 +2148,11 @@ impl ForgeBlock {
     /// marked stale, for [`pin::STALE`]. With nothing of it shown (or after
     /// that), `false`: GitHub's reader reads it until the platform answers.
     fn platform_down(&self, why: String) -> bool {
-        let since = *self.pinned.lock().unwrap().down_since.get_or_insert_with(std::time::Instant::now);
+        let since = {
+            let mut p = self.pinned.lock().unwrap();
+            p.misses = p.misses.saturating_add(1);
+            *p.down_since.get_or_insert_with(std::time::Instant::now)
+        };
         {
             let mut st = self.state.lock().unwrap();
             if let Some(p) = st.pin.as_mut()
@@ -2140,6 +2185,7 @@ impl ForgeBlock {
     /// The platform says it isn't linked (for the owner) now: the block
     /// reads GitHub again.
     fn unpin(&self, why: &str) {
+        self.pinned.lock().unwrap().misses = 0;
         let had = self.config.lock().unwrap().pin.take();
         if self.state.lock().unwrap().pin.take().is_some() {
             *self.you.lock().unwrap() = None;
@@ -3085,6 +3131,26 @@ async fn remote_of(dir: &str) -> Result<(String, String, String), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2130: a pin polls at the platform's pace. Drawn and open, every 30 s
+    /// (it was 10 s); settled or not drawn, every 3 minutes; failures back
+    /// off from there to 3 minutes, and a success starts over.
+    #[test]
+    fn a_pin_polls_at_the_platforms_pace() {
+        let s = Duration::from_secs;
+        let wait = |drawn, settled, misses| pinned_wait(FAST, SLOW, drawn, settled, misses);
+        assert_eq!(wait(true, false, 0), s(30));
+        assert_eq!(wait(false, false, 0), s(180));
+        assert_eq!(wait(true, true, 0), s(180), "a merged or closed PR changes rarely");
+        assert_eq!(wait(true, false, 1), s(30));
+        assert_eq!(wait(true, false, 3), s(40));
+        assert_eq!(wait(true, false, 4), s(80));
+        assert_eq!(wait(true, false, 6), s(180));
+        assert_eq!(wait(true, false, 40), s(180), "never past slow");
+        // Tests' intervals: never more often than slow.
+        let ms = Duration::from_millis;
+        assert_eq!(pinned_wait(ms(200), ms(200), true, false, 0), ms(200));
+    }
 
     /// A config an older daemon saved (before `seen_ms`, `log_mark`, the
     /// settled fields on drafts, M37's link and new issue) still reads: the

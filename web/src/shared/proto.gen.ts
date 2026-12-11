@@ -1477,6 +1477,12 @@ who?: string,
  */
 said_by?: string, 
 /**
+ * A to-do's person (Arugula #2133): the account on the call it's
+ * for, the one speaker the machine found named `who`. Control keeps it
+ * only when they spoke on the call; only they may make it.
+ */
+person?: string, 
+/**
  * When, in ms since the epoch.
  */
 at?: number, 
@@ -1538,7 +1544,7 @@ tracked?: boolean, };
 /**
  * What a [`CallProposal`] would make.
  */
-export type CallProposalKind = "issue" | "ask";
+export type CallProposalKind = "issue" | "ask" | "todo";
 
 /**
  * Whose a call's join is, as its token's metadata says (`kind` and `id`
@@ -1580,7 +1586,13 @@ made?: Array<CallMade>,
  * proposing it again. Only [`CallMadeKind::Issue`] and
  * [`CallMadeKind::Ask`].
  */
-tracked?: Array<CallMade>, };
+tracked?: Array<CallMade>, 
+/**
+ * Control takes [`CallProposalKind::Todo`] proposals (Arugula #2133).
+ * Without it (an older control, which refuses the kind), a machine
+ * sends none: what would be one goes as an open question.
+ */
+todos?: boolean, };
 
 /**
  * A person's note asking an agent to change its draft.

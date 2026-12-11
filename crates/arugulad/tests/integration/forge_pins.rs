@@ -14,7 +14,9 @@
 //!   pin;
 //! - the item's text comes from `/content`, asked once and again only when
 //!   the events show something new, and a `/content` that fails leaves the
-//!   metadata view.
+//!   metadata view;
+//! - one drawn PR block reads each of the platform's routes at most twice
+//!   a minute (#2130: it was six times, and its drafts six times too).
 //!
 //! The platform's side of these reads is `arugula-platform`'s
 //! `forge::viewer_tests` and `forge::ops_tests`.
@@ -60,6 +62,9 @@ struct Fake {
     content_reads: Arc<Mutex<u32>>,
     /// A second comment has been made on the items.
     later: Arc<Mutex<bool>>,
+    /// The platform's reads by route: `item`, `checks`, `events`,
+    /// `content` and `drafts` (#2130).
+    routes: Arc<Mutex<HashMap<String, u32>>>,
 }
 
 impl Fake {
@@ -77,6 +82,12 @@ impl Fake {
     }
     fn content_reads(&self) -> u32 {
         *self.content_reads.lock().unwrap()
+    }
+    fn routes(&self) -> HashMap<String, u32> {
+        self.routes.lock().unwrap().clone()
+    }
+    fn count(&self, route: &str) {
+        *self.routes.lock().unwrap().entry(route.to_owned()).or_default() += 1;
     }
 }
 
@@ -157,6 +168,7 @@ async fn items(State(f): State<Fake>, uri: Uri) -> Response {
     }
     let issue = id == ISSUE;
     *f.reads.lock().unwrap() += 1;
+    f.count(if what.is_empty() { "item" } else { what });
     let later = *f.later.lock().unwrap();
     Json(match what {
         "" if issue => issue_row(),
@@ -203,6 +215,7 @@ async fn drafts(State(f): State<Fake>) -> Response {
     if !f.up() {
         return down();
     }
+    f.count("drafts");
     Json(json!({ "drafts": [] })).into_response()
 }
 
@@ -460,5 +473,67 @@ fn a_pins_text_comes_from_content_and_its_failure_leaves_the_metadata() {
     assert!(!t.contains("description") && !t.contains("hello"), "{t}");
     assert!(t.contains("from the mirror") && t.contains("dan-gh"), "{t}");
     assert!(f.content_reads() > asked + 1, "it tried");
+    d.stop();
+}
+
+/// A client that draws the tab `tab`, until dropped.
+async fn draw(d: &arugula_testkit::Daemon, tab: u64) -> tokio::task::JoinHandle<()> {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{connect_async, tungstenite::Message};
+    let (mut ws, _) = connect_async(d.ws("/ws")).await.unwrap();
+    let view = json!({ "type": "view", "tab": tab, "cols": 80, "rows": 24, "zoom": null, "claim": false });
+    ws.send(Message::Text(view.to_string().into())).await.unwrap();
+    tokio::spawn(async move { while ws.next().await.is_some() {} })
+}
+
+/// #2130: a drawn PR block on a linked repo read its item, checks and
+/// events every 10 s and its drafts with them, so 37 open ones loaded
+/// control with 3.7 reads a second of each. At a tenth of the real
+/// intervals (a 0.5 s fast poll, 18 s slow), a minute is 6 s: one drawn
+/// block reads each route at most twice in it, after its first read.
+#[test]
+fn one_drawn_pr_block_reads_each_route_at_most_twice_a_minute() {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let f = Fake::default();
+    *f.up.lock().unwrap() = true;
+    *f.linked.lock().unwrap() = true;
+    *f.content.lock().unwrap() = true;
+    let url = serve(&rt, f.clone());
+    let mut d = arugulad!("forgepinsrate")
+        .no_provider()
+        .no_tailscale()
+        .env("ARUGULA_FORGE_POLL_MS", "500,18000")
+        .env("ARUGULA_GITHUB_API", format!("{url}/github"))
+        .wait_secs(30)
+        .start();
+    d.stop();
+    let path = gh(&d.state.join("bin"));
+    d.set_env("PATH", path);
+    enroll(&d.state, &url);
+    d.start();
+    let block = d.post(
+        "/api/blocks",
+        json!({ "type": "forge", "config": { "pr": "https://github.com/acme/app/pull/1" }, "local": true }),
+    )["block"]
+        .as_u64()
+        .unwrap();
+    let tab =
+        d.get("/api/panes").as_array().unwrap().iter().find(|p| p["id"] == block).unwrap()["tab"].as_u64().unwrap();
+    let _client = rt.block_on(draw(&d, tab));
+    d.wait_for("the pin", || pinned(&d, block).as_deref() == Some(ITEM) && title(&d, block) == "from the mirror");
+    d.wait_for("its drafts listed", || f.routes().contains_key("drafts"));
+
+    // A minute, at the test's scale.
+    let before = f.routes();
+    std::thread::sleep(Duration::from_secs(6));
+    let after = f.routes();
+    let read = |r: &str| after.get(r).copied().unwrap_or(0) - before.get(r).copied().unwrap_or(0);
+    let counts: Vec<(&str, u32)> = ["item", "checks", "events", "drafts"].into_iter().map(|r| (r, read(r))).collect();
+    assert!(read("item") >= 1, "it still polls while drawn: {counts:?}");
+    for (route, n) in &counts {
+        assert!(*n <= 2, "{route}: {n} reads in a minute: {counts:?}");
+    }
+    assert_eq!(read("content"), 0, "the text is kept while nothing is new");
+    assert_eq!(f.github("acme/app"), 0);
     d.stop();
 }

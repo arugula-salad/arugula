@@ -145,3 +145,17 @@ test("in the desktop app on macOS, a microphone macOS has off offers its setting
   assert.equal(macMicWords("restricted").settings, false);
   for (const not of ["granted", "undetermined", "unknown", null]) assert.equal(macMicWords(not), null);
 });
+
+test("a to-do is its person's to make, and says whose it is (Arugula #2133)", async () => {
+  const { alreadyLine, makeLabel, makes, proposalMeta, todoReceipt } = await import("../src/shared/chat/call-summary-words.ts");
+  const room = { kind: "dm", target: null };
+  assert.equal(makeLabel({ kind: "todo" }), "Add to my to-dos");
+  assert.equal(makes({ kind: "todo", makes: true }, room), true, "control says, for its person");
+  assert.equal(makes({ kind: "todo" }, room), false, "a control that didn't say: nobody");
+  assert.equal(proposalMeta({ kind: "todo", who: "Ada" }), "to-do for Ada");
+  const done = { made: true, by: "acct_a", name: "Ada", at: 1 };
+  assert.equal(todoReceipt({ kind: "todo", who: "Ada", done }, true), "Added to your to-dos");
+  assert.equal(todoReceipt({ kind: "todo", who: "Ada", done }, false), "Added to Ada's to-dos");
+  assert.equal(todoReceipt({ kind: "issue", done }, true), null);
+  assert.equal(alreadyLine({ kind: "todo", done: { ...done, by: "", already: true } }), "Already a to-do");
+});
