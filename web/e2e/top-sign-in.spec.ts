@@ -48,6 +48,21 @@ test("in no account: Sign in on every place, and it joins in the cloud's tab; jo
   await expect(signUp(page)).toHaveClass(/k-top-act/);
   await expect(why(page)).toHaveText("Signing in adds the Overview, boards, your phone and your chief of staff.");
   await expect(why(page)).not.toContainText(/team/i);
+  // It's in the bar's empty middle, which moves the desktop app's window:
+  // the spot desktop-xvfb's titlebar claim drags, halfway from the crumb
+  // to Go to…, is still the bar's to drag by.
+  await expect(why(page)).toHaveAttribute("data-tauri-drag-region");
+  for (const width of [1000, 860]) {
+    await page.setViewportSize({ width, height: 700 });
+    const spot = await page.evaluate(() => {
+      const top = document.querySelector("[data-top]")!;
+      const a = top.querySelector("[data-app-path]")!.getBoundingClientRect();
+      const b = top.querySelector("[data-open-palette]")!.getBoundingClientRect();
+      return document.elementFromPoint((a.right + b.left) / 2, 16)?.hasAttribute("data-tauri-drag-region");
+    });
+    expect(spot, `the drag spot at ${width}px`).toBe(true);
+  }
+  await page.setViewportSize({ width: 1000, height: 640 });
   // Settings draws a bar of its own, over the panes' (app-bar.tsx).
   await page.locator("[data-rail] [data-open-settings]").click();
   await expect(page.locator("[data-settings-page] [data-top] [data-top-sign-in]")).toHaveText("Sign in");
