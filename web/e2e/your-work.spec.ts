@@ -226,6 +226,8 @@ test.describe("at 360px", () => {
 // keeps both for its owner (a reload, another browser), so this runs last
 // and leaves it open with nothing hidden.
 test("Your work folds to one line and stays so; Hide this folder, then Hidden (1) brings it back", async ({ page }) => {
+  // The 360px test leaves its conversation behind.
+  rmSync(join(claude, "projects"), { recursive: true, force: true });
   seed("ledgerly", "Reconcile the March statements", 3);
   seed("tiny-kv", "Implement leveled compaction", 1);
   await nothingOpen(page);
