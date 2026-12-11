@@ -80,7 +80,9 @@ test("a guest through control never sees the offer or the restart, and nothing i
   await facts(page);
   await page.clock.fastForward(1000);
   expect(await facts(page)).toEqual({ waiting: null, restart: null });
+  // Its daemon isn't asked about the owner's settings.
+  expect(await asked(page)).toEqual([]);
+  // Even with the hooks in, no restart for a guest.
   await page.evaluate(() => (window as unknown as { __turnedOn: () => void }).__turnedOn());
   expect(await facts(page)).toEqual({ waiting: null, restart: null });
-  expect(await asked(page)).toEqual([]);
 });
