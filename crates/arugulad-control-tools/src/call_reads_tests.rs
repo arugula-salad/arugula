@@ -406,15 +406,50 @@ async fn a_doc_the_calls_board_links_by_its_id_or_title() {
 
 #[tokio::test]
 async fn a_doc_on_a_board_outside_the_zone_is_never_read() {
-    let (f, t) = board_call();
+    let (_, t) = board_call();
     let mut b = board(ELSEWHERE, 1);
     b["docs"] = json!([{ "id": "bdc_1", "pointer": { "kind": "doc", "id": POLISH }, "title": "Polish",
                          "added_by": "a1", "created_at": 1 }]);
-    let f = f.on(&agent_board("brd_fg"), b);
-    // The first board answer is the one in the zone; the next is elsewhere.
-    assert!(t.answer_with(&f, read("doc_read", json!({ "doc": POLISH })), NOW).await.ok);
-    let done = t.answer_with(&f, read("doc_read", json!({ "doc": "Polish" })), NOW).await;
-    assert_eq!(done.error.unwrap(), "project prj_elsewhere isn't in this character's zone");
+    let f = control()
+        .on(&agent_messages("ob_fg"), messages(room("ob_fg", Some(ELSEWHERE), Some("brd_fg")), vec![], vec![]))
+        .on(&agent_board("brd_fg"), b)
+        .on(&agent_project_doc(ELSEWHERE, POLISH), notes_doc());
+    for doc in ["Polish", POLISH] {
+        let done = t.answer_with(&f, read("doc_read", json!({ "doc": doc })), NOW).await;
+        assert_eq!(done.error.unwrap(), "project prj_elsewhere isn't in this character's zone");
+    }
+    assert!(!f.asked().iter().any(|p| p.contains(POLISH)), "{:?}", f.asked());
+}
+
+#[tokio::test]
+async fn a_title_is_looked_for_only_in_the_calls_own_project() {
+    // #2063: a Doc of the same title in another project (in the zone or
+    // not) is never read by its title, even when it's on a board.
+    let same = "Freight gantries · state for the polish call";
+    let (f, t) = board_call();
+    let f = f
+        .on(&agent_project_doc(HOME, "pdc_samehome"), notes_doc())
+        .on(&agent_project_doc(ELSEWHERE, "pdc_sameelse"), notes_doc());
+    let done = t.answer_with(&f, read("doc_read", json!({ "doc": same })), NOW).await;
+    assert!(done.ok, "{done:?}");
+    let asked = f.asked();
+    assert!(asked.contains(&agent_project_doc(SITE, POLISH)), "{asked:?}");
+    assert!(!asked.iter().any(|p| p.contains("pdc_same")), "{asked:?}");
+
+    // The call's board in another project than its room's: its Docs aren't
+    // searched, whatever their titles.
+    for project in [HOME, ELSEWHERE] {
+        let mut b = board(project, 1);
+        b["docs"] = json!([{ "id": "bdc_1", "pointer": { "kind": "doc", "id": "pdc_same" }, "title": same,
+                             "added_by": "a1", "created_at": 1 }]);
+        let f = control()
+            .on(&agent_messages("ob_fg"), messages(room("ob_fg", Some(SITE), Some("brd_fg")), vec![], vec![]))
+            .on(&agent_board("brd_fg"), b)
+            .on(&agent_project_doc(project, "pdc_same"), notes_doc());
+        let done = t.answer_with(&f, read("doc_read", json!({ "doc": same })), NOW).await;
+        assert_eq!(done.error.unwrap(), format!("no Doc called {same} on this call's board"));
+        assert!(!f.asked().iter().any(|p| p.contains("pdc_same")), "{:?}", f.asked());
+    }
 }
 
 #[test]

@@ -496,6 +496,11 @@ impl Talker {
         };
         let Some(board) = board else { return Ok(CallDocs { project, docs: vec![] }) };
         let b: BoardView = get(r, &agent_board(&board)).await?;
+        // Only a board of the room's own project (#2063): its Docs are its
+        // project's, and a title is never looked for anywhere else.
+        if project.as_ref().is_some_and(|p| *p != b.board.project) {
+            return Ok(CallDocs { project, docs: vec![] });
+        }
         let docs = board_docs(&b).into_iter().map(|(t, id)| (t.to_owned(), id.to_owned())).collect();
         Ok(CallDocs { project: Some(b.board.project), docs })
     }
