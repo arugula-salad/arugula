@@ -122,12 +122,15 @@ export const HINTS: Hint[] = [
   },
   {
     // Signed in, and something waits on you: the phone has it too
-    // (./phone-joined). Before push-device's, which is this device's.
+    // (./phone-joined). Before push-device's, which is this device's. Seen
+    // once answered, so the hooks offer taking its place puts it off, not
+    // away.
     id: "phone-joined",
     place: "toast",
     fact: waitsWhileJoined,
     copy: () => "Answer these from your phone too",
     action: { label: "Open on your phone", command: "phone.show" },
+    seenOn: "answer",
   },
   {
     // Something wanted you, and this device could have said so.
