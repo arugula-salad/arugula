@@ -819,6 +819,13 @@
           },
           "type": "array"
         },
+        "key": {
+          "description": "The batch's own name (Arugula #2152), at most [`POST_KEY_MAX`]\ncharacters: posted again with the same key in the same room, control\nanswers the post it made the first time (`again`) and keeps nothing\nnew, so a batch whose answer was lost (a timeout) can be posted again\nsafely, under any lease. The daemon names a batch by what's in it.\nWithout one (a daemon before it), every batch is kept.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "last": {
           "description": "The transcriber is leaving (everyone left, or it was stopped): the\nlease ends with this batch.",
           "type": "boolean"
