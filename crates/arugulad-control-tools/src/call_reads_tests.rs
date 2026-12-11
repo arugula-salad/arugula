@@ -250,7 +250,11 @@ async fn the_calls_thread_or_another_in_the_zone() {
     let f = control().on(&agent_messages("ob_site"), other);
     let t = text(&f, "read_thread", json!({ "room": "ob_site", "thread": 3 })).await;
     assert!(t.starts_with("## Thread (issue #2104)") && t.contains("Jake: Copy's in"), "{t}");
-    assert!(f.asked().contains(&format!("{}?limit=100&thread=3", agent_messages("ob_site"))), "{:?}", f.asked());
+    assert!(
+        f.asked().contains(&format!("{}?limit=20&without_transcript=true&thread=3", agent_messages("ob_site"))),
+        "{:?}",
+        f.asked()
+    );
 
     let far = messages(room("ob_far", Some(ELSEWHERE), None), vec![post(1, NOW, "Eve", "secret")], vec![]);
     let f = control().on(&agent_messages("ob_far"), far);
@@ -580,26 +584,46 @@ fn transcript(seq: i64, at: u64) -> Value {
     p
 }
 
+/// Six decisions the chief of staff posted in the call's room, as one post
+/// longer than a pack's line.
+fn decisions() -> String {
+    let d = (1..=6)
+        .map(|n| format!("{n}. Decision {n}: {} pick A or B?", "some words about it ".repeat(4)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(d.chars().count() > LINE_MAX, "longer than a pack's line");
+    d
+}
+
+/// The call's room's messages from `from` to `to`: the decisions at 1,
+/// transcript batches after it.
+fn call_posts(from: i64, to: i64) -> Vec<Value> {
+    (from..=to)
+        .map(|s| {
+            let at = NOW - 80 * MIN + s as u64 * 30_000;
+            if s == 1 { post(1, at, "Chief of staff", &decisions()) } else { transcript(s, at) }
+        })
+        .collect()
+}
+
+/// A page of the call's room, `more` older.
+fn call_page(posts: Vec<Value>, more: bool, without_transcript: bool) -> Value {
+    let mut m = messages(room("ob_call", Some(HOME), Some(ROOM)), posts, vec![]);
+    m["more"] = json!(more);
+    m["without_transcript"] = json!(without_transcript);
+    m
+}
+
 #[tokio::test]
 async fn the_calls_thread_past_its_transcript() {
     // #2124: the chief of staff posted six decisions in the call's room,
     // then a long call posted its transcript there; `read_thread {}` read
-    // the newest 20, all transcript, and found nothing to answer from.
-    let decisions = (1..=6)
-        .map(|n| format!("{n}. Decision {n}: {} pick A or B?", "some words about it ".repeat(4)))
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(decisions.chars().count() > LINE_MAX, "longer than a pack's line");
-    let older: Vec<Value> = std::iter::once(post(1, NOW - 80 * MIN, "Chief of staff", &decisions))
-        .chain((2..=50).map(|s| transcript(s, NOW - 80 * MIN + s as u64 * 30_000)))
-        .collect();
-    let newest: Vec<Value> = (51..=150).map(|s| transcript(s, NOW - 80 * MIN + s as u64 * 30_000)).collect();
-    let mut first = messages(room("ob_call", Some(HOME), Some(ROOM)), newest, vec![]);
-    first["more"] = json!(true);
-    let second = messages(room("ob_call", Some(HOME), Some(ROOM)), older, vec![]);
+    // the newest 20, all transcript, and found nothing to answer from. An
+    // older control (#2128) still gives the transcript: this pages past it.
     let f = Fake::new()
-        .on(&agent_messages(ROOM), first)
-        .on(&agent_messages(ROOM), second)
+        .on(&agent_messages(ROOM), call_page(call_posts(131, 150), true, false))
+        .on(&agent_messages(ROOM), call_page(call_posts(31, 130), true, false))
+        .on(&agent_messages(ROOM), call_page(call_posts(1, 30), false, false))
         .on(AGENT_DIGEST, digest_page(vec![], "d1.0.0", false));
 
     let t = text(&f, "read_thread", json!({})).await;
@@ -607,8 +631,27 @@ async fn the_calls_thread_past_its_transcript() {
     assert!(t.contains("Chief of staff: 1. Decision 1") && t.contains("6. Decision 6"), "the whole post: {t}");
     assert!(!t.contains("let's start with number one"), "never the transcript: {t}");
     let pages: Vec<String> = f.asked().into_iter().filter(|p| p.starts_with(&agent_messages(ROOM))).collect();
+    let base = agent_messages(ROOM);
     assert_eq!(
         pages,
-        [format!("{}?limit=100", agent_messages(ROOM)), format!("{}?limit=100&before=51", agent_messages(ROOM))]
+        [
+            format!("{base}?limit=20&without_transcript=true"),
+            format!("{base}?limit=100&without_transcript=true&before=131"),
+            format!("{base}?limit=100&without_transcript=true&before=31"),
+        ]
     );
+}
+
+#[tokio::test]
+async fn control_leaves_the_transcript_out() {
+    // #2128: a control that knows to leaves the transcript out, so the
+    // decisions come in the first page, and nothing more is asked.
+    let f = Fake::new()
+        .on(&agent_messages(ROOM), call_page(call_posts(1, 1), false, true))
+        .on(AGENT_DIGEST, digest_page(vec![], "d1.0.0", false));
+
+    let t = text(&f, "read_thread", json!({})).await;
+    assert!(t.contains("Chief of staff: 1. Decision 1") && t.contains("6. Decision 6"), "{t}");
+    let pages: Vec<String> = f.asked().into_iter().filter(|p| p.starts_with(&agent_messages(ROOM))).collect();
+    assert_eq!(pages, [format!("{}?limit=20&without_transcript=true", agent_messages(ROOM))]);
 }

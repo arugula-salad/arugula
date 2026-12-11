@@ -401,16 +401,18 @@ fn narrow(mut d: Digest, project: &str) -> Digest {
 
 /// `room`'s newest `want` posts, or its thread `seq`'s replies, that
 /// [`thread`] shows (Arugula #2124): never counting the call's transcript.
-/// A page of the newest 20 is all transcript a few minutes into a call,
-/// so the posts people and agents wrote were never read; this pages back
-/// past it, up to [`POSTS_PAGES`]. The room and its pins are the first
-/// page's.
+/// Control leaves the transcript out when asked (Arugula #2128), so one
+/// page of `want` is enough most of the time. An older control doesn't
+/// know to, and a page of the newest 20 is all transcript a few minutes
+/// into a call: then this pages back past it, up to [`POSTS_PAGES`] more
+/// of [`POSTS_PAGE`]. The room and its pins are the first page's.
 pub(crate) async fn posts(r: &dyn Reads, room: &str, seq: Option<i64>, want: usize) -> Result<AgentMessages, String> {
     let mut first: Option<AgentMessages> = None;
     let mut kept: Vec<ChatMessage> = vec![];
     let mut before: Option<i64> = None;
-    for _ in 0..POSTS_PAGES {
-        let mut path = format!("{}?limit={POSTS_PAGE}", agent_messages(room));
+    let mut limit = u32::try_from(want).unwrap_or(POSTS_PAGE).clamp(1, POSTS_PAGE);
+    for _ in 0..=POSTS_PAGES {
+        let mut path = format!("{}?limit={limit}&without_transcript=true", agent_messages(room));
         if let Some(s) = seq {
             let _ = write!(path, "&thread={s}");
         }
@@ -418,6 +420,9 @@ pub(crate) async fn posts(r: &dyn Reads, room: &str, seq: Option<i64>, want: usi
             let _ = write!(path, "&before={b}");
         }
         let mut m: AgentMessages = get(r, &path).await?;
+        if !m.without_transcript {
+            limit = POSTS_PAGE;
+        }
         let page = std::mem::take(&mut m.messages);
         before = page.iter().map(|p| p.seq).min();
         let more = m.more;
