@@ -14,7 +14,7 @@ import { PageHeader } from "../shared/ui/page-header";
 import { PlatformBar } from "./bar";
 import { PlaceViews, WithRail } from "./rail";
 import { homes, movedHome, names, resolve, roomElsewhere, roomTitle, teamProject } from "./links";
-import { currentProject, entryPath, type Entry } from "./current-project";
+import { currentProject, entryPath, homeProject, type Entry } from "./current-project";
 import { slugIn } from "./paths";
 import { arrive, openingChat } from "./chat-nav";
 import { current, go, onRoute, pathOf, popCount, pushCount, useRoute, type Route } from "./router";
@@ -188,15 +188,19 @@ function body(r: Route, lost: string | null) {
 }
 
 /** A shell button's place (`/?to=docs`): in the current project once the page
- * knows the reader's, else the global page. */
+ * knows the reader's, else the last one you were in, else your only one (a
+ * new account's, Arugula #2162), else the global page. */
 function Entering({ to }: { to: Entry }) {
   useSubscribe((fn) => session.subscribe(fn));
-  const ready = session.state === "ready";
+  useSubscribe(subscribeSeen);
+  // The last project is a pref: wait for them, as useWhereIWas does.
+  const ready = session.state === "ready" && seenReady();
   useEffect(() => {
     if (!ready) return;
     // The shell's Chat button hands over by a page load: still opened from the app.
     if (to === "chat") openingChat();
-    go(entryPath(to, session.project(currentProject()), names), true);
+    const project = homeProject(session.projects, currentProject(), lastProject());
+    go(entryPath(to, project ? session.project(project) : undefined, names), true);
   }, [ready]);
   return <p class="platform-section dim">Finding it…</p>;
 }
@@ -336,9 +340,7 @@ function useWhereIWas(r: Route) {
     // No projects listed yet: wait for them rather than settle on the list.
     if (!reopening || r.page !== "home" || r.to || !ready || !seenReady() || !session.projects.length) return;
     reopening = false;
-    const kept = lastProject();
-    const only = session.projects.length === 1 ? session.projects[0]!.id : null;
-    const project = kept && session.project(kept) ? kept : only;
+    const project = homeProject(session.projects, lastProject());
     if (!project) return;
     go(pathOf({ page: "project", project }, names), true);
   }, [r.page, ready, seenReady(), session.projects.length]);

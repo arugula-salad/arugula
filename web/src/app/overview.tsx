@@ -45,6 +45,7 @@ import { BY_CARD_EVERY_MS, sessionsByCard, type SessionsByCard } from "../shared
 import { Mark, type State } from "../shared/kit/state-mark";
 import { Surface } from "../shared/kit/surface";
 import { usePhone, useSubscribe } from "../shared/ui/hooks";
+import { markSeen, seen, seenReady, subscribeSeen, tipsOn } from "../shared/seen";
 import { ChevronIcon, IconButton, MoreIcon, PlusIcon } from "../shared/ui/icons";
 import { openMenu, type MenuItem } from "../shared/ui/menu";
 import type { TabItem } from "../shared/kit/tabs";
@@ -383,6 +384,24 @@ const menuAt = (e: MouseEvent, items: MenuItem[]) => {
   openMenu({ clientX: at.left, clientY: at.bottom + 4, preventDefault: () => e.preventDefault() }, items);
 };
 
+/** What a project is, said once per account under the first Overview's
+ * title (Arugula #2162). */
+const PROJECT_INTRO = "overview.project-intro";
+
+/** Whether this is your first sight of `id` (shared/seen.ts, per account): it
+ * stays said for this visit, and never again. Not with tips off. */
+function useFirstVisit(id: string): boolean {
+  useSubscribe(subscribeSeen);
+  const [first, setFirst] = useState(false);
+  const unseen = seenReady() && tipsOn() && !seen(id);
+  useEffect(() => {
+    if (!unseen) return;
+    setFirst(true);
+    markSeen(id);
+  }, [unseen]);
+  return first;
+}
+
 /** Midnight today, here. */
 const today = () => new Date(new Date().setHours(0, 0, 0, 0)).getTime();
 
@@ -672,6 +691,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   const place = `overview:${project}`;
   const { overnight, reopen } = useNextMorningTidy(arranged, place, inbox?.items ?? null, !phone, refocus);
 
+  const intro = useFirstVisit(PROJECT_INTRO);
   const title = (
     <header class="ov-title" data-ov-title>
       <h1>{p?.name ?? "Overview"}</h1>
@@ -693,6 +713,11 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
           </>
         )}
       </p>
+      {intro && (
+        <p class="m-meta" data-ov-intro>
+          A project holds your boards, Docs and the machines working on them.
+        </p>
+      )}
     </header>
   );
   // Your work (Arugula #1400, #2078), on the reader's personal project: their own machines' conversations, never a teammate's, a team's box or a hosted one; shown once it lists one, under the boards in their pane.

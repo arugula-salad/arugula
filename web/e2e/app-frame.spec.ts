@@ -386,6 +386,29 @@ test.describe("where you were", () => {
     await lit(page, "overview");
   });
 
+  test("a machine page's Overview, nothing kept: your one project's, saying once what a project is; with several, the Projects list (#2162)", async ({ page }) => {
+    await reset(page);
+    const body = await fixturePage("./app-frame-page.tsx");
+    // The daemon page's rail hands its Overview over as `/?to=projects`.
+    await page.route(/^https?:\/\/[^/]+\/(p\/.*|\?to=projects)?$/, (r) => r.fulfill({ contentType: "text/html", body }));
+    // Several projects: the list.
+    await page.goto("/?to=projects");
+    await expect(page).toHaveURL(/^https?:\/\/[^/]+\/$/);
+    await expect(page.locator("[data-platform-home] [data-project]")).toHaveCount(3);
+    // A new account's one project: its Overview, and the line about projects.
+    const personal = { id: "prj_aaaa0001", name: "Default", owner: { kind: "personal" }, team: null };
+    await page.addInitScript((p) => void ((window as unknown as { __projectList: unknown[] }).__projectList = [p]), personal);
+    await page.evaluate(() => localStorage.removeItem("arugula.platform-active-project"));
+    await page.goto("/?to=projects");
+    await expect(page).toHaveURL(/\/p\/prj_aaaa0001[^/]*$/);
+    await lit(page, "overview");
+    await expect(page.locator("[data-ov-intro]")).toHaveText("A project holds your boards, Docs and the machines working on them.");
+    // Said once: the next visit doesn't.
+    await page.reload();
+    await expect(page.locator("[data-ov-title]")).toBeVisible();
+    await expect(page.locator("[data-ov-intro]")).toHaveCount(0);
+  });
+
   test("Machines marks the pane you had open last; it opens again, and a reload stays on it", async ({ page }) => {
     const pane = await openApp(page, (p) => `/p/${P}/machines?pane=${p}`);
     await expect(page.locator(`[data-pane="${pane}"]`)).toBeVisible();
