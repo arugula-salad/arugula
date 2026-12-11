@@ -37,6 +37,7 @@ import { GettingStartedLayer, gettingStartedFor } from "./welcome";
 import { machineSettingsItems, machineShown, remoteInputItems } from "./commands";
 import { ControlBanner } from "./control-state";
 import { MovingNote } from "./moving-note";
+import { AddedNote } from "./added-note";
 import { LinkNote } from "./link-note";
 import { MaintenanceNote } from "../../shared/ui/maintenance-note";
 import { AgentsNudge } from "./agents-setup";
@@ -231,6 +232,7 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
               <ControlBanner client={client} />
               <LinkNote />
               <MovingNote />
+              <AddedNote />
               <MaintenanceNote />
               <NewMachineNote />
               <AgentsNudge client={client} />
@@ -256,6 +258,7 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
       {state && <ControlBanner client={client} />}
       <LinkNote />
       <MovingNote />
+      <AddedNote />
       <MaintenanceNote />
       {state && <NewMachineNote />}
       {state && <AgentsNudge client={client} />}
