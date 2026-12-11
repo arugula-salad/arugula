@@ -528,6 +528,11 @@ pub struct CallMade {
     /// Who did it, by name.
     #[serde(default)]
     pub by: String,
+    /// The agent session that posted a post, by its name (Arugula #2150):
+    /// a board's lead, say, apart from the person it posts as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub agent: Option<String>,
     /// In ms since the epoch.
     pub at: u64,
     /// A tracked issue that's closed (Arugula #2127): done, lately.
@@ -731,6 +736,21 @@ pub struct CallProposalDone {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
     pub tracked: bool,
+    /// What was there already was a post in the call's room (Arugula
+    /// #2150), its seq: an agent saying it did the work while the call
+    /// ran. With `already`, and no `item`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub seq: Option<i64>,
+}
+
+impl CallProposalDone {
+    /// Done only by a post in the call's room (Arugula #2150): the
+    /// model's judgment, not an item's match, so a person may still make
+    /// it anyway.
+    pub fn by_post(&self) -> bool {
+        self.already && self.made && self.seq.is_some() && self.item.is_none()
+    }
 }
 
 /// `POST` a [`CallProposalAct`]: make or dismiss proposal `id` of the
@@ -742,7 +762,9 @@ pub struct CallProposalDone {
 /// racing the first, is answered what the first made, and any other second
 /// click finds it done (409). A Make that finds the same issue (or ask)
 /// made since the call started, by its normalised title, links that one
-/// as `already` instead (Arugula #2060). Answered the [`CallProposal`] as
+/// as `already` instead (Arugula #2060). One done only by a post in the
+/// room ([`CallProposalDone::by_post`], Arugula #2150) may still be made
+/// anyway. Answered the [`CallProposal`] as
 /// it is now; the room hears [`ChatLive::Changed`].
 pub fn chat_room_summary_proposal(room: &str, seq: i64, id: &str) -> String {
     format!("/api/chat/rooms/{room}/summaries/{seq}/proposals/{id}")
@@ -822,6 +844,9 @@ pub fn summary_text(s: &ChatCallSummary) -> String {
                     }
                     Some(CallProposalDone { item: Some(item), .. }) => {
                         format!("{kind}: {} ({} {item})", p.title.trim(), already_word(p.kind))
+                    }
+                    Some(CallProposalDone { seq: Some(_), .. }) => {
+                        format!("{kind}: {} (done in this room)", p.title.trim())
                     }
                     _ => format!("{kind}: {}", p.title.trim()),
                 }
@@ -3192,6 +3217,38 @@ mod tests {
         assert_eq!(
             summary_text(&s),
             "**Call summary**\n\n**Decided**\n\n- Gantries stay their own mod. (#224)\n\n**Open questions**\n\n- Gantry drills on Fulgora? (asked on #230)\n\n**Proposed**\n\n- Issue: Research freight gantries (already tracked: #224)"
+        );
+    }
+
+    /// A post in the call's room by another agent (Arugula #2150) names its
+    /// session, and a proposal it did says so by its seq; an older
+    /// control's say neither.
+    #[test]
+    fn a_call_summary_knows_what_a_post_did() {
+        use super::{CallMade, CallProposal, CallProposalDone, CallProposalKind, ChatCallSummary, summary_text};
+        let m: CallMade = serde_json::from_value(json!({ "kind": "post", "seq": 82, "title": "t", "at": 1 })).unwrap();
+        assert!(m.agent.is_none(), "an older control's post names no session");
+        let m = CallMade { agent: Some("Lead · Freight gantries".into()), ..m };
+        assert_eq!(serde_json::to_value(&m).unwrap()["agent"], "Lead · Freight gantries");
+        let done = CallProposalDone { made: true, at: 1, already: true, seq: Some(82), ..Default::default() };
+        let v = serde_json::to_value(&done).unwrap();
+        assert!(v["seq"] == 82 && v.get("item").is_none(), "{v}");
+        assert!(done.by_post(), "a post's mark may be made anyway");
+        let filed = CallProposalDone { item: Some("#2058".into()), seq: None, ..done.clone() };
+        assert!(!filed.by_post(), "an item's mark may not");
+        let s = ChatCallSummary {
+            proposals: vec![CallProposal {
+                id: "p1".into(),
+                kind: CallProposalKind::Issue,
+                title: "Research the loader-to-bay joint".into(),
+                done: Some(done),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            summary_text(&s),
+            "**Call summary**\n\n**Proposed**\n\n- Issue: Research the loader-to-bay joint (done in this room)"
         );
     }
 

@@ -13,7 +13,10 @@
 // dim receipt for everyone ("Made by Ada now · #123"). Nothing is made by
 // itself. One done while the call ran, or found already there on a click,
 // says so instead ("Filed as #2058", Arugula #2060; "Already tracked:
-// #224" for one tracked apart from the call, #2127), with its link and no
+// #224" for one tracked apart from the call, #2127; "Done in this room"
+// for one an agent's post said it did while the call ran, #2150, with a
+// quiet "Make anyway", since that mark is the model's judgment), with
+// its link and no
 // buttons; an open question answered during the call, or asked on a row,
 // links that, and a decision where it's recorded. "Read the transcript"
 // jumps to the call's first transcript post.
@@ -29,7 +32,7 @@ import { TextField } from "../kit/field";
 import { receiptLine } from "../kit/need-row";
 import { Time } from "../ui/time";
 import { chat } from "../chat-store";
-import { alreadyLine, makeLabel, makes, pointLinkWords, proposalMeta, summaryHeading, todoReceipt } from "./call-summary-words";
+import { alreadyLine, byPost, makeLabel, makes, pointLinkWords, proposalMeta, summaryHeading, todoReceipt } from "./call-summary-words";
 
 /** A made or dismissed proposal's receipt, from where the reader stands. */
 export function proposalReceipt(p: CallProposal, me: (account: string) => boolean): string | null {
@@ -49,12 +52,14 @@ const path = (room: string, seq: number, id: string) =>
 /** One proposal: its title and who proposed it, and, while nobody has
  * made or dismissed it, its buttons. */
 function Proposal({ room, seq, p: given, filesIn }: { room: ChatRoom; seq: number; p: CallProposal; filesIn?: CallProject }) {
+  const nav = usePlatformApi().nav;
   const [p, setP] = useState(given);
   const [who, setWho] = useState(given.who ?? "");
   const [busy, setBusy] = useState<"make" | "dismiss" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The room's newer word (someone else clicked) wins over what this click left.
-  const now = given.done ? given : p;
+  // The room's newer word (someone else clicked) wins over what this click
+  // left; a post's mark (Arugula #2150) gives way to this click's Make anyway.
+  const now = given.done && !(byPost(given.done) && p.done && !byPost(p.done)) ? given : p;
   const act = async (make: boolean) => {
     setBusy(make ? "make" : "dismiss");
     setError(null);
@@ -78,15 +83,37 @@ function Proposal({ room, seq, p: given, filesIn }: { room: ChatRoom; seq: numbe
   const receipt = proposalReceipt(now, (a) => a === chat.me);
   const meta = [proposalMeta(now), ...(now.said_by ? [`said by ${now.said_by}`] : [])];
   if (receipt) {
+    // Where it was done: its issue or ask, or the post in this room that did it (Arugula #2150).
+    const d = now.done;
+    const href = d?.made ? (d.url ?? (d.already && d.seq != null ? nav.roomLink(room.id, d.seq) : null)) : null;
+    // A post's mark is the model's judgment: a quiet Make anyway, where they may make it.
+    const anyway = byPost(d) && makes(now, room);
     return (
       <Row
         kind="done"
         mark="done"
-        title={now.done?.made && now.done.url ? <a href={now.done.url}>{now.title}</a> : now.title}
+        title={href ? <a href={href}>{now.title}</a> : now.title}
         meta={[...meta, receipt]}
+        open={anyway || undefined}
         data-proposal={now.id}
         data-proposal-done={now.done?.already ? "already" : now.done?.made ? "made" : "dismissed"}
-      />
+      >
+        {anyway && (
+          <>
+            {now.kind === "ask" && <TextField label="Ask whom" value={who} onInput={setWho} placeholder="A member of the project" data-proposal-who />}
+            {error && (
+              <p class="bad" role="alert">
+                {error}
+              </p>
+            )}
+            <div class="k-row-actions">
+              <Button class="dim" disabled={busy !== null || (now.kind === "ask" && !who.trim())} onClick={() => act(true)} data-proposal-make-anyway>
+                {busy === "make" ? "Making…" : "Make anyway"}
+              </Button>
+            </div>
+          </>
+        )}
+      </Row>
     );
   }
   // Nowhere to make it, or not theirs to make (Arugula #2067): plain text,

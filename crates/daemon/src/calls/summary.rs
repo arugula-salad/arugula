@@ -17,7 +17,10 @@
 //! already covers goes as already tracked, a question asked on a row
 //! links that ask, and a decision links where it's recorded. A proposal
 //! the model left unmarked whose title is exactly one of theirs (once
-//! normalised, never fuzzy) is marked all the same. Something only one
+//! normalised, never fuzzy) is marked all the same. A post in the room
+//! while the call ran that says the work is done (a board's lead's
+//! report, say, Arugula #2150) marks a proposal done too, by the post's
+//! seq; one that only asks for it doesn't. Something only one
 //! person on the call can do goes as a to-do for them (Arugula #2133),
 //! when control takes one (the ticket's `todos`) and they spoke on the
 //! call; else as an open question, for them.
@@ -57,6 +60,9 @@ const MAX_MADE: usize = 60;
 const MAX_TRACKED: usize = 150;
 /// The longest point, title or body kept.
 const MAX_POINT: usize = 300;
+/// The most of a post in the room the model reads: an agent's report
+/// names what it did in its first lines.
+const MAX_POST: usize = 600;
 const MAX_BODY: usize = 1500;
 /// How long the model has.
 const LLM_TIME: Duration = Duration::from_secs(180);
@@ -92,6 +98,9 @@ question, with \"done\" naming it.
 - When a decision is recorded in one (an issue filed for it, an ask answered with it), give the decision \
 \"done\" naming it.
 - A proposal or question that names an issue's #N there is about that one.
+- A post marks a proposal done only when it says that work is done (a report of it, a PR merged for it, a \
+Doc section written for it), whoever posted it: an agent's posts say which session it is. A post that only \
+asks for the work, or hands it off, doesn't.
 Only when it's plainly the same thing; otherwise leave done out. What's listed there is only for done: never \
 write its words into a decision, question or proposal the call didn't say.";
 
@@ -208,8 +217,15 @@ impl<'a> Call<'a> {
         let mut out = self.transcript();
         let line = |id: String, what: &str, m: &CallMade| {
             let item = m.item.as_deref().map(|i| format!(" {i}")).unwrap_or_default();
-            let by = Some(m.by.trim()).filter(|b| !b.is_empty()).map(|b| format!(" by {b}")).unwrap_or_default();
-            format!("[{id}] {what}{item}{by}: {}", clip(&m.title, MAX_POINT).replace('\n', " "))
+            let by = Some(m.by.trim()).filter(|b| !b.is_empty());
+            let by = match (by, m.agent.as_deref().map(str::trim).filter(|a| !a.is_empty())) {
+                (Some(b), Some(a)) => format!(" by {b}'s agent ({a})"),
+                (None, Some(a)) => format!(" by an agent ({a})"),
+                (Some(b), None) => format!(" by {b}"),
+                (None, None) => String::new(),
+            };
+            let most = if m.kind == CallMadeKind::Post { MAX_POST } else { MAX_POINT };
+            format!("[{id}] {what}{item}{by}: {}", clip(&m.title, most).replace('\n', " "))
         };
         if !seen.made.is_empty() {
             let made: Vec<String> = seen
@@ -404,22 +420,23 @@ impl<'a> Call<'a> {
     }
 }
 
-/// Whether `m` can do a proposal of `kind`: only an issue does an issue,
-/// and an ask raised or answered an ask; a post links nowhere to make it
-/// from.
+/// Whether `m` can do a proposal of `kind`: an issue does an issue, an
+/// ask raised or answered an ask, and a post in the room that says it's
+/// done does either (Arugula #2150).
 fn fits(kind: CallProposalKind, m: &CallMade) -> bool {
     match kind {
-        CallProposalKind::Issue => m.kind == CallMadeKind::Issue,
-        CallProposalKind::Ask => matches!(m.kind, CallMadeKind::Ask | CallMadeKind::Answer),
+        CallProposalKind::Issue => matches!(m.kind, CallMadeKind::Issue | CallMadeKind::Post),
+        CallProposalKind::Ask => matches!(m.kind, CallMadeKind::Ask | CallMadeKind::Answer | CallMadeKind::Post),
         // Control checks a to-do against its person's own.
         CallProposalKind::Todo => false,
     }
 }
 
 /// A proposal of `kind` that `m`, done during the call or `tracked` apart
-/// from it, already does: done, with its link.
+/// from it, already does: done, with its link, or a post's seq.
 fn already(kind: CallProposalKind, m: &CallMade, tracked: bool) -> Option<CallProposalDone> {
-    (fits(kind, m) && m.item.is_some()).then(|| CallProposalDone {
+    let post = m.kind == CallMadeKind::Post;
+    (fits(kind, m) && if post { m.seq.is_some() && !tracked } else { m.item.is_some() }).then(|| CallProposalDone {
         made: true,
         by: String::new(),
         name: m.by.clone(),
@@ -428,6 +445,7 @@ fn already(kind: CallProposalKind, m: &CallMade, tracked: bool) -> Option<CallPr
         url: m.url.clone(),
         already: true,
         tracked,
+        seq: if post { m.seq } else { None },
     })
 }
 
@@ -651,14 +669,18 @@ async fn cli(claude: &PathBuf, system: &str, transcript: &str) -> Result<Said, S
 /// decision, one that ends in `?` a question, and "file an issue to …" or
 /// "ask NAME whether …" or "to-do for NAME: …" a proposal. Something done during the call, or
 /// tracked apart from it, whose title holds a proposal's title, or a
-/// question's words, does it; it never marks a decision.
+/// question's words, does it, unless it's a post that hands it off or
+/// asks for it; it never marks a decision.
 fn fake(prompt: &str) -> Said {
     let (transcript, rest) = prompt.split_once("\n\n").unwrap_or((prompt, ""));
     let made: Vec<(String, String)> = rest
         .lines()
         .filter_map(|l| {
             let (id, rest) = l.strip_prefix('[')?.split_once("] ")?;
-            Some((id.to_owned(), rest.split_once(": ")?.1.to_lowercase()))
+            let text = rest.split_once(": ")?.1.to_lowercase();
+            // A post that only asks for the work doesn't do it.
+            let asks = rest.starts_with("Posted") && (text.starts_with("handing off") || text.starts_with("please"));
+            (!asks).then(|| (id.to_owned(), text))
         })
         .collect();
     let done = |what: &str| {
@@ -840,12 +862,12 @@ mod tests {
         assert!(done.made && done.already && done.by.is_empty());
         assert_eq!((done.item.as_deref(), done.url.as_deref()), (Some("#2058"), Some("/issues/iss_58")));
         assert_eq!(done.name, "Chief");
-        assert!(tune.done.is_none(), "a post isn't an issue: it can still be made");
+        assert!(tune.done.is_none(), "a post that hands it off doesn't do it: it can still be made");
         assert!(notes.done.is_none(), "nothing did it");
         assert_eq!(ship.done.as_ref().and_then(|d| d.item.as_deref()), Some("#2057"), "an answered ask does an ask");
         assert_eq!(s.questions[0].answered.as_ref().and_then(|m| m.item.as_deref()), Some("#2058"));
         assert!(summary_text(&s).contains("- Issue: play a tone when Chief joins and leaves (filed as #2058)"));
-        // A model that names nothing there, or names a post for an issue, marks nothing.
+        // A model that names nothing there marks nothing; one that names a post marks it by its seq.
         let said = Said {
             proposals: vec![
                 SaidProposal { kind: "issue".into(), title: "a".into(), done: Some("d9".into()), ..Default::default() },
@@ -855,7 +877,9 @@ mod tests {
             ..Default::default()
         };
         let s = call.summary(said, &seen);
-        assert!(s.proposals[0].done.is_none() && s.proposals[1].done.is_none());
+        assert!(s.proposals[0].done.is_none());
+        let by_post = s.proposals[1].done.as_ref().expect("the model said the post did it");
+        assert_eq!((by_post.seq, by_post.item.as_deref(), by_post.tracked), (Some(40), None, false));
         assert_eq!(s.proposals[2].done.as_ref().and_then(|d| d.item.as_deref()), Some("#2058"));
     }
 
@@ -957,6 +981,88 @@ mod tests {
         assert_eq!(p[2].done.as_ref().map(|d| (d.item.as_deref(), d.tracked)), Some((Some("#240"), false)));
         assert!(p[3].done.is_none(), "an issue doesn't do an ask");
         assert!(p[4].done.is_none(), "an ask doesn't do an issue");
+    }
+
+    /// The Freight gantries call (Arugula #2150, Feedback #127): while it
+    /// ran, the board's lead posted in the room that it had done four of
+    /// the eight things the summary went on to propose, and the chief of
+    /// staff's hand-offs asked for them. The model reads each post with its
+    /// session, as much of it as says what was done; a proposal one of the
+    /// lead's reports did goes as done in this room, by its seq, with no
+    /// item, and nothing marks one by a post's title.
+    #[test]
+    fn what_other_agents_did_in_the_room_during_the_call_is_marked_done() {
+        let mut items = vec![
+            line("Aaron", "Chief, file an issue to research the snouz catalog for gantry parts.", 1000),
+            line("Aaron", "And file an issue to research loaders other mods kitbashed.", 3000),
+            line("Aaron", "Then file an issue to research the loader-to-bay joint.", 5000),
+            line("Aaron", "And file an issue to add gameplay polish for elevated stations.", 7000),
+            line("Aaron", "Then file an issue to research connected visuals.", 8000),
+        ];
+        items.extend((0..8).map(|i| line("Chief of staff", "mm", 10_000 + i * 1000)));
+        let post = |seq: i64, agent: &str, title: &str, at: u64| CallMade {
+            kind: CallMadeKind::Post,
+            seq: Some(seq),
+            title: title.into(),
+            by: "alecraso".into(),
+            agent: Some(agent.into()),
+            at,
+            ..Default::default()
+        };
+        let chief = "Chief of staff · chr_9131";
+        let lead = "Lead · Freight gantries";
+        let long = format!(
+            "The #29 kitbash shortlist is up, on the #29 row. {} Research the snouz catalog for gantry parts: done.",
+            "Support: a 4×4 truss portal from Omega Drill's lattice towers (MIT), tinted red-brown. ".repeat(4)
+        );
+        let made = vec![
+            post(
+                49,
+                chief,
+                "Please put an agent on a research pass: research the snouz catalog for gantry parts.",
+                2000,
+            ),
+            post(64, lead, &long, 4000),
+            post(68, chief, "Please have #29's agent research the loader-to-bay joint.", 6000),
+            post(73, lead, "Research loaders other mods kitbashed: the shortlist Doc has them now.", 8000),
+            post(82, lead, "Research the loader-to-bay joint: the section is in the shortlist Doc.", 9000),
+            post(83, chief, "Please add to the joint research: research connected visuals, sprite or engine.", 9500),
+        ];
+        let call = Call::of(&items).unwrap();
+        let seen = Seen { made: &made, ..Default::default() };
+        let prompt = call.prompt(&seen);
+        assert!(prompt.contains("[d0] Posted by alecraso's agent (Chief of staff · chr_9131): Please"), "{prompt}");
+        assert!(prompt.contains("[d1] Posted by alecraso's agent (Lead · Freight gantries): The #29"), "{prompt}");
+        assert!(prompt.contains("for gantry parts: done."), "a report's end is read: {prompt}");
+        let s = call.summary(fake(&prompt), &seen);
+        let [snouz, kitbashed, joint, polish, visuals] = &s.proposals[..] else { panic!("{:?}", s.proposals) };
+        for (p, seq) in [(snouz, 64), (kitbashed, 73), (joint, 82)] {
+            let done = p.done.as_ref().unwrap_or_else(|| panic!("the lead's post {seq} did {}", p.title));
+            assert!(done.made && done.already && !done.tracked && done.by.is_empty(), "{done:?}");
+            assert_eq!((done.seq, done.item.as_deref(), done.url.as_deref()), (Some(seq), None, None));
+        }
+        assert!(polish.done.is_none(), "nothing did it: it's still to make");
+        assert!(visuals.done.is_none(), "a post that only asks for the work doesn't do it");
+        assert!(SYSTEM.contains("A post that only asks for the work, or hands it off, doesn't."), "the model's told");
+        let text = summary_text(&s);
+        assert!(text.contains("- Issue: research the loader-to-bay joint (done in this room)"), "{text}");
+        // A post's title is never the exact-title check's: only an issue's or an ask's.
+        let said = Said {
+            proposals: vec![SaidProposal { kind: "issue".into(), title: made[4].title.clone(), ..Default::default() }],
+            ..Default::default()
+        };
+        assert!(call.summary(said, &seen).proposals[0].done.is_none());
+        // A post tracked apart from the call (control sends none) marks nothing.
+        let said = Said {
+            proposals: vec![SaidProposal {
+                kind: "issue".into(),
+                title: "x".into(),
+                done: Some("t0".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(call.summary(said, &Seen { tracked: &made, ..Default::default() }).proposals[0].done.is_none());
     }
 
     /// Something only one person on the call can do (Arugula #2133): with

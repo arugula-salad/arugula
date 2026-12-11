@@ -39,13 +39,22 @@ export function makes(p: Pick<CallProposal, "kind" | "makes">, room: Pick<ChatRo
  * during the call, or found when someone clicked Make. "Filed as #2058",
  * "Asked on #2057"; tracked apart from the call (#2127), "Already tracked:
  * #224"; a to-do its person has open already (#2133), "Already a to-do";
- * null when it wasn't. */
+ * done by a post in the room while the call ran (#2150), "Done in this
+ * room"; null when it wasn't. */
 export function alreadyLine(p: Pick<CallProposal, "kind" | "done">): string | null {
   const d = p.done;
   if (p.kind === "todo" && d?.already && d.made) return "Already a to-do";
+  if (byPost(d)) return "Done in this room";
   if (!d?.already || !d.made || !d.item) return null;
   if (d.tracked) return `Already tracked: ${d.item}`;
   return `${p.kind === "ask" ? "Asked on" : "Filed as"} ${d.item}`;
+}
+
+/** Done only by a post in the room while the call ran (Arugula #2150):
+ * the model's judgment, not an item's match, so the reader may still make
+ * it anyway, where control says they may. */
+export function byPost(d: CallProposal["done"]): boolean {
+  return !!d && d.already === true && d.made && d.seq != null && !d.item;
 }
 
 /** What a to-do proposal says once made (Arugula #2133): "Added to your
