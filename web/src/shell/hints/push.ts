@@ -4,16 +4,18 @@
 // (plain http, a browser without it, notifications blocked, an iPhone's
 // tab before Add to Home Screen) or where it's on already: only "off".
 // Not on a machine with no account either: the phone offer (./phone) is
-// that moment's there.
+// that moment's there, and once signed in, not on the page that said the
+// phone's (./phone-joined).
 
 import type { Client } from "../client";
 import type { Fact } from "./index";
 import { factChanged } from "./facts";
+import { phoneSaidHere } from "./phone-joined";
 import { pushNow, subscribePush } from "../ui/notify";
 import { directory } from "../hosts";
 import { getFleet } from "../ui/hosts";
 import { needsYou } from "../../shared/needs-you";
-import { controlState, subscribeControlState } from "../ui/control-state";
+import { controlState, controlStateKnown, subscribeControlState } from "../ui/control-state";
 
 /** Something went needs-you while the page was hidden. */
 let missed = false;
@@ -26,12 +28,15 @@ export function pushWanted(client: Client): Fact | null {
     subscribeControlState(factChanged);
     document.addEventListener("visibilitychange", factChanged);
   }
-  if (pushNow() !== "off" || controlState()?.state === "not_joined") return null;
+  if (pushNow() !== "off" || controlState()?.state === "not_joined" || phoneSaidHere()) return null;
   if (document.visibilityState === "hidden") {
     missed ||= !!client.state?.panes.some((p) => p.attention === "needs_input");
     // Said when they're back.
     return null;
   }
+  // The owner's own page: not before its daemon says whether it's joined,
+  // so a prompt waiting as the page opens gets the phone's offer first.
+  if (!client.e2e && !client.state?.roles && !controlStateKnown()) return null;
   return missed || waitingCount(client) > 0 ? { args: {} } : null;
 }
 
