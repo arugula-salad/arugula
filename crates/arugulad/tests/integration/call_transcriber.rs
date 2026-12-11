@@ -195,8 +195,12 @@ fn a_machine_transcribes_a_call_when_control_asks() {
     let batches = f.batches.lock().unwrap().clone();
     assert_eq!(batches.len(), 2, "{batches:?}");
     assert_eq!(batches[0].0, "ch_general");
+    // Each batch with items carries its key, a hash of them (Arugula #2152).
+    let mut first = batches[0].1.clone();
+    let key = first.as_object_mut().unwrap().remove("key").unwrap();
+    assert!(key.as_str().is_some_and(|k| k.len() == 64 && k.chars().all(|c| c.is_ascii_hexdigit())), "{key}");
     assert_eq!(
-        batches[0].1,
+        first,
         json!({ "lease": "cwk_1", "items": [
             { "kind": "line", "speaker": { "kind": "account", "id": "a1" }, "name": "Jake",
               "text": "Ship it Thursday.", "at": 1, "end": 2 },
