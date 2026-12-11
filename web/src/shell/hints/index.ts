@@ -87,9 +87,12 @@ export interface Hint {
   /** Told each time it comes on screen (again, after a tab switch): nvim's
    * key tip takes its tip for a fact the first time. */
   said?: (f: Fact) => void;
-  /** Comes in place of a chip or a toast on screen that's been said
-   * already (seen as it showed), instead of waiting for it to go: a
-   * Claude Code waits on it now (Arugula #2164). */
+  /** Comes in place of a chip or a toast on screen instead of waiting for
+   * it to go: a Claude Code waits on it now (Arugula #2164). One seen as it
+   * showed is gone for good, as it would be anyway; one seen only once
+   * answered isn't seen yet, so it comes back when this one is answered
+   * (the phone's introduction, after the hooks offer). Never in place of
+   * a pane modal or a hint a menu showed. */
   takesOver?: boolean;
   /** Its own usage counts, beside every hint's (or every pane modal's)
    * together: views added to `View` for this hint (control-wire's
@@ -189,8 +192,8 @@ export function evaluate(client: Client, list: Hint[] = HINTS) {
     // The same as it was: nothing to draw again.
     if (was && shown && JSON.stringify(was.fact) === JSON.stringify(shown.fact)) shown = was;
   }
-  // One said already stays only until a hint that takes over holds.
-  const over = !!shown && !shown.asked && !shown.hint.takesOver && !seenOnAnswer(shown.hint);
+  // A chip or a toast on screen stays only until a hint that takes over holds.
+  const over = !!shown && !shown.asked && !shown.hint.takesOver && !modal(shown.hint);
   if ((!shown || over) && seenReady() && tipsOn() && client.state && !quiet() && !typing(client)) {
     for (const hint of list === HINTS ? [...testHints(), ...HINTS] : list) {
       if (shown && !hint.takesOver) continue;

@@ -8,9 +8,10 @@
 // Code's alone. Once they're in, the same pane's Claude Code, started
 // before them, says they apply from its next start, and Restart Claude
 // asks the daemon to start it again there (`POST /api/panes/N/restart-agent`,
-// Arugula #2164). The offer comes in place of a chip said already (the
-// mark's), not after it. Then the long pills, a phone's 360px wide: they
-// wrap.
+// Arugula #2164). The offer comes in place of a chip or a toast on screen
+// instead of waiting behind it: one said already (the mark's) is gone, and
+// one seen only once answered (the phone's introduction) comes back after.
+// Then the long pills, a phone's 360px wide: they wrap.
 //
 // Claude Code here is `sleep` under the name `claude` (the daemon knows a
 // pane's program by its name), its prompt the pane's attention set through
@@ -159,6 +160,32 @@ test("comes in place of a chip said already: the mark's", async ({ page }) => {
   await waits(page, pane);
   await expect(chipOf(page, pane)).toBeVisible(AFTER_TYPING);
   await expect(mark).toHaveCount(0);
+});
+
+test("a toast seen only once answered gives way to the offer, then comes back", async ({ page }) => {
+  // The phone's introduction (#2165) as a stand-in toast: up while nothing
+  // waits, seen only once answered.
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      __arugulaTestHints: [
+        { id: "e2e-phone", place: "toast", fact: () => ({ args: {} }), copy: () => "Get this on your phone", action: { label: "Show me", route: "#" }, seenOn: "answer" },
+      ],
+    });
+  });
+  await setUp(page);
+  await reset(page);
+  const phone = page.locator('[data-hint="e2e-phone"]');
+  await expect(phone).toBeVisible();
+  const [pane] = await panes(page);
+  await start(page, pane, "claude");
+  await waits(page, pane);
+  // Claude Code waits without the hooks: the offer first.
+  await expect(chipOf(page, pane)).toBeVisible(AFTER_TYPING);
+  await expect(phone).toHaveCount(0);
+  await chipOf(page, pane).getByRole("button", { name: "Dismiss this tip" }).click();
+  await expect(chipOf(page, pane)).toHaveCount(0);
+  // Answered: the phone's toast is back, not lost.
+  await expect(phone).toBeVisible(AFTER_TYPING);
 });
 
 test.describe("a phone's 360px", () => {
