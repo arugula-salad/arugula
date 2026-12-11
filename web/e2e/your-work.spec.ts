@@ -220,3 +220,44 @@ test.describe("at 360px", () => {
     }
   });
 });
+
+// Arugula #2135: folded to one line, "Conversations (N)", until opened again,
+// and a folder hidden from its ⋯ until "Hidden (N)" shows it. The machine
+// keeps both for its owner (a reload, another browser), so this runs last
+// and leaves it open with nothing hidden.
+test("Your work folds to one line and stays so; Hide this folder, then Hidden (1) brings it back", async ({ page }) => {
+  seed("ledgerly", "Reconcile the March statements", 3);
+  seed("tiny-kv", "Implement leveled compaction", 1);
+  await nothingOpen(page);
+  const yw = home(page);
+  const folders = yw.locator("[data-repo] .yw-repo-name");
+  await expect(folders).toHaveText(["tiny-kv", "ledgerly"]);
+
+  // Hide this folder, from the folder's ⋯: its conversations go, Hidden (1) says where.
+  await yw.locator(`[data-repo="${join(work, "ledgerly")}"] [data-folder-more]`).click();
+  await page.getByRole("menuitem", { name: "Hide this folder" }).click();
+  await expect(folders).toHaveText(["tiny-kv"]);
+  await expect(yw.locator("[data-hidden-toggle]")).toHaveText("Hidden (1)");
+
+  // Folded: one line with what's listed, and still so after a reload.
+  await yw.locator("[data-yw-fold]").click();
+  await expect(yw.locator("[data-yw-unfold]")).toHaveText("Conversations (1)");
+  await expect(yw.locator("[data-conversation]")).toHaveCount(0);
+  await expect.poll(() => JSON.parse(readFileSync(join(state, "conversations-view.json"), "utf8"))).toEqual({ folded: true, hidden: [join(work, "ledgerly")] });
+  await open(page);
+  await expect(home(page).locator("[data-yw-unfold]")).toHaveText("Conversations (1)");
+  await expect(home(page).locator(".page-head")).toHaveCount(0);
+
+  // Opened again, and the hidden folder shown again.
+  await home(page).locator("[data-yw-unfold]").click();
+  await expect(home(page).locator(".page-head h1")).toHaveText("Your work");
+  await home(page).locator("[data-hidden-toggle]").click();
+  const hidden = home(page).locator(`[data-hidden-folder="${join(work, "ledgerly")}"]`);
+  await expect(hidden.locator(".yw-repo-name")).toHaveText("ledgerly");
+  await hidden.getByRole("button", { name: "Show" }).click();
+  await expect(folders).toHaveText(["tiny-kv", "ledgerly"]);
+  await expect(home(page).locator("[data-hidden-toggle]")).toHaveCount(0);
+  await open(page);
+  await expect(home(page).locator("[data-repo] .yw-repo-name")).toHaveText(["tiny-kv", "ledgerly"]);
+  rmSync(join(claude, "projects"), { recursive: true, force: true });
+});

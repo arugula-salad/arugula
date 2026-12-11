@@ -698,11 +698,23 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   // Your work (Arugula #1400, #2078), on the reader's personal project: their own machines' conversations, never a teammate's, a team's box or a hosted one; shown once it lists one, under the boards in their pane.
   const yourWork = ownMachines.length > 0 && (
     <section class="ov-your-work" aria-label="Your work" data-ov-your-work hidden={!convs}>
-      <header class="ov-head">
-        <h2>Your work</h2>
-        <span class="m-meta">Claude Code and Codex conversations on {ownMachines.length > 1 ? "your machines" : ownMachines[0]}, newest first</span>
-      </header>
-      <YourWork phone={phone} on={{ fleet, hosts: ownMachines, show: paneAt, toast: (t) => api.toast(t), counted: setConvs }} />
+      {/* Its head is Your work's: it folds to one line there (#2135). */}
+      <YourWork
+        phone={phone}
+        on={{
+          fleet,
+          hosts: ownMachines,
+          show: paneAt,
+          toast: (t) => api.toast(t),
+          counted: setConvs,
+          head: (
+            <>
+              <h2>Your work</h2>
+              <span class="m-meta">Claude Code and Codex conversations on {ownMachines.length > 1 ? "your machines" : ownMachines[0]}, newest first</span>
+            </>
+          ),
+        }}
+      />
     </section>
   );
   const boardsPane = (

@@ -14,12 +14,12 @@ use arugula_proto::{
     PaneId,
     api::{
         ContinueConversationRequest, ContinueConversationResponse, ConversationList, ConversationRow,
-        ConversationSignal, ConversationsQuery, OpenConversationRequest, OpenConversationResponse, PaneConversation,
-        PaneConversationQuery, SessionSignal, SessionSignaled,
+        ConversationSignal, ConversationsQuery, ConversationsView, ConversationsViewRequest, OpenConversationRequest,
+        OpenConversationResponse, PaneConversation, PaneConversationQuery, SessionSignal, SessionSignaled,
     },
     op::ops::{
-        ConversationContinue, ConversationOpen, ConversationSessionSignal, ConversationsList, PaneConversationOf,
-        PaneSessionSignal,
+        ConversationContinue, ConversationOpen, ConversationSessionSignal, ConversationsList, ConversationsViewSet,
+        PaneConversationOf, PaneSessionSignal,
     },
 };
 use axum::http::StatusCode;
@@ -99,6 +99,16 @@ pub(super) fn register() {
 impl Handle<AgentBlock> for ConversationsList {
     async fn handle(cx: &Cx<'_>, _: (), q: ConversationsQuery) -> Result<ConversationList, OpError> {
         Ok(list_conversations(cx.app, q).await.map_err(bad)?)
+    }
+}
+
+impl Handle<AgentBlock> for ConversationsViewSet {
+    async fn handle(cx: &Cx<'_>, _: (), req: ConversationsViewRequest) -> Result<ConversationsView, OpError> {
+        let dir = cx.app.control.state_dir().to_owned();
+        crate::task::spawn_blocking(move || crate::conversations::view::change(&dir, &req))
+            .await
+            .map_err(|e| OpError::Failed(e.to_string()))?
+            .map_err(|e| OpError::Failed(format!("couldn't keep it: {e}")))
     }
 }
 
@@ -390,7 +400,9 @@ async fn list_conversations(app: &App, q: ConversationsQuery) -> Result<Conversa
             ConversationRow { conversation: serde_json::to_value(&c).unwrap_or_default(), block }
         })
         .collect();
-    Ok(ConversationList { conversations: out, total })
+    // How the owner keeps Your work here (Arugula #2135).
+    let view = crate::conversations::view::read(app.control.state_dir());
+    Ok(ConversationList { conversations: out, total, folded: view.folded, hidden: view.hidden })
 }
 
 async fn open_conversation_as(
