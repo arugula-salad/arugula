@@ -488,6 +488,8 @@ native-ios:
     (cd ../ios && ./build.sh sim && xcodebuild -project Arugula.xcodeproj -scheme Arugula -configuration Debug \
       -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
       CODE_SIGNING_ALLOWED=NO build-for-testing -quiet)
+    # Its Info.plist has remote-notification and arugula:// at the top level (#2181).
+    ../ios/check-info.sh ../ios/build/dd/Build/Products/Debug-iphonesimulator/Arugula.app
     # Push's decrypting against RFC 8291's example and a daemon's bytes (#1260).
     ../ios/PushTests/run.sh
     # The newest iOS runtime, and an iPhone it supports, as "runtime type".
