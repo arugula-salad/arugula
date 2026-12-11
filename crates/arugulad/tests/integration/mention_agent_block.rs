@@ -105,6 +105,12 @@ pub(super) fn serve(rt: &tokio::runtime::Runtime, f: Fake) -> String {
                     },
                 ),
             )
+            // A project's staff room (Arugula #2167): the one the tests
+            // name.
+            .route(
+                &arugula_control_wire::chat::agent_staff_room("{project}"),
+                post(|| async { Json(json!({ "id": "dm_staff", "kind": "dm", "name": "Chief of staff" })) }),
+            )
             .route(
                 "/api/daemon/chat/mention-state",
                 put(|State(f): State<Fake>, Json(b): Json<Value>| async move {

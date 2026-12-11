@@ -1351,6 +1351,9 @@ impl Daemon for App {
         if let Some(b) = self.mux.api(|r| Api::Block(pane, r)).await.flatten()
             && b.kind() == arugula_proto::BlockType::Agent
         {
+            // A chief of staff on an older recipe is given the current one
+            // first (Arugula #2167).
+            let text = crate::chief_recipe::on_wake(self, pane, &b, text).await;
             if b.state()["status"] == "working" {
                 let name = (by.who != "owner").then_some(by.name.as_str());
                 let args = serde_json::json!({ "text": text, "mention": tag.to_json() });
