@@ -49,8 +49,11 @@ function joined(c: Control) {
  * opened now, in the click, so no popup blocker stops it; the desktop app
  * has none, and opens a window only for a page it's given (its
  * `on_new_window`), so there it opens once the join answers. `phone`: once
- * joined, the phone's QR code; else (the top bar's Sign in) it's done. */
-export async function signInForPhone({ phone = true }: { phone?: boolean } = {}) {
+ * joined, the phone's QR code; else (the top bar's Sign in) it's done.
+ * `signup` (the top bar's Sign up, Arugula #2158): the same join, with
+ * `?signup` on the cloud's link, so its page starts with making an
+ * account. A query, not the hash: the hash is the join code's alone. */
+export async function signInForPhone({ phone = true, signup = false }: { phone?: boolean; signup?: boolean } = {}) {
   clearInterval(polling);
   forPhone = phone;
   const app = !!desktopApp();
@@ -69,7 +72,8 @@ export async function signInForPhone({ phone = true }: { phone?: boolean } = {})
   })
     .then((r) => r.json())
     .catch((e) => ({ error: String(e) }));
-  const approve = r.pending?.approve ?? c?.pending?.approve;
+  const link = r.pending?.approve ?? c?.pending?.approve;
+  const approve = link && signup ? signupLink(link) : link;
   if (!approve) {
     tab?.close();
     return set({ at: "signing", error: r.error ?? "Arugula cloud didn't answer. Try again in a moment." });
@@ -81,6 +85,17 @@ export async function signInForPhone({ phone = true }: { phone?: boolean } = {})
     const now = await control();
     if (now?.joined) joined(now);
   }, POLL_MS);
+}
+
+/** The cloud's join link, asking its page for a new account first. */
+export function signupLink(approve: string): string {
+  try {
+    const u = new URL(approve);
+    u.search = "signup";
+    return u.href;
+  } catch {
+    return approve;
+  }
 }
 
 function close() {

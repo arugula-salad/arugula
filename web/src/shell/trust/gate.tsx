@@ -23,6 +23,10 @@ function HostedTerms() {
   );
 }
 
+/** The daemon's Sign up (Arugula #2158) opens this page with `?signup`:
+ * it starts with making an account. Signing in drops it (`signInNext`). */
+const signupAsked = () => new URLSearchParams(location.search).has("signup");
+
 /** Everything before the app: connecting, signing in, or what went wrong. */
 export function ControlGate({ s }: { s: ControlSession }) {
   useControl(s);
@@ -95,7 +99,7 @@ function WhyHere() {
   if (/^#join=/.test(hash))
     return (
       <p class="control-why" data-why="join">
-        Sign in to add this machine.
+        {signupAsked() ? "Make an account to add this machine." : "Sign in to add this machine."}
       </p>
     );
   if (/^#app=/.test(hash))
@@ -110,7 +114,7 @@ function WhyHere() {
 function PasskeyButtons() {
   const [err, setErr] = useState("");
   // #102: a new account says what teammates call it first.
-  const [naming, setNaming] = useState(false);
+  const [naming, setNaming] = useState(signupAsked);
   const [name, setName] = useState("");
   const go = (f: () => Promise<unknown>) =>
     f().then(

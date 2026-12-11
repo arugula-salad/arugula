@@ -92,15 +92,25 @@ export function SidebarToggle({ client }: { client: Client }) {
  * once it's joined. A dropped machine has its banner's Join again; a joined
  * one whose desktop app isn't signed in, its Sign the app in (#1580).
  * ControlBanner keeps the state fresh; this only reads it. A place's own
- * bar (Settings, app-bar.tsx) has it too. */
+ * bar (Settings, app-bar.tsx) has it too. Arugula #2158: Sign up beside it,
+ * the same join on the cloud's new-account page, and one line of what an
+ * account adds. */
 export function SignIn({ client }: { client: Client }) {
   useSubscribe(subscribeControlState);
   const mine = !client.e2e && !client.state?.roles;
   if (!mine || controlState()?.state !== "not_joined") return null;
   return (
-    <button type="button" class="k-top-act" data-top-sign-in onClick={() => void signInForPhone({ phone: false })}>
-      Sign in
-    </button>
+    <>
+      <span class="m-meta dim" data-top-sign-in-why>
+        Signing in adds the Overview, boards, your phone and your chief of staff.
+      </span>
+      <button type="button" class="k-top-act" data-top-sign-up onClick={() => void signInForPhone({ phone: false, signup: true })}>
+        Sign up
+      </button>
+      <button type="button" class="k-top-act" data-top-sign-in onClick={() => void signInForPhone({ phone: false })}>
+        Sign in
+      </button>
+    </>
   );
 }
 
