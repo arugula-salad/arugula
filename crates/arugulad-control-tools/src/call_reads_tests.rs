@@ -10,8 +10,8 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::call_pack::tests::{
-    ELSEWHERE, Fake, HOME, MIN, NOW, ROOM, SITE, ask, control, digest as digest_page, doc, event, issue, messages,
-    notes_doc, post, room, section,
+    BOARD, ELSEWHERE, Fake, HOME, MIN, NOW, ROOM, SITE, ask, control, digest as digest_page, doc, event, issue,
+    lead_ask, lead_control, messages, notes_doc, post, room, section,
 };
 
 const JOINED: u64 = NOW - 10 * MIN;
@@ -78,9 +78,38 @@ fn check(name: &str, status: &str, conclusion: Option<&str>) -> Value {
     json!({ "kind": "check_run", "name": name, "status": status, "conclusion": conclusion, "url": null, "updated_at": 1 })
 }
 
+/// A board's lead (Arugula #2141) keeps no notes, and its `board_read`
+/// needs no board.
+#[test]
+fn a_lead_is_told_its_reads_with_its_board_the_default() {
+    let t = tools(true);
+    let names: Vec<&str> = t.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["digest_since_join", "board_read", "forge_read", "read_thread", "doc_read"]);
+    let board = &t[1]["input_schema"];
+    assert_eq!(board["required"], json!([]));
+    assert!(board["properties"]["board"]["description"].as_str().unwrap().contains("Default: the board you lead"));
+}
+
+#[tokio::test]
+async fn a_leads_board_read_reads_its_own_board_when_none_is_named() {
+    let f = lead_control();
+    let t = Talker::new(lead_ask(), JOINED);
+    let done = t.answer_with(&f, read("board_read", json!({})), NOW).await;
+    assert!(done.ok, "{done:?}");
+    assert!(done.text.unwrap().starts_with("## Board: Voice calls"));
+    assert!(f.asked().iter().any(|p| p == &agent_board(BOARD)), "{:?}", f.asked());
+    // Another board by name is still read.
+    let f = lead_control().on(&agent_board("brd_voice"), board(HOME, 2));
+    let done = t.answer_with(&f, read("board_read", json!({ "board": "brd_voice" })), NOW).await;
+    assert!(done.text.unwrap().starts_with("## Board: Voice calls with agents"));
+    // Chief still names one.
+    let done = talker().answer_with(&f, read("board_read", json!({})), NOW).await;
+    assert_eq!(done.error.as_deref(), Some("board_read needs board"));
+}
+
 #[test]
 fn the_worker_is_told_each_read_as_a_tool() {
-    let t = tools();
+    let t = tools(false);
     let names: Vec<&str> = t.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["digest_since_join", "notes", "board_read", "forge_read", "read_thread", "doc_read"]);
     for tool in t.as_array().unwrap() {

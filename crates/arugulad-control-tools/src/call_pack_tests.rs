@@ -76,6 +76,8 @@ pub(crate) fn ask() -> PackAsk {
             CallPerson { kind: "character".into(), id: "chr_cos".into(), name: "Chief of staff".into() },
             CallPerson { kind: "transcriber".into(), id: "m1".into(), name: "Transcript · dust".into() },
         ],
+        name: None,
+        board: None,
     }
 }
 
@@ -559,6 +561,16 @@ fn the_budgets_are_under_the_most() {
 }
 
 #[test]
+fn a_leads_budgets_are_under_the_most() {
+    let b = LEAD_BUDGETS;
+    let sum = b.persona + b.people + b.notes.iter().sum::<u32>() + b.digest + b.thread + b.target;
+    assert!(sum <= PACK_MAX_TOKENS, "{sum}");
+    assert!(b.target > BUDGETS.target && b.notes == [0, 0, 0]);
+    let p = lead_persona(&lead_ask(), "Aaron Biller", Some("Voice calls with agents and their boards"));
+    assert!(tokens(&p) <= b.persona, "{}", tokens(&p));
+}
+
+#[test]
 fn tokens_err_high() {
     assert_eq!(tokens(""), 0);
     assert_eq!(tokens("abcdefg"), 2);
@@ -602,4 +614,185 @@ async fn the_quick_check_refuses_a_call_outside_the_zone() {
     let mut f = control();
     f.answers.get_mut(AGENT_DIGEST).unwrap()[0]["zone"] = json!("team:other");
     assert!(check_with(&f, &ask()).await.unwrap_err().contains("not this character's"));
+}
+
+pub(crate) const LEAD_ROOM: &str = "ob_vc";
+pub(crate) const BOARD: &str = "brd_vc";
+
+/// A board's lead (Arugula #2141): Aaron's `lead`, named for Voice calls,
+/// on a call in its board's channel.
+pub(crate) fn lead_ask() -> PackAsk {
+    let mut a = ask();
+    a.character = "chr_lead".into();
+    a.template = arugula_proto::characters::lead();
+    a.session = "Voice calls · lead".into();
+    a.room = LEAD_ROOM.into();
+    a.name = Some("Voice calls lead".into());
+    a.board = Some(BOARD.into());
+    a.people[2] = CallPerson { kind: "character".into(), id: "chr_lead".into(), name: "Voice calls lead".into() };
+    a
+}
+
+/// Voice calls, in Arugula: a row in review with an open ask, one done, one
+/// next, and the spike's Doc on its strip.
+pub(crate) fn lead_board(project: &str) -> Value {
+    let row = |id: &str, lane: &str, number: u64, title: &str, note: &str| {
+        json!({ "id": id, "rev": 1, "pointer": { "kind": "none" }, "note": note, "status": "none", "lane": lane,
+                "attachments": [], "live": { "state": "open", "kind": "native", "number": number, "title": title },
+                "created_at": 1, "updated_at": 1 })
+    };
+    let mut review = row("row_1", "review", 2141, "A lead's call pack", "PR up, CI running");
+    review["ask"] = json!({
+        "id": "ask_1", "who": "acct_aaron", "who_name": "Aaron", "question": "Swap Chief out when the lead joins?",
+        "options": ["Swap", "Refuse"], "recommend": "Swap", "asked_by": "Aaron's agent on dust", "created_at": 1,
+    });
+    json!({
+        "board": { "id": BOARD, "project": project, "title": "Voice calls", "created_by": "a1", "created_at": 1,
+                   "updated_at": 1, "goal": "Board leads on calls", "progress": { "done": 1, "total": 3, "proven": 0 } },
+        "groups": [],
+        "docs": [{ "id": "bdc_1", "pointer": { "kind": "doc", "id": "pdc_spike" }, "title": "Spike #2138",
+                   "added_by": "a1", "created_at": 1 }],
+        "zones": [{ "id": "lane_next", "rev": 0, "title": "Next", "kind": "lane", "rows": [
+            review,
+            row("row_2", "done", 2140, "Lead template", "merged"),
+            row("row_3", "next", 2145, "Offer the lead", ""),
+        ]}],
+    })
+}
+
+/// Control for the lead's call: its channel, the zone's digest, its board.
+/// No staff room, rooms list or notes Doc: a lead keeps none.
+pub(crate) fn lead_control() -> Fake {
+    Fake::new()
+        .on(
+            &agent_messages(LEAD_ROOM),
+            messages(
+                room(LEAD_ROOM, Some(HOME), Some(BOARD)),
+                vec![post(28, NOW - 3 * MIN, "Aaron", "Is T3 up?")],
+                vec![],
+            ),
+        )
+        .on(
+            AGENT_DIGEST,
+            digest(
+                vec![
+                    event(10, NOW - 60 * MIN, HOME, "#2140", "Lead template"),
+                    event(11, NOW - 20 * MIN, SITE, "#7", "Copy for pricing"),
+                ],
+                "d1.11.0",
+                false,
+            ),
+        )
+        .on(&agent_board(BOARD), lead_board(HOME))
+}
+
+#[tokio::test]
+async fn a_leads_pack_is_its_board_with_its_open_asks_not_notes() {
+    let f = lead_control();
+    let p = gather(&f, &lead_ask(), NOW).await.unwrap();
+    let s = &p.prefix;
+    assert_eq!(p.title, "Voice calls lead");
+    assert!(s.starts_with("# You are Voice calls lead, on a voice call"), "{s}");
+    assert!(s.contains("the voice of Aaron's lead of the board Voice calls"), "{s}");
+    assert!(s.contains(CALL_RULES), "{s}");
+    // The board, its open asks first, its rows, and its Docs by id (#2147).
+    assert!(s.contains("## Board: Voice calls\nGoal: Board leads on calls"), "{s}");
+    assert!(s.contains("Docs (what one says is a doc_read away): Spike #2138 (pdc_spike)"), "{s}");
+    assert!(
+        s.contains(
+            "Open asks (answered on their card, never by voice):\n- #2141 A lead's call pack: Swap Chief out when the lead joins? (for Aaron; Swap or Refuse; recommends Swap)\nRows:\n- [Review] #2141"
+        ),
+        "{s}"
+    );
+    assert!(s.contains("- [Done] #2140 Lead template · merged"), "{s}");
+    // Its channel, and its project's digest alone.
+    assert!(s.contains("- 3 min ago · Aaron: Is T3 up?"), "{s}");
+    assert!(s.contains("## In your zone, the last 4 hours (Arugula)\n- 1 h ago · issue.opened #2140"), "{s}");
+    assert!(!s.contains("Copy for pricing") && !s.contains("Site"), "{s}");
+    // No notes: none read, none said.
+    assert!(!s.contains("## Your notes"), "{s}");
+    let names: Vec<&str> = p.parts.iter().map(|p| p.name).collect();
+    assert_eq!(names, ["persona", "people", "target", "thread", "digest"]);
+    let asked: Vec<String> = f.asked().iter().map(|p| p.split('?').next().unwrap().to_owned()).collect();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    for path in [agent_messages(LEAD_ROOM), AGENT_DIGEST.to_owned(), agent_board(BOARD)] {
+        assert!(asked.contains(&path), "{path}: {asked:?}");
+    }
+    assert!(p.tokens <= PACK_MAX_TOKENS);
+}
+
+#[tokio::test]
+async fn a_board_with_no_open_asks_says_so() {
+    let mut b = lead_board(HOME);
+    b["zones"][0]["rows"][0]["ask"] = Value::Null;
+    let mut f = lead_control();
+    f.answers.insert(agent_board(BOARD), vec![b]);
+    let p = gather(&f, &lead_ask(), NOW).await.unwrap();
+    assert!(p.prefix.contains("Open asks: none.\nRows:\n- [Review] #2141"), "{}", p.prefix);
+}
+
+/// A lead knows its board, so its pack is one read's time: the thread, the
+/// digest and the board at once. Chief's is three.
+#[tokio::test(start_paused = true)]
+async fn a_leads_pack_takes_one_reads_time() {
+    let read = std::time::Duration::from_millis(400);
+    let f = Fake { delay: read, ..lead_control() };
+    let start = tokio::time::Instant::now();
+    gather(&f, &lead_ask(), NOW).await.unwrap();
+    assert_eq!(start.elapsed(), read, "{:?}", f.asked());
+}
+
+#[tokio::test]
+async fn a_leads_board_outside_the_zone_is_left_out() {
+    let mut f = lead_control();
+    f.answers.insert(agent_board(BOARD), vec![lead_board(ELSEWHERE)]);
+    let p = gather(&f, &lead_ask(), NOW).await.unwrap();
+    assert!(p.prefix.contains("Not read (board brd_vc isn't in this character's zone)"), "{}", p.prefix);
+    assert!(!p.prefix.contains("Swap Chief out"), "{}", p.prefix);
+}
+
+#[tokio::test]
+async fn a_lead_on_another_thread_reads_that_threads_target() {
+    let mut f = lead_control();
+    f.answers.insert(
+        agent_messages(LEAD_ROOM),
+        vec![messages(room(LEAD_ROOM, Some(HOME), Some("iss_call")), vec![], vec![])],
+    );
+    let f = f.on(&agent_issue("iss_call"), issue());
+    let p = gather(&f, &lead_ask(), NOW).await.unwrap();
+    assert!(p.prefix.contains("## Issue #2104: Pricing page (open)"), "{}", p.prefix);
+    assert!(!p.prefix.contains("## Board: Voice calls"), "{}", p.prefix);
+}
+
+#[tokio::test]
+async fn a_lead_on_a_call_outside_the_zone_gets_no_pack() {
+    let mut f = lead_control();
+    f.answers.insert(
+        agent_messages(LEAD_ROOM),
+        vec![messages(room(LEAD_ROOM, Some(ELSEWHERE), Some(BOARD)), vec![], vec![])],
+    );
+    let e = gather(&f, &lead_ask(), NOW).await.unwrap_err();
+    assert_eq!(e, "the call's room ob_vc isn't in this character's zone");
+}
+
+/// Chief's pack is as it was (Arugula #2141): on a board's channel it
+/// still reads its notes, and shows the rows with no asks.
+#[tokio::test]
+async fn a_chief_of_staffs_board_pack_is_unchanged() {
+    let mut f = control();
+    f.answers.insert(agent_messages(ROOM), vec![messages(room(LEAD_ROOM, Some(HOME), Some(BOARD)), vec![], vec![])]);
+    let f = f.on(&agent_board(BOARD), lead_board(HOME));
+    let p = pack(&f).await;
+    let s = &p.prefix;
+    assert!(s.starts_with("# You are Chief of staff, on a voice call"), "{s}");
+    assert!(s.contains("### Open items\n- Ask the Site lead"), "{s}");
+    assert!(s.contains("(Arugula, Site)\n- 3 h ago · [Arugula]"), "{s}");
+    assert!(
+        s.ends_with("Spike #2138 (pdc_spike)\n- [Review] #2141 A lead's call pack · PR up, CI running\n- [Next] #2145 Offer the lead\n- [Done] #2140 Lead template · merged"),
+        "{s}"
+    );
+    assert!(!s.contains("Open asks") && !s.contains("Swap Chief out"), "{s}");
+    let names: Vec<&str> = p.parts.iter().map(|p| p.name).collect();
+    assert_eq!(names, ["persona", "people", "notes", "digest", "thread", "target"]);
+    assert_eq!(f.asked().len(), 6, "{:?}", f.asked());
 }

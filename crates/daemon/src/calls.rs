@@ -685,10 +685,14 @@ async fn begin(app: &App, ask: &CallTalkAsk, c: &Character, people: Vec<Value>) 
     let pack = session.pack();
     let machine = app.control.enrolled().map(|e| e.saved.cert.name.clone()).unwrap_or_default();
     let start = talker_start(&ticket, c.template, c.names(), ask, &owner, &machine, &pack);
-    // How long Add waits on the pack before the talker can join.
+    // How long Add waits on the pack before the talker can join, by
+    // template: a board's lead's pack is one round trip, a chief of
+    // staff's three (Arugula #2141).
     tracing::info!(
-        "call talker for {}: joining, its pack read in {} ms, ready in {} ms",
+        "call talker for {}: joining, its pack ({}, {} tokens) read in {} ms, ready in {} ms",
         ask.room,
+        c.template.word,
+        pack["tokens"],
         packed.as_millis(),
         t0.elapsed().as_millis()
     );

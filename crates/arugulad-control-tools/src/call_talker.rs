@@ -119,9 +119,10 @@ struct Session {
     acts: Acts,
 }
 
-/// What the talker may call: its reads, then [`call_acts::ACT`].
-pub fn tools() -> Value {
-    let mut all = call_reads::tools();
+/// What the talker may call: its reads (a board's lead's, when `lead`),
+/// then [`call_acts::ACT`].
+pub fn tools(lead: bool) -> Value {
+    let mut all = call_reads::tools(lead);
     if let Value::Array(a) = &mut all {
         a.push(call_acts::tool());
     }
@@ -134,7 +135,7 @@ impl TalkerSession for Session {
     }
 
     fn pack(&self) -> Value {
-        json!({ "prefix": self.pack.prefix, "tokens": self.pack.tokens, "tools": tools() })
+        json!({ "prefix": self.pack.prefix, "tokens": self.pack.tokens, "tools": tools(self.talker.ask.is_lead()) })
     }
 
     fn read<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value> {
@@ -194,7 +195,7 @@ mod tests {
     #[test]
     fn the_talker_may_read_and_hand_on() {
         let names: Vec<String> =
-            tools().as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
+            tools(false).as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
         assert_eq!(names.len(), call_reads::TOOLS.len() + 1);
         assert_eq!(names.last().map(String::as_str), Some(call_acts::ACT));
     }
@@ -210,6 +211,7 @@ mod tests {
             project: "prj_p".into(),
             row: Some(("chr_1".into(), "account:a".into())),
             name: None,
+            board: None,
         };
         let ask = PackAsk::of(&c, "a", "dm_home", vec![]).unwrap();
         let post = failed_post(&ask, "can't read the zone's digest: timed out");
