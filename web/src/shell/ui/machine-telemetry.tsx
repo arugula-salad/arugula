@@ -2,8 +2,9 @@
 // owner's yes or no, which the daemon keeps (`telemetry.get`/`telemetry.set`,
 // M101), asked once on the web client and changed in the machine's settings.
 //
-// - **The question** is the card (shared/ui/telemetry-card.tsx), shown to
-//   the owner alone, only on a page talking to the daemon directly, while
+// - **The question** is the card (shared/ui/telemetry-card.tsx), among the
+//   notes above the panes (`TelemetryNote`), so it never covers the pane
+//   whose turn just ended (Arugula #2157). Shown to the owner alone, only on a page talking to the daemon directly, while
 //   the daemon says nobody has answered. On control's page it comes after the
 //   account's question (M104) has its answer, or straight away from a
 //   control that doesn't ask: each machine the person owns asks once, as
@@ -29,6 +30,7 @@ import type { TelemetryInfo } from "../../shared/proto.gen";
 import { automated, counting, flush, startCounting, stopCounting, type PageCounts } from "../../shared/telemetry";
 import { useSubscribe } from "../../shared/ui/hooks";
 import { TelemetryCard, TelemetryPreview } from "../../shared/ui/telemetry-card";
+import { TelemetryAsk } from "../../shared/ui/account-telemetry";
 import { subscribeWork, workRan } from "./work-ran";
 
 const ABOUT =
@@ -45,6 +47,14 @@ let mayAsk = () => false;
  * daemon from before M101). */
 let info: TelemetryInfo | null = null;
 let readFor: Client | null = null;
+/** Control's page's question about the account (M104), which comes first:
+ * whether it's due, and its answers (main.tsx, from the control session). */
+export interface AccountAsk {
+  due(): boolean;
+  answer(on: boolean): void;
+  later(): void;
+}
+let account: AccountAsk | null = null;
 /** The card was put away unanswered on this load: asked again next load. */
 let later = false;
 /** The settings dialog's machine, while it's open. */
@@ -141,6 +151,12 @@ function count() {
   } else if (counting()) stopCounting();
 }
 
+/** Control's page asks about the account too: in the same place, first. */
+export function askAccount(a: AccountAsk) {
+  account = a;
+  changed();
+}
+
 /** Something `mayAsk` reads changed: draw the card again. */
 export function machineTelemetryChanged() {
   changed();
@@ -151,27 +167,37 @@ export function openMachineTelemetry(client: Client) {
   changed();
 }
 
-/** The card, and the settings dialog when open. */
+const subscribe = (fn: () => void) => {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+};
+
+/** The settings dialog, when open. */
 export function MachineTelemetryLayer() {
+  useSubscribe(subscribe);
+  if (!dialog) return null;
+  return (
+    <MachineTelemetrySettings
+      key={dialog.base}
+      client={dialog}
+      close={() => {
+        dialog = null;
+        changed();
+      }}
+    />
+  );
+}
+
+/** The question, the account's or else the machine's, as a note above the
+ * panes, once the person's work has run on this load (./work-ran). */
+export function TelemetryNote() {
   // The answer can come before this effect runs: useSubscribe catches up.
-  useSubscribe((fn) => {
-    listeners.add(fn);
-    return () => listeners.delete(fn);
-  });
+  useSubscribe(subscribe);
   useSubscribe(subscribeWork);
-  if (dialog)
-    return (
-      <MachineTelemetrySettings
-        key={dialog.base}
-        client={dialog}
-        close={() => {
-          dialog = null;
-          changed();
-        }}
-      />
-    );
+  if (!workRan()) return null;
+  if (account?.due()) return <TelemetryAsk answer={account.answer} later={account.later} />;
   const c = followed;
-  if (!c || !mayAsk() || !info || info.why !== "not_asked" || later || !workRan() || automated() || !owner(c)) return null;
+  if (!c || !mayAsk() || !info || info.why !== "not_asked" || later || automated() || !owner(c)) return null;
   return (
     <TelemetryCard
       about={ABOUT}

@@ -24,12 +24,13 @@ They work with the daemon stopped. A running daemon follows within a minute.
 daemon, and on the file when no daemon runs.
 
 The web client and the desktop app ask the machine's owner once, with a card
-in the corner (M103), and the `arugula` CLI asks once (below). Both write the
+above the panes (M103), and the `arugula` CLI asks once (below). Both write the
 same file, through the `telemetry.get` and `telemetry.set` operations (`GET`
 and `PUT /api/telemetry`, owner only). The card's *What's sent* shows the
 preview below. The card never comes before your own work has run: on every
 launch it waits until an agent's turn (Claude Code's, say) has ended in a
-pane there, so the first screen never asks. Closing it without answering
+pane there, so the first screen never asks, and it sits above the panes,
+which make room for it, never over one. Closing it without answering
 asks again on a later launch, after work has run again.
 Control's page asks about the account first (M104). Once that's answered (or
 from a control that doesn't ask), each machine the person owns asks once, as

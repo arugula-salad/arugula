@@ -5,12 +5,10 @@
 // then quiet), which is no turn of the person's. What
 // waits for that: the usage question, the machine's (./machine-telemetry)
 // and the account's (trust/overlay), so no launch, first or later, asks
-// before the person's own conversation has run. It waits while a hint's
-// toast is up too (../hints), so one thing at a time asks.
+// before the person's own conversation has run.
 
 import type { Client } from "../client";
 import type { PaneInfo } from "../../shared/proto";
-import { shownHint, subscribeHints } from "../hints";
 
 const agent = (p: PaneInfo) => p.type === "agent" || p.kind === "agent";
 
@@ -20,17 +18,11 @@ let working = new Set<number>();
 let unsubscribe = () => {};
 const listeners = new Set<() => void>();
 
-/** Whether the usage question may show now: work has run, and no hint's
- * toast is up. */
-export const workRan = () => ran && shownHint()?.hint.place !== "toast";
+export const workRan = () => ran;
 
 export function subscribeWork(fn: () => void) {
   listeners.add(fn);
-  const off = subscribeHints(fn);
-  return () => {
-    listeners.delete(fn);
-    off();
-  };
+  return () => void listeners.delete(fn);
 }
 
 /** Watch the shown machine's panes (each one shown in turn, once ran stays

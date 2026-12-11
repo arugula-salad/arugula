@@ -17,7 +17,6 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { openPlatform, platformOrigin } from "../platform-links";
-import { TelemetryAsk } from "../../shared/ui/account-telemetry";
 import type { MenuItem } from "../../shared/ui/menu";
 import { useSubscribe } from "../../shared/ui/hooks";
 import { Modal } from "../../shared/ui/modal";
@@ -33,7 +32,6 @@ import { Devices } from "./devices";
 import { AddMachine } from "./machines";
 import { AddPasskeyAgain, AdmitPrompt, AppLoginDone, AppLoginPrompt, ConfirmPasskey, InvitePrompt, Joined, Notice, PresignedPrompt, ShareOfferPrompt } from "./prompts";
 import { Teams } from "./teams";
-import { subscribeWork, workRan } from "../ui/work-ran";
 
 /** Control's address that opens Teams (where a team is made, and its
  * owners changed, which take this device's key). */
@@ -63,7 +61,6 @@ export function ControlOverlay({ s }: { s: ControlSession }) {
     panelListeners.add(fn);
     return () => panelListeners.delete(fn);
   });
-  useSubscribe(subscribeWork);
   const [hash, setHash] = useState(location.hash);
   const panel = openPanelNow;
   const setPanel = setOpenPanel;
@@ -196,12 +193,6 @@ export function ControlOverlay({ s }: { s: ControlSession }) {
           <button class="secondary" onClick={() => setPanel(null)}>Done</button>
         </div>
       </Modal>
-    );
-  // M104: asked once, when nothing else is, and not before the person's
-  // own work has run on this load (#2157).
-  if (s.askTelemetry() && workRan())
-    return (
-      <TelemetryAsk answer={(on) => void s.setTelemetry(on).catch(() => {})} later={() => s.telemetryNotNow()} />
     );
   return null;
 }

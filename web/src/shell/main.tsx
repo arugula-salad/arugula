@@ -61,7 +61,7 @@ import { GoToLayer } from "../shared/kit/frame/goto";
 import { openDeveloper } from "./ui/developer";
 import { openGettingStarted, type Section } from "./ui/welcome";
 import { accountBackend, localBackend, setSeenBackend } from "../shared/seen";
-import { followMachine, machineTelemetryChanged, MachineTelemetryLayer } from "./ui/machine-telemetry";
+import { askAccount, followMachine, machineTelemetryChanged, MachineTelemetryLayer } from "./ui/machine-telemetry";
 import { watchWork } from "./ui/work-ran";
 
 // Served by Arugula control (M17), not a daemon: sign in, enroll this
@@ -314,8 +314,16 @@ function ControlRoot({ s }: { s: ControlSession }) {
   );
 }
 
-// The account's usage question comes and goes with its state.
-if (!linkTarget) session?.subscribe(() => machineTelemetryChanged());
+// The account's usage question comes and goes with its state, in the
+// machine's question's place (M104), first.
+if (!linkTarget && session) {
+  session.subscribe(() => machineTelemetryChanged());
+  askAccount({
+    due: () => session.askTelemetry(),
+    answer: (on) => void session.setTelemetry(on).catch(() => {}),
+    later: () => session.telemetryNotNow(),
+  });
+}
 // Every host at once (M25): a summaries-only connection to each, for the
 // swarm. The tab view above still connects for real to the one it shows.
 machines.startFleet();

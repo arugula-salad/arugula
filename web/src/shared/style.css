@@ -3008,14 +3008,14 @@ button.agent-image {
   line-height: 1.45;
 }
 
-/* The usage counts question (shared/ui/telemetry-card.tsx): a card in the
-   corner, over the page but not in its way. */
+/* The usage counts question (shared/ui/telemetry-card.tsx): a card among the
+   notes above the panes, which make room for it (Arugula #2157). */
 .telemetry-card {
-  position: fixed;
-  z-index: 60;
-  right: 16px;
-  bottom: 16px;
-  width: min(380px, calc(100vw - 32px));
+  position: relative;
+  align-self: flex-end;
+  margin: 8px 12px;
+  width: min(380px, calc(100% - 24px));
+  box-sizing: border-box;
   padding: 16px;
   border-radius: var(--panel-radius);
   background: var(--card-raised);

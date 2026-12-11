@@ -40,6 +40,7 @@ import { MovingNote } from "./moving-note";
 import { LinkNote } from "./link-note";
 import { MaintenanceNote } from "../../shared/ui/maintenance-note";
 import { AgentsNudge } from "./agents-setup";
+import { TelemetryNote } from "./machine-telemetry";
 import { HintEmpty, HintsWatch, HintToast } from "./hints";
 import { NvimWatch } from "../open-in-editor";
 import { NvimBlockColors } from "../nvim-block";
@@ -233,6 +234,7 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
               <MaintenanceNote />
               <NewMachineNote />
               <AgentsNudge client={client} />
+              <TelemetryNote />
               {tab && <PaneToolbar client={client} tab={tab} />}
               {tab && <TabAsks client={client} tab={tab} phone={phone} />}
               {main}
@@ -257,6 +259,7 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
       <MaintenanceNote />
       {state && <NewMachineNote />}
       {state && <AgentsNudge client={client} />}
+      {state && <TelemetryNote />}
       {main}
       {/* In the column, above the key bar (UI audit #199). */}
       {phone && state && <InstallHint />}
