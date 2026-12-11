@@ -2,7 +2,7 @@
 // disconnect says why. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { endedWords, LINES_KEPT, macMicWords, micWords, pausedBy, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
+import { endedWords, LINES_KEPT, macMicWords, micClaim, micPacket, micWords, outranks, pausedBy, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
 
 const meta = (kind, id) => JSON.stringify({ kind, id, zone: "team:tm_1", chat_room: "ch_1" });
 const join = (identity, name, metadata, more = {}) => ({ identity, account: whoseJoin(identity, metadata).id, agent: whoseJoin(identity, metadata).agent, name, me: false, muted: false, speaking: false, ...more });
@@ -170,4 +170,17 @@ test("a to-do is its person's to make, and says whose it is (Arugula #2133)", as
   assert.equal(todoReceipt({ kind: "todo", who: "Ada", done }, false), "Added to Ada's to-dos");
   assert.equal(todoReceipt({ kind: "issue", done }, true), null);
   assert.equal(alreadyLine({ kind: "todo", done: { ...done, by: "", already: true } }), "Already a to-do");
+});
+
+test("one person's joins settle on one microphone: the higher claim, then the higher identity (Arugula #2153)", () => {
+  assert.deepEqual(micClaim(micPacket(3), "account:acct_a:2"), { n: 3, identity: "account:acct_a:2" });
+  for (const bad of ["", "{}", '{"n":0}', '{"n":1.5}', '{"n":"2"}', "not json"]) assert.equal(micClaim(bad, "x"), null, bad);
+  const a = { n: 2, identity: "account:acct_a:1" };
+  const b = { n: 2, identity: "account:acct_a:2" };
+  assert.equal(outranks(a, null), true);
+  assert.equal(outranks({ n: 3, identity: "account:acct_a:0" }, b), true);
+  assert.equal(outranks(a, { n: 3, identity: "account:acct_a:0" }), false);
+  // Taken at once on both: each side picks the same one.
+  assert.equal(outranks(b, a), true);
+  assert.equal(outranks(a, b), false);
 });
