@@ -1,6 +1,6 @@
 ---
 section: Changed
 title: The chief of staff's Start tab says what it's for
-line: Before you start your chief of staff, its tab calls it the agent you talk to the whole time and says how Arugula zooms, from it down to a running terminal.
+line: Before you start your chief of staff, its tab calls it your way into Arugula, the agent you talk to the whole time, and says how you zoom in from it down to a running terminal.
 ---
-The Overview's Chief of staff tab, before you have one, now calls the chief of staff the agent you talk to the whole time, about anything in your projects, not only a keeper of boards. It also says how Arugula zooms: the chief of staff is the farthest-out view, the Overview shows every board and agent, and you can zoom all the way into an agent's running terminal and take it over. The tab looks the same; only its words changed (Arugula #2163).
+The Overview's Chief of staff tab, before you have one, now reads **Meet your chief of staff**. It calls the chief of staff your way into Arugula: the agent you talk to the whole time, about anything in your projects, not only a keeper of boards. It also says how you zoom in from there, through the Overview, a board and an agent, down to a running terminal you can take over. The tab looks the same, and its button still reads **Start**; only its words changed (Arugula #2163).

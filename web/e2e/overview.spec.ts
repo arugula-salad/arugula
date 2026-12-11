@@ -280,7 +280,7 @@ test.describe("on a computer", () => {
     await page.evaluate((mine) => (window as unknown as { __projects(p: unknown[]): void }).__projects([mine]), mine);
     await chatOn(page);
     const start = panel.locator("[data-ov-staff-start]");
-    await expect(start.locator("[data-ov-staff-about]")).toContainText("The agent you talk to the whole time, about anything in your personal projects");
+    await expect(start.locator("[data-ov-staff-about]")).toContainText("It's your way into Arugula: the agent you talk to the whole time, about anything in your personal projects");
     await expect(start.locator("[data-ov-staff-go]")).toBeVisible();
     // Its home is the one of all the reader's personal projects: its room
     // is in place of Start.
@@ -311,7 +311,7 @@ test.describe("on a computer", () => {
       w.__projects([team]);
       w.__chat.emit();
     }, team);
-    await expect(start.locator("[data-ov-staff-about]")).toContainText("The agent you talk to the whole time, about anything in this project");
+    await expect(start.locator("[data-ov-staff-about]")).toContainText("It's your way into Arugula: the agent you talk to the whole time, about anything in this project");
     await expect(start.locator("[data-ov-staff-go]")).toBeVisible();
   });
 
@@ -375,7 +375,7 @@ test.describe("on a computer", () => {
     await expect(panel.locator('[data-tab-x="chief"]')).toHaveCount(0);
     await expect(panel.locator("[data-panel-head]")).toHaveAttribute("data-panel-state", "none");
     const start = panel.locator("[data-ov-staff-start]");
-    await expect(start.getByRole("heading")).toHaveText("Start your chief of staff");
+    await expect(start.getByRole("heading")).toHaveText("Meet your chief of staff");
     // The suite's daemon is the only machine, this page's own, and new enough.
     const host = await suiteHost(page);
     await expect(start.locator("[data-ov-staff-machine-one]")).toHaveText(`On ${host} (this computer)`);
