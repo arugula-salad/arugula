@@ -1907,9 +1907,9 @@ pub struct ConversationList {
     /// How many there are, before `limit`.
     #[serde(default)]
     pub total: usize,
-    /// The owner folded Your work to one line (Arugula #2135).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    /// The owner folded Your work to one line (Arugula #2135). Always
+    /// sent, so a page knows this daemon keeps it: one before had neither.
+    #[serde(default)]
     pub folded: bool,
     /// The folders the owner hid from Your work, by path (Arugula #2135).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -3051,11 +3051,11 @@ mod wire {
         ];
         same(
             &ConversationList { conversations: rows, total: 7, folded: false, hidden: vec![] },
-            json!({ "conversations": [with(Some(3)), with(None)], "total": 7 }),
+            json!({ "conversations": [with(Some(3)), with(None)], "total": 7, "folded": false }),
         );
         same(
             &ConversationList { conversations: vec![], total: 0, folded: false, hidden: vec![] },
-            json!({ "conversations": [], "total": 0 }),
+            json!({ "conversations": [], "total": 0, "folded": false }),
         );
         same(
             &ConversationList { conversations: vec![], total: 0, folded: true, hidden: vec!["/src/a".into()] },

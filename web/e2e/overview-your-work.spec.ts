@@ -177,3 +177,26 @@ test("folded on the Overview stays folded, and on the machine's own page; a hidd
   await expect(yw.locator("[data-repo] .yw-repo-name")).toHaveText(["tiny-kv", "ledgerly"]);
   await expect(yw.locator("[data-hidden-toggle]")).toHaveCount(0);
 });
+
+// Arugula #2135: a daemon from before answers neither `folded` nor
+// `hidden`. Its list shows open with nothing hidden, and there's no fold
+// or Hide this folder to try on it, so it's never asked to keep one.
+test("a daemon from before #2135 shows its list open, with no fold or Hide this folder", async ({ page }) => {
+  rmSync(join(claude, "projects"), { recursive: true, force: true });
+  seed("ledgerly", "Reconcile the March statements", 3);
+  const asked: string[] = [];
+  await page.route(/\/api\/conversations(\?|$)/, async (r) => {
+    const res = await r.fetch();
+    const { folded: _f, hidden: _h, ...old } = await res.json();
+    await r.fulfill({ response: res, json: old });
+  });
+  page.on("request", (q) => q.url().includes("/api/conversations/view") && asked.push(q.url()));
+  await overview(page, PERSONAL);
+  const yw = page.locator("[data-ov-your-work]");
+  await expect(yw.locator("[data-repo] .yw-repo-name")).toHaveText(["ledgerly"]);
+  await expect(yw.locator(".ov-head h2")).toHaveText("Your work");
+  await expect(yw.locator("[data-yw-fold]")).toHaveCount(0);
+  await expect(yw.locator("[data-folder-more]")).toHaveCount(0);
+  await expect(yw.locator("[data-hidden-toggle]")).toHaveCount(0);
+  expect(asked).toEqual([]);
+});

@@ -166,7 +166,10 @@ interface HostConvs {
   state: "reading" | "ok" | "asleep" | "away";
   list: Conversation[];
   note?: string;
-  /** How its owner keeps Your work there (#2135), as it answered. */
+  /** How its owner keeps Your work there (#2135), as it answered; `keeps`:
+   * it answered so at all (an older daemon doesn't, and is never asked to
+   * keep it, nor is one that won't list them for the reader). */
+  keeps?: boolean;
   folded?: boolean;
   hidden?: string[];
 }
@@ -300,7 +303,7 @@ export function YourWork({
         .then(async (res) => {
           if (!res.ok) throw new Error(`couldn't list them (${res.status})`);
           const got = await res.json<{ conversations: Conversation[]; folded?: boolean; hidden?: string[] }>();
-          set({ host: h.host, state: "ok", list: got.conversations, folded: !!got.folded, hidden: got.hidden ?? [] });
+          set({ host: h.host, state: "ok", list: got.conversations, keeps: typeof got.folded === "boolean", folded: !!got.folded, hidden: got.hidden ?? [] });
         })
         .catch((e: Error) => {
           if (!multi && !on && gen === loads.current) setError(e.message);
@@ -370,6 +373,7 @@ export function YourWork({
   useEffect(() => on?.counted?.(counted), [counted]);
   // Folded when its machine says so; on the Overview, when any of them does.
   const folded = !dialog && !!hosts?.some((h) => h.state === "ok" && h.folded);
+  const keeps = (h: HostConvs) => h.state === "ok" && !!h.keeps;
 
   /** Keep a change to how Your work is kept on `host` (#2135); shown at
    * once, and put back as the machine has it if it can't keep it. */
@@ -386,9 +390,9 @@ export function YourWork({
       load();
     }
   };
-  /** Fold or open it on every machine it lists. */
+  /** Fold or open it on every machine it lists that keeps it. */
   const fold = (f: boolean) => {
-    for (const h of hosts ?? []) if (h.state === "ok") void keep(h.host, { folded: f }, (x) => ({ ...x, folded: f }));
+    for (const h of hosts ?? []) if (keeps(h)) void keep(h.host, { folded: f }, (x) => ({ ...x, folded: f }));
   };
   const hide = (host: string, cwd: string) => void keep(host, { hide: cwd }, (h) => ({ ...h, hidden: [...(h.hidden ?? []).filter((x) => x !== cwd), cwd] }));
   const unhide = (host: string, cwd: string) => void keep(host, { show: cwd }, (h) => ({ ...h, hidden: (h.hidden ?? []).filter((x) => x !== cwd) }));
@@ -580,7 +584,7 @@ export function YourWork({
                   <b class="yw-repo-name">{repoName(r.cwd)}</b>
                   <span class="yw-mono">{tilde(r.cwd, r.home)}</span>
                   {branch && <span class="yw-mono">⎇ {branch}</span>}
-                  {h.state === "ok" && (
+                  {keeps(h) && (
                     <IconButton
                       label="More"
                       class="secondary sq small yw-repo-tools"
@@ -739,8 +743,8 @@ export function YourWork({
       {on ? <h2>Conversations ({listed})</h2> : <b class="yw-repo-name">Conversations ({listed})</b>}
     </button>
   );
-  const foldButton = (
-    <IconButton label="Fold" class={on ? "secondary sq small k-needs-end" : "secondary sq small"} aria-expanded data-yw-fold disabled={!hosts?.some((h) => h.state === "ok")} onClick={() => fold(true)}>
+  const foldButton = !!hosts?.some(keeps) && (
+    <IconButton label="Fold" class={on ? "secondary sq small k-needs-end" : "secondary sq small"} aria-expanded data-yw-fold onClick={() => fold(true)}>
       <ChevronIcon open />
     </IconButton>
   );
