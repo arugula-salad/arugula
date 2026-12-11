@@ -734,6 +734,55 @@
       ],
       "type": "object"
     },
+    "CallSummaries": {
+      "description": "Control's answer to a [`CallSummariesAsk`].",
+      "properties": {
+        "calls": {
+          "default": [],
+          "description": "A ticket for each call to summarise now, as an `ended` batch's.",
+          "items": {
+            "$ref": "#/$defs/CallSummaryDue"
+          },
+          "type": "array"
+        },
+        "waiting": {
+          "description": "Rooms whose call this machine transcribed last that's still on\n(a worker or somebody is on it): ask again later.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "CallSummariesAsk": {
+      "description": "What [`agent_call_summaries`] asks for.",
+      "properties": {
+        "room": {
+          "description": "One room's call, by hand: its transcript posts after the room's\nlast summarised call, up to [`CallSummariesAsk::to`], and only for\na machine of the account that transcribed them. Without it, each\ncall this machine transcribed last that's over with no summary: no\nworker on it and nobody on it, its posts after the room's last\nsummarised call, lately; and each ticket of this machine's that ran\nout unused.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "description": "With `room`: its last transcript post to summarise. Without it, the\nroom's last.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "transcribing": {
+          "description": "The rooms whose calls this machine transcribes now. A lease of its\nin any other room, held for a while, is one it lost (it restarted,\nor its worker died unheard): control ends it, so that call is over\nonce nobody's on it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "CallSummary": {
       "description": "A call's summary as its machine posts it.",
       "properties": {
@@ -748,6 +797,22 @@
       "required": [
         "ticket",
         "summary"
+      ],
+      "type": "object"
+    },
+    "CallSummaryDue": {
+      "description": "One call of [`CallSummaries::calls`].",
+      "properties": {
+        "room": {
+          "type": "string"
+        },
+        "ticket": {
+          "$ref": "#/$defs/CallSummaryTicket"
+        }
+      },
+      "required": [
+        "room",
+        "ticket"
       ],
       "type": "object"
     },

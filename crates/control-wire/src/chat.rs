@@ -567,6 +567,68 @@ pub struct CallSummary {
     pub summary: ChatCallSummary,
 }
 
+/// `POST` a [`CallSummariesAsk`] (Arugula #2173): tickets for the calls
+/// that ended with no summary, because their machine restarted, their
+/// worker died or the machine updated mid-call, and so never sent an
+/// `ended` batch. Answered [`CallSummaries`]. Signed by the machine with
+/// its own credential.
+pub fn agent_call_summaries() -> String {
+    "/api/daemon/chat/call/summaries".to_owned()
+}
+
+/// What [`agent_call_summaries`] asks for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallSummariesAsk {
+    /// One room's call, by hand: its transcript posts after the room's
+    /// last summarised call, up to [`CallSummariesAsk::to`], and only for
+    /// a machine of the account that transcribed them. Without it, each
+    /// call this machine transcribed last that's over with no summary: no
+    /// worker on it and nobody on it, its posts after the room's last
+    /// summarised call, lately; and each ticket of this machine's that ran
+    /// out unused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub room: Option<String>,
+    /// With `room`: its last transcript post to summarise. Without it, the
+    /// room's last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub to: Option<i64>,
+    /// The rooms whose calls this machine transcribes now. A lease of its
+    /// in any other room, held for a while, is one it lost (it restarted,
+    /// or its worker died unheard): control ends it, so that call is over
+    /// once nobody's on it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub transcribing: Vec<String>,
+}
+
+/// Control's answer to a [`CallSummariesAsk`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallSummaries {
+    /// A ticket for each call to summarise now, as an `ended` batch's.
+    #[serde(default)]
+    pub calls: Vec<CallSummaryDue>,
+    /// Rooms whose call this machine transcribed last that's still on
+    /// (a worker or somebody is on it): ask again later.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub waiting: Vec<String>,
+}
+
+/// One call of [`CallSummaries::calls`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallSummaryDue {
+    pub room: String,
+    pub ticket: CallSummaryTicket,
+}
+
 /// A call's summary ([`SUMMARY_VIA`], Arugula #1923): `text` has the same
 /// as Markdown, for agents and anything that doesn't draw it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

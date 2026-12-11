@@ -9,12 +9,14 @@
 //! worker itself is tested by hand against a local LiveKit (its docs say
 //! how), and control's side in the cloud's `chat_calls_tests`. Turning the
 //! flag on or off lists or drops the ops without a reconnect (Arugula #2025).
+//! A call cut off by the daemon restarting gets its summary once it's back,
+//! and only once (Arugula #2173).
 
 use std::{
     os::unix::fs::PermissionsExt,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -44,7 +46,9 @@ struct Fake {
     /// How often the daemon dialled the relay.
     dials: Arc<AtomicUsize>,
     /// Only listen: never ask it to transcribe.
-    quiet: bool,
+    quiet: Arc<AtomicBool>,
+    /// What it asked of `call/summaries` (Arugula #2173).
+    catch_ups: Arc<Mutex<Vec<Value>>>,
 }
 
 async fn about(State(f): State<Fake>) -> Json<Value> {
@@ -63,7 +67,7 @@ async fn dial(State(f): State<Fake>, up: WebSocketUpgrade) -> Response {
             let knows =
                 v["t"] == "ops" && v["ops"].as_array().is_some_and(|o| o.iter().any(|x| x == "calls.transcribe"));
             f.said.lock().unwrap().push(v);
-            if knows && !f.quiet {
+            if knows && !f.quiet.load(Ordering::SeqCst) {
                 let ask = json!({ "t": "op", "id": "t1", "op": { "op": "calls.transcribe", "room": "ch_general",
                     "lease": "cwk_1", "hint": ["Jake"] } });
                 let _ = tx.send(Message::Text(ask.to_string().into())).await;
@@ -78,24 +82,46 @@ async fn token(State(f): State<Fake>, Path(room): Path<String>, Json(b): Json<Va
         "name": "Transcript · m", "expires_at": 1, "transcribed": true }))
 }
 
+/// The call's transcript, as control gives it with a summary's ticket.
+fn call_items() -> Vec<Value> {
+    let line = |n: u64, name: &str, text: &str| {
+        json!({ "kind": "line", "speaker": { "kind": "account", "id": name }, "name": name, "text": text,
+            "at": n * 1000, "end": n * 1000 + 500 })
+    };
+    let mut items = vec![
+        line(1, "Jake", "Ship it Thursday."),
+        line(2, "Ada", "So we decided to ship it Thursday."),
+        line(3, "Jake", "Ada, file an issue to write the release notes."),
+    ];
+    items.extend((4..12).map(|n| line(n, "Ada", "Right.")));
+    items
+}
+
 async fn transcript(State(f): State<Fake>, Path(room): Path<String>, Json(b): Json<Value>) -> Json<Value> {
     let ended = b["ended"] == true;
     f.batches.lock().unwrap().push((room, b));
     let mut posted = json!({ "seq": 1, "mentions": [], "unreached": [], "pushed": [] });
     if ended {
-        let line = |n: u64, name: &str, text: &str| {
-            json!({ "kind": "line", "speaker": { "kind": "account", "id": name }, "name": name, "text": text,
-                "at": n * 1000, "end": n * 1000 + 500 })
-        };
-        let mut items = vec![
-            line(1, "Jake", "Ship it Thursday."),
-            line(2, "Ada", "So we decided to ship it Thursday."),
-            line(3, "Jake", "Ada, file an issue to write the release notes."),
-        ];
-        items.extend((4..12).map(|n| line(n, "Ada", "Right.")));
-        posted["call_summary"] = json!({ "ticket": "cst_1", "from": 1, "to": 2, "items": items });
+        posted["call_summary"] = json!({ "ticket": "cst_1", "from": 1, "to": 2, "items": call_items() });
     }
     Json(posted)
+}
+
+/// `call/summaries` (Arugula #2173): a call in `ch_general` with posts and
+/// no summary is still on while the daemon transcribes it, and over once
+/// it doesn't. Its ticket is given every time, as control gives one again
+/// that ran out unused: the daemon mustn't summarise it twice.
+async fn catch_up(State(f): State<Fake>, Json(b): Json<Value>) -> Json<Value> {
+    f.catch_ups.lock().unwrap().push(b.clone());
+    let on = b["transcribing"].as_array().is_some_and(|r| r.iter().any(|r| r == "ch_general"));
+    if f.batches.lock().unwrap().is_empty() {
+        return Json(json!({ "calls": [] }));
+    }
+    if on {
+        return Json(json!({ "calls": [], "waiting": ["ch_general"] }));
+    }
+    Json(json!({ "calls": [{ "room": "ch_general",
+        "ticket": { "ticket": "cst_9", "from": 1, "to": 1, "items": call_items() } }] }))
 }
 
 async fn summary(State(f): State<Fake>, Path(room): Path<String>, Json(b): Json<Value>) -> Json<Value> {
@@ -115,6 +141,7 @@ fn serve(rt: &tokio::runtime::Runtime, f: Fake) -> String {
             .route("/api/daemon/chat/rooms/{room}/call/transcriber", post(token))
             .route("/api/daemon/chat/rooms/{room}/call/transcript", post(transcript))
             .route("/api/daemon/chat/rooms/{room}/call/summary", post(summary))
+            .route("/api/daemon/chat/call/summaries", post(catch_up))
             .with_state(f.clone());
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = format!("http://{}", l.local_addr().unwrap());
@@ -136,6 +163,12 @@ fn enroll(state: &std::path::Path, control: &str) {
 /// A `uv` that is the worker: it keeps the join it was told, hears a line
 /// and a pause, and leaves.
 fn uv(dir: &std::path::Path) -> String {
+    uv_saying(dir, "sleep 1\necho '{\"type\":\"leaving\",\"why\":\"empty\"}'")
+}
+
+/// A `uv` that is the worker, which hears a line and a pause and then
+/// does `then`.
+fn uv_saying(dir: &std::path::Path, then: &str) -> String {
     std::fs::create_dir_all(dir).unwrap();
     let uv = dir.join("uv");
     let script = format!(
@@ -146,10 +179,10 @@ echo '{{"type":"joined"}}'
 echo '{{"type":"people","people":[]}}'
 echo '{{"type":"item","item":{{"kind":"line","speaker":{{"kind":"account","id":"a1"}},"name":"Jake","text":"Ship it Thursday.","at":1,"end":2}}}}'
 echo '{{"type":"item","item":{{"kind":"paused","by":{{"kind":"account","id":"a1"}},"name":"Jake","at":3}}}}'
-sleep 1
-echo '{{"type":"leaving","why":"empty"}}'
+{}
 "#,
-        dir.display()
+        dir.display(),
+        then
     );
     std::fs::write(&uv, script).unwrap();
     std::fs::set_permissions(&uv, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -232,7 +265,7 @@ fn a_machine_transcribes_a_call_when_control_asks() {
 #[test]
 fn turning_the_flag_on_and_off_tells_control_without_a_reconnect() {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    let f = Fake { quiet: true, ..Fake::default() };
+    let f = Fake { quiet: Arc::new(AtomicBool::new(true)), ..Fake::default() };
     let url = serve(&rt, f.clone());
     let mut d = arugulad!("callopsflag")
         .no_provider()
@@ -266,4 +299,60 @@ fn turning_the_flag_on_and_off_tells_control_without_a_reconnect() {
 
     assert_eq!(lists(), [false, true, false], "sent only when it changed");
     assert_eq!(f.dials.load(Ordering::SeqCst), 1, "one connection throughout");
+}
+
+/// Arugula #2173: the daemon restarts mid-call (an update, say), so its
+/// worker never says the call ended and no summary is asked for. Once it's
+/// back it asks control for the calls it transcribed that ended with none,
+/// and posts that one's summary; started again, it posts none.
+#[test]
+fn a_call_cut_off_by_a_restart_gets_one_summary_after() {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let f = Fake::default();
+    let url = serve(&rt, f.clone());
+    let mut d = arugulad!("callcatchup")
+        .no_provider()
+        .no_tailscale()
+        .args(["--direct-url", "http://127.0.0.1:0"])
+        .wait_secs(30)
+        .start();
+    d.stop();
+    let bin = d.state.join("bin");
+    // The worker hears a line and a pause, then stays on the call.
+    d.set_env("PATH", uv_saying(&bin, "sleep 30"));
+    d.set_env("ARUGULA_TRANSCRIBER_STT", "fake");
+    d.set_env("ARUGULA_SUMMARY_LLM", "fake");
+    d.set_env("ARUGULA_CALL_SUMMARIES_AFTER_MS", "200");
+    arugula_proto::flags::set(&d.state, arugula_proto::flags::CALL_TRANSCRIBER, true).unwrap();
+    enroll(&d.state, &url);
+    d.start();
+
+    // Mid-call: it posted what it heard, and its call is still on.
+    d.wait_for("its first batch", || !f.batches.lock().unwrap().is_empty());
+    d.stop();
+    let batches = f.batches.lock().unwrap().clone();
+    assert!(batches.iter().all(|(_, b)| b["last"] != true), "it never said it left: {batches:?}");
+    assert!(f.summaries.lock().unwrap().is_empty());
+
+    // Back, and not asked to transcribe again: it asks for what it missed,
+    // transcribing nothing now, and posts the call's summary under its ticket.
+    f.quiet.store(true, Ordering::SeqCst);
+    let asked = f.catch_ups.lock().unwrap().len();
+    d.start();
+    d.wait_for("its summary", || !f.summaries.lock().unwrap().is_empty());
+    let ups = f.catch_ups.lock().unwrap().clone();
+    assert_eq!(ups[asked..].first(), Some(&json!({})), "{ups:?}");
+    let (room, posted) = f.summaries.lock().unwrap()[0].clone();
+    assert_eq!(room, "ch_general");
+    assert_eq!(posted["ticket"], "cst_9");
+    assert_eq!(posted["summary"]["people"], json!(["Jake", "Ada"]));
+
+    // Started again, control gives the same call's ticket: summarised here
+    // already, it posts nothing.
+    d.stop();
+    let asked = f.catch_ups.lock().unwrap().len();
+    d.start();
+    d.wait_for("it asks again", || f.catch_ups.lock().unwrap().len() > asked);
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert_eq!(f.summaries.lock().unwrap().len(), 1, "one summary, whatever control gives");
 }

@@ -21,6 +21,7 @@ pub mod ask;
 pub mod block_kind;
 pub mod block_patch;
 pub mod block_wire;
+pub mod calls;
 pub mod characters;
 pub mod claude_policy;
 pub mod dirs;

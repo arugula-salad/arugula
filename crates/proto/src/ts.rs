@@ -92,6 +92,9 @@ fn generate() -> String {
     // page when an account is signed in.
     c.visit::<crate::feedback::FeedbackSendRequest>();
     c.visit::<crate::feedback::FeedbackSent>();
+    // A call's summary run again by hand (Arugula #2173).
+    c.visit::<crate::calls::CallSummariseRequest>();
+    c.visit::<crate::calls::CallSummarised>();
     {
         use arugula_control_wire::feedback::*;
         c.visit::<FeedbackSubmit>();

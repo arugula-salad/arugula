@@ -116,32 +116,42 @@ const MADE_HEADING: &str = "Done while the call ran:";
 /// The line before what was tracked apart from the call, in the prompt.
 const TRACKED_HEADING: &str = "Tracked already, apart from the call:";
 
+/// What came of [`summarise`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Summarised {
+    /// Posted, as this message in the room.
+    Posted(i64),
+    /// Too short to summarise: nothing to post.
+    TooShort,
+    /// The model failed, or control refused the post: the log says why.
+    Failed(String),
+}
+
 /// Summarise the call `ticket` covers and post it to `room`: nothing when
 /// it's too short to summarise or the model fails, which the log says.
-pub async fn summarise(app: &App, room: &str, ticket: CallSummaryTicket) {
+pub async fn summarise(app: &App, room: &str, ticket: CallSummaryTicket) -> Summarised {
     let Some(call) = Call::of(&ticket.items) else {
         tracing::info!("call in {room}: too short to summarise");
-        return;
+        return Summarised::TooShort;
     };
     let llm = Llm::pick();
     let made = &ticket.made[..ticket.made.len().min(MAX_MADE)];
     let tracked = &ticket.tracked[..ticket.tracked.len().min(MAX_TRACKED)];
     let seen = Seen { made, tracked, todos: ticket.todos };
+    let failed = |why: String| {
+        tracing::warn!("call in {room}: no summary: {why}");
+        Summarised::Failed(why)
+    };
     let said = match tokio::time::timeout(LLM_TIME, llm.ask(&call.prompt(&seen), seen.todos)).await {
         Ok(Ok(said)) => said,
-        Ok(Err(e)) => {
-            tracing::warn!("call in {room}: no summary: the model ({}): {e}", llm.name());
-            return;
-        }
-        Err(_) => {
-            tracing::warn!("call in {room}: no summary: the model ({}) took too long", llm.name());
-            return;
-        }
+        Ok(Err(e)) => return failed(format!("the model ({}): {e}", llm.name())),
+        Err(_) => return failed(format!("the model ({}) took too long", llm.name())),
     };
     let summary = call.summary(said, &seen);
     let body = serde_json::to_value(CallSummary { ticket: ticket.ticket, summary }).unwrap_or_default();
-    if let Err(e) = app.control.cloud(reqwest::Method::POST, &agent_room_call_summary(room), Some(&body)).await {
-        tracing::warn!("call in {room}: posting its summary: {e:?}");
+    match app.control.cloud(reqwest::Method::POST, &agent_room_call_summary(room), Some(&body)).await {
+        Ok(posted) => Summarised::Posted(posted["seq"].as_i64().unwrap_or_default()),
+        Err(e) => failed(format!("posting it: {e:?}")),
     }
 }
 
