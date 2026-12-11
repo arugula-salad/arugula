@@ -1389,6 +1389,12 @@ pub struct NewBoard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub lead_conversation: Option<String>,
+    /// Whether `lead_session` runs in an agent block (Arugula #2139): its
+    /// lead is then a room of its owner's `lead` character
+    /// ([`BoardView::lead_character`]). A terminal's session isn't.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub lead_block: bool,
 }
 
 /// `POST` to [`AGENT_BOARD_LEAD`]: the calling session takes the board's
@@ -1415,6 +1421,39 @@ pub struct LeadBoard {
     pub conversation: Option<String>,
     #[serde(default)]
     pub release: bool,
+    /// Whether the calling session runs in an agent block (Arugula #2139):
+    /// its lead is then a room of its owner's `lead` character
+    /// ([`BoardView::lead_character`]). A terminal's session isn't, and
+    /// a release names none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub block: bool,
+}
+
+/// The character a board's lead is a room of (Arugula #2139): its owner's
+/// `lead` character in the board's zone, with the board's channel as one of
+/// its rooms (never its home), under the lead's session. A call in that
+/// channel can bring it on, as it does a chief of staff, and its talker's
+/// credential is minted by the lead's machine. It moves with the lead, and
+/// goes with a release or the board's close.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct LeadCharacter {
+    /// `chr_…`.
+    pub id: String,
+    /// Its template's word: `lead`.
+    pub template: String,
+    /// The board's zone: its project's owner, `team:…` or `account:…`.
+    pub zone: String,
+    /// The board's project.
+    pub project: String,
+    /// The board's channel (`ob_…`): the character's room.
+    pub room: String,
+    /// Its session's name there: the lead's.
+    pub session: String,
+    /// Its owner's pick of its voice, if any; none for its template's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
 }
 
 /// Where an item is in its own life, the same words for every source
@@ -2820,6 +2859,13 @@ pub struct BoardView {
     /// which the rows' [`Row::live_in`] name. Empty when nothing is known.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub environments: Vec<LiveEnvironment>,
+    /// In the answer to an agent block's session taking the lead
+    /// (`lead_board`, or `create_board` with a lead): the character it is a
+    /// room of now (Arugula #2139). None anywhere else, for a lead that
+    /// isn't an agent block's, or from a server before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub lead_character: Option<LeadCharacter>,
 }
 
 /// [`BOARD_ENTRIES`]' body. Without `id` it adds a row, last (`entry` is
@@ -3779,6 +3825,7 @@ mod tests {
             grant: None,
             rooms: None,
             environments: vec![],
+            lead_character: None,
         }
     }
 

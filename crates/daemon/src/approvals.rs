@@ -569,17 +569,22 @@ async fn lead_running(
     let mut found = None;
     for (pane, n) in &named {
         let block = app.mux.api(|r| Api::Block(*pane, r)).await.flatten();
-        let stopped = block.is_some_and(|b| matches!(b.state()["status"].as_str(), Some("exited" | "stopped")));
+        let stopped =
+            block.as_ref().is_some_and(|b| matches!(b.state()["status"].as_str(), Some("exited" | "stopped")));
         if !stopped {
-            found = Some((*pane, n.clone()));
+            // An agent block's lead is a room of its owner's `lead`
+            // character (Arugula #2139); a terminal's isn't.
+            let agent = block.is_some_and(|b| b.kind() == arugula_proto::BlockType::Agent);
+            found = Some((*pane, n.clone(), agent));
             break;
         }
     }
-    let Some((pane, session)) = found else {
+    let Some((pane, session, agent)) = found else {
         return Err(format!("{name} isn't running on {machine}, so it doesn't lead the board"));
     };
     let conversation = crate::agent_mentions::conversation(app, pane).await;
-    let lead = LeadBoard { session: Some(session.clone()), pane: Some(pane), conversation, release: false };
+    let lead =
+        LeadBoard { session: Some(session.clone()), pane: Some(pane), conversation, release: false, block: agent };
     let body = serde_json::to_value(lead).unwrap_or_default();
     if let Err(why) = app.control.cloud(Method::POST, &agent_board_lead(board), Some(&body)).await {
         return Err(format!("{session} on {machine} doesn't lead the board: {why}"));

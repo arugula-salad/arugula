@@ -1109,6 +1109,17 @@
           },
           "type": "array"
         },
+        "lead_character": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LeadCharacter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "In the answer to an agent block's session taking the lead\n(`lead_board`, or `create_board` with a lead): the character it is a\nroom of now (Arugula #2139). None anywhere else, for a lead that\nisn't an agent block's, or from a server before it."
+        },
         "order": {
           "description": "Every row (`row_…`) as the board stores them: by group, in the\ngroups' order, then by position inside each, those with no group\nlast. A move that names the order it read (`seen`) names a group's\nrows from here.",
           "items": {
@@ -1548,6 +1559,10 @@
     "LeadBoard": {
       "description": "`POST` to [`AGENT_BOARD_LEAD`]: the calling session takes the board's\nlead (`session`, its name on its machine), or with `release` the lead is\ncleared, by the machine of the session that leads or by a person.",
       "properties": {
+        "block": {
+          "description": "Whether the calling session runs in an agent block (Arugula #2139):\nits lead is then a room of its owner's `lead` character\n([`BoardView::lead_character`]). A terminal's session isn't, and\na release names none.",
+          "type": "boolean"
+        },
         "conversation": {
           "description": "The id of the calling session's Claude Code conversation (Arugula\n#1563): the lead is told by it, whatever the session is called then,\nand is gone when no pane holds it. Left out with `release`, or when\nthe session has none (a terminal whose hooks were never heard).",
           "type": [
@@ -1575,6 +1590,51 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "LeadCharacter": {
+      "description": "The character a board's lead is a room of (Arugula #2139): its owner's\n`lead` character in the board's zone, with the board's channel as one of\nits rooms (never its home), under the lead's session. A call in that\nchannel can bring it on, as it does a chief of staff, and its talker's\ncredential is minted by the lead's machine. It moves with the lead, and\ngoes with a release or the board's close.",
+      "properties": {
+        "id": {
+          "description": "`chr_…`.",
+          "type": "string"
+        },
+        "project": {
+          "description": "The board's project.",
+          "type": "string"
+        },
+        "room": {
+          "description": "The board's channel (`ob_…`): the character's room.",
+          "type": "string"
+        },
+        "session": {
+          "description": "Its session's name there: the lead's.",
+          "type": "string"
+        },
+        "template": {
+          "description": "Its template's word: `lead`.",
+          "type": "string"
+        },
+        "voice": {
+          "description": "Its owner's pick of its voice, if any; none for its template's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zone": {
+          "description": "The board's zone: its project's owner, `team:…` or `account:…`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "template",
+        "zone",
+        "project",
+        "room",
+        "session"
+      ],
       "type": "object"
     },
     "LeadReach": {
@@ -2481,6 +2541,10 @@
             "string",
             "null"
           ]
+        },
+        "lead_block": {
+          "description": "Whether `lead_session` runs in an agent block (Arugula #2139): its\nlead is then a room of its owner's `lead` character\n([`BoardView::lead_character`]). A terminal's session isn't.",
+          "type": "boolean"
         },
         "lead_conversation": {
           "description": "The id of `lead_session`'s Claude Code conversation (Arugula #1563):\nits lead is told by it, whatever the session is called then.",
