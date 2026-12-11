@@ -30,6 +30,8 @@ Each participant's track is heard on its own (one listener per track):
 silero finds the turns (a line at each half-second pause), and Whisper
 `small.en` transcribes each, with the call's names as a hint (mlx-whisper
 on an Apple GPU, faster-whisper on a CPU elsewhere). Audio is kept in memory for one turn and never written.
+A person on two joins (a laptop and a phone, two tabs) is heard on each,
+and a turn of theirs is kept once (`repeat`, #2148).
 What Whisper makes of laughter and noise (#2061) is dropped before it's a
 line, by its own scores and the text's shape (`junk`), and logged without
 its words; so is a stock phrase it makes of a click ("thank you", #2093)
@@ -130,6 +132,10 @@ PHRASE_NO_SPEECH = 0.25
 PHRASE_LOGPROB = -0.8
 PHRASE_SPEECH_S = 0.25  # the VAD's speech in the turn, padding aside
 PHRASE_QUIET_DB = -50.0  # its loudest 100 ms (said at -20 dB: -40)
+# One person on two joins (a laptop and a phone, two tabs) is heard on each
+# join's microphone (#2148): a turn of theirs that shares more than this of
+# the shorter one with a turn of theirs already heard is that turn again.
+REPEAT_OVERLAP = 0.5
 
 
 def _norm(text):
@@ -177,6 +183,19 @@ def junk(seg, hint="", turn=None):
         if turn.get("loud_db") is not None and turn["loud_db"] < PHRASE_QUIET_DB:
             return f"a stock phrase, quiet ({turn['loud_db']:.0f} dB)"
     return None
+
+
+def repeat(heard, who, at, end):
+    """Whether `who`'s turn from `at` to `end` (ms) is one of theirs
+    already in `heard` (who to their last turns), heard on another of
+    their joins: a person says one thing at a time. If not, it's kept."""
+    mine = heard.setdefault(who, [])
+    for a, e in mine:
+        if min(e, end) - max(a, at) > REPEAT_OVERLAP * min(e - a, end - at):
+            return True
+    mine.append((at, end))
+    del mine[:-8]
+    return False
 
 
 def heard(segs, hint="", turn=None):
@@ -291,6 +310,7 @@ class Transcriber:
         self.paused = paused
         self.listening = set()  # track sids: one listener each
         self.turns = asyncio.Queue()  # (who, name, pcm, at, end, track sid, measure), in the order they ended
+        self.heard = {}  # (kind, id) to their last turns' (at, end): `repeat`
         self.segment = 0
         self.busy = False  # a turn is being transcribed
         self.talker = None  # a character's talker, when one is on
@@ -414,6 +434,12 @@ class Transcriber:
                 continue
             end = now_ms() - int(ev.silence_duration * 1000)
             at = end - int(len(pcm) * 1000 / SR)
+            speaker = whose(participant)
+            if repeat(self.heard, (speaker["kind"], speaker["id"]), at, end):
+                # Heard on their other join already: one line (#2148).
+                if self.talker:
+                    self.talker.dropped(who)
+                continue
             self.turns.put_nowait((whose(participant), participant.name, pcm, at, end, track.sid, measure(pcm, ev)))
             if self.talker:
                 self.talker.queued(who)  # its turn waits for this line
@@ -694,6 +720,21 @@ def _tests():
     click = {"speech_s": 0.12, "loud_db": -30.0}
     both = [seg(" So the deploy went fine.", 0.01, -0.2, 0.8), seg(" Thank you.", 0.02, -0.2, 0.56)]
     assert heard(both, hint, click) == "So the deploy went fine. Thank you.", heard(both, hint, click)
+
+    # Aaron's call of 2026-12-11 (#2148): on two joins, each of his turns
+    # came on both, a few ms apart, and was posted twice.
+    kept = {}
+    aaron, jake = ("account", "a"), ("account", "j")
+    assert not repeat(kept, aaron, 1000, 4000)
+    assert repeat(kept, aaron, 1030, 4060), "the same turn on his other join"
+    assert repeat(kept, aaron, 980, 3900)
+    assert not repeat(kept, jake, 1500, 3500), "someone else talking over him"
+    assert not repeat(kept, aaron, 4200, 6000), "his next turn"
+    # One join cut it in two, the other heard it whole: the parts are kept.
+    assert not repeat(kept, aaron, 7000, 8000)
+    assert repeat(kept, aaron, 7000, 9500), "the whole, after its first part"
+    assert not repeat(kept, aaron, 8600, 9500), "its second part"
+    assert not repeat(kept, aaron, 9400, 11000), "a little overlap is the next turn"
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["eou"]:
