@@ -892,7 +892,8 @@ macos cmd="tools" *args:
 # binaries.yml's gate on pull requests that change CI (#304); that release,
 # signing and deploy secrets are read only through environments, what ships
 # compiles without the shared cache, and actions are pinned;
-# scripts/ci-velocity's merge queue numbers;
+# scripts/ci-velocity's merge queue numbers; scripts/ci-apt-sources setting
+# aside the runners' third-party apt sources (#2183);
 # and last the flaky tests' quarantine (`just quarantine`), which fails
 # when an entry is past its `until`. Also the nvim key tips' `:help` tags,
 # against a real nvim when there is one (`just nvim-tips-check`).
@@ -905,6 +906,7 @@ test-scripts:
     scripts/tests/ci-auto-revert.sh
     scripts/tests/flaky-quarantine.sh
     scripts/tests/ci-velocity.sh
+    scripts/tests/ci-apt-sources.sh
     scripts/tests/capabilities.sh
     scripts/tests/data-model-check.sh
     scripts/tests/crate-boundary.sh
