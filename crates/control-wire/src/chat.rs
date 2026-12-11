@@ -477,6 +477,12 @@ pub struct CallSummaryTicket {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<CallMade>>"))]
     pub tracked: Vec<CallMade>,
+    /// Control takes [`CallProposalKind::Todo`] proposals (Arugula #2133).
+    /// Without it (an older control, which refuses the kind), a machine
+    /// sends none: what would be one goes as an open question.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub todos: bool,
 }
 
 /// What a [`CallMade`] is.
@@ -630,6 +636,11 @@ pub enum CallProposalKind {
     /// A board ask on the row of the issue whose thread the room is: a
     /// decision put to a person.
     Ask,
+    /// Something only one person on the call can do, themselves, outside
+    /// Arugula (Arugula #2133): a to-do in their Needs you, which only
+    /// they make. Its [`CallProposal::person`] says whose. Control serves
+    /// none to a machine: an older one can't read the kind.
+    Todo,
 }
 
 /// Something said on a call that should be done (Arugula #1923): a
@@ -659,6 +670,12 @@ pub struct CallProposal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub said_by: Option<String>,
+    /// A to-do's person (Arugula #2133): the account on the call it's
+    /// for, the one speaker the machine found named `who`. Control keeps it
+    /// only when they spoke on the call; only they may make it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub person: Option<String>,
     /// When, in ms since the epoch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -790,11 +807,16 @@ pub fn summary_text(s: &ChatCallSummary) -> String {
         s.proposals
             .iter()
             .map(|p| {
-                let kind = match p.kind {
-                    CallProposalKind::Issue => "Issue",
-                    CallProposalKind::Ask => "Ask",
+                let kind = match (p.kind, p.who.as_deref()) {
+                    (CallProposalKind::Issue, _) => "Issue".to_owned(),
+                    (CallProposalKind::Ask, _) => "Ask".to_owned(),
+                    (CallProposalKind::Todo, Some(who)) => format!("To-do for {}", who.trim()),
+                    (CallProposalKind::Todo, None) => "To-do".to_owned(),
                 };
                 match p.done.as_ref().filter(|d| d.already) {
+                    Some(_) if p.kind == CallProposalKind::Todo => {
+                        format!("{kind}: {} (already a to-do)", p.title.trim())
+                    }
                     Some(CallProposalDone { item: Some(item), tracked: true, .. }) => {
                         format!("{kind}: {} (already tracked: {item})", p.title.trim())
                     }
@@ -815,6 +837,7 @@ pub fn already_word(kind: CallProposalKind) -> &'static str {
     match kind {
         CallProposalKind::Issue => "filed as",
         CallProposalKind::Ask => "asked on",
+        CallProposalKind::Todo => "added as",
     }
 }
 
@@ -3169,6 +3192,40 @@ mod tests {
         assert_eq!(
             summary_text(&s),
             "**Call summary**\n\n**Decided**\n\n- Gantries stay their own mod. (#224)\n\n**Open questions**\n\n- Gantry drills on Fulgora? (asked on #230)\n\n**Proposed**\n\n- Issue: Research freight gantries (already tracked: #224)"
+        );
+    }
+
+    /// A to-do for one person on the call (Arugula #2133) goes by its kind,
+    /// with its person's account, and a ticket says whether control takes
+    /// one; an older control's says nothing.
+    #[test]
+    fn a_call_summary_proposes_a_to_do() {
+        use super::{
+            CallProposal, CallProposalDone, CallProposalKind, CallSummaryTicket, ChatCallSummary, summary_text,
+        };
+        let t: CallSummaryTicket = serde_json::from_value(json!({ "ticket": "cst_1", "from": 1, "to": 2 })).unwrap();
+        assert!(!t.todos, "an older control takes none");
+        let v = serde_json::to_value(CallSummaryTicket { todos: true, ..t }).unwrap();
+        assert_eq!(v["todos"], true);
+        let todo = CallProposal {
+            id: "p1".into(),
+            kind: CallProposalKind::Todo,
+            title: "Share the design docs".into(),
+            who: Some("Aaron".into()),
+            person: Some("acct_a".into()),
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&todo).unwrap();
+        assert_eq!((&v["kind"], &v["person"]), (&json!("todo"), &json!("acct_a")));
+        assert_eq!(serde_json::from_value::<CallProposal>(v).unwrap(), todo);
+        let done = CallProposalDone { made: true, already: true, ..Default::default() };
+        let s = ChatCallSummary {
+            proposals: vec![todo.clone(), CallProposal { id: "p2".into(), done: Some(done), ..todo }],
+            ..Default::default()
+        };
+        assert_eq!(
+            summary_text(&s),
+            "**Call summary**\n\n**Proposed**\n\n- To-do for Aaron: Share the design docs\n- To-do for Aaron: Share the design docs (already a to-do)"
         );
     }
 

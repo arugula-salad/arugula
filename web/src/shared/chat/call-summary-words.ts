@@ -18,9 +18,11 @@ export function summaryHeading(s: ChatCallSummary): string {
 }
 
 /** What a proposal's make button says: an issue names the project it
- * goes in, when control said (Arugula #2067): "Make this issue in Arugula". */
+ * goes in, when control said (Arugula #2067): "Make this issue in Arugula".
+ * A to-do (#2133) goes in the reader's own Needs you. */
 export function makeLabel(p: Pick<CallProposal, "kind">, filesIn?: CallProject | null): string {
   if (p.kind === "ask") return "Make this ask";
+  if (p.kind === "todo") return "Add to my to-dos";
   return filesIn?.name ? `Make this issue in ${filesIn.name}` : "Make this issue";
 }
 
@@ -29,18 +31,38 @@ export function makeLabel(p: Pick<CallProposal, "kind">, filesIn?: CallProject |
  * ask only in an issue's thread, as before. */
 export function makes(p: Pick<CallProposal, "kind" | "makes">, room: Pick<ChatRoom, "kind" | "target">): boolean {
   if (p.makes != null) return p.makes;
+  if (p.kind === "todo") return false;
   return p.kind !== "ask" || (room.kind === "object" && !!room.target?.startsWith("iss_"));
 }
 
 /** What a proposal that was there already says (Arugula #2060): done
  * during the call, or found when someone clicked Make. "Filed as #2058",
  * "Asked on #2057"; tracked apart from the call (#2127), "Already tracked:
- * #224"; null when it wasn't. */
+ * #224"; a to-do its person has open already (#2133), "Already a to-do";
+ * null when it wasn't. */
 export function alreadyLine(p: Pick<CallProposal, "kind" | "done">): string | null {
   const d = p.done;
+  if (p.kind === "todo" && d?.already && d.made) return "Already a to-do";
   if (!d?.already || !d.made || !d.item) return null;
   if (d.tracked) return `Already tracked: ${d.item}`;
   return `${p.kind === "ask" ? "Asked on" : "Filed as"} ${d.item}`;
+}
+
+/** What a to-do proposal says once made (Arugula #2133): "Added to your
+ * to-dos" for its person, "Added to Ada's to-dos" for anyone else. */
+export function todoReceipt(p: Pick<CallProposal, "kind" | "done" | "who">, mine: boolean): string | null {
+  if (p.kind !== "todo" || !p.done?.made || p.done.already) return null;
+  if (mine) return "Added to your to-dos";
+  const name = p.done.name || p.who;
+  return name ? `Added to ${name}'s to-dos` : "Added to their to-dos";
+}
+
+/** Who a proposal is for, as its row's meta says: "ask Bo", "issue",
+ * "to-do for Ada". */
+export function proposalMeta(p: Pick<CallProposal, "kind" | "who">): string {
+  if (p.kind === "ask") return p.who ? `ask ${p.who}` : "ask";
+  if (p.kind === "todo") return p.who ? `to-do for ${p.who}` : "to-do";
+  return "issue";
 }
 
 /** What a point's link says before it (Arugula #2127): a decision just

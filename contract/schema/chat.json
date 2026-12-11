@@ -569,6 +569,13 @@
           },
           "type": "array"
         },
+        "person": {
+          "description": "A to-do's person (Arugula #2133): the account on the call it's\nfor, the one speaker the machine found named `who`. Control keeps it\nonly when they spoke on the call; only they may make it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "said_by": {
           "description": "Who said it should be done, by name.",
           "type": [
@@ -678,6 +685,11 @@
           "const": "ask",
           "description": "A board ask on the row of the issue whose thread the room is: a\ndecision put to a person.",
           "type": "string"
+        },
+        {
+          "const": "todo",
+          "description": "Something only one person on the call can do, themselves, outside\nArugula (Arugula #2133): a to-do in their Needs you, which only\nthey make. Its [`CallProposal::person`] says whose. Control serves\nnone to a machine: an older one can't read the kind.",
+          "type": "string"
         }
       ]
     },
@@ -744,6 +756,10 @@
         "to": {
           "format": "int64",
           "type": "integer"
+        },
+        "todos": {
+          "description": "Control takes [`CallProposalKind::Todo`] proposals (Arugula #2133).\nWithout it (an older control, which refuses the kind), a machine\nsends none: what would be one goes as an open question.",
+          "type": "boolean"
         },
         "tracked": {
           "description": "What was tracked already, apart from the call (Arugula #2127): the\nopen issues on the boards of the projects the call's work went to,\nthe open asks on their rows, and the issues closed there lately, so\nthe summary marks a proposal as already tracked instead of\nproposing it again. Only [`CallMadeKind::Issue`] and\n[`CallMadeKind::Ask`].",

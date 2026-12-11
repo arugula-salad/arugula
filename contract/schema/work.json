@@ -1296,6 +1296,13 @@
           },
           "type": "array"
         },
+        "person": {
+          "description": "A to-do's person (Arugula #2133): the account on the call it's\nfor, the one speaker the machine found named `who`. Control keeps it\nonly when they spoke on the call; only they may make it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "said_by": {
           "description": "Who said it should be done, by name.",
           "type": [
@@ -1384,6 +1391,11 @@
         {
           "const": "ask",
           "description": "A board ask on the row of the issue whose thread the room is: a\ndecision put to a person.",
+          "type": "string"
+        },
+        {
+          "const": "todo",
+          "description": "Something only one person on the call can do, themselves, outside\nArugula (Arugula #2133): a to-do in their Needs you, which only\nthey make. Its [`CallProposal::person`] says whose. Control serves\nnone to a machine: an older one can't read the kind.",
           "type": "string"
         }
       ]

@@ -3,7 +3,8 @@
 // drawn from its `summary` in place of its Markdown. What was decided and
 // what's still open, as lists; what someone said should be done, as a row
 // each, with "Make this issue in Arugula" (or, in an issue's thread, "Make
-// this ask", whom to ask filled in from the call) and "Dismiss". One the
+// this ask", whom to ask filled in from the call; a to-do, Arugula #2133,
+// "Add to my to-dos" for its person alone) and "Dismiss". One the
 // reader can't make (no project to file in, no row to ask on, or no right
 // to write there: control says, Arugula #2067) is plain text, with no
 // buttons. A click writes as
@@ -28,7 +29,7 @@ import { TextField } from "../kit/field";
 import { receiptLine } from "../kit/need-row";
 import { Time } from "../ui/time";
 import { chat } from "../chat-store";
-import { alreadyLine, makeLabel, makes, pointLinkWords, summaryHeading } from "./call-summary-words";
+import { alreadyLine, makeLabel, makes, pointLinkWords, proposalMeta, summaryHeading, todoReceipt } from "./call-summary-words";
 
 /** A made or dismissed proposal's receipt, from where the reader stands. */
 export function proposalReceipt(p: CallProposal, me: (account: string) => boolean): string | null {
@@ -36,6 +37,8 @@ export function proposalReceipt(p: CallProposal, me: (account: string) => boolea
   if (!d) return null;
   const already = alreadyLine(p);
   if (already) return already;
+  const todo = todoReceipt(p, me(d.by));
+  if (todo) return todo;
   const by = me(d.by) ? "you" : d.name || "someone";
   return receiptLine({ what: d.made ? "Made" : "Dismissed", by, at: "", note: d.made ? d.item ?? undefined : undefined });
 }
@@ -73,7 +76,7 @@ function Proposal({ room, seq, p: given, filesIn }: { room: ChatRoom; seq: numbe
     }
   };
   const receipt = proposalReceipt(now, (a) => a === chat.me);
-  const meta = [now.kind === "ask" ? (now.who ? `ask ${now.who}` : "ask") : "issue", ...(now.said_by ? [`said by ${now.said_by}`] : [])];
+  const meta = [proposalMeta(now), ...(now.said_by ? [`said by ${now.said_by}`] : [])];
   if (receipt) {
     return (
       <Row
