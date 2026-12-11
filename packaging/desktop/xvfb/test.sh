@@ -91,6 +91,7 @@ port=$(grep -o '"port": *[0-9]*' "$work/control.log" | head -1 | grep -o '[0-9]*
 done_page=$(python3 -c 'import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1]).read().decode())' \
   "http://127.0.0.1:$port/arugula-signin?ticket=t1&grant=$zeros") || fail "the loopback port didn't take the grant"
 grep -q 'href="arugula://signed-in"' <<<"$done_page" || fail "the browser's last page doesn't lead back to the app: $done_page"
+grep -q "Head back to Arugula." <<<"$done_page" || fail "the browser's last page doesn't say so: $done_page"
 echo "ok: the grant's answer is the page back to the app"
 
 # 4. Left.

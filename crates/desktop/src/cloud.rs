@@ -717,7 +717,7 @@ const DONE_PAGE: &str = r#"<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Signed in · Arugula</title>
+<title>You're in · Arugula</title>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #06080d; color: #e6ebf4; font: 15px/1.5 system-ui, sans-serif; }
@@ -730,9 +730,9 @@ const DONE_PAGE: &str = r#"<!doctype html>
 </head>
 <body>
 <main>
-  <h1>Signed in</h1>
-  <p>The Arugula app has it. Switching you back…</p>
-  <a class="go" href="arugula://signed-in" data-back>Back to the app</a>
+  <h1>You're in</h1>
+  <p>Head back to Arugula.</p>
+  <a class="go" href="arugula://signed-in" data-back>Open Arugula</a>
   <p class="dim">You can close this tab.</p>
 </main>
 <script>location.href = "arugula://signed-in";</script>
@@ -905,7 +905,8 @@ mod tests {
     fn the_browsers_last_page_leads_back_to_the_app() {
         assert!(DONE_PAGE.contains(r#"location.href = "arugula://signed-in""#));
         assert!(DONE_PAGE.contains(r#"href="arugula://signed-in""#));
-        assert!(DONE_PAGE.contains("Back to the app"));
+        assert!(DONE_PAGE.contains("Head back to Arugula."));
+        assert!(DONE_PAGE.contains("Open Arugula</a>"));
         assert_eq!(crate::links::parse("arugula://signed-in"), Some(crate::links::Link::SignedIn));
     }
 
