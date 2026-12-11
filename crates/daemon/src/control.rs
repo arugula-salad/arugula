@@ -105,12 +105,17 @@ pub const REFRESH_WAIT: Duration = Duration::from_secs(10);
 /// What this daemon tells control it understands, so control offers only
 /// what every daemon checking a team can take (presigned invites' rosters,
 /// an owner the desktop app made, DK7; a move on control's word, aru-141,
-/// Arugula #1004: `controls-moves`).
+/// Arugula #1004: `controls-moves`; a board lead's talker on a call,
+/// Arugula #2140: `lead-talker`).
 /// `ARUGULA_FEATURES` says otherwise (tests play an older daemon with "").
 /// (`chat-import`, M124, went with the import, native #203.)
 fn features() -> String {
-    std::env::var("ARUGULA_FEATURES")
-        .unwrap_or_else(|_| "presigned-invites,owner-moves,join-secret,owner-passkeys,controls-moves".into())
+    std::env::var("ARUGULA_FEATURES").unwrap_or_else(|_| {
+        format!(
+            "presigned-invites,owner-moves,join-secret,owner-passkeys,controls-moves,{}",
+            arugula_control_wire::LEAD_TALKER
+        )
+    })
 }
 
 /// Whether `features` names `feature`.

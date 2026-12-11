@@ -65,6 +65,11 @@ pub const FLAG_ALIASES: &[(&str, &str)] = &[
 /// page offers the account's Labs flags only to people with such a machine.
 pub const DEV_SETTINGS: &str = "dev-settings";
 
+/// What a daemon says it understands (`?features=`) once it can run a
+/// board lead's talker on a call (Arugula #2140): the call bar offers
+/// the lead only on such a machine (Arugula #2145).
+pub const LEAD_TALKER: &str = "lead-talker";
+
 /// What a machine joined to the account alone is sent in `team` when any
 /// of the account's teams turned chat on (native #673): the platform reads
 /// chat per account that way, so the machine's reader lists and threads
