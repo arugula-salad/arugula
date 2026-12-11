@@ -16,22 +16,32 @@
 //!
 //! Its template (the registry, `arugula_proto::characters`) then says what
 //! it may do, such as its Alone tier (`chief`).
+//!
+//! A board's lead in an agent block is a character **on calls only**
+//! (Arugula #2140): control answers its taking the lead with its owner's
+//! `lead` character, which [`keep_lead`] learns apart from the rows above
+//! and keeps as the block's `config["call_character"]`. A call's `here()`
+//! goes by it ([`on_calls`]); [`of_block`], which MCP's `dispatch` and the
+//! Alone tier ask, never does, so the lead's own calls stay the machine's.
 
 use std::{
     collections::HashMap,
     sync::{Mutex, PoisonError},
 };
 
-use arugula_control_wire::sessions::{CHIEF_OF_STAFF, LEGACY_TEMPLATE, legacy_character};
+use arugula_control_wire::{
+    boards::LeadCharacter,
+    sessions::{CHIEF_OF_STAFF, LEGACY_TEMPLATE, legacy_character},
+};
 use arugula_proto::{
     BlockType, PaneId,
-    characters::{Template, template},
+    characters::{Template, lead_name, template},
 };
 
 use crate::{agent_mentions::slug, mux::Api, server::App};
 
 /// A character's row, as control has it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct Row {
     /// `chr_…`.
     pub id: String,
@@ -55,6 +65,59 @@ pub struct Character {
     /// Its `chr_…` and zone, when control gave its row; `None` for a legacy
     /// name, whose row only control has for now.
     pub row: Option<(String, String)>,
+    /// What this one is called on a call, when it isn't its template's
+    /// title: a board's lead's "<board> lead" (Arugula #2140).
+    pub name: Option<String>,
+}
+
+impl Character {
+    /// The names its talker answers to on a call: its own (else its
+    /// template's title), then its template's `spoken` ("Chief", "Lead").
+    pub fn names(&self) -> [&str; 2] {
+        [self.name.as_deref().unwrap_or(&self.template.title), &self.template.spoken]
+    }
+}
+
+/// A character a session is on calls only (Arugula #2140), as a block
+/// keeps it in `config["call_character"]`: a board's lead's `lead`
+/// character, its session's name, and the board it's named for.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct CallRow {
+    #[serde(flatten)]
+    pub row: Row,
+    /// The lead's session, which control names in `calls.talk`.
+    pub session: String,
+    /// `brd_…`.
+    pub board: String,
+    /// "<board> lead".
+    pub name: String,
+}
+
+impl CallRow {
+    /// Control's answer to `board`'s lead being taken: its character.
+    pub fn of_lead(lead: &LeadCharacter, board: &arugula_control_wire::boards::Board) -> CallRow {
+        CallRow {
+            row: Row {
+                id: lead.id.clone(),
+                template: lead.template.clone(),
+                zone: lead.zone.clone(),
+                project: lead.project.clone(),
+            },
+            session: lead.session.trim().to_owned(),
+            board: board.id.clone(),
+            name: lead_name(&board.title),
+        }
+    }
+
+    fn character(self) -> Option<Character> {
+        Some(Character {
+            session: self.session,
+            template: template(&self.row.template)?,
+            project: self.row.project,
+            row: Some((self.row.id, self.row.zone)),
+            name: Some(self.name),
+        })
+    }
 }
 
 /// The sessions here that control said are characters, by name. Memory
@@ -62,6 +125,9 @@ pub struct Character {
 #[derive(Debug, Default)]
 pub struct Characters {
     rows: Mutex<HashMap<String, Row>>,
+    /// Those that are characters on calls only (Arugula #2140), which
+    /// [`Characters::of`] never answers.
+    calls: Mutex<HashMap<String, CallRow>>,
 }
 
 impl Characters {
@@ -76,6 +142,25 @@ impl Characters {
         self.rows.lock().unwrap_or_else(PoisonError::into_inner).remove(session.trim());
     }
 
+    /// Control says `row.session` is a character on calls only: a board's
+    /// lead's (Arugula #2140).
+    pub fn learn_call(&self, row: CallRow) {
+        self.calls.lock().unwrap_or_else(PoisonError::into_inner).insert(row.session.clone(), row);
+    }
+
+    /// `session` let go of `board`'s lead: it's no character on calls for
+    /// it now.
+    pub fn forget_call(&self, session: &str, board: &str) {
+        let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+        if calls.get(session.trim()).is_some_and(|r| r.board == board) {
+            calls.remove(session.trim());
+        }
+    }
+
+    fn call(&self, session: &str) -> Option<CallRow> {
+        self.calls.lock().unwrap_or_else(PoisonError::into_inner).get(session.trim()).cloned()
+    }
+
     /// The character `session` is, if it's one.
     pub fn of(&self, session: &str) -> Option<Character> {
         let session = session.trim();
@@ -86,6 +171,7 @@ impl Characters {
                 template: template(&r.template)?,
                 project: r.project.clone(),
                 row: Some((r.id.clone(), r.zone.clone())),
+                name: None,
             });
         }
         let (word, project) = legacy_character(session)?;
@@ -94,6 +180,7 @@ impl Characters {
             template: template(word)?,
             project: project.to_owned(),
             row: None,
+            name: None,
         })
     }
 
@@ -138,7 +225,72 @@ pub fn of_config(characters: &Characters, config: &serde_json::Value) -> Option<
         template: template(&r.template)?,
         project: r.project,
         row: Some((r.id, r.zone)),
+        name: None,
     })
+}
+
+/// Whether a block's config runs `session` for a call: its own (a chief
+/// of staff's), or its call character's (a board's lead's, Arugula #2140).
+pub fn runs_session(config: &serde_json::Value, session: &str) -> bool {
+    [&config["session"], &config["call_character"]["session"]]
+        .iter()
+        .any(|s| s.as_str().map(str::trim) == Some(session.trim()))
+}
+
+/// The character a block's config is on a call: the one it is
+/// ([`of_config`]), else the one it is on calls only (Arugula #2140), as
+/// this daemon learned it or the block kept it. Only a call asks this.
+pub fn on_calls(characters: &Characters, config: &serde_json::Value) -> Option<Character> {
+    if let Some(c) = of_config(characters, config) {
+        return Some(c);
+    }
+    let kept = serde_json::from_value::<CallRow>(config["call_character"].clone()).ok();
+    let session = config["call_character"]["session"].as_str()?;
+    characters.call(session).or(kept)?.character()
+}
+
+/// A board's lead in agent block `pane` was taken (Arugula #2140): keep the
+/// character control made it a room of, if any, so a call in the board's
+/// channel can bring it on. A lead that isn't an agent block's, or a
+/// server from before, names none, and nothing is kept.
+pub async fn keep_lead(
+    app: &App,
+    pane: PaneId,
+    board: &arugula_control_wire::boards::Board,
+    lead: Option<&LeadCharacter>,
+) {
+    let Some(lead) = lead else { return };
+    let row = CallRow::of_lead(lead, board);
+    app.characters.learn_call(row.clone());
+    let Some(b) = app.mux.api(|r| Api::Block(pane, r)).await.flatten().filter(|b| b.kind() == BlockType::Agent) else {
+        return;
+    };
+    if let Err(e) = b.call("set_call_character", serde_json::to_value(&row).unwrap_or_default()).await {
+        tracing::warn!(pane, board = %board.id, "a lead's character isn't kept on its block: {e}");
+    }
+}
+
+/// [`keep_lead`], from control's answer to taking a board's lead as it
+/// came (a `BoardView`).
+pub async fn keep_lead_of(app: &App, pane: PaneId, answer: &serde_json::Value) {
+    let lead = serde_json::from_value::<LeadCharacter>(answer["lead_character"].clone()).ok();
+    if let (Some(lead), Ok(board)) = (lead, serde_json::from_value(answer["board"].clone())) {
+        keep_lead(app, pane, &board, Some(&lead)).await;
+    }
+}
+
+/// Agent block `pane` let go of `board`'s lead (Arugula #2140): it's no
+/// character on calls for it now.
+pub async fn let_go_lead(app: &App, pane: PaneId, board: &str) {
+    let Some(b) = app.mux.api(|r| Api::Block(pane, r)).await.flatten().filter(|b| b.kind() == BlockType::Agent) else {
+        return;
+    };
+    let config = b.config();
+    let Some(session) = config["call_character"]["session"].as_str() else { return };
+    app.characters.forget_call(session, board);
+    if config["call_character"]["board"].as_str() == Some(board) {
+        let _ = b.call("set_call_character", serde_json::Value::Null).await;
+    }
 }
 
 #[cfg(test)]
@@ -208,6 +360,52 @@ mod tests {
         here.learn("Chief of staff · chr_1", row("chr_2", "cos"));
         let config = json!({ "session": "Chief of staff · chr_1", "character": kept });
         assert_eq!(of_config(&here, &config).unwrap().row.map(|(id, _)| id).as_deref(), Some("chr_2"));
+    }
+
+    /// A board's lead is a character on calls only (Arugula #2140): what
+    /// MCP's `dispatch` and the Alone tier ask ([`of_config`], `of`,
+    /// `named`) never sees it, so its own calls stay the machine's; a
+    /// call's `here()` ([`on_calls`]) does, by the row learned or kept.
+    #[test]
+    fn a_board_lead_is_a_character_on_calls_only() {
+        use arugula_control_wire::boards::Board;
+        let lead = LeadCharacter {
+            id: "chr_l".into(),
+            template: "lead".into(),
+            zone: "team:t".into(),
+            project: "prj_9".into(),
+            room: "ob_b".into(),
+            session: " Voice calls ".into(),
+            voice: None,
+        };
+        let board = Board { id: "brd_1".into(), title: "Voice calls".into(), ..Default::default() };
+        let row = CallRow::of_lead(&lead, &board);
+        assert_eq!(
+            (row.session.as_str(), row.name.as_str(), row.board.as_str()),
+            ("Voice calls", "Voice calls lead", "brd_1")
+        );
+        let kept = serde_json::to_value(&row).unwrap();
+        assert_eq!(kept["id"], "chr_l", "flattened, as a start's row is");
+        let config = json!({ "title": "Voice calls", "call_character": kept });
+        let none = Characters::default();
+        assert_eq!(of_config(&none, &config), None, "dispatch doesn't act as it");
+        let c = on_calls(&none, &config).unwrap();
+        assert_eq!((c.template, c.names()), (arugula_proto::characters::lead(), ["Voice calls lead", "Lead"]));
+        assert_eq!(c.row, Some(("chr_l".into(), "team:t".into())));
+        // Learned: never a character to `of` or a mention.
+        let here = Characters::default();
+        here.learn_call(row);
+        assert_eq!(here.of("Voice calls"), None);
+        assert!(!here.named("voice-calls"));
+        assert!(on_calls(&here, &json!({ "call_character": { "session": "Voice calls" } })).is_some());
+        // Letting go of another board's lead keeps it; of its own, forgets.
+        here.forget_call("Voice calls", "brd_2");
+        assert!(here.call("Voice calls").is_some());
+        here.forget_call("Voice calls", "brd_1");
+        assert!(here.call("Voice calls").is_none());
+        // A chief of staff on a call is itself, as before.
+        let chief = json!({ "session": S });
+        assert_eq!(on_calls(&none, &chief).unwrap().names(), ["Chief of staff", "Chief"]);
     }
 
     /// The names an @mention spells (`chief-of-staff-prj-…`): what

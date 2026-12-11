@@ -63,7 +63,7 @@ use tokio::{
 
 use crate::{
     acting::{Acting, as_character},
-    characters::{Character, Characters, of_config},
+    characters::{Character, Characters, on_calls, runs_session},
     control::CloudRefused,
     mux::Api,
     server::App,
@@ -384,10 +384,7 @@ async fn here(app: &App, ask: &CallTalkAsk) -> Result<Character, String> {
         let Some(b) = app.mux.api(|r| Api::Block(p.info.id, r)).await.flatten() else { continue };
         let config = b.config();
         let stopped = matches!(b.state()["status"].as_str(), Some("exited" | "stopped"));
-        if b.kind() == BlockType::Agent
-            && !stopped
-            && config["session"].as_str().map(str::trim) == Some(ask.session.trim())
-        {
+        if b.kind() == BlockType::Agent && !stopped && runs_session(&config, &ask.session) {
             running = Some(config);
             break;
         }
@@ -397,12 +394,13 @@ async fn here(app: &App, ask: &CallTalkAsk) -> Result<Character, String> {
 
 /// Whether the block config `running` (none: no block runs the session) is
 /// `ask`'s character: by the row this daemon learned, or the one its start
-/// kept in the config (Arugula #1910), which a restart doesn't lose. A
+/// kept in the config (Arugula #1910), which a restart doesn't lose; a
+/// board's lead by the one it is on calls only (Arugula #2140). A
 /// chief of staff by its legacy name, started before characters, has no
 /// row here: cloud backfilled one (#1903), and control named this session
 /// for it, so it is that row, which its talker's pack and token go by.
 fn is_character(characters: &Characters, running: Option<&Value>, ask: &CallTalkAsk) -> Result<Character, String> {
-    let c = of_config(characters, running.ok_or(NOT_RUNNING)?).ok_or(NOT_IT)?;
+    let c = on_calls(characters, running.ok_or(NOT_RUNNING)?).ok_or(NOT_IT)?;
     match &c.row {
         Some((id, zone)) if *id == ask.character && *zone == ask.zone => Ok(c),
         None => Ok(Character { row: Some((ask.character.clone(), ask.zone.clone())), ..c }),
@@ -686,7 +684,7 @@ async fn begin(app: &App, ask: &CallTalkAsk, c: &Character, people: Vec<Value>) 
     let ticket: ChatCallTicket = serde_json::from_value(ticket).map_err(|e| format!("its token: {e}"))?;
     let pack = session.pack();
     let machine = app.control.enrolled().map(|e| e.saved.cert.name.clone()).unwrap_or_default();
-    let start = talker_start(&ticket, c.template, ask, &owner, &machine, &pack);
+    let start = talker_start(&ticket, c.template, c.names(), ask, &owner, &machine, &pack);
     // How long Add waits on the pack before the talker can join.
     tracing::info!(
         "call talker for {}: joining, its pack read in {} ms, ready in {} ms",
@@ -706,6 +704,7 @@ async fn begin(app: &App, ask: &CallTalkAsk, c: &Character, people: Vec<Value>) 
 fn talker_start(
     ticket: &ChatCallTicket,
     template: &arugula_proto::characters::Template,
+    names: [&str; 2],
     ask: &CallTalkAsk,
     owner: &str,
     machine: &str,
@@ -717,7 +716,7 @@ fn talker_start(
         "url": ticket.url,
         "token": ticket.token,
         "name": ticket.name,
-        "names": [&template.title, &template.spoken],
+        "names": names,
         "character": ask.character,
         "owner": owner,
         "machine": machine,
@@ -1149,7 +1148,7 @@ mod tests {
             paused: None,
         };
         let pack = json!({ "prefix": "You're Chief.", "tokens": 4, "tools": [{ "name": "notes" }] });
-        let start = talker_start(&ticket, template, &ask, "acc_a", "geek", &pack);
+        let start = talker_start(&ticket, template, [&template.title, &template.spoken], &ask, "acc_a", "geek", &pack);
         assert_eq!(start["type"], "talker.start");
         assert_eq!(
             (&start["url"], &start["token"], &start["name"]),
@@ -1163,6 +1162,62 @@ mod tests {
         assert_eq!((&start["prefix"], &start["tools"]), (&pack["prefix"], &pack["tools"]));
         let keys: Vec<&String> = start.as_object().unwrap().keys().collect();
         assert!(keys.iter().all(|k| !k.contains("credential") && !k.contains("key")), "{keys:?}");
+
+        // A board's lead (Arugula #2140): named for its board, "Lead" heard
+        // too, in its own voice.
+        let lead = lead_config();
+        let c = on_calls(&Characters::default(), &lead).unwrap();
+        let ask = CallTalkAsk { voice: None, session: "Voice calls".into(), ..ask };
+        let start = talker_start(&ticket, c.template, c.names(), &ask, "acc_a", "geek", &pack);
+        assert_eq!(start["names"], json!(["Voice calls lead", "Lead"]));
+        assert_eq!(start["voice"], "kokoro:am_michael");
+    }
+
+    /// A board's lead's agent block, as [`crate::characters::keep_lead`]
+    /// leaves it: no session or character of its own.
+    fn lead_config() -> Value {
+        let row = json!({
+            "id": "chr_lead", "template": "lead", "zone": "team:t", "project": "prj_9",
+            "session": "Voice calls", "board": "brd_1", "name": "Voice calls lead",
+        });
+        json!({ "agent": "claude", "title": "Voice calls", "call_character": row })
+    }
+
+    /// A board's lead in an agent block is the `lead` character control
+    /// named on a call in its board's channel (Arugula #2140): by the row
+    /// its block keeps, or the one this daemon learned, and only that one.
+    #[test]
+    fn a_running_board_lead_is_the_character_control_named() {
+        use crate::characters::{CallRow, Row};
+        let ask = |character: &str, session: &str| CallTalkAsk {
+            room: "ob_board".into(),
+            character: character.into(),
+            zone: "team:t".into(),
+            session: session.into(),
+            ..Default::default()
+        };
+        let none = Characters::default();
+        let config = lead_config();
+        assert!(runs_session(&config, " Voice calls "), "its session is its call character's");
+        assert!(!runs_session(&config, "Voice calls lead"));
+        let c = is_character(&none, Some(&config), &ask("chr_lead", "Voice calls")).unwrap();
+        assert_eq!(c.template, arugula_proto::characters::lead());
+        assert_eq!((c.session.as_str(), c.project.as_str()), ("Voice calls", "prj_9"));
+        assert_eq!(c.row, Some(("chr_lead".into(), "team:t".into())));
+        assert_eq!(is_character(&none, Some(&config), &ask("chr_cos", "Voice calls")).unwrap_err(), NOT_IT);
+        // Learned since: a new lead row for the session comes first.
+        let here = Characters::default();
+        here.learn_call(CallRow {
+            row: Row { id: "chr_2".into(), template: "lead".into(), zone: "team:t".into(), project: "prj_9".into() },
+            session: "Voice calls".into(),
+            board: "brd_2".into(),
+            name: "Other lead".into(),
+        });
+        let c = is_character(&here, Some(&config), &ask("chr_2", "Voice calls")).unwrap();
+        assert_eq!(c.names(), ["Other lead", "Lead"]);
+        // A block with none is no character on a call.
+        let plain = json!({ "agent": "claude", "title": "Voice calls" });
+        assert_eq!(is_character(&none, Some(&plain), &ask("chr_lead", "Voice calls")).unwrap_err(), NOT_IT);
     }
 
     /// A talker session that's never asked anything.
@@ -1214,6 +1269,13 @@ mod tests {
         );
         assert_eq!(talker_voice(Some(&on), &ask("chr_2", Some("kokoro:af_heart"))), None, "another character's");
         assert_eq!(talker_voice(None, &ask("chr_1", Some("kokoro:af_heart"))), None, "no talker on");
+        // A board's lead goes back to its own voice, not Chief's (#2140).
+        let lead = arugula_proto::characters::lead();
+        let on = On { session: Arc::new(Idle), character: "chr_lead".into(), template: lead };
+        assert_eq!(
+            talker_voice(Some(&on), &ask("chr_lead", None)),
+            Some(json!({ "type": "talker.voice", "voice": "kokoro:am_michael" }))
+        );
     }
 
     /// `calls.voice` reaches the call's worker under its lease, and only
@@ -1327,7 +1389,9 @@ mod tests {
             hint: vec![],
             paused: None,
         };
-        let mut start = talker_start(&ticket, template, &ask, "acc_a", "geek", &json!({ "prefix": "You're Chief." }));
+        let names = [template.title.as_str(), template.spoken.as_str()];
+        let mut start =
+            talker_start(&ticket, template, names, &ask, "acc_a", "geek", &json!({ "prefix": "You're Chief." }));
         start["claude"] = json!(claude);
         let path = home.join("talker.py");
         std::fs::write(&path, TALKER).unwrap();

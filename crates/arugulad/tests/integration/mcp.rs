@@ -4780,6 +4780,9 @@ async fn start_agent_character_goes_by_its_row() {
     let before = panes();
     let said = refused(&s, "start_agent", cos(json!({ "character": "scribe" }))).await;
     assert!(said.contains("character scribe: no such character here (there's cos)"), "{said}");
+    // A board's lead isn't started as a chief of staff (Arugula #2140).
+    let said = refused(&s, "start_agent", cos(json!({ "character": "lead" }))).await;
+    assert!(said.contains("character lead isn't started"), "{said}");
     let said = refused(&s, "start_agent", cos(json!({ "recipe": "board-lead" }))).await;
     assert!(said.contains("character cos and recipe board-lead are two agents"), "{said}");
     let said = refused(&s, "start_agent", cos(json!({ "board": "brd_1" }))).await;

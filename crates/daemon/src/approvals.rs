@@ -586,8 +586,9 @@ async fn lead_running(
     let lead =
         LeadBoard { session: Some(session.clone()), pane: Some(pane), conversation, release: false, block: agent };
     let body = serde_json::to_value(lead).unwrap_or_default();
-    if let Err(why) = app.control.cloud(Method::POST, &agent_board_lead(board), Some(&body)).await {
-        return Err(format!("{session} on {machine} doesn't lead the board: {why}"));
+    match app.control.cloud(Method::POST, &agent_board_lead(board), Some(&body)).await {
+        Ok(v) => crate::characters::keep_lead_of(app, pane, &v).await,
+        Err(why) => return Err(format!("{session} on {machine} doesn't lead the board: {why}")),
     }
     let title = a.board_title.as_deref().map(str::trim).filter(|t| !t.is_empty());
     let told = crate::agent_mentions::tell(

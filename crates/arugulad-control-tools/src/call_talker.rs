@@ -209,6 +209,7 @@ mod tests {
             template,
             project: "prj_p".into(),
             row: Some(("chr_1".into(), "account:a".into())),
+            name: None,
         };
         let ask = PackAsk::of(&c, "a", "dm_home", vec![]).unwrap();
         let post = failed_post(&ask, "can't read the zone's digest: timed out");
