@@ -27,12 +27,18 @@ const SIGNIN_HIDDEN_KEY = "arugula.app-signin.hidden";
 const OPENED_KEY = "arugula.control-dropped.opened";
 
 let now: ControlState | null = null;
+/** The daemon has answered once: until then, null is "not known yet". */
+let answered = false;
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((fn) => fn());
 
 export function controlState(): ControlState | null {
   return now;
 }
+
+/** Whether the daemon has said, for a fact that differs by it (push-device's
+ * toast, which a joined machine's phone offer goes before). */
+export const controlStateKnown = () => answered;
 
 export function subscribeControlState(fn: () => void): () => void {
   listeners.add(fn);
@@ -52,7 +58,11 @@ async function fetchState() {
   if (!r?.ok) return;
   const host = (await r.json().catch(() => null)) as { control_state?: ControlState } | null;
   // An older daemon, or not the owner: nothing to say.
-  if (host) setControlState(host.control_state);
+  if (!host) return;
+  const first = !answered;
+  answered = true;
+  setControlState(host.control_state);
+  if (first) changed();
 }
 
 /** Ask again now, and once the daemon has picked up a join (it looks every

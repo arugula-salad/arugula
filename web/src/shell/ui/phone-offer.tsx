@@ -6,6 +6,7 @@
 // team's only watches.
 
 import { opPath } from "../ops";
+import type { Client } from "../client";
 import { Modal } from "../../shared/ui/modal";
 import { useSubscribe } from "../../shared/ui/hooks";
 import { Qr } from "./welcome";
@@ -96,6 +97,17 @@ export function signupLink(approve: string): string {
   } catch {
     return approve;
   }
+}
+
+/** The phone's QR code for a machine joined already (hints/phone-joined).
+ * Control's page is the app the phone opens; the daemon's own page asks
+ * its daemon where it's joined. */
+export async function showPhone(client: Client) {
+  clearInterval(polling);
+  forPhone = true;
+  if (client.e2e) return set({ at: "phone", url: location.origin, team: false });
+  const c = await control();
+  if (c?.joined) joined(c);
 }
 
 function close() {

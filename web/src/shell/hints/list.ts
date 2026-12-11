@@ -19,6 +19,7 @@ import { secondPerson } from "./people";
 import { claudeEditsBesideNvim, NVIM_HELP, nvimNotTheEditor, nvimStarted, nvimWithoutPlugin, tipCopy, tipTaken } from "./nvim-facts";
 import { listeningPort } from "./ports";
 import { waitedWhileAway } from "./phone";
+import { waitsWhileJoined } from "./phone-joined";
 import { secretPane } from "./private";
 import { pushWanted } from "./push";
 import { pushOnControl } from "./push-kinds";
@@ -118,6 +119,15 @@ export const HINTS: Hint[] = [
     copy: (f) => `This waited ${f.args.minutes} min for you. Get this on your phone`,
     action: { label: "Sign in", command: "phone.sign-in" },
     repeat: "per-fact",
+  },
+  {
+    // Signed in, and something waits on you: the phone has it too
+    // (./phone-joined). Before push-device's, which is this device's.
+    id: "phone-joined",
+    place: "toast",
+    fact: waitsWhileJoined,
+    copy: () => "Answer these from your phone too",
+    action: { label: "Open on your phone", command: "phone.show" },
   },
   {
     // Something wanted you, and this device could have said so.
