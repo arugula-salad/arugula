@@ -17,7 +17,7 @@ const asked = (page: Page) => page.evaluate(() => (window as unknown as { __aske
 test.beforeEach(async ({ page }) => {
   await page.clock.install();
   const body = await fixturePage("./hints-hooks-control-page.tsx");
-  await page.route(/\/hooks-control$/, (r) => r.fulfill({ contentType: "text/html", body }));
+  await page.route(/\/hooks-control(\?guest)?$/, (r) => r.fulfill({ contentType: "text/html", body }));
   // Nothing goes past the client: a plain fetch would go to control.
   await page.route(/\/api\//, (r) => r.fulfill({ status: 404, json: { error: "control, not the daemon" } }));
   await page.goto("/hooks-control");
@@ -72,4 +72,15 @@ test("put in from another terminal: asked again as the window comes back", async
   await page.evaluate(() => dispatchEvent(new Event("focus")));
   await expect.poll(() => asked(page)).toEqual(["GET /api/setup?part=agents", "GET /api/setup?part=hooks"]);
   await expect.poll(async () => (await facts(page)).restart?.pane).toBe(3);
+});
+
+test("a guest through control never sees the offer or the restart, and nothing is asked", async ({ page }) => {
+  await page.goto("/hooks-control?guest");
+  await expect(page.locator("body[data-ready]")).toBeAttached();
+  await facts(page);
+  await page.clock.fastForward(1000);
+  expect(await facts(page)).toEqual({ waiting: null, restart: null });
+  await page.evaluate(() => (window as unknown as { __turnedOn: () => void }).__turnedOn());
+  expect(await facts(page)).toEqual({ waiting: null, restart: null });
+  expect(await asked(page)).toEqual([]);
 });

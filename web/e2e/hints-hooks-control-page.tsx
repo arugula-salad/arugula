@@ -5,7 +5,7 @@
 // what the daemon would answer through the channel, set by the spec
 // (`window.__said`); `window.__asked` lists them, and `window.__facts()`
 // says what each fact holds now; `window.__last` is the pane's last
-// command. No daemon or control is involved.
+// command; `?guest` makes the client a guest's. No daemon or control is involved.
 
 import { claudeBeforeHooks, claudeWaiting, hooksTurnedOn, watchHooks } from "../src/shell/hints/hooks";
 import type { Client } from "../src/shell/client";
@@ -20,6 +20,8 @@ type W = typeof window & {
   __turnedOn: () => void;
 };
 const w = window as W;
+// `?guest`: someone else's session on the machine (M12's `roles`).
+const guest = new URLSearchParams(location.search).has("guest");
 w.__said = { hooks: false };
 w.__asked = [];
 w.__attention = "needs_input";
@@ -27,7 +29,7 @@ w.__started = Date.now() - 60_000;
 
 const client = {
   e2e: { daemon: { id: "m_1" } },
-  state: { panes: [] },
+  state: { panes: [], ...(guest ? { roles: [[1, "editor"]] } : {}) },
   tabView: () => ({ root: { type: "pane", pane: 3 } }),
   info: (id: number) =>
     id === 3
