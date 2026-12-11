@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 
 use crate::mcp::{
     results::{ThreadScope, ThreadsReach},
-    tools::{Call, Kind, NoArgs, Out, done},
+    tools::{Call, Kind, Out, done},
 };
 use crate::{control::CloudRefused, mux::Api, server::App};
 
@@ -169,13 +169,54 @@ pub struct SearchThreadsArgs {
     pub team: Option<String>,
 }
 
+#[derive(Deserialize, JsonSchema, Default)]
+pub struct ListThreadsArgs {
+    /// Only rooms of this kind: channel, dm, staff (your person's staff
+    /// rooms, with who leads each), board (a board's channel), agents (a
+    /// project's #agents) or object (the threads on issues, PRs, Plane
+    /// items and Cloud workspaces).
+    #[serde(default)]
+    pub room_kind: Option<String>,
+    /// Also list the threads on issues, PRs, Plane items and Cloud
+    /// workspaces, left out by default: there can be thousands. Read or
+    /// post on one by its object's id (iss_…, fi_…, hw_…) without listing it.
+    #[serde(default)]
+    pub objects: bool,
+    /// Only rooms in this project (prj_…): its staff rooms, boards' channels,
+    /// #agents and object threads.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// Words in a room's name, topic or the person a DM is with.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// At most this many (default 50, at most 200). A page is cut shorter
+    /// to stay small enough to read.
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// The next page: a previous answer's `next`.
+    #[serde(default)]
+    pub after: Option<usize>,
+}
+
 /// `list`'s kind.
 pub(crate) const LIST: Kind = Kind {
     name: "threads",
-    description: "The rooms agents here may read or post in, through grants this machine's owner gave in Arugula cloud: team channels, their DMs, and the threads on issues and PRs. Each with its id, kind, name, newest seq, the newest seq that mentions this machine's agents, and what you may do there (threads.read, threads.post). Also what the grants reach.",
-    schema: schema_for_type::<NoArgs>,
+    description: "Rooms your owner's grants let agents here read or post in: channels, DMs, staff rooms (with their lead), boards' channels, #agents; issue and PR threads with objects: true. Each's id, name, newest seq and mention, and your powers; and the grants' reach. When more, pass next as after",
+    schema: schema_for_type::<ListThreadsArgs>,
     flag: None,
 };
+
+/// The room kinds `list` kind `threads` takes as `room_kind`.
+const ROOM_KINDS: [&str; 6] = ["channel", "dm", "staff", "board", "agents", "object"];
+
+/// The most rooms a page of `list` kind `threads` holds, and its default.
+const LIST_MAX: usize = 200;
+const LIST_DEFAULT: usize = 50;
+
+/// About how many characters a page of `list` kind `threads` may take, its
+/// summary and its rooms together, so an agent can read it whole (Arugula
+/// #2166: an account's every object room came to ~920K).
+const LIST_BUDGET: usize = 40_000;
 
 pub(crate) const READ_TOOL: &str = "read_thread";
 pub(crate) const POST_TOOL: &str = "post_thread";
@@ -680,35 +721,136 @@ fn mention(c: &Call<'_>) -> String {
 }
 
 /// `list` kind `threads`.
-pub(crate) async fn list_threads(c: &Call<'_>) -> Out {
+pub(crate) async fn list_threads(c: &Call<'_>, a: ListThreadsArgs) -> Out {
     owners_agent(c, "list kind threads").await?;
+    if let Some(k) = a.room_kind.as_deref()
+        && !ROOM_KINDS.contains(&k)
+    {
+        return Err(format!("room_kind: one of {}, not {k:?}", ROOM_KINDS.join(", ")));
+    }
     let v = threads_call(c, Method::GET, AGENT_ROOMS, None).await?;
     let rooms = v["rooms"].as_array().cloned().unwrap_or_default();
     let reached = v["reach"].as_array().is_some_and(|r| !r.is_empty());
-    let summary = match rooms.len() {
+    let total = rooms.len();
+    let page = rooms_page(rooms, &a);
+    let summary = match (total, page.rooms.len()) {
         // A grant reaches a project with no rooms yet: an issue's thread
         // is made on its first message.
-        0 if reached => "No rooms yet where this machine's grants reach (an issue's thread starts with its first comment).".to_owned(),
-        0 => "No rooms: this machine's owner hasn't given its agents a thread grant (`arugula grants add <machine> threads.read --project <id>` or `--dms`, or Settings, Agents in conversations, on your machines page).".to_owned(),
-        n => format!(
-            "{n}: {}",
-            rooms
-                .iter()
-                .map(|r| {
-                    let mut s = format!("{} {} ({})", r["id"].as_str().unwrap_or("?"), room_name(r), r["powers"]
-                        .as_array()
-                        .map(|p| p.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
-                        .unwrap_or_default());
-                    if let Some(m) = r["last_mention"].as_i64() {
-                        s += &format!(", mentioned you at seq {m} of {}", r["last"]);
-                    }
-                    s
-                })
-                .collect::<Vec<_>>()
-                .join("; ")
+        (0, _) if reached => "No rooms yet where this machine's grants reach (an issue's thread starts with its first comment).".to_owned(),
+        (0, _) => "No rooms: this machine's owner hasn't given its agents a thread grant (`arugula grants add <machine> threads.read --project <id>` or `--dms`, or Settings, Agents in conversations, on your machines page).".to_owned(),
+        (_, 0) if page.objects_left > 0 => format!(
+            "No rooms match; {} issue and PR threads were left out: pass objects: true for them.",
+            page.objects_left
         ),
+        (_, 0) => "No rooms match.".to_owned(),
+        _ => page.summary.clone(),
     };
-    done(summary, json!({ "threads": rooms, "reach": v["reach"] }))
+    done(summary, json!({ "threads": page.rooms, "reach": v["reach"], "more": page.next.is_some(), "next": page.next }))
+}
+
+/// Which of [`ROOM_KINDS`] a room is: `None` for one of none (a pane's,
+/// a session's or an archive), which only an unnarrowed list shows.
+fn room_class(r: &Value) -> Option<&'static str> {
+    if r["staff"] == true {
+        return Some("staff");
+    }
+    match r["kind"].as_str()? {
+        "channel" => Some("channel"),
+        "dm" => Some("dm"),
+        "object" => match r["target"].as_str().and_then(|t| t.split_once('_')).map(|(p, _)| p) {
+            Some("brd") => Some("board"),
+            Some("prj") => Some("agents"),
+            Some(_) => Some("object"),
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether `r` has every word of `q`, in its name, topic or people.
+fn room_matches(r: &Value, q: &str) -> bool {
+    let mut hay = room_name(r).to_lowercase();
+    for k in ["name", "topic", "description", "target"] {
+        hay += " ";
+        hay += &r[k].as_str().unwrap_or_default().to_lowercase();
+    }
+    for p in r["others"].as_array().into_iter().flatten().chain([&r["with"]]) {
+        hay += " ";
+        hay += &p["name"].as_str().unwrap_or_default().to_lowercase();
+    }
+    q.to_lowercase().split_whitespace().all(|w| hay.contains(w))
+}
+
+/// One room's line in `list` kind `threads`' summary.
+fn room_line(r: &Value) -> String {
+    let powers = r["powers"].as_array().map(|p| p.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
+    let mut s = format!("{} {} ({})", r["id"].as_str().unwrap_or("?"), room_name(r), powers.unwrap_or_default());
+    if let Some(m) = r["last_mention"].as_i64() {
+        s += &format!(", mentioned you at seq {m} of {}", r["last"]);
+    }
+    if let Some(l) = r.get("lead").filter(|l| l.is_object()) {
+        let on = l["machine_name"].as_str().filter(|n| !n.is_empty()).unwrap_or("a machine");
+        s += &format!(", led by {} on {on}", l["session"].as_str().unwrap_or("?"));
+    }
+    s
+}
+
+/// A page of `list` kind `threads`.
+struct RoomsPage {
+    rooms: Vec<Value>,
+    summary: String,
+    /// Where the next page starts, when there's one.
+    next: Option<usize>,
+    /// The object threads left out for want of `objects`.
+    objects_left: usize,
+}
+
+/// The rooms `a` asks for, from `after`, cut at `limit` or at
+/// [`LIST_BUDGET`], whichever comes first (at least one, so a page always
+/// moves on).
+fn rooms_page(rooms: Vec<Value>, a: &ListThreadsArgs) -> RoomsPage {
+    let want_objects = a.objects || a.room_kind.as_deref() == Some("object");
+    let mut objects_left = 0;
+    let picked: Vec<Value> = rooms
+        .into_iter()
+        .filter(|r| {
+            let class = room_class(r);
+            let rest = a.project.as_deref().is_none_or(|p| r["project"].as_str() == Some(p))
+                && a.query.as_deref().is_none_or(|q| room_matches(r, q));
+            if class == Some("object") && !want_objects {
+                objects_left += usize::from(rest && a.room_kind.is_none());
+                return false;
+            }
+            rest && a.room_kind.as_deref().is_none_or(|k| class == Some(k))
+        })
+        .collect();
+    let total = picked.len();
+    let start = a.after.unwrap_or(0).min(total);
+    let limit = a.limit.unwrap_or(LIST_DEFAULT).clamp(1, LIST_MAX);
+    let (mut lines, mut page, mut used) = (vec![], vec![], 0);
+    for r in picked.into_iter().skip(start).take(limit) {
+        let line = room_line(&r);
+        let cost = line.len() + r.to_string().len();
+        if !page.is_empty() && used + cost > LIST_BUDGET {
+            break;
+        }
+        used += cost;
+        lines.push(line);
+        page.push(r);
+    }
+    let end = start + page.len();
+    let next = (end < total).then_some(end);
+    let mut summary = match (start, next) {
+        (0, None) => format!("{total}: {}", lines.join("; ")),
+        _ => format!("{}–{end} of {total}: {}", start + 1, lines.join("; ")),
+    };
+    if let Some(n) = next {
+        summary += &format!(". More: pass after: {n} for the next page, or narrow it with room_kind, project or query");
+    }
+    if objects_left > 0 {
+        summary += &format!(". Left out: {objects_left} threads on issues and PRs (objects: true lists them)");
+    }
+    RoomsPage { rooms: page, summary, next, objects_left }
 }
 
 /// How long ago, in a word: `now`, `3m`, `2h`, `4d`.
@@ -1508,6 +1650,127 @@ mod tests {
         assert_eq!(m["via"], "notes (hud)");
         let line = json!({ "author": "", "name": "", "via": "system", "text": "a's agents on geek can now read here" });
         assert_eq!(super::by(&line), "Arugula");
+    }
+
+    /// An account as Jake's was (Arugula #2166): a few channels, DMs, staff
+    /// rooms and boards' channels, and thousands of issue and PR threads.
+    fn seeded() -> Vec<serde_json::Value> {
+        let room = |id: String, kind: &str, name: String, target: Option<String>, project: Option<&str>| {
+            json!({
+                "id": id, "kind": kind, "team": "tm_1", "name": name, "target": target, "project": project,
+                "with": null, "others": [], "last": 40, "last_mention": null,
+                "powers": ["threads.post", "threads.read"], "writable": true, "topic": "", "description": "",
+                "staff": false,
+            })
+        };
+        let mut rooms = vec![
+            room("ch_general".into(), "channel", "general".into(), None, None),
+            room("ch_ops".into(), "channel", "ops".into(), None, None),
+            room("dm_sam".into(), "dm", String::new(), None, None),
+            room("ob_board".into(), "object", "Launch".into(), Some("brd_1".into()), Some("prj_a")),
+            room("ob_agents".into(), "object", "agents".into(), Some("prj_a".into()), Some("prj_a")),
+        ];
+        rooms[2]["with"] = json!({ "name": "Sam" });
+        for (i, p) in ["prj_a", "prj_b"].into_iter().enumerate() {
+            let mut staff = room(format!("ob_staff{i}"), "object", "staff".into(), None, Some(p));
+            staff["staff"] = json!(true);
+            staff["lead"] = json!({ "session": "cos", "machine_name": "dust" });
+            rooms.push(staff);
+        }
+        for n in 0..3000 {
+            let (target, project) =
+                if n % 2 == 0 { (format!("iss_{n}"), "prj_a") } else { (format!("fi_{n}"), "prj_b") };
+            let name = format!("issue #{n:04} Fix the {} thing", if n % 7 == 0 { "deploy" } else { "other" });
+            rooms.push(room(format!("ob_{n}"), "object", name, Some(target), Some(project)));
+        }
+        rooms
+    }
+
+    fn page(a: super::ListThreadsArgs) -> super::RoomsPage {
+        super::rooms_page(seeded(), &a)
+    }
+
+    fn ids(p: &super::RoomsPage) -> Vec<&str> {
+        p.rooms.iter().map(|r| r["id"].as_str().unwrap()).collect()
+    }
+
+    /// By default the issue and PR threads are left out and said so, and
+    /// what's left fits on one page; a staff room says who leads it.
+    #[test]
+    fn a_list_of_threads_leaves_object_rooms_out() {
+        let p = page(Default::default());
+        assert_eq!(ids(&p), ["ch_general", "ch_ops", "dm_sam", "ob_board", "ob_agents", "ob_staff0", "ob_staff1"]);
+        assert_eq!((p.next, p.objects_left), (None, 3000));
+        assert!(p.summary.starts_with("7: ch_general #general"), "{}", p.summary);
+        assert!(
+            p.summary.contains("ob_staff0 staff (threads.post, threads.read), led by cos on dust"),
+            "{}",
+            p.summary
+        );
+        assert!(p.summary.contains("Left out: 3000 threads on issues and PRs (objects: true lists them)"));
+    }
+
+    /// Filters: a room kind, a project, words.
+    #[test]
+    fn a_list_of_threads_narrows() {
+        let kind = |k: &str| super::ListThreadsArgs { room_kind: Some(k.into()), ..Default::default() };
+        assert_eq!(ids(&page(kind("staff"))), ["ob_staff0", "ob_staff1"]);
+        assert_eq!(ids(&page(kind("board"))), ["ob_board"]);
+        assert_eq!(ids(&page(kind("agents"))), ["ob_agents"]);
+        assert_eq!(ids(&page(kind("dm"))), ["dm_sam"]);
+        assert_eq!(ids(&page(kind("channel"))), ["ch_general", "ch_ops"]);
+        let staff_b = super::ListThreadsArgs {
+            room_kind: Some("staff".into()),
+            project: Some("prj_b".into()),
+            ..Default::default()
+        };
+        assert_eq!(ids(&page(staff_b)), ["ob_staff1"]);
+        let sam = super::ListThreadsArgs { query: Some("sam".into()), ..Default::default() };
+        assert_eq!(ids(&page(sam)), ["dm_sam"]);
+        // Words find object threads too, once asked for, and a miss without
+        // objects says how many it left out.
+        let deploy = |objects| super::ListThreadsArgs {
+            query: Some("DEPLOY issue #0014".into()),
+            objects,
+            ..Default::default()
+        };
+        let miss = page(deploy(false));
+        assert_eq!((miss.rooms.len(), miss.objects_left), (0, 1));
+        assert_eq!(ids(&page(deploy(true))), ["ob_14"]);
+    }
+
+    /// Every object thread, page by page under the budget, each page's
+    /// `next` starting the following one, and none lost or repeated.
+    #[test]
+    fn a_list_of_threads_pages_under_its_budget() {
+        let (mut after, mut seen, mut pages) = (None, vec![], 0);
+        loop {
+            let p = page(super::ListThreadsArgs {
+                room_kind: Some("object".into()),
+                limit: Some(500),
+                after,
+                ..Default::default()
+            });
+            let size = serde_json::to_string(&p.rooms).unwrap().len() + p.summary.len();
+            assert!(size <= super::LIST_BUDGET + 1_000, "{size}");
+            assert!(p.rooms.len() <= super::LIST_MAX);
+            assert_eq!(p.objects_left, 0);
+            seen.extend(ids(&p).into_iter().map(str::to_owned));
+            pages += 1;
+            match p.next {
+                Some(n) => {
+                    assert!(p.summary.contains(&format!("More: pass after: {n}")), "{}", p.summary);
+                    after = Some(n);
+                }
+                None => break,
+            }
+        }
+        assert_eq!(seen.len(), 3000);
+        assert_eq!(seen.iter().collect::<std::collections::HashSet<_>>().len(), 3000);
+        assert!(pages >= 15, "{pages}");
+        // A cursor past the end is an empty last page.
+        let past = page(super::ListThreadsArgs { after: Some(9999), ..Default::default() });
+        assert_eq!((past.rooms.len(), past.next), (0, None));
     }
 
     /// A room's name for an agent: a private channel and a group DM say so.

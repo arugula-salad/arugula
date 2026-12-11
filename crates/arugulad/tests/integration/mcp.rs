@@ -2195,7 +2195,21 @@ async fn fake_threads(f: FakeThreads) -> String {
             "/api/daemon/chat/rooms",
             get(move || {
                 let (room, reach) = (r1.clone(), reach.clone());
-                async move { Json(json!({ "rooms": [room], "reach": reach })) }
+                // Arugula #2166: an account with a staff room and thousands
+                // of issue threads, as Jake's had.
+                let staff = json!({ "id": "ob_staff", "kind": "object", "team": null, "name": "staff",
+                                    "target": null, "project": "prj_t1", "with": null, "last": 9,
+                                    "last_mention": null, "powers": ["threads.post", "threads.read"],
+                                    "writable": true, "staff": true,
+                                    "lead": { "session": "cos", "machine_name": "geek" } });
+                let issues = (0..4000).map(|n| {
+                    json!({ "id": format!("ob_{n}"), "kind": "object", "team": null,
+                            "name": format!("issue #{n}: a title long enough to look like one people write"),
+                            "target": format!("iss_{n}"), "project": "prj_t1", "with": null, "last": 3,
+                            "last_mention": null, "powers": ["threads.post", "threads.read"], "writable": true })
+                });
+                let rooms: Vec<Value> = [room, staff].into_iter().chain(issues).collect();
+                async move { Json(json!({ "rooms": rooms, "reach": reach })) }
             }),
         )
         .route(
@@ -2322,6 +2336,27 @@ async fn an_agent_reads_and_posts_in_conversations_through_control() {
     assert!(
         listed["summary"].as_str().unwrap().contains("#general (threads.post, threads.read), mentioned you at seq 1")
     );
+    // Arugula #2166: the issue threads are left out unless asked for, and
+    // then come a page at a time, each small enough to read.
+    assert_eq!(listed["threads"].as_array().map(Vec::len), Some(2), "{listed}");
+    assert_eq!(listed["more"], false, "{listed}");
+    assert!(listed["summary"].as_str().unwrap().contains("Left out: 4000 threads on issues and PRs"), "{listed}");
+    let staff = call(&s, "list", json!({ "kind": "threads", "room_kind": "staff" })).await;
+    assert!(staff["summary"].as_str().unwrap().starts_with("1: ob_staff staff"), "{staff}");
+    assert!(staff["summary"].as_str().unwrap().contains("led by cos on geek"), "{staff}");
+    let (mut after, mut seen) = (json!(null), 0);
+    loop {
+        let page = call(&s, "list", json!({ "kind": "threads", "objects": true, "limit": 200, "after": after })).await;
+        assert!(page.to_string().len() < 50_000, "{}", page.to_string().len());
+        seen += page["threads"].as_array().unwrap().len();
+        if page["more"] == false {
+            break;
+        }
+        after = page["next"].clone();
+    }
+    assert_eq!(seen, 4002);
+    let why = refused(&s, "list", json!({ "kind": "threads", "room_kind": "pr" })).await;
+    assert!(why.contains("room_kind: one of channel, dm, staff"), "{why}");
 
     let read = call(&s, "read_thread", json!({ "room": "ch_general", "after_seq": 0, "mentions_only": true })).await;
     assert_eq!((&read["messages"][0]["seq"], &read["next_after_seq"]), (&json!(1), &json!(1)), "{read}");
