@@ -873,6 +873,7 @@ macos cmd="tools" *args:
 # everywhere (release.yml, scripts/release, Homebrew, install.sh, the site);
 # `just notices` keeping THIRD_PARTY.md when cargo-about fails;
 # `scripts/release check-green` refusing a tag on a commit CI didn't pass;
+# `scripts/release check-openvsx` warning of a release Open VSX refused (#2136);
 # the hosted template's supervision of arugulad (M258); its templates, one
 # per workspace size (M266); its tools for session users (Arugula #215);
 # binaries.yml's gate on pull requests that change CI (#304); that release,
@@ -904,6 +905,7 @@ test-scripts:
     scripts/tests/release-bump.sh
     scripts/tests/release-notes.sh
     scripts/tests/release-app-latest.sh
+    scripts/tests/release-openvsx.sh
     scripts/tests/hosted-supervisor.sh
     scripts/tests/hosted-template.sh
     scripts/tests/hosted-tools.sh

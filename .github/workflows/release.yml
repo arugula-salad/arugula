@@ -231,9 +231,11 @@ jobs:
   #   azure/login. So this job runs in that environment (v* tags only).
   # - Open VSX: a trusted publisher on arugula-editor (this repo,
   #   release.yml), through this job's OIDC token.
-  # A store that refuses the upload is a warning, not a failed release
-  # (Open VSX has 406'd every release since 0.44.0, #1015). GitHub's
-  # runner: it has the Azure CLI that azure/login needs.
+  # A store that refuses the upload is a warning in chant, so it holds back
+  # neither the other store nor the release; the last step then warns, in
+  # the run's annotations and summary, if Open VSX doesn't have the
+  # extension's version, so a refusal is seen (0.2.4 never got there,
+  # #2136). GitHub's runner: it has the Azure CLI that azure/login needs.
   publish:
     needs: [cut, linux, linux-arm64, macos, windows]
     runs-on: ubuntu-latest
@@ -297,6 +299,7 @@ jobs:
       - run: scripts/release check-latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: scripts/release check-openvsx
 
   # The release's client fixtures (#200) and notes (#707) on main.
   # `scripts/release bump` commits them there right after it pushes the tag
