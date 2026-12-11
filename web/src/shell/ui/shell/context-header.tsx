@@ -87,20 +87,45 @@ export function SidebarToggle({ client }: { client: Client }) {
   );
 }
 
-/** Arugula #2076: Sign in, while the owner's own daemon is in no account:
- * Getting started's join, then the cloud's tab, where they click Add. Gone
- * once it's joined. A dropped machine has its banner's Join again; a joined
- * one whose desktop app isn't signed in, its Sign the app in (#1580).
- * ControlBanner keeps the state fresh; this only reads it. A place's own
- * bar (Settings, app-bar.tsx) has it too. */
-export function SignIn({ client }: { client: Client }) {
+/** Whether this is the owner's own daemon, in no account (Arugula #2076):
+ * then the bar has Sign in, Sign up and what signing in adds. Gone once
+ * it's joined. A dropped machine has its banner's Join again; a joined one
+ * whose desktop app isn't signed in, its Sign the app in (#1580).
+ * ControlBanner keeps the state fresh; this only reads it. */
+function useSignedOut(client: Client): boolean {
   useSubscribe(subscribeControlState);
-  const mine = !client.e2e && !client.state?.roles;
-  if (!mine || controlState()?.state !== "not_joined") return null;
+  return !client.e2e && !client.state?.roles && controlState()?.state === "not_joined";
+}
+
+const WHY = "Signing in adds the Overview, boards, your phone and your chief of staff.";
+
+/** Arugula #2158: what signing in adds, in the bar's empty middle, up to
+ * Go to…: it fills the room the middle has, gives way before the crumb,
+ * and moves the window there in the desktop app, as the middle does
+ * (desktop-xvfb's titlebar claim). */
+export function SignInWhy({ client }: { client: Client }) {
+  if (!useSignedOut(client)) return null;
   return (
-    <button type="button" class="k-top-act" data-top-sign-in onClick={() => void signInForPhone({ phone: false })}>
-      Sign in
-    </button>
+    <span class="k-panel-meta" data-top-sign-in-why data-tauri-drag-region title={WHY} style={{ flex: "1000 1000 auto", textAlign: "right" }}>
+      {WHY}
+    </span>
+  );
+}
+
+/** Sign in: Getting started's join, then the cloud's tab, where they click
+ * Add; Sign up (Arugula #2158), the same join on the cloud's new-account
+ * page. A place's own bar (Settings, app-bar.tsx) has them too. */
+export function SignIn({ client }: { client: Client }) {
+  if (!useSignedOut(client)) return null;
+  return (
+    <>
+      <button type="button" class="k-top-act" data-top-sign-up onClick={() => void signInForPhone({ phone: false, signup: true })}>
+        Sign up
+      </button>
+      <button type="button" class="k-top-act" data-top-sign-in onClick={() => void signInForPhone({ phone: false })}>
+        Sign in
+      </button>
+    </>
   );
 }
 
@@ -134,10 +159,16 @@ export function ContextHeader({
   ];
   if (panes && session) steps.push({ label: session.name, hook: "session", node: <SessionButton client={client} session={session} setRenaming={setRenaming} /> });
   if (panes && session && tab) steps.push({ label: tabLabel(client, tab), hook: "tab" });
-  // How it's reached beside the crumb (the rail has the places, Lift 6a);
+  // How it's reached beside the crumb (the rail has the places, Lift 6a),
+  // and what signing in adds while it's in no account (Arugula #2158);
   // an update, what waits and who's here on the right, past the empty
   // middle (the window's drag, desktop-xvfb).
-  const views = <ConnectionChip client={client} />;
+  const views = (
+    <>
+      <ConnectionChip client={client} />
+      <SignInWhy client={client} />
+    </>
+  );
   const tools = (
     <>
       <UpdateChip client={client} />
