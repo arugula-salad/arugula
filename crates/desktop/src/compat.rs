@@ -87,13 +87,13 @@ fn numbers(version: &str) -> Option<(u64, u64, u64)> {
 }
 
 /// `version` is older than `bundled`; either not parsing, it isn't.
-fn older_than(version: &str, bundled: &str) -> bool {
+pub(crate) fn older_than(version: &str, bundled: &str) -> bool {
     matches!((numbers(version), numbers(bundled)), (Some(v), Some(b)) if v < b)
 }
 
 /// The version of the `arugulad` this app carries, from its `--version`
 /// (`arugulad X.Y.Z`).
-fn bundled_version() -> Option<String> {
+pub(crate) fn bundled_version() -> Option<String> {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     V.get_or_init(|| {
         let bin = crate::bundled("arugulad")?;
