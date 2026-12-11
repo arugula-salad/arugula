@@ -321,8 +321,10 @@ function CallTranscript({ call }: { call: CallState }) {
 }
 
 /** "Add Chief" (Arugula #2002): your character that isn't on the call,
- * or a menu of them when you have several. Pressing one that can't join
- * now says why in the bar (Arugula #2083), as control's refusal does. */
+ * or a menu of them when you have several. One that can't join now shows
+ * why, dim (a board's lead on an older machine, Arugula #2145), and
+ * pressing it says so in the bar (Arugula #2083), as control's refusal
+ * does. */
 function AddCharacter({ call, act }: { call: CallState; act: (run: () => Promise<void>) => void }) {
   const add = addControl(call.characters);
   if (!add) return null;
@@ -332,6 +334,7 @@ function AddCharacter({ call, act }: { call: CallState; act: (run: () => Promise
     return (
       <Button title={c.cant ?? `${c.name} joins the call, and answers when it's addressed`} data-call-add={c.key} data-call-cant={c.cant ? "" : undefined} onClick={() => run(c)}>
         {add.label}
+        {c.cant && <span class="m-meta"> · {c.cant}</span>}
       </Button>
     );
   }
@@ -343,7 +346,7 @@ function AddCharacter({ call, act }: { call: CallState; act: (run: () => Promise
         const at = (e.currentTarget as HTMLElement).getBoundingClientRect();
         openMenu(
           { clientX: at.left, clientY: at.bottom + 4, preventDefault: () => e.preventDefault() },
-          add.rows.map((c) => ({ label: c.name, hint: c.cant, run: () => run(c), attrs: { "data-call-add-item": c.key } })),
+          add.rows.map((c) => ({ label: c.name, hint: c.cant, detail: c.cant, faded: !!c.cant, run: () => run(c), attrs: { "data-call-add-item": c.key } })),
           { from: e.currentTarget as HTMLElement, label: "Add a character" },
         );
       }}
