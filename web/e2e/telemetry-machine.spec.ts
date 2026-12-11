@@ -111,12 +111,6 @@ test("no launch asks before work has run, first or later; an agent's turn ending
   await work(page);
   await expect(card(page)).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  // Above the panes, which made room for it: over none of them.
-  const box = (await card(page).boundingBox())!;
-  for (const pane of await page.locator("[data-pane]").all()) {
-    const p = (await pane.boundingBox())!;
-    expect(box.y + box.height <= p.y || p.y + p.height <= box.y || box.x + box.width <= p.x || p.x + p.width <= box.x).toBe(true);
-  }
   // Put away: not again on this load, whatever turns follow; the next test
   // starts with nobody asked, and the next launch waits for work again.
   await card(page).getByRole("button", { name: "Not now" }).click();
@@ -137,6 +131,15 @@ test("the owner is asked once: put away it asks again, Yes turns it on, and view
   await load(page);
   await expect(card(page)).toBeVisible({ timeout: 15_000 });
   await expect(card(page)).toContainText("from this machine: versions, which features are used");
+  // Above the panes, which made room for it: over none of them, the one
+  // whose turn just ended least of all.
+  const box = (await card(page).boundingBox())!;
+  const panes = await page.locator("[data-pane]").all();
+  expect(panes.length).toBeGreaterThan(0);
+  for (const pane of panes) {
+    const p = (await pane.boundingBox())!;
+    expect(box.y + box.height <= p.y || p.y + p.height <= box.y || box.x + box.width <= p.x || p.x + p.width <= box.x).toBe(true);
+  }
   // What's sent: the preview, before a yes.
   await card(page).getByText("What's sent").click();
   await expect(card(page).locator("[data-telemetry-preview] pre")).toContainText('"preview_only": true');
