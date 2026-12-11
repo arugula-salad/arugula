@@ -13,7 +13,9 @@
 // dim receipt for everyone ("Made by Ada now · #123"). Nothing is made by
 // itself. One done while the call ran, or found already there on a click,
 // says so instead ("Filed as #2058", Arugula #2060; "Already tracked:
-// #224" for one tracked apart from the call, #2127), with its link and no
+// #224" for one tracked apart from the call, #2127; "Done in this room"
+// for one an agent's post said it did while the call ran, #2150), with
+// its link and no
 // buttons; an open question answered during the call, or asked on a row,
 // links that, and a decision where it's recorded. "Read the transcript"
 // jumps to the call's first transcript post.
@@ -49,6 +51,7 @@ const path = (room: string, seq: number, id: string) =>
 /** One proposal: its title and who proposed it, and, while nobody has
  * made or dismissed it, its buttons. */
 function Proposal({ room, seq, p: given, filesIn }: { room: ChatRoom; seq: number; p: CallProposal; filesIn?: CallProject }) {
+  const nav = usePlatformApi().nav;
   const [p, setP] = useState(given);
   const [who, setWho] = useState(given.who ?? "");
   const [busy, setBusy] = useState<"make" | "dismiss" | null>(null);
@@ -78,11 +81,14 @@ function Proposal({ room, seq, p: given, filesIn }: { room: ChatRoom; seq: numbe
   const receipt = proposalReceipt(now, (a) => a === chat.me);
   const meta = [proposalMeta(now), ...(now.said_by ? [`said by ${now.said_by}`] : [])];
   if (receipt) {
+    // Where it was done: its issue or ask, or the post in this room that did it (Arugula #2150).
+    const d = now.done;
+    const href = d?.made ? (d.url ?? (d.already && d.seq != null ? nav.roomLink(room.id, d.seq) : null)) : null;
     return (
       <Row
         kind="done"
         mark="done"
-        title={now.done?.made && now.done.url ? <a href={now.done.url}>{now.title}</a> : now.title}
+        title={href ? <a href={href}>{now.title}</a> : now.title}
         meta={[...meta, receipt]}
         data-proposal={now.id}
         data-proposal-done={now.done?.already ? "already" : now.done?.made ? "made" : "dismissed"}

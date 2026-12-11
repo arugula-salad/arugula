@@ -1411,6 +1411,11 @@ title: string,
  */
 by: string, 
 /**
+ * The agent session that posted a post, by its name (Arugula #2150):
+ * a board's lead, say, apart from the person it posts as.
+ */
+agent?: string, 
+/**
  * In ms since the epoch.
  */
 at: number, 
@@ -1539,7 +1544,13 @@ already?: boolean,
  * #2127): an issue or an ask of [`CallSummaryTicket::tracked`], not
  * one the call made. With `already`.
  */
-tracked?: boolean, };
+tracked?: boolean, 
+/**
+ * What was there already was a post in the call's room (Arugula
+ * #2150), its seq: an agent saying it did the work while the call
+ * ran. With `already`, and no `item`.
+ */
+seq?: number, };
 
 /**
  * What a [`CallProposal`] would make.

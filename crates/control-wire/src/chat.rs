@@ -528,6 +528,11 @@ pub struct CallMade {
     /// Who did it, by name.
     #[serde(default)]
     pub by: String,
+    /// The agent session that posted a post, by its name (Arugula #2150):
+    /// a board's lead, say, apart from the person it posts as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub agent: Option<String>,
     /// In ms since the epoch.
     pub at: u64,
     /// A tracked issue that's closed (Arugula #2127): done, lately.
@@ -731,6 +736,12 @@ pub struct CallProposalDone {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
     pub tracked: bool,
+    /// What was there already was a post in the call's room (Arugula
+    /// #2150), its seq: an agent saying it did the work while the call
+    /// ran. With `already`, and no `item`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub seq: Option<i64>,
 }
 
 /// `POST` a [`CallProposalAct`]: make or dismiss proposal `id` of the
@@ -822,6 +833,9 @@ pub fn summary_text(s: &ChatCallSummary) -> String {
                     }
                     Some(CallProposalDone { item: Some(item), .. }) => {
                         format!("{kind}: {} ({} {item})", p.title.trim(), already_word(p.kind))
+                    }
+                    Some(CallProposalDone { seq: Some(_), .. }) => {
+                        format!("{kind}: {} (done in this room)", p.title.trim())
                     }
                     _ => format!("{kind}: {}", p.title.trim()),
                 }
@@ -3192,6 +3206,35 @@ mod tests {
         assert_eq!(
             summary_text(&s),
             "**Call summary**\n\n**Decided**\n\n- Gantries stay their own mod. (#224)\n\n**Open questions**\n\n- Gantry drills on Fulgora? (asked on #230)\n\n**Proposed**\n\n- Issue: Research freight gantries (already tracked: #224)"
+        );
+    }
+
+    /// A post in the call's room by another agent (Arugula #2150) names its
+    /// session, and a proposal it did says so by its seq; an older
+    /// control's say neither.
+    #[test]
+    fn a_call_summary_knows_what_a_post_did() {
+        use super::{CallMade, CallProposal, CallProposalDone, CallProposalKind, ChatCallSummary, summary_text};
+        let m: CallMade = serde_json::from_value(json!({ "kind": "post", "seq": 82, "title": "t", "at": 1 })).unwrap();
+        assert!(m.agent.is_none(), "an older control's post names no session");
+        let m = CallMade { agent: Some("Lead · Freight gantries".into()), ..m };
+        assert_eq!(serde_json::to_value(&m).unwrap()["agent"], "Lead · Freight gantries");
+        let done = CallProposalDone { made: true, at: 1, already: true, seq: Some(82), ..Default::default() };
+        let v = serde_json::to_value(&done).unwrap();
+        assert!(v["seq"] == 82 && v.get("item").is_none(), "{v}");
+        let s = ChatCallSummary {
+            proposals: vec![CallProposal {
+                id: "p1".into(),
+                kind: CallProposalKind::Issue,
+                title: "Research the loader-to-bay joint".into(),
+                done: Some(done),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            summary_text(&s),
+            "**Call summary**\n\n**Proposed**\n\n- Issue: Research the loader-to-bay joint (done in this room)"
         );
     }
 

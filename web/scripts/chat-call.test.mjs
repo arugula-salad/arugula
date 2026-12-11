@@ -118,6 +118,14 @@ test("a proposal tracked apart from the call says so, and a point links its ask 
   assert.equal(pointLinkWords("decided", { kind: "issue" }), "");
 });
 
+test("a proposal an agent's post did during the call says so (Arugula #2150)", async () => {
+  const { alreadyLine } = await import("../src/shared/chat/call-summary-words.ts");
+  const done = { made: true, by: "", name: "alecraso", at: 1, already: true, seq: 82 };
+  assert.equal(alreadyLine({ kind: "issue", done }), "Done in this room");
+  assert.equal(alreadyLine({ kind: "ask", done }), "Done in this room");
+  assert.equal(alreadyLine({ kind: "issue", done: { ...done, already: false } }), null, "a seq alone isn't done");
+});
+
 test("a proposal is made only where control says the reader may, else as before (Arugula #2067)", async () => {
   const { makes } = await import("../src/shared/chat/call-summary-words.ts");
   const dm = { kind: "dm", target: null };
