@@ -1,7 +1,7 @@
 ---
 section: Changed
 title: A call says when the session it hands to is mid-task
-line: When you ask a character on a call to do something while its session is busy, it now says "I'm mid-task; I'll answer when this step is done." instead of "One sec.", and reads the answer out when it comes.
+line: A character on a call whose session is busy now says "I'm mid-task; I'll answer when this step is done." instead of "One sec.", and reads the answer out when it comes.
 ---
 A character on a call hands requests it can't handle live to its session. A session in the middle of a turn picks the request up only once its current step ends. Until now the call heard "One sec." and then could hear nothing for minutes.
 
