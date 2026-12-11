@@ -236,6 +236,9 @@ pub struct TalkerPack {
     /// Its [`tokens`].
     pub tokens: u32,
     pub parts: Vec<Part>,
+    /// The call's own names, for Whisper to expect (Arugula #2149):
+    /// [`vocab`], most wanted first.
+    pub vocab: Vec<String>,
 }
 
 /// One part of a pack, for logs and tests.
@@ -663,7 +666,116 @@ pub fn assemble(ask: &PackAsk, read: &Read, now: u64, when: &str) -> TalkerPack 
         tokens: tokens(&prefix),
         prefix,
         parts,
+        vocab: vocab(read, &zone),
     }
+}
+
+/// The most names [`vocab`] gives: the worker keeps what fits Whisper's
+/// prompt of them.
+pub const VOCAB_MAX: usize = 48;
+
+/// Words a name piece keeps: a title's head, not its sentence.
+const VOCAB_WORDS: usize = 5;
+
+/// The call's own names, for Whisper's prompt (Arugula #2149), from what
+/// the pack read and nothing more, most wanted first: the room's project,
+/// what its thread is on (a board's title, an issue's), the repos its rows
+/// and digest name, its open rows, the digest's titles freshest first, its
+/// Docs, its done rows, then the zone's other projects. A title gives its
+/// pieces ("Freight gantries: loader tiers (express)" is three), each cut
+/// to [`VOCAB_WORDS`] words. A name heard twice is kept once, as written
+/// with capitals if either is (`bradbury` the repo is `Bradbury` the
+/// project): Whisper writes a name as its prompt does.
+pub fn vocab(read: &Read, zone: &[&str]) -> Vec<String> {
+    let mut out = Vocab::default();
+    let board = match &read.target {
+        Target::Board(b) => Some(b.as_ref()),
+        _ => None,
+    };
+    let room_project =
+        board.map(|b| b.board.project.clone()).or_else(|| read.room.as_ref().and_then(|m| m.room.project.clone()));
+    let projects = read.digest.as_ref().map(|d| d.projects.as_slice()).unwrap_or_default();
+    if let Some(p) = projects.iter().find(|p| Some(&p.id) == room_project.as_ref()) {
+        out.title(&p.name);
+    }
+    match &read.target {
+        Target::Board(b) => out.title(&b.board.title),
+        Target::Issue(i) => out.title(&i.title),
+        Target::None | Target::Unread(_) => {}
+    }
+    let rows: Vec<_> = board.map(|b| b.zones.iter().flat_map(|z| &z.rows).collect()).unwrap_or_default();
+    let mut events: Vec<_> = read
+        .digest
+        .as_ref()
+        .map(|d| d.events.iter().filter(|e| e.project.as_deref().is_none_or(|p| zone.contains(&p))).collect())
+        .unwrap_or_default();
+    events.sort_by_key(|e| std::cmp::Reverse((e.at_ms, e.seq)));
+    let repos = rows
+        .iter()
+        .filter_map(|r| r.live.as_ref()?.repo.as_deref())
+        .chain(events.iter().filter_map(|e| e.about.split_once('#').map(|(r, _)| r).filter(|r| r.contains('/'))));
+    for r in repos {
+        out.add(r.rsplit('/').next().unwrap_or(r));
+    }
+    let title = |r: &&arugula_control_wire::boards::Row| r.live.as_ref().map(|l| l.title.clone());
+    let (done, open): (Vec<_>, Vec<_>) = rows.iter().partition(|r| r.lane == Lane::Done);
+    for t in open.iter().filter_map(title) {
+        out.title(&t);
+    }
+    for t in events.iter().filter_map(|e| e.title.as_deref()) {
+        out.title(t);
+    }
+    for (t, _) in board.map(board_docs).unwrap_or_default() {
+        out.title(t);
+    }
+    for t in done.iter().filter_map(title) {
+        out.title(&t);
+    }
+    for p in projects.iter().filter(|p| Some(&p.id) != room_project.as_ref()) {
+        out.title(&p.name);
+    }
+    out.0.truncate(VOCAB_MAX);
+    out.0
+}
+
+/// [`vocab`]'s names so far.
+#[derive(Default)]
+struct Vocab(Vec<String>);
+
+impl Vocab {
+    /// A title's pieces, split at `:`, `·`, `—` and brackets.
+    fn title(&mut self, t: &str) {
+        for piece in t.split([':', '·', '—', '(', ')', '[', ']']) {
+            self.add(piece);
+        }
+    }
+
+    /// One name, cut to [`VOCAB_WORDS`] words, without `#12`s, backticks
+    /// and a trailing `…`; kept once.
+    fn add(&mut self, name: &str) {
+        let words: Vec<&str> = name
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| c == '`' || c == '"' || c == '…' || c == ','))
+            .filter(|w| !w.is_empty() && !w.starts_with('#'))
+            .take(VOCAB_WORDS)
+            .collect();
+        let name = words.join(" ");
+        let key = vocab_key(&name);
+        if key.len() < 3 {
+            return;
+        }
+        match self.0.iter_mut().find(|n| vocab_key(n) == key) {
+            Some(n) if *n == n.to_lowercase() => *n = name,
+            Some(_) => {}
+            None => self.0.push(name),
+        }
+    }
+}
+
+/// A name as compared: its letters and digits, lower case, one space
+/// apart (`freight-gantries` is `freight gantries`).
+fn vocab_key(name: &str) -> String {
+    name.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// The owner's name from the notes Doc's title, as the template made it

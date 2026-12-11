@@ -796,3 +796,83 @@ async fn a_chief_of_staffs_board_pack_is_unchanged() {
     assert_eq!(names, ["persona", "people", "notes", "digest", "thread", "target"]);
     assert_eq!(f.asked().len(), 6, "{:?}", f.asked());
 }
+
+#[tokio::test]
+async fn the_vocab_is_the_calls_own_names_most_wanted_first() {
+    // Arugula #2149: the room's project, its issue, the digest freshest
+    // first, then the zone's other project.
+    let p = pack(&control()).await;
+    assert_eq!(p.vocab, ["Arugula", "Pricing page", "Copy for pricing", "Old thing", "Site"]);
+}
+
+/// Aaron's polish call of 2026-12-11 (Feedback #127): in the Freight
+/// gantries board's channel, Whisper heard "Franky Entries".
+#[test]
+fn a_boards_vocab_has_its_names_repos_and_rows_once() {
+    let row = |lane: &str, repo: Option<&str>, number: u64, title: &str| {
+        json!({ "id": format!("row_{number}"), "rev": 1, "pointer": { "kind": "none" }, "note": "", "status": "none",
+                "lane": lane, "attachments": [], "created_at": 1, "updated_at": 1,
+                "live": { "state": "open", "kind": if repo.is_some() { "issue" } else { "native" }, "repo": repo,
+                          "number": number, "title": title } })
+    };
+    let board = json!({
+        "board": { "id": "brd_fg", "project": "prj_fm", "title": "Freight gantries", "created_by": "a1", "created_at": 1,
+                   "updated_at": 1, "goal": "", "progress": { "done": 1, "total": 3, "proven": 0 } },
+        "groups": [],
+        "docs": [{ "id": "bdc_1", "pointer": { "kind": "doc", "id": "pdc_k" }, "title": "Freight gantries · kitbash shortlist",
+                   "added_by": "a1", "created_at": 1 }],
+        "zones": [{ "id": "lane_next", "rev": 0, "title": "Next", "kind": "lane", "rows": [
+            row("done", Some("alecraso/freight-gantries"), 20, "Freight gantries: gantry drill"),
+            row("next", None, 28, "Freight gantries: loader tiers (express/turbo belts)"),
+            row("next", None, 24, "Freight gantries: `find_stop_rail` picks a rail with no stop past a joint"),
+        ]}],
+    });
+    let digest = json!({
+        "events": [
+            event(10, NOW - 60 * MIN, "prj_fm", "alecraso/bradbury#248", "bradbury: three zones"),
+            event(11, NOW - 5 * MIN, "prj_fm", "alecraso/bradbury#253", "Bradbury: scorch and glacier pockets"),
+        ],
+        "next": "d1", "more": false, "zone": ZONE,
+        "projects": [{"id": "prj_fm", "name": "Factorio mods"}, {"id": HOME, "name": "Arugula"}],
+    });
+    let read = Read {
+        room: Some(
+            serde_json::from_value(messages(room("ob_fg", Some("prj_fm"), Some("brd_fg")), vec![], vec![])).unwrap(),
+        ),
+        digest: Some(serde_json::from_value(digest).unwrap()),
+        notes: Err("none".into()),
+        target: Target::Board(Box::new(serde_json::from_value(board).unwrap())),
+    };
+    assert_eq!(
+        vocab(&read, &["prj_fm", HOME]),
+        [
+            "Factorio mods",
+            "Freight gantries",
+            "Bradbury",
+            "loader tiers",
+            "express/turbo belts",
+            "find_stop_rail picks a rail with",
+            "scorch and glacier pockets",
+            "three zones",
+            "kitbash shortlist",
+            "gantry drill",
+            "Arugula",
+        ],
+        "the repo `freight-gantries` is the board's name; `bradbury` is written as its issue's title has it"
+    );
+}
+
+#[test]
+fn a_vocab_is_at_most_its_most() {
+    let titles: Vec<Value> =
+        (0..100).map(|n| event(n, NOW - n * MIN, HOME, &format!("#{n}"), &format!("Thing number {n}"))).collect();
+    let read = Read {
+        room: None,
+        digest: Some(serde_json::from_value(digest(titles, "d1", false)).unwrap()),
+        notes: Err("none".into()),
+        target: Target::None,
+    };
+    let v = vocab(&read, &[HOME, SITE]);
+    assert_eq!(v.len(), VOCAB_MAX);
+    assert_eq!(v[..2], ["Thing number 0", "Thing number 1"], "freshest first");
+}
