@@ -38,8 +38,12 @@ final class FakeSystem: CallSystem {
     var mutes: [Bool] = []
     var ends = 0
     var ended: [(UUID, Bool)] = []
+    var refuse = false
 
-    func start(id: UUID, title: String) async throws { started.append((id, title)) }
+    func start(id: UUID, title: String) async throws {
+        if refuse { throw Failed() }
+        started.append((id, title))
+    }
     func connected(id: UUID) { connectedIDs.append(id) }
     func requestMuted(id _: UUID, _ muted: Bool) { mutes.append(muted) }
     func requestEnd(id _: UUID) { ends += 1 }
@@ -263,6 +267,22 @@ final class ChiefCallTests: XCTestCase {
         XCTAssertTrue(call.isOn)
         call.reconnecting(false)
         XCTAssertEqual(call.phase, .on)
+    }
+
+    func testACallCallKitRefusesGoesOnWithoutIt() async throws {
+        system.refuse = true
+        let plain = FakeSystem()
+        let room = room!, system = system!
+        var madeWith: [Bool] = []
+        call = ChiefCall(makeRoom: { madeWith.append($0); return room }, makeSystem: { (system, true) }, makePlain: { plain })
+        await call.press(project: "prj_1", fetch: fetch())
+        XCTAssertEqual(plain.started.count, 1)
+        XCTAssertEqual(call.phase, .joining)
+        await call.systemStarted(plain.started[0].0)
+        XCTAssertEqual(call.phase, .on)
+        XCTAssertEqual(madeWith, [false], "LiveKit sets up the audio itself")
+        call.leave()
+        XCTAssertEqual(plain.ends, 1)
     }
 
     func testControlRefusingSaysWhy() async throws {

@@ -125,9 +125,13 @@ final class ChiefCall: ObservableObject {
     private var wantsAsk = false
 
     /// `makeSystem` answers the system and whether it's CallKit's.
-    init(makeRoom: @escaping (Bool) -> CallRoom, makeSystem: @escaping () async -> (CallSystem, Bool)) {
+    /// The system without CallKit, for when CallKit refuses a call.
+    private let makePlain: @MainActor () -> CallSystem
+
+    init(makeRoom: @escaping (Bool) -> CallRoom, makeSystem: @escaping () async -> (CallSystem, Bool), makePlain: @escaping @MainActor () -> CallSystem = { PlainAudioSystem() }) {
         self.makeRoom = makeRoom
         self.makeSystem = makeSystem
+        self.makePlain = makePlain
     }
 
     // MARK: What you do
@@ -183,6 +187,15 @@ final class ChiefCall: ObservableObject {
         self.id = id
         do {
             try await sys.start(id: id, title: "Chief of staff")
+        } catch where callKit {
+            // CallKit refused it (a phone it won't hold calls on): the call
+            // goes on without it, on background audio alone.
+            guard self.id == id else { return }
+            let plain = makePlain()
+            plain.delegate = self
+            system = plain
+            self.callKit = false
+            try? await plain.start(id: id, title: "Chief of staff")
         } catch {
             if self.id == id { finish(.ended("Couldn't start the call: \(describe(error))")) }
         }
