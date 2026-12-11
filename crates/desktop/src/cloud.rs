@@ -499,11 +499,33 @@ pub struct Status {
     machine: String,
     /// Where it's joined ("the team arugula"), when the daemon says.
     place: Option<String>,
-    /// `ARUGULA_SIGNIN_AUTO=1` (for tests): start signing in on load.
+    /// Start signing in on load: the machine just joined while the app
+    /// watched (`joined_here`, #2161), or `ARUGULA_SIGNIN_AUTO=1`.
     auto: bool,
     /// The control the app was signed in to before, when it isn't this
     /// one (#1580): the page says signing in again is why it's here.
     was: Option<String>,
+}
+
+/// When this machine last joined control while the app watched
+/// (`follow_join`): the window's sign-in then starts by itself (#2161).
+static JOINED_HERE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// How long a join counts for the sign-in page that follows it.
+const JOINED_FRESH: Duration = Duration::from_secs(60);
+
+/// The machine just joined, while the app watched: the person is signing
+/// in (the top bar's Sign in, Getting started), and that was only the
+/// machine. The window's own sign-in carries on from there, so the first
+/// try lands in the app rather than on its sign-in page.
+pub fn joined_here() {
+    *JOINED_HERE.lock().unwrap() = Some(Instant::now());
+}
+
+/// Whether a sign-in page should start by itself for a fresh join: once,
+/// for the first page that asks.
+fn take_joined_here() -> bool {
+    JOINED_HERE.lock().unwrap().take().is_some_and(|at| at.elapsed() < JOINED_FRESH)
 }
 
 /// What the local daemon last said about itself (`local`), without asking.
@@ -521,7 +543,7 @@ pub fn cloud_status(app: AppHandle) -> Status {
         name: device_name(),
         machine: local.name,
         place: local.place,
-        auto: std::env::var_os("ARUGULA_SIGNIN_AUTO").is_some(),
+        auto: take_joined_here() || std::env::var_os("ARUGULA_SIGNIN_AUTO").is_some(),
     }
 }
 
@@ -605,7 +627,7 @@ pub async fn cloud_signin(app: AppHandle, window: tauri::WebviewWindow, keys: Op
     }
     let label = window.label().to_owned();
     std::thread::spawn(move || {
-        let Some((grant, cert)) = await_grant(&listener, &id, &control) else { return };
+        let Some((grant, cert)) = await_grant(&listener, &id) else { return };
         let redeem = match (cert, &keys) {
             // Signed by the browser that allowed it: the window takes its
             // keys, and is a device at once.
@@ -636,8 +658,9 @@ fn hex(b: &[u8]) -> String {
 /// loopback port (`GET /arugula-signin?ticket=…&grant=…[&cert=…]`), and
 /// the certificate it signed for the window's keys, if it did (base64url,
 /// passed on as it is: control's page in the window checks it); none if
-/// ten minutes pass. The browser goes back to control's page.
-fn await_grant(listener: &std::net::TcpListener, id: &str, control: &str) -> Option<(String, Option<String>)> {
+/// ten minutes pass. The browser gets `DONE_PAGE`, which brings the app
+/// forward (#2161).
+fn await_grant(listener: &std::net::TcpListener, id: &str) -> Option<(String, Option<String>)> {
     use std::io::{BufRead, BufReader, Write};
     let deadline = std::time::Instant::now() + Duration::from_secs(600);
     listener.set_nonblocking(true).ok()?;
@@ -666,7 +689,9 @@ fn await_grant(listener: &std::net::TcpListener, id: &str, control: &str) -> Opt
         let grant = param("grant").filter(|g| ok && !g.is_empty() && g.bytes().all(|c| c.is_ascii_hexdigit()));
         let reply = match &grant {
             Some(_) => format!(
-                "HTTP/1.1 303 See Other\r\nLocation: {control}/#app-done\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{DONE_PAGE}",
+                DONE_PAGE.len()
             ),
             None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),
         };
@@ -682,6 +707,38 @@ fn await_grant(listener: &std::net::TcpListener, id: &str, control: &str) -> Opt
     }
     None
 }
+
+/// The browser's last page once it has handed the app its grant (#2161):
+/// it says so and opens `arugula://signed-in`, which brings the app to the
+/// front (`links.rs`); a browser that asks first, or won't, has the link.
+/// Before, it went back to control's page, and the app stayed behind it.
+const DONE_PAGE: &str = r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signed in · Arugula</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #06080d; color: #e6ebf4; font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 30rem; padding: 24px; text-align: center; }
+  h1 { margin: 0 0 8px; font: 800 40px/1 "Big Shoulders Display", "Arial Narrow", sans-serif; text-transform: uppercase; }
+  p { color: #c4cbd8; }
+  a.go { display: inline-block; margin: 12px 0; padding: 10px 18px; border-radius: 999px; background: #e6ebf4; color: #06080d; font: 600 12px/1 ui-monospace, Menlo, monospace; text-transform: uppercase; letter-spacing: 0.08em; text-decoration: none; }
+  .dim { color: #7c8698; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Signed in</h1>
+  <p>The Arugula app has it. Switching you back…</p>
+  <a class="go" href="arugula://signed-in" data-back>Back to the app</a>
+  <p class="dim">You can close this tab.</p>
+</main>
+<script>location.href = "arugula://signed-in";</script>
+</body>
+</html>
+"#;
 
 /// "Just this machine": the local page, at this launch and the next ones,
 /// until the person signs in.
@@ -828,6 +885,50 @@ mod tests {
         assert!(!k(&"A".repeat(64), &"d".repeat(96)).ok(), "lowercase hex only");
         assert!(!k(&"a".repeat(64), &"d".repeat(40)).ok(), "too short for PKCS#8");
         assert!(!k(&"a".repeat(64), "d.e").ok(), "nothing that would break the redeem link");
+    }
+
+    /// #2161: a join the app watched starts the next sign-in page's sign-in,
+    /// once; a later one waits for its button.
+    #[test]
+    fn a_fresh_join_starts_one_sign_in() {
+        assert!(!take_joined_here());
+        joined_here();
+        assert!(take_joined_here());
+        assert!(!take_joined_here(), "only the first page that asks");
+        *JOINED_HERE.lock().unwrap() = Some(Instant::now() - JOINED_FRESH);
+        assert!(!take_joined_here(), "too long ago");
+    }
+
+    /// #2161: the browser's last page leads back to the app, by itself and
+    /// by a link.
+    #[test]
+    fn the_browsers_last_page_leads_back_to_the_app() {
+        assert!(DONE_PAGE.contains(r#"location.href = "arugula://signed-in""#));
+        assert!(DONE_PAGE.contains(r#"href="arugula://signed-in""#));
+        assert!(DONE_PAGE.contains("Back to the app"));
+        assert_eq!(crate::links::parse("arugula://signed-in"), Some(crate::links::Link::SignedIn));
+    }
+
+    /// The loopback port answers the grant with that page, and anything
+    /// else with nothing.
+    #[test]
+    fn the_grant_is_answered_with_the_page_back_to_the_app() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let waiting = std::thread::spawn(move || await_grant(&listener, "t1"));
+        let ask = |target: &str| {
+            let mut c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            write!(c, "GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+            let mut answer = String::new();
+            c.read_to_string(&mut answer).unwrap();
+            answer
+        };
+        assert!(ask("/arugula-signin?ticket=other&grant=ab").starts_with("HTTP/1.1 404"));
+        let page = ask("/arugula-signin?ticket=t1&grant=ab12&cert=c-_9");
+        assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
+        assert!(page.ends_with(DONE_PAGE), "{page}");
+        assert_eq!(waiting.join().unwrap(), Some(("ab12".to_owned(), Some("c-_9".to_owned()))));
     }
 
     #[test]
