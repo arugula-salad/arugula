@@ -944,7 +944,7 @@ def tools_prompt(tools):
     reads = [t["name"] for t in tools if t["name"] != ACT]
     when = (
         "act only for a line that asks for something to be done; a read only for a question that what's above "
-        "can't answer (a board, an issue or PR, a thread, what's happened since you joined). "
+        "can't answer (a board, a Doc, an issue or PR, a thread, what's happened since you joined). "
         "Anything else, and every question what's above answers, is answered in words, never with a tool"
         if reads
         else "only for a line that asks for something to be done (a question is answered in words, never with a tool)"
@@ -955,6 +955,26 @@ def tools_prompt(tools):
         + f"\nTo call one, your whole reply is one line: {TOOL_LINE} <name> <arguments as JSON>, "
         + f'such as {TOOL_LINE} act {{"request": "Record that we ship Thursday"}}. Nothing before or after it.'
     )
+
+
+# An id that is only its kind's prefix (#2147: `doc_read {"doc": "pdc_"}`,
+# the schema's "pdc_ and 32 hex digits" with no digits): no id at all.
+BARE_ID = re.compile(r"[a-z]{2,4}_[.…]*")
+
+
+def unready(tools, name, args):
+    """Why a read can't be made as asked, or None: an argument its schema
+    requires that's missing or empty, or an id that's only its prefix.
+    Checked before it goes up the pipe, so it's handed on, never made."""
+    tool = next((t for t in tools or [] if t.get("name") == name), {})
+    for k in (tool.get("input_schema") or {}).get("required") or []:
+        v = args.get(k)
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return f"{name} needs {k}"
+    for k, v in args.items():
+        if isinstance(v, str) and BARE_ID.fullmatch(v.strip()):
+            return f"{name}'s {k} {v.strip()!r} is no id, only its prefix"
+    return None
 
 
 def parse_tool(line):
@@ -2248,7 +2268,12 @@ class Talker:
 
     async def read(self, tool, args, timeout=READ_WAIT_S):
         """One read, made by the daemon as the talker: its answer
-        (`talker.read.done`)."""
+        (`talker.read.done`). One it can't make as asked (`unready`) isn't
+        sent: it fails here, and is handed on as any failed read is."""
+        why = unready(self.tools, tool, args or {})
+        if why:
+            log(f"a read not made: {why}")
+            return {"ok": False, "error": why}
         self.n_reads += 1
         rid = f"r{self.n_reads}"
         fut = asyncio.get_running_loop().create_future()
@@ -2793,7 +2818,7 @@ def _tests():
         me = {"kind": "account", "id": "acc_a"}
         asked = "Chief, what's in review on the board?"
 
-        async def turn(llm, answer=None, after=0.0, filler=FILLER_S, posts=True):
+        async def turn(llm, answer=None, after=0.0, filler=FILLER_S, posts=True, tools=None, asked=asked):
             """A turn that reads, with the daemon answering `answer` after
             `after` s, and posting what's left to the thread if it `posts`:
             what went up the pipe, and what was said."""
@@ -2814,11 +2839,12 @@ def _tests():
                     done = {"ok": True, "say": LATER, "seq": 41} if posts else {"ok": False, "say": "", "error": "control is away"}
                     asyncio.get_running_loop().call_soon(t.act_done, {"type": "talker.act.done", "id": m["id"], **done})
 
-            t = Talker({"name": "Chief", "character": "chr_1", "owner": "acc_a", "tools": [{"name": "board_read"}, {"name": ACT}]}, llm, spoken, out)
+            tools = tools or [{"name": "board_read"}, {"name": ACT}]
+            t = Talker({"name": "Chief", "character": "chr_1", "owner": "acc_a", "tools": tools}, llm, spoken, out)
             t.source = None
             FILLER_S, was = filler, FILLER_S
             try:
-                await t.heard(me, "Aaron", "Chief, what's in review on the board?")
+                await t.heard(me, "Aaron", asked)
             finally:
                 FILLER_S = was
             return up, [m["item"]["text"] for m in up if m["type"] == "item"]
@@ -2867,6 +2893,44 @@ def _tests():
             assert [m["type"] for m in up] == ["talker.read", "item"], (kind, up)
         t = Talker({"name": "Chief", "owner": "acc_a"}, FakeLlm(), None, lambda m: None)
         assert (await t.read("notes", {}, timeout=0.01))["ok"] is False and not t.reads
+
+        # #2147, Aaron's call of 2026-12-11 (Feedback #127, seq 85): "check
+        # that document again", and the model, with no id for the lead's
+        # Doc, asked for `doc_read {"doc": "pdc_"}`. Control said "no such
+        # Doc". Now it's never sent: the session has it, with "One sec."
+        doc_tool = {
+            "name": "doc_read",
+            "description": "A Doc's sections as markdown.",
+            "input_schema": {"type": "object", "properties": {"doc": {"type": "string"}}, "required": ["doc"]},
+        }
+        check = "Chief, check that document again to see if it's anything else we needed to cover."
+        for args in ({"doc": "pdc_"}, {"doc": " pdc_… "}, {"doc": ""}, {}):
+            llm = Script([{"tool": "doc_read", "args": args, "id": "t1"}], ["SAY Two questions are left."])
+            up, lines = await turn(llm, {"ok": True, "text": "never asked"}, tools=[doc_tool, {"name": ACT}], asked=check)
+            assert [m["type"] for m in up] == ["talker.act", "item"], (args, up)
+            assert lines == [LATER] and len(llm.calls) == 1, (args, lines)
+            assert up[0]["later"] and up[0]["request"] == check, up[0]
+            assert up[0]["reading"].startswith(f"Read doc_read {json.dumps(args)}: it failed (doc_read"), up[0]
+        assert unready([doc_tool], "doc_read", {"doc": "pdc_"}) == "doc_read's doc 'pdc_' is no id, only its prefix"
+        assert unready([doc_tool], "doc_read", {}) == "doc_read needs doc"
+        assert unready([], "board_read", {"board": "brd_"}) and not unready([], "read_thread", {})
+        # With the Doc's id, as the pack now names it from the board's Docs
+        # strip: read, and answered from what it found.
+        polish = "pdc_65cf9116111ed2ba89d094c620de8f01"
+        for doc in (polish, "state for the polish call"):
+            llm = Script([{"tool": "doc_read", "args": {"doc": doc}, "id": "t1"}],
+                         ["FROM 5. What ready for public use means\n", "SAY The bar for public use ", "is still open."])
+            found = "## Doc: Freight gantries · state for the polish call\n### Questions\n5. What ready for public use means"
+            up, lines = await turn(llm, {"ok": True, "text": found}, tools=[doc_tool, {"name": ACT}], asked=check)
+            assert [m["type"] for m in up] == ["talker.read", "item"], up
+            assert up[0]["args"] == {"doc": doc} and lines == ["The bar for public use is still open."], lines
+        # It said what the Doc says from something else, a post about the
+        # drill (seq 80, "one more item from the handoff"): a FROM that is
+        # in the read, never one it wasn't given, is said.
+        llm = Script([{"tool": "doc_read", "args": {"doc": polish}, "id": "t1"}],
+                     ["FROM gantry drill art direction is recorded\nSAY One more: the drill's art."])
+        up, lines = await turn(llm, {"ok": True, "text": found}, tools=[doc_tool, {"name": ACT}], asked=check)
+        assert lines == [LATER] and [m["type"] for m in up] == ["talker.read", "talker.act", "item"], (up, lines)
 
         # A second tool call in the turn isn't made: it's left to the thread,
         # posted (#2036) before it says so.
