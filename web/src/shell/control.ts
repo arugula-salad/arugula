@@ -479,7 +479,10 @@ export interface PasskeySigner {
   sign: (text: string) => Promise<string>;
 }
 
-export async function passkeyRegister(name?: string, device?: PasskeySigner): Promise<PasskeyToConfirm | null> {
+/** `elsewhere`: keep the passkey on a phone (by QR code) or a security key,
+ * not this device. A Mac keeps its own in iCloud Keychain, and without
+ * iCloud the browser asks for an Apple Account instead (#2159). */
+export async function passkeyRegister(name?: string, device?: PasskeySigner, elsewhere = false): Promise<PasskeyToConfirm | null> {
   type Options = {
     challenge: string;
     rp: PublicKeyCredentialRpEntity;
@@ -512,7 +515,14 @@ export async function passkeyRegister(name?: string, device?: PasskeySigner): Pr
       ...opts,
       challenge: unb64u(o.challenge),
       user: { ...o.user, id: unb64u(o.user.id) },
-    },
+      ...(elsewhere
+        ? {
+            authenticatorSelection: { ...opts.authenticatorSelection, authenticatorAttachment: "cross-platform" },
+            // WebAuthn's hints (not in every browser yet): the phone first.
+            hints: ["hybrid", "security-key"],
+          }
+        : {}),
+    } as PublicKeyCredentialCreationOptions,
   })) as PublicKeyCredential | null;
   if (!cred) throw new Error("no passkey made");
   const r = cred.response as AuthenticatorAttestationResponse;
