@@ -119,8 +119,12 @@ test("a proposal tracked apart from the call says so, and a point links its ask 
 });
 
 test("a proposal an agent's post did during the call says so (Arugula #2150)", async () => {
-  const { alreadyLine } = await import("../src/shared/chat/call-summary-words.ts");
+  const { alreadyLine, byPost, makes } = await import("../src/shared/chat/call-summary-words.ts");
   const done = { made: true, by: "", name: "alecraso", at: 1, already: true, seq: 82 };
+  assert.equal(byPost(done), true, "Make anyway");
+  assert.equal(byPost({ ...done, item: "#58" }), false, "an item's mark has no Make anyway");
+  assert.equal(makes({ kind: "issue", done, makes: true }, { kind: "dm", target: null }), true, "where control says they may");
+  assert.equal(makes({ kind: "issue", done, makes: false }, { kind: "dm", target: null }), false);
   assert.equal(alreadyLine({ kind: "issue", done }), "Done in this room");
   assert.equal(alreadyLine({ kind: "ask", done }), "Done in this room");
   assert.equal(alreadyLine({ kind: "issue", done: { ...done, already: false } }), null, "a seq alone isn't done");

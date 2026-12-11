@@ -744,6 +744,15 @@ pub struct CallProposalDone {
     pub seq: Option<i64>,
 }
 
+impl CallProposalDone {
+    /// Done only by a post in the call's room (Arugula #2150): the
+    /// model's judgment, not an item's match, so a person may still make
+    /// it anyway.
+    pub fn by_post(&self) -> bool {
+        self.already && self.made && self.seq.is_some() && self.item.is_none()
+    }
+}
+
 /// `POST` a [`CallProposalAct`]: make or dismiss proposal `id` of the
 /// summary at `seq` in `room` (Arugula #1923), as the person signed in.
 /// Making it writes as them, with what they may write: a native issue in
@@ -753,7 +762,9 @@ pub struct CallProposalDone {
 /// racing the first, is answered what the first made, and any other second
 /// click finds it done (409). A Make that finds the same issue (or ask)
 /// made since the call started, by its normalised title, links that one
-/// as `already` instead (Arugula #2060). Answered the [`CallProposal`] as
+/// as `already` instead (Arugula #2060). One done only by a post in the
+/// room ([`CallProposalDone::by_post`], Arugula #2150) may still be made
+/// anyway. Answered the [`CallProposal`] as
 /// it is now; the room hears [`ChatLive::Changed`].
 pub fn chat_room_summary_proposal(room: &str, seq: i64, id: &str) -> String {
     format!("/api/chat/rooms/{room}/summaries/{seq}/proposals/{id}")
@@ -3222,6 +3233,9 @@ mod tests {
         let done = CallProposalDone { made: true, at: 1, already: true, seq: Some(82), ..Default::default() };
         let v = serde_json::to_value(&done).unwrap();
         assert!(v["seq"] == 82 && v.get("item").is_none(), "{v}");
+        assert!(done.by_post(), "a post's mark may be made anyway");
+        let filed = CallProposalDone { item: Some("#2058".into()), seq: None, ..done.clone() };
+        assert!(!filed.by_post(), "an item's mark may not");
         let s = ChatCallSummary {
             proposals: vec![CallProposal {
                 id: "p1".into(),

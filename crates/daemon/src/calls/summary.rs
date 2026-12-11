@@ -997,6 +997,7 @@ mod tests {
             line("Aaron", "And file an issue to research loaders other mods kitbashed.", 3000),
             line("Aaron", "Then file an issue to research the loader-to-bay joint.", 5000),
             line("Aaron", "And file an issue to add gameplay polish for elevated stations.", 7000),
+            line("Aaron", "Then file an issue to research connected visuals.", 8000),
         ];
         items.extend((0..8).map(|i| line("Chief of staff", "mm", 10_000 + i * 1000)));
         let post = |seq: i64, agent: &str, title: &str, at: u64| CallMade {
@@ -1025,6 +1026,7 @@ mod tests {
             post(68, chief, "Please have #29's agent research the loader-to-bay joint.", 6000),
             post(73, lead, "Research loaders other mods kitbashed: the shortlist Doc has them now.", 8000),
             post(82, lead, "Research the loader-to-bay joint: the section is in the shortlist Doc.", 9000),
+            post(83, chief, "Please add to the joint research: research connected visuals, sprite or engine.", 9500),
         ];
         let call = Call::of(&items).unwrap();
         let seen = Seen { made: &made, ..Default::default() };
@@ -1033,13 +1035,15 @@ mod tests {
         assert!(prompt.contains("[d1] Posted by alecraso's agent (Lead · Freight gantries): The #29"), "{prompt}");
         assert!(prompt.contains("for gantry parts: done."), "a report's end is read: {prompt}");
         let s = call.summary(fake(&prompt), &seen);
-        let [snouz, kitbashed, joint, polish] = &s.proposals[..] else { panic!("{:?}", s.proposals) };
+        let [snouz, kitbashed, joint, polish, visuals] = &s.proposals[..] else { panic!("{:?}", s.proposals) };
         for (p, seq) in [(snouz, 64), (kitbashed, 73), (joint, 82)] {
             let done = p.done.as_ref().unwrap_or_else(|| panic!("the lead's post {seq} did {}", p.title));
             assert!(done.made && done.already && !done.tracked && done.by.is_empty(), "{done:?}");
             assert_eq!((done.seq, done.item.as_deref(), done.url.as_deref()), (Some(seq), None, None));
         }
         assert!(polish.done.is_none(), "nothing did it: it's still to make");
+        assert!(visuals.done.is_none(), "a post that only asks for the work doesn't do it");
+        assert!(SYSTEM.contains("A post that only asks for the work, or hands it off, doesn't."), "the model's told");
         let text = summary_text(&s);
         assert!(text.contains("- Issue: research the loader-to-bay joint (done in this room)"), "{text}");
         // A post's title is never the exact-title check's: only an issue's or an ask's.
