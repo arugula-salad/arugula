@@ -192,10 +192,10 @@ with no screen to start from (#2178).
   outgoing call, not in Recents. So the call keeps going while the phone is
   locked, and shows in the Dynamic Island and on the lock screen. LiveKit's
   audio engine runs only between CallKit's didActivate and didDeactivate.
-  The `audio` and `voip` background modes and the microphone's purpose are in
-  the Info.plists and the project, and `check-info.sh` checks them. `voip`
-  is there for CallKit, which may refuse a call from an app without it.
-  There's no PushKit yet. If CallKit refuses the call anyway, it goes on
+  The `audio` background mode and the microphone's purpose are in the
+  Info.plists and the project, and `check-info.sh` checks them. There's no
+  `voip` mode: it's for PushKit's pushes, which nothing sends yet, and App
+  Review refuses it without them. If CallKit refuses a call, it goes on
   without CallKit.
 - **In China** (the App Store's storefront `CHN`, or the phone's region
   `CN`), and in the simulator, there's no CallKit. The call runs on the
