@@ -127,6 +127,7 @@ mod finder;
 mod frames;
 mod links;
 mod mic;
+mod newest;
 mod notices;
 #[cfg(target_os = "macos")]
 mod notify_mac;
@@ -375,8 +376,15 @@ fn start_daemon() -> Result<(), String> {
     if reachable() {
         return Ok(());
     }
+    // A first install: the newest release, not the copy the app carries
+    // (#2156). On a Mac, only for the app's launch agent, which hands on to
+    // it.
+    let first = installed(&DAEMON).is_none() && bundled("arugulad").is_some();
     #[cfg(target_os = "macos")]
     if service::usable() && !service::installed_by_script() && std::env::var_os("ARUGULA_NO_LAUNCH_AGENT").is_none() {
+        if first {
+            newest::before_first_install();
+        }
         match start_agent() {
             Ok(()) => return Ok(()),
             Err(e) => {
@@ -384,6 +392,9 @@ fn start_daemon() -> Result<(), String> {
                 let _ = service::unregister();
             }
         }
+    }
+    if first && !cfg!(target_os = "macos") {
+        newest::before_first_install();
     }
     let Some(bin) = installed(&DAEMON).or_else(|| bundled("arugulad")) else {
         return Err(format!(
@@ -1163,7 +1174,9 @@ fn daemon_status() -> String {
     }
     match installed(&DAEMON) {
         Some(bin) => format!("Starting {}…", bin.display()),
-        None if bundled("arugulad").is_some() => "Installing arugulad (a service that starts at login)…".into(),
+        None if bundled("arugulad").is_some() => {
+            "Installing the newest arugulad (a service that starts at login)…".into()
+        }
         None => format!("Nothing answers at {}.", addr()),
     }
 }
