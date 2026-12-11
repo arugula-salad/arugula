@@ -312,10 +312,7 @@ fn a_chief_of_staff_on_an_older_recipe_gets_the_current_one_on_its_next_wake() {
     let (room, body) = posts().remove(0);
     assert_eq!(room, STAFF);
     let text = body["text"].as_str().unwrap();
-    assert!(
-        text.starts_with(&format!("Your chief of staff here (%{block}) now runs Arugula's current recipe")),
-        "{text}"
-    );
+    assert_eq!(text, format!("Your chief of staff (%{block}) now runs the current recipe."));
     assert_eq!(body["session"], json!(session), "as its own, so it isn't woken: {body}");
     d.wait_for("idle again", || idle(&d, block));
 

@@ -10,8 +10,8 @@
 //!   doesn't keep its first prompt, so which one it got is unknown), carries
 //!   the current recipe first, as what replaces its first prompt's
 //!   instructions: its step 1 then makes and pins the notes Doc when none
-//!   is pinned. The block's mark moves on, so it's given once, and its
-//!   person is told in their staff room.
+//!   is pinned. The block's mark moves on, so it's given once; its person
+//!   is told in their staff room in one line, the first time only.
 //! - **Two for one home:** a wake of a chief of staff that finds another
 //!   agent block here that is the same home's chief of staff ([`same_home`])
 //!   tells its person in their staff room which panes, once per daemon run.
@@ -108,11 +108,10 @@ pub async fn on_wake(app: &App, pane: PaneId, b: &Arc<dyn Block>, text: String) 
         warn!(pane, error = %e, "a chief of staff's recipe mark isn't kept: its wake goes in as it is");
         return text;
     }
-    let line = format!(
-        "Your chief of staff here (%{pane}) now runs Arugula's current recipe, given with this wake: it started on \
-         an older one, or before Arugula kept track. Restart it from its ⋯ for a fresh conversation."
-    );
-    say(app, &chief, &line).await;
+    // One line a block: the first time, when it had no mark.
+    if config["recipe_mark"].is_null() {
+        say(app, &chief, &format!("Your chief of staff (%{pane}) now runs the current recipe.")).await;
+    }
     updated(&text)
 }
 

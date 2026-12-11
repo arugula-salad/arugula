@@ -4125,19 +4125,18 @@ impl ToolCall<'_, '_> {
         };
         for (pane, name) in arugulad_base::agent_mentions::session_names(self.app, None).await {
             let agent = self.app.mux.api(|r| Api::Block(pane, r)).await.flatten();
-            // This home's by its config (Arugula #2167): the row its start
-            // kept, or from before Characters, a session by a project's id,
-            // the room's or the row's.
+            // This home's from before Characters (Arugula #2167): no
+            // `character` in its config, its session by a project's id, the
+            // room's or the row's. One mid-turn is left running: a wake
+            // says in staff that two run here.
             let this_home = agent.as_ref().is_some_and(|b| {
-                let homes = [Some(project), row.map(|r| r.project.as_str())];
-                arugulad_base::characters::of_config(&self.app.characters, &b.config()).is_some_and(|c| {
-                    c.template.word == arugula_proto::characters::COS
-                        && match (&c.row, row) {
-                            (Some((id, _)), Some(r)) => *id == r.id,
-                            (Some(_), None) => false,
-                            (None, _) => homes.iter().flatten().any(|h| *h == c.project),
-                        }
-                })
+                let (config, homes) = (b.config(), [Some(project), row.map(|r| r.project.as_str())]);
+                config["character"].is_null()
+                    && b.state()["status"] != "working"
+                    && arugulad_base::characters::of_config(&self.app.characters, &config).is_some_and(|c| {
+                        c.template.word == arugula_proto::characters::COS
+                            && homes.iter().flatten().any(|h| *h == c.project)
+                    })
             });
             let by_name = names.iter().flatten().any(|n| n.eq_ignore_ascii_case(&name)) || same(&name) || this_home;
             if !(by_name || name.eq_ignore_ascii_case(&title)) {
