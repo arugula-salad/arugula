@@ -854,7 +854,22 @@ async fn run(
                         Some(t) => {
                             let (t, app, back) = (t.session.clone(), app.clone(), back.clone());
                             crate::task::spawn(async move {
-                                let _ = back.send((0, Err(t.read(&app, ask).await)));
+                                let (t0, tool) = (Instant::now(), ask["tool"].as_str().unwrap_or("").to_owned());
+                                let done = t.read(&app, ask).await;
+                                // What a read gave, or why not, and how long it
+                                // took (Arugula #2154: a failed one left no trace),
+                                // never what it read: a Doc's headings are cut off.
+                                tracing::info!(
+                                    "call talker read {tool}: {} in {} ms",
+                                    match done["error"].as_str() {
+                                        Some(why) => {
+                                            format!("failed ({})", why.split(": its sections are").next().unwrap_or(why))
+                                        }
+                                        None => format!("{} tokens", done["tokens"]),
+                                    },
+                                    t0.elapsed().as_millis()
+                                );
+                                let _ = back.send((0, Err(done)));
                             });
                         }
                         None => {

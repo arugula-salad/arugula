@@ -655,3 +655,161 @@ async fn control_leaves_the_transcript_out() {
     let pages: Vec<String> = f.asked().into_iter().filter(|p| p.starts_with(&agent_messages(ROOM))).collect();
     assert_eq!(pages, [format!("{}?limit=20&without_transcript=true", agent_messages(ROOM))]);
 }
+
+/// Jake's call of 2026-12-11 (#2154): the Clean-machine rehearsal kit, about
+/// 110 KB, with what's asked deep inside it. Its sections are `s1` to `s40`,
+/// each ~2.7 KB of steps; `s37`, "Rollback", says how to undo the install.
+const KIT: &str = "pdc_fa8737ac6899745fda3b56a3cdd6c3a6";
+
+fn filler(n: usize) -> String {
+    (0..30)
+        .map(|i| format!("Step {n}.{i}: check the fixture output, compare the logs, and tick the box in the sheet."))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn kit() -> Value {
+    let sections: Vec<Value> = (1..=40)
+        .map(|n| match n {
+            37 => section(
+                "s37",
+                "Rollback",
+                &format!(
+                    "{}\n\nTo undo the install: run `arugula uninstall --keep-state`, then delete ~/Applications/Arugula.app.",
+                    filler(n)
+                ),
+            ),
+            _ => section(&format!("s{n}"), &format!("Rehearsal part {n}"), &filler(n)),
+        })
+        .collect();
+    let mut d = doc(sections);
+    d["doc"]["title"] = json!("Clean-machine rehearsal kit");
+    d
+}
+
+fn kit_call() -> (Fake, Talker) {
+    let (_, t) = board_call();
+    let mut b = board(SITE, 2);
+    b["board"]["id"] = json!("brd_fg");
+    b["docs"] = json!([{ "id": "bdc_1", "pointer": { "kind": "doc", "id": KIT }, "title": "Clean-machine rehearsal kit",
+                         "added_by": "a1", "created_at": 1 },
+                       { "id": "bdc_2", "pointer": { "kind": "doc", "id": POLISH }, "title": "Polish",
+                         "added_by": "a1", "created_at": 1 }]);
+    let polish = doc(vec![section("s1", "Questions", "1. The art route"), section("s2", "Place", "SECRET-PLACE")]);
+    let f = control()
+        .on(&agent_messages("ob_fg"), messages(room("ob_fg", Some(SITE), Some("brd_fg")), vec![], vec![]))
+        .on(&agent_board("brd_fg"), b)
+        .on(&agent_project_doc(SITE, POLISH), polish)
+        .on(&agent_project_doc(SITE, KIT), kit());
+    (f, t)
+}
+
+#[tokio::test]
+async fn a_big_doc_is_answered_from_the_section_that_answers_the_question() {
+    assert!(serde_json::to_string(&kit()).unwrap().len() > 105_000, "about 110 KB");
+    let (f, t) = kit_call();
+    let ask = json!({ "doc": KIT, "question": "How do I undo the install on the clean machine?" });
+    let done = t.answer_with(&f, read("doc_read", ask), NOW).await;
+    assert!(done.ok, "{done:?}");
+    let text = done.text.unwrap();
+    // Within the read's budget: a few KB, never the Doc.
+    assert!(done.tokens.unwrap() <= READ_MAX_TOKENS && text.len() < 4_000, "{} bytes: {text}", text.len());
+    assert!(text.starts_with("## Doc: Clean-machine rehearsal kit\nSections: s1 Rehearsal part 1; s2 "), "{text}");
+    assert!(text.contains("### Rollback (s37)\n"), "{text}");
+    assert!(text.contains("run `arugula uninstall --keep-state`"), "the passage that answers: {text}");
+    assert!(text.ends_with("Only part of it: read a section by its id for the rest.\n"), "{text}");
+    // Not the Doc's opening, as #3487 read it.
+    assert!(!text.contains("Step 1.0"), "{text}");
+    // Within #2147's limits: read in the board's project, once.
+    assert_eq!(f.asked().iter().filter(|p| **p == agent_project_doc(SITE, KIT)).count(), 1);
+}
+
+#[tokio::test]
+async fn a_big_doc_gives_its_outline_then_a_section_by_id_or_heading() {
+    let (f, t) = kit_call();
+    // Nothing asked, or nothing in it matches: its outline alone, every
+    // section, so the talker asks for one rather than guess.
+    for ask in [json!({ "doc": "rehearsal kit" }), json!({ "doc": KIT, "question": "Who brings the pizza?" })] {
+        let outline = t.answer_with(&f, read("doc_read", ask), NOW).await;
+        let text = outline.text.unwrap();
+        assert!(outline.tokens.unwrap() <= READ_MAX_TOKENS, "{text}");
+        assert!(text.starts_with("## Doc: Clean-machine rehearsal kit\nSections: s1 Rehearsal part 1; s2 "), "{text}");
+        assert!(text.contains("; s37 Rollback; ") && text.contains("s40 Rehearsal part 40"), "{text}");
+        assert!(text.ends_with("\nNothing in it matches the question: read a section by its id.\n"), "{text}");
+        assert!(!text.contains("Step "), "{text}");
+    }
+    // Then the section it names, by its id or its heading.
+    for section in ["s37", "S37", "Rollback", "rollback"] {
+        let ask = json!({ "doc": KIT, "section": section, "question": "undo the install" });
+        let done = t.answer_with(&f, read("doc_read", ask), NOW).await;
+        let text = done.text.unwrap();
+        assert!(done.tokens.unwrap() <= READ_MAX_TOKENS, "{text}");
+        assert!(text.starts_with("## Doc: Clean-machine rehearsal kit\n### Rollback (s37)\n"), "{section}: {text}");
+        assert!(text.contains("arugula uninstall --keep-state"), "{section}: {text}");
+        assert!(!text.contains("Sections:") && !text.contains("Step 36."), "{section}: {text}");
+    }
+    // A section by id alone, from its start.
+    let done = t.answer_with(&f, read("doc_read", json!({ "doc": KIT, "section": "s2" })), NOW).await;
+    let text = done.text.unwrap();
+    assert!(text.starts_with("## Doc: Clean-machine rehearsal kit\n### Rehearsal part 2 (s2)\nStep 2.0:"), "{text}");
+    // One it hasn't: refused, naming those it has.
+    let done = t.answer_with(&f, read("doc_read", json!({ "doc": KIT, "section": "s99" })), NOW).await;
+    let e = done.error.unwrap();
+    assert!(
+        e.starts_with("no section s99 in Clean-machine rehearsal kit: its sections are s1 Rehearsal part 1, "),
+        "{e}"
+    );
+}
+
+#[tokio::test]
+async fn one_huge_section_is_answered_from_its_own_heading() {
+    // A Doc of one section (a pasted runbook) is split at its own headings.
+    let mut body = String::new();
+    for n in 1..=30 {
+        let _ = write!(body, "## Part {n}\n\n{}\n\n", filler(n));
+    }
+    body += "## Wi-Fi\n\nThe rehearsal network is `arugula-guest`; its password is on the whiteboard.\n";
+    let mut d = doc(vec![section("s1", "Runbook", &body)]);
+    d["doc"]["title"] = json!("Clean-machine rehearsal kit");
+    let (f, t) = board_call();
+    let f = f.on(&agent_project_doc(SITE, KIT), d);
+    let ask = json!({ "doc": KIT, "question": "What's the wifi network for the rehearsal?" });
+    let done = t.answer_with(&f, read("doc_read", ask), NOW).await;
+    let text = done.text.unwrap();
+    assert!(done.tokens.unwrap() <= READ_MAX_TOKENS, "{text}");
+    assert!(text.contains("## Wi-Fi\nThe rehearsal network is `arugula-guest`"), "{text}");
+}
+
+#[tokio::test]
+async fn a_big_docs_read_keeps_the_calls_limits() {
+    // #2147's limits hold with a question or a section: never a Doc of
+    // another project, never one by a title the call's board doesn't link,
+    // never a `Place`.
+    let (_, t) = kit_call();
+    let mut b = board(ELSEWHERE, 1);
+    b["docs"] = json!([{ "id": "bdc_1", "pointer": { "kind": "doc", "id": KIT }, "title": "Rehearsal kit",
+                         "added_by": "a1", "created_at": 1 }]);
+    let f = control()
+        .on(&agent_messages("ob_fg"), messages(room("ob_fg", Some(ELSEWHERE), Some("brd_fg")), vec![], vec![]))
+        .on(&agent_board("brd_fg"), b)
+        .on(&agent_project_doc(ELSEWHERE, KIT), kit());
+    for args in [
+        json!({ "doc": KIT, "question": "undo the install" }),
+        json!({ "doc": "Rehearsal kit", "section": "s37" }),
+        json!({ "doc": KIT, "project": ELSEWHERE, "section": "Rollback" }),
+    ] {
+        let done = t.answer_with(&f, read("doc_read", args.clone()), NOW).await;
+        assert_eq!(done.error.unwrap(), "project prj_elsewhere isn't in this character's zone", "{args}");
+    }
+    assert!(!f.asked().iter().any(|p| p.contains(KIT)), "{:?}", f.asked());
+
+    let (f, t) = kit_call();
+    let done = t.answer_with(&f, read("doc_read", json!({ "doc": "Packing list", "question": "x" })), NOW).await;
+    assert_eq!(done.error.unwrap(), "no Doc called Packing list on this call's board");
+    // A `Place` section is never read, by its heading either.
+    let done = t.answer_with(&f, read("doc_read", json!({ "doc": POLISH, "section": "Place" })), NOW).await;
+    assert!(done.error.unwrap().starts_with("no section place in"), "never a Place");
+    let done =
+        t.answer_with(&f, read("doc_read", json!({ "doc": POLISH, "question": "where is the session" })), NOW).await;
+    assert!(!done.text.unwrap().contains("SECRET-PLACE"));
+}

@@ -2345,8 +2345,17 @@ class Talker:
                 turn.fixed(FILLER)
 
         waiting = asyncio.ensure_future(filler())
+        # A Doc is read for the question (#2154): the parts that answer it,
+        # never the whole of a big one. The turn's words when none is given.
+        args = call.get("args") or {}
+        asked = (self.turn or ({}, "", ""))[2]
+        if call.get("tool") == "doc_read" and asked and not str(args.get("question") or "").strip():
+            args = {**args, "question": asked}
         try:
-            done = await self.read(call.get("tool", ""), call.get("args") or {})
+            t0 = time.monotonic()
+            done = await self.read(call.get("tool", ""), args)
+            log(f"read {call.get('tool')}: {'ok' if done.get('ok') else 'failed'}, "
+                f"{done.get('tokens') or 0} tokens in {int((time.monotonic() - t0) * 1000)} ms")
             if done.get("private"):
                 # Its kind only, never the room.
                 log(f"a read refused: {done['private']} room")
@@ -2357,7 +2366,7 @@ class Talker:
                 # Left to the session, which can look further (#2126): the
                 # call hears "One sec." and then its answer, and "I couldn't
                 # find that." only when nothing is coming.
-                log(f"a read failed: {done.get('error')}")
+                log(f"a read failed: {str(done.get('error')).split(': its sections are')[0]}")
                 waiting.cancel()
                 what = f"Read {call.get('tool')} {json.dumps(call.get('args') or {})}: it failed ({done.get('error') or 'no answer'})."
                 turn.hand(*await self.leave((self.turn or ({}, "", ""))[2], what, failed=READ_FAILED))
@@ -2375,6 +2384,7 @@ class Talker:
             if len(turn.kept) - len(filled) == n and not calls:
                 # Nothing said, or only its promise or not finding it: left
                 # to the thread.
+                log(f"a read didn't answer it: {call.get('tool')}")
                 what = f"Read {call.get('tool')} {json.dumps(call.get('args') or {})}: it didn't answer it."
                 turn.hand(*await self.leave((self.turn or ({}, "", ""))[2], what))
             return calls
@@ -3136,7 +3146,15 @@ def _tests():
             found = "## Doc: Freight gantries · state for the polish call\n### Questions\n5. What ready for public use means"
             up, lines = await turn(llm, {"ok": True, "text": found}, tools=[doc_tool, {"name": ACT}], asked=check)
             assert [m["type"] for m in up] == ["talker.read", "item"], up
-            assert up[0]["args"] == {"doc": doc} and lines == ["The bar for public use is still open."], lines
+            # #2154: read for the turn's question, so a big Doc's part
+            # that answers it comes back, never its opening alone.
+            assert up[0]["args"] == {"doc": doc, "question": check} and lines == ["The bar for public use is still open."], lines
+        # A question the model gave is kept.
+        ask = {"doc": polish, "question": "what's left to cover"}
+        llm = Script([{"tool": "doc_read", "args": ask, "id": "t1"}],
+                     ["FROM 5. What ready for public use means\n", "SAY The bar for public use is still open."])
+        up, lines = await turn(llm, {"ok": True, "text": found}, tools=[doc_tool, {"name": ACT}], asked=check)
+        assert up[0]["args"] == ask, up[0]
         # It said what the Doc says from something else, a post about the
         # drill (seq 80, "one more item from the handoff"): a FROM that is
         # in the read, never one it wasn't given, is said.
