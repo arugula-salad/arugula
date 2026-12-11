@@ -252,13 +252,26 @@ TONE_WAIT_S = 1.0
 # time.
 GPU = ThreadPoolExecutor(1, thread_name_prefix="gpu")
 
-# What Whisper makes of some names (from #1900's runs), and short forms.
-# The name people call it by ("Chief") is its template's `spoken`, among
-# `talker.start`'s names (#2054).
+# What Whisper makes of some names (from #1900's runs, and #2144's: macOS
+# `say`, ten voices, mlx-whisper `small.en` with no names as a hint), and
+# short forms. The name people call it by ("Chief", "Lead") is its
+# template's `spoken`, among `talker.start`'s names (#2054). `forms` reads
+# these: the one list of how a name may be heard.
 SOUNDS_LIKE = {
     "chief": ["chiefs", "chief's", "cheap", "cheat", "chef"],
     "chief of staff": ["cos"],
+    "lead": ["leed", "lede"],
 }
+# What Whisper makes of a word in a name that is an everyday word too ("it
+# led to a bug"): heard only where a name is said to someone (`called`),
+# alone or in a longer name ("Voice calls led, what's left?"). "let",
+# "lee" and "late" were heard for "lead" as well, and are left out: "Let
+# me check" is never said to it.
+SAID_TO = {"lead": ["led", "lid", "lad"]}
+# The names characters are called by, their templates' `spoken`: another
+# character on the call is called by the one in its name too ("Chief of
+# staff" is "Chief", "Voice calls lead" is "Lead").
+SPOKEN = ("chief", "lead")
 
 
 def log(*a):
@@ -451,34 +464,49 @@ def near(a, b):
     return any(long_[:i] + long_[i + 1 :] == short for i in range(len(long_)))
 
 
+def forms(name):
+    """How `name` may be heard, as word tuples: heard anywhere (the name,
+    what Whisper makes of it and what it's short for, from `SOUNDS_LIKE`),
+    and heard only where it's said to someone (`SAID_TO`)."""
+    w = tuple(words(name or ""))
+    if not w:
+        return [], []
+    sure, loose = [w], []
+    for alt in SOUNDS_LIKE.get(" ".join(w), []):
+        s, lo = forms(alt)
+        sure += s
+        loose += lo
+    for i, x in enumerate(w):
+        loose += [w[:i] + (alt,) + w[i + 1 :] for alt in SAID_TO.get(x, [])]
+    sure = list(dict.fromkeys(sure))
+    return sure, [p for p in dict.fromkeys(loose) if p not in sure]
+
+
 class Gate:
     """Whether a turn is for the talker: its name, a follow-up, or
     push-to-ask; never a line said by name to someone else (`elsewhere`)."""
 
     def __init__(self, names, now=time.monotonic):
         self.now = now
-        self.phrases = []
+        self.phrases = []  # its names, heard anywhere in a line
+        self.loose = []  # its names, heard only where said to it
         for n in names:
-            self.hear(words(n or ""))
+            sure, loose = forms(n)
+            self.phrases += [p for p in sure if p not in self.phrases]
+            self.loose += [p for p in loose if p not in self.loose and p not in self.phrases]
         self.until = {}  # speaker id -> follow-up window's end
         self.others = set()  # the first names of the people on the call
+        self.characters = set()  # other characters' names on the call, as `forms` (#2144)
         self.held = {}  # speaker id -> [down, up]
-
-    def hear(self, w):
-        """A name, and what it sounds like or is short for, and theirs."""
-        if not w or w in self.phrases:
-            return
-        self.phrases.append(w)
-        for alt in SOUNDS_LIKE.get(" ".join(w), []):
-            self.hear(words(alt))
 
     def named(self, text):
         said = words(text)
-        for p in self.phrases:
+        for p in self.phrases + self.loose:
             n = len(p)
             for i in range(len(said) - n + 1):
                 if all(near(a, b) for a, b in zip(said[i : i + n], p)):
-                    return True
+                    if p in self.phrases or self.called(said, i, n):
+                        return True
         return False
 
     def ptt(self, who, state):
@@ -504,27 +532,46 @@ class Gate:
     def met(self, name):
         """Someone on the call, by the name they're shown by."""
         w = words(name or "")
-        if w and not any(w[:1] == p[:1] for p in self.phrases):
+        if w and not any(tuple(w[:1]) == p[:1] for p in self.phrases):
             self.others.add(w[0])
+
+    def met_character(self, name):
+        """Another character on the call (#2144), by the name it's shown
+        by and the one it's called by in it ("Chief of staff" is "Chief"):
+        a line said to it isn't for this one. A name they share ("Lead",
+        for two leads) stays this one's too."""
+        w = tuple(words(name or ""))
+        for n in [w, *((s,) for s in SPOKEN if s in w)]:
+            for p in sum(forms(" ".join(n)), []):
+                if p not in self.phrases and p not in self.loose:
+                    self.characters.add(p)
 
     def called(self, said, i, n):
         """Whether the talker's name at `said[i:i+n]` is said to it: at the
         line's start (after a word like "Thanks", or another name: "Jake,
         Chief, …"), or its end."""
-        return i == 0 or (i == 1 and (said[0] in OPENERS or said[0] in self.others)) or i + n >= len(said)
+        if i == 0 or i + n >= len(said) or tuple(said[:i]) in self.characters:
+            return True
+        return i == 1 and (said[0] in OPENERS or said[0] in self.others)
 
     def elsewhere(self, text):
         """A line said by name to someone else on the call: opening
-        "Aaron, …" or ending "…, Aaron." (#2031), with the talker's name,
-        if it's there at all, not said to it ("Jake, Chief, what's left?"
-        is for both)."""
-        head = re.match(r"\s*(?:(?:" + "|".join(OPENERS) + r")[\s,]+)?([A-Za-z']+)\s*,", text, re.I)
-        tail = re.search(r",\s*([A-Za-z']+)\s*[.!?]*\s*$", text)
-        if not any(m and m.group(1).lower() in self.others for m in (head, tail)):
+        "Aaron, …" or ending "…, Aaron." (#2031), or another character's
+        name the same way ("Chief, …" to a lead, #2144), with the talker's
+        name, if it's there at all, not said to it ("Jake, Chief, what's
+        left?" is for both)."""
+        head = re.match(r"\s*(?:(?:" + "|".join(OPENERS) + r")[\s,]+)?([A-Za-z' ]+?)\s*,", text, re.I)
+        tail = re.search(r",\s*([A-Za-z' ]+?)\s*[.!?]*\s*$", text)
+
+        def other(m):
+            w = tuple(words(m.group(1))) if m else ()
+            return (len(w) == 1 and w[0] in self.others) or w in self.characters
+
+        if not (other(head) or other(tail)):
             return False
         # "Chief's notes …" is about it, never said to it.
         said = words(re.sub(r"[\w']+'s\b(?=\s+\w)", "_", text))
-        for p in self.phrases:
+        for p in self.phrases + self.loose:
             n = len(p)
             for i in range(len(said) - n + 1):
                 if all(near(a, b) for a, b in zip(said[i : i + n], p)) and self.called(said, i, n):
@@ -2393,6 +2440,71 @@ def _tests():
         "Chief's, can you hear me, Aaron?",
     ]:
         assert g.check("a", line) == "name", line
+
+    # A board's lead (#2144): named for its board, "Lead" heard too, and
+    # what Whisper makes of it (#2144's `say` runs).
+    lead = Gate(["Voice calls lead", "Voice calls lead", "Lead"])
+    for line in [
+        "Voice calls lead, what's left?",
+        "Lead, what's next on the board?",
+        "Thanks lead, that's helpful.",
+        "Can you hear us okay, Lead?",
+        "Who's the lead on this one?",
+        "Leed, can you hear me?",
+        "Thanks Lede, that's helpful.",
+        "Led, can you hear me?",
+        "Okay led, go ahead.",
+        "Can you hear us okay, Led?",
+        "Voice calls LED. What's left?",
+        "Lid, can you hear me?",
+    ]:
+        assert lead.check("a", line) == "name", line
+    for line in [
+        "That change led to two bugs.",
+        "Let me check the board.",
+        "Close the lid on that one.",
+        "Chief, what's left on the board?",
+    ]:
+        assert lead.check("a", line) is None, line
+    assert forms("Lead") == ([("lead",), ("leed",), ("lede",)], [("led",), ("lid",), ("lad",)]), forms("Lead")
+    assert forms("Chief")[1] == [] and ("cheap",) in forms("Chief")[0], "Chief's are as they were"
+    # Another character on the call (#2144): a line said to it is left
+    # alone, by its whole name or the one it's called by.
+    lead.met("Aaron Biller")
+    lead.met_character("Chief of staff")
+    assert ("chief",) in lead.characters and ("lead",) not in lead.characters, lead.characters
+    for line in [
+        "Chief, what's left on the board?",
+        "Chief of staff, did the lead file it?",
+        "Cheap, can the lead take that?",
+        "Can you ask the lead about it, Chief?",
+        "Hey Chief, is the lead still on the call?",
+    ]:
+        assert lead.check("a", line) is None, line
+    for line in [
+        "Lead, what's next?",
+        "Chief, Lead, what's left on the board?",
+        "Voice calls lead, ask Chief about it.",
+        "Can you hear me, Lead?",
+    ]:
+        assert lead.check("a", line) == "name", line
+    chief = Gate(["Chief of staff", "Chief of staff", "Chief"])
+    chief.met_character("Voice calls lead")
+    for line in [
+        "Lead, did Chief file it?",
+        "Voice calls lead, what's left?",
+        "Led, can you hear me?",
+        "Is the board done, lead?",
+    ]:
+        assert chief.check("a", line) is None, line
+    for line in ["Chief, did the lead file it?", "Lead, Chief, what's left?", "Thanks Chief, that's helpful."]:
+        assert chief.check("a", line) == "name", line
+    # Two leads share "Lead": said alone, it's for both.
+    other = Gate(["Other lead", "Other lead", "Lead"])
+    other.met_character("Voice calls lead")
+    assert ("lead",) not in other.characters
+    assert other.check("a", "Lead, what's next?") == "name"
+    assert other.check("a", "Voice calls lead, what's next?") is None
 
     # Its own name is never said as a prefix (#2058).
     names = ["Chief of staff", "Chief of staff", "Chief"]
@@ -4441,6 +4553,25 @@ def _worker_tests():
         assert tr.talker is None and said == [{"type": "quiet"}], said
         await tr.quiet()
         assert said == [{"type": "quiet"}], "quiet twice says it once"
+
+        # Whom a line may be said to instead (#2031, #2144): the people on
+        # the call and the other characters, never its own join.
+        def join(kind, id_, name):
+            return types.SimpleNamespace(metadata=json.dumps({"kind": kind, "id": id_}), name=name, identity=id_)
+
+        tr.room = types.SimpleNamespace(remote_participants={
+            "a": join("account", "acc_a", "Aaron Biller"),
+            "c": join("character", "chr_1", "Chief of staff"),
+            "l": join("character", "chr_2", "Voice calls lead"),
+            "s": join("transcriber", "", "Transcriber"),
+        })  # fmt: skip
+        tr.talker = worker.talking.Talker({"name": "Chief of staff", "names": ["Chief"], "character": "chr_1"}, worker.talking.FakeLlm(), None, said.append)
+        tr.people()
+        g = tr.talker.gate
+        assert g.others == {"aaron"} and ("lead",) in g.characters and ("chief",) not in g.characters, (g.others, g.characters)
+        assert g.check("a", "Lead, what's left?") is None and g.check("a", "Chief, what's left?") == "name"
+        said.clear()
+        tr.talker = None
 
         # A new voice (#2057) that comes while the talker joins is kept
         # for it; once it's on, it goes to it.

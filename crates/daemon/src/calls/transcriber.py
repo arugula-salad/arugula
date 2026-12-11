@@ -325,10 +325,13 @@ class Transcriber:
         return ", ".join(names) + "." if names else ""
 
     def people(self):
-        if self.talker:  # whom a line may be said to instead (#2031)
+        if self.talker:  # whom a line may be said to instead (#2031, #2144)
             for p in self.room.remote_participants.values():
-                if whose(p)["kind"] == "account":
+                w = whose(p)
+                if w["kind"] == "account":
                     self.talker.gate.met(p.name)
+                elif w["kind"] == "character" and w["id"] != self.talker.character:
+                    self.talker.gate.met_character(p.name)
         say(
             {
                 "type": "people",
