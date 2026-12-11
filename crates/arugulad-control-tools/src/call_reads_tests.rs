@@ -10,8 +10,8 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::call_pack::tests::{
-    ELSEWHERE, Fake, HOME, MIN, NOW, ROOM, ask, control, digest as digest_page, doc, event, issue, messages, notes_doc,
-    post, room, section,
+    ELSEWHERE, Fake, HOME, MIN, NOW, ROOM, SITE, ask, control, digest as digest_page, doc, event, issue, messages,
+    notes_doc, post, room, section,
 };
 
 const JOINED: u64 = NOW - 10 * MIN;
@@ -320,8 +320,154 @@ async fn a_doc_outside_the_zone_is_never_read() {
     let e = refused(&f, "doc_read", json!({ "doc": "pdc_x", "project": ELSEWHERE })).await;
     assert_eq!(e, "project prj_elsewhere isn't in this character's zone");
     assert!(!f.asked().iter().any(|p| p.contains("pdc_x")), "{:?}", f.asked());
+    // Not an id: a title, and the call's thread (an issue's) has no board.
     let e = refused(&f, "doc_read", json!({ "doc": "0123456789abcdef" })).await;
-    assert_eq!(e, "0123456789abcdef isn't a project's Doc (pdc_…)");
+    assert_eq!(e, "no Doc called 0123456789abcdef on this call's board");
+}
+
+/// #2147's Doc: "Freight gantries · state for the polish call", on the
+/// board's Docs strip and named only in a reply in the call's room.
+const POLISH: &str = "pdc_65cf9116111ed2ba89d094c620de8f01";
+
+/// Aaron's call of 2026-12-11 (Feedback #127): in a board's channel, whose
+/// board is in Site (in the zone) and links the lead's Doc, a row's Doc and
+/// a machine's Doc.
+fn board_call() -> (Fake, Talker) {
+    let strip = |id: &str, pointer: Value, title: &str| json!({ "id": id, "pointer": pointer, "title": title, "added_by": "a1", "created_at": 1 });
+    let mut b = board(SITE, 2);
+    b["board"]["id"] = json!("brd_fg");
+    b["board"]["title"] = json!("Freight gantries");
+    b["docs"] = json!([
+        strip("bdc_1", json!({ "kind": "doc", "id": POLISH }), "Freight gantries · state for the polish call"),
+        strip(
+            "bdc_2",
+            json!({ "kind": "machine_doc", "machine": "m1", "doc": "0123456789abcdef", "title": "Scratch" }),
+            "Scratch"
+        ),
+        strip("bdc_3", json!({ "kind": "doc", "id": "pdc_gone" }), "Old plan"),
+    ]);
+    b["docs"][2]["missing"] = json!(true);
+    b["zones"][0]["rows"][1]["docs"] =
+        json!([strip("bdc_4", json!({ "kind": "doc", "id": "pdc_kitbash" }), "Freight gantries · kitbash shortlist")]);
+    let polish = doc(vec![
+        section("s1", "Questions for the call", "1. The art route\n2. What feels wrong in play"),
+        section("s2", "Place", "SECRET-PLACE"),
+    ]);
+    let f = control()
+        .on(&agent_messages("ob_fg"), messages(room("ob_fg", Some(SITE), Some("brd_fg")), vec![], vec![]))
+        .on(&agent_board("brd_fg"), b)
+        .on(&agent_project_doc(SITE, POLISH), polish.clone())
+        .on(&agent_project_doc(SITE, "pdc_kitbash"), polish);
+    let mut ask = ask();
+    ask.room = "ob_fg".into();
+    (f, Talker::new(ask, JOINED))
+}
+
+#[tokio::test]
+async fn a_doc_id_that_is_only_its_prefix_is_never_read() {
+    // The talker's call (#2147): `doc_read {"doc": "pdc_"}`, which control
+    // answered "no such Doc". Now it's refused here, saying what to give.
+    let (f, t) = board_call();
+    for empty in ["pdc_", " pdc_ ", "pdc_…"] {
+        let done = t.answer_with(&f, read("doc_read", json!({ "doc": empty })), NOW).await;
+        assert!(!done.ok, "{done:?}");
+        assert!(done.error.unwrap().contains("is no Doc's id: give its id (pdc_ and 32 hex digits) or its title"));
+    }
+    let done = t.answer_with(&f, read("doc_read", json!({ "doc": "" })), NOW).await;
+    assert_eq!(done.error.as_deref(), Some("doc_read needs doc"));
+    assert!(f.asked().is_empty(), "nothing read: {:?}", f.asked());
+}
+
+#[tokio::test]
+async fn a_doc_the_calls_board_links_by_its_id_or_title() {
+    let (f, t) = board_call();
+    // By its id alone: read in the board's project, not the character's.
+    let by_id = t.answer_with(&f, read("doc_read", json!({ "doc": POLISH })), NOW).await;
+    let text = by_id.text.unwrap();
+    assert!(text.starts_with("## Doc: Chief of staff notes"), "{text}");
+    assert!(text.contains("### Questions for the call\n1. The art route"), "{text}");
+    assert!(!text.contains("SECRET-PLACE"), "{text}");
+    assert!(f.asked().contains(&agent_project_doc(SITE, POLISH)), "{:?}", f.asked());
+    // By its title, whole or a part of it, as Aaron says it.
+    for name in ["Freight gantries · state for the polish call", "state for the polish call", "POLISH CALL"] {
+        let done = t.answer_with(&f, read("doc_read", json!({ "doc": name })), NOW).await;
+        assert!(done.ok, "{name}: {done:?}");
+    }
+    assert_eq!(f.asked().iter().filter(|p| **p == agent_project_doc(SITE, POLISH)).count(), 4);
+    // A row's Doc too.
+    let done = t.answer_with(&f, read("doc_read", json!({ "doc": "kitbash shortlist" })), NOW).await;
+    assert!(done.ok, "{done:?}");
+    // Never a machine's, or a deleted one.
+    for name in ["Scratch", "Old plan", "the art plan"] {
+        let done = t.answer_with(&f, read("doc_read", json!({ "doc": name })), NOW).await;
+        assert_eq!(done.error.unwrap(), format!("no Doc called {name} on this call's board"));
+    }
+}
+
+#[tokio::test]
+async fn a_doc_on_a_board_outside_the_zone_is_never_read() {
+    let (_, t) = board_call();
+    let mut b = board(ELSEWHERE, 1);
+    b["docs"] = json!([{ "id": "bdc_1", "pointer": { "kind": "doc", "id": POLISH }, "title": "Polish",
+                         "added_by": "a1", "created_at": 1 }]);
+    let f = control()
+        .on(&agent_messages("ob_fg"), messages(room("ob_fg", Some(ELSEWHERE), Some("brd_fg")), vec![], vec![]))
+        .on(&agent_board("brd_fg"), b)
+        .on(&agent_project_doc(ELSEWHERE, POLISH), notes_doc());
+    for doc in ["Polish", POLISH] {
+        let done = t.answer_with(&f, read("doc_read", json!({ "doc": doc })), NOW).await;
+        assert_eq!(done.error.unwrap(), "project prj_elsewhere isn't in this character's zone");
+    }
+    assert!(!f.asked().iter().any(|p| p.contains(POLISH)), "{:?}", f.asked());
+}
+
+#[tokio::test]
+async fn a_title_is_looked_for_only_in_the_calls_own_project() {
+    // #2063: a Doc of the same title in another project (in the zone or
+    // not) is never read by its title, even when it's on a board.
+    let same = "Freight gantries · state for the polish call";
+    let (f, t) = board_call();
+    let f = f
+        .on(&agent_project_doc(HOME, "pdc_samehome"), notes_doc())
+        .on(&agent_project_doc(ELSEWHERE, "pdc_sameelse"), notes_doc());
+    let done = t.answer_with(&f, read("doc_read", json!({ "doc": same })), NOW).await;
+    assert!(done.ok, "{done:?}");
+    let asked = f.asked();
+    assert!(asked.contains(&agent_project_doc(SITE, POLISH)), "{asked:?}");
+    assert!(!asked.iter().any(|p| p.contains("pdc_same")), "{asked:?}");
+
+    // The call's board in another project than its room's: its Docs aren't
+    // searched, whatever their titles.
+    for project in [HOME, ELSEWHERE] {
+        let mut b = board(project, 1);
+        b["docs"] = json!([{ "id": "bdc_1", "pointer": { "kind": "doc", "id": "pdc_same" }, "title": same,
+                             "added_by": "a1", "created_at": 1 }]);
+        let f = control()
+            .on(&agent_messages("ob_fg"), messages(room("ob_fg", Some(SITE), Some("brd_fg")), vec![], vec![]))
+            .on(&agent_board("brd_fg"), b)
+            .on(&agent_project_doc(project, "pdc_same"), notes_doc());
+        let done = t.answer_with(&f, read("doc_read", json!({ "doc": same })), NOW).await;
+        assert_eq!(done.error.unwrap(), format!("no Doc called {same} on this call's board"));
+        assert!(!f.asked().iter().any(|p| p.contains("pdc_same")), "{:?}", f.asked());
+    }
+}
+
+#[test]
+fn the_pack_names_the_boards_docs_with_their_ids() {
+    let mut b = board(SITE, 2);
+    b["docs"] = json!([{ "id": "bdc_1", "pointer": { "kind": "doc", "id": POLISH },
+                         "title": "Freight gantries · state for the polish call", "added_by": "a1", "created_at": 1 }]);
+    let b: BoardView = serde_json::from_value(b).unwrap();
+    let (s, _) = target(&Target::Board(Box::new(b)), crate::call_pack::BUDGETS.target);
+    assert!(
+        s.contains(&format!(
+            "Goal: People call from any thread\nDocs (what one says is a doc_read away): \
+             Freight gantries · state for the polish call ({POLISH})\n"
+        )),
+        "{s}"
+    );
+    let none: BoardView = serde_json::from_value(board(SITE, 1)).unwrap();
+    assert!(!target(&Target::Board(Box::new(none)), 1000).0.contains("Docs"));
 }
 
 #[tokio::test]

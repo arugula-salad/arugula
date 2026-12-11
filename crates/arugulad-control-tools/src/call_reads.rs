@@ -13,6 +13,9 @@
 //! - **Reads only**, from [`TOOLS`]: the zone's digest since the talker
 //!   joined, its notes, a board, an issue or PR (with its checks), a thread
 //!   and a Doc. Nothing here writes.
+//! - **A Doc by its id or title** (#2147): the call's board's Docs, as
+//!   its pack names them, are read in the board's project. An id that's
+//!   only `pdc_` is refused before anything is read.
 //! - **In its zone:** a project, room or Doc outside the character's zone
 //!   is refused here before it's read, as the pack does.
 //! - **Short:** one read at a time per call, each answered within
@@ -35,7 +38,7 @@ use std::{
 
 use arugula_control_wire::{
     boards::{BoardList, BoardView, agent_board, agent_project_boards},
-    chat::{AgentRoom, ChatKind},
+    chat::{AgentMessages, AgentRoom, ChatKind, agent_messages},
     events::{AGENT_DIGEST, Digest, SCOPE_ZONE},
     issues::{Issue, agent_issue, agent_project_issue},
     project_docs::{DocView, agent_project_doc},
@@ -47,8 +50,8 @@ use serde_json::{Value, json};
 
 use crate::{
     call_pack::{
-        Control, Keep, LINE_MAX, PERSONAL_HOME, PackAsk, Reads, Target, clip, digest, fit, get, notes, one_line, posts,
-        read_notes, room_in_zone, target, thread, tokens,
+        Control, Keep, LINE_MAX, PERSONAL_HOME, PackAsk, Reads, Target, board_docs, clip, digest, fit, get, notes,
+        one_line, posts, read_notes, room_in_zone, target, thread, tokens,
     },
     server::App,
 };
@@ -124,8 +127,8 @@ pub static TOOLS: &[Tool] = &[
         description: "A Doc's sections as markdown.",
         properties: || {
             json!({
-                "doc": { "type": "string", "description": "Its id: pdc_ and 32 hex digits." },
-                "project": { "type": "string", "description": "Its project (prj_...), when it isn't this one." },
+                "doc": { "type": "string", "description": "Its id (pdc_ and 32 hex digits) or its title, as above." },
+                "project": { "type": "string", "description": "Its project (prj_...), for a Doc that isn't this call's." },
             })
         },
         required: &["doc"],
@@ -447,15 +450,66 @@ impl Talker {
         Ok(thread(Some(&m), now, what, READ_MAX_TOKENS, READ_LINE_MAX).0)
     }
 
+    /// A Doc by its id, or by its title among the call's board's. Its
+    /// project is the one given, else the call's (its board's, or its
+    /// room's), else the character's.
     async fn doc(&self, r: &dyn Reads, doc: &str, project: Option<&str>) -> Result<String, String> {
-        if !doc.starts_with("pdc_") {
-            return Err(format!("{doc} isn't a project's Doc (pdc_…)"));
-        }
-        let project = project.unwrap_or(&self.ask.project);
-        self.in_zone(r, project, &format!("project {project}")).await?;
-        let d: DocView = get(r, &agent_project_doc(project, doc)).await?;
+        let id = match doc.strip_prefix("pdc_") {
+            // #2147: `pdc_` alone, the schema's prefix with no id after it.
+            Some(hex) if hex.is_empty() || !hex.chars().all(|c| c.is_ascii_alphanumeric()) => {
+                return Err(format!("{doc} is no Doc's id: give its id (pdc_ and 32 hex digits) or its title"));
+            }
+            Some(_) => Some(doc),
+            None => None,
+        };
+        let (id, project) = match (id, project) {
+            (Some(id), Some(p)) => (id.to_owned(), p.to_owned()),
+            (Some(id), None) => {
+                let call = self.call_docs(r).await?;
+                let p = call.project.unwrap_or_else(|| self.ask.project.clone());
+                (id.to_owned(), p)
+            }
+            (None, _) => {
+                let call = self.call_docs(r).await?;
+                let want = doc.to_lowercase();
+                let found = call.docs.iter().find(|(t, _)| t.to_lowercase() == want);
+                let found = found.or_else(|| call.docs.iter().find(|(t, _)| t.to_lowercase().contains(&want)));
+                let (_, id) = found.ok_or_else(|| format!("no Doc called {doc} on this call's board"))?;
+                (id.clone(), call.project.unwrap_or_else(|| self.ask.project.clone()))
+            }
+        };
+        self.in_zone(r, &project, &format!("project {project}")).await?;
+        let d: DocView = get(r, &agent_project_doc(&project, &id)).await?;
         Ok(doc_text(&d))
     }
+
+    /// The call's project and its board's Docs (#2147), read at each Doc
+    /// read, so one linked during the call is found.
+    async fn call_docs(&self, r: &dyn Reads) -> Result<CallDocs, String> {
+        let room = &self.ask.room;
+        let (board, project) = if room.starts_with("brd_") {
+            (Some(room.clone()), None)
+        } else {
+            let m: AgentMessages = get(r, &format!("{}?limit=1", agent_messages(room))).await?;
+            let board = m.room.target.filter(|t| t.starts_with("brd_"));
+            (board, m.room.project.filter(|p| p != PERSONAL_HOME))
+        };
+        let Some(board) = board else { return Ok(CallDocs { project, docs: vec![] }) };
+        let b: BoardView = get(r, &agent_board(&board)).await?;
+        // Only a board of the room's own project (#2063): its Docs are its
+        // project's, and a title is never looked for anywhere else.
+        if project.as_ref().is_some_and(|p| *p != b.board.project) {
+            return Ok(CallDocs { project, docs: vec![] });
+        }
+        let docs = board_docs(&b).into_iter().map(|(t, id)| (t.to_owned(), id.to_owned())).collect();
+        Ok(CallDocs { project: Some(b.board.project), docs })
+    }
+}
+
+/// The call's project, and its board's Docs: title and id.
+struct CallDocs {
+    project: Option<String>,
+    docs: Vec<(String, String)>,
 }
 
 /// The read names, for a refusal.

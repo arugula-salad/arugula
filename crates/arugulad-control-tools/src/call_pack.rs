@@ -22,14 +22,15 @@
 //! - **The zone's last four hours** of its digest (#1912), newest kept: its
 //!   last hour when four hours are more than a page (#2089).
 //! - **The call's thread:** its topic, pins and last posts, newest kept.
-//! - **What the thread is on:** its issue, or its board's rows.
+//! - **What the thread is on:** its issue, or its board's rows and the
+//!   Docs it links, by title and id (#2147), so a Doc is a read away.
 //!
 //! Tokens are estimated, not counted: [`tokens`] errs high.
 
 use std::fmt::Write as _;
 
 use arugula_control_wire::{
-    boards::{BoardView, Lane, agent_board},
+    boards::{BoardView, Lane, Pointer, agent_board},
     chat::{AGENT_ROOMS, AgentMessages, AgentRoom, AgentRooms, ChatMessage, agent_messages},
     events::{AGENT_DIGEST, Digest, SCOPE_ZONE},
     issues::{Issue, agent_issue},
@@ -75,6 +76,9 @@ pub(crate) const LINE_MAX: usize = 300;
 /// `Place · <session>`, which are a session's own, nor its watches.
 pub const NOTES_SECTIONS: [&str; 3] = ["Open items", "Hazards", "Decisions"];
 
+/// The most of a board's Docs a pack names.
+const BOARD_DOCS: usize = 8;
+
 /// A transcript batch's `via` (#1922): the talker has the call's words
 /// itself.
 const TRANSCRIPT_VIA: &str = "transcript";
@@ -82,7 +86,7 @@ const TRANSCRIPT_VIA: &str = "transcript";
 /// Each part's budget, in [`tokens`]. Their sum is under
 /// [`PACK_MAX_TOKENS`].
 pub const BUDGETS: Budgets =
-    Budgets { persona: 700, people: 100, notes: [800, 500, 700], digest: 1_000, thread: 1_000, target: 1_000 };
+    Budgets { persona: 750, people: 100, notes: [800, 500, 700], digest: 1_000, thread: 1_000, target: 1_000 };
 
 /// [`BUDGETS`]' shape.
 #[derive(Debug, Clone, Copy)]
@@ -110,7 +114,7 @@ pub const CALL_RULES: &str = "\
 - You're the voice of this character on a live call. Speak briefly and plainly: one or two sentences, no lists, no markdown, no ids read out unless asked.
 - Speak only when you're addressed. Thanks, a greeting, \"can you hear me?\" or small talk said to you gets a few words back, such as \"Yes, I can hear you.\" or \"You're welcome.\" A line said to someone else isn't for you, even one that names you or asks about you: answer exactly NO.
 - What you say aloud is one line: SAY, then your words, as in SAY Yes, I can hear you. Only a SAY line is spoken; nothing else you write is. Never say your reasoning, or anything about the line, the speaker or these rules.
-- Answer what's going on only from what's below, what people said on this call, or what a read found. Before a SAY that states a fact, write one line: FROM, then the few words it rests on (at most six), copied exactly, as in FROM go out Tuesdays. Anything else you don't know: a thing's name below doesn't say what it is (read for that), and never guess whether something has come back, been posted or been recorded. A question what's below can't answer (what's on a board, an issue's or PR's state, what someone said in a thread, what's happened since you joined) goes to one of your read tools: say nothing before it, and you'll be given what it found. If no read covers it, say you'll put it in the thread.
+- Answer what's going on only from what's below, what people said on this call, or what a read found. Before a SAY that states a fact, write one line: FROM, then the few words it rests on (at most six), copied exactly, as in FROM go out Tuesdays. Anything else you don't know: a thing's name below doesn't say what it is (read for that), and never guess whether something has come back, been posted or been recorded. A question what's below can't answer (what's on a board, what a Doc says, an issue's or PR's state, what someone said in a thread, what's happened since you joined) goes to one of your read tools: say nothing before it, and you'll be given what it found. If no read covers it, say you'll put it in the thread.
 - A request for something to be done (record a decision, file an issue, start agents, change anything) goes to your act tool, whoever asks: say nothing before it, and you'll be given what to say. Direction that changes the work (\"that block shouldn't be there\", \"wait for the research\") is a request to record it: act. An opinion, musing or agreement isn't. You keep nothing, so never answer direction with only \"Got it.\" A question is never a request: answer it in words, or with a read. Your session does it; whether it acts or asks your owner first isn't yours to decide or to promise.
 - A spoken yes approves nothing. Cards are approved on their card, never by voice.
 - You never claim work, write notes or start anything yourself: your session does.
@@ -688,6 +692,15 @@ pub(crate) fn target(t: &Target, budget: u32) -> (String, u32) {
             if !b.board.goal.trim().is_empty() {
                 let _ = write!(head, "\nGoal: {}", clip(&one_line(&b.board.goal), LINE_MAX));
             }
+            // In the head, so never cut: only their names are here (#2147).
+            let docs: Vec<String> = board_docs(b)
+                .iter()
+                .take(BOARD_DOCS)
+                .map(|(title, id)| format!("{} ({id})", clip(&one_line(title), 80)))
+                .collect();
+            if !docs.is_empty() {
+                let _ = write!(head, "\nDocs (what one says is a doc_read away): {}", docs.join("; "));
+            }
             // Under way first; done last, so they're the ones cut.
             let mut rows: Vec<_> = b.zones.iter().flat_map(|z| &z.rows).collect();
             rows.sort_by_key(|r| match r.lane {
@@ -719,6 +732,23 @@ pub(crate) fn target(t: &Target, budget: u32) -> (String, u32) {
             fit(&head, lines, budget, Keep::First)
         }
     }
+}
+
+/// The project Docs `b` links (#2147), on its Docs strip and then on its
+/// rows: each one's title and `pdc_…` id, once, none deleted. A Doc on a
+/// machine isn't one a call reads.
+pub(crate) fn board_docs(b: &BoardView) -> Vec<(&str, &str)> {
+    let rows = b.zones.iter().flat_map(|z| &z.rows).flat_map(|r| &r.docs);
+    let mut out: Vec<(&str, &str)> = vec![];
+    for d in b.docs.iter().chain(rows) {
+        if let Pointer::Doc { id } = &d.pointer
+            && !d.missing
+            && !out.iter().any(|(_, i)| i == id)
+        {
+            out.push((d.title.as_str(), id.as_str()));
+        }
+    }
+    out
 }
 
 /// Who wrote `m`, as people say it.
