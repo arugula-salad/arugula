@@ -3,7 +3,7 @@
   "commit": "a80437b5a5e15e75a4b6add7a663a8409da05f44",
   "branch": "main",
   "state": "pending",
-  "at": "2026-12-11T14:40:09Z",
+  "at": "2026-12-11T14:41:30Z",
   "phases": {
     "lint": {
       "verdict": "pending",
@@ -24,7 +24,7 @@
         {
           "name": "suite-changed",
           "id": 150052094972,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/48804712012/job/150052094972"
         }
       ]
