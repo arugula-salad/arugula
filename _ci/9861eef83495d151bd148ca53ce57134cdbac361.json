@@ -2,17 +2,17 @@
   "schema": 1,
   "commit": "9861eef83495d151bd148ca53ce57134cdbac361",
   "branch": "main",
-  "state": "pending",
-  "at": "2026-12-11T06:25:29Z",
+  "state": "green",
+  "at": "2026-12-11T06:28:58Z",
   "phases": {
     "lint": {
-      "verdict": "pending",
+      "verdict": "pass",
       "build": "newest",
       "runs": [
         {
           "name": "lint",
           "id": 149790492170,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/48728098812/job/149790492170"
         },
         {
