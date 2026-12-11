@@ -418,6 +418,15 @@ pub struct CallTranscript {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
     pub ended: bool,
+    /// The batch's own name (Arugula #2152), at most [`POST_KEY_MAX`]
+    /// characters: posted again with the same key in the same room, control
+    /// answers the post it made the first time (`again`) and keeps nothing
+    /// new, so a batch whose answer was lost (a timeout) can be posted again
+    /// safely, under any lease. The daemon names a batch by what's in it.
+    /// Without one (a daemon before it), every batch is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub key: Option<String>,
 }
 
 /// The `via` of a call's summary in its room (Arugula #1923): what was
@@ -3042,6 +3051,7 @@ mod tests {
             ],
             last: false,
             ended: false,
+            key: None,
         };
         let v = serde_json::to_value(&batch).unwrap();
         assert_eq!(
@@ -3054,7 +3064,10 @@ mod tests {
         );
         assert_eq!(serde_json::from_value::<CallTranscript>(v).unwrap(), batch);
         let last: CallTranscript = serde_json::from_value(json!({ "lease": "cwk_1", "last": true })).unwrap();
-        assert!(last.last && !last.ended && last.items.is_empty());
+        assert!(last.last && !last.ended && last.items.is_empty() && last.key.is_none());
+        // A keyed batch (Arugula #2152) says its key; one without stays as before.
+        let keyed = CallTranscript { key: Some("k1".into()), ..batch };
+        assert_eq!(serde_json::to_value(&keyed).unwrap()["key"], "k1");
     }
 
     /// A call's summary (Arugula #1923): its proposals go by kind, and its

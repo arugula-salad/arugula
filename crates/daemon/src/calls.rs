@@ -38,7 +38,7 @@
 //! summary ([`summary`], Arugula #1923).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, LazyLock, Mutex, OnceLock},
@@ -56,6 +56,7 @@ use arugula_proto::BlockType;
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     sync::mpsc,
@@ -503,6 +504,9 @@ pub struct Batch {
     first: Option<Instant>,
     last_line: Option<Instant>,
     bytes: usize,
+    /// Batches that didn't post, oldest first: each goes again as it was,
+    /// so under the same key (Arugula #2152).
+    unsent: VecDeque<Vec<TranscriptItem>>,
 }
 
 impl Batch {
@@ -532,30 +536,44 @@ impl Batch {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
+        self.items.is_empty() && self.unsent.is_empty()
     }
 
-    /// The items to post, leaving it empty.
+    /// The items to post, leaving it empty but for what didn't post.
     pub fn take(&mut self) -> Vec<TranscriptItem> {
         let items = std::mem::take(&mut self.items);
-        *self = Batch::default();
+        let unsent = std::mem::take(&mut self.unsent);
+        *self = Batch { unsent, ..Batch::default() };
         items
     }
 
-    /// Put back what didn't post, before anything newer.
-    fn put_back(&mut self, mut items: Vec<TranscriptItem>, now: Instant) {
-        items.append(&mut self.items);
-        self.bytes = items.iter().map(item_bytes).sum();
-        self.items = items;
+    /// The next batch to post: the oldest that didn't post, as it was,
+    /// else the one gathered.
+    fn next(&mut self) -> Option<Vec<TranscriptItem>> {
+        self.unsent.pop_front().or_else(|| Some(self.take()).filter(|i| !i.is_empty()))
+    }
+
+    /// Put back a batch that didn't post, to go first, unchanged, next
+    /// time: merged with newer items, it would have another key.
+    fn put_back(&mut self, items: Vec<TranscriptItem>, now: Instant) {
+        self.unsent.push_front(items);
         self.first = Some(self.first.map_or(now, |f| f.min(now)));
+    }
+
+    /// Everything left, oldest first: the last post's.
+    fn rest(mut self) -> Vec<TranscriptItem> {
+        let mut items: Vec<_> = self.unsent.drain(..).flatten().collect();
+        items.append(&mut self.items);
+        items
     }
 }
 
-fn item_bytes(i: &TranscriptItem) -> usize {
-    match i {
-        TranscriptItem::Line(l) => l.name.len() + l.text.len() + 8,
-        _ => 0,
-    }
+/// A batch's key (Arugula #2152): what's in it, hashed, so a batch posted
+/// again after its answer was lost is named as it was. Every line has its
+/// speaker and times in ms, so two batches are never the same.
+fn batch_key(items: &[TranscriptItem]) -> Option<String> {
+    let json = serde_json::to_vec(items).ok().filter(|_| !items.is_empty())?;
+    Some(hex::encode(Sha256::digest(json)))
 }
 
 /// Control said this machine's lease is gone (409): stop.
@@ -580,7 +598,8 @@ async fn post(
     last: bool,
     ended: bool,
 ) -> Result<serde_json::Value, CloudRefused> {
-    let batch = CallTranscript { lease: lease.to_owned(), items, last, ended };
+    let key = batch_key(&items);
+    let batch = CallTranscript { lease: lease.to_owned(), items, last, ended, key };
     let body = serde_json::to_value(&batch).unwrap_or_default();
     app.control.cloud(reqwest::Method::POST, &agent_room_call_transcript(room), Some(&body)).await
 }
@@ -942,17 +961,19 @@ async fn run(
         if ended {
             break;
         }
-        if post_now && !batch.is_empty() {
-            let items = batch.take();
-            if let Err(e) = post(app, room, &lease, items.clone(), false, false).await {
+        if post_now {
+            while let Some(items) = batch.next() {
+                let Err(e) = post(app, room, &lease, items.clone(), false, false).await else { continue };
                 if gone(&e) {
                     tracing::info!("call transcriber for {room}: control says {}", said(&e));
                     let _ = stdin.write_all(b"{\"type\":\"stop\"}\n").await;
                     return Ok(());
                 }
-                // Control's away: try again with the next.
+                // Control's away, or its answer was lost: try again with
+                // the next, under the same key.
                 tracing::warn!("call transcriber for {room}: posting: {}", said(&e));
                 batch.put_back(items, Instant::now());
+                break;
             }
         }
     }
@@ -962,7 +983,16 @@ async fn run(
         let off = CallCharacterOff { lease: lease.clone(), character: key };
         tell_failed(app, room, off, c, "its call worker stopped before it could join".into());
     }
-    let items = batch.take();
+    // What didn't post goes first, each under its own key; past one that
+    // still doesn't, the rest goes in the last.
+    while let Some(items) = batch.unsent.pop_front() {
+        if let Err(e) = post(app, room, &lease, items.clone(), false, false).await {
+            tracing::warn!("call transcriber for {room}: posting: {}", said(&e));
+            batch.unsent.push_front(items);
+            break;
+        }
+    }
+    let items = batch.rest();
     let _ = child.start_kill();
     let posted =
         post(app, room, &lease, items, true, over).await.map_err(|e| format!("its last batch: {}", said(&e)))?;
@@ -1010,7 +1040,8 @@ mod tests {
     }
 
     /// A batch that fills up posts before its time, and one that didn't
-    /// post goes first next time.
+    /// post goes first next time, as it was: under the same key, apart from
+    /// the newer (Arugula #2152).
     #[test]
     fn a_full_batch_posts_and_a_failed_one_goes_first() {
         let t0 = Instant::now();
@@ -1018,12 +1049,25 @@ mod tests {
         let long = "x".repeat(1000);
         let full = (0..10).any(|_| b.push(line(&long), t0));
         assert!(full, "past {BATCH_BYTES} bytes");
-        let failed = b.take();
+        let failed = b.next().unwrap();
+        let key = batch_key(&failed);
         b.push(line("newer"), t0);
         b.put_back(failed, t0);
-        let items = b.take();
-        assert_eq!(items.len(), 8);
-        assert!(matches!(&items[7], TranscriptItem::Line(l) if l.text == "newer"));
+        assert!(!b.is_empty() && b.due(t0 + Duration::from_secs(45)));
+        let again = b.next().unwrap();
+        assert_eq!((again.len(), batch_key(&again)), (7, key.clone()), "the same batch, the same key");
+        let newer = b.next().unwrap();
+        assert!(matches!(&newer[..], [TranscriptItem::Line(l)] if l.text == "newer"));
+        assert_ne!(batch_key(&newer), key, "another batch, another key");
+        assert!(b.next().is_none() && b.is_empty());
+
+        // The last post takes what's left, oldest first.
+        b.put_back(again, t0);
+        b.push(line("last"), t0);
+        let rest = b.rest();
+        assert_eq!(rest.len(), 8);
+        assert!(matches!(&rest[7], TranscriptItem::Line(l) if l.text == "last"));
+        assert_eq!(batch_key(&[]), None, "an empty batch has none");
     }
 
     /// Aaron's call of 2026-12-11 (Arugula #2148): on two joins, each turn
