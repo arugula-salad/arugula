@@ -224,8 +224,11 @@ impl Posts for Slow {
     }
 }
 
+/// Aaron's call of 2026-12-10 (#2129): a second request while the first
+/// was still posting heard "I couldn't pass that on just now.", and then
+/// the first's answer came. Now it waits its turn and goes in after it.
 #[tokio::test]
-async fn one_hand_off_at_a_time() {
+async fn a_second_hand_off_queues_behind_the_first() {
     let go = Arc::new(Notify::new());
     let slow = Slow(go.clone());
     let acts = Acts::new("dust", "m_dust");
@@ -233,13 +236,22 @@ async fn one_hand_off_at_a_time() {
     let first = acts.answer_with(&slow, &p, act("account", "acct_aaron", "Aaron"), true);
     let second = async {
         tokio::task::yield_now().await;
-        let d = acts.answer_with(&slow, &p, act("account", "acct_aaron", "Aaron"), true).await;
-        go.notify_one();
-        d
+        let mut a = act("account", "acct_aaron", "Aaron");
+        a.id = "a2".into();
+        acts.answer_with(&slow, &p, a, true).await
     };
-    let (first, second) = tokio::join!(first, second);
-    assert!(first.ok);
-    assert!(!second.ok && second.error.unwrap().contains("one at a time"));
+    let release = async {
+        // The first's post, then the second's (a spare permit is harmless).
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+            go.notify_one();
+        }
+    };
+    let (first, second, ()) = tokio::join!(first, second, release);
+    assert!(first.ok && first.id == "a1", "{first:?}");
+    assert!(second.ok && second.id == "a2" && second.error.is_none(), "{second:?}");
+    assert_eq!(second.say, SAY_HANDED);
+    assert_eq!(acts.made.load(Ordering::Acquire), 2);
 }
 
 #[test]

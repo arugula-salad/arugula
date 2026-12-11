@@ -39,7 +39,7 @@
 //! is never narrated.
 
 use std::{
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
@@ -48,6 +48,7 @@ use arugulad_base::acting::as_character;
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::Mutex;
 
 use crate::{
     call_pack::{Control as Read, LINE_MAX, PackAsk, Reads, clip, get, one_line, talker_session},
@@ -220,17 +221,10 @@ pub struct Acts {
     machine: String,
     /// Its id, which a reply from its session carries.
     machine_id: String,
-    busy: AtomicBool,
+    /// Held while a hand-off posts: the next waits its turn, in order
+    /// (#2129: never "one at a time" said back as a failure).
+    posting: Mutex<()>,
     made: AtomicU64,
-}
-
-/// Clears [`Acts::busy`] however the hand-off ends.
-struct Busy<'a>(&'a AtomicBool);
-
-impl Drop for Busy<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
 }
 
 impl Acts {
@@ -238,7 +232,7 @@ impl Acts {
         Self {
             machine: machine.to_owned(),
             machine_id: machine_id.to_owned(),
-            busy: AtomicBool::new(false),
+            posting: Mutex::new(()),
             made: AtomicU64::new(0),
         }
     }
@@ -299,16 +293,14 @@ impl Acts {
         Box::pin(as_character(Some(pack.acting()), self.answer_with(&Control(app), pack, ask, running))).await
     }
 
-    /// Hand `ask` on through `p`: one at a time, with the character's session
-    /// `running` here or not.
+    /// Hand `ask` on through `p`, with the character's session `running`
+    /// here or not: one at a time, a second queued behind the first rather
+    /// than failed (#2129).
     pub async fn answer_with(&self, p: &dyn Posts, pack: &PackAsk, ask: ActAsk, running: bool) -> ActDone {
         if ask.request.trim().is_empty() {
             return ActDone::failed(&ask.id, "act needs the request".into());
         }
-        if self.busy.swap(true, Ordering::AcqRel) {
-            return ActDone::failed(&ask.id, "another hand-off is under way: one at a time".into());
-        }
-        let _busy = Busy(&self.busy);
+        let _posting = self.posting.lock().await;
         if self.made.load(Ordering::Acquire) >= ACTS_MAX {
             return ActDone::failed(&ask.id, format!("this call has handed on {ACTS_MAX} requests already"));
         }
