@@ -2,8 +2,8 @@
   "schema": 1,
   "commit": "fd64fafcd516d341374b604182e84d700d87fbb5",
   "branch": "main",
-  "state": "pending",
-  "at": "2026-12-11T17:28:49Z",
+  "state": "green",
+  "at": "2026-12-11T17:30:17Z",
   "phases": {
     "lint": {
       "verdict": "pass",
@@ -54,7 +54,7 @@
       ]
     },
     "test": {
-      "verdict": "pending",
+      "verdict": "pass",
       "build": "newest",
       "runs": [
         {
@@ -66,7 +66,7 @@
         {
           "name": "test-2",
           "id": 150157019048,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/48833953072/job/150157019048"
         }
       ]
@@ -168,13 +168,13 @@
       ]
     },
     "macos": {
-      "verdict": "pending",
+      "verdict": "pass",
       "build": "newest",
       "runs": [
         {
           "name": "macos (test)",
           "id": 150157019043,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/48833953072/job/150157019043"
         }
       ]
