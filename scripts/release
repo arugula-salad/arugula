@@ -69,6 +69,11 @@
 #                                  the publish fills and publishes it
 #   release notes TAG              print TAG's notes, read the same way
 #   release check-latest           releases/latest is still a daemon release
+#   release check-openvsx          Open VSX serves the editor extension's
+#                                  version (its package.json's, as the publish
+#                                  sent it), or a warning and a line in the
+#                                  job's summary naming the missing version:
+#                                  chant's own warning is lost in its log (#2136)
 #   release app-latest TAG         after an app release's publish: app-latest is
 #                                  titled "Arugula app (latest)" and holds only
 #                                  what TAG's release does, and latest.json
@@ -210,6 +215,35 @@ check_latest() {
     v*) echo "releases/latest is still $t" ;;
     *) echo "releases/latest is $t, not a daemon release: fix it with gh release edit vX.Y.Z --latest" >&2; exit 1 ;;
   esac
+}
+
+# Open VSX has the editor extension at the version this checkout's
+# package.json gives it. chant's Open VSX target warns rather than fails when
+# Open VSX refuses the upload, so the VS Code Marketplace and the rest of the
+# release aren't held back by it; this says so in the job's annotations and
+# summary, so a refusal isn't lost in a log (0.2.4 never got there and nobody
+# saw, #2136). A few tries, so a blip in Open VSX's API isn't reported.
+# ARUGULA_OPENVSX_URL and ARUGULA_OPENVSX_WAIT are for the tests.
+openvsx_ext=crates/arugulad-editor/src/editor/ext/package.json
+check_openvsx() {
+  local id v url status try
+  id=$(jq -r '"\(.publisher)/\(.name)"' "$openvsx_ext")
+  v=$(jq -r .version "$openvsx_ext")
+  url="${ARUGULA_OPENVSX_URL:-https://open-vsx.org}/api/$id/$v"
+  for try in 1 2 3; do
+    status=$(curl -sS -o /dev/null -w '%{http_code}' "$url") || status=000
+    if [ "$status" = 200 ]; then
+      echo "Open VSX has ${id/\//.}@$v"
+      return 0
+    fi
+    [ "$try" = 3 ] || sleep "${ARUGULA_OPENVSX_WAIT:-20}"
+  done
+  # A warning while Open VSX answers every upload 406 (#2136); make it
+  # ::error:: and `return 1` once Open VSX takes uploads again.
+  echo "::warning::Open VSX doesn't have ${id/\//.}@$v (it answered $status for $url). The rest of the release is out; the publish step's log says why Open VSX refused it (look for \"refused\" under Open VSX). Re-running this job tries the upload again." >&2
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    echo "⚠️ Open VSX doesn't have ${id/\//.}@$v: it refused the upload (#2136)." >>"$GITHUB_STEP_SUMMARY"
+  fi
 }
 
 # app_latest TAG: the rolling app-latest release, after chant's tauri-updater
@@ -1054,6 +1088,9 @@ case "${1:-}" in
     ;;
   check-latest)
     check_latest
+    ;;
+  check-openvsx)
+    check_openvsx
     ;;
   app-latest)
     app_latest "${2:?usage: release app-latest TAG}"

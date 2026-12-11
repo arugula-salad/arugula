@@ -36,9 +36,10 @@
 //   the VS Code Marketplace, and Open VSX's trusted publishing for this
 //   workflow. A version that's there already is skipped, so most releases
 //   send nothing: bump the extension's package.json to ship it. Each warns
-//   instead of failing when its store refuses the upload, as Open VSX has
-//   with a 406 since 0.44.0 (#1015), so one store refusing holds back
-//   neither the other nor the release.
+//   instead of failing when its store refuses the upload, so one store
+//   refusing holds back neither the other nor the release; release.yml's
+//   `scripts/release check-openvsx` then warns, in the run's summary, when
+//   Open VSX hasn't got the version (#2136).
 import { readFileSync } from "node:fs";
 
 const tag = process.env.ARUGULA_RELEASE_TAG || "v0.0.0-ARUGULA_RELEASE_TAG-unset";
