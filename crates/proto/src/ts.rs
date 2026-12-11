@@ -152,6 +152,8 @@ fn generate() -> String {
         // The characters the call bar may add (Arugula #2002).
         c.visit::<CallCharacters>();
         c.visit::<CallCharacterAdd>();
+        // The staff room's call with its chief of staff on (Arugula #2180).
+        c.visit::<ChatStaffCall>();
         c.visit::<ChatThreadAgents>();
         // What a PR or a thread shows of agents' watches on it (Arugula #1036).
         c.visit::<arugula_control_wire::watch::WatchesOn>();

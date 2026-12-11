@@ -11,14 +11,6 @@
   ],
   "out": [
     {
-      "match": "^/api/chat/rooms/\\{id\\}/call$",
-      "why": "A room's voice call is on the web first (Arugula #1921); native apps join once their call bar and its type come"
-    },
-    {
-      "match": "^/api/chat/rooms/\\{id\\}/call/characters(/|$)",
-      "why": "Adding a character to a call is on the web's call bar first (Arugula #2002), as the call is"
-    },
-    {
       "match": "^/api/chat/rooms/\\{id\\}/summaries/",
       "why": "A call summary's proposals are made on the web first (Arugula #1923), as calls are"
     },
@@ -335,6 +327,23 @@
       "request": "ChatRoomChange",
       "response": "ChatRoom"
     },
+    "POST /api/chat/rooms/{id}/call": {
+      "handler": "crates/platform-chat/src/chat/calls.rs#person",
+      "response": "ChatCallTicket"
+    },
+    "GET /api/chat/rooms/{id}/call/characters": {
+      "handler": "crates/platform-chat/src/chat/calls.rs#call_characters",
+      "response": "CallCharacters"
+    },
+    "POST /api/chat/rooms/{id}/call/characters": {
+      "handler": "crates/platform-chat/src/chat/calls.rs#add_call_character",
+      "request": "CallCharacterAdd",
+      "response": "CallCharacter"
+    },
+    "DELETE /api/chat/rooms/{id}/call/characters/{key}": {
+      "handler": "crates/platform-chat/src/chat/calls.rs#remove_call_character",
+      "response": "CallCharacter"
+    },
     "POST /api/chat/rooms/{id}/files": {
       "handler": "crates/platform-chat/src/chat/files.rs#upload",
       "query": "ChatUploadQuery",
@@ -532,6 +541,10 @@
     "POST /api/chat/projects/{project}/staff": {
       "handler": "crates/platform-chat/src/chat.rs#staff_room",
       "response": "ChatRoom"
+    },
+    "POST /api/chat/projects/{project}/staff/call": {
+      "handler": "crates/platform-chat/src/chat/calls.rs#staff_call",
+      "response": "ChatStaffCall"
     },
     "GET /api/chat/threads": {
       "handler": "crates/platform-chat/src/chat/threads.rs#followed",

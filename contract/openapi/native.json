@@ -1608,6 +1608,55 @@
         ]
       }
     },
+    "/api/chat/projects/{project}/staff/call": {
+      "post": {
+        "operationId": "POST_api_chat_projects_project_staff_call",
+        "x-arugula-clients": [
+          "page",
+          "native"
+        ],
+        "security": [
+          {
+            "deviceSignature": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatStaffCall"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/chat/rooms/{id}": {
       "get": {
         "operationId": "GET_api_chat_rooms_id",
@@ -1712,6 +1761,218 @@
             }
           }
         }
+      }
+    },
+    "/api/chat/rooms/{id}/call": {
+      "post": {
+        "operationId": "POST_api_chat_rooms_id_call",
+        "x-arugula-clients": [
+          "page",
+          "native"
+        ],
+        "security": [
+          {
+            "deviceSignature": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatCallTicket"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/chat/rooms/{id}/call/characters": {
+      "get": {
+        "operationId": "GET_api_chat_rooms_id_call_characters",
+        "x-arugula-clients": [
+          "page",
+          "native"
+        ],
+        "security": [
+          {
+            "deviceSignature": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallCharacters"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "POST_api_chat_rooms_id_call_characters",
+        "x-arugula-clients": [
+          "page",
+          "native"
+        ],
+        "security": [
+          {
+            "deviceSignature": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallCharacter"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallCharacterAdd"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/rooms/{id}/call/characters/{key}": {
+      "delete": {
+        "operationId": "DELETE_api_chat_rooms_id_call_characters_key",
+        "x-arugula-clients": [
+          "page",
+          "native"
+        ],
+        "security": [
+          {
+            "deviceSignature": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallCharacter"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/api/chat/rooms/{id}/files": {
@@ -8374,6 +8635,77 @@
         ],
         "type": "object"
       },
+      "CallCharacter": {
+        "description": "A character that may be on a room's call (Arugula #2002).",
+        "properties": {
+          "cant": {
+            "description": "Why it can't join now (its machine is offline, or doesn't run\ntalkers); none when it can.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "description": "Control's handle for it in this room, to add or remove it by. Don't\nparse it: to anyone but its owner it isn't the `chr_…`.",
+            "type": "string"
+          },
+          "mine": {
+            "default": false,
+            "description": "Whether it's the reader's own.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The name it's shown and addressed by on the call (\"Chief\").",
+            "type": "string"
+          },
+          "on": {
+            "default": false,
+            "description": "Whether it's on the call now.",
+            "type": "boolean"
+          },
+          "owner_name": {
+            "description": "Its owner's name as people read it.",
+            "type": "string"
+          },
+          "template": {
+            "description": "Its template's word (`cos`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "template",
+          "owner_name"
+        ],
+        "type": "object"
+      },
+      "CallCharacterAdd": {
+        "description": "`POST` [`chat_room_call_characters`]: which character to add.",
+        "properties": {
+          "character": {
+            "description": "Its [`CallCharacter::key`].",
+            "type": "string"
+          }
+        },
+        "required": [
+          "character"
+        ],
+        "type": "object"
+      },
+      "CallCharacters": {
+        "description": "[`chat_room_call_characters`]' answer: the reader's own first.",
+        "properties": {
+          "characters": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CallCharacter"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "CallMade": {
         "description": "One thing done while a call ran (Arugula #2060), in its room or its\nroom's project, as control saw it.",
         "properties": {
@@ -9020,6 +9352,49 @@
         "required": [
           "started_at",
           "ended_at"
+        ],
+        "type": "object"
+      },
+      "ChatCallTicket": {
+        "description": "What joins a room's call ([`chat_room_call`]): its LiveKit server and a\nshort-lived token for that one room, microphone only.",
+        "properties": {
+          "expires_at": {
+            "description": "When the token stops admitting a join, in ms since the epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "identity": {
+            "description": "This join's identity in the call, a new one for each join\n(`account:<account>:<8 hex>`, a character's `character:<chr_…>:<8\nhex>`), so a person on two tabs or devices is two joins and neither\ntakes the other's place (LiveKit's DUPLICATE_IDENTITY, which #1900's\nlive test hit). Don't parse it: the token's metadata says whose it\nis, `{\"kind\": \"account\" | \"character\", \"id\": …}` (with `account`\nfor a person, `owner` for a character), and a page groups joins by\nthat.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name the join is shown by.",
+            "type": "string"
+          },
+          "room": {
+            "description": "The LiveKit room: one per chat room.",
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "transcribed": {
+            "description": "What's said on the call is transcribed into the room (aru-146): the\npage says so to everyone who joins.",
+            "type": "boolean"
+          },
+          "url": {
+            "description": "LiveKit's address, `wss://…`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "room",
+          "token",
+          "identity",
+          "name",
+          "expires_at",
+          "transcribed"
         ],
         "type": "object"
       },
@@ -11430,6 +11805,35 @@
             "type": "string"
           }
         ]
+      },
+      "ChatStaffCall": {
+        "description": "[`chat_staff_call`]'s answer.",
+        "properties": {
+          "chief": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallCharacter"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The reader's chief of staff, as [`chat_room_call_characters`] shows\nit: `on` once it's on the call, else `cant` says why it couldn't\njoin (its machine is offline, or doesn't run talkers). None when the\nreader has no chief of staff whose session runs where the room is."
+          },
+          "room": {
+            "$ref": "#/components/schemas/ChatRoom",
+            "description": "The staff room, as [`chat_staff_room`] answers it."
+          },
+          "ticket": {
+            "$ref": "#/components/schemas/ChatCallTicket",
+            "description": "The token to join its call with."
+          }
+        },
+        "required": [
+          "room",
+          "ticket"
+        ],
+        "type": "object"
       },
       "ChatStaffReach": {
         "description": "What a post in a staff room (Arugula #1784) did with the people it\nnamed: only the room's person and their agents read it.",

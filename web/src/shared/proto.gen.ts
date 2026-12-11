@@ -2768,6 +2768,26 @@ sorts: { [key in string]: ChatSort }, };
 export type ChatSort = "name" | "recent";
 
 /**
+ * [`chat_staff_call`]'s answer.
+ */
+export type ChatStaffCall = { 
+/**
+ * The staff room, as [`chat_staff_room`] answers it.
+ */
+room: ChatRoom, 
+/**
+ * The token to join its call with.
+ */
+ticket: ChatCallTicket, 
+/**
+ * The reader's chief of staff, as [`chat_room_call_characters`] shows
+ * it: `on` once it's on the call, else `cant` says why it couldn't
+ * join (its machine is offline, or doesn't run talkers). None when the
+ * reader has no chief of staff whose session runs where the room is.
+ */
+chief?: CallCharacter, };
+
+/**
  * What a post in a staff room (Arugula #1784) did with the people it
  * named: only the room's person and their agents read it.
  */
