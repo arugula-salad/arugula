@@ -71,6 +71,7 @@ use crate::mcp::{
     tools::{Call, Kind, Out, done, parse},
 };
 use crate::{control::CloudRefused, mux::Api};
+use arugulad_base::characters;
 
 pub(crate) const READ_TOOL: &str = "board_read";
 pub(crate) const WRITE_TOOL: &str = "board_write";
@@ -1863,6 +1864,9 @@ pub(crate) async fn board_write(c: &Call<'_>, kind: &str, a: Value) -> Out {
             };
             let v = boards_call(c, Method::POST, &agent_project_boards(&chosen.id), Some(given(new)?)).await?;
             let mut view = view_of(v)?;
+            if let Some(pane) = c.own_pane().filter(|_| session.is_some()) {
+                characters::keep_lead(c.app(), pane, &view.board, view.lead_character.as_ref()).await;
+            }
             let planned = plan(c, &mut view, a.groups).await;
             let said = view.said.as_deref().map(|s| format!(" Note: {s}.")).unwrap_or_default();
             let mut lines =
@@ -1906,6 +1910,15 @@ pub(crate) async fn board_write(c: &Call<'_>, kind: &str, a: Value) -> Out {
             let body = given(lead_request(session, c.own_pane(), conversation, block, a.release))?;
             let v = boards_call(c, Method::POST, &agent_board_lead(&a.board), Some(body)).await?;
             let view = view_of(v)?;
+            // Its block is its `lead` character on calls, or no longer
+            // (Arugula #2140).
+            match (c.own_pane(), a.release) {
+                (Some(pane), false) => {
+                    characters::keep_lead(c.app(), pane, &view.board, view.lead_character.as_ref()).await
+                }
+                (Some(pane), true) => characters::let_go_lead(c.app(), pane, &view.board.id).await,
+                (None, _) => {}
+            }
             let said = view.said.as_deref().map(|s| format!(" Note: {s}.")).unwrap_or_default();
             let what = if a.release { "Let go of a board's lead" } else { "Took the lead of a board" };
             let watch = super::watches::lead_watch(c, &view.board.id, a.release).await;

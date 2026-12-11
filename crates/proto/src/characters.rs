@@ -7,7 +7,8 @@
 //!
 //! A template is a kind of character, not one: who owns a character, and
 //! the projects it's a member of, are its grants' (aru-145), so a template
-//! has no span. The chief of staff is the first (`cos`).
+//! has no span. The chief of staff is the first (`cos`); a board's lead
+//! on a call is the second (`lead`, Arugula #2140).
 
 use std::sync::OnceLock;
 
@@ -15,10 +16,18 @@ use serde::Deserialize;
 
 /// Each built-in template's file, frontmatter and body. Adding one adds
 /// its file here; the tests below and the binary's `whole_tests` check it.
-const SOURCES: &[&str] = &[include_str!("../../arugulad-control-tools/src/characters/cos.md")];
+const SOURCES: &[&str] = &[
+    include_str!("../../arugulad-control-tools/src/characters/cos.md"),
+    include_str!("../../arugulad-control-tools/src/characters/lead.md"),
+];
 
 /// The chief of staff's template word.
 pub const COS: &str = "cos";
+
+/// A board lead's template word (Arugula #2140): no `start_agent` starts
+/// one; a board's lead in an agent block becomes a room of its owner's
+/// `lead` character when it takes the lead.
+pub const LEAD: &str = "lead";
 
 /// Handles no template may take: words a tag already means in a room
 /// (`@channel`, `@here`, the `agents` room).
@@ -279,6 +288,21 @@ pub fn cos() -> &'static Template {
     template(COS).expect("the chief of staff is a built-in template")
 }
 
+/// A board lead's template.
+pub fn lead() -> &'static Template {
+    template(LEAD).expect("a board lead is a built-in template")
+}
+
+/// What a board's lead is called on a call (Arugula #2140): its board's
+/// title, then "lead" ("Voice calls lead"). Its template's `spoken`,
+/// "Lead", is heard too.
+pub fn lead_name(board: &str) -> String {
+    match board.trim() {
+        "" => lead().title.clone(),
+        b => format!("{b} lead"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,6 +365,20 @@ mod tests {
         assert_eq!(c.alone.actions, ["close_own", "read_panes", "rerun_checks"]);
         assert_eq!(c.features, ["chief_of_staff"]);
         assert!(c.body.starts_with("You are this project's chief of staff"), "{}", &c.body[..80]);
+    }
+
+    /// A board's lead (Arugula #2140): called for its board, "lead" heard
+    /// too, in a voice that isn't Chief's, and started by no recipe.
+    #[test]
+    fn a_board_lead_is_the_second_template() {
+        let l = lead();
+        assert_eq!((l.title.as_str(), l.handle.as_str(), l.spoken.as_str()), ("Board lead", "lead", "Lead"));
+        assert_eq!(l.voice, "kokoro:am_michael");
+        assert_ne!(l.voice, cos().voice, "a lead doesn't sound like Chief");
+        assert_eq!(l.recipe, None, "its session keeps the board-lead recipe");
+        assert!(!l.speaks_for_owner && l.schedules.is_empty() && l.notes.is_none());
+        assert_eq!(lead_name(" Voice calls "), "Voice calls lead");
+        assert_eq!(lead_name(""), "Board lead");
     }
 
     /// Its rituals are the ones its recipe's table lists, at its defaults.

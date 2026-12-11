@@ -181,6 +181,12 @@ pub struct Config {
     /// character's credential after a restart too. No secret.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub character: Option<Value>,
+    /// The character it is on calls only (Arugula #2140): a board's lead's
+    /// `lead` character, `{id, template, zone, project, session, board,
+    /// name}`, which control answered its taking the lead with. Its talker
+    /// goes by it; its own calls stay the machine's. No secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_character: Option<Value>,
     /// The name a ladder start's answer gave it before its title named it
     /// (Arugula #1788). An @mention by it still reaches the block; it is
     /// shown to no one.
@@ -4110,6 +4116,13 @@ impl Block for Agent {
             }
             "set_work" => self.set_work(&args),
             "set_model" => self.set_model(&args),
+            // Arugula #2140: its lead character's row, or null to let it go.
+            "set_call_character" if args.is_object() || args.is_null() => {
+                self.inner.lock().unwrap().cfg.call_character = Some(args).filter(|a| !a.is_null());
+                self.changed();
+                Ok(json!({}))
+            }
+            "set_call_character" => Err("set_call_character takes a character's row, or null".into()),
             "state" => Ok(self.state()),
             "spend" => {
                 let (cost, tokens) = self.inner.lock().unwrap().spend();

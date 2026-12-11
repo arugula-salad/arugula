@@ -156,6 +156,9 @@ const AGENT: &[Method] = &[
     m("set_title", Write, false),
     m("set_work", Write, false),
     m("set_model", Write, false),
+    // Which character its talker is on a call (Arugula #2140): the
+    // daemon's, from control's answer, never a viewer's.
+    m("set_call_character", AccountNotAgent, false),
     m("state", Write, false),
     m("spend", Write, false),
     m("turn_result", Write, false),

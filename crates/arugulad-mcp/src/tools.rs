@@ -107,14 +107,20 @@ fn chief_session(project: &str) -> String {
 /// from before templates). Both, when they're one template: what Start on
 /// the Overview sends, so a daemon from before `character` starts it too.
 fn character_of_start(a: &StartAgentArgs) -> Result<Option<&'static arugula_proto::characters::Template>, String> {
-    use arugula_proto::characters::{by_recipe, template};
+    use arugula_proto::characters::{COS, by_recipe, template};
     let recipe = a.recipe.as_deref().map(str::trim).filter(|r| !r.is_empty());
     let Some(word) = a.character.as_deref().map(str::trim).filter(|c| !c.is_empty()) else {
         return Ok(recipe.and_then(by_recipe));
     };
-    let words: Vec<&str> = arugula_proto::characters::templates().iter().map(|t| t.word.as_str()).collect();
-    let t = template(word)
-        .ok_or_else(|| format!("character {word}: no such character here (there's {})", words.join(", ")))?;
+    let t = template(word).ok_or_else(|| format!("character {word}: no such character here (there's {COS})"))?;
+    // Every start of a character is a chief of staff's (its prompt, its
+    // staff room): only `cos` starts (Arugula #2140). A board's lead becomes
+    // its `lead` character when it takes the lead.
+    if t.word != COS {
+        return Err(format!(
+            "character {word} isn't started: a board's lead in an agent block is one once it takes the lead (board_write lead_board)"
+        ));
+    }
     match recipe {
         Some(r) if by_recipe(r) != Some(t) => Err(format!("character {word} and recipe {r} are two agents: give one")),
         _ => Ok(Some(t)),

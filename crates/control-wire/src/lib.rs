@@ -106,8 +106,8 @@ pub use join::{
 };
 pub use push::{PushAnswer, PushRequest, PushSubs};
 pub use team::{
-    AccessList, CHAT_HEARD, DEV_SETTINGS, FLAG_ALIASES, Features, Flags, LOCAL_ONLY_FLAGS, PeerCerts, PeersQuery,
-    SharedTeamAnswer, TeamAnswer, TeamNone, TeamQuery, TeamsQuery, TrustAnswer,
+    AccessList, CHAT_HEARD, DEV_SETTINGS, FLAG_ALIASES, Features, Flags, LEAD_TALKER, LOCAL_ONLY_FLAGS, PeerCerts,
+    PeersQuery, SharedTeamAnswer, TeamAnswer, TeamNone, TeamQuery, TeamsQuery, TrustAnswer,
 };
 
 /// What control says about itself, to browsers, the CLI and daemons.

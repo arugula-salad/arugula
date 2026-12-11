@@ -583,7 +583,10 @@ pub async fn start_here(
             };
             let body = serde_json::to_value(lead).unwrap_or_default();
             match app.control.cloud(Method::POST, &agent_board_lead(&claims.board), Some(&body)).await {
-                Ok(_) => "it leads the board".to_owned(),
+                Ok(v) => {
+                    crate::characters::keep_lead_of(app, block, &v).await;
+                    "it leads the board".to_owned()
+                }
                 Err(why) => format!("it doesn't lead the board: {why}"),
             }
         }
