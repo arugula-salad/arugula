@@ -33,12 +33,35 @@
 // character's track stays subscribed but has no element, which LiveKit
 // can't unmute (it resets `muted` on its own), and on attaches one at once.
 // This browser remembers it, for every call.
+//
+// One person's joins share one microphone (Arugula #2153): the newest join
+// speaks, and an older one stops publishing its microphone and offers "Use
+// this device", which takes it back with a claim to the others
+// (`call.mic`, ./call-people's `MicClaim`). They all keep hearing the call.
 
 import type { Participant, RemoteTrack, Room } from "livekit-client";
 import { chat, call as controlCall } from "../chat-store";
 import { macMicAccess } from "../desktop";
 import type { CallCharacter, CallCharacters, ChatCallTicket } from "../proto";
-import { endedWords, macMicWords, micWords, pausedBy, peopleOf, pttPacket, textOnly, whoseJoin, withLine, type CallJoin, type CallLine, type CallPerson, type CallTranscriber } from "./call-people.ts";
+import {
+  endedWords,
+  macMicWords,
+  micClaim,
+  micPacket,
+  micWords,
+  outranks,
+  pausedBy,
+  peopleOf,
+  pttPacket,
+  textOnly,
+  whoseJoin,
+  withLine,
+  type CallJoin,
+  type CallLine,
+  type CallPerson,
+  type CallTranscriber,
+  type MicClaim,
+} from "./call-people.ts";
 
 export type { CallLine, CallPerson, CallTranscriber } from "./call-people.ts";
 export type { CallCharacter } from "../proto";
@@ -49,6 +72,8 @@ const LINES_TOPIC = "lk.transcription";
 const CONTROL_TOPIC = "transcript.control";
 /** Push-to-ask: held, then let go, to the worker. */
 const PTT_TOPIC = "ptt";
+/** A join of yours taking your microphone from the others (Arugula #2153). */
+const MIC_TOPIC = "call.mic";
 /** Where this browser keeps characters' voices off. */
 const VOICES_KEY = "arugula.call.voices";
 
@@ -104,6 +129,10 @@ export interface CallState {
   /** Characters' voices play for you (Arugula #2066): off, you read what
    * they say instead. */
   voices: boolean;
+  /** Another join of yours (a newer one, or one that took it back) has
+   * your microphone (Arugula #2153): this one's is off, and the bar offers
+   * "Use this device". */
+  elsewhere: boolean;
   /** You've closed the join banner saying the call is transcribed. */
   bannerSeen: boolean;
   /** Why it ended, in words, unless you left. */
@@ -115,7 +144,7 @@ let state: CallState | null = null;
 let attempts = 0;
 /** The call's room, each remote audio track playing and its element, and
  * the characters' audio tracks (Arugula #2066), by whose they are. */
-type Live = { room: Room; players: Map<RemoteTrack, HTMLMediaElement>; voices: Map<RemoteTrack, { identity: string; id: string }> };
+type Live = { room: Room; players: Map<RemoteTrack, HTMLMediaElement>; voices: Map<RemoteTrack, { identity: string; id: string }>; take: () => Promise<void> };
 let live: Live | null = null;
 const listeners = new Set<() => void>();
 
@@ -162,7 +191,7 @@ export async function joinCall(room: string): Promise<void> {
     clearTimeout(soon);
     unheard();
   };
-  state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], textOnly: null, asking: false, voices: voicesKept(), bannerSeen: false };
+  state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], textOnly: null, asking: false, voices: voicesKept(), elsewhere: false, bannerSeen: false };
   tell();
   const latest = () => attempt === attempts && state !== null;
   let ticket: ChatCallTicket;
@@ -180,7 +209,37 @@ export async function joinCall(room: string): Promise<void> {
   const r = new LkRoom({ adaptiveStream: false, dynacast: false });
   const players = new Map<RemoteTrack, HTMLMediaElement>();
   const voices: Live["voices"] = new Map();
-  const here: Live = { room: r, players, voices };
+  // The highest microphone claim this join has seen among yours.
+  let top: MicClaim | null = null;
+  const yours = (p: Participant) => {
+    const whose = whoseJoin(p.identity, p.metadata);
+    return !whose.agent && !whose.transcriber && p.identity !== r.localParticipant.identity && whose.id === whoseJoin(r.localParticipant.identity, r.localParticipant.metadata).id;
+  };
+  /** No microphone published here, nor open: the others don't get a
+   * muted track from it, and the device's microphone light goes out. */
+  const micOff = async () => {
+    const mic = r.localParticipant.getTrackPublication(Track.Source.Microphone)?.track;
+    if (mic) await r.localParticipant.unpublishTrack(mic);
+  };
+  /** Your microphone off here: another join of yours has it. */
+  const yieldMic = async () => {
+    if (live?.room !== r) return;
+    set({ elsewhere: true });
+    await micOff().catch(() => {});
+    people();
+  };
+  /** Take your microphone from your other joins: open it here, then tell
+   * them, unless one outranked this claim meanwhile. */
+  const take = async () => {
+    const claim = { n: (top?.n ?? 0) + 1, identity: r.localParticipant.identity };
+    top = claim;
+    await openMic(r);
+    if (top !== claim) return void (await yieldMic());
+    set({ elsewhere: false });
+    const to = [...r.remoteParticipants.values()].filter(yours).map((p) => p.identity);
+    if (to.length) await r.localParticipant.publishData(new TextEncoder().encode(micPacket(claim.n)), { reliable: true, topic: MIC_TOPIC, destinationIdentities: to });
+  };
+  const here: Live = { room: r, players, voices, take };
   live = here;
   let connected = false;
   const joinOf = (p: Participant, me: boolean, speaking: Set<string>): CallJoin => {
@@ -246,7 +305,20 @@ export async function joinCall(room: string): Promise<void> {
   };
   r.on(RoomEvent.TrackSubscribed, (track, _pub, p) => (play(track, p), people()))
     .on(RoomEvent.TrackUnsubscribed, (track) => (stop(track), people()))
-    .on(RoomEvent.ParticipantConnected, people)
+    .on(RoomEvent.ParticipantConnected, (p) => {
+      // A newer join of yours speaks: this one goes quiet. One the server
+      // says is older (seen again after a reconnect) doesn't.
+      const older = p.joinedAt && r.localParticipant.joinedAt && p.joinedAt < r.localParticipant.joinedAt;
+      if (connected && yours(p) && !older && !state?.elsewhere) void yieldMic();
+      people();
+    })
+    .on(RoomEvent.DataReceived, (payload, p, _kind, topic) => {
+      if (topic !== MIC_TOPIC || !p || live?.room !== r || !yours(p)) return;
+      const claim = micClaim(new TextDecoder().decode(payload), p.identity);
+      if (!claim || !outranks(claim, top)) return;
+      top = claim;
+      void yieldMic();
+    })
     .on(RoomEvent.ParticipantDisconnected, people)
     .on(RoomEvent.ParticipantNameChanged, people)
     .on(RoomEvent.ParticipantMetadataChanged, people)
@@ -290,6 +362,8 @@ export async function joinCall(room: string): Promise<void> {
   set({ phase: "on", blocked: !r.canPlaybackAudio });
   try {
     await openMic(r);
+    // A newer join of yours came while it opened.
+    if (state?.elsewhere) await micOff();
   } catch (e) {
     // No microphone, or not allowed: in the call, listening, and the bar
     // says why.
@@ -339,13 +413,17 @@ async function openMic(r: Room): Promise<void> {
   if (!r.localParticipant.isMicrophoneEnabled) throw new Error("it didn't start");
 }
 
+/** Mute or unmute; unmuting a join whose microphone another of yours has
+ * takes it back ("Use this device", Arugula #2153). */
 export async function setCallMuted(muted: boolean): Promise<void> {
-  const r = live?.room;
-  if (!r) return;
+  const on = live;
+  const r = on?.room;
+  if (!on || !r) return;
   try {
     if (muted) await r.localParticipant.setMicrophoneEnabled(false);
+    else if (state?.elsewhere) await on.take();
     else await openMic(r);
-    if (live?.room === r) set({ muted, noMic: null, micSettings: false });
+    if (live?.room === r) set({ muted: !r.localParticipant.isMicrophoneEnabled, noMic: null, micSettings: false });
   } catch (e) {
     const why = await micFailure(e as Error);
     if (live?.room === r) set({ muted: true, ...why });

@@ -199,3 +199,34 @@ export function onCall(rows: CallCharacterRow[]): CallCharacterRow | null {
 export function pttPacket(down: boolean): string {
   return JSON.stringify({ state: down ? "down" : "up" });
 }
+
+/** Who has a person's microphone among their joins (Arugula #2153): a
+ * join that takes it ("Use this device") sends its other joins a claim,
+ * numbered one past the highest it has seen. A claim outranks another by
+ * its number, then by its join's identity, so two taken at once settle on
+ * the same one everywhere. A join that has seen none yet holds `null`. */
+export interface MicClaim {
+  n: number;
+  identity: string;
+}
+
+/** A claim's packet (topic `call.mic`). */
+export function micPacket(n: number): string {
+  return JSON.stringify({ n });
+}
+
+/** The claim in a packet from `identity`, or null when it isn't one. */
+export function micClaim(text: string, identity: string): MicClaim | null {
+  try {
+    const { n } = JSON.parse(text) as { n?: unknown };
+    return typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? { n, identity } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `a` outranks `b`: the join that sent it has the microphone. */
+export function outranks(a: MicClaim, b: MicClaim | null): boolean {
+  if (!b) return true;
+  return a.n !== b.n ? a.n > b.n : a.identity > b.identity;
+}

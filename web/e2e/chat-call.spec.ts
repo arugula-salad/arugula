@@ -234,23 +234,58 @@ test("two people in one call: each hears the other, sees who's talking, mute and
   await bar(sam).locator("[data-call-leave]").click();
 });
 
-test("one person in two tabs is two joins, shown once, and neither is kicked", async ({ browser }) => {
-  test.setTimeout(60_000);
+test("one person in two tabs is two joins, shown once, and neither is kicked; the newest speaks, and Use this device takes it back (Arugula #2153)", async ({ browser }) => {
+  test.setTimeout(90_000);
   const laptop = await person(browser, "acct_a", "Sam");
   const phone = await person(browser, "acct_a", "Sam");
+  const jake = await person(browser, "acct_b", "Jake");
+  await join(jake);
   await join(laptop);
+  await expect(bar(laptop).locator("[data-call-mute]")).toHaveAttribute("data-call-mute", "on");
   await join(phone);
   for (const page of [laptop, phone]) {
-    await expect(bar(page).locator("[data-call-people]")).toHaveAttribute("data-call-people", "1");
+    await expect(bar(page).locator("[data-call-people]")).toHaveAttribute("data-call-people", "2");
     await expect(who(page, "acct_a")).toHaveAttribute("data-joins", "2", { timeout: 15_000 });
   }
-  // A moment later both are still on: no DUPLICATE_IDENTITY.
+  /** How many microphones Sam's joins publish, as Jake hears them. */
+  const sams = () => jake.evaluate(() => document.querySelectorAll('audio[data-call-audio^="account:acct_a:"]').length);
+
+  // The phone, newest, speaks; the laptop's microphone goes off, and it
+  // says so with Use this device. Jake hears Sam once.
+  const elsewhere = (page: Page) => bar(page).locator("[data-call-elsewhere]");
+  await expect(elsewhere(laptop)).toContainText("You're on the call on another device", { timeout: 15_000 });
+  await expect(bar(laptop).locator("[data-call-mute]")).toHaveCount(0);
+  await expect(elsewhere(phone)).toHaveCount(0);
+  await expect(bar(phone).locator("[data-call-mute]")).toHaveAttribute("data-call-mute", "on");
+  await expect.poll(sams, { timeout: 15_000 }).toBe(1);
+  // Jake, a different person, keeps his microphone and his say.
+  await expect(elsewhere(jake)).toHaveCount(0);
+  await expect(bar(jake).locator("[data-call-mute]")).toHaveAttribute("data-call-mute", "on");
+  await expect(who(laptop, "acct_b")).toHaveAttribute("data-muted", "false");
+  // Both of Sam's joins still hear Jake.
+  for (const page of [laptop, phone]) await expect(page.locator('audio[data-call-audio^="account:acct_b:"]')).toHaveCount(1, { timeout: 15_000 });
+
+  // Use this device on the laptop takes it back: the phone goes quiet.
+  await elsewhere(laptop).locator("[data-call-use-here]").click();
+  await expect(elsewhere(laptop)).toHaveCount(0);
+  await expect(bar(laptop).locator("[data-call-mute]")).toHaveAttribute("data-call-mute", "on");
+  await expect(elsewhere(phone)).toContainText("You're on the call on another device", { timeout: 15_000 });
+  await expect(bar(phone).locator("[data-call-mute]")).toHaveCount(0);
+  await expect.poll(sams, { timeout: 15_000 }).toBe(1);
+  await expect(bar(jake).locator("[data-call-mute]")).toHaveAttribute("data-call-mute", "on");
+
+  // A moment later all are still on: no DUPLICATE_IDENTITY.
   await laptop.waitForTimeout(1_000);
-  await expect(bar(laptop)).toHaveAttribute("data-call-phase", "on");
-  await expect(bar(phone)).toHaveAttribute("data-call-phase", "on");
-  await bar(phone).locator("[data-call-leave]").click();
-  await expect(who(laptop, "acct_a")).toHaveAttribute("data-joins", "1");
+  for (const page of [laptop, phone, jake]) await expect(bar(page)).toHaveAttribute("data-call-phase", "on");
+  // The laptop leaves: the phone says so, and takes the microphone back.
   await bar(laptop).locator("[data-call-leave]").click();
+  await expect(who(phone, "acct_a")).toHaveAttribute("data-joins", "1");
+  await expect(elsewhere(phone)).toContainText("Your other device left the call");
+  await elsewhere(phone).locator("[data-call-use-here]").click();
+  await expect(bar(phone).locator("[data-call-mute]")).toHaveAttribute("data-call-mute", "on");
+  await expect(who(jake, "acct_a")).toHaveAttribute("data-muted", "false", { timeout: 15_000 });
+  await bar(phone).locator("[data-call-leave]").click();
+  await bar(jake).locator("[data-call-leave]").click();
 });
 
 test("a disconnect is loud: it says why, and Rejoin joins again", async ({ browser }) => {

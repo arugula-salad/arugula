@@ -11,6 +11,9 @@
 // anyone on the call removes it from its face's menu, and holds "Hold to
 // ask" to speak to it without its name. Anyone turns its voice off for
 // themselves (Arugula #2066) and reads its lines instead.
+// On the call from another device too, the newest one speaks: this one
+// says so, with "Use this device" to take the microphone back (Arugula
+// #2153).
 // The call itself is ./call's.
 
 import { useEffect, useState } from "preact/hooks";
@@ -251,23 +254,34 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
               {call.transcriber.pausedBy ? "Resume transcript" : "Pause transcript"}
             </Button>
           )}
-          <Button
-            keys="u"
-            aria-pressed={call.muted}
-            disabled={!on}
-            title={call.noMic ? `${call.noMic} You're listening.` : call.muted ? "Unmute" : "Mute"}
-            data-call-mute={call.muted ? "muted" : "on"}
-            onClick={() => void setCallMuted(!call.muted)}
-          >
-            <MicIcon off={call.muted} />
-            {call.muted ? "Unmute" : "Mute"}
-          </Button>
+          {!(on && call.elsewhere) && (
+            <Button
+              keys="u"
+              aria-pressed={call.muted}
+              disabled={!on}
+              title={call.noMic ? `${call.noMic} You're listening.` : call.muted ? "Unmute" : "Mute"}
+              data-call-mute={call.muted ? "muted" : "on"}
+              onClick={() => void setCallMuted(!call.muted)}
+            >
+              <MicIcon off={call.muted} />
+              {call.muted ? "Unmute" : "Mute"}
+            </Button>
+          )}
           <Button kind="danger" data-call-leave onClick={() => void leaveCall()}>
             <PhoneOffIcon />
             Leave
           </Button>
         </span>
       </div>
+      {on && call.elsewhere && (
+        <p class="chat-call-banner" role="status" data-call-elsewhere>
+          <span>{(call.people.find((p) => p.me)?.joins ?? 1) > 1 ? "You're on the call on another device" : "Your other device left the call"}: your microphone is off here. You can still hear the call.</span>
+          <Button kind="primary" data-call-use-here onClick={() => void setCallMuted(false)}>
+            <MicIcon />
+            Use this device
+          </Button>
+        </p>
+      )}
       {on && call.noMic && (
         <p class="chat-call-banner" role="alert" data-call-no-mic>
           <span>{call.noMic} You can still hear the call.</span>
