@@ -134,6 +134,8 @@ impl Request for crate::telemetry::TelemetryNoteRequest {}
 
 impl Request for crate::feedback::FeedbackSendRequest {}
 
+impl Request for crate::calls::CallSummariseRequest {}
+
 impl Request for crate::api::WaitRequest {}
 
 impl Request for crate::api::PortsQuery {}
@@ -291,6 +293,7 @@ macro_rules! every_op {
         $m!($crate::op::ops::TelemetrySet);
         $m!($crate::op::ops::TelemetryNote);
         $m!($crate::op::ops::FeedbackSend);
+        $m!($crate::op::ops::CallSummarise);
         $m!($crate::op::ops::SharingGet);
         $m!($crate::op::ops::SharingSet);
         $m!($crate::op::ops::RemoteSessionsList);
@@ -427,6 +430,7 @@ pub mod ops {
             Share, ShareRequest, ShellEnv, SigninLink, StudioApps, StudioLoggedIn, StudioLoginRequest, StudioStatus,
             Subscription, TeamPins, TeamPinsRequest, TokenInfo, WaitRequest, WaitResult, WithdrawRequest,
         },
+        calls::{CallSummariseRequest, CallSummarised},
         feedback::{FeedbackSendRequest, FeedbackSent},
         flags::{FlagInfo, FlagSetRequest},
         hosts::SandboxList,
@@ -578,6 +582,23 @@ pub mod ops {
         type Path = ();
         type Req = FeedbackSendRequest;
         type Res = FeedbackSent;
+    }
+
+    /// `POST /api/calls/summary` (Arugula #2173): summarise a room's call
+    /// again, from its transcript posts up to `to`, on the machine that
+    /// transcribed it (`arugula calls summarise`): for a call whose summary
+    /// never ran. Control gives the ticket, only to a machine of the
+    /// account that transcribed the call, and once per call.
+    pub struct CallSummarise;
+
+    impl Op for CallSummarise {
+        const NAME: &'static str = "calls.summarise";
+        const METHOD: Method = Method::Post;
+        const PATH: &'static str = "/api/calls/summary";
+        const ACCESS: Access = Access::Owner;
+        type Path = ();
+        type Req = CallSummariseRequest;
+        type Res = CallSummarised;
     }
 
     /// `GET /api/sharing` (native #205): the machine's sharing settings

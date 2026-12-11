@@ -1566,6 +1566,33 @@ export type CallProposalKind = "issue" | "ask" | "todo";
 export type CallSpeaker = { kind: string, id: string, };
 
 /**
+ * What to summarise.
+ */
+export type CallSummariseRequest = { 
+/**
+ * The call's room: a channel, a DM, a staff room or an issue's thread.
+ */
+room: string, 
+/**
+ * Its last transcript post to summarise; without it, the room's last.
+ */
+to?: number, };
+
+/**
+ * What came of it.
+ */
+export type CallSummarised = { 
+/**
+ * The call's first and last transcript posts.
+ */
+from: number, to: number, 
+/**
+ * The summary's post in the room; none when the call was too short to
+ * summarise.
+ */
+seq?: number, };
+
+/**
  * What a machine summarises a call with: control's answer to the call's
  * `last`, `ended` batch ([`CallTranscript::ended`]), carrying the
  * whole call's transcript, whichever machines posted it.
@@ -9107,6 +9134,7 @@ export const OPS = {
   "agent_can.get": { method: "GET", path: "/api/agent-can" },
   "agents.get": { method: "GET", path: "/api/hosts/self/agents" },
   "agents.refresh": { method: "POST", path: "/api/hosts/self/agents/refresh" },
+  "calls.summarise": { method: "POST", path: "/api/calls/summary" },
   "conversation.continue": { method: "POST", path: "/api/conversations/continue" },
   "conversation.open": { method: "POST", path: "/api/conversations/open" },
   "conversation.session_signal": { method: "POST", path: "/api/conversations/session-signal" },

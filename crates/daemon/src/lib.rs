@@ -249,6 +249,11 @@ impl mux::PaneGone for NoUploads {
 fn start_background(app: &std::sync::Arc<server::App>) {
     // Control hears what the agent blocks' rows on a board should say.
     crate::task::spawn(board_state::keep_reporting(app.clone()));
+    // Arugula #2173: a call this machine transcribed that ended with no
+    // summary (it restarted or updated mid-call) gets one.
+    if calls::can(app.control.state_dir()) {
+        calls::catch_up_summaries(app, calls::summaries_first());
+    }
     // M70: uploads older than a day go, from now.
     #[cfg(unix)]
     crate::task::spawn(upload::keep_sweeping());

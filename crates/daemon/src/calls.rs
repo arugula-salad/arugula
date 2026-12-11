@@ -70,7 +70,10 @@ use crate::{
     server::App,
 };
 
+mod later;
 mod summary;
+
+pub use later::{by_hand as summarise_by_hand, catch_up as catch_up_summaries, first as summaries_first};
 
 /// The worker, written next to the state dir's other files when it runs.
 const SCRIPT: &str = include_str!("calls/transcriber.py");
@@ -242,7 +245,13 @@ fn spawn(app: &Arc<App>, uv: PathBuf, state: PathBuf, ask: CallTranscribeAsk, mu
     let app = app.clone();
     crate::task::spawn(async move {
         let room = ask.room.clone();
-        if let Err(e) = run(&app, &uv, &state, ask, &mut rx).await {
+        let ran = run(&app, &uv, &state, ask, &mut rx).await;
+        // It left with no summary (it died, or was stopped, or the call
+        // moved on): the call's summary comes once it's over (Arugula #2173).
+        if ran != Ok(true) {
+            later::catch_up(&app, later::AGAIN);
+        }
+        if let Err(e) = ran {
             tracing::warn!("call transcriber for {room}: {e}");
             // A talker asked for that it never got to: said in the call.
             while let Ok(d) = rx.try_recv() {
@@ -761,14 +770,15 @@ fn log_name(room: &str) -> String {
     format!("transcriber-{room}.log")
 }
 
-/// One call's worker, start to end.
+/// One call's worker, start to end: whether the call's summary was asked
+/// for (it ended, and control gave a ticket).
 async fn run(
     app: &Arc<App>,
     uv: &Path,
     state: &Path,
     ask: CallTranscribeAsk,
     down: &mut mpsc::UnboundedReceiver<Down>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let room = ask.room.as_str();
     let mut lease = ask.lease.clone();
     let token_ask = serde_json::to_value(CallTranscriberAsk { lease: ask.lease.clone() }).unwrap_or_default();
@@ -983,7 +993,7 @@ async fn run(
                 if gone(&e) {
                     tracing::info!("call transcriber for {room}: control says {}", said(&e));
                     let _ = stdin.write_all(b"{\"type\":\"stop\"}\n").await;
-                    return Ok(());
+                    return Ok(false);
                 }
                 // Control's away, or its answer was lost: try again with
                 // the next, under the same key.
@@ -1014,8 +1024,9 @@ async fn run(
         post(app, room, &lease, items, true, over).await.map_err(|e| format!("its last batch: {}", said(&e)))?;
     if let Some(ticket) = serde_json::from_value::<ChatPosted>(posted).ok().and_then(|p| p.call_summary) {
         summary::summarise(app, room, ticket).await;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 #[cfg(test)]
