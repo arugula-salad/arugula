@@ -1850,8 +1850,13 @@ impl ForgeBlock {
             }
             return;
         };
-        self.platform.lock().unwrap().link = Some(link.clone());
-        let mut changed = false;
+        // A new link's project is where the block's asks go (#2171).
+        let mut changed = {
+            let mut p = self.platform.lock().unwrap();
+            let moved = p.link.as_ref().map(|l| &l.project) != Some(&link.project);
+            p.link = Some(link.clone());
+            moved
+        };
         let mut quiet = true;
         let waiting: Vec<Draft> = {
             let refused = self.platform.lock().unwrap().refused.clone();
@@ -2753,8 +2758,16 @@ impl Block for ForgeBlock {
             Some(i) if c.dir.is_none() => i.item.url.clone(),
             _ => root,
         };
+        // On a linked repo, its project is the block's, whichever session
+        // drafted on it (#2171): its card and Needs you row show there.
+        let on_issue = self.platform.lock().unwrap().link.as_ref().map(|l| arugula_proto::OnIssue {
+            issue: format!("{}#{}", c.repo, c.number),
+            project: Some(l.project.clone()),
+            boards: vec![],
+        });
         Summary {
             work: Some(if c.kind == ItemKind::Issue { WorkKind::Issue } else { WorkKind::Pr }),
+            on_issue,
             project: Some(
                 c.dir
                     .as_deref()

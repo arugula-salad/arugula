@@ -63,6 +63,16 @@ async fn fake_control(f: FakeControl) -> String {
                     "owner": { "kind": "personal", "account": "a1" } }))
             }),
         )
+        // acme/app is linked to another project than the sessions' (#2171).
+        .route(
+            "/api/forge/repos/{owner}/{name}",
+            get(|axum::extract::Path((owner, name)): axum::extract::Path<(String, String)>| async move {
+                let linked = format!("{owner}/{name}") == "acme/app";
+                Json(json!({ "repo": format!("{owner}/{name}"), "linked": linked,
+                    "project": linked.then_some(REPO_PROJECT), "repo_id": linked.then_some(77) }))
+            }),
+        )
+        .route("/api/projects/{project}/drafts", get(|| async { Json(json!({ "drafts": [] })) }))
         .route(arugula_control_wire::boards::AGENT_BLOCK_STATE, put(ok))
         .route(arugula_control_wire::boards::AGENT_MACHINE_SESSIONS, put(ok))
         .route(arugula_control_wire::boards::AGENT_PANE_ASKS, put(told))
@@ -73,9 +83,16 @@ async fn fake_control(f: FakeControl) -> String {
     at
 }
 
+/// The project the fake control's linked repo, acme/app, is in.
+const REPO_PROJECT: &str = "prj_2";
+
 /// A daemon that joined the fake control at `url`.
 fn joined(url: String) -> Daemon {
-    Daemon::child_in(&[], &[], |state| {
+    joined_env(url, &[])
+}
+
+fn joined_env(url: String, env: &[(&str, &str)]) -> Daemon {
+    Daemon::child_in(&[], env, |state| {
         let keys = arugula_e2e::DeviceKeys::load_or_create(&state.join("daemon.key")).unwrap();
         let cert = arugula_e2e::Cert::new(&keys, "a1", arugula_e2e::Kind::Daemon, "test");
         let saved = json!({ "url": url, "trust": { "account": "a1", "root": keys.id() }, "cert": cert });
@@ -222,4 +239,47 @@ async fn a_control_that_refuses_the_project_is_told_without_it() {
     hook(&d, second, notification(Some("elicitation_dialog")));
     assert_eq!(ask_of(&fake, second).await["kind"], "question");
     assert_eq!(fake.refused.load(Ordering::SeqCst), 1, "and goes without it from now on");
+}
+
+/// An agent drafts a merge on a PR whose repo is linked to another project
+/// than its session's (#2171): the PR block, and the ask its draft puts to
+/// a person, are the repo's project's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_draft_on_a_linked_repo_asks_in_the_repo_s_project() {
+    let fake = FakeControl::default();
+    let url = fake_control(fake.clone()).await;
+    // A `gh` with no login, so the block reads nothing.
+    let bin = std::env::temp_dir().join(format!("ilg-asks-gh-{}", std::process::id()));
+    std::fs::create_dir_all(&bin).unwrap();
+    let gh = bin.join("gh");
+    std::fs::write(&gh, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let github = format!("{url}/github");
+    let d = joined_env(url, &[("PATH", &path), ("ARUGULA_GITHUB_API", &github), ("ARUGULA_FORGE_POLL_MS", "200,200")]);
+    let shell = terminal(&d);
+    d.wait_for("the session's project", || {
+        d.get("/api/panes")
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == shell && p["session_project"]["id"] == "prj_1")
+    });
+    let block = d.post(
+        "/api/blocks",
+        json!({ "type": "forge", "config": { "pr": "https://github.com/acme/app/pull/1" }, "from_pane": shell, "local": true }),
+    )["block"]
+        .as_u64()
+        .unwrap();
+    let info =
+        || d.get("/api/panes").as_array().unwrap().iter().find(|p| p["id"] == block).cloned().unwrap_or_default();
+    d.wait_for("the repo's project on the block", || info()["on_issue"]["project"] == REPO_PROJECT);
+    let i = info();
+    assert_eq!(i["session_project"]["id"], "prj_1", "its session's stays: {i}");
+    assert_eq!(i["on_issue"]["issue"], "acme/app#1", "{i}");
+
+    let draft = d.post(&format!("/api/blocks/{block}/call/merge"), json!({ "agent": true }));
+    assert_eq!(draft["status"], "waiting", "a merge stays on the block: {draft}");
+    let ask = ask_of(&fake, block).await;
+    assert_eq!(ask["project"], REPO_PROJECT, "the repo's project, not the session's: {ask}");
 }

@@ -344,7 +344,12 @@ impl Daemon {
             touched: meta.touched,
             app: None,
             editor: s.editor,
-            on_issue: s.on_issue.or_else(|| self.session_card(id)),
+            on_issue: match (s.on_issue, self.session_card(id)) {
+                // A PR block on its linked repo's project (#2171): its
+                // session's card when that's in the same project.
+                (Some(own), Some(card)) if b.kind() == BlockType::Forge && card.project == own.project => Some(card),
+                (own, card) => own.or(card),
+            },
             worktree: s.worktree,
             diff: None,
             claude_ide: false,
