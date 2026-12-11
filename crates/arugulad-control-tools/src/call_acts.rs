@@ -36,11 +36,14 @@
 //! handled live**, under the same owner rules. Either way the call hears only
 //! [`SAY_HANDED`], once the post is in, and then the session's answer
 //! (#2058: Aaron's "just say one sec, then give me the answer"): the thread
-//! is never narrated.
+//! is never narrated. A session mid-turn gets [`SAY_BUSY`] instead (#2142):
+//! the hand-off waits in its queue for the step to end, and the answer is
+//! spoken whenever it comes within [`REPLY_FOR`].
 
 use std::{collections::VecDeque, time::Duration};
 
 use arugula_control_wire::chat::{AgentMessages, ChatMessage, agent_messages};
+use arugula_proto::{Attention, BlockType};
 use arugulad_base::acting::as_character;
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -49,6 +52,7 @@ use tokio::{sync::Mutex, time::Instant};
 
 use crate::{
     call_pack::{Control as Read, LINE_MAX, PackAsk, Reads, clip, get, one_line, talker_session},
+    mux::Api,
     server::App,
 };
 
@@ -88,6 +92,9 @@ const SPOKEN_MAX: usize = 2000;
 /// answer follows when it comes (#2058; it was #2006's "On it. I've put it in
 /// the thread, and I'll tell you what comes back.").
 pub const SAY_HANDED: &str = "One sec.";
+/// Its session is mid-turn (#2142, Aaron's line): the hand-off waits in its
+/// queue behind the step it's on, and its answer is spoken when it comes.
+pub const SAY_BUSY: &str = "I'm mid-task; I'll answer when this step is done.";
 /// Its session isn't running: posted all the same, for when it's back.
 pub const SAY_ASLEEP: &str = "My session isn't running, so that waits until it's back.";
 pub const SAY_FAILED: &str = "I couldn't pass that on just now.";
@@ -180,6 +187,17 @@ impl ActDone {
             error: Some(why),
         }
     }
+}
+
+/// The character's session here, as a hand-off finds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Running {
+    /// Not running on this machine.
+    Asleep,
+    /// Running, between turns.
+    Idle,
+    /// Mid-turn: a hand-off waits behind it (#2142).
+    Working,
 }
 
 /// Whose request it is.
@@ -287,10 +305,10 @@ impl Acts {
         Box::pin(as_character(Some(pack.acting()), self.answer_with(&Control(app), pack, ask, running))).await
     }
 
-    /// Hand `ask` on through `p`, with the character's session `running`
-    /// here or not: one at a time, a second queued behind the first rather
+    /// Hand `ask` on through `p`, with the character's session as `running`
+    /// finds it: one at a time, a second queued behind the first rather
     /// than failed (#2129).
-    pub async fn answer_with(&self, p: &dyn Posts, pack: &PackAsk, ask: ActAsk, running: bool) -> ActDone {
+    pub async fn answer_with(&self, p: &dyn Posts, pack: &PackAsk, ask: ActAsk, running: Running) -> ActDone {
         if ask.request.trim().is_empty() {
             return ActDone::failed(&ask.id, "act needs the request".into());
         }
@@ -314,10 +332,10 @@ impl Acts {
         };
         made.push_back(Instant::now());
         let say = match (running, asker) {
-            (false, _) => SAY_ASLEEP.to_owned(),
-            (true, _) if ask.later => SAY_HANDED.to_owned(),
-            (true, Asker::Owner) => SAY_HANDED.to_owned(),
-            (true, Asker::Other) => say_proposal(&owner_name(pack)),
+            (Running::Asleep, _) => SAY_ASLEEP.to_owned(),
+            (_, Asker::Other) if !ask.later => say_proposal(&owner_name(pack)),
+            (Running::Working, _) => SAY_BUSY.to_owned(),
+            (Running::Idle, _) => SAY_HANDED.to_owned(),
         };
         ActDone { kind: ACT_DONE.into(), id: ask.id, ok: true, say, seq: posted["seq"].as_i64(), error: None }
     }
@@ -554,13 +572,27 @@ fn is_ref(inner: &str) -> bool {
 }
 
 /// Whether a session called `session` (as `@machine/session` spells it)
-/// runs here now.
-async fn session_running(app: &App, session: &str) -> bool {
-    let want = arugulad_base::agent_mentions::slug(session);
-    arugulad_base::agent_mentions::session_names(app, None)
-        .await
-        .iter()
-        .any(|(_, n)| arugulad_base::agent_mentions::slug(n) == want)
+/// runs here now, and whether it's mid-turn (#2142): an agent block's
+/// status, the one its queue goes by, else the pane's attention (a
+/// terminal's Claude Code, by its hooks).
+async fn session_running(app: &App, session: &str) -> Running {
+    let slug = arugulad_base::agent_mentions::slug;
+    let want = slug(session);
+    let names = arugulad_base::agent_mentions::session_names(app, None).await;
+    let Some(&(id, _)) = names.iter().find(|(_, n)| slug(n) == want) else {
+        return Running::Asleep;
+    };
+    let working = match app.mux.api(|r| Api::Block(id, r)).await.flatten() {
+        Some(b) if b.kind() == BlockType::Agent => b.state()["status"] == "working",
+        _ => app
+            .mux
+            .api(Api::Panes)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .any(|p| p.info.id == id && p.info.attention == Attention::Working),
+    };
+    if working { Running::Working } else { Running::Idle }
 }
 
 /// The owner, as the call knows them: their first name, if they're on it.

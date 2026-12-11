@@ -53,7 +53,8 @@ to the session the same way (#2036): a `talker.act` with `later`, posted as
 "not handled live", and only then says `LATER` ("One sec."), or
 `ACT_FAILED` if it couldn't (`Talker.leave`). A hand-off slow to post
 (`ACT_WAIT_S`) gets "One sec." too, and `ACT_FAILED` only once the daemon
-says it didn't go in (#2129). The LLM's own promise is
+says it didn't go in (#2129). A session mid-turn has the daemon say `BUSY`
+instead of `LATER` (#2142), and its answer is said whenever it comes. The LLM's own promise is
 never said, nor is the thread (#2058: "just say one sec, then give me the
 answer"). A read that fails is left the same way (#2126), and the LLM's
 own "I couldn't find that" (`MISSING`) is held to the end of the turn and
@@ -143,6 +144,9 @@ FILLER = "One sec."
 # session's answer is said when it comes (#2058: never "I'll put that in the
 # thread").
 LATER = FILLER
+# The daemon's `SAY_BUSY` (#2142, Aaron's line): the session is mid-turn, so
+# its answer comes once the step it's on is done, within the daemon's 10 min.
+BUSY = "I'm mid-task; I'll answer when this step is done."
 # A hand-off the daemon didn't post, a left one too.
 ACT_FAILED = "I couldn't pass that on just now."
 # A read that failed or timed out, when leaving it to the session didn't
@@ -2664,6 +2668,12 @@ def _tests():
         await jake_turn
         assert said[-1]["item"]["text"] == "I'll put that to Aaron to confirm on a card.", said[-1]
 
+        # A session mid-turn (#2142): the daemon's busy line, not "One sec.".
+        task = asyncio.ensure_future(t.act({"request": "start #12"}))
+        await asyncio.sleep(0)
+        t.act_done({"type": "talker.act.done", "id": said[-1]["id"], "ok": True, "say": BUSY, "seq": 44})
+        assert await task == BUSY
+
         # A daemon slow to post (#2129): "One sec.", never "I couldn't pass
         # that on" while it may still go in. It's still waited for.
         assert await t.act({"request": "x"}, timeout=0.01) == LATER
@@ -2734,6 +2744,17 @@ def _tests():
             await asyncio.sleep(0)
         lines = [m["item"]["text"] for m in said[n:] if m.get("type") == "item"]
         assert lines == ["Checking with Aaron on a card."], lines
+        # Gone in late to a session mid-turn (#2142): "One sec." now, the
+        # busy line at a gap, then its answer when the step is done.
+        assert await t2.handing({"request": "Start #12"}, timeout=0.01) == (LATER, True)
+        n = len(said)
+        t2.act_done({"type": "talker.act.done", "id": said[-1]["id"], "ok": True, "say": BUSY, "seq": 44})
+        for _ in range(50):
+            await asyncio.sleep(0)
+        clock[0] += 2
+        assert await t2.later("Started #12: an agent is on it.", poll=0) is True
+        lines = [m["item"]["text"] for m in said[n:] if m.get("type") == "item"]
+        assert lines == [BUSY, "Started #12: an agent is on it."], lines
         # One that never says: nothing, once it's given up on.
         assert await t2.handing({"request": "File that"}, timeout=0.01) == (LATER, True)
         n = len(said)
