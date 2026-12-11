@@ -38,17 +38,14 @@
 //! (#2058: Aaron's "just say one sec, then give me the answer"): the thread
 //! is never narrated.
 
-use std::{
-    sync::atomic::{AtomicU64, Ordering},
-    time::Duration,
-};
+use std::{collections::VecDeque, time::Duration};
 
 use arugula_control_wire::chat::{AgentMessages, ChatMessage, agent_messages};
 use arugulad_base::acting::as_character;
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
+use tokio::{sync::Mutex, time::Instant};
 
 use crate::{
     call_pack::{Control as Read, LINE_MAX, PackAsk, Reads, clip, get, one_line, talker_session},
@@ -68,9 +65,11 @@ pub const ACT_DONE: &str = "talker.act.done";
 /// The most of what was said that a hand-off quotes, in characters.
 const SAID_MAX: usize = 600;
 
-/// How many hand-offs a talker may make in one call: a loop's guard, far
-/// above what a person asks for.
-const ACTS_MAX: u64 = 30;
+/// How many hand-offs a talker may make in any [`ACTS_EVERY`]: a loop's
+/// guard, far above what a person asks for, with no total for the call
+/// (#2129: a two-hour call hit the old 30).
+const ACTS_MAX: usize = 10;
+const ACTS_EVERY: Duration = Duration::from_secs(2 * 60);
 
 /// How often the hand-off's thread is read for the session's reply, and
 /// for how long.
@@ -222,19 +221,14 @@ pub struct Acts {
     /// Its id, which a reply from its session carries.
     machine_id: String,
     /// Held while a hand-off posts: the next waits its turn, in order
-    /// (#2129: never "one at a time" said back as a failure).
-    posting: Mutex<()>,
-    made: AtomicU64,
+    /// (#2129: never "one at a time" said back as a failure). In it, when
+    /// those of the last [`ACTS_EVERY`] were posted.
+    posting: Mutex<VecDeque<Instant>>,
 }
 
 impl Acts {
     pub fn new(machine: &str, machine_id: &str) -> Self {
-        Self {
-            machine: machine.to_owned(),
-            machine_id: machine_id.to_owned(),
-            posting: Mutex::new(()),
-            made: AtomicU64::new(0),
-        }
+        Self { machine: machine.to_owned(), machine_id: machine_id.to_owned(), posting: Mutex::new(VecDeque::new()) }
     }
 
     /// The character's session's reply to the hand-off at `seq`, read as
@@ -300,9 +294,16 @@ impl Acts {
         if ask.request.trim().is_empty() {
             return ActDone::failed(&ask.id, "act needs the request".into());
         }
-        let _posting = self.posting.lock().await;
-        if self.made.load(Ordering::Acquire) >= ACTS_MAX {
-            return ActDone::failed(&ask.id, format!("this call has handed on {ACTS_MAX} requests already"));
+        let mut made = self.posting.lock().await;
+        while made.front().is_some_and(|t| t.elapsed() >= ACTS_EVERY) {
+            made.pop_front();
+        }
+        if made.len() >= ACTS_MAX {
+            // The talker logs it, with the count only.
+            return ActDone::failed(
+                &ask.id,
+                format!("{} hand-offs in {} s already: a loop's guard", made.len(), ACTS_EVERY.as_secs()),
+            );
         }
         let asker = Asker::of(&ask.who, &pack.owner);
         let body =
@@ -311,7 +312,7 @@ impl Acts {
             Ok(v) => v,
             Err(e) => return ActDone::failed(&ask.id, e),
         };
-        self.made.fetch_add(1, Ordering::AcqRel);
+        made.push_back(Instant::now());
         let say = match (running, asker) {
             (false, _) => SAY_ASLEEP.to_owned(),
             (true, _) if ask.later => SAY_HANDED.to_owned(),
