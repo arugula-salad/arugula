@@ -2694,7 +2694,8 @@ pub const AGENT_SEARCH: &str = "/api/daemon/chat/search";
 /// [`AgentMessagesQuery`], answered [`AgentMessages`]), and an agent's
 /// post there (`POST` a [`ChatPost`], answered [`ChatPosted`]). `room` is
 /// a room's id, or an object's global id (`iss_…`, `fi_…`, `hw_…`) for its
-/// thread, made the first time.
+/// thread, made the first time. `without_transcript` leaves a call's
+/// transcript out of the page (Arugula #2128).
 pub fn agent_messages(room: &str) -> String {
     format!("{AGENT_ROOMS}/{room}/messages")
 }
@@ -2981,6 +2982,13 @@ pub struct AgentMessagesQuery {
     /// list (#106); a reply's seq reads the thread it's in (#1763).
     #[serde(default)]
     pub thread: Option<i64>,
+    /// Leave out a call's transcript posts ([`TRANSCRIPT_VIA`], Arugula
+    /// #2128): `limit` counts only the rest, so a call's talker reads the
+    /// room's newest posts in one page however long the call has run. An
+    /// older control ignores it; [`AgentMessages::without_transcript`] says
+    /// whether it was done.
+    #[serde(default)]
+    pub without_transcript: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2995,6 +3003,11 @@ pub struct AgentMessages {
     /// With `thread`: the message that starts it.
     #[serde(default)]
     pub parent: Option<ChatMessage>,
+    /// Control left the call's transcript out, as
+    /// [`AgentMessagesQuery::without_transcript`] asked (Arugula #2128).
+    /// `false` from a control that doesn't know to: the page may hold it.
+    #[serde(default)]
+    pub without_transcript: bool,
 }
 
 /// A signal's slug (Arugula #1538): a word a watcher matches on, so one

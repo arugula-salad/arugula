@@ -33,6 +33,11 @@
         },
         "room": {
           "$ref": "#/$defs/AgentRoom"
+        },
+        "without_transcript": {
+          "default": false,
+          "description": "Control left the call's transcript out, as\n[`AgentMessagesQuery::without_transcript`] asked (Arugula #2128).\n`false` from a control that doesn't know to: the page may hold it.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -82,6 +87,11 @@
             "integer",
             "null"
           ]
+        },
+        "without_transcript": {
+          "default": false,
+          "description": "Leave out a call's transcript posts ([`TRANSCRIPT_VIA`], Arugula\n#2128): `limit` counts only the rest, so a call's talker reads the\nroom's newest posts in one page however long the call has run. An\nolder control ignores it; [`AgentMessages::without_transcript`] says\nwhether it was done.",
+          "type": "boolean"
         }
       },
       "type": "object"
