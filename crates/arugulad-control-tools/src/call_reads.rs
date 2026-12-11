@@ -16,6 +16,10 @@
 //! - **A Doc by its id or title** (#2147): the call's board's Docs, as
 //!   its pack names them, are read in the board's project. An id that's
 //!   only `pdc_` is refused before anything is read.
+//! - **Never a whole large Doc** (#2154): one that doesn't fit the budget
+//!   is answered with its outline (its sections' ids and headings) and the
+//!   passages that best match the `question`, and the talker can read one
+//!   `section` next ([`doc_text`]).
 //! - **In its zone:** a project, room or Doc outside the character's zone
 //!   is refused here before it's read, as the pack does.
 //! - **Short:** one read at a time per call, each answered within
@@ -29,6 +33,7 @@
 //!   The refusal says which kind ([`Private`]), so the talker says so.
 
 use std::{
+    fmt::Write as _,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -41,7 +46,7 @@ use arugula_control_wire::{
     chat::{AgentMessages, AgentRoom, ChatKind, agent_messages},
     events::{AGENT_DIGEST, Digest, SCOPE_ZONE},
     issues::{Issue, agent_issue, agent_project_issue},
-    project_docs::{DocView, agent_project_doc},
+    project_docs::{DocView, Section, agent_project_doc},
     projects::{ForgeChecks, ForgeItem, ForgeItems},
 };
 use arugulad_base::acting::as_character;
@@ -124,10 +129,12 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "doc_read",
-        description: "A Doc's sections as markdown.",
+        description: "A Doc: a big one's outline and the parts that answer question; read again with section for one.",
         properties: || {
             json!({
                 "doc": { "type": "string", "description": "Its id (pdc_ and 32 hex digits) or its title, as above." },
+                "question": { "type": "string", "description": "What was asked, in its own words: the Doc's parts that answer it are read." },
+                "section": { "type": "string", "description": "One section: its id (s4) or heading, from the outline." },
                 "project": { "type": "string", "description": "Its project (prj_...), for a Doc that isn't this call's." },
             })
         },
@@ -333,7 +340,10 @@ impl Talker {
                 let room = arg("room").unwrap_or(&self.ask.room);
                 return self.thread(r, room, ask.args.get("thread").and_then(Value::as_i64), now).await;
             }
-            "doc_read" => self.doc(r, need("doc")?, arg("project")).await?,
+            "doc_read" => {
+                let d = self.doc(r, need("doc")?, arg("project")).await?;
+                doc_text(&d, arg("question"), arg("section"))?
+            }
             other => return Err(format!("no read {other}: the talker reads only {}", names()).into()),
         })
     }
@@ -465,7 +475,7 @@ impl Talker {
     /// A Doc by its id, or by its title among the call's board's. Its
     /// project is the one given, else the call's (its board's, or its
     /// room's), else the character's.
-    async fn doc(&self, r: &dyn Reads, doc: &str, project: Option<&str>) -> Result<String, String> {
+    async fn doc(&self, r: &dyn Reads, doc: &str, project: Option<&str>) -> Result<DocView, String> {
         let id = match doc.strip_prefix("pdc_") {
             // #2147: `pdc_` alone, the schema's prefix with no id after it.
             Some(hex) if hex.is_empty() || !hex.chars().all(|c| c.is_ascii_alphanumeric()) => {
@@ -491,8 +501,7 @@ impl Talker {
             }
         };
         self.in_zone(r, &project, &format!("project {project}")).await?;
-        let d: DocView = get(r, &agent_project_doc(&project, &id)).await?;
-        Ok(doc_text(&d))
+        get(r, &agent_project_doc(&project, &id)).await
     }
 
     /// The call's project and its board's Docs (#2147), read at each Doc
@@ -574,21 +583,258 @@ fn forge_item(i: &ForgeItem, checks: Option<&ForgeChecks>) -> String {
     fit(&head, vec![clip(&line, LINE_MAX)], READ_MAX_TOKENS, Keep::First).0
 }
 
-/// A Doc as markdown, without a session's `Place` sections, cut to
-/// [`READ_MAX_TOKENS`].
-fn doc_text(d: &DocView) -> String {
-    let head = format!("## Doc: {}", one_line(&d.doc.title));
-    let mut lines = vec![];
-    for s in d.sections.iter().filter(|s| !is_place(&s.heading)) {
-        lines.push(format!("### {}", one_line(&s.heading)));
-        match s.body.as_deref() {
-            Some(b) => {
-                lines.extend(b.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).map(|l| clip(l, LINE_MAX)))
-            }
-            None => lines.push("(not written yet)".into()),
+/// The most of a passage of a Doc, in [`tokens`]: a few paragraphs, so a
+/// read of a big Doc can give several that match (#2154).
+const PASSAGE_MAX_TOKENS: u32 = 160;
+
+/// The most a big Doc's outline takes of a read, in [`tokens`].
+const OUTLINE_MAX_TOKENS: u32 = 220;
+
+/// A Doc as markdown, without a session's `Place` sections, in
+/// [`READ_MAX_TOKENS`] (#2154): whole when it fits; else its outline and
+/// the passages that best match `question`, in the Doc's order (its first
+/// ones when nothing matches). `section` (an id or a heading) reads that
+/// section alone, the same way.
+fn doc_text(d: &DocView, question: Option<&str>, section: Option<&str>) -> Result<String, String> {
+    let title = one_line(&d.doc.title);
+    let sections: Vec<&Section> = d.sections.iter().filter(|s| !is_place(&s.heading)).collect();
+    let Some(want) = section else {
+        let whole = whole(&title, &sections);
+        if tokens(&whole) <= READ_MAX_TOKENS {
+            return Ok(whole);
+        }
+        let head = format!("## Doc: {title}\n{}", outline(&sections));
+        return Ok(passages(&head, &sections, question, "Only part of it: read a section by its id for the rest."));
+    };
+    let want = want.to_lowercase();
+    let found = sections.iter().find(|s| s.id.to_lowercase() == want || one_line(&s.heading).to_lowercase() == want);
+    let found = found.or_else(|| sections.iter().find(|s| s.heading.to_lowercase().contains(&want)));
+    let Some(s) = found else {
+        let ids: Vec<String> = sections.iter().map(|s| format!("{} {}", s.id, one_line(&s.heading))).collect();
+        return Err(clip(&format!("no section {want} in {title}: its sections are {}", ids.join(", ")), LINE_MAX));
+    };
+    let head = format!("## Doc: {title}");
+    let whole = whole_section(&head, s);
+    if tokens(&whole) <= READ_MAX_TOKENS {
+        return Ok(whole);
+    }
+    Ok(passages(&head, &[s], question, "Only part of this section: ask with a question for another part."))
+}
+
+/// `sections` whole, as the talker reads a small Doc.
+fn whole(title: &str, sections: &[&Section]) -> String {
+    let mut out = format!("## Doc: {title}\n");
+    for s in sections {
+        let _ = writeln!(out, "### {}", one_line(&s.heading));
+        for l in body_lines(s) {
+            out.push_str(&l);
+            out.push('\n');
         }
     }
-    fit(&head, lines, READ_MAX_TOKENS, Keep::First).0
+    out
+}
+
+fn whole_section(head: &str, s: &Section) -> String {
+    let mut out = format!("{head}\n### {} ({})\n", one_line(&s.heading), s.id);
+    for l in body_lines(s) {
+        out.push_str(&l);
+        out.push('\n');
+    }
+    out
+}
+
+/// A section's body's lines, each clipped, without blank ones.
+fn body_lines(s: &Section) -> Vec<String> {
+    match s.body.as_deref() {
+        Some(b) => b.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).map(|l| clip(l, LINE_MAX)).collect(),
+        None => vec!["(not written yet)".into()],
+    }
+}
+
+/// The sections' ids and headings on one line, cut to [`OUTLINE_MAX_TOKENS`].
+fn outline(sections: &[&Section]) -> String {
+    let all: Vec<String> = sections.iter().map(|s| format!("{} {}", s.id, one_line(&s.heading))).collect();
+    let mut line = String::from("Sections:");
+    for (i, s) in all.iter().enumerate() {
+        let more = format!(" … {} more", all.len() - i);
+        if tokens(&line) + tokens(s) + tokens(&more) + 1 > OUTLINE_MAX_TOKENS {
+            line += &more;
+            break;
+        }
+        line += if i == 0 { " " } else { "; " };
+        line += s;
+    }
+    line
+}
+
+/// One passage of a Doc: a few paragraphs of one section, under one of its
+/// own headings at most.
+struct Passage<'a> {
+    /// Its section's place in the read.
+    section: usize,
+    /// The section's own heading (`#` …) it's under, if any.
+    sub: Option<&'a str>,
+    lines: Vec<String>,
+}
+
+/// A section's body as [`Passage`]s of at most [`PASSAGE_MAX_TOKENS`]: a new
+/// one at each heading, and at a paragraph once it's full.
+fn split<'a>(n: usize, s: &'a Section) -> Vec<Passage<'a>> {
+    let Some(body) = s.body.as_deref() else {
+        return vec![Passage { section: n, sub: None, lines: vec!["(not written yet)".into()] }];
+    };
+    let mut out: Vec<Passage<'a>> = vec![];
+    let mut cur = Passage { section: n, sub: None, lines: vec![] };
+    let mut size = 0;
+    let mut gap = false;
+    for l in body.lines().map(str::trim_end) {
+        if l.trim().is_empty() {
+            gap = true;
+            continue;
+        }
+        let line = clip(l, LINE_MAX);
+        let t = tokens(&line) + 1;
+        let heading = l.trim_start().starts_with('#');
+        if !cur.lines.is_empty() && (heading || size + t > PASSAGE_MAX_TOKENS || (gap && size * 2 > PASSAGE_MAX_TOKENS))
+        {
+            let sub = cur.sub;
+            out.push(std::mem::replace(&mut cur, Passage { section: n, sub, lines: vec![] }));
+            size = 0;
+        }
+        gap = false;
+        if heading {
+            cur.sub = Some(l.trim());
+        }
+        size += t;
+        cur.lines.push(line);
+    }
+    if !cur.lines.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Words too common to tell one passage from another.
+const STOP: &[&str] = &[
+    "the", "and", "for", "are", "but", "not", "you", "your", "all", "any", "can", "had", "her", "was", "one", "our",
+    "out", "has", "him", "his", "how", "its", "may", "new", "now", "who", "did", "get", "let", "say", "she", "too",
+    "use", "what", "when", "where", "which", "why", "with", "this", "that", "they", "them", "then", "there", "these",
+    "those", "from", "have", "does", "doc", "into", "about", "would", "could", "should", "will", "just", "tell",
+    "it's", "what's", "we're", "i'm", "there's", "read", "said", "know",
+];
+
+/// `s`'s words, lower case, without an `s` plural's.
+fn words(s: &str) -> Vec<String> {
+    s.split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '_' || c == '-'))
+        .map(|w| w.trim_matches(|c: char| c == '\'' || c == '-').to_lowercase())
+        .filter(|w| w.chars().count() >= 3 || (!w.is_empty() && w.chars().all(|c| c.is_ascii_digit())))
+        .map(|w| if w.len() > 3 && w.ends_with('s') && !w.ends_with("ss") { w[..w.len() - 1].to_owned() } else { w })
+        .collect()
+}
+
+/// `head`, then the passages of `sections` that best match `question`, in
+/// [`READ_MAX_TOKENS`], in the Doc's order; and `more` when any is left out.
+fn passages(head: &str, sections: &[&Section], question: Option<&str>, more: &str) -> String {
+    let all: Vec<Passage> = sections.iter().enumerate().flat_map(|(n, s)| split(n, s)).collect();
+    let terms: Vec<String> = {
+        let mut t: Vec<String> =
+            words(question.unwrap_or("")).into_iter().filter(|w| !STOP.contains(&w.as_str())).collect();
+        t.sort();
+        t.dedup();
+        t
+    };
+    // Each term counts for how rare it is in the Doc, twice in a heading.
+    let texts: Vec<(Vec<String>, Vec<String>)> = all
+        .iter()
+        .map(|p| {
+            let heading = format!("{} {}", sections[p.section].heading, p.sub.unwrap_or(""));
+            (words(&p.lines.join(" ")), words(&heading))
+        })
+        .collect();
+    let weight = |t: &str| {
+        let n = texts.iter().filter(|(b, h)| b.iter().chain(h).any(|w| w == t)).count();
+        ((all.len() as f64 + 1.0) / (n as f64 + 1.0)).ln()
+    };
+    let weights: Vec<f64> = terms.iter().map(|t| weight(t)).collect();
+    let score = |i: usize| -> f64 {
+        let (body, heading) = &texts[i];
+        terms
+            .iter()
+            .zip(&weights)
+            .map(|(t, w)| {
+                let mut s = 0.0;
+                if body.iter().any(|b| b == t) {
+                    s += w;
+                }
+                if heading.iter().any(|h| h == t) {
+                    s += 2.0 * w;
+                }
+                s
+            })
+            .sum()
+    };
+    let mut order: Vec<(usize, f64)> = (0..all.len()).map(|i| (i, score(i))).filter(|(_, s)| *s > 0.0).collect();
+    order.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    if order.is_empty() {
+        // Nothing matches, or nothing was asked: its opening.
+        order = (0..all.len()).map(|i| (i, 0.0)).collect();
+    }
+    // Room for the head, the line saying there's more, and a heading per
+    // passage.
+    let mut used = tokens(head) + tokens(more) + 2;
+    let mut kept: Vec<usize> = vec![];
+    let mut keep = |i: usize, kept: &mut Vec<usize>| {
+        let p = &all[i];
+        let s = sections[p.section];
+        let t: u32 = p.lines.iter().map(|l| tokens(l) + 1).sum::<u32>()
+            + tokens(&format!("### {} ({}) …", one_line(&s.heading), s.id))
+            + p.sub.map_or(0, |h| tokens(h) + 1)
+            + 2;
+        if !kept.contains(&i) && used + t <= READ_MAX_TOKENS {
+            used += t;
+            kept.push(i);
+        }
+    };
+    for &(i, _) in &order {
+        keep(i, &mut kept);
+    }
+    // Then what follows each, best first, as an answer may run on.
+    for (i, _) in order {
+        if kept.contains(&i) && all.get(i + 1).is_some_and(|n| n.section == all[i].section) {
+            keep(i + 1, &mut kept);
+        }
+    }
+    kept.sort_unstable();
+    let mut out = format!("{head}\n");
+    let mut last: Option<usize> = None;
+    for &i in &kept {
+        let p = &all[i];
+        let s = sections[p.section];
+        let same = last.is_some_and(|l| all[l].section == p.section);
+        if !same {
+            let _ = writeln!(out, "### {} ({})", one_line(&s.heading), s.id);
+        } else if last != Some(i - 1) {
+            out.push_str("…\n");
+        }
+        // A passage that doesn't start at its own heading says which it's under.
+        if let Some(sub) = p.sub
+            && p.lines.first().map(String::as_str) != Some(sub)
+            && !(same && last == Some(i - 1))
+        {
+            out.push_str(&clip(sub, LINE_MAX));
+            out.push('\n');
+        }
+        for l in &p.lines {
+            out.push_str(l);
+            out.push('\n');
+        }
+        last = Some(i);
+    }
+    if kept.len() < all.len() {
+        out.push_str(more);
+        out.push('\n');
+    }
+    out
 }
 
 /// A session's own section of a notes Doc: `Place`, or `Place · <session>`.
