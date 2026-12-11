@@ -172,7 +172,7 @@ impl Daemon {
             Api::Attention(pane, state, why, asks, reply) => {
                 let known = self.panes.contains_key(&pane) || self.blocks.contains_key(&pane);
                 // The owner dismissed it: what it waits on shows again only
-                // for the next card or to-do.
+                // for the next card.
                 if state == arugula_proto::Attention::Idle
                     && let Some(w) = self.waits.get_mut(&pane)
                 {
