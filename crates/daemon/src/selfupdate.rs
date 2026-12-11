@@ -434,28 +434,69 @@ fn ask(question: &str) -> anyhow::Result<bool> {
 }
 
 /// macOS: the app's launch agent runs the `arugulad` in the app's
-/// bundle. When an update has put a newer one in `~/.local/bin`, run that
-/// instead (same arguments, same environment). Called first thing, before
-/// anything else starts.
+/// bundle. When a newer one is in `~/.local/bin` (an update put it there)
+/// or where the app put the newest release on a first install
+/// (`service::fetched_daemon`, #2156), run the newest of them instead (same
+/// arguments, same environment). The app's copy only when it's signed by
+/// this bundle's own team: nothing runs a download that isn't ours. Called
+/// first thing, before anything else starts.
 #[cfg(target_os = "macos")]
 pub fn hand_on() {
     use std::os::unix::process::CommandExt;
     if !std::env::var("XPC_SERVICE_NAME").is_ok_and(|l| l == APP_AGENT) {
         return;
     }
-    let in_bundle = std::env::current_exe().is_ok_and(|e| e.ends_with("Contents/MacOS/arugulad"));
+    let Ok(exe) = std::env::current_exe() else { return };
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
-    let newer = home.join(".local/bin/arugulad");
-    if !in_bundle || !version_of(&newer).is_some_and(|v| crate::update::newer(&v, arugula_core::version::get())) {
+    if !exe.ends_with("Contents/MacOS/arugulad") {
         return;
     }
+    let mut found = vec![home.join(".local/bin/arugulad")];
+    let fetched = arugula_proto::service::fetched_daemon(&home);
+    if fetched.is_file() {
+        match arugula_proto::service::team_of(&exe) {
+            Some(team) if arugula_proto::service::signed_by_team(&fetched, &team) => found.push(fetched),
+            _ => eprintln!("arugulad: not running {}: it isn't signed by this app's team", fetched.display()),
+        }
+    }
+    let Some((newer, _)) =
+        newest(arugula_core::version::get(), found.into_iter().filter_map(|p| version_of(&p).map(|v| (p, v))))
+    else {
+        return;
+    };
     let err = Command::new(&newer).args(std::env::args_os().skip(1)).exec();
     eprintln!("arugulad: running the newer {} failed ({err}); carrying on with this one", newer.display());
+}
+
+/// The newest of `found` that's newer than `current`, this daemon's.
+#[cfg(any(target_os = "macos", test))]
+fn newest(current: &str, found: impl Iterator<Item = (PathBuf, String)>) -> Option<(PathBuf, String)> {
+    found.filter(|(_, v)| crate::update::newer(v, current)).fold(None, |best: Option<(PathBuf, String)>, (p, v)| {
+        match best {
+            Some((_, ref b)) if !crate::update::newer(&v, b) => best,
+            _ => Some((p, v)),
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hands_on_to_the_newest_of_the_newer_ones() {
+        let at = |p: &str, v: &str| (PathBuf::from(p), v.to_owned());
+        let now = "1.2.3";
+        assert_eq!(newest(now, [at("/old", "1.2.2"), at("/same", now)].into_iter()), None);
+        assert_eq!(
+            newest(now, [at("/local", "999.0.1"), at("/fetched", "999.0.3"), at("/mid", "999.0.2")].into_iter()),
+            Some(at("/fetched", "999.0.3"))
+        );
+        assert_eq!(
+            newest(now, [at("/local", "999.1.0"), at("/fetched", "999.0.9")].into_iter()),
+            Some(at("/local", "999.1.0"))
+        );
+    }
 
     #[test]
     fn finds_the_downloads() {

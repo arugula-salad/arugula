@@ -10,11 +10,18 @@
 //! On a machine with no arugulad installed, then, while the setup page is
 //! up, the app gets the newest release first, as `arugulad update` does
 //! (`selfupdate.rs`): this platform's archive, checked against the
-//! release's `SHA256SUMS`, which must be signed with the release key. Its
-//! `arugulad` and `arugula` go into `~/.local/bin`. From there the rest is
-//! as before: on a Mac the app's launch agent starts the bundled daemon,
-//! which hands on to the newer one there (`hand_on`); elsewhere that copy
-//! is the installed one `arugulad install` runs.
+//! release's `SHA256SUMS`, which must be signed with the release key.
+//!
+//! - On a Mac its `arugulad` must also carry a Developer ID signature of
+//!   the app's own team, notarized, as the bundled copy does (#1293,
+//!   #1303). It goes in a folder the app owns
+//!   (`service::fetched_daemon`, in Application Support), quarantine and
+//!   all: nothing here touches `xattr`. The app's launch agent starts the
+//!   bundled daemon, which hands on to it after checking the same
+//!   signature (`hand_on`). An app that isn't signed itself (a build of
+//!   your own) runs no download.
+//! - Elsewhere its `arugulad` and `arugula` go into `~/.local/bin`, where
+//!   `arugulad install` puts them, and that copy is the one installed.
 //!
 //! This installs; it never updates. A daemon that's there updates itself
 //! (#391, #392). Anything that fails or takes too long (offline, a slow
@@ -58,9 +65,29 @@ fn target() -> Option<&'static str> {
     }
 }
 
-/// Before a first install: the newest release into `~/.local/bin`, when
-/// it's newer than the one this app carries. Says what it did, or why not,
-/// on stderr (the app's log); never fails the install.
+/// Where the newest release goes, and whose signature its daemon needs.
+struct Place {
+    dir: PathBuf,
+    names: &'static [&'static str],
+    /// The Developer ID team (macOS).
+    team: Option<String>,
+}
+
+fn place(home: &Path) -> Result<Place, String> {
+    if cfg!(target_os = "macos") {
+        let dir = arugula_proto::service::fetched_daemon(home).parent().ok_or("no folder for it")?.to_owned();
+        let team = crate::bundled("arugulad")
+            .and_then(|b| arugula_proto::service::team_of(&b))
+            .ok_or("this app isn't signed with a Developer ID, so it runs no download")?;
+        Ok(Place { dir, names: &["arugulad"], team: Some(team) })
+    } else {
+        Ok(Place { dir: home.join(".local/bin"), names: &["arugula", "arugulad"], team: None })
+    }
+}
+
+/// Before a first install: the newest release in its place, when it's
+/// newer than the one this app carries. Says what it did, or why not, on
+/// stderr (the app's log); never fails the install.
 pub fn before_first_install() {
     if std::env::var_os("ARUGULA_NO_DAEMON_UPGRADE").is_some() {
         return;
@@ -71,7 +98,7 @@ pub fn before_first_install() {
         return;
     };
     let until = Instant::now() + BUDGET;
-    match fetch(target, &bundled, &home.join(".local/bin"), until) {
+    match place(&home).and_then(|p| fetch(target, &bundled, &p, until)) {
         Ok(Some(v)) => {
             eprintln!("arugula: a first install: arugulad {v}, the newest release, not the bundled {bundled}")
         }
@@ -83,8 +110,8 @@ pub fn before_first_install() {
 }
 
 /// The newest release's version, when it's newer than `bundled`, put in
-/// `bin`; `None` when the bundled one is as new.
-fn fetch(target: &str, bundled: &str, bin: &Path, until: Instant) -> Result<Option<String>, String> {
+/// its place; `None` when the bundled one is as new.
+fn fetch(target: &str, bundled: &str, place: &Place, until: Instant) -> Result<Option<String>, String> {
     let latest = latest(until)?;
     if !crate::compat::older_than(bundled, &latest) {
         return Ok(None);
@@ -107,15 +134,15 @@ fn fetch(target: &str, bundled: &str, bin: &Path, until: Instant) -> Result<Opti
 
     let dir = std::env::temp_dir().join(format!("arugula-first-install-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let r = unpack_into(&bytes, &name, &dir, &stem, &latest, bin);
+    let r = unpack_into(&bytes, &name, &dir, &stem, &latest, place);
     let _ = std::fs::remove_dir_all(&dir);
     r.map(|()| Some(latest))
 }
 
-/// Unpack the archive in `dir`, check its daemon says it's `version`, and
-/// put its binaries in `bin`: each by a rename, so nothing in `bin` is
-/// ever half written.
-fn unpack_into(bytes: &[u8], name: &str, dir: &Path, stem: &str, version: &str, bin: &Path) -> Result<(), String> {
+/// Unpack the archive in `dir`, check its daemon (our team's, when the
+/// place wants one; then that it says it's `version`), and put its binaries
+/// in place: each by a rename, so nothing there is ever half written.
+fn unpack_into(bytes: &[u8], name: &str, dir: &Path, stem: &str, version: &str, place: &Place) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let archive = dir.join(name);
     std::fs::write(&archive, bytes).map_err(|e| format!("{}: {e}", archive.display()))?;
@@ -130,6 +157,14 @@ fn unpack_into(bytes: &[u8], name: &str, dir: &Path, stem: &str, version: &str, 
         return Err(format!("unpacking {name}: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
     let unpacked = dir.join(stem);
+    // Nothing from it runs, not even for its version, unless it's ours.
+    if let Some(team) = &place.team
+        && !arugula_proto::service::signed_by_team(&unpacked.join("arugulad"), team)
+    {
+        return Err(format!(
+            "release v{version}'s arugulad isn't signed by this app's team ({team}): not installing it"
+        ));
+    }
     let says = version_of(&unpacked.join("arugulad"));
     if says.as_deref() != Some(version) {
         return Err(format!(
@@ -137,9 +172,10 @@ fn unpack_into(bytes: &[u8], name: &str, dir: &Path, stem: &str, version: &str, 
             says.as_deref().unwrap_or("nothing")
         ));
     }
+    let bin = &place.dir;
     std::fs::create_dir_all(bin).map_err(|e| format!("{}: {e}", bin.display()))?;
     // The CLI first: a daemon in place is what says the install is done.
-    for name in ["arugula", "arugulad"] {
+    for &name in place.names {
         let src = unpacked.join(name);
         if !src.is_file() {
             continue;
@@ -153,7 +189,6 @@ fn unpack_into(bytes: &[u8], name: &str, dir: &Path, stem: &str, version: &str, 
         }
         let dst = bin.join(name);
         std::fs::rename(&part, &dst).map_err(|e| format!("{}: {e}", dst.display()))?;
-        crate::unquarantine(&dst);
     }
     Ok(())
 }
@@ -238,11 +273,31 @@ mod tests {
     #[ignore = "downloads the newest release"]
     fn installs_the_newest_release() {
         let bin = std::env::temp_dir().join(format!("arugula-newest-test-{}", std::process::id()));
-        let got = fetch(target().unwrap(), "0.0.1", &bin, Instant::now() + BUDGET).unwrap().unwrap();
+        let place = Place { dir: bin.clone(), names: &["arugula", "arugulad"], team: None };
+        let got = fetch(target().unwrap(), "0.0.1", &place, Instant::now() + BUDGET).unwrap().unwrap();
         assert_eq!(version_of(&bin.join("arugulad")).as_deref(), Some(got.as_str()));
         assert!(bin.join("arugula").is_file());
         // As new as the newest: nothing to get.
-        assert_eq!(fetch(target().unwrap(), &got, &bin, Instant::now() + BUDGET), Ok(None));
+        assert_eq!(fetch(target().unwrap(), &got, &place, Instant::now() + BUDGET), Ok(None));
+        let _ = std::fs::remove_dir_all(&bin);
+    }
+
+    /// On a Mac, a release whose daemon isn't the team's is never put in
+    /// place (nor run); one that is, is.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "downloads the newest release"]
+    fn a_mac_takes_only_the_teams_daemon() {
+        let team = "HNDPMQPF22";
+        let bin = std::env::temp_dir().join(format!("arugula-newest-team-{}", std::process::id()));
+        let place = Place { dir: bin.clone(), names: &["arugulad"], team: Some(team.into()) };
+        match fetch(target().unwrap(), "0.0.1", &place, Instant::now() + BUDGET) {
+            Ok(_) => assert!(arugula_proto::service::signed_by_team(&bin.join("arugulad"), team)),
+            Err(e) => {
+                assert!(e.contains("isn't signed by this app's team"), "{e}");
+                assert!(!bin.join("arugulad").exists());
+            }
+        }
         let _ = std::fs::remove_dir_all(&bin);
     }
 }

@@ -377,12 +377,14 @@ fn start_daemon() -> Result<(), String> {
         return Ok(());
     }
     // A first install: the newest release, not the copy the app carries
-    // (#2156).
-    if installed(&DAEMON).is_none() && bundled("arugulad").is_some() {
-        newest::before_first_install();
-    }
+    // (#2156). On a Mac, only for the app's launch agent, which hands on to
+    // it.
+    let first = installed(&DAEMON).is_none() && bundled("arugulad").is_some();
     #[cfg(target_os = "macos")]
     if service::usable() && !service::installed_by_script() && std::env::var_os("ARUGULA_NO_LAUNCH_AGENT").is_none() {
+        if first {
+            newest::before_first_install();
+        }
         match start_agent() {
             Ok(()) => return Ok(()),
             Err(e) => {
@@ -390,6 +392,9 @@ fn start_daemon() -> Result<(), String> {
                 let _ = service::unregister();
             }
         }
+    }
+    if first && !cfg!(target_os = "macos") {
+        newest::before_first_install();
     }
     let Some(bin) = installed(&DAEMON).or_else(|| bundled("arugulad")) else {
         return Err(format!(
