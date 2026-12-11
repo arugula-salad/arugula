@@ -10,7 +10,7 @@
 //! worker no control credential.
 //!
 //! What the worker hears comes back as [`TranscriptItem`]s, which [`Batch`]
-//! gathers into posts of about 30 seconds, ended at a pause in the talk, or
+//! gathers into posts of about 30 seconds, each line once ([`Heard`]), ended at a pause in the talk, or
 //! at once for a pause or resume. Control posts each as a `transcript`
 //! message that pushes nobody and wakes no agent. The worker leaves 30
 //! seconds after the last person does, or on `calls.stop`; its last batch
@@ -468,6 +468,36 @@ enum Said {
     },
 }
 
+/// Who said which lines of a call, by when each started and ended: a line
+/// is posted once (Arugula #2148). One person on two joins is heard on
+/// both, a few ms apart: a line of theirs that shares more than half of
+/// the shorter with one of theirs already posted is that line again. The
+/// worker drops it first (`repeat`); this is the key it's posted by.
+#[derive(Debug, Default)]
+pub struct Heard {
+    lines: HashMap<(String, String), Vec<(u64, u64)>>,
+}
+
+impl Heard {
+    /// Whether `item` is to be posted: anything but a line heard already.
+    pub fn first(&mut self, item: &TranscriptItem) -> bool {
+        let TranscriptItem::Line(l) = item else { return true };
+        let theirs = self.lines.entry((l.speaker.kind.clone(), l.speaker.id.clone())).or_default();
+        let (at, end) = (l.at, l.end.max(l.at));
+        let again = theirs.iter().any(|&(a, e)| {
+            let shared = e.min(end).saturating_sub(a.max(at));
+            shared > 0 && shared * 2 > (e - a).min(end - at)
+        });
+        if !again {
+            theirs.push((at, end));
+            if theirs.len() > 8 {
+                theirs.remove(0);
+            }
+        }
+        !again
+    }
+}
+
 /// A batch of a call's transcript on its way to control.
 #[derive(Debug, Default)]
 pub struct Batch {
@@ -750,6 +780,7 @@ async fn run(
 
     let mut lines = BufReader::new(stdout).lines();
     let mut batch = Batch::default();
+    let mut heard = Heard::default();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let mut stopping: Option<Instant> = None;
     let mut ended = false;
@@ -777,7 +808,8 @@ async fn run(
         tokio::select! {
             line = lines.next_line() => match line {
                 Ok(Some(line)) => match serde_json::from_str::<Said>(&line) {
-                    Ok(Said::Item { item }) => post_now = batch.push(item, Instant::now()),
+                    Ok(Said::Item { item }) if heard.first(&item) => post_now = batch.push(item, Instant::now()),
+                    Ok(Said::Item { .. }) => tracing::info!("call transcriber for {room}: a line heard twice, posted once"),
                     Ok(Said::Leaving { why }) => {
                         tracing::info!("call transcriber for {room} leaves: {why}");
                         over = why == "empty";
@@ -989,6 +1021,59 @@ mod tests {
         let items = b.take();
         assert_eq!(items.len(), 8);
         assert!(matches!(&items[7], TranscriptItem::Line(l) if l.text == "newer"));
+    }
+
+    /// Aaron's call of 2026-12-11 (Arugula #2148): on two joins, each turn
+    /// of his came from the worker twice, a few ms apart, and both went in
+    /// one post. Replayed as the worker said them, each line posts once;
+    /// someone talking over him, his next turn, and a pause still post.
+    #[test]
+    fn a_line_heard_on_two_joins_posts_once() {
+        let said = |id: &str, text: &str, at: u64, end: u64| {
+            let line = json!({ "type": "item", "item": { "kind": "line", "speaker": { "kind": "account", "id": id },
+                "name": "Ada", "text": text, "at": at, "end": end } });
+            match serde_json::from_str::<Said>(&line.to_string()).unwrap() {
+                Said::Item { item } => item,
+                other => panic!("{other:?}"),
+            }
+        };
+        let pause = TranscriptItem::Paused(CallPause {
+            by: CallSpeaker { kind: "account".into(), id: "a".into() },
+            name: "Ada".into(),
+            at: 1,
+        });
+        let t0 = Instant::now();
+        let (mut heard, mut b) = (Heard::default(), Batch::default());
+        for item in [
+            said("a", "Let's start with the loader.", 1_000, 4_000),
+            said("a", "Let's start with the loader.", 1_030, 4_060),
+            said("j", "Sure.", 1_500, 3_500),
+            said("a", "Let's start with the loaders.", 980, 3_900),
+            said("a", "Then the warehouse.", 4_200, 6_000),
+            said("a", "Then the warehouse.", 4_210, 6_020),
+            pause.clone(),
+            pause,
+        ] {
+            if heard.first(&item) {
+                b.push(item, t0);
+            }
+        }
+        let texts: Vec<_> = b
+            .take()
+            .into_iter()
+            .map(|i| match i {
+                TranscriptItem::Line(l) => l.text,
+                _ => "(paused)".into(),
+            })
+            .collect();
+        assert_eq!(texts, ["Let's start with the loader.", "Sure.", "Then the warehouse.", "(paused)", "(paused)"]);
+
+        // One join cut a turn in two, the other heard it whole: the parts post.
+        let mut heard = Heard::default();
+        assert!(heard.first(&said("a", "So.", 7_000, 8_000)));
+        assert!(!heard.first(&said("a", "So. The gantry.", 7_000, 9_500)), "the whole, again");
+        assert!(heard.first(&said("a", "The gantry.", 8_600, 9_500)));
+        assert!(heard.first(&said("a", "Next.", 9_400, 11_000)), "a little overlap is the next turn");
     }
 
     /// The worker's messages read as the script writes them.
