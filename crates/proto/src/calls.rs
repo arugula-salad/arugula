@@ -1,5 +1,5 @@
-//! A call's summary run again by hand (Arugula #2173): `arugula
-//! call-summary`, the `calls.summarise` operation. The machine that
+//! A call's summary run again by hand (Arugula #2173): `arugula calls
+//! summarise`, the `calls.summarise` operation. The machine that
 //! transcribed a call asks control for a ticket for its room's transcript
 //! posts up to a seq, and writes the summary, as it would have when the
 //! call ended.

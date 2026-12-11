@@ -586,7 +586,7 @@ pub mod ops {
 
     /// `POST /api/calls/summary` (Arugula #2173): summarise a room's call
     /// again, from its transcript posts up to `to`, on the machine that
-    /// transcribed it (`arugula call-summary`): for a call whose summary
+    /// transcribed it (`arugula calls summarise`): for a call whose summary
     /// never ran. Control gives the ticket, only to a machine of the
     /// account that transcribed the call, and once per call.
     pub struct CallSummarise;

@@ -9,7 +9,7 @@ transcriber leaves without a summary, for the calls it transcribed last
 that ended with none. While such a call is still on, it asks again every
 two minutes for up to three hours. Control gives each call's summary once.
 
-`arugula call-summary ROOM [--to SEQ]` writes one by hand on the machine
+`arugula calls summarise ROOM [--to SEQ]` writes one by hand on the machine
 that transcribed the call, from the room's transcript posts since its last
 summary, up to post SEQ. It needs control's side, in the next server
 release.

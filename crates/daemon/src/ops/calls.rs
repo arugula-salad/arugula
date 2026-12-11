@@ -1,5 +1,5 @@
 //! `calls.summarise` (Arugula #2173): a call's summary, run again by hand
-//! on the machine that transcribed it (`arugula call-summary`), for a call
+//! on the machine that transcribed it (`arugula calls summarise`), for a call
 //! whose summary never ran.
 
 use arugula_proto::{

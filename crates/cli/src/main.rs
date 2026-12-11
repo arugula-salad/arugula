@@ -619,13 +619,14 @@ enum Command {
     /// an agent (CLAUDECODE or AI_AGENT set) it's the agent's, which this
     /// machine's owner can turn off. Telemetry's answer doesn't matter.
     Feedback(cmd::feedback::Args),
-    /// Write a call's summary again, for a call whose summary never ran.
+    /// Voice calls: write a call's summary again.
     ///
-    /// `arugula call-summary ROOM [--to SEQ]`: on the machine that
-    /// transcribed the call (its machine restarted or updated mid-call, say),
-    /// from the room's transcript posts since its last summary, up to post
-    /// SEQ. Control gives each call's summary once.
-    CallSummary(cmd::call_summary::Args),
+    /// `arugula calls summarise ROOM [--to SEQ]`, for a call whose summary
+    /// never ran: its machine restarted or updated mid-call, say.
+    Calls {
+        #[command(subcommand)]
+        cmd: cmd::calls::CallsCmd,
+    },
 }
 
 impl Cli {
@@ -745,7 +746,7 @@ const GROUPS: &[(&str, &[&str])] = &[
             "sandboxes",
         ],
     ),
-    ("Cloud and projects", &["cloud", "runs", "deploys", "chant", "project", "draft", "forge", "studio"]),
+    ("Cloud and projects", &["cloud", "runs", "deploys", "chant", "project", "draft", "forge", "studio", "calls"]),
     ("Setup", &["install", "setup", "hooks", "mcp"]),
 ];
 
@@ -1124,7 +1125,7 @@ fn real_main(mut cli: Cli) -> anyhow::Result<i32> {
         Command::Attach { pane } => attach::run(&ctx.sock, util::here(pane)?),
         Command::Telemetry { cmd } => telemetry::run(cmd, ctx, state_dir().as_deref()),
         Command::Feedback(args) => cmd::feedback::run(args, ctx),
-        Command::CallSummary(args) => cmd::call_summary::run(args, ctx),
+        Command::Calls { cmd } => cmd::calls::run(cmd, ctx),
         Command::Export(args) => cmd::export::run(args, ctx),
         Command::Process(args) => cmd::process::run(args, ctx),
         Command::Capture(args) => cmd::capture::run(args, ctx),
