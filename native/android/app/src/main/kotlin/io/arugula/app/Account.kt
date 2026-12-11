@@ -4,7 +4,8 @@
 // Sign out, as the web's avatar menu; the bell beside it opens the Inbox
 // (Inbox.kt, Arugula #1365). Settings is the web's page, in a web view here:
 // control hands the app's sign-in to it (`POST /api/handoff`, Arugula #1420)
-// for a web session of its own, which leaving it ends. Send feedback goes to
+// for a web session of its own, which signing out ends (one web view for
+// the app's run, Arugula #2121). Send feedback goes to
 // control's `POST /api/feedback` as the person signed in. Your picture is
 // control's (`/api/chat/avatar/{account}`), as the web shows it.
 // The iPhone's Account.swift.
@@ -82,6 +83,34 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.draw.alpha
+import android.content.Context
+import android.content.MutableContextWrapper
+import android.os.SystemClock
+import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebSettings
+import android.widget.FrameLayout
+import java.net.URI
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /** What every place's heading does with its buttons: New, the bell, and the account's. Unset, the heading has the project's menu alone. */
 class Heading(
@@ -132,6 +161,9 @@ fun AccountMenu(heading: Heading, tag: String = "account") {
                 ?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
         }
     }
+    // Settings' web view warms and signs in while the menu is open (Arugula #2121).
+    val context = LocalContext.current
+    LaunchedEffect(open) { if (open) WebPane.warm(heading.api, context) }
     Box {
         Box(Modifier.size(36.dp).clip(CircleShape).clickable { open = true }.testTag(tag).semantics { contentDescription = "You: ${me?.name ?: "your account"}" }) {
             Avatar(me?.name?.ifEmpty { null } ?: me?.login ?: "?", 36, picture = picture)
@@ -239,15 +271,14 @@ fun FeedbackSheet(heading: Heading, onDismiss: () -> Unit) {
 }
 
 
-/** Where a web page starts: the app's sign-in as kept, the hand-over's code, the page and where it may go in the web view. */
-private class SettingsStart(val session: WebSession, val stored: String, val code: String, val hosts: Set<String>, val to: String)
-
 /**
  * Settings, the web's page, in a web view (Arugula #1420): the app asks
  * control for a one-time code with its session, and the web view posts it,
  * in the request's body, for a web session of its own and the page. Pages
- * off control's and the platform's hosts open in the browser. Leaving it
- * ends that web session.
+ * off control's and the platform's hosts open in the browser. The web view
+ * is the app's one ([WebPane]), warm and signed in from More, and a
+ * skeleton shaped like Settings stands in until the page is drawn
+ * (Arugula #2121).
  */
 @Composable
 fun SettingsScreen(api: Api) = WebPageScreen(api, "Settings", "/settings", "settings")
@@ -256,102 +287,374 @@ fun SettingsScreen(api: Api) = WebPageScreen(api, "Settings", "/settings", "sett
 @Composable
 fun WebPageScreen(api: Api, title: String, path: String, tag: String) {
     val context = LocalContext.current
-    var start by remember { mutableStateOf<SettingsStart?>(null) }
-    var problem by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    val session = remember(api) { WebSession.of(api.stored) }
-    LaunchedEffect(api) {
-        val s = session
-        val stored = api.stored
-        if (s == null || stored == null) return@LaunchedEffect run { problem = "This app isn't signed in." }
-        try {
-            val platform = platformOrigin(s.url.toString())?.let { Uri.parse(it).host }
-            val code = api.post("/api/handoff").str("code") ?: return@LaunchedEffect run { problem = "Control didn't hand the sign-in over." }
-            start = SettingsStart(s, stored, code, setOfNotNull(s.url.host, platform), path)
-        } catch (e: Exception) {
-            loading = false
-            problem = describe(e)
-        }
+    DisposableEffect(api, path) {
+        WebPane.open(api, context, path)
+        onDispose { WebPane.leave() }
     }
     Column(Modifier.fillMaxSize().testTag(tag)) {
         DetailBar(title)
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            start?.let { st ->
-                SettingsWebView(
-                    st,
-                    finished = { loading = false },
-                    failed = { e ->
-                        loading = false
-                        problem = e
-                    },
-                    outside = { browse(context, it) },
-                    tag = "$tag-web",
-                )
-            }
-            if (loading && problem == null) Loading()
+            WebPaneView(WebPane.view, Modifier.fillMaxSize().testTag("$tag-web"))
+            val problem = WebPane.problem
+            androidx.compose.animation.AnimatedVisibility(problem == null && !WebPane.painted, enter = EnterTransition.None, exit = fadeOut(tween(150))) { SettingsSkeleton() }
             problem?.let { Problem(it) }
         }
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
+/** [WebPane]'s web view, in whichever screen shows it. */
 @Composable
-private fun SettingsWebView(start: SettingsStart, finished: () -> Unit, failed: (String) -> Unit, outside: (String) -> Unit, tag: String) {
-    val onFinished by rememberUpdatedState(finished)
-    val onFailed by rememberUpdatedState(failed)
-    val onOutside by rememberUpdatedState(outside)
-    val base = start.session.url.toString().trimEnd('/')
+private fun WebPaneView(view: WebView?, modifier: Modifier) {
     AndroidView(
-        factory = { ctx ->
-            WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
-            WebView(ctx).apply {
-                setBackgroundColor(Palette.void.toArgb())
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.allowFileAccess = false
-                settings.allowContentAccess = false
-                webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                        val to = request.url
-                        if (!request.isForMainFrame || to.scheme in listOf("about", "blob", "data")) return false
-                        if (to.host in start.hosts) return false
-                        onOutside(to.toString())
-                        return true
-                    }
-
-                    override fun onPageFinished(view: WebView, url: String?) = onFinished()
-
-                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                        if (request.isForMainFrame) onFailed(error.description?.toString() ?: "The page didn't load.")
-                    }
-                }
-                val cookies = CookieManager.getInstance()
-                cookies.setAcceptCookie(true)
-                cookies.setAcceptThirdPartyCookies(this, false)
-                postUrl("$base/auth/handoff", handoffBody(start.code, start.to).toByteArray())
+        factory = { FrameLayout(it).apply { setBackgroundColor(Palette.void.toArgb()) } },
+        update = { box ->
+            if (view != null && view.parent !== box) {
+                (view.parent as? ViewGroup)?.removeView(view)
+                box.removeAllViews()
+                box.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             }
         },
-        onRelease = { view ->
-            view.stopLoading()
-            view.destroy()
-            endWebSession(base, start)
-        },
-        modifier = Modifier.fillMaxSize().testTag(tag),
+        onRelease = { box -> box.removeAllViews() },
+        modifier = modifier,
     )
 }
 
-/** Settings is left: the web view's own session ends at control, as signing out there would, and its cookie goes. */
-private fun endWebSession(base: String, start: SettingsStart) {
-    val session = start.session
+/** What stands in for the web's Settings until it's drawn (Arugula #2121): its scopes' tabs and its rows, in the app's colors, breathing. */
+@Composable
+private fun SettingsSkeleton() {
+    val alpha by rememberInfiniteTransition(label = "skeleton").animateFloat(
+        1f, 0.55f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "skeleton-alpha",
+    )
+    @Composable
+    fun bar(width: Int, height: Int, radius: Int = 4) =
+        Box(Modifier.size(width.dp, height.dp).clip(RoundedCornerShape(radius.dp)).background(Palette.raised))
+    Column(
+        Modifier.fillMaxSize().background(Palette.void).alpha(alpha).testTag("settings-skeleton")
+            .semantics { contentDescription = "Loading" },
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            repeat(3) { bar(64, 28, 14) }
+        }
+        for ((a, b) in listOf(120 to 170, 150 to 120, 96 to 190, 132 to 140, 110 to 160, 140 to 110, 100 to 150)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    bar(a, 14)
+                    bar(b, 10)
+                }
+                bar(8, 14, 2)
+            }
+            HorizontalDivider(Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = Palette.raised)
+        }
+    }
+}
+
+/**
+ * The web's pages' one web view (Arugula #2121): made and signed in when
+ * More or the account's menu opens, before a tap, and kept for the app's
+ * run, so opening Settings again is a move within a signed-in page whose
+ * app shell is in the web view's HTTP cache. It hands over again only when
+ * its web session is gone. Signing out, or another sign-in, ends that web
+ * session at control, as signing out there would.
+ */
+@SuppressLint("StaticFieldLeak")
+object WebPane {
+    var view by mutableStateOf<WebView?>(null)
+        private set
+
+    /** The page a screen wants is drawn ([WEB_PAINTED]), or waiting longer would show nothing more. */
+    var painted by mutableStateOf(false)
+        private set
+    var problem by mutableStateOf<String?>(null)
+        private set
+
+    private val scope = MainScope()
+    private val keep = WebKeep<Api> { reset() }
+    private val api: Api? get() = keep.owner
+    private var context: MutableContextWrapper? = null
+    private var session: WebSession? = null
+    private var stored: String? = null
+    private var platform: String? = null
+
+    /** Where the page may go in here: control's host and the platform's. */
+    private var hosts: Set<String> = emptySet()
+
+    private var sign = WebSign.OUT
+
+    /** The web session's cookie at control, once the hand-over has landed: what signing out ends. */
+    private var webCookie: String? = null
+    private var handing: Job? = null
+
+    /** The page a screen shows, while one does. */
+    private var want: String? = null
+
+    /** A load [go] started hasn't committed: the page there is the last one. */
+    private var moving = false
+    private var watching: Job? = null
+
+    /** This open has handed over again once already. */
+    private var again = false
+
+    /** The last one's cookies are gone: a hand-over waits for it. */
+    private var cleared: CompletableDeferred<Unit>? = null
+
+    /** Make the web view and sign it in, for [path], unless it is already. */
+    fun warm(api: Api, context: Context, path: String = "/settings") {
+        keep.use(api)
+        this.context?.baseContext = context
+        if (view == null) view = make(context)
+        if (sign == WebSign.OUT) {
+            sign = WebSign.HANDING
+            val to = want ?: path
+            handing = scope.launch { handOver(to) }
+        }
+        if (watching == null) watch()
+    }
+
+    /** A screen shows [path]. */
+    fun open(api: Api, context: Context, path: String) {
+        want = path
+        problem = null
+        painted = false
+        again = false
+        warm(api, context, path)
+        go()
+        watch()
+    }
+
+    /** The screen has closed: the view stays, signed in, for the next. */
+    fun leave() {
+        want = null
+    }
+
+    /** Signed out, or signed in as another: the web session ends at control, and the view and the web view's cookies go. */
+    fun end() = keep.end()
+
+    private fun reset() {
+        val kept = view != null || session != null
+        handing?.cancel()
+        handing = null
+        watching?.cancel()
+        watching = null
+        view?.let { v ->
+            (v.parent as? ViewGroup)?.removeView(v)
+            v.stopLoading()
+            v.destroy()
+        }
+        val s = session
+        val st = stored
+        val web = webCookie
+        if (s != null && st != null && web != null) endWebSession(s, st, web)
+        // On disk by default: none of it outlives the session it was for.
+        if (kept) {
+            val done = CompletableDeferred<Unit>()
+            cleared = done
+            CookieManager.getInstance().removeAllCookies {
+                CookieManager.getInstance().flush()
+                done.complete(Unit)
+            }
+        }
+        view = null
+        context = null
+        session = null
+        stored = null
+        platform = null
+        hosts = emptySet()
+        sign = WebSign.OUT
+        moving = false
+        webCookie = null
+        want = null
+        painted = false
+        problem = null
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun make(context: Context): WebView {
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        val wrap = MutableContextWrapper(context)
+        this.context = wrap
+        return WebView(wrap).apply {
+            setBackgroundColor(Palette.void.toArgb())
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            // The app shell's assets are immutable: from the HTTP cache after the first open.
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
+            val view = this
+            CookieManager.getInstance().apply {
+                setAcceptCookie(true)
+                setAcceptThirdPartyCookies(view, false)
+            }
+            webViewClient = Client()
+        }
+    }
+
+    /** `POST /api/handoff` with the app's session, then the web view posts the code, in the request's body, to `/auth/handoff`. */
+    private suspend fun handOver(path: String) {
+        val me = currentCoroutineContext()[Job]
+        try {
+            val api = api ?: return
+            val s = WebSession.of(api.stored)
+            val st = api.stored
+            if (s == null || st == null) {
+                sign = WebSign.OUT
+                return fail("This app isn't signed in.")
+            }
+            coroutineScope {
+                val origin = async { platformOrigin(s.url.toString()) }
+                val code = api.post("/api/handoff").str("code") ?: return@coroutineScope run {
+                    sign = WebSign.OUT
+                    fail("Control didn't hand the sign-in over.")
+                }
+                val platform = origin.await()
+                val view = view
+                if (api !== this@WebPane.api || view == null) return@coroutineScope
+                session = s
+                stored = st
+                this@WebPane.platform = platform
+                hosts = setOfNotNull(s.url.host, platform?.let { Uri.parse(it).host })
+                cleared?.await()
+                sign = WebSign.LANDING
+                view.postUrl("${s.url.toString().trimEnd('/')}/auth/handoff", handoffBody(code, want ?: path).toByteArray())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            sign = WebSign.OUT
+            fail(describe(e))
+        } finally {
+            if (handing === me) handing = null
+        }
+    }
+
+    /** Signed in: the page wanted, unless it's the one there. Never while the hand-over is landing: a load then would cut the platform page's sign-in hop short. */
+    private fun go() {
+        val view = view ?: return
+        val want = want ?: return
+        val s = session ?: return
+        if (sign != WebSign.SIGNED_IN) return
+        val url = webPageUrl(want, platform, s.url.toString())
+        val now = view.url?.let { runCatching { URI(it) }.getOrNull() }
+        if (now == null || now.host != URI(url).host || now.path != want) {
+            moving = true
+            view.loadUrl(url)
+        }
+    }
+
+    /**
+     * Ask the page whether it's drawn ([WEB_PAINTED]): the first time after
+     * the hand-over, it's signed in (its hop is done); while a screen waits,
+     * its page is there. A screen waits 20 s at most, then sees whatever the
+     * web view shows; a hand-over nobody waits on, a minute.
+     */
+    private fun watch() {
+        watching?.cancel()
+        val job = scope.launch {
+            val started = SystemClock.elapsedRealtime()
+            while (view != null && sign != WebSign.OUT && (sign != WebSign.SIGNED_IN || (want != null && !painted))) {
+                val waited = SystemClock.elapsedRealtime() - started
+                val v = view
+                if ((sign == WebSign.LANDING || sign == WebSign.SIGNED_IN) && !moving && v != null && drawn(v)) {
+                    if (sign == WebSign.LANDING) {
+                        sign = WebSign.SIGNED_IN
+                        landed()
+                        go()
+                    }
+                    if (sign == WebSign.SIGNED_IN && !moving && want != null) painted = true
+                } else if (want != null && waited > 20_000) {
+                    painted = true
+                } else if (want == null && waited > 60_000) {
+                    break
+                }
+                delay(120)
+            }
+        }
+        watching = job
+        job.invokeOnCompletion { if (watching === job) watching = null }
+    }
+
+    private suspend fun drawn(v: WebView) = suspendCancellableCoroutine { c ->
+        v.evaluateJavascript("document.querySelector('$WEB_PAINTED') !== null") { c.resume(it == "true") }
+    }
+
+    private fun fail(message: String) {
+        problem = message
+    }
+
+    /** Signed in: its web session's cookie at control, kept for signing out (a Doc's page may set the app's own there later). */
+    private fun landed() {
+        val s = session ?: return
+        val name = s.cookie.substringBefore('=')
+        val web = CookieManager.getInstance().getCookie(s.url.toString())?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("$name=") }
+        if (web != null && web != s.cookie) webCookie = web
+    }
+
+    private class Client : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            if (!request.isForMainFrame) return false
+            val to = request.url.toString()
+            return when (webNav(to, session?.url?.host ?: "", hosts)) {
+                WebNav.STAY -> false
+                WebNav.BROWSER -> {
+                    browse(view.context, to)
+                    true
+                }
+                WebNav.HAND_OVER_AGAIN -> {
+                    // A fresh view, as the first time: this one's page has just tried its hop, and wouldn't try again for a while.
+                    val api = api
+                    val context = context?.baseContext
+                    if (again || api == null || context == null) {
+                        sign = WebSign.OUT
+                        fail("Settings couldn't sign in. Close it and open it again.")
+                    } else {
+                        val wanted = want
+                        scope.launch {
+                            end()
+                            want = wanted
+                            again = true
+                            warm(api, context)
+                        }
+                    }
+                    true
+                }
+            }
+        }
+
+        override fun onPageCommitVisible(view: WebView, url: String?) {
+            moving = false
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (!request.isForMainFrame) return
+            moving = false
+            // The hand-over didn't land: the next open hands over again.
+            if (sign == WebSign.LANDING) sign = WebSign.OUT
+            fail(error.description?.toString() ?: "The page didn't load.")
+        }
+
+        /** Its page's process went (memory, most likely): the view can't go on, so a fresh one signs in at the next open. */
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            val shown = want != null
+            end()
+            if (shown) fail("The page stopped. Close it and open it again.")
+            return true
+        }
+    }
+}
+
+/** The web session ends at control, as signing out there would, and its cookie goes unless another page has set the app's since. */
+private fun endWebSession(session: WebSession, stored: String, web: String) {
+    val base = session.url.toString().trimEnd('/')
     val cookies = CookieManager.getInstance()
     val name = session.cookie.substringBefore('=')
-    val web = cookies.getCookie(base)?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("$name=") } ?: return
-    if (web == session.cookie) return
-    val secure = if (session.url.scheme == "https") "; Secure" else ""
-    cookies.setCookie(base, "$name=; Path=/; Max-Age=0$secure")
-    cookies.flush()
-    val stored = runCatching { JSONObject(start.stored).put("cookie", web) }.getOrNull() ?: return
+    val now = cookies.getCookie(base)?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("$name=") }
+    if (now == web) {
+        val secure = if (session.url.scheme == "https") "; Secure" else ""
+        cookies.setCookie(base, "$name=; Path=/; Max-Age=0$secure")
+        cookies.flush()
+    }
+    val signedIn = runCatching { JSONObject(stored).put("cookie", web) }.getOrNull() ?: return
     kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-        runCatching { io.arugula.core.Control(stored.toString()).use { it.signOut() } }
+        runCatching { io.arugula.core.Control(signedIn.toString()).use { it.signOut() } }
     }
 }

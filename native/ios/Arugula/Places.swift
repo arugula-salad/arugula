@@ -124,6 +124,72 @@ struct WebPage: Hashable, Identifiable {
 /// there (Arugula #1483).
 func runningPath(project: String) -> String { "/p/\(project)/runs" }
 
+/// What marks a web page drawn (Arugula #2121): Settings' list, Running's
+/// machines, or the page saying it can't (signed out, an error). The app's
+/// skeleton stays over the web view until one is there, not until the first
+/// load ends: that comes before the platform page's sign-in hop.
+let webPainted = "[data-settings-page], [data-platform-machines], [data-platform-signed-out], .control-error"
+
+/// Whose sign-in the warm web view holds (Arugula #2121): only ever the
+/// app's session in use. Using it for another session drops what was kept
+/// (its view, its store and the web session in it) first, and so does
+/// signing out: no account inherits another's.
+final class WebKeep<Owner: AnyObject> {
+    private(set) var owner: Owner?
+    private let drop: () -> Void
+
+    init(drop: @escaping () -> Void) { self.drop = drop }
+
+    /// `owner` is about to use it: anything kept for another goes first.
+    func use(_ owner: Owner) {
+        if self.owner !== owner { end() }
+        self.owner = owner
+    }
+
+    /// Signed out: nothing is kept.
+    func end() {
+        drop()
+        owner = nil
+    }
+}
+
+/// Where the web's pages' web view is in signing in.
+enum WebSign: Equatable {
+    case out
+    /// Asking control for a code.
+    case handing
+    /// The code is posted, and the platform page is on its sign-in hop: no
+    /// other load until a page is drawn.
+    case landing
+    case signedIn
+}
+
+/// What a main-frame load in the web's pages' web view does.
+enum WebNav: Equatable {
+    /// Control's or the platform's own: it loads in place.
+    case stay
+    /// Another site's: the browser.
+    case browser
+    /// The platform page's hop found no web session at control (it ended,
+    /// or the web view's store went): a fresh hand-over instead of
+    /// control's sign-in page.
+    case handOverAgain
+}
+
+func webNav(_ to: URL, control: String, hosts: Set<String>) -> WebNav {
+    if to.scheme == "about" || to.scheme == "blob" || to.scheme == "data" { return .stay }
+    guard let host = to.host(), hosts.contains(host) else { return .browser }
+    if host == control, to.fragment?.hasPrefix("platform-signin=") == true { return .handOverAgain }
+    return .stay
+}
+
+/// A page's address once the web view is signed in: on the platform page,
+/// where the hand-over lands, else control's own site.
+func webPageURL(_ path: String, platform: URL?, control: URL) -> URL? {
+    let origin = (platform ?? control).absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    return URL(string: origin + path)
+}
+
 /// What the web view posts to `/auth/handoff`: the code (hex) and the page
 /// to land on, form-encoded.
 func handoffBody(code: String, to: String) -> String {
