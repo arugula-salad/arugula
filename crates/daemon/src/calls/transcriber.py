@@ -35,7 +35,9 @@ elsewhere). Audio is kept in memory for one turn and never written.
 A person on two joins (a laptop and a phone, two tabs) is heard on each,
 and a turn of theirs is kept once (`repeat`, #2148). A turn well under
 the speaker's own level is said to the talker as an aside (`aside`, #2149):
-kept in the transcript, never dropped.
+kept in the transcript, never dropped. One further under is someone else
+in their room, or across it (`far`, #2155): never a line. Either one, its
+level heard as it's said (`Level`), never stops the talker.
 What Whisper makes of laughter and noise (#2061) is dropped before it's a
 line, by its own scores and the text's shape (`junk`), and logged without
 its words; so is a stock phrase it makes of a click ("thank you", #2093)
@@ -161,6 +163,21 @@ PROMPT_CHARS = 480
 ASIDE_DB = 10.0
 ASIDE_AFTER = 3  # lines of theirs heard before their level is known
 ASIDE_KEEP = 20  # lines of theirs their level is the median of
+# Someone else in the speaker's room (#2155): a turn this much under the
+# speaker's own lines is never a line, and like an aside, never stops the
+# talker. Measured through this worker (silero, then mlx-whisper `small.en`)
+# on `say` clips: the speaker's lines at -20 dB, said turned away (put 6
+# under, measured 4 to 8), and another voice across a reverberant room put
+# at 12, 15, 20 and 25 dB under, which measured 12 to 22 under (the room's
+# echo fills it in). Whisper made a line of every one down to 20; at 25
+# silero heard nothing. 11 is past an aside of their own (#2149: a turned
+# head about 6, off-mic up to 10) and short of the nearest a far voice was
+# (11.6).
+FAR_DB = 11.0
+# Their level is steady enough to drop a turn by, or to keep the talker
+# talking over one, once it's this much of their own speech, and
+# `ASIDE_AFTER` lines: until then a quiet turn is at most an aside.
+STEADY_S = 5.0
 
 
 def _norm(text):
@@ -191,13 +208,60 @@ def echo(text, hint):
     return len(said) >= 3 and all(s in names for s in said)
 
 
+def under(levels, level_db):
+    """How far `level_db` is under the speaker's own level, the median of
+    `levels` (their last lines'), in dB; None until it's known."""
+    if len(levels) < ASIDE_AFTER or level_db is None:
+        return None
+    return statistics.median(levels) - level_db
+
+
 def aside(levels, turn):
     """Why a turn is an aside (#2149): its level so far under the speaker's
     own, the median of `levels`, their last lines'; or None."""
-    if len(levels) < ASIDE_AFTER or (turn or {}).get("level_db") is None:
-        return None
-    under = statistics.median(levels) - turn["level_db"]
-    return f"{under:.0f} dB quieter than they usually are" if under >= ASIDE_DB else None
+    off = under(levels, (turn or {}).get("level_db"))
+    return f"{off:.0f} dB quieter than they usually are" if off is not None and off >= ASIDE_DB else None
+
+
+def steady(levels, spoken):
+    """Whether the speaker's own level is known well enough to drop a turn
+    by (#2155): `ASIDE_AFTER` lines of theirs, and `spoken` (their seconds
+    of speech) `STEADY_S` or more."""
+    return len(levels) >= ASIDE_AFTER and spoken >= STEADY_S
+
+
+def far(levels, turn, spoken):
+    """Whether a turn is someone else in the speaker's room (#2155): `FAR_DB`
+    or more under their own level, once it's `steady`."""
+    off = under(levels, (turn or {}).get("level_db"))
+    return steady(levels, spoken) and off is not None and off >= FAR_DB
+
+
+class Level:
+    """A turn's level as it's said (#2155), as `measure` gives it once it's
+    over: the mean power of its 100 ms within 20 dB of the loudest. Fed the
+    VAD's frames from its start."""
+
+    def __init__(self):
+        self.rest = np.zeros(0, dtype=np.float32)
+        self.db = []  # each 100 ms's
+
+    def add(self, pcm):
+        pcm = np.concatenate([self.rest, pcm])
+        w = SR // 10
+        n = len(pcm) // w * w
+        if n:
+            rms = np.sqrt(np.mean(pcm[:n].reshape(-1, w) ** 2, axis=1))
+            self.db.extend((20 * np.log10(rms + 1e-9)).tolist())
+        self.rest = pcm[n:]
+
+    def level_db(self):
+        return _level(np.array(self.db)) if self.db else None
+
+
+def _level(db):
+    """The mean power of the 100 ms levels `db` within 20 dB of the loudest."""
+    return float(10 * np.log10(np.mean(10 ** (db[db > db.max() - 20] / 10))))
 
 
 def junk(seg, hint="", turn=None):
@@ -281,9 +345,7 @@ def measure(pcm, ev):
         db = 20 * np.log10(np.sqrt(np.mean(pcm[:n].reshape(-1, w) ** 2, axis=1)) + 1e-9)
     else:
         db = np.array([20 * np.log10(np.sqrt(np.mean(pcm**2)) + 1e-9)])
-    loud = db.max()
-    level = 10 * np.log10(np.mean(10 ** (db[db > loud - 20] / 10)))
-    return {"speech_s": float(ev.speech_duration), "loud_db": float(loud), "level_db": float(level)}
+    return {"speech_s": float(ev.speech_duration), "loud_db": float(db.max()), "level_db": _level(db)}
 
 
 def log(*a):
@@ -374,6 +436,7 @@ class Transcriber:
         self.hint = list(hint)
         self.vocab = []  # the call's own names, from a talker's pack (#2149)
         self.levels = {}  # track sid to its last lines' levels: `aside`
+        self.spoken = {}  # track sid to its lines' seconds of speech: `steady`
         self.paused = paused
         self.listening = set()  # track sids: one listener each
         self.turns = asyncio.Queue()  # (who, name, pcm, at, end, track sid, measure), in the order they ended
@@ -488,13 +551,22 @@ class Transcriber:
 
         asyncio.ensure_future(pump())
         who = whose(participant)["id"]
+        level = Level()
         async for ev in vs:
             # Anyone talking over the talker ducks it; once it's speech, or
             # their line is kept, it stops; a click comes to nothing (#2097).
-            if ev.type == vad.VADEventType.START_OF_SPEECH and self.talker and not self.paused:
-                self.talker.barge(who)
+            # Speech well under their own level is someone else, or an aside:
+            # its voice comes back up (#2155).
+            if ev.type == vad.VADEventType.START_OF_SPEECH:
+                level = Level()
+                if self.talker and not self.paused:
+                    self.talker.barge(who)
+            if ev.type in (vad.VADEventType.START_OF_SPEECH, vad.VADEventType.INFERENCE_DONE) and ev.speaking:
+                level.add(np.concatenate([np.frombuffer(f.data, dtype=np.int16) for f in ev.frames]).astype(np.float32) / 32768)
             if ev.type == vad.VADEventType.INFERENCE_DONE and ev.speaking and self.talker:
-                self.talker.speech(who, ev.speech_duration)
+                levels = self.levels.get(track.sid, [])
+                off = under(levels, level.level_db()) if steady(levels, self.spoken.get(track.sid, 0.0)) else None
+                self.talker.speech(who, ev.speech_duration, off is not None and off >= ASIDE_DB)
             if ev.type == vad.VADEventType.END_OF_SPEECH and self.talker:
                 self.talker.stopped(who)
             if ev.type != vad.VADEventType.END_OF_SPEECH:
@@ -539,16 +611,22 @@ class Transcriber:
                         self.talker.dropped(who["id"])
             if not text or self.paused:
                 continue
+            levels = self.levels.setdefault(sid, [])  # a mic's own: two joins, two levels
+            if far(levels, turn, self.spoken.get(sid, 0.0)):  # someone else in their room (#2155)
+                log(f"not theirs: {under(levels, turn['level_db']):.0f} dB quieter than they usually are")
+                if self.talker:
+                    self.talker.dropped(who["id"])
+                continue
             line = {"kind": "line", "speaker": who, "name": name, "text": text, "at": at, "end": end}
             say({"type": "item", "item": line})
             # Kept in the transcript either way: only the talker is told.
-            levels = self.levels.setdefault(sid, [])  # a mic's own: two joins, two levels
             off = aside(levels, turn)
             if off:
                 log(f"an aside: {off}")
             elif (turn or {}).get("level_db") is not None:
                 levels.append(turn["level_db"])
                 del levels[:-ASIDE_KEEP]
+                self.spoken[sid] = self.spoken.get(sid, 0.0) + turn.get("speech_s", 0.0)
             if self.talker:  # held until the speaker's turn is over (#2059)
                 # From when it started, so a follow-up counts from there (#2058).
                 self.talker.hear_line(who, name, text, at=at, aside=off)
@@ -842,6 +920,28 @@ def _tests():
     assert aside(usual, {"level_db": -31.0}) is None, "a turned head: a line"
     assert aside(usual, {"level_db": -36.0}) == "11 dB quieter than they usually are"
     assert aside(usual, {"loud_db": -50.0}) is None and aside(usual, None) is None, "no level: a line"
+
+    # Someone else in their room (#2155): further under, never a line,
+    # once their level is steady; until then at most an aside.
+    assert not far(usual, {"level_db": -33.0}, 6.0), "an aside: kept"
+    assert far(usual, {"level_db": -37.0}, 6.0) and far(usual, {"level_db": -60.0}, 6.0)
+    assert not far(usual[:2], {"level_db": -60.0}, 6.0), "their level isn't known yet: a line"
+    assert not far(usual, {"level_db": -60.0}, 2.4), "three short lines: not steady, a line"
+    assert aside(usual, {"level_db": -60.0}), "but marked an aside"
+    assert not far([], {"level_db": -60.0}, 0.0) and not steady([], 0.0), "a call's first line"
+    assert not far(usual, None, 6.0) and under(usual, None) is None
+    # Its level as it's said is the level `measure` gives once it's over:
+    # with numpy itself, not `talker.py test`'s stub.
+    if not hasattr(np, "__version__"):
+        return
+    t = np.arange(SR * 2) / SR
+    pcm = (0.1 * np.sin(2 * np.pi * 220 * t) * (t > 0.3)).astype(np.float32)
+    lv = Level()
+    for i in range(0, len(pcm), 512):  # the VAD's windows
+        lv.add(pcm[i : i + 512])
+    done = measure(pcm, type("Ev", (), {"speech_duration": 1.7})())
+    assert abs(lv.level_db() - done["level_db"]) < 0.01, (lv.level_db(), done)
+    assert Level().level_db() is None
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["eou"]:

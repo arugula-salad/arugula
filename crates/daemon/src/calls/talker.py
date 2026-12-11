@@ -35,7 +35,8 @@ name), and:
   the next while one plays, and stops when anyone talks over it: it
   ducks at once when the VAD hears them start, and stops only once it's
   speech (`BARGE_SPEECH_S`) or a line of theirs is kept; a click comes
-  to nothing and its volume comes back (#2097).
+  to nothing and its volume comes back (#2097), as does speech well under
+  the speaker's own level: someone else in their room, or an aside (#2155).
 
 Its own lines go into the transcript as the character's. It reads nothing
 itself: the pack's tools (`talker.start`'s `tools`) are the daemon's reads
@@ -1735,6 +1736,7 @@ class Talker:
         self.now = now
         self.talking = set()  # who's mid-turn now
         self.ducking = {}  # who it's ducked for -> since when (#2097)
+        self.far = {}  # whose turn it ducked for is too quiet to be theirs -> since when (#2155)
         self.gain = 1.0  # its voice's, as its last frame went out
         self.last_voice = now()  # when someone last started or stopped
         self.no_model = False  # it said `NO_MODEL` on this call
@@ -1881,16 +1883,28 @@ class Talker:
         if self.speaking and not self.speaking.done() and who not in self.ducking:
             self.ducking[who] = self.now()
 
-    def speech(self, who, secs):
+    def speech(self, who, secs, quiet=False):
         """The VAD has heard `secs` of speech in `who`'s turn so far: from
-        `BARGE_SPEECH_S`, they're talking over it, so it stops."""
-        if who in self.ducking and secs >= BARGE_SPEECH_S:
+        `BARGE_SPEECH_S`, they're talking over it, so it stops. `quiet`: the
+        turn so far is well under their own level (the transcriber's
+        `ASIDE_DB`), someone else in their room or an aside (#2155): its
+        voice comes back up, and it stops only if they come in close. Told
+        from `BARGE_SPEECH_S` on, as a word's start is quieter than it."""
+        if secs < BARGE_SPEECH_S:
+            return
+        if quiet:
+            if who in self.ducking:
+                since = self.far[who] = self.ducking.pop(who)
+                log(f"too quiet to be theirs: back up after {self.now() - since:.2f} s")
+            return
+        if who in self.ducking or who in self.far:
             self.cut(who, f"{secs:.2f} s of speech")
 
     def cut(self, who=None, why=""):
         """Stop talking, with its voice back up for the next line."""
-        since = self.ducking.get(who)
+        since = self.ducking.get(who, self.far.get(who))
         self.ducking.clear()
+        self.far.clear()
         if self.speaking and not self.speaking.done():
             if since is not None:
                 # How long a real interruption takes to land, from the VAD's start.
@@ -1910,6 +1924,7 @@ class Talker:
     def stopped(self, who):
         """Someone's turn ended."""
         self.talking.discard(who)
+        self.far.pop(who, None)
         self.last_voice = self.quiet_at[who] = self.now()
 
     def queued(self, who):
@@ -1941,6 +1956,7 @@ class Talker:
         self.window.note(f"Transcript paused by {name}: nothing said until it resumed is here" if pause else "Transcript resumed")
         self.pending.clear()  # what was waiting to be transcribed isn't
         self.ducking.clear()  # nor heard
+        self.far.clear()
 
     def prompt(self, who, name, text, why):
         push = " [push-to-ask]" if why == "push" else ""
@@ -1978,7 +1994,9 @@ class Talker:
         turn's first line's is the turn's (#2058). `aside`: why the
         transcriber thinks it wasn't said to the call (#2149)."""
         key = who.get("id", "")
-        if key in self.ducking:  # a short "No." over it, but a line
+        if key in self.ducking and aside:  # not said to it: back up (#2155)
+            self.dropped(key)
+        elif key in self.ducking:  # a short "No." over it, but a line
             self.cut(key, "a line")
         h = self.holding.get(key)
         if h is None:
@@ -4584,6 +4602,53 @@ def _barge_tests():
         for h in t.holding.values():
             h["task"].cancel()
 
+        # Someone else in their room (#2155): the VAD hears speech, but
+        # well under their own level: back up at `BARGE_SPEECH_S`, never
+        # cut, and the line the transcriber drops changes nothing.
+        speaking = talk()
+        await frames(src, 2)
+        t.barge("acc_a")
+        for s in (0.1, 0.2):
+            clock[0] += 0.032
+            t.speech("acc_a", s, quiet=True)
+        assert "acc_a" in t.ducking, "a word's start is quieter: still ducked"
+        for s in (0.32, 0.6, 1.4):
+            clock[0] += 0.032
+            t.speech("acc_a", s, quiet=True)
+        assert not t.ducking and "acc_a" in t.far
+        assert all(p == peak for p in await frames(src, 3)), "back up"
+        t.stopped("acc_a")
+        t.queued("acc_a")
+        t.transcribed("acc_a")
+        t.dropped("acc_a")
+        assert not speaking.done() and not t.far, "never cut off"
+
+        # An aside (#2149) is a line, but not said to it: back up, uncut.
+        t.barge("acc_a")
+        clock[0] += 0.032
+        t.speech("acc_a", 0.1)
+        t.stopped("acc_a")
+        t.hear_line({"kind": "account", "id": "acc_a"}, "Aaron", "Did you let the dog out?", aside="12 dB quieter")
+        assert not t.ducking and not speaking.done(), "an aside doesn't stop it"
+        for h in t.holding.values():
+            h["task"].cancel()
+        t.holding.clear()
+
+        # Someone else, then the speaker, close, in the one turn: it stops
+        # once they're close.
+        t.barge("acc_a")
+        t.speech("acc_a", 0.4, quiet=True)
+        assert not t.ducking
+        t.speech("acc_a", 1.2, quiet=True)
+        assert not speaking.done()
+        t.speech("acc_a", 1.5)
+        try:
+            await speaking
+        except asyncio.CancelledError:
+            pass
+        assert speaking.cancelled() and not t.far, "stopped"
+        t.stopped("acc_a")
+
         # A start before it speaks doesn't duck it once it does.
         t.barge("acc_b")
         speaking = talk()
@@ -4710,6 +4775,9 @@ def _worker_tests():
             int16=None, float32=None, frombuffer=lambda d, dtype: Pcm([0] * (len(d) // 2)), concatenate=lambda xs: Pcm(sum(xs, []))
         )
 
+        heard_at = [None]  # the level of the turn so far (#2155)
+        worker.Level = lambda: types.SimpleNamespace(add=lambda pcm: None, level_db=lambda: heard_at[0])
+
         async def no_audio():
             return
             yield
@@ -4750,7 +4818,7 @@ def _worker_tests():
 
         t = worker.talking.Talker({"name": "Chief"}, worker.talking.FakeLlm(), None, said.append)
         t.speaking = asyncio.get_running_loop().create_future()  # mid-sentence
-        tr.talker, tr.paused, tr.listening, tr.vad = t, None, set(), Vad()
+        tr.talker, tr.paused, tr.listening, tr.vad, tr.levels, tr.spoken = t, None, set(), Vad(), {}, {}
         aaron = types.SimpleNamespace(metadata='{"kind": "account", "id": "acc_a"}', name="Aaron")
         listening = asyncio.ensure_future(tr.listen(types.SimpleNamespace(sid="TR_1"), aaron))
         await feed(ev(E.START_OF_SPEECH, 0.05), ev(E.INFERENCE_DONE, 0.06), ev(E.INFERENCE_DONE, 0.1))
@@ -4759,9 +4827,54 @@ def _worker_tests():
         assert not t.ducking and not t.speaking.done() and not t.pending.get("acc_a"), "and comes to nothing"
         await feed(ev(E.START_OF_SPEECH, 0.05), ev(E.INFERENCE_DONE, 0.2), ev(E.INFERENCE_DONE, worker.talking.BARGE_SPEECH_S))
         assert t.speaking.cancelled(), "speech stops it"
+        await feed(ev(E.END_OF_SPEECH, 0.4, secs=0.2))
+
+        # Someone else in Aaron's room (#2155), once his level is known:
+        # well under it, it's back up at `BARGE_SPEECH_S`, never stopped.
+        tr.levels["TR_1"], tr.spoken = [-24.0, -25.0, -23.0], {"TR_1": 6.0}
+        t.speaking = asyncio.get_running_loop().create_future()
+        heard_at[0] = -40.0
+        await feed(ev(E.START_OF_SPEECH, 0.05), ev(E.INFERENCE_DONE, 0.2), ev(E.INFERENCE_DONE, 0.32))
+        assert not t.ducking and "acc_a" in t.far and not t.speaking.done(), "back up"
+        heard_at[0] = -26.0  # Aaron, close
+        await feed(ev(E.INFERENCE_DONE, 0.6))
+        assert t.speaking.cancelled(), "he stops it"
         await feed(None)
         await listening
         assert "acc_a" not in t.talking, "the track ended mid-turn"
+
+        # A call's first line, however quiet, is a line (#2155): no level of
+        # theirs is steady yet. Once it is, one as far under is someone else.
+        async def send_text(*a, **k):
+            pass
+
+        class Stt:
+            async def run(self, f, *a):
+                return f(*a)
+
+            def text(self, pcm, hint, turn=None):
+                return f"{turn['level_db']:.0f}"
+
+        tr.room = types.SimpleNamespace(remote_participants={}, local_participant=types.SimpleNamespace(send_text=send_text))
+        tr.stt, tr.turns, tr.busy, tr.talker, tr.segment, tr.hint, tr.vocab = Stt(), asyncio.Queue(), False, None, 0, [], []
+        tr.levels, tr.spoken = {}, {}
+        transcribing = asyncio.ensure_future(tr.transcribe())
+
+        async def turn(db, secs=1.0):
+            said.clear()
+            tr.turns.put_nowait(({"kind": "account", "id": "acc_a"}, "Aaron", [], 0, 1, "TR_1", {"level_db": db, "speech_s": secs}))
+            for _ in range(10):
+                await asyncio.sleep(0)
+            return [m["item"]["text"] for m in said if m.get("type") == "item"]
+
+        assert await turn(-45.0) == ["-45"], "the call's quiet first line: kept"
+        for _ in range(3):
+            await turn(-24.0, 0.6)  # three short lines: 2.4 s, not steady
+        assert await turn(-45.0) == ["-45"], "not steady yet: kept, an aside"
+        await turn(-24.0, 3.0)
+        assert await turn(-45.0) == [], "steady: someone else, dropped"
+        assert await turn(-30.0) == ["-30"], "theirs, turned away: kept"
+        transcribing.cancel()
 
     asyncio.run(run())
 
