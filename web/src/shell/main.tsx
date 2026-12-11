@@ -62,6 +62,7 @@ import { openDeveloper } from "./ui/developer";
 import { openGettingStarted, type Section } from "./ui/welcome";
 import { accountBackend, localBackend, setSeenBackend } from "../shared/seen";
 import { followMachine, machineTelemetryChanged, MachineTelemetryLayer } from "./ui/machine-telemetry";
+import { watchWork } from "./ui/work-ran";
 
 // Served by Arugula control (M17), not a daemon: sign in, enroll this
 // browser, and reach daemons through end-to-end channels. A read-only link
@@ -253,6 +254,8 @@ const connect = () => {
   // Asked there, and on control's page once the account's question is out
   // of the way; never on a read-only link.
   followMachine(client, !info && !linkTarget, () => !linkTarget && (!session || session.telemetryAsked()));
+  // Both usage questions wait for the person's own work to run (#2157).
+  watchWork(client);
   // In control mode there's nothing to connect to until a daemon is known.
   if (!session || client.e2e) client.connect();
   if (session) {

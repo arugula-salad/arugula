@@ -33,6 +33,7 @@ import { Devices } from "./devices";
 import { AddMachine } from "./machines";
 import { AddPasskeyAgain, AdmitPrompt, AppLoginDone, AppLoginPrompt, ConfirmPasskey, InvitePrompt, Joined, Notice, PresignedPrompt, ShareOfferPrompt } from "./prompts";
 import { Teams } from "./teams";
+import { subscribeWork, workRan } from "../ui/work-ran";
 
 /** Control's address that opens Teams (where a team is made, and its
  * owners changed, which take this device's key). */
@@ -62,6 +63,7 @@ export function ControlOverlay({ s }: { s: ControlSession }) {
     panelListeners.add(fn);
     return () => panelListeners.delete(fn);
   });
+  useSubscribe(subscribeWork);
   const [hash, setHash] = useState(location.hash);
   const panel = openPanelNow;
   const setPanel = setOpenPanel;
@@ -195,8 +197,9 @@ export function ControlOverlay({ s }: { s: ControlSession }) {
         </div>
       </Modal>
     );
-  // M104: asked once, when nothing else is.
-  if (s.askTelemetry())
+  // M104: asked once, when nothing else is, and not before the person's
+  // own work has run on this load (#2157).
+  if (s.askTelemetry() && workRan())
     return (
       <TelemetryAsk answer={(on) => void s.setTelemetry(on).catch(() => {})} later={() => s.telemetryNotNow()} />
     );

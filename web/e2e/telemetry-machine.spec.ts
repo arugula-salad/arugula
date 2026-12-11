@@ -1,7 +1,8 @@
 // M103: the machine's web client asks its owner once whether to send usage
-// counts and crash reports, with the card in the corner, but not on a
-// browser's first visit, whose first screen asks nothing: then it waits for
-// a conversation continued, or the next visit. Not under a test
+// counts and crash reports, with the card in the corner, but never before
+// the person's own work has run on that load (Arugula #2157): on no launch,
+// first or later, does the first screen ask. It waits for an agent's turn
+// to end in a pane. Not under a test
 // runner unless a spec says so (this one does, `__arugulaTelemetry`), and
 // never to anyone but the owner. Put away unanswered, it asks again on the
 // next load; answered, never again. Yes and No are the daemon's
@@ -53,11 +54,26 @@ const info = async (): Promise<Info> => (await (await fetch(`${base}/api/telemet
 const card = (p: Page) => p.getByRole("region", { name: "Help improve Arugula?" });
 const optIn = (p: Page) => p.addInitScript(() => Object.assign(window, { __arugulaTelemetry: true }));
 
-/** The page, connected and drawn, then a moment for the card to come. */
-async function load(page: Page) {
+/** The page, connected and drawn, then a moment for a card to come. */
+async function arrive(page: Page) {
   await open(page);
   await expect(page.locator("[data-rail] [data-open-settings]")).toBeVisible();
   await page.waitForTimeout(500);
+}
+
+/** An agent's turn, in the page's first pane, typed there as a person
+ * would: a `claude` (perl, named so) prints for a while, then exits. */
+async function work(page: Page) {
+  await page.evaluate((line) => {
+    const c = window.__arugula.client;
+    c.input(c.state!.panes[0].id, new TextEncoder().encode(line + "\r"));
+  }, `perl -e '$0 = "claude"; for (1..40) { print "thinking $_\\n"; select(undef, undef, undef, 0.05) }'`);
+}
+
+/** A launch where the person's work runs: the card may come after it. */
+async function load(page: Page) {
+  await arrive(page);
+  await work(page);
 }
 
 test("under the test runner it doesn't ask", async ({ page }) => {
@@ -80,21 +96,28 @@ test("a guest is never asked, and can't read or answer it", async ({ browser }) 
   expect((await info()).why).toBe("not_asked");
 });
 
-test("on a first visit it waits: nothing stacks on the first screen, and the next visit asks", async ({ page }) => {
+test("no launch asks before work has run, first or later; an agent's turn ending here does (Arugula #2157)", async ({ page }) => {
   rmSync(join(state, "telemetry.json"), { force: true });
   // A first run, which a spec opts into (every other load is a later one).
   await page.addInitScript(() => Object.assign(window, { __arugulaFirstRun: true }));
   await optIn(page);
-  await load(page);
-  await page.waitForTimeout(1000);
-  await expect(card(page)).toHaveCount(0);
-  await expect(page.getByRole("dialog", { name: "Add a machine" })).toHaveCount(0);
-  // The next visit (this browser has been here): it asks.
-  await load(page);
-  await expect(card(page)).toBeVisible();
-  // Put away: the next test starts with nobody asked.
+  for (const launch of ["first", "second", "third"]) {
+    await arrive(page);
+    await page.waitForTimeout(1000);
+    await expect(card(page), `${launch} launch`).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+  // The person's agent works, then its turn ends: now it asks.
+  await work(page);
+  await expect(card(page)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // Put away: the next test starts with nobody asked, and the next launch
+  // waits for work again.
   await card(page).getByRole("button", { name: "Not now" }).click();
   expect((await info()).why).toBe("not_asked");
+  await arrive(page);
+  await page.waitForTimeout(1000);
+  await expect(card(page)).toHaveCount(0);
 });
 
 test("the owner is asked once: put away it asks again, Yes turns it on, and views are counted", async ({ page }) => {
@@ -103,7 +126,7 @@ test("the owner is asked once: put away it asks again, Yes turns it on, and view
   rmSync(join(state, "telemetry.json"), { force: true });
   await optIn(page);
   await load(page);
-  await expect(card(page)).toBeVisible();
+  await expect(card(page)).toBeVisible({ timeout: 15_000 });
   await expect(card(page)).toContainText("from this machine: versions, which features are used");
   // What's sent: the preview, before a yes.
   await card(page).getByText("What's sent").click();
@@ -114,7 +137,7 @@ test("the owner is asked once: put away it asks again, Yes turns it on, and view
   await expect(card(page)).toHaveCount(0);
   expect((await info()).why).toBe("not_asked");
   await load(page);
-  await expect(card(page)).toBeVisible();
+  await expect(card(page)).toBeVisible({ timeout: 15_000 });
 
   // Yes: on, from the web client, and never asked again.
   await card(page).getByRole("button", { name: "Yes, send them" }).click();
@@ -156,7 +179,7 @@ test("the settings switch flips it, and No turns it off for good", async ({ page
   // Asked again only where nobody has answered: the daemon forgets.
   rmSync(join(state, "telemetry.json"));
   await load(page);
-  await expect(card(page)).toBeVisible();
+  await expect(card(page)).toBeVisible({ timeout: 15_000 });
   await card(page).getByRole("button", { name: "No thanks" }).click();
   await expect(card(page)).toHaveCount(0);
   await expect.poll(async () => (await info()).why).toBe("no");

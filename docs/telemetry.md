@@ -27,7 +27,10 @@ The web client and the desktop app ask the machine's owner once, with a card
 in the corner (M103), and the `arugula` CLI asks once (below). Both write the
 same file, through the `telemetry.get` and `telemetry.set` operations (`GET`
 and `PUT /api/telemetry`, owner only). The card's *What's sent* shows the
-preview below. Closing it without answering asks again on the next load.
+preview below. The card never comes before your own work has run: on every
+launch it waits until an agent's turn (Claude Code's, say) has ended in a
+pane there, so the first screen never asks. Closing it without answering
+asks again on a later launch, after work has run again.
 Control's page asks about the account first (M104). Once that's answered (or
 from a control that doesn't ask), each machine the person owns asks once, as
 it's shown there. A read-only link never asks. *Usage and crash reports…* in

@@ -56,7 +56,6 @@ import { EmptyLine, EmptyState } from "../../shared/ui/block-states";
 import { openMenu, type MenuItem } from "../../shared/ui/menu";
 import { ChevronIcon, CloseIcon, IconButton, MoreIcon } from "../../shared/ui/icons";
 import { useSubscribe } from "../../shared/ui/hooks";
-import { conversationContinued } from "./machine-telemetry";
 import { homeOf, tilde } from "./home-path";
 import { shownProject } from "../project-view";
 
@@ -459,7 +458,6 @@ export function YourWork({
         return;
       }
       if (there) show(host, v.pane);
-      conversationContinued();
       close();
     } catch (e) {
       toast(`couldn't continue it on ${host}: ${(e as Error).message}`);
@@ -481,7 +479,6 @@ export function YourWork({
     const block = await client!.openConversation({ id: c.id, then, split: where.split, session: where.session });
     setBusy(false);
     if (block === null) return;
-    conversationContinued();
     close();
   };
 
@@ -504,7 +501,6 @@ export function YourWork({
       }
       if (v.error) toast(v.error);
       show(host, v.block);
-      conversationContinued();
       close();
     } catch (e) {
       toast(`couldn't open it on ${host}: ${(e as Error).message}`);
