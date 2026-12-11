@@ -4818,7 +4818,7 @@ def _worker_tests():
 
         t = worker.talking.Talker({"name": "Chief"}, worker.talking.FakeLlm(), None, said.append)
         t.speaking = asyncio.get_running_loop().create_future()  # mid-sentence
-        tr.talker, tr.paused, tr.listening, tr.vad, tr.levels = t, None, set(), Vad(), {}
+        tr.talker, tr.paused, tr.listening, tr.vad, tr.levels, tr.spoken = t, None, set(), Vad(), {}, {}
         aaron = types.SimpleNamespace(metadata='{"kind": "account", "id": "acc_a"}', name="Aaron")
         listening = asyncio.ensure_future(tr.listen(types.SimpleNamespace(sid="TR_1"), aaron))
         await feed(ev(E.START_OF_SPEECH, 0.05), ev(E.INFERENCE_DONE, 0.06), ev(E.INFERENCE_DONE, 0.1))
@@ -4831,7 +4831,7 @@ def _worker_tests():
 
         # Someone else in Aaron's room (#2155), once his level is known:
         # well under it, it's back up at `BARGE_SPEECH_S`, never stopped.
-        tr.levels["TR_1"] = [-24.0, -25.0, -23.0]
+        tr.levels["TR_1"], tr.spoken = [-24.0, -25.0, -23.0], {"TR_1": 6.0}
         t.speaking = asyncio.get_running_loop().create_future()
         heard_at[0] = -40.0
         await feed(ev(E.START_OF_SPEECH, 0.05), ev(E.INFERENCE_DONE, 0.2), ev(E.INFERENCE_DONE, 0.32))
@@ -4842,6 +4842,39 @@ def _worker_tests():
         await feed(None)
         await listening
         assert "acc_a" not in t.talking, "the track ended mid-turn"
+
+        # A call's first line, however quiet, is a line (#2155): no level of
+        # theirs is steady yet. Once it is, one as far under is someone else.
+        async def send_text(*a, **k):
+            pass
+
+        class Stt:
+            async def run(self, f, *a):
+                return f(*a)
+
+            def text(self, pcm, hint, turn=None):
+                return f"{turn['level_db']:.0f}"
+
+        tr.room = types.SimpleNamespace(remote_participants={}, local_participant=types.SimpleNamespace(send_text=send_text))
+        tr.stt, tr.turns, tr.busy, tr.talker, tr.segment, tr.hint, tr.vocab = Stt(), asyncio.Queue(), False, None, 0, [], []
+        tr.levels, tr.spoken = {}, {}
+        transcribing = asyncio.ensure_future(tr.transcribe())
+
+        async def turn(db, secs=1.0):
+            said.clear()
+            tr.turns.put_nowait(({"kind": "account", "id": "acc_a"}, "Aaron", [], 0, 1, "TR_1", {"level_db": db, "speech_s": secs}))
+            for _ in range(10):
+                await asyncio.sleep(0)
+            return [m["item"]["text"] for m in said if m.get("type") == "item"]
+
+        assert await turn(-45.0) == ["-45"], "the call's quiet first line: kept"
+        for _ in range(3):
+            await turn(-24.0, 0.6)  # three short lines: 2.4 s, not steady
+        assert await turn(-45.0) == ["-45"], "not steady yet: kept, an aside"
+        await turn(-24.0, 3.0)
+        assert await turn(-45.0) == [], "steady: someone else, dropped"
+        assert await turn(-30.0) == ["-30"], "theirs, turned away: kept"
+        transcribing.cancel()
 
     asyncio.run(run())
 

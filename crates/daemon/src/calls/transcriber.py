@@ -174,6 +174,10 @@ ASIDE_KEEP = 20  # lines of theirs their level is the median of
 # head about 6, off-mic up to 10) and short of the nearest a far voice was
 # (11.6).
 FAR_DB = 11.0
+# Their level is steady enough to drop a turn by, or to keep the talker
+# talking over one, once it's this much of their own speech, and
+# `ASIDE_AFTER` lines: until then a quiet turn is at most an aside.
+STEADY_S = 5.0
 
 
 def _norm(text):
@@ -219,11 +223,18 @@ def aside(levels, turn):
     return f"{off:.0f} dB quieter than they usually are" if off is not None and off >= ASIDE_DB else None
 
 
-def far(levels, turn):
+def steady(levels, spoken):
+    """Whether the speaker's own level is known well enough to drop a turn
+    by (#2155): `ASIDE_AFTER` lines of theirs, and `spoken` (their seconds
+    of speech) `STEADY_S` or more."""
+    return len(levels) >= ASIDE_AFTER and spoken >= STEADY_S
+
+
+def far(levels, turn, spoken):
     """Whether a turn is someone else in the speaker's room (#2155): `FAR_DB`
-    or more under their own level."""
+    or more under their own level, once it's `steady`."""
     off = under(levels, (turn or {}).get("level_db"))
-    return off is not None and off >= FAR_DB
+    return steady(levels, spoken) and off is not None and off >= FAR_DB
 
 
 class Level:
@@ -425,6 +436,7 @@ class Transcriber:
         self.hint = list(hint)
         self.vocab = []  # the call's own names, from a talker's pack (#2149)
         self.levels = {}  # track sid to its last lines' levels: `aside`
+        self.spoken = {}  # track sid to its lines' seconds of speech: `steady`
         self.paused = paused
         self.listening = set()  # track sids: one listener each
         self.turns = asyncio.Queue()  # (who, name, pcm, at, end, track sid, measure), in the order they ended
@@ -552,7 +564,8 @@ class Transcriber:
             if ev.type in (vad.VADEventType.START_OF_SPEECH, vad.VADEventType.INFERENCE_DONE) and ev.speaking:
                 level.add(np.concatenate([np.frombuffer(f.data, dtype=np.int16) for f in ev.frames]).astype(np.float32) / 32768)
             if ev.type == vad.VADEventType.INFERENCE_DONE and ev.speaking and self.talker:
-                off = under(self.levels.get(track.sid, []), level.level_db())
+                levels = self.levels.get(track.sid, [])
+                off = under(levels, level.level_db()) if steady(levels, self.spoken.get(track.sid, 0.0)) else None
                 self.talker.speech(who, ev.speech_duration, off is not None and off >= ASIDE_DB)
             if ev.type == vad.VADEventType.END_OF_SPEECH and self.talker:
                 self.talker.stopped(who)
@@ -599,7 +612,7 @@ class Transcriber:
             if not text or self.paused:
                 continue
             levels = self.levels.setdefault(sid, [])  # a mic's own: two joins, two levels
-            if far(levels, turn):  # someone else in their room (#2155)
+            if far(levels, turn, self.spoken.get(sid, 0.0)):  # someone else in their room (#2155)
                 log(f"not theirs: {under(levels, turn['level_db']):.0f} dB quieter than they usually are")
                 if self.talker:
                     self.talker.dropped(who["id"])
@@ -613,6 +626,7 @@ class Transcriber:
             elif (turn or {}).get("level_db") is not None:
                 levels.append(turn["level_db"])
                 del levels[:-ASIDE_KEEP]
+                self.spoken[sid] = self.spoken.get(sid, 0.0) + turn.get("speech_s", 0.0)
             if self.talker:  # held until the speaker's turn is over (#2059)
                 # From when it started, so a follow-up counts from there (#2058).
                 self.talker.hear_line(who, name, text, at=at, aside=off)
@@ -907,11 +921,15 @@ def _tests():
     assert aside(usual, {"level_db": -36.0}) == "11 dB quieter than they usually are"
     assert aside(usual, {"loud_db": -50.0}) is None and aside(usual, None) is None, "no level: a line"
 
-    # Someone else in their room (#2155): further under, never a line.
-    assert not far(usual, {"level_db": -33.0}), "an aside: kept"
-    assert far(usual, {"level_db": -37.0}) and far(usual, {"level_db": -60.0})
-    assert not far(usual[:2], {"level_db": -60.0}), "their level isn't known yet: a line"
-    assert not far(usual, None) and under(usual, None) is None
+    # Someone else in their room (#2155): further under, never a line,
+    # once their level is steady; until then at most an aside.
+    assert not far(usual, {"level_db": -33.0}, 6.0), "an aside: kept"
+    assert far(usual, {"level_db": -37.0}, 6.0) and far(usual, {"level_db": -60.0}, 6.0)
+    assert not far(usual[:2], {"level_db": -60.0}, 6.0), "their level isn't known yet: a line"
+    assert not far(usual, {"level_db": -60.0}, 2.4), "three short lines: not steady, a line"
+    assert aside(usual, {"level_db": -60.0}), "but marked an aside"
+    assert not far([], {"level_db": -60.0}, 0.0) and not steady([], 0.0), "a call's first line"
+    assert not far(usual, None, 6.0) and under(usual, None) is None
     # Its level as it's said is the level `measure` gives once it's over:
     # with numpy itself, not `talker.py test`'s stub.
     if not hasattr(np, "__version__"):
