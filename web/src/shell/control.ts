@@ -732,6 +732,44 @@ export function restoreInvite() {
   }
 }
 
+/** Arugula #2160: the join code this tab was asked to sign in for, and
+ * when. Kept in sessionStorage, as a GitHub sign-in leaves the page and a
+ * passkey's reloads it. */
+const SIGNIN_JOIN = "arugula:join-signin";
+
+/** Signed out with a machine's join on the page ("Sign in to add this
+ * machine."): signing in from here is the person saying yes to it. */
+function keepSignInJoin() {
+  const code = joinInHash();
+  if (!code) return;
+  try {
+    sessionStorage.setItem(SIGNIN_JOIN, JSON.stringify({ code, at: Date.now() }));
+  } catch {
+    // Without storage the join asks, as before.
+  }
+}
+
+/** Whether this tab signed in for the join `code`, lately (Arugula #2160).
+ * A link opened by a browser already signed in never counts: one someone
+ * else sent you still asks before their machine is added. */
+export function signedInForJoin(code: string): boolean {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(SIGNIN_JOIN) ?? "null") as { code: string; at: number } | null;
+    return !!kept && kept.code === code && Date.now() - kept.at < KEPT_JOIN_MS;
+  } catch {
+    return false;
+  }
+}
+
+/** The join it was kept for is done with, added or not. */
+export function forgetSignInJoin() {
+  try {
+    sessionStorage.removeItem(SIGNIN_JOIN);
+  } catch {
+    // Nothing kept.
+  }
+}
+
 /** Where the page is: aru-141 (#1004) took out every phase in which a
  * browser waits to be approved, or was turned down, lost its key or stopped
  * being trusted. */
@@ -943,6 +981,7 @@ export class ControlSession {
   }
 
   private set(phase: Phase, error = "") {
+    if (phase === "signed-out") keepSignInJoin();
     this.phase = phase;
     this.error = error;
     this.emit();
