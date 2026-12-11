@@ -147,12 +147,15 @@ build-macos-x86_64: web
 # Release tarballs in dist/: arugula-VERSION-TARGET.tar.gz with both
 # binaries and the licenses, for the targets already built (`just static`,
 # `just static aarch64`, `just build` and `just build-macos-x86_64` on a Mac).
+# On a Mac, scripts/macos-sign signs and notarizes the Mac binaries first
+# when the Developer ID secrets are set.
 dist:
     #!/usr/bin/env bash
     set -euo pipefail
     v=$({{cargo}} pkgid -p arugulad | sed 's/.*[#@]//')
     host=$(rustc -vV | sed -n 's/^host: //p')
     mkdir -p dist
+    staged=(); macs=()
     for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin x86_64-apple-darwin; do
       d={{target_dir}}/$t/release
       # The Mac's own architecture builds without --target (`just build`).
@@ -160,6 +163,14 @@ dist:
       [ -x "$d/arugulad" ] || continue
       n=arugula-$v-$t; rm -rf "dist/$n"; mkdir -p "dist/$n"
       cp "$d/arugulad" "$d/arugula" LICENSE-MIT LICENSE-APACHE THIRD_PARTY.md README.md "dist/$n/"
+      staged+=("$n")
+      case "$t" in *-apple-darwin) macs+=("dist/$n/arugulad" "dist/$n/arugula") ;; esac
+    done
+    # The Mac binaries with the Developer ID, notarized together (#2156,
+    # #1303), as the app's copies of them are; ad-hoc when the secrets
+    # aren't here (scripts/macos-sign says so).
+    if [ "${#macs[@]}" -gt 0 ] && [ "$(uname -s)" = Darwin ]; then scripts/macos-sign bin "${macs[@]}"; fi
+    for n in ${staged[@]+"${staged[@]}"}; do
       scripts/dist-pack "dist/$n"
       rm -rf "dist/$n"
     done
