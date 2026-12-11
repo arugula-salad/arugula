@@ -178,7 +178,7 @@ impl Daemon {
     }
 
     /// [`Self::set_attention_with`], pushing a notification only if `push`.
-    /// A pane whose agent waits on a card or a to-do (Arugula #1464) needs
+    /// A pane whose agent waits on a card (Arugula #1464) needs
     /// you for it when it would be idle or done, unpushed: its card was.
     fn set_attention_as(&mut self, pane: PaneId, state: Attention, why: &str, reason: Option<Reason>, push: bool) {
         let (state, reason, push) = match self.waits_reason(pane) {
@@ -1195,10 +1195,11 @@ impl Daemon {
 /// for Bash.
 const TURN_QUIET_MS: u64 = 15 * 60 * 1000;
 
-/// What a pane's agent raised on its person and waits on (Arugula #1464).
+/// What a pane's agent raised on its person and waits on (Arugula #1464):
+/// its cards. Not its to-dos (Arugula #2170): its agent goes on past one.
 #[derive(Default)]
 pub(super) struct Waits {
-    /// Each open card or to-do: its id (`prp_…`), one line of it, and since
+    /// Each open card: its id (`prp_…`), one line of it, and since
     /// when, oldest first.
     open: Vec<(String, String, u64)>,
     /// The owner dismissed what the pane showed: it shows again for the

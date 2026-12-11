@@ -570,12 +570,29 @@ fn needs(d: &Daemon, id: u64) -> Option<Value> {
     pane(d, id).filter(|p| p["attention"] == "needs_input").map(|p| p["reason"].clone())
 }
 
-/// Arugula #1464's done-when: an agent block on a machine adds a to-do, and
-/// its pane waits on its person for it (unpushed: the card was) until the
-/// person's answer reaches this daemon, which wakes the agent with it. A
-/// card does the same, and a cancel ends the wait.
+/// The attention pane `id` shows in each place that says it: `list panes`
+/// (`/api/panes`), `attention` (`/api/attention`, or `none` when it isn't
+/// listed) and `describe` (its summary, and its agent's own state).
+fn attention_everywhere(d: &Daemon, id: u64) -> [String; 4] {
+    let s = |v: &Value| v.as_str().unwrap_or("none").to_owned();
+    let listed = d.get("/api/attention").as_array().unwrap().iter().find(|i| i["pane"] == id).cloned();
+    let described = d.get(&format!("/api/blocks/{id}"));
+    [
+        s(&pane(d, id).unwrap()["attention"]),
+        s(&listed.unwrap_or_default()["state"]),
+        s(&described["info"]["attention"]),
+        s(&described["state"]["attention"]),
+    ]
+}
+
+/// Arugula #1464's done-when, with #2170's: an agent block on a machine
+/// raises a card, and its pane waits on its person for it (unpushed: the
+/// card was) until the person's answer reaches this daemon, which wakes the
+/// agent with it. A to-do doesn't make it wait: its agent goes on, and
+/// `list panes`, `attention` and `describe` agree it isn't waiting while the
+/// to-do is open, its answer still waking the agent.
 #[test]
-fn an_agent_blocks_to_do_is_its_pane_waiting_on_you_until_the_answer_reaches_the_daemon() {
+fn an_agent_blocks_card_is_its_pane_waiting_on_you_and_its_to_do_is_not() {
     let f = Fake::default();
     let (_rt, url) = serve(f.clone());
     let tmp = std::env::temp_dir().join(format!("arugula-waits-{}", std::process::id()));
@@ -597,29 +614,35 @@ fn an_agent_blocks_to_do_is_its_pane_waiting_on_you_until_the_answer_reaches_the
     let session = d.state(worker)["session_id"].as_str().expect("its session").to_owned();
     assert_eq!(needs(&d, worker), None, "nothing waits yet");
     let mcp = Mcp::bridge(&d, Some(worker));
+    // Its turn is over: each place says so alike.
+    let before = attention_everywhere(&d, worker);
+    assert!(before.iter().all(|a| *a == before[0] && a != "needs_input"), "{before:?}");
 
-    // It adds a to-do: its pane waits on its person, under its what.
+    // It adds a to-do and no prompt is pending: all three still say what
+    // they said, never needs input, with no to-do text as a why (Arugula
+    // #2170). A to-do that held the pane did so before its call returned.
     let added = mcp
         .call("todo", json!({ "kind": "add", "what": "Run the migration", "why": "it needs your prod credentials" }))
         .unwrap();
     assert_eq!(added["todo"], "prp_0", "{added}");
-    d.wait_for("the pane waits on you", || needs(&d, worker).is_some());
-    let r = needs(&d, worker).unwrap();
-    assert_eq!(r["kind"], "input", "{r}");
-    assert_eq!(r["headline"], "Waits on you: Run the migration", "{r}");
-    assert!(r["bundle"].as_str().unwrap().starts_with(arugula_proto::WAITS_BUNDLE), "{r}");
+    assert_eq!(attention_everywhere(&d, worker), before);
+    assert_eq!(needs(&d, worker), None, "a to-do isn't a prompt");
+    let reason = pane(&d, worker).unwrap()["reason"].clone();
+    assert!(!reason.to_string().contains("Run the migration"), "{reason}");
 
-    // A card too: one more.
+    // A card is: its pane waits on its person, under its what.
     let asked = mcp
         .call("ask_approval", json!({ "action": "start", "issue": "#12", "why": "it's next", "project": "prj_1" }))
         .unwrap();
     assert_eq!(asked["ask"], "prp_1", "{asked}");
-    d.wait_for("both wait", || {
-        needs(&d, worker).is_some_and(|r| r["headline"] == "Waits on you: Run the migration (+1 more)")
-    });
+    d.wait_for("the card waits", || needs(&d, worker).is_some());
+    let r = needs(&d, worker).unwrap();
+    assert_eq!(r["kind"], "input", "{r}");
+    assert_eq!(r["headline"], "Waits on you: approve starting an agent on #12", "{r}");
+    assert!(r["bundle"].as_str().unwrap().starts_with(arugula_proto::WAITS_BUNDLE), "{r}");
 
     // The owner answers the to-do: control tells this daemon, which wakes
-    // the agent with the note; only the card waits now.
+    // the agent with the note; the card still waits, alone.
     let done = "Your to-do \"Run the migration\" (prp_0) is done: Ada did it.\nAda's note: \"14,203 rows\"";
     f.send(json!({ "t": "op", "id": "m-1", "op": { "op": "agents.mention", "room": "prp_0", "room_name": "answer",
         "seq": 0, "author": "Arugula", "text": done, "watch": { "id": "prp_0", "session": session } } }));
@@ -631,16 +654,12 @@ fn an_agent_blocks_to_do_is_its_pane_waiting_on_you_until_the_answer_reaches_the
         needs(&d, worker).is_some_and(|r| r["headline"] == "Waits on you: approve starting an agent on #12")
     });
 
-    // Another to-do, cancelled: it waits no more.
+    // Another to-do, then cancelled: neither is counted with the card.
     let added = mcp.call("todo", json!({ "kind": "add", "what": "Rotate the key", "why": "it's yours" })).unwrap();
     assert_eq!(added["todo"], "prp_2", "{added}");
-    d.wait_for("it waits too", || {
-        needs(&d, worker).is_some_and(|r| r["headline"] == "Waits on you: approve starting an agent on #12 (+1 more)")
-    });
+    let r = needs(&d, worker).unwrap();
+    assert_eq!(r["headline"], "Waits on you: approve starting an agent on #12", "{r}");
     mcp.call("todo", json!({ "kind": "cancel", "id": "prp_2" })).unwrap();
-    d.wait_for("cancelled", || {
-        needs(&d, worker).is_some_and(|r| r["headline"] == "Waits on you: approve starting an agent on #12")
-    });
 
     // The card is answered too: nothing waits, and the pane is the agent's
     // own again.
