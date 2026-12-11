@@ -3222,10 +3222,20 @@
         "readOnlyHint": true,
         "title": "List panes and more"
       },
-      "description": "What's here to work with, by kind (default panes).\n- panes (the default) {tab?}: Every pane and block in any tab (terminals, browsers, agents): what it runs, if it needs attention, who opened it, agents' cost.\n- conversations {all?, cwd?, limit?, live?, query?}: Claude Code conversations on this machine (terminal, desktop app's Code tab) and Codex's (agent codex), newest first: id, title, folder, first and last prompt, where it's open now, and the agent block that has it. show kind conversation opens one.\n- devices: The user's devices (their phone, say) that lend tools to agents: each with its tools and their arguments, and whether it's connected now. One that isn't can still be called with device_call: it's woken with a notification, which the user has to open.\n- agents {fresh?, query?}: The agents the user's team offers: every Claude Code agent recipe offered on this machine, the user's other machines, their teams' and teammates', one line each: name, machine and owner, model, description. A machine that's offline shows its agents as last seen. To hand one a task (this machine's too), delegate {kind: send, agent: NAME}; for a fix in its own project, with pr: true. To run one of this machine's beside you, start_agent {recipe: NAME}.\n- cloud_workspaces: The Cloud workspaces of the user's projects in Arugula cloud (machines in the cloud with their repositories checked out): each one's id, name, project, state (starting, running, paused, failed) and machine. They're the machine owner's: control acts as them for any agent here.\n- cloud_agents {cloud_workspace}: A Cloud workspace's agent blocks, by pane number (agent_block elsewhere), with their status.\n- linked_repos {project?}: The GitHub repos linked to one of the user's projects in Arugula cloud (default the current one): each one's name, whether it's private, and, for one unlinked, when its rows are purged.\n- threads: The rooms agents here may read or post in, through grants this machine's owner gave in Arugula cloud: team channels, their DMs, and the threads on issues and PRs. Each with its id, kind, name, newest seq, the newest seq that mentions this machine's agents, and what you may do there (threads.read, threads.post). Also what the grants reach.\n- agent_sessions {asker?, going?, label?, limit?, mine?, project?, tracker?}: A project's agent sessions in Arugula cloud, a wave of them, newest first: each one's id, state, issue, Cloud workspace, branch and HEAD, when it last pushed, who started it, and what waits on your person (its question, a permission, CI that failed again, its PR to send). Narrow it with label (its issue's), tracker (an issue's number: the issues its body names as #N, and those naming it), asker (an account, or me), mine (only those this machine's agents started) and going. Needs your person's sessions.start, sessions.reply or threads.read grant over the project. wait with agent_session waits for them; read_session reads one whole.",
+      "description": "What's here to work with, by kind (default panes).\n- panes (the default) {tab?}: Every pane and block in any tab (terminals, browsers, agents): what it runs, if it needs attention, who opened it, agents' cost.\n- conversations {all?, cwd?, limit?, live?, query?}: Claude Code conversations on this machine (terminal, desktop app's Code tab) and Codex's (agent codex), newest first: id, title, folder, first and last prompt, where it's open now, and the agent block that has it. show kind conversation opens one.\n- devices: The user's devices (their phone, say) that lend tools to agents: each with its tools and their arguments, and whether it's connected now. One that isn't can still be called with device_call: it's woken with a notification, which the user has to open.\n- agents {fresh?, query?}: The agents the user's team offers: every Claude Code agent recipe offered on this machine, the user's other machines, their teams' and teammates', one line each: name, machine and owner, model, description. A machine that's offline shows its agents as last seen. To hand one a task (this machine's too), delegate {kind: send, agent: NAME}; for a fix in its own project, with pr: true. To run one of this machine's beside you, start_agent {recipe: NAME}.\n- cloud_workspaces: The Cloud workspaces of the user's projects in Arugula cloud (machines in the cloud with their repositories checked out): each one's id, name, project, state (starting, running, paused, failed) and machine. They're the machine owner's: control acts as them for any agent here.\n- cloud_agents {cloud_workspace}: A Cloud workspace's agent blocks, by pane number (agent_block elsewhere), with their status.\n- linked_repos {project?}: The GitHub repos linked to one of the user's projects in Arugula cloud (default the current one): each one's name, whether it's private, and, for one unlinked, when its rows are purged.\n- threads {after?, limit?, objects?, project?, query?, room_kind?}: Rooms your owner's grants let agents here read or post in: channels, DMs, staff rooms (with their lead), boards' channels, #agents; issue and PR threads with objects: true. Each's id, name, newest seq and mention, and your powers; and the grants' reach. When more, pass next as after\n- agent_sessions {asker?, going?, label?, limit?, mine?, project?, tracker?}: A project's agent sessions in Arugula cloud, a wave of them, newest first: each one's id, state, issue, Cloud workspace, branch and HEAD, when it last pushed, who started it, and what waits on your person (its question, a permission, CI that failed again, its PR to send). Narrow it with label (its issue's), tracker (an issue's number: the issues its body names as #N, and those naming it), asker (an account, or me), mine (only those this machine's agents started) and going. Needs your person's sessions.start, sessions.reply or threads.read grant over the project. wait with agent_session waits for them; read_session reads one whole.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "after": {
+            "default": null,
+            "description": "threads: The next page: a previous answer's `next`.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "all": {
             "default": false,
             "description": "conversations: Everything: `claude -p` and SDK runs, archived ones, ones whose folder is gone.",
@@ -3287,7 +3297,7 @@
           },
           "limit": {
             "default": null,
-            "description": "conversations: How many [default 30]. agent_sessions: At most this many (default 50, at most 100).",
+            "description": "conversations: How many [default 30]. threads: At most this many (default 50, at most 200). A page is cut shorter\nto stay small enough to read. agent_sessions: At most this many (default 50, at most 100).",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -3305,9 +3315,14 @@
             "description": "agent_sessions: Only sessions this machine's agents started.",
             "type": "boolean"
           },
+          "objects": {
+            "default": false,
+            "description": "threads: Also list the threads on issues, PRs, Plane items and Cloud\nworkspaces, left out by default: there can be thousands. Read or\npost on one by its object's id (iss_…, fi_…, hw_…) without listing it.",
+            "type": "boolean"
+          },
           "project": {
             "default": null,
-            "description": "linked_repos: The project's id (prj_…), or personal. Default: the current project. agent_sessions: The project: its id (prj_…) or personal. Default: the current\nproject.",
+            "description": "linked_repos: The project's id (prj_…), or personal. Default: the current project. threads: Only rooms in this project (prj_…): its staff rooms, boards' channels,\n#agents and object threads. agent_sessions: The project: its id (prj_…) or personal. Default: the current\nproject.",
             "type": [
               "string",
               "null"
@@ -3315,7 +3330,15 @@
           },
           "query": {
             "default": null,
-            "description": "conversations: Words in the title, prompts or folder. agents: Words to find in an agent's name or description, or its machine's\nor owner's name.",
+            "description": "conversations: Words in the title, prompts or folder. agents: Words to find in an agent's name or description, or its machine's\nor owner's name. threads: Words in a room's name, topic or the person a DM is with.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "room_kind": {
+            "default": null,
+            "description": "threads: Only rooms of this kind: channel, dm, staff (your person's staff\nrooms, with who leads each), board (a board's channel), agents (a\nproject's #agents) or object (the threads on issues, PRs, Plane\nitems and Cloud workspaces).",
             "type": [
               "string",
               "null"
@@ -3351,10 +3374,20 @@
         "readOnlyHint": true,
         "title": "List panes and more"
       },
-      "description": "What's here to work with, by kind (default panes).\n- panes (the default) {tab?}: Every pane and block in any tab (terminals, browsers, agents): what it runs, if it needs attention, who opened it, agents' cost.\n- conversations {all?, cwd?, limit?, live?, query?}: Claude Code conversations on this machine (terminal, desktop app's Code tab) and Codex's (agent codex), newest first: id, title, folder, first and last prompt, where it's open now, and the agent block that has it. show kind conversation opens one.\n- devices: The user's devices (their phone, say) that lend tools to agents: each with its tools and their arguments, and whether it's connected now. One that isn't can still be called with device_call: it's woken with a notification, which the user has to open.\n- cloud_workspaces: The Cloud workspaces of the user's projects in Arugula cloud (machines in the cloud with their repositories checked out): each one's id, name, project, state (starting, running, paused, failed) and machine. They're the machine owner's: control acts as them for any agent here.\n- cloud_agents {cloud_workspace}: A Cloud workspace's agent blocks, by pane number (agent_block elsewhere), with their status.\n- linked_repos {project?}: The GitHub repos linked to one of the user's projects in Arugula cloud (default the current one): each one's name, whether it's private, and, for one unlinked, when its rows are purged.\n- threads: The rooms agents here may read or post in, through grants this machine's owner gave in Arugula cloud: team channels, their DMs, and the threads on issues and PRs. Each with its id, kind, name, newest seq, the newest seq that mentions this machine's agents, and what you may do there (threads.read, threads.post). Also what the grants reach.\n- agent_sessions {asker?, going?, label?, limit?, mine?, project?, tracker?}: A project's agent sessions in Arugula cloud, a wave of them, newest first: each one's id, state, issue, Cloud workspace, branch and HEAD, when it last pushed, who started it, and what waits on your person (its question, a permission, CI that failed again, its PR to send). Narrow it with label (its issue's), tracker (an issue's number: the issues its body names as #N, and those naming it), asker (an account, or me), mine (only those this machine's agents started) and going. Needs your person's sessions.start, sessions.reply or threads.read grant over the project. wait with agent_session waits for them; read_session reads one whole.",
+      "description": "What's here to work with, by kind (default panes).\n- panes (the default) {tab?}: Every pane and block in any tab (terminals, browsers, agents): what it runs, if it needs attention, who opened it, agents' cost.\n- conversations {all?, cwd?, limit?, live?, query?}: Claude Code conversations on this machine (terminal, desktop app's Code tab) and Codex's (agent codex), newest first: id, title, folder, first and last prompt, where it's open now, and the agent block that has it. show kind conversation opens one.\n- devices: The user's devices (their phone, say) that lend tools to agents: each with its tools and their arguments, and whether it's connected now. One that isn't can still be called with device_call: it's woken with a notification, which the user has to open.\n- cloud_workspaces: The Cloud workspaces of the user's projects in Arugula cloud (machines in the cloud with their repositories checked out): each one's id, name, project, state (starting, running, paused, failed) and machine. They're the machine owner's: control acts as them for any agent here.\n- cloud_agents {cloud_workspace}: A Cloud workspace's agent blocks, by pane number (agent_block elsewhere), with their status.\n- linked_repos {project?}: The GitHub repos linked to one of the user's projects in Arugula cloud (default the current one): each one's name, whether it's private, and, for one unlinked, when its rows are purged.\n- threads {after?, limit?, objects?, project?, query?, room_kind?}: Rooms your owner's grants let agents here read or post in: channels, DMs, staff rooms (with their lead), boards' channels, #agents; issue and PR threads with objects: true. Each's id, name, newest seq and mention, and your powers; and the grants' reach. When more, pass next as after\n- agent_sessions {asker?, going?, label?, limit?, mine?, project?, tracker?}: A project's agent sessions in Arugula cloud, a wave of them, newest first: each one's id, state, issue, Cloud workspace, branch and HEAD, when it last pushed, who started it, and what waits on your person (its question, a permission, CI that failed again, its PR to send). Narrow it with label (its issue's), tracker (an issue's number: the issues its body names as #N, and those naming it), asker (an account, or me), mine (only those this machine's agents started) and going. Needs your person's sessions.start, sessions.reply or threads.read grant over the project. wait with agent_session waits for them; read_session reads one whole.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "after": {
+            "default": null,
+            "description": "threads: The next page: a previous answer's `next`.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "all": {
             "default": false,
             "description": "conversations: Everything: `claude -p` and SDK runs, archived ones, ones whose folder is gone.",
@@ -3410,7 +3443,7 @@
           },
           "limit": {
             "default": null,
-            "description": "conversations: How many [default 30]. agent_sessions: At most this many (default 50, at most 100).",
+            "description": "conversations: How many [default 30]. threads: At most this many (default 50, at most 200). A page is cut shorter\nto stay small enough to read. agent_sessions: At most this many (default 50, at most 100).",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -3428,9 +3461,14 @@
             "description": "agent_sessions: Only sessions this machine's agents started.",
             "type": "boolean"
           },
+          "objects": {
+            "default": false,
+            "description": "threads: Also list the threads on issues, PRs, Plane items and Cloud\nworkspaces, left out by default: there can be thousands. Read or\npost on one by its object's id (iss_…, fi_…, hw_…) without listing it.",
+            "type": "boolean"
+          },
           "project": {
             "default": null,
-            "description": "linked_repos: The project's id (prj_…), or personal. Default: the current project. agent_sessions: The project: its id (prj_…) or personal. Default: the current\nproject.",
+            "description": "linked_repos: The project's id (prj_…), or personal. Default: the current project. threads: Only rooms in this project (prj_…): its staff rooms, boards' channels,\n#agents and object threads. agent_sessions: The project: its id (prj_…) or personal. Default: the current\nproject.",
             "type": [
               "string",
               "null"
@@ -3438,7 +3476,15 @@
           },
           "query": {
             "default": null,
-            "description": "conversations: Words in the title, prompts or folder.",
+            "description": "conversations: Words in the title, prompts or folder. threads: Words in a room's name, topic or the person a DM is with.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "room_kind": {
+            "default": null,
+            "description": "threads: Only rooms of this kind: channel, dm, staff (your person's staff\nrooms, with who leads each), board (a board's channel), agents (a\nproject's #agents) or object (the threads on issues, PRs, Plane\nitems and Cloud workspaces).",
             "type": [
               "string",
               "null"
