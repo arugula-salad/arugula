@@ -612,6 +612,9 @@ fn daemons(url: &tauri::Url) -> bool {
 /// move to the new one (`cloud::moves`), as a restart would have.
 fn follow_join(app: AppHandle) {
     let mut was = cloud::control();
+    // Whether `was` is from a reading of this loop's: a launch whose daemon
+    // wasn't up yet knew nothing, and its first answer is no join.
+    let mut heard = false;
     loop {
         // Control's block domain, before a block's frame needs it, and its
         // platform page, whose window controls need their permissions.
@@ -622,10 +625,17 @@ fn follow_join(app: AppHandle) {
             continue;
         }
         let now = cloud::local().control;
+        let joined = heard && was.is_none() && now.is_some();
+        heard = true;
         if now == was {
             continue;
         }
         eprintln!("arugula: this machine's control is now {}", now.as_deref().unwrap_or("none"));
+        // Joined while the app watched: the window's sign-in, where it
+        // moves, starts by itself (#2161).
+        if joined {
+            cloud::joined_here();
+        }
         // A new control: "just this machine" was said of the old one.
         cloud::set_local_only(&app, None);
         allow_control(&app);
