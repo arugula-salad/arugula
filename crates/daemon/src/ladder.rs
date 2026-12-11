@@ -572,7 +572,15 @@ pub async fn start_here(
             // Its conversation, once the block has one (Arugula #1563); a block
             // that hasn't started one yet leads by its title.
             let conversation = crate::agent_mentions::conversation(app, block).await;
-            let lead = LeadBoard { session: Some(title.clone()), pane: Some(block), conversation, release: false };
+            // An agent block: its lead is a room of its owner's `lead`
+            // character (Arugula #2139).
+            let lead = LeadBoard {
+                session: Some(title.clone()),
+                pane: Some(block),
+                conversation,
+                release: false,
+                block: true,
+            };
             let body = serde_json::to_value(lead).unwrap_or_default();
             match app.control.cloud(Method::POST, &agent_board_lead(&claims.board), Some(&body)).await {
                 Ok(_) => "it leads the board".to_owned(),

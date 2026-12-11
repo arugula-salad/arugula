@@ -5765,7 +5765,13 @@ lead_pane?: number,
  * The id of `lead_session`'s Claude Code conversation (Arugula #1563):
  * its lead is told by it, whatever the session is called then.
  */
-lead_conversation?: string, };
+lead_conversation?: string, 
+/**
+ * Whether `lead_session` runs in an agent block (Arugula #2139): its
+ * lead is then a room of its owner's `lead` character
+ * ([`BoardView::lead_character`]). A terminal's session isn't.
+ */
+lead_block?: boolean, };
 
 /**
  * A new issue, before and after it reached the forge.
