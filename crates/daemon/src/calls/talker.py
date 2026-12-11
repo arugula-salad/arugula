@@ -2366,7 +2366,7 @@ class Talker:
                 # Left to the session, which can look further (#2126): the
                 # call hears "One sec." and then its answer, and "I couldn't
                 # find that." only when nothing is coming.
-                log(f"a read failed: {done.get('error')}")
+                log(f"a read failed: {str(done.get('error')).split(': its sections are')[0]}")
                 waiting.cancel()
                 what = f"Read {call.get('tool')} {json.dumps(call.get('args') or {})}: it failed ({done.get('error') or 'no answer'})."
                 turn.hand(*await self.leave((self.turn or ({}, "", ""))[2], what, failed=READ_FAILED))
