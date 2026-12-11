@@ -86,7 +86,7 @@ const TRANSCRIPT_VIA: &str = "transcript";
 /// Each part's budget, in [`tokens`]. Their sum is under
 /// [`PACK_MAX_TOKENS`].
 pub const BUDGETS: Budgets =
-    Budgets { persona: 700, people: 100, notes: [800, 500, 700], digest: 1_000, thread: 1_000, target: 1_000 };
+    Budgets { persona: 750, people: 100, notes: [800, 500, 700], digest: 1_000, thread: 1_000, target: 1_000 };
 
 /// [`BUDGETS`]' shape.
 #[derive(Debug, Clone, Copy)]
