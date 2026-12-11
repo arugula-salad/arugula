@@ -57,7 +57,7 @@ export function ControlGate({ s }: { s: ControlSession }) {
               Sign in with GitHub
             </a>
           ) : null}
-          {s.info.passkeys ? <PasskeyButtons /> : null}
+          {s.info.passkeys ? <PasskeyButtons github={!!s.info.github} /> : null}
         </div>
         {!s.info.github && !s.info.passkeys ? <p class="control-error">No sign-in is configured on this server.</p> : null}
         <HostedTerms />
@@ -111,7 +111,11 @@ function WhyHere() {
   return null;
 }
 
-function PasskeyButtons() {
+/** A Mac keeps passkeys in iCloud Keychain: without iCloud, making one asks
+ * for an Apple Account (#2159). */
+const MAC = /Macintosh/.test(navigator.userAgent);
+
+function PasskeyButtons({ github }: { github: boolean }) {
   const [err, setErr] = useState("");
   // #102: a new account says what teammates call it first.
   const [naming, setNaming] = useState(signupAsked);
@@ -147,6 +151,21 @@ function PasskeyButtons() {
             Make the account
           </button>
           <p class="dim">Teammates see this name. You can change it later.</p>
+          {MAC ? (
+            <p class="dim" data-signup-mac>
+              Not signed in to iCloud? Your Mac keeps passkeys there, so it asks for an Apple Account first.{" "}
+              <button
+                type="button"
+                class="link"
+                data-signup-elsewhere
+                disabled={!name.trim()}
+                onClick={() => void go(() => passkeyRegister(name, undefined, true))}
+              >
+                Keep the passkey on your phone or a security key
+              </button>{" "}
+              instead{github ? ", or sign in with GitHub" : ""}.
+            </p>
+          ) : null}
         </form>
       ) : (
         <button class="secondary control-signin" data-signup="passkey" onClick={() => setNaming(true)}>
