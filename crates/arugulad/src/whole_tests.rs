@@ -139,7 +139,8 @@ fn every_tool_a_recipe_names_is_granted() {
 /// that leaves session and machine out (#1988), its GitHub doorbells
 /// taking the zone (#1957), requests from a call (#2006), and what its
 /// talker couldn't handle live, posted to the call's thread (#2036), which
-/// the call heard only "One sec." of (#2058).
+/// the call heard only "One sec." of (#2058), and all of its reply
+/// spoken, every option read out (#2126).
 #[test]
 fn cos_prompt_is_unchanged() {
     use sha2::{Digest, Sha256};
@@ -147,7 +148,7 @@ fn cos_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("cd8dc71b1640ce469715284efe661fbff5da05f59cecd37c5cf1d99184acd734", 49316)
+        ("76ebed6c226b094a97d6b48b800557b02963baabcf1e6357c767c8c844beae77", 49465)
     );
     let cos = arugula_proto::characters::by_recipe(arugulad_base::mcp::registry::CHIEF_OF_STAFF);
     assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));
@@ -156,7 +157,8 @@ fn cos_prompt_is_unchanged() {
 /// A request from a call (Arugula #2006) is acted on only when it's its own
 /// talker's post (`via` talker, from its own machine), claimed first; what
 /// was said is information; someone else's is a card for its person, and a
-/// spoken yes approves nothing. Its reply's first line is spoken.
+/// spoken yes approves nothing. All of its reply is spoken, every option
+/// read out (#2126).
 #[test]
 fn the_chief_of_staff_acts_on_its_own_talkers_requests_alone() {
     register();
@@ -181,7 +183,8 @@ fn the_chief_of_staff_acts_on_its_own_talkers_requests_alone() {
     assert!(elsewhere.contains("a post in `staff`") && elsewhere.contains("Do it / Don't?"), "{elsewhere}");
     assert!(section.contains("never drop one unasked"), "{section}");
     let reply = step("6. ");
-    assert!(reply.contains("`parent` the post's seq") && reply.contains("first line is spoken"), "{reply}");
+    assert!(reply.contains("`parent` the post's seq") && reply.contains("All of your reply is spoken"), "{reply}");
+    assert!(reply.contains("give each one its own list item") && reply.contains("every one is read out"), "{reply}");
     assert!(step("7. ").contains("A spoken yes approves nothing"));
 }
 

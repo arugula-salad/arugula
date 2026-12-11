@@ -47,8 +47,11 @@ to the session the same way (#2036): a `talker.act` with `later`, posted as
 "not handled live", and only then says `LATER` ("One sec."), or
 `ACT_FAILED` if it couldn't (`Talker.leave`). The LLM's own promise is
 never said, nor is the thread (#2058: "just say one sec, then give me the
-answer"). Its fixed lines are constants, together. When the session
-replies in the thread, the daemon sends `talker.say` {text}, and the
+answer"). A read that fails is left the same way (#2126), and the LLM's
+own "I couldn't find that" (`MISSING`) is held to the end of the turn and
+dropped once it's handed on: it never says it can't find what the
+session's answer is about to give. Its fixed lines are constants,
+together. When the session replies in the thread, the daemon sends `talker.say` {text}, and the
 talker says it at the next gap in the talk (`Talker.later`), never over
 anyone. Its own name is never said as a prefix ("Chief of staff: I'm
 listening", `unname`).
@@ -129,7 +132,8 @@ FILLER = "One sec."
 LATER = FILLER
 # A hand-off the daemon didn't post, a left one too.
 ACT_FAILED = "I couldn't pass that on just now."
-# A read that failed or timed out.
+# A read that failed or timed out, when leaving it to the session didn't
+# work either (#2126): never said while an answer is coming.
 READ_FAILED = "I couldn't find that."
 # A read of a DM, a staff room or a private channel, which the daemon
 # refuses on a call (#2063): said as it is, and handed off nowhere.
@@ -725,6 +729,22 @@ PROMISE = re.compile(
     r"|look\s+into\s+(it|that|this)\b|find\s+out\b"
     r"|[^.!?]*\b(get|come|circle)\s+back\b|[^.!?]*\bfollow\s+up\b|[^.!?]*\blet\s+(you|you all|everyone)\s+know\b"
     r")",
+    re.I,
+)
+
+
+# The LLM saying it couldn't find or doesn't have something (#2126): "The
+# lookup came back empty.", "I can't read the code from this call.", "That's
+# not on the board." Held until the turn ends (`Turn.held`), and dropped if
+# the turn was handed on, so the call never hears "I couldn't find that"
+# before the session's answer. Held, not lost: one this matches wrongly is
+# only said a moment later.
+MISSING = re.compile(
+    r"\b(couldn['’]t|could not|can['’]t|cannot|didn['’]t|did not|unable to|wasn['’]t able to)\s+"
+    r"(?:yet\s+|really\s+|quite\s+|actually\s+)?(find|see|read|get|pull|locate|access|tell|say|reach)\b"
+    r"|\bcame back (empty|blank|with nothing)\b|\b(no|nothing) (results?|matches|luck)\b"
+    r"|\bI (don['’]t|do not) (have|see|know)\b|\bnothing (on|in|about|for)\b"
+    r"|(\bnot|n['’]t)\s+(on|in)\s+(the|this|that|my|your|our|any|what)\b|(\bnot|n['’]t)\s+there\b",
     re.I,
 )
 
@@ -1363,6 +1383,8 @@ class Turn:
         self.ended = False  # the LLM said NO after words
         self.promised = False  # it said it'd put it in the thread (`PROMISE`)
         self.left = False  # it's been left to the thread (`Talker.leave`)
+        self.handed = False  # a hand-off went in: the session's answer is coming
+        self.held = []  # from its first `MISSING` sentence on, said at the end
         self.at = None  # when the first words went to the speaker
 
     def put(self, s):
@@ -1378,8 +1400,31 @@ class Turn:
         elif PROMISE.search(s):
             # Kept, not said: the talker posts it first (#2036).
             self.promised = True
+        elif self.held or MISSING.search(s):
+            # Not yet: an answer may still be coming (#2126).
+            self.held.append(s.strip())
         else:
             self.add(s.strip())
+
+    def hand(self, words, went):
+        """Say what a hand-off says now (`Talker.handing`), and whether it
+        went in."""
+        self.left = True
+        self.handed = self.handed or went
+        if not self.handed:
+            # Nothing is coming: what it couldn't find comes first.
+            self.finish()
+        self.fixed(words)
+
+    def finish(self):
+        """The held sentences: dropped when the turn was handed on, since the
+        session's answer follows; else said now, in order."""
+        if self.held and self.handed:
+            log(f"{len(self.held)} sentence(s) of not finding it: not said, the answer is coming")
+        else:
+            for s in self.held:
+                self.add(s)
+        self.held = []
 
     def add(self, s):
         """Say `s` as it is."""
@@ -1784,19 +1829,21 @@ class Talker:
                 if call.get("tool") == ACT:
                     # The daemon's words, said as they are: its post keeps
                     # any promise in the words before it.
-                    turn.left = True
-                    turn.fixed(await self.act(call.get("args") or {}))
+                    turn.hand(*await self.handing(call.get("args") or {}))
                 else:
                     # The read keeps a promise before it ("Let me find
-                    # out."); only one in its answer is left (#2037).
+                    # out."), and stands for any not finding it before it
+                    # ("I don't have that on hand."); only those in its
+                    # answer count (#2037, #2126).
                     turn.promised = False
+                    turn.held = []
                     rest += await self.look(turn, prompt, call)
                 if rest:
                     # One tool call a turn: the rest are left to the thread.
                     log(f"{len(rest)} more tool call(s) this turn: not made")
             if rest or (turn.promised and not turn.left):
-                turn.left = True
-                turn.fixed(await self.leave(text, unmade(rest)))
+                turn.hand(*await self.leave(text, unmade(rest)))
+            turn.finish()
             if not turn.kept:
                 return
             turn.queue.put_nowait(None)
@@ -1941,6 +1988,11 @@ class Talker:
         """Hand the request to the character's session, through the daemon
         (`talker.act`), with who said it as the transcript has them: what
         to say now (`talker.act.done`)."""
+        return (await self.handing(args, timeout, later))[0]
+
+    async def handing(self, args, timeout=ACT_WAIT_S, later=False):
+        """`act`, and whether the post went in: the session's answer is
+        coming."""
         who, name, text = self.turn or ({}, "", "")
         self.n_acts += 1
         aid = f"a{self.n_acts}"
@@ -1961,19 +2013,20 @@ class Talker:
         try:
             done = await asyncio.wait_for(fut, timeout)
         except asyncio.TimeoutError:
-            return ACT_FAILED
+            return ACT_FAILED, False
         finally:
             self.acts.pop(aid, None)
         if not done.get("ok"):
             log(f"a hand-off didn't go: {done.get('error')}")
-        return done.get("say") or ACT_FAILED
+        return done.get("say") or ACT_FAILED, bool(done.get("ok"))
 
     async def leave(self, request, reading="", timeout=ACT_WAIT_S):
         """`LATER`, kept (#2036): what it couldn't handle live, posted to
         the call's thread for the character's session to answer there, under
         the hand-off's owner rules. What to say now: `LATER` (the daemon's
-        words) once it's posted, else `ACT_FAILED`, never a false promise."""
-        return await self.act({"request": request, "reading": reading}, timeout, later=True)
+        words) once it's posted, else `ACT_FAILED`, never a false promise;
+        and whether it was posted."""
+        return await self.handing({"request": request, "reading": reading}, timeout, later=True)
 
     def act_done(self, msg):
         fut = self.acts.get(msg.get("id"))
@@ -2006,9 +2059,14 @@ class Talker:
                 turn.fixed(PRIVATE)
                 return []
             if not done.get("ok"):
+                # Left to the session, which can look further (#2126): the
+                # call hears "One sec." and then its answer, and "I couldn't
+                # find that." only when nothing is coming.
                 log(f"a read failed: {done.get('error')}")
                 waiting.cancel()
-                turn.add(READ_FAILED)
+                what = f"Read {call.get('tool')} {json.dumps(call.get('args') or {})}: it failed ({done.get('error') or 'no answer'})."
+                words, went = await self.leave((self.turn or ({}, "", ""))[2], what)
+                turn.hand(words if went else READ_FAILED, went)
                 return []
             n = len(turn.kept) - len(filled)
             again = self.llm.stream(self.found(prompt, call, done.get("text") or ""), None)
@@ -2018,10 +2076,10 @@ class Talker:
             # No tools are offered, so a `TOOL` line is one more call.
             calls = await turn.stream(text_tools(again))
             if len(turn.kept) - len(filled) == n and not calls:
-                # Nothing said, or only its promise: left to the thread.
+                # Nothing said, or only its promise or not finding it: left
+                # to the thread.
                 what = f"Read {call.get('tool')} {json.dumps(call.get('args') or {})}: it didn't answer it."
-                turn.left = True
-                turn.fixed(await self.leave((self.turn or ({}, "", ""))[2], what))
+                turn.hand(*await self.leave((self.turn or ({}, "", ""))[2], what))
             return calls
         finally:
             waiting.cancel()
@@ -2500,6 +2558,7 @@ def _tests():
 
         board = {"tool": "board_read", "args": {"board": "Voice calls"}, "id": "t1"}
         me = {"kind": "account", "id": "acc_a"}
+        asked = "Chief, what's in review on the board?"
 
         async def turn(llm, answer=None, after=0.0, filler=FILLER_S, posts=True):
             """A turn that reads, with the daemon answering `answer` after
@@ -2546,10 +2605,24 @@ def _tests():
         up, lines = await turn(llm, {"ok": True, "text": "Review: #2005"}, after=0.05, filler=0.01)
         assert lines == [f"{FILLER} Two rows are in review."], lines
 
-        # One that fails, or never comes: said so, with no second LLM call.
+        # One that fails, or never comes: left to the session, with no
+        # second LLM call (#2126). Aaron's calls heard "One sec. I couldn't
+        # find that." and then the session's answer (seq 238, 265, 268, a
+        # read_thread {} that failed after the filler): now "One sec." once.
         llm = Script([board])
         up, lines = await turn(llm, {"ok": False, "error": "not in your zone"})
-        assert lines == [READ_FAILED] and len(llm.calls) == 1, lines
+        assert lines == [LATER] and len(llm.calls) == 1, lines
+        left = [m for m in up if m["type"] == "talker.act"]
+        assert len(left) == 1 and left[0]["later"] and left[0]["request"] == asked, left
+        assert left[0]["reading"] == 'Read board_read {"board": "Voice calls"}: it failed (not in your zone).', left
+        thread = {"tool": "read_thread", "args": {}, "id": "t1"}
+        llm = Script([thread])
+        up, lines = await turn(llm, {"ok": False, "error": "it took more than 3000 ms"}, after=0.05, filler=0.01)
+        assert lines == [FILLER] and [m["type"] for m in up] == ["talker.read", "talker.act", "item"], (up, lines)
+        # Only when nothing is coming is it said.
+        llm = Script([board])
+        up, lines = await turn(llm, {"ok": False, "error": "not in your zone"}, posts=False)
+        assert lines == [READ_FAILED], lines
 
         # A private room's read (#2063): said so, no second LLM call, and
         # nothing handed off.
@@ -2564,7 +2637,6 @@ def _tests():
 
         # A second tool call in the turn isn't made: it's left to the thread,
         # posted (#2036) before it says so.
-        asked = "Chief, what's in review on the board?"
         act = {"tool": ACT, "args": {"request": "file it"}, "id": "t2"}
         llm = Script([board, act], ["SAY One row is in review."])
         up, lines = await turn(llm, {"ok": True, "text": "Review: #2005"})
@@ -2598,11 +2670,22 @@ def _tests():
         up, lines = await turn(llm, {"ok": True, "text": "x"}, after=0.05, filler=0.01)
         assert lines == [FILLER], "the filler, then a post: \"One sec.\" once (#2058)"
         assert [m["type"] for m in up].count("talker.act") == 1, up
-        # One that says it'll put it in the thread: posted, then said.
+        # One that says it'll put it in the thread: posted, then said, and
+        # its not finding it never is (#2126).
         llm = Script([board], ["SAY That's not on the board. ", "I'll put it in the thread for my session."])
         up, lines = await turn(llm, {"ok": True, "text": "x"})
         assert [m["type"] for m in up] == ["talker.read", "talker.act", "item"], up
-        assert lines == [f"That's not on the board. {LATER}"], lines
+        assert lines == [LATER], lines
+        # Aaron's calls (#2126, seq 244 and 268): what the read didn't have,
+        # said before the session's answer.
+        for said in [
+            "SAY The tech tree details for early carbon aren't in the issue I can read, so I can't yet say whether "
+            "hull plates are needed for the gantry drills. I'll put it in the thread.",
+            "SAY The lookup came back empty, so I don't have the scope cut's specifics yet.",
+        ]:
+            llm = Script([board], [said])
+            up, lines = await turn(llm, {"ok": True, "text": "x"})
+            assert lines == [LATER] and [m["type"] for m in up].count("talker.act") == 1, (said, up, lines)
         llm = Script([board], [""])
         up, lines = await turn(llm, {"ok": True, "text": "x"}, posts=False)
         assert lines == [ACT_FAILED], lines
@@ -2617,10 +2700,22 @@ def _tests():
         llm = Script(["SAY I don't have that. ", "I'll put it in the thread."])
         up, lines = await turn(llm, posts=False)
         assert lines == [f"I don't have that. {ACT_FAILED}"], (up, lines)
-        # A clause before the promise ends its sentence (real Haiku, #2058).
+        # Not finding it, then the promise (real Haiku, #2058): only "One
+        # sec.", since the session's answer follows (#2126).
         llm = Script(["SAY I don", "'t have churn numbers on hand, I'll", " put that in the thread."])
         up, lines = await turn(llm)
-        assert lines == ["I don't have churn numbers on hand. One sec."], lines
+        assert lines == [LATER], lines
+        llm = Script(["SAY I can't read the code from this call. ", "I'll put it in the thread."])
+        up, lines = await turn(llm)
+        assert lines == [LATER], lines
+        # With nothing handed on, it's said, in order, at the turn's end.
+        llm = Script(["SAY I don't have churn numbers. ", "Revenue was up in March, though."])
+        up, lines = await turn(llm)
+        assert lines == ["I don't have churn numbers. Revenue was up in March, though."], lines
+        # A read stands for it: it's not said when the read answers.
+        llm = Script(["SAY I don't have that on hand. ", board], ["SAY Two rows."])
+        up, lines = await turn(llm, {"ok": True, "text": "x"})
+        assert lines == ["Two rows."], lines
         # With a second tool call too: one post, not two.
         llm = Script(["SAY I'll put it in the thread. ", board, act], ["SAY Two rows."])
         up, lines = await turn(llm, {"ok": True, "text": "x"})
@@ -2634,7 +2729,7 @@ def _tests():
         llm = Script(["SAY Let me find out. ", board], ["SAY That's not there. ", "I'll get back to you on that."])
         up, lines = await turn(llm, {"ok": True, "text": "x"})
         assert [m["type"] for m in up] == ["talker.read", "talker.act", "item"] and up[1]["later"], up
-        assert lines == [f"That's not there. {LATER}"], lines
+        assert lines == [LATER], lines
         # A promise and an act: the act's post keeps it.
         llm = Script(["SAY I'll put it in the thread. ", act])
         up, lines = await turn(llm)
@@ -2659,6 +2754,18 @@ def _tests():
             "I'm going to flag it in the channel.", "I'll follow up on that after the call.", "I'll check and come back to you.",
         ]:
             assert PROMISE.search(s), s
+        # Not finding it (#2126), as Aaron's calls had it, and what isn't.
+        for s in [
+            "I couldn't find that.", "The lookup came back empty.", "I can't read the code from this call.",
+            "I can't yet say whether hull plates are needed.", "That's not on the board.", "That's not there.",
+            "The details aren't in the issue I can read.", "I don't have churn numbers on hand.", "No results for that.",
+        ]:
+            assert MISSING.search(s), s
+        for s in [
+            "Two rows are in review.", "The peninsulas are fingers of hot ground.", "That's not in scope for 0.3.0.",
+            "You don't have to merge it today.", "Nothing's waiting on you.", "Yes, I can hear you.",
+        ]:
+            assert not MISSING.search(s), s
         # What was read may say what the speaker said: that's no aside.
         llm = Script([board], ["SAY Aaron said it's ready."])
         up, lines = await turn(llm, {"ok": True, "text": "x"})
