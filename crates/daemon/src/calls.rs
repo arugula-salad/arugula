@@ -728,6 +728,7 @@ fn talker_start(
         "prefix": pack["prefix"],
         "tokens": pack["tokens"],
         "tools": pack["tools"],
+        "vocab": pack["vocab"],
         "llm": env("ARUGULA_TALKER_LLM"),
         "speaker": env("ARUGULA_TALKER_SPEAKER"),
         "claude": summary::claude().to_string_lossy(),

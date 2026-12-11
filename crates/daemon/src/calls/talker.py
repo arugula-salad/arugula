@@ -272,6 +272,19 @@ SAID_TO = {"lead": ["led", "lid", "lad"]}
 # character on the call is called by the one in its name too ("Chief of
 # staff" is "Chief", "Voice calls lead" is "Lead").
 SPOKEN = ("chief", "lead")
+# A short line that ends on a name no one on the call has ("Thanks, Eric.",
+# Aaron's polish call, #2149) is said to someone in the room: an aside
+# (`Gate.away`). Whisper writes a name after a comma with a capital, and an
+# everyday word without one; these are the capitalised words that aren't
+# names.
+AWAY = re.compile(r",\s*([A-Z][a-z']+)\s*[.!?]*\s*$")
+AWAY_WORDS = 6
+NOT_NAMES = {
+    "i", "ok", "okay", "yes", "no", "yeah", "please", "thanks", "sir", "everyone", "everybody", "guys", "all",
+    "today", "tomorrow", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+    "november", "december",
+}
 
 
 def log(*a):
@@ -554,6 +567,21 @@ class Gate:
             return True
         return i == 1 and (said[0] in OPENERS or said[0] in self.others)
 
+    def away(self, text):
+        """Why a short line is said to someone in the room, off the call
+        (#2149): it ends on a name that's no one's here ("Thanks, Eric."),
+        never the talker's, a person's or a character's on the call. Or
+        None."""
+        m = AWAY.search(text.strip())
+        if not m or len(words(text)) > AWAY_WORDS:
+            return None
+        w = tuple(words(m.group(1)))
+        if not w or w[0] in NOT_NAMES or w[0] in self.others or w in self.characters:
+            return None
+        if any(len(p) == 1 and near(w[0], p[0]) for p in self.phrases + self.loose):
+            return None
+        return f"said to {m.group(1)}, who isn't on the call"
+
     def elsewhere(self, text):
         """A line said by name to someone else on the call: opening
         "Aaron, …" or ending "…, Aaron." (#2031), or another character's
@@ -677,7 +705,8 @@ REPLY_FORM = (
 # Instead, on a call with only one person and the talker (#2094): every
 # turn is said to it, and NO is for one that needs no answer.
 REPLY_FORM_ALONE = (
-    "Only you and they are on the call, so they're talking to you, named or not. "
+    "Only you and they are on the call, so they're talking to you, named or not, "
+    "unless they're plainly speaking to someone in the room with them, which needs no answer. "
     f"Reply with one line: {SAY_LINE}, then what you say aloud; or NO when it needs no answer; "
     f"or a tool call. Only a {SAY_LINE} line is spoken. {FROM_FORM}"
 )
@@ -1940,21 +1969,25 @@ class Talker:
         others = {j for j in others if j[0] != "transcriber" and j != ("character", self.character)}
         return len(others) == 1 and next(iter(others))[0] == "account"
 
-    def hear_line(self, who, name, text, at=None):
+    def hear_line(self, who, name, text, at=None, aside=None):
         """A person's line, as the transcriber cut it: held, with what they
         say next, until they've been quiet for the turn's wait, then heard
         as one turn (`settle`). "If Jake is online, can you message him?"
         and "That he can try calls now." after a breath are one request. `at`
         is when the line started (ms since the epoch), when it's known: the
-        turn's first line's is the turn's (#2058)."""
+        turn's first line's is the turn's (#2058). `aside`: why the
+        transcriber thinks it wasn't said to the call (#2149)."""
         key = who.get("id", "")
         if key in self.ducking:  # a short "No." over it, but a line
             self.cut(key, "a line")
         h = self.holding.get(key)
         if h is None:
-            h = self.holding[key] = {"who": who, "name": name, "parts": [], "pushed": False, "at": self.now(), "began": at}
+            h = self.holding[key] = {
+                "who": who, "name": name, "parts": [], "asides": [], "pushed": False, "at": self.now(), "began": at,
+            }
             h["task"] = asyncio.ensure_future(self.settle(key))
         h["parts"].append(text)
+        h["asides"].append(aside)
         if self.eou is not None:
             asyncio.ensure_future(self.guess(h, self.last_said))
         # Push-to-ask counts for the turn if it was held for any line of it.
@@ -2001,12 +2034,17 @@ class Talker:
         held = self.now() - h["at"]
         chance = f", end chance {h['eou'][1]:.3f}" if "eou" in h else ""
         log(f"turn of {len(h['parts'])} line(s), held {held:.2f} s (wait {h.get('wait', 0):.1f} s{chance})")
-        await self.heard(h["who"], h["name"], " ".join(h["parts"]), h["pushed"], h["began"])
+        # An aside only when every line of it is one.
+        aside = h["asides"][0] if all(h["asides"]) else None
+        await self.heard(h["who"], h["name"], " ".join(h["parts"]), h["pushed"], h["began"], aside)
 
-    async def heard(self, who, name, text, pushed=False, at=None):
+    async def heard(self, who, name, text, pushed=False, at=None, aside=None):
         """A person's turn, as the transcriber wrote it: started at `at`
         (ms since the epoch), when it's known, so a follow-up counts from
-        there (#2058)."""
+        there (#2058). An aside (`aside`, the transcriber's, or `Gate.away`)
+        is answered only when it names the talker or is pushed: one on a
+        call alone with it, or in a follow-up's window, is in the call so
+        far, marked, and left (#2149)."""
         self.gate.met(name)
         self.last_said = None
         began = None if at is None else self.now() - max(0.0, (now_ms() - at) / 1000)
@@ -2016,8 +2054,15 @@ class Talker:
             why = "alone"
         else:
             why = self.gate.check(who.get("id", ""), text, began)
+        aside = aside or self.gate.away(text)
+        if aside and why == "alone":  # alone with it: named, or not for it
+            why = self.gate.check(who.get("id", ""), text, began)
+        if aside and why in ("alone", "follow", None):
+            log("an aside, left")  # never its words, nor a name in it
+            why = None
         if not why:
-            self.window.add(self.label(who, name), text)
+            label = self.label(who, name)
+            self.window.add(f"{label} (an aside: {aside})" if aside else label, text)
             return
         async with self.replying:
             await self.reply(who, name, text, why)
@@ -2505,6 +2550,27 @@ def _tests():
     assert ("lead",) not in other.characters
     assert other.check("a", "Lead, what's next?") == "name"
     assert other.check("a", "Voice calls lead, what's next?") is None
+
+    # A short line ending on someone not on the call is an aside (#2149).
+    g = Gate(["Chief of staff", "Chief"])
+    g.met("Aaron")
+    g.met("Jake Gaylor")
+    g.met_character("Voice calls lead")
+    assert g.away("Thanks, Eric.") == "said to Eric, who isn't on the call"
+    assert g.away("See you tomorrow, Maya!") and g.away("What was that, Eric?")
+    for line in [
+        "Thanks, Chief.",  # it
+        "Thanks, Cheif.",  # it, misheard
+        "Thanks, Jake.",  # someone on the call: `elsewhere`'s
+        "Okay, Lead.",  # another character
+        "Let's ship it, Monday.",
+        "Okay, I.",
+        "Thanks, eric.",  # no capital: an everyday word
+        "Well, I think the loader should move to the other side, Eric.",  # too long to be one
+        "Thanks Eric.",  # no comma: not said to anyone
+        "Are you gonna go for the wine?",
+    ]:
+        assert g.away(line) is None, line
 
     # Its own name is never said as a prefix (#2058).
     names = ["Chief of staff", "Chief of staff", "Chief"]
@@ -4314,6 +4380,33 @@ def _one_on_one_tests():
             await tick(DANGLING_WAIT_S - TURN_WAIT_S)
             await turn
             assert len(t.llm.prompts) == 5 and t.llm.prompts[-1].endswith(REPLY_FORM_ALONE)
+
+            # An aside (#2149), Aaron's polish call: said to someone in his
+            # room, it isn't answered alone with it, nor as a follow-up; it's
+            # in the call so far, marked. Named, or pushed, it's answered.
+            quiet = "12 dB quieter than they usually are"
+            clock[0] += FOLLOWUP_S + 1
+            await t.heard(me, "Aaron", "Are you gonna go for the wine?", aside=quiet)
+            assert len(t.llm.prompts) == 5, "an aside alone with it: left"
+            assert f'Aaron (your owner) (an aside: {quiet}): "Are you gonna go for the wine?"' in t.window.lines[-1]
+            await t.heard(me, "Aaron", "Thanks, Eric.")
+            assert len(t.llm.prompts) == 5, "said to someone not on the call"
+            assert "(an aside: said to Eric, who isn't on the call)" in t.window.lines[-1], t.window.lines[-1]
+            await t.heard(me, "Aaron", "Chief, did the export fix land?", aside=quiet)
+            assert len(t.llm.prompts) == 6, "named: answered, however quiet"
+            await t.heard(me, "Aaron", "Thanks, Eric.")
+            assert len(t.llm.prompts) == 6, "an aside in a follow-up's window: left"
+            t.gate.ptt("acc_a", "down")
+            await t.heard(me, "Aaron", "Thanks, Eric.", pushed=True)
+            assert len(t.llm.prompts) == 7, "pushed: answered"
+            t.gate.ptt("acc_a", "up")
+            # A turn of an aside and a line to the call is a turn to it.
+            clock[0] += FOLLOWUP_S + PTT_GRACE_S + 1
+            turn = t.hear_line(me, "Aaron", "Hold on.", aside=quiet)
+            t.hear_line(me, "Aaron", "Did the export fix land?")
+            await tick(TURN_WAIT_S + 0.1)
+            await turn
+            assert len(t.llm.prompts) == 8, "one line of it was to the call"
 
     asyncio.run(run())
 

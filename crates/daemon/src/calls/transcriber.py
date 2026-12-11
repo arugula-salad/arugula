@@ -28,10 +28,14 @@ happened on stdout. Logs go to stderr.
 
 Each participant's track is heard on its own (one listener per track):
 silero finds the turns (a line at each half-second pause), and Whisper
-`small.en` transcribes each, with the call's names as a hint (mlx-whisper
-on an Apple GPU, faster-whisper on a CPU elsewhere). Audio is kept in memory for one turn and never written.
+`small.en` transcribes each, with the call's names as its prompt: its
+people and characters, and once a talker is on, the names its pack read
+(`prompt`, #2149) (mlx-whisper on an Apple GPU, faster-whisper on a CPU
+elsewhere). Audio is kept in memory for one turn and never written.
 A person on two joins (a laptop and a phone, two tabs) is heard on each,
-and a turn of theirs is kept once (`repeat`, #2148).
+and a turn of theirs is kept once (`repeat`, #2148). A turn well under
+the speaker's own level is said to the talker as an aside (`aside`, #2149):
+kept in the transcript, never dropped.
 What Whisper makes of laughter and noise (#2061) is dropped before it's a
 line, by its own scores and the text's shape (`junk`), and logged without
 its words; so is a stock phrase it makes of a click ("thank you", #2093)
@@ -58,8 +62,8 @@ goes to stderr with the logs.
 A character's talker (#2002) is a mode of this worker (`talker.py`): one
 more consumer of each line, and a connection of its own to speak.
 `talker.start` {url, token (the character's), name, names, character,
-owner, voice, prefix (its pack, #2004), tools (its reads, #2005), llm,
-speaker} turns it on, at join or later, and `talker.stop` off; the
+owner, voice, prefix (its pack, #2004), tools (its reads, #2005), vocab
+(the call's names, #2149), llm, speaker} turns it on, at join or later, and `talker.stop` off; the
 transcript goes on either way. `talker.voice` {voice} (#2057) is its
 owner's new pick: its next line is in it. Its own track isn't transcribed: it writes
 its lines itself. It answers a person's whole turn, not each line: it
@@ -75,6 +79,7 @@ import asyncio
 import json
 import os
 import re
+import statistics
 import sys
 import time
 import zlib
@@ -136,10 +141,63 @@ PHRASE_QUIET_DB = -50.0  # its loudest 100 ms (said at -20 dB: -40)
 # join's microphone (#2148): a turn of theirs that shares more than this of
 # the shorter one with a turn of theirs already heard is that turn again.
 REPEAT_OVERLAP = 0.5
+# Whisper's prompt (#2149): the call's people and characters, then its own
+# names (the talker's pack's `vocab`), as many as fit. Whisper keeps at most
+# 223 tokens of a prompt, from its end, and leans on what's nearest the
+# audio, so the most wanted go last. Measured on mlx-whisper `small.en`,
+# eight `say` voices saying eight lines of Aaron's polish call: the names
+# right 88 of 128 times with the people alone, 123 with the board's names;
+# plain lines as well heard (word error 0.016, then 0.014); and noise and
+# silence made nothing, where the people alone made "Thank you.".
+PROMPT_CHARS = 480
+# Speech not meant for the call (#2149): a turn this much quieter than the
+# speaker's own lines is marked an aside for the talker, never dropped.
+# Whisper hears a side line as surely as one to the call (no_speech at most
+# 0.14, on `say` clips turned away, off-mic, and another voice across a
+# room at 15 and 25 dB under), and silero's confidence doesn't tell them
+# apart (0.59 to 0.80 for lines said near); the level does. 10 dB under is
+# past a turned head (about 6) and short of a voice across the room (15 and
+# more): the browser's gain control narrows it, so it errs towards a line.
+ASIDE_DB = 10.0
+ASIDE_AFTER = 3  # lines of theirs heard before their level is known
+ASIDE_KEEP = 20  # lines of theirs their level is the median of
 
 
 def _norm(text):
     return re.sub(r"[^a-z0-9']+", " ", text.lower()).strip()
+
+
+def prompt(names, vocab, most=PROMPT_CHARS):
+    """Whisper's prompt: `names` (the call's people and characters), then
+    `vocab`, each in the order most wanted first, as many as fit in `most`
+    characters, written most wanted last."""
+    kept, seen, size = [], set(), 0
+    for n in [*names, *vocab]:
+        key = _norm(n or "")
+        if not key or key in seen or size + len(n) + 2 > most:
+            continue
+        seen.add(key)
+        kept.append(n)
+        size += len(n) + 2
+    return ", ".join(reversed(kept)) + "." if kept else ""
+
+
+def echo(text, hint):
+    """Whether `text` is only the prompt's names, three or more of them,
+    said back: what Whisper makes of noise with a long prompt."""
+    names = {_norm(n) for n in hint.rstrip(".").split(", ")}
+    said = [_norm(p) for p in re.split(r"[,.;!?]", text)]
+    said = [s for s in said if s]
+    return len(said) >= 3 and all(s in names for s in said)
+
+
+def aside(levels, turn):
+    """Why a turn is an aside (#2149): its level so far under the speaker's
+    own, the median of `levels`, their last lines'; or None."""
+    if len(levels) < ASIDE_AFTER or (turn or {}).get("level_db") is None:
+        return None
+    under = statistics.median(levels) - turn["level_db"]
+    return f"{under:.0f} dB quieter than they usually are" if under >= ASIDE_DB else None
 
 
 def junk(seg, hint="", turn=None):
@@ -170,7 +228,7 @@ def junk(seg, hint="", turn=None):
     said = _norm(text)
     if not said:
         return "symbols"
-    if hint and said == _norm(hint) and "," in hint:  # the names it was given, back
+    if hint and ((said == _norm(hint) and "," in hint) or echo(text, hint)):  # the names it was given, back
         return "the hint"
     if PHRASE.fullmatch(said + " "):
         if nsp is not None and nsp > PHRASE_NO_SPEECH:
@@ -214,11 +272,18 @@ def heard(segs, hint="", turn=None):
 
 def measure(pcm, ev):
     """A turn as the VAD heard it, for `junk`: its speech, padding aside,
-    and its loudest 100 ms in dBFS."""
+    and its loudest 100 ms in dBFS; and for `aside`, its level: the mean
+    power of its 100 ms within 20 dB of the loudest, so pauses and padding
+    don't count."""
     w = SR // 10
     n = len(pcm) // w * w
-    rms = np.sqrt(np.mean(pcm[:n].reshape(-1, w) ** 2, axis=1)).max() if n else np.sqrt(np.mean(pcm**2))
-    return {"speech_s": float(ev.speech_duration), "loud_db": float(20 * np.log10(rms + 1e-9))}
+    if n:
+        db = 20 * np.log10(np.sqrt(np.mean(pcm[:n].reshape(-1, w) ** 2, axis=1)) + 1e-9)
+    else:
+        db = np.array([20 * np.log10(np.sqrt(np.mean(pcm**2)) + 1e-9)])
+    loud = db.max()
+    level = 10 * np.log10(np.mean(10 ** (db[db > loud - 20] / 10)))
+    return {"speech_s": float(ev.speech_duration), "loud_db": float(loud), "level_db": float(level)}
 
 
 def log(*a):
@@ -307,6 +372,8 @@ class Transcriber:
     def __init__(self, room: rtc.Room, stt: Stt, vad_model, hint, paused):
         self.room, self.stt, self.vad = room, stt, vad_model
         self.hint = list(hint)
+        self.vocab = []  # the call's own names, from a talker's pack (#2149)
+        self.levels = {}  # track sid to its last lines' levels: `aside`
         self.paused = paused
         self.listening = set()  # track sids: one listener each
         self.turns = asyncio.Queue()  # (who, name, pcm, at, end, track sid, measure), in the order they ended
@@ -318,11 +385,14 @@ class Transcriber:
         self.next_voice = None  # a `talker.voice` that came while it joined
 
     def names(self):
+        """Whisper's prompt (`prompt`): who's on the call, its characters,
+        then the call's own names. Made at each turn, so it follows who's
+        on."""
         names = list(self.hint)
         for p in self.room.remote_participants.values():
             if p.name and whose(p)["kind"] not in ("transcriber", "character") and p.name not in names:
                 names.append(p.name)
-        return ", ".join(names) + "." if names else ""
+        return prompt(names, self.vocab)
 
     def people(self):
         if self.talker:  # whom a line may be said to instead (#2031, #2144)
@@ -471,9 +541,17 @@ class Transcriber:
                 continue
             line = {"kind": "line", "speaker": who, "name": name, "text": text, "at": at, "end": end}
             say({"type": "item", "item": line})
+            # Kept in the transcript either way: only the talker is told.
+            levels = self.levels.setdefault(sid, [])  # a mic's own: two joins, two levels
+            off = aside(levels, turn)
+            if off:
+                log(f"an aside: {off}")
+            elif (turn or {}).get("level_db") is not None:
+                levels.append(turn["level_db"])
+                del levels[:-ASIDE_KEEP]
             if self.talker:  # held until the speaker's turn is over (#2059)
                 # From when it started, so a follow-up counts from there (#2058).
-                self.talker.hear_line(who, name, text, at=at)
+                self.talker.hear_line(who, name, text, at=at, aside=off)
             self.segment += 1
             try:
                 await self.room.local_participant.send_text(
@@ -514,6 +592,8 @@ class Transcriber:
         for n in [start.get("name"), *start.get("names", [])]:
             if n and n not in self.hint:
                 self.hint.append(n)
+        # The call's own names, from its pack: kept when it leaves (#2149).
+        self.vocab = [str(v) for v in start.get("vocab") or [] if v] or self.vocab
         self.talker = t
         self.people()
         say({"type": "talking", "llm": t.llm.name, "speaker": t.speaker.name if t.speaker else "none", "text_only": t.text_only})
@@ -738,6 +818,30 @@ def _tests():
     assert repeat(kept, aaron, 7000, 9500), "the whole, after its first part"
     assert not repeat(kept, aaron, 8600, 9500), "its second part"
     assert not repeat(kept, aaron, 9400, 11000), "a little overlap is the next turn"
+
+    # The prompt (#2149): who's on, then the call's names, most wanted
+    # last; a name twice is once; what doesn't fit is the least wanted.
+    on = ["alecraso", "Chief of staff", "Chief"]
+    vocab = ["Factorio mods", "Freight gantries", "Bradbury", "freight gantries", "loader tiers"]
+    assert prompt(on, vocab) == "loader tiers, Bradbury, Freight gantries, Factorio mods, Chief, Chief of staff, alecraso."
+    assert prompt([], []) == "" and prompt(["Aaron"], []) == "Aaron."
+    many = [f"Thing number {n}" for n in range(100)]
+    p = prompt(on, many)
+    assert len(p) <= PROMPT_CHARS and p.endswith("Thing number 0, Chief, Chief of staff, alecraso."), p
+    assert "Thing number 99" not in p
+    # Its names said back, three or more and nothing else, are noise.
+    long = prompt(on, vocab)
+    assert junk({"text": " Freight gantries, Bradbury, loader tiers."}, long) == "the hint"
+    assert junk({"text": " Freight gantries, Bradbury?"}, long) is None, "two: someone saying them"
+    assert junk({"text": " Freight gantries, Bradbury, loader tiers, they're all done."}, long) is None
+    assert junk({"text": " Freight gantries."}, long) is None
+
+    # An aside (#2149): well under the speaker's own level, once it's known.
+    usual = [-24.0, -26.5, -25.0]
+    assert aside(usual[:2], {"level_db": -45.0}) is None, "their level isn't known yet"
+    assert aside(usual, {"level_db": -31.0}) is None, "a turned head: a line"
+    assert aside(usual, {"level_db": -36.0}) == "11 dB quieter than they usually are"
+    assert aside(usual, {"loud_db": -50.0}) is None and aside(usual, None) is None, "no level: a line"
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["eou"]:

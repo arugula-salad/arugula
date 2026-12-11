@@ -135,7 +135,12 @@ impl TalkerSession for Session {
     }
 
     fn pack(&self) -> Value {
-        json!({ "prefix": self.pack.prefix, "tokens": self.pack.tokens, "tools": tools(self.talker.ask.is_lead()) })
+        json!({
+            "prefix": self.pack.prefix,
+            "tokens": self.pack.tokens,
+            "tools": tools(self.talker.ask.is_lead()),
+            "vocab": self.pack.vocab,
+        })
     }
 
     fn read<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value> {
