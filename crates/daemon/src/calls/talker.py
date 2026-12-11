@@ -51,7 +51,9 @@ aren't made. What it can't handle live (those, a read that didn't answer
 it, a question its LLM says it'll put in the thread: `PROMISE`) it leaves
 to the session the same way (#2036): a `talker.act` with `later`, posted as
 "not handled live", and only then says `LATER` ("One sec."), or
-`ACT_FAILED` if it couldn't (`Talker.leave`). The LLM's own promise is
+`ACT_FAILED` if it couldn't (`Talker.leave`). A hand-off slow to post
+(`ACT_WAIT_S`) gets "One sec." too, and `ACT_FAILED` only once the daemon
+says it didn't go in (#2129). The LLM's own promise is
 never said, nor is the thread (#2058: "just say one sec, then give me the
 answer"). A read that fails is left the same way (#2126), and the LLM's
 own "I couldn't find that" (`MISSING`) is held to the end of the turn and
@@ -120,8 +122,13 @@ PTT_TOPIC = "ptt"
 # The tool for a request the talker can't do by talking (#2006): the daemon
 # hands it to the character's session.
 ACT = "act"
-# How long the daemon has to post a hand-off.
+# How long the daemon has to post a hand-off before the call hears "One
+# sec." (`LATER`) without it (#2129): the post may still go in, and its
+# answer is said when it comes.
 ACT_WAIT_S = 8.0
+# How long a slow hand-off is still waited for, to say `ACT_FAILED` at a gap
+# if it didn't go in after all.
+ACT_LATE_S = 600.0
 # A read (#2005) that hasn't brought the answer's first words this soon
 # gets a filler, so the line isn't silent.
 FILLER_S = 0.7
@@ -2104,9 +2111,11 @@ class Talker:
         to say now (`talker.act.done`)."""
         return (await self.handing(args, timeout, later))[0]
 
-    async def handing(self, args, timeout=ACT_WAIT_S, later=False):
+    async def handing(self, args, timeout=ACT_WAIT_S, later=False, failed=ACT_FAILED):
         """`act`, and whether the post went in: the session's answer is
-        coming."""
+        coming. One slow to post (#2129) says `LATER` and counts as gone in:
+        it may well, and its answer is said when it comes; `failed` is said
+        at a gap only if it didn't (`Talker.late`)."""
         who, name, text = self.turn or ({}, "", "")
         self.n_acts += 1
         aid = f"a{self.n_acts}"
@@ -2125,22 +2134,43 @@ class Talker:
             ask["later"] = True
         self.out(ask)
         try:
-            done = await asyncio.wait_for(fut, timeout)
+            done = await asyncio.wait_for(asyncio.shield(fut), timeout)
         except asyncio.TimeoutError:
-            return ACT_FAILED, False
+            log(f"a hand-off is slow to post: {LATER!r} now, the rest when it's in")
+            asyncio.ensure_future(self.late(aid, fut, failed))
+            return LATER, True
+        self.acts.pop(aid, None)
+        if not done.get("ok"):
+            log(f"a hand-off didn't go: {done.get('error')}")
+            return failed, False
+        return done.get("say") or LATER, True
+
+    async def late(self, aid, fut, failed, wait=ACT_LATE_S):
+        """A hand-off past `ACT_WAIT_S`, after the call heard `LATER`: its
+        `talker.act.done`, when it comes. Gone in: the session's answer
+        follows as `talker.say`, and only the daemon's other words (its
+        session asleep, a proposal's card) are said, at a gap. Not gone in:
+        `failed`, at a gap, the only time it's said."""
+        try:
+            done = await asyncio.wait_for(fut, wait)
+        except asyncio.TimeoutError:
+            log("a hand-off never said whether it went in: nothing said")
+            return
         finally:
             self.acts.pop(aid, None)
         if not done.get("ok"):
             log(f"a hand-off didn't go: {done.get('error')}")
-        return done.get("say") or ACT_FAILED, bool(done.get("ok"))
+            await self.later(failed)
+        elif done.get("say") and done["say"] != LATER:
+            await self.later(done["say"])
 
-    async def leave(self, request, reading="", timeout=ACT_WAIT_S):
+    async def leave(self, request, reading="", timeout=ACT_WAIT_S, failed=ACT_FAILED):
         """`LATER`, kept (#2036): what it couldn't handle live, posted to
         the call's thread for the character's session to answer there, under
         the hand-off's owner rules. What to say now: `LATER` (the daemon's
         words) once it's posted, else `ACT_FAILED`, never a false promise;
         and whether it was posted."""
-        return await self.handing({"request": request, "reading": reading}, timeout, later=True)
+        return await self.handing({"request": request, "reading": reading}, timeout, later=True, failed=failed)
 
     def act_done(self, msg):
         fut = self.acts.get(msg.get("id"))
@@ -2179,8 +2209,7 @@ class Talker:
                 log(f"a read failed: {done.get('error')}")
                 waiting.cancel()
                 what = f"Read {call.get('tool')} {json.dumps(call.get('args') or {})}: it failed ({done.get('error') or 'no answer'})."
-                words, went = await self.leave((self.turn or ({}, "", ""))[2], what)
-                turn.hand(words if went else READ_FAILED, went)
+                turn.hand(*await self.leave((self.turn or ({}, "", ""))[2], what, failed=READ_FAILED))
                 return []
             n = len(turn.kept) - len(filled)
             # Its answer rests on what it found, or isn't said (#2125).
@@ -2635,10 +2664,16 @@ def _tests():
         await jake_turn
         assert said[-1]["item"]["text"] == "I'll put that to Aaron to confirm on a card.", said[-1]
 
-        # A daemon that doesn't answer: it says it couldn't.
-        assert await t.act({"request": "x"}, timeout=0.01) == ACT_FAILED
-        assert not t.acts
-        # One that answers without a line: the same.
+        # A daemon slow to post (#2129): "One sec.", never "I couldn't pass
+        # that on" while it may still go in. It's still waited for.
+        assert await t.act({"request": "x"}, timeout=0.01) == LATER
+        assert list(t.acts) == [said[-1]["id"]], t.acts
+        n = len(said)
+        t.act_done({"type": "talker.act.done", "id": said[-1]["id"], "ok": True, "say": LATER, "seq": 42})
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert not t.acts and len(said) == n, "gone in: the session's answer follows, nothing more now"
+        # One that answers without a line: it says it couldn't.
         task = asyncio.ensure_future(t.act({"request": "x"}))
         await asyncio.sleep(0)
         t.act_done({"type": "talker.act.done", "id": said[-1]["id"], "ok": False, "say": "", "error": "no talker is on"})
@@ -2675,6 +2710,43 @@ def _tests():
         clock[0] += 2
         assert await task is False
         assert said[-1]["item"]["text"] != "Never said."
+
+        # Aaron's call of 2026-12-10 (#2129): a hand-off slow to post heard
+        # "I couldn't pass that on just now.", and then its answer came. Now
+        # "One sec.", and the failure line only once it truly didn't go in,
+        # at a gap.
+        t2.stopped("acc_j")
+        clock[0] += 2
+        t2.turn = (jake, "Jake", "Chief, file that.")
+        assert await t2.handing({"request": "File that"}, timeout=0.01) == (LATER, True)
+        aid = said[-1]["id"]
+        n = len(said)
+        t2.act_done({"type": "talker.act.done", "id": aid, "ok": False, "say": ACT_FAILED, "error": "control is away"})
+        for _ in range(50):
+            await asyncio.sleep(0)
+        lines = [m["item"]["text"] for m in said[n:] if m.get("type") == "item"]
+        assert lines == [ACT_FAILED] and not t2.acts, lines
+        # Gone in late as a proposal: the daemon's own words, at a gap.
+        assert await t2.handing({"request": "File that"}, timeout=0.01) == (LATER, True)
+        n = len(said)
+        t2.act_done({"type": "talker.act.done", "id": said[-1]["id"], "ok": True, "say": "Checking with Aaron on a card.", "seq": 43})
+        for _ in range(50):
+            await asyncio.sleep(0)
+        lines = [m["item"]["text"] for m in said[n:] if m.get("type") == "item"]
+        assert lines == ["Checking with Aaron on a card."], lines
+        # One that never says: nothing, once it's given up on.
+        assert await t2.handing({"request": "File that"}, timeout=0.01) == (LATER, True)
+        n = len(said)
+        await t2.late("never", asyncio.get_running_loop().create_future(), ACT_FAILED, wait=0.01)
+        assert len(said) == n
+        # A failed read left to the session, which didn't go in either: what
+        # it couldn't find, never the hand-off's line.
+        task = asyncio.ensure_future(t2.leave("x", "y", failed=READ_FAILED))
+        await asyncio.sleep(0)
+        t2.act_done({"type": "talker.act.done", "id": said[-1]["id"], "ok": False, "say": ACT_FAILED, "error": "x"})
+        assert await task == (READ_FAILED, False)
+        for aid in list(t2.acts):
+            t2.act_done({"type": "talker.act.done", "id": aid, "ok": True, "say": LATER})
 
     asyncio.run(run())
     _worker_tests()

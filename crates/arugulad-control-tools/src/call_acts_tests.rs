@@ -224,8 +224,11 @@ impl Posts for Slow {
     }
 }
 
+/// Aaron's call of 2026-12-10 (#2129): a second request while the first
+/// was still posting heard "I couldn't pass that on just now.", and then
+/// the first's answer came. Now it waits its turn and goes in after it.
 #[tokio::test]
-async fn one_hand_off_at_a_time() {
+async fn a_second_hand_off_queues_behind_the_first() {
     let go = Arc::new(Notify::new());
     let slow = Slow(go.clone());
     let acts = Acts::new("dust", "m_dust");
@@ -233,13 +236,45 @@ async fn one_hand_off_at_a_time() {
     let first = acts.answer_with(&slow, &p, act("account", "acct_aaron", "Aaron"), true);
     let second = async {
         tokio::task::yield_now().await;
-        let d = acts.answer_with(&slow, &p, act("account", "acct_aaron", "Aaron"), true).await;
-        go.notify_one();
-        d
+        let mut a = act("account", "acct_aaron", "Aaron");
+        a.id = "a2".into();
+        acts.answer_with(&slow, &p, a, true).await
     };
-    let (first, second) = tokio::join!(first, second);
-    assert!(first.ok);
-    assert!(!second.ok && second.error.unwrap().contains("one at a time"));
+    let release = async {
+        // The first's post, then the second's (a spare permit is harmless).
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+            go.notify_one();
+        }
+    };
+    let (first, second, ()) = tokio::join!(first, second, release);
+    assert!(first.ok && first.id == "a1", "{first:?}");
+    assert!(second.ok && second.id == "a2" && second.error.is_none(), "{second:?}");
+    assert_eq!(second.say, SAY_HANDED);
+    assert_eq!(acts.posting.lock().await.len(), 2);
+}
+
+/// The guard (#2129) is against a loop, not a long call: a hand-off every
+/// 13 s for three hours never trips it, and 11 at once trip the 11th.
+#[tokio::test(start_paused = true)]
+async fn a_long_call_never_trips_the_hand_off_guard() {
+    let f = Fake::default();
+    let acts = Acts::new("dust", "m_dust");
+    let p = pack();
+    for i in 0..(3 * 60 * 60 / 13) {
+        let done = acts.answer_with(&f, &p, act("account", "acct_aaron", "Aaron"), true).await;
+        assert!(done.ok, "hand-off {i}: {done:?}");
+        tokio::time::advance(Duration::from_secs(13)).await;
+    }
+    tokio::time::advance(ACTS_EVERY).await;
+    for _ in 0..ACTS_MAX {
+        assert!(acts.answer_with(&f, &p, act("account", "acct_aaron", "Aaron"), true).await.ok);
+    }
+    let tripped = acts.answer_with(&f, &p, act("account", "acct_aaron", "Aaron"), true).await;
+    assert!(!tripped.ok && tripped.say == SAY_FAILED, "{tripped:?}");
+    assert!(tripped.error.unwrap().starts_with(&format!("{ACTS_MAX} hand-offs in 120 s")));
+    tokio::time::advance(ACTS_EVERY).await;
+    assert!(acts.answer_with(&f, &p, act("account", "acct_aaron", "Aaron"), true).await.ok, "the window moves on");
 }
 
 #[test]
