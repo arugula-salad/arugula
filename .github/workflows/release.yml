@@ -2,7 +2,8 @@
 # cut --lane daemon` records release/daemon's release of the tag's commit,
 # which must be green in the daemon's lane, before anything is built. Then
 # build Linux (x86_64, arm64, static) and macOS (arm64, and x86_64
-# cross-compiled for Intel Macs) binaries, and a zip of arugulad and arugula
+# cross-compiled for Intel Macs, signed with the Developer ID and notarized)
+# binaries, and a zip of arugulad and arugula
 # for Windows (install.ps1's), each with the tag's version and notes written
 # into its checkout (`scripts/release stamp`: no commit moves the version, and
 # the notes are in the tag's message, #707). `chant
@@ -143,9 +144,14 @@ jobs:
           retention-days: 7
           compression-level: 0
 
+  # The Mac binaries are signed with the Developer ID and notarized
+  # (`just dist`, scripts/macos-sign bin: #2156, #1303) with the app's
+  # Apple secrets, which are app-release's: that environment takes v* tags
+  # as well as app-v*.
   macos:
     needs: cut
     runs-on: [self-hosted, macos-arm64]
+    environment: app-release
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -157,6 +163,13 @@ jobs:
       - run: just build
       - run: just build-macos-x86_64
       - run: just dist
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-macos
