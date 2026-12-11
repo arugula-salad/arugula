@@ -390,7 +390,7 @@ test.describe("where you were", () => {
     await reset(page);
     const body = await fixturePage("./app-frame-page.tsx");
     // The daemon page's rail hands its Overview over as `/?to=projects`.
-    await page.route(/^https?:\/\/[^/]+\/(p\/.*|\?to=projects)?$/, (r) => r.fulfill({ contentType: "text/html", body }));
+    await page.route(/^https?:\/\/[^/]+\/(p\/.*|\?to=(projects|boards))?$/, (r) => r.fulfill({ contentType: "text/html", body }));
     // Several projects: the list.
     await page.goto("/?to=projects");
     await expect(page).toHaveURL(/^https?:\/\/[^/]+\/$/);
@@ -407,6 +407,11 @@ test.describe("where you were", () => {
     await page.reload();
     await expect(page.locator("[data-ov-title]")).toBeVisible();
     await expect(page.locator("[data-ov-intro]")).toHaveCount(0);
+    // Its other doors follow the same rule: Boards opens that project's.
+    await page.evaluate(() => localStorage.removeItem("arugula.platform-active-project"));
+    await page.goto("/?to=boards");
+    await expect(page).toHaveURL(/\/p\/prj_aaaa0001[^/]*\/boards$/);
+    await lit(page, "boards");
   });
 
   test("Machines marks the pane you had open last; it opens again, and a reload stays on it", async ({ page }) => {
