@@ -66,8 +66,11 @@ pub const ACT: &str = "act";
 /// [`ActDone`]'s `type`.
 pub const ACT_DONE: &str = "talker.act.done";
 
-/// The most of what was said that a hand-off quotes, in characters.
-const SAID_MAX: usize = 600;
+/// The most of what was said that a hand-off quotes, in characters: a whole
+/// held turn (the talker answers one at 30 s), so a question at its end
+/// reaches the session (#2146: Aaron's at 600 never did), and well inside
+/// a post's 8 KB.
+const SAID_MAX: usize = 3000;
 
 /// How many hand-offs a talker may make in any [`ACTS_EVERY`]: a loop's
 /// guard, far above what a person asks for, with no total for the call
