@@ -7,6 +7,7 @@
 
 package io.arugula.app
 
+import java.net.URI
 import java.net.URLEncoder
 
 /**
@@ -89,6 +90,73 @@ fun isPhone(widthDp: Float, heightDp: Float) = minOf(widthDp, heightDp) < 600f
 
 /** The web's Running, a project's: its Runs address, which the web moves there (Arugula #1483). */
 fun runningPath(project: String) = "/p/$project/runs"
+
+/**
+ * What marks a web page drawn (Arugula #2121): Settings' list, Running's
+ * machines, or the page saying it can't (signed out, an error). The app's
+ * skeleton stays over the web view until one is there, not until the first
+ * load ends: that comes before the platform page's sign-in hop.
+ */
+const val WEB_PAINTED = "[data-settings-page], [data-platform-machines], [data-platform-signed-out], .control-error"
+
+/**
+ * Whose sign-in the warm web view holds (Arugula #2121): only ever the app's
+ * session in use. Using it for another session drops what was kept (its
+ * view, the web view's cookies and the web session in them) first, and so
+ * does signing out: no account inherits another's.
+ */
+class WebKeep<T : Any>(private val drop: () -> Unit) {
+    var owner: T? = null
+        private set
+
+    /** [owner] is about to use it: anything kept for another goes first. */
+    fun use(owner: T) {
+        if (owner !== this.owner) end()
+        this.owner = owner
+    }
+
+    /** Signed out: nothing is kept. */
+    fun end() {
+        drop()
+        owner = null
+    }
+}
+
+/** Where the web's pages' web view is in signing in. */
+enum class WebSign {
+    OUT,
+
+    /** Asking control for a code. */
+    HANDING,
+
+    /** The code is posted, and the platform page is on its sign-in hop: no other load until a page is drawn. */
+    LANDING,
+    SIGNED_IN,
+}
+
+/** What a main-frame load in the web's pages' web view does. */
+enum class WebNav {
+    /** Control's or the platform's own: it loads in place. */
+    STAY,
+
+    /** Another site's: the browser. */
+    BROWSER,
+
+    /** The platform page's hop found no web session at control (it ended, or the web view's cookie went): a fresh hand-over instead of control's sign-in page. */
+    HAND_OVER_AGAIN,
+}
+
+fun webNav(to: String, control: String, hosts: Set<String>): WebNav {
+    val u = runCatching { URI(to) }.getOrNull() ?: return WebNav.BROWSER
+    if (u.scheme in listOf("about", "blob", "data")) return WebNav.STAY
+    val host = u.host ?: return WebNav.BROWSER
+    if (host !in hosts) return WebNav.BROWSER
+    if (host == control && u.rawFragment?.startsWith("platform-signin=") == true) return WebNav.HAND_OVER_AGAIN
+    return WebNav.STAY
+}
+
+/** A page's address once the web view is signed in: on the platform page, where the hand-over lands, else control's own site. */
+fun webPageUrl(path: String, platform: String?, control: String) = (platform ?: control).trimEnd('/') + path
 
 /** What the web view posts to `/auth/handoff`: the code (hex) and the page to land on. */
 fun handoffBody(code: String, to: String) = "code=$code&to=${URLEncoder.encode(to, "UTF-8")}"

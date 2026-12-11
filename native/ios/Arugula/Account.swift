@@ -3,7 +3,8 @@
 // the app's version and Sign out, as the web's avatar menu; the bell beside
 // it opens the Inbox (Inbox.swift). Settings is the web's page, in a web view
 // here: control hands the app's sign-in to it (`POST /api/handoff`, Arugula
-// #1420) for a web session of its own, which closing it ends. Send feedback
+// #1420) for a web session of its own, which signing out ends (one web
+// view for the app's run, Arugula #2121). Send feedback
 // goes to control's `POST /api/feedback` as the person signed in. Your
 // picture is control's (`/api/chat/avatar/{account}`), as the web shows it.
 
@@ -149,28 +150,28 @@ struct FeedbackSheet: View {
 /// Settings, the web's page, in a web view (Arugula #1420): the app asks
 /// control for a one-time code with its session, and the web view posts it,
 /// in the request's body, for a web session of its own and the page. Pages
-/// off control's and the platform's hosts open in the browser. Closing it
-/// ends that web session. An iPhone's More opens the web's Running in it too
-/// (Arugula #1928).
+/// off control's and the platform's hosts open in the browser. An iPhone's
+/// More opens the web's Running in it too (Arugula #1928). The web view is
+/// the app's one (WebPane), warm and signed in from More, and a skeleton
+/// shaped like Settings stands in until the page is drawn (Arugula #2121).
 struct SettingsScreen: View {
     let control: Control
     var page = WebPage.settings
     let close: () -> Void
-    @State private var start: SettingsWebView.Start?
-    @State private var problem: String?
-    @State private var loading = true
+    @ObservedObject private var pane = WebPane.shared
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         NavigationStack {
             ZStack {
-                if let start {
-                    SettingsWebView(start: start, problem: $problem, loading: $loading)
-                        .accessibilityIdentifier("settings-web")
+                WebPaneView(view: pane.view).accessibilityIdentifier("settings-web")
+                if let problem = pane.problem {
+                    Problem(message: problem)
+                } else if !pane.painted {
+                    SettingsSkeleton().transition(.opacity)
                 }
-                if loading && problem == nil { ProgressView().tint(Palette.accent) }
-                if let problem { Problem(message: problem) }
             }
+            .animation(.easeOut(duration: 0.15), value: pane.painted)
             .background(Palette.void)
             .navigationTitle(page.title)
             .navigationBarTitleDisplayMode(.inline)
@@ -180,77 +181,207 @@ struct SettingsScreen: View {
                 }
             }
         }
-        .task { await begin() }
-    }
-
-    private func begin() async {
-        guard let base = control.url.flatMap({ URL(string: $0.trimmingCharacters(in: CharacterSet(charactersIn: "/"))) }),
-            let host = base.host()
-        else {
-            problem = "This app isn't signed in."
-            return
-        }
-        async let platform = Platform.origin(control)
-        do {
-            let got = try await control.call("POST", "/api/handoff", body: [:])
-            guard let code = (try? JSONSerialization.jsonObject(with: got) as? [String: Any])?["code"] as? String else {
-                problem = "Control didn't hand the sign-in over."
-                return
-            }
-            var request = URLRequest(url: base.appending(path: "auth/handoff"))
-            request.httpMethod = "POST"
-            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-            request.httpBody = Data(handoffBody(code: code, to: page.path).utf8)
-            start = .init(request: request, control: host, hosts: Set([host, await platform?.host()].compactMap { $0 }))
-        } catch {
-            loading = false
-            problem = describe(error)
-        }
+        .onAppear { pane.open(control, page: page) }
+        .onDisappear { pane.leave() }
     }
 }
 
-/// The web's Settings (or Running) in a WKWebView, from the hand-over's request.
-struct SettingsWebView: UIViewRepresentable {
-    struct Start {
-        /// The hand-over: `POST /auth/handoff`, the code in its body.
-        let request: URLRequest
-        /// Control's host, where the web session's cookie is.
-        let control: String
-        /// Where the page may go in here: control's host and the platform's.
-        let hosts: Set<String>
+/// The web's pages' one web view (Arugula #2121): made and signed in when
+/// More opens, before a tap, and kept for the app's run, so opening Settings
+/// again is a move within a signed-in page whose app shell is in the HTTP
+/// cache. Its store is in memory, the app run's: nothing of it reaches the
+/// disk. It hands over again only when its web session is gone. Signing
+/// out, or another sign-in, ends that web session at control, as signing
+/// out there would.
+@MainActor
+final class WebPane: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
+    static let shared = WebPane()
+
+    @Published private(set) var view: WKWebView?
+    /// The page a screen wants is drawn (`webPainted`), or waiting longer
+    /// would show nothing more.
+    @Published private(set) var painted = false
+    @Published private(set) var problem: String?
+    private var store = WKWebsiteDataStore.nonPersistent()
+    private lazy var keep = WebKeep<Control> { [unowned self] in self.reset() }
+    private var control: Control? { keep.owner }
+    private var base: URL?
+    /// Control's host, where the web session's cookie is.
+    private var controlHost = ""
+    /// Where the page may go in here: control's host and the platform's.
+    private var hosts: Set<String> = []
+    private var platform: URL?
+    private var sign = WebSign.out
+    private var handing: Task<Void, Never>?
+    /// The page a screen shows, while one does.
+    private var want: String?
+    /// A load `go` started hasn't committed: the page there is the last one.
+    private var moving = false
+    private var watching: Task<Void, Never>?
+    private var watchId = 0
+    /// This open has handed over again once already.
+    private var again = false
+
+    /// Make the web view and sign it in, for `page`, unless it is already.
+    func warm(_ control: Control, page: WebPage = .settings) {
+        keep.use(control)
+        if view == nil { view = make() }
+        if sign == .out {
+            sign = .handing
+            let to = want ?? page.path
+            handing = Task { await handOver(to: to) }
+        }
+        if watching == nil { watch() }
     }
 
-    let start: Start
-    @Binding var problem: String?
-    @Binding var loading: Bool
+    /// A screen shows `page`.
+    func open(_ control: Control, page: WebPage) {
+        want = page.path
+        problem = nil
+        painted = false
+        again = false
+        warm(control, page: page)
+        go()
+        watch()
+    }
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    /// The screen has closed: the view stays, signed in, for the next.
+    func leave() {
+        want = nil
+    }
 
-    func makeUIView(context: Context) -> WKWebView {
+    /// Signed out, or signed in as another: the web session ends at control,
+    /// and the view and its store go.
+    func end() { keep.end() }
+
+    private func reset() {
+        handing?.cancel()
+        handing = nil
+        watching?.cancel()
+        watching = nil
+        if let view {
+            view.stopLoading()
+            view.removeFromSuperview()
+            Self.signOut(store, host: controlHost, stored: SessionStore.load())
+        }
+        view = nil
+        store = .nonPersistent()
+        base = nil
+        platform = nil
+        hosts = []
+        controlHost = ""
+        sign = .out
+        moving = false
+        want = nil
+        painted = false
+        problem = nil
+    }
+
+    private func make() -> WKWebView {
         let config = WKWebViewConfiguration()
-        // Its own store, gone with the view, as a Doc's is.
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = store
         let view = WKWebView(frame: .zero, configuration: config)
-        view.navigationDelegate = context.coordinator
-        view.uiDelegate = context.coordinator
+        view.navigationDelegate = self
+        view.uiDelegate = self
         view.isOpaque = false
         view.backgroundColor = UIColor(Palette.void)
         view.scrollView.backgroundColor = UIColor(Palette.void)
+        view.translatesAutoresizingMaskIntoConstraints = false
         #if DEBUG
             view.isInspectable = true
         #endif
-        view.load(start.request)
         return view
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) { context.coordinator.parent = self }
+    /// `POST /api/handoff` with the app's session, then the web view posts
+    /// the code, in the request's body, to `/auth/handoff`.
+    private func handOver(to path: String) async {
+        defer { if !Task.isCancelled { handing = nil } }
+        guard let control,
+            let base = control.url.flatMap({ URL(string: $0.trimmingCharacters(in: CharacterSet(charactersIn: "/"))) }),
+            let host = base.host()
+        else {
+            sign = .out
+            return fail("This app isn't signed in.")
+        }
+        async let origin = Platform.origin(control)
+        do {
+            let got = try await control.call("POST", "/api/handoff", body: [:])
+            guard let code = (try? JSONSerialization.jsonObject(with: got) as? [String: Any])?["code"] as? String else {
+                sign = .out
+                return fail("Control didn't hand the sign-in over.")
+            }
+            let platform = await origin
+            guard !Task.isCancelled, control === self.control, let view else { return }
+            self.base = base
+            self.platform = platform
+            controlHost = host
+            hosts = Set([host, platform?.host()].compactMap { $0 })
+            var request = URLRequest(url: base.appending(path: "auth/handoff"))
+            request.httpMethod = "POST"
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data(handoffBody(code: code, to: want ?? path).utf8)
+            sign = .landing
+            view.load(request)
+        } catch {
+            if Task.isCancelled { return }
+            sign = .out
+            fail(describe(error))
+        }
+    }
 
-    /// Closed: the web session ends at control, as signing out there would.
-    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
-        let host = coordinator.parent.start.control
-        view.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
-            guard let stored = SessionStore.load(),
-                var v = try? JSONSerialization.jsonObject(with: Data(stored.utf8)) as? [String: Any],
+    /// Signed in: the page wanted, unless it's the one there. Never while
+    /// the hand-over is landing: a load then would cut the platform page's
+    /// sign-in hop short.
+    private func go() {
+        guard sign == .signedIn, let view, let want, let base, let url = webPageURL(want, platform: platform, control: base) else { return }
+        if view.url?.host() != url.host() || view.url?.path() != want {
+            moving = true
+            view.load(URLRequest(url: url))
+        }
+    }
+
+    /// Ask the page whether it's drawn (`webPainted`): the first time after
+    /// the hand-over, it's signed in (its hop is done); while a screen
+    /// waits, its page is there. A screen waits 20 s at most, then sees
+    /// whatever the web view shows; a hand-over nobody waits on, a minute.
+    private func watch() {
+        watching?.cancel()
+        watchId += 1
+        let id = watchId
+        watching = Task {
+            let started = Date.now
+            while !Task.isCancelled, view != nil, sign != .out, sign != .signedIn || (want != nil && !painted) {
+                let waited = Date.now.timeIntervalSince(started)
+                if sign == .landing || sign == .signedIn, !moving, let view,
+                    (try? await view.evaluateJavaScript("document.querySelector('\(webPainted)') !== null")) as? Bool == true
+                {
+                    if sign == .landing {
+                        sign = .signedIn
+                        go()
+                    }
+                    if sign == .signedIn, !moving, want != nil { painted = true }
+                } else if want != nil, waited > 20 {
+                    painted = true
+                } else if want == nil, waited > 60 {
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(120))
+            }
+            if id == watchId { watching = nil }
+        }
+    }
+
+    private func fail(_ message: String) {
+        problem = message
+    }
+
+    /// The web session ends at control, as signing out there would: its
+    /// cookie, from the web view's store, in the app's stored sign-in.
+    private static func signOut(_ store: WKWebsiteDataStore, host: String, stored: String?) {
+        guard !host.isEmpty, let stored else { return }
+        store.httpCookieStore.getAllCookies { cookies in
+            guard var v = try? JSONSerialization.jsonObject(with: Data(stored.utf8)) as? [String: Any],
                 let mine = v["cookie"] as? String, let name = mine.split(separator: "=").first.map(String.init),
                 let web = cookies.first(where: { $0.name == name && ($0.domain == host || $0.domain == ".\(host)") }),
                 "\(name)=\(web.value)" != mine
@@ -263,38 +394,118 @@ struct SettingsWebView: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-        var parent: SettingsWebView
-        init(_ parent: SettingsWebView) { self.parent = parent }
-
-        func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-            guard let to = action.request.url else { return .cancel }
-            let main = action.targetFrame?.isMainFrame ?? true
-            if !main || to.scheme == "about" || to.scheme == "blob" || to.scheme == "data" { return .allow }
-            if let host = to.host(), parent.start.hosts.contains(host) { return .allow }
-            await MainActor.run { UIApplication.shared.open(to) }
+    func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard let to = action.request.url else { return .cancel }
+        if !(action.targetFrame?.isMainFrame ?? true) { return .allow }
+        switch webNav(to, control: controlHost, hosts: hosts) {
+        case .stay:
+            return .allow
+        case .browser:
+            UIApplication.shared.open(to, options: [:], completionHandler: nil)
+            return .cancel
+        case .handOverAgain:
+            // A fresh view, as the first time: this one's page has just
+            // tried its hop, and wouldn't try again for a while.
+            if again {
+                sign = .out
+                fail("Settings couldn't sign in. Close it and open it again.")
+            } else if let control {
+                let wanted = want
+                end()
+                want = wanted
+                again = true
+                warm(control)
+            }
             return .cancel
         }
+    }
 
-        func webView(_ view: WKWebView, didFinish _: WKNavigation!) { parent.loading = false }
+    func webView(_ view: WKWebView, didCommit _: WKNavigation!) { moving = false }
 
-        func webView(_ view: WKWebView, didFail _: WKNavigation!, withError e: Error) { failed(e) }
-        func webView(_ view: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError e: Error) { failed(e) }
+    func webView(_ view: WKWebView, didFail _: WKNavigation!, withError e: Error) { failed(e) }
+    func webView(_ view: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError e: Error) { failed(e) }
 
-        private func failed(_ e: Error) {
-            if (e as NSError).code == NSURLErrorCancelled { return }
-            parent.loading = false
-            parent.problem = e.localizedDescription
+    private func failed(_ e: Error) {
+        if (e as NSError).code == NSURLErrorCancelled { return }
+        moving = false
+        // The hand-over didn't land: the next open hands over again.
+        if sign == .landing { sign = .out }
+        fail(e.localizedDescription)
+    }
+
+    /// `window.open`: the browser.
+    func webView(_ view: WKWebView, createWebViewWith _: WKWebViewConfiguration, for action: WKNavigationAction,
+        windowFeatures _: WKWindowFeatures) -> WKWebView?
+    {
+        if let u = action.request.url { UIApplication.shared.open(u) }
+        return nil
+    }
+
+    func webViewWebContentProcessDidTerminate(_ view: WKWebView) { view.reload() }
+}
+
+/// WebPane's web view, in whichever screen shows it.
+struct WebPaneView: UIViewRepresentable {
+    let view: WKWebView?
+
+    func makeUIView(context: Context) -> UIView {
+        let box = UIView()
+        box.backgroundColor = UIColor(Palette.void)
+        return box
+    }
+
+    func updateUIView(_ box: UIView, context: Context) {
+        guard let view, view.superview !== box else { return }
+        view.removeFromSuperview()
+        box.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            view.topAnchor.constraint(equalTo: box.topAnchor),
+            view.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+        ])
+    }
+}
+
+/// What stands in for the web's Settings until it's drawn (Arugula #2121):
+/// its scopes' tabs and its rows, in the app's colors, breathing.
+struct SettingsSkeleton: View {
+    private static let rows: [(CGFloat, CGFloat)] = [(120, 170), (150, 120), (96, 190), (132, 140), (110, 160), (140, 110), (100, 150)]
+    @State private var faint = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                ForEach(0..<3, id: \.self) { _ in bar(64, 28, radius: 14) }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            ForEach(Self.rows.indices, id: \.self) { i in
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        bar(Self.rows[i].0, 14)
+                        bar(Self.rows[i].1, 10)
+                    }
+                    Spacer()
+                    bar(8, 14, radius: 2)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                Rectangle().fill(Palette.raised).frame(height: 0.5).padding(.leading, 16)
+            }
+            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Palette.void)
+        .opacity(faint ? 0.55 : 1)
+        .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: faint)
+        .onAppear { faint = true }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading")
+        .accessibilityIdentifier("settings-skeleton")
+    }
 
-        /// `window.open`: the browser.
-        func webView(_ view: WKWebView, createWebViewWith _: WKWebViewConfiguration, for action: WKNavigationAction,
-            windowFeatures _: WKWindowFeatures) -> WKWebView?
-        {
-            if let u = action.request.url { UIApplication.shared.open(u) }
-            return nil
-        }
-
-        func webViewWebContentProcessDidTerminate(_ view: WKWebView) { view.reload() }
+    private func bar(_ width: CGFloat, _ height: CGFloat, radius: CGFloat = 4) -> some View {
+        RoundedRectangle(cornerRadius: radius).fill(Palette.raised).frame(width: width, height: height)
     }
 }

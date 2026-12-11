@@ -68,4 +68,33 @@ func checkPlaces() {
     checkPlace(handoffBody(code: "ab12", to: "/settings") == "code=ab12&to=%2Fsettings", "Settings' hand-over is as before")
     checkPlace(handoffBody(code: "ab12", to: runningPath(project: "prj_3e5d")) == "code=ab12&to=%2Fp%2Fprj_3e5d%2Fruns", "Running's hand-over")
     checkPlace(handoffBody(code: "c", to: "/a b?x=1&y") == "code=c&to=%2Fa%20b%3Fx%3D1%26y", "a path's & and = don't split the form")
+
+    // The warm web view (Arugula #2121): where its loads go, and where a
+    // page is once it's signed in.
+    let hosts: Set<String> = ["control.arugula.io", "app.arugula.io"]
+    func nav(_ s: String) -> WebNav { webNav(URL(string: s)!, control: "control.arugula.io", hosts: hosts) }
+    checkPlace(nav("https://app.arugula.io/settings") == .stay, "the platform page loads in place")
+    checkPlace(nav("https://control.arugula.io/signin/platform?return=x") == .stay, "the platform page's hop through control does too")
+    checkPlace(nav("https://control.arugula.io/#platform-signin=abc") == .handOverAgain, "control's sign-in page means a fresh hand-over")
+    checkPlace(nav("https://app.arugula.io/#platform-signin=abc") == .stay, "only control's host signs in")
+    checkPlace(nav("https://github.com/arugula-salad") == .browser, "another site opens in the browser")
+    checkPlace(nav("about:blank") == .stay && nav("blob:https://app.arugula.io/1") == .stay, "about: and blob: stay")
+    let control = URL(string: "https://control.arugula.io")!
+    checkPlace(webPageURL("/settings", platform: URL(string: "https://app.arugula.io/"), control: control)?.absoluteString == "https://app.arugula.io/settings", "a page is on the platform page")
+    checkPlace(webPageURL("/p/prj_1/runs", platform: nil, control: control)?.absoluteString == "https://control.arugula.io/p/prj_1/runs", "else on control's own site")
+    // Whose it is: the same session keeps it; another, or signing out, drops it.
+    final class Session {}
+    var drops = 0
+    let keep = WebKeep<Session> { drops += 1 }
+    let ada = Session(), bea = Session()
+    keep.use(ada)
+    let first = drops
+    keep.use(ada)
+    checkPlace(drops == first && keep.owner === ada, "the same session keeps the warm view")
+    keep.use(bea)
+    checkPlace(drops == first + 1 && keep.owner === bea, "another account's sign-in drops it first")
+    keep.end()
+    checkPlace(drops == first + 2 && keep.owner == nil, "signing out drops it")
+
+    checkPlace(webPainted.contains("[data-settings-page]") && webPainted.contains("[data-platform-machines]"), "Settings and Running each have a mark of being drawn")
 }

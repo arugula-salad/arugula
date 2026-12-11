@@ -115,6 +115,8 @@ struct HomeView: View {
                 if let t = item.tab { tab = t } else { picked = item.page(project: scope.current?.id) }
                 more = false
             }
+            // Settings' web view warms and signs in while More is open (Arugula #2121).
+            .onAppear { WebPane.shared.warm(control) }
         }
         .fullScreenCover(item: $web) { page in
             SettingsScreen(control: control, page: page) { web = nil }
