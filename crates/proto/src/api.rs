@@ -24,6 +24,7 @@
 //! | POST | `/api/panes/N/close` | | `Empty` (its output stays in history) |
 //! | POST | `/api/blocks` | `OpenRequest` | `OpenResponse`: `{"block": N}` |
 //! | POST | `/api/conversations/open` | `OpenConversationRequest` | `OpenConversationResponse`: a Claude Code conversation as an agent block (M33) |
+//! | POST | `/api/conversations/view` | `ConversationsViewRequest` | `ConversationsView`: Your work folded, and the folders hidden from it (Arugula #2135; the owner's) |
 //! | POST | `/api/conversations/continue` | `ContinueConversationRequest` | `ContinueConversationResponse`: a Claude Code or Codex conversation going on in a terminal pane, `claude --resume` or `codex resume`; `move_here` stops one running in another terminal first |
 //! | GET | `/api/blocks/N` | | `Described`: `{info, state}`, `describe` |
 //! | POST | `/api/blocks/N/call/METHOD` | JSON args | the method's answer |
@@ -1906,6 +1907,43 @@ pub struct ConversationList {
     /// How many there are, before `limit`.
     #[serde(default)]
     pub total: usize,
+    /// The owner folded Your work to one line (Arugula #2135). Always
+    /// sent, so a page knows this daemon keeps it: one before had neither.
+    #[serde(default)]
+    pub folded: bool,
+    /// The folders the owner hid from Your work, by path (Arugula #2135).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
+    pub hidden: Vec<String>,
+}
+
+/// `POST /api/conversations/view` (Arugula #2135): how the owner keeps Your
+/// work on this machine, for every browser, phone and app that reaches it.
+/// Each field left out stays as it was.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(optional_fields = nullable))]
+pub struct ConversationsViewRequest {
+    /// Fold Your work to one line, or open it.
+    #[serde(default)]
+    pub folded: Option<bool>,
+    /// Hide this folder.
+    #[serde(default)]
+    pub hide: Option<String>,
+    /// Show this hidden folder again.
+    #[serde(default)]
+    pub show: Option<String>,
+}
+
+/// How the owner keeps Your work on this machine, as it is now.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ConversationsView {
+    #[serde(default)]
+    pub folded: bool,
+    /// Hidden folders, in the order they were hidden.
+    #[serde(default)]
+    pub hidden: Vec<String>,
 }
 
 /// A conversation as the daemon's index has it (its own record, kept as
@@ -3012,10 +3050,17 @@ mod wire {
             ConversationRow { conversation: c.clone(), block: None },
         ];
         same(
-            &ConversationList { conversations: rows, total: 7 },
-            json!({ "conversations": [with(Some(3)), with(None)], "total": 7 }),
+            &ConversationList { conversations: rows, total: 7, folded: false, hidden: vec![] },
+            json!({ "conversations": [with(Some(3)), with(None)], "total": 7, "folded": false }),
         );
-        same(&ConversationList { conversations: vec![], total: 0 }, json!({ "conversations": [], "total": 0 }));
+        same(
+            &ConversationList { conversations: vec![], total: 0, folded: false, hidden: vec![] },
+            json!({ "conversations": [], "total": 0, "folded": false }),
+        );
+        same(
+            &ConversationList { conversations: vec![], total: 0, folded: true, hidden: vec!["/src/a".into()] },
+            json!({ "conversations": [], "total": 0, "folded": true, "hidden": ["/src/a"] }),
+        );
         let back: ConversationRow = serde_json::from_value(with(Some(3))).unwrap();
         assert_eq!((back.block, &back.conversation), (Some(3), &c));
 

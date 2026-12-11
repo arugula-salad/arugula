@@ -187,6 +187,8 @@ impl Request for crate::api::OpenConversationRequest {}
 
 impl Request for crate::api::ContinueConversationRequest {}
 
+impl Request for crate::api::ConversationsViewRequest {}
+
 impl Request for crate::api::DocOpenRequest {}
 
 impl Request for crate::api::DocShareRequest {}
@@ -345,6 +347,7 @@ macro_rules! every_op {
         $m!($crate::op::ops::ConversationsList);
         $m!($crate::op::ops::ConversationOpen);
         $m!($crate::op::ops::ConversationContinue);
+        $m!($crate::op::ops::ConversationsViewSet);
         $m!($crate::op::ops::PaneSessionSignal);
         $m!($crate::op::ops::ConversationSessionSignal);
         $m!($crate::op::ops::PaneConversationOf);
@@ -411,17 +414,17 @@ pub mod ops {
         api::{
             AccessView, AclSetRequest, AcpAgent, AcpAgents, Adapters, AgentCan, AgentsInventory, AskAnswer, AskRequest,
             AttentionRequest, ContinueConversationRequest, ContinueConversationResponse, ConversationList,
-            ConversationsQuery, DetectionAnswer, DocAsset, DocContent, DocLinkUrl, DocMoveRequest, DocMoved,
-            DocOpenRequest, DocOpened, DocPreview, DocRow, DocShareRequest, DocTeams, DriverEntry, Empty, FollowUpAck,
-            FollowUpRequest, FollowedUp, FollowerLinkRequest, GuestInvite, GuestInviteRequest, IdeDiffs,
-            IdeDiffsRequest, IdeInfo, IdeMentionRequest, IdeMentioned, InboxAnswer, InstallAdapterRequest,
-            InviteRequest, Invited, KeysRequest, LinkRequest, LinksQuery, McpTokenRequest, MentionsRequest,
-            MouseRequest, NotifyPref, NotifyRequest, NvimBlockOpened, NvimBlockRequest, NvimHelpRequest,
-            NvimOpenRequest, NvimOpened, NvimPluginCopies, NvimPluginInstalled, NvimPluginRemoved, NvimTheme,
-            NvimThemed, OpenConversationRequest, OpenConversationResponse, PaneConversation, PaneConversationQuery,
-            PaneDiff, PaneSummary, PermitAnswer, PermitRequest, Ports, PortsQuery, Process, PromptRequest,
-            PromptResult, PushKey, PushSubscriptions, Rules, RunResponse, SendRequest, SessionLink, Share,
-            ShareRequest, ShellEnv, SigninLink, StudioApps, StudioLoggedIn, StudioLoginRequest, StudioStatus,
+            ConversationsQuery, ConversationsView, ConversationsViewRequest, DetectionAnswer, DocAsset, DocContent,
+            DocLinkUrl, DocMoveRequest, DocMoved, DocOpenRequest, DocOpened, DocPreview, DocRow, DocShareRequest,
+            DocTeams, DriverEntry, Empty, FollowUpAck, FollowUpRequest, FollowedUp, FollowerLinkRequest, GuestInvite,
+            GuestInviteRequest, IdeDiffs, IdeDiffsRequest, IdeInfo, IdeMentionRequest, IdeMentioned, InboxAnswer,
+            InstallAdapterRequest, InviteRequest, Invited, KeysRequest, LinkRequest, LinksQuery, McpTokenRequest,
+            MentionsRequest, MouseRequest, NotifyPref, NotifyRequest, NvimBlockOpened, NvimBlockRequest,
+            NvimHelpRequest, NvimOpenRequest, NvimOpened, NvimPluginCopies, NvimPluginInstalled, NvimPluginRemoved,
+            NvimTheme, NvimThemed, OpenConversationRequest, OpenConversationResponse, PaneConversation,
+            PaneConversationQuery, PaneDiff, PaneSummary, PermitAnswer, PermitRequest, Ports, PortsQuery, Process,
+            PromptRequest, PromptResult, PushKey, PushSubscriptions, Rules, RunResponse, SendRequest, SessionLink,
+            Share, ShareRequest, ShellEnv, SigninLink, StudioApps, StudioLoggedIn, StudioLoginRequest, StudioStatus,
             Subscription, TeamPins, TeamPinsRequest, TokenInfo, WaitRequest, WaitResult, WithdrawRequest,
         },
         feedback::{FeedbackSendRequest, FeedbackSent},
@@ -1459,6 +1462,22 @@ pub mod ops {
         type Path = ();
         type Req = ContinueConversationRequest;
         type Res = ContinueConversationResponse;
+    }
+
+    /// `POST /api/conversations/view` (Arugula #2135): Your work folded to
+    /// one line or opened, a folder hidden from it or shown again. Kept on
+    /// this machine for its owner, so every browser, phone and app that
+    /// reaches it sees the same; `conversations.list` answers it too.
+    pub struct ConversationsViewSet;
+
+    impl Op for ConversationsViewSet {
+        const NAME: &'static str = "conversations.view";
+        const METHOD: Method = Method::Post;
+        const PATH: &'static str = "/api/conversations/view";
+        const ACCESS: Access = Access::Owner;
+        type Path = ();
+        type Req = ConversationsViewRequest;
+        type Res = ConversationsView;
     }
 
     /// `GET /api/machines`: the machines panes run on (`arugula machines`).

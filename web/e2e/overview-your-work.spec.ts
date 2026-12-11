@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
+import { open } from "./helpers";
 import { ANY, daemonPort } from "./ports";
 
 const PERSONAL = "prj_aaaa0001";
@@ -130,4 +131,72 @@ test("a team's project lists no one's conversations", async ({ page }) => {
   await overview(page, TEAM);
   await expect(page.locator("[data-ov-empty]")).toBeVisible();
   await expect(page.locator("[data-ov-your-work]")).toHaveCount(0);
+});
+
+// Arugula #2135: folded on the Overview, it's folded after a reload and on
+// the machine's own page too, as the machine keeps it for its owner; a
+// folder hides from its ⋯ and Hidden (1) brings it back. Left open, with
+// nothing hidden.
+test("folded on the Overview stays folded, and on the machine's own page; a hidden folder comes back from Hidden (1)", async ({ page }) => {
+  rmSync(join(claude, "projects"), { recursive: true, force: true });
+  seed("ledgerly", "Reconcile the March statements", 3);
+  seed("tiny-kv", "Implement leveled compaction", 1);
+  await overview(page, PERSONAL);
+  const yw = page.locator("[data-ov-your-work]");
+  await expect(yw.locator("[data-repo] .yw-repo-name")).toHaveText(["tiny-kv", "ledgerly"]);
+
+  await yw.locator("[data-yw-fold]").click();
+  await expect(yw.locator("[data-yw-unfold] h2")).toHaveText("Conversations (2)");
+  await expect(yw.locator("[data-conversation]")).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator("[data-overview]")).toBeVisible({ timeout: 20_000 });
+  await expect(yw.locator("[data-yw-unfold] h2")).toHaveText("Conversations (2)");
+
+  // The machine's own page, with nothing open: its Your work is folded too.
+  await page.addInitScript(() => Object.assign(window, { __arugulaFirstRun: true }));
+  await open(page);
+  await page.evaluate(() => {
+    const c = window.__arugula.client;
+    for (const s of c.state!.sessions) c.intent({ op: "close_session", session: s.id });
+  });
+  const home = page.locator("[data-your-work-home]");
+  await expect(home.locator("[data-yw-unfold]")).toHaveText("Conversations (2)");
+  // Opened there, it's open on the Overview.
+  await home.locator("[data-yw-unfold]").click();
+  await expect(home.locator(".page-head h1")).toHaveText("Your work");
+  await overview(page, PERSONAL);
+  await expect(yw.locator(".ov-head h2")).toHaveText("Your work");
+
+  // Hide this folder from its ⋯, then Hidden (1) and Show.
+  await yw.locator(`[data-repo="${join(work, "ledgerly")}"] [data-folder-more]`).click();
+  await page.getByRole("menuitem", { name: "Hide this folder" }).click();
+  await expect(yw.locator("[data-repo] .yw-repo-name")).toHaveText(["tiny-kv"]);
+  await expect(yw.locator("[data-hidden-toggle]")).toHaveText("Hidden (1)");
+  await yw.locator("[data-hidden-toggle]").click();
+  await yw.locator(`[data-hidden-folder="${join(work, "ledgerly")}"]`).getByRole("button", { name: "Show" }).click();
+  await expect(yw.locator("[data-repo] .yw-repo-name")).toHaveText(["tiny-kv", "ledgerly"]);
+  await expect(yw.locator("[data-hidden-toggle]")).toHaveCount(0);
+});
+
+// Arugula #2135: a daemon from before answers neither `folded` nor
+// `hidden`. Its list shows open with nothing hidden, and there's no fold
+// or Hide this folder to try on it, so it's never asked to keep one.
+test("a daemon from before #2135 shows its list open, with no fold or Hide this folder", async ({ page }) => {
+  rmSync(join(claude, "projects"), { recursive: true, force: true });
+  seed("ledgerly", "Reconcile the March statements", 3);
+  const asked: string[] = [];
+  await page.route(/\/api\/conversations(\?|$)/, async (r) => {
+    const res = await r.fetch();
+    const { folded: _f, hidden: _h, ...old } = await res.json();
+    await r.fulfill({ response: res, json: old });
+  });
+  page.on("request", (q) => q.url().includes("/api/conversations/view") && asked.push(q.url()));
+  await overview(page, PERSONAL);
+  const yw = page.locator("[data-ov-your-work]");
+  await expect(yw.locator("[data-repo] .yw-repo-name")).toHaveText(["ledgerly"]);
+  await expect(yw.locator(".ov-head h2")).toHaveText("Your work");
+  await expect(yw.locator("[data-yw-fold]")).toHaveCount(0);
+  await expect(yw.locator("[data-folder-more]")).toHaveCount(0);
+  await expect(yw.locator("[data-hidden-toggle]")).toHaveCount(0);
+  expect(asked).toEqual([]);
 });

@@ -3174,6 +3174,34 @@ dropped_ms?: number,
 code?: string, approve?: string, };
 
 /**
+ * How the owner keeps Your work on this machine, as it is now.
+ */
+export type ConversationsView = { folded: boolean, 
+/**
+ * Hidden folders, in the order they were hidden.
+ */
+hidden: Array<string>, };
+
+/**
+ * `POST /api/conversations/view` (Arugula #2135): how the owner keeps Your
+ * work on this machine, for every browser, phone and app that reaches it.
+ * Each field left out stays as it was.
+ */
+export type ConversationsViewRequest = { 
+/**
+ * Fold Your work to one line, or open it.
+ */
+folded?: boolean | null, 
+/**
+ * Hide this folder.
+ */
+hide?: string | null, 
+/**
+ * Show this hidden folder again.
+ */
+show?: string | null, };
+
+/**
  * An editor's debug session.
  */
 export type DebugState = { 
@@ -9066,6 +9094,7 @@ export const OPS = {
   "conversation.open": { method: "POST", path: "/api/conversations/open" },
   "conversation.session_signal": { method: "POST", path: "/api/conversations/session-signal" },
   "conversations.list": { method: "GET", path: "/api/conversations" },
+  "conversations.view": { method: "POST", path: "/api/conversations/view" },
   "doc.asset": { method: "GET", path: "/api/docs/{id}/assets/{name}" },
   "doc.delete": { method: "DELETE", path: "/api/docs/{id}" },
   "doc.move": { method: "POST", path: "/api/docs/{id}/move" },

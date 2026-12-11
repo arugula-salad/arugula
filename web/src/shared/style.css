@@ -4278,7 +4278,8 @@ label.edit-in-nvim {
   flex: 1 0 100%;
 }
 
-.yw-close {
+.yw-close,
+.yw-repo-tools {
   margin-left: auto;
 }
 
@@ -4444,6 +4445,9 @@ label.edit-in-nvim {
 }
 
 .yw-more {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   padding: var(--space-1) var(--space-2);
   border: 0;
   background: none;
@@ -4452,17 +4456,13 @@ label.edit-in-nvim {
   cursor: pointer;
 }
 
-.yw-more:hover {
+.yw-more:hover,
+.yw-fold {
   color: var(--ink);
 }
 
 .yw-error {
   margin: var(--space-2);
-}
-
-.yw-move-why code,
-.yw-move-why kbd {
-  font-family: var(--font-mono);
 }
 
 /* Narrow (a phone, a 360px window): the row's facts and buttons go under

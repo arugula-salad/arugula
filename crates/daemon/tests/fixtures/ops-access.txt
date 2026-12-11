@@ -14,6 +14,7 @@ conversation.continue POST /api/conversations/continue Owner drives=false creden
 conversation.open POST /api/conversations/open Owner drives=false credential=false
 conversation.session_signal POST /api/conversations/session-signal Owner drives=false credential=false
 conversations.list GET /api/conversations Owner drives=false credential=false
+conversations.view POST /api/conversations/view Owner drives=false credential=false
 doc.asset GET /api/docs/{id}/assets/{name} Owner drives=false credential=false
 doc.delete DELETE /api/docs/{id} Owner drives=false credential=false
 doc.move POST /api/docs/{id}/move Owner drives=false credential=false

@@ -31,12 +31,20 @@
 // asked, and one that doesn't answer in a few seconds says so. Opening one
 // of another host's opens it on that host and shows it there. The page is
 // this machine's.
+//
+// The owner can fold it to one line, "Conversations (N)", and hide a
+// folder from its `⋯` (Arugula #2135). Each machine keeps both for its
+// owner (`conversations.view`), so every browser, phone and app that reaches
+// it, the daemon's page and the Overview alike, shows it the same. A folder
+// is a path on its machine; "Hidden (N)" at the end of the machine's list
+// brings one back. The dialog never folds: it was opened to pick one.
 
 import { OPS, opPath } from "../ops";
+import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ApiResponse, Client } from "../client";
 import { directory } from "../hosts";
-import type { ContinueConversationRequest, ContinueConversationResponse, OpenConversationRequest, OpenConversationResponse, PaneId } from "../../shared/proto";
+import type { ContinueConversationRequest, ContinueConversationResponse, ConversationsView, ConversationsViewRequest, OpenConversationRequest, OpenConversationResponse, PaneId } from "../../shared/proto";
 import { getFleet } from "./hosts";
 import type { Fleet } from "../fleet";
 import { countView } from "../../shared/telemetry";
@@ -46,7 +54,7 @@ import { Modal } from "../../shared/ui/modal";
 import { PageHeader } from "../../shared/ui/page-header";
 import { EmptyLine, EmptyState } from "../../shared/ui/block-states";
 import { openMenu, type MenuItem } from "../../shared/ui/menu";
-import { CloseIcon, IconButton, MoreIcon } from "../../shared/ui/icons";
+import { ChevronIcon, CloseIcon, IconButton, MoreIcon } from "../../shared/ui/icons";
 import { useSubscribe } from "../../shared/ui/hooks";
 import { conversationContinued } from "./machine-telemetry";
 import { homeOf, tilde } from "./home-path";
@@ -158,6 +166,12 @@ interface HostConvs {
   state: "reading" | "ok" | "asleep" | "away";
   list: Conversation[];
   note?: string;
+  /** How its owner keeps Your work there (#2135), as it answered; `keeps`:
+   * it answered so at all (an older daemon doesn't, and is never asked to
+   * keep it, nor is one that won't list them for the reader). */
+  keeps?: boolean;
+  folded?: boolean;
+  hidden?: string[];
 }
 
 /** How long a host gets to answer before it's shown as not answering. */
@@ -210,6 +224,8 @@ export interface YourWorkOn {
   show: (host: string, pane: PaneId) => void;
   toast: (text: string) => void;
   counted?: (n: number | null) => void;
+  /** The page's pane head (its title and line); the fold's chevron goes at its end. */
+  head?: ComponentChildren;
 }
 
 /** The machine's conversations as Your work: a page (`done` unset) or the
@@ -240,6 +256,8 @@ export function YourWork({
   const [busy, setBusy] = useState(false);
   /** Repos shown in full, by `host:cwd`. */
   const [more, setMore] = useState<Set<string>>(new Set());
+  /** Hosts whose "Hidden (N)" is open. */
+  const [hiddenOpen, setHiddenOpen] = useState<Set<string>>(new Set());
   /** The conversation whose folder is gone, as Continue here found: offer home. */
   const [gone, setGone] = useState<{ id: string; host: string; cwd: string } | null>(null);
   /** The one Move here couldn't stop, and what the daemon said. */
@@ -284,7 +302,8 @@ export function YourWork({
       within(ask(h.host, path), HOST_MS)
         .then(async (res) => {
           if (!res.ok) throw new Error(`couldn't list them (${res.status})`);
-          set({ host: h.host, state: "ok", list: (await res.json<{ conversations: Conversation[] }>()).conversations });
+          const got = await res.json<{ conversations: Conversation[]; folded?: boolean; hidden?: string[] }>();
+          set({ host: h.host, state: "ok", list: got.conversations, keeps: typeof got.folded === "boolean", folded: !!got.folded, hidden: got.hidden ?? [] });
         })
         .catch((e: Error) => {
           if (!multi && !on && gen === loads.current) setError(e.message);
@@ -326,7 +345,9 @@ export function YourWork({
         return words.every((w) => hay.includes(w));
       });
       const groups = new Map<string, Conversation[]>();
+      const hidden = new Set(h.hidden ?? []);
       for (const c of [...hits].sort((a, b) => b.updated_ms - a.updated_ms)) {
+        if (hidden.has(c.cwd)) continue;
         const g = groups.get(c.cwd) ?? [];
         g.push(c);
         groups.set(c.cwd, g);
@@ -346,8 +367,35 @@ export function YourWork({
   const reading = !!hosts && hosts.some((h) => h.state === "reading");
   const total = hosts?.reduce((n, h) => n + h.list.length, 0) ?? 0;
   const listed = view.reduce((n, v) => n + v.repos.reduce((m, r) => m + r.convs.length, 0), 0);
-  const counted = !hosts || (reading && listed === 0) ? null : listed;
+  const hiddenCount = hosts?.reduce((n, h) => n + (h.hidden?.length ?? 0), 0) ?? 0;
+  // Hidden folders count too: "Hidden (N)" is how they come back.
+  const counted = !hosts || (reading && listed === 0) ? null : listed + hiddenCount;
   useEffect(() => on?.counted?.(counted), [counted]);
+  // Folded when its machine says so; on the Overview, when any of them does.
+  const folded = !dialog && !!hosts?.some((h) => h.state === "ok" && h.folded);
+  const keeps = (h: HostConvs) => h.state === "ok" && !!h.keeps;
+
+  /** Keep a change to how Your work is kept on `host` (#2135); shown at
+   * once, and put back as the machine has it if it can't keep it. */
+  const keep = async (host: string, req: ConversationsViewRequest, now: (h: HostConvs) => HostConvs) => {
+    setHosts((cur) => cur && cur.map((h) => (h.host === host ? now(h) : h)));
+    const op = OPS["conversations.view"];
+    try {
+      const res = await within(host === here ? client!.request(op.method, opPath("conversations.view"), req) : fleet!.request(host, op.method, opPath("conversations.view"), req), HOST_MS);
+      if (!res.ok) throw new Error(`${res.status}`);
+      const v = await res.json<ConversationsView>();
+      setHosts((cur) => cur && cur.map((h) => (h.host === host ? { ...h, folded: v.folded, hidden: v.hidden } : h)));
+    } catch (e) {
+      toast(`couldn't keep that on ${host || "this machine"}: ${(e as Error).message}`);
+      load();
+    }
+  };
+  /** Fold or open it on every machine it lists that keeps it. */
+  const fold = (f: boolean) => {
+    for (const h of hosts ?? []) if (keeps(h)) void keep(h.host, { folded: f }, (x) => ({ ...x, folded: f }));
+  };
+  const hide = (host: string, cwd: string) => void keep(host, { hide: cwd }, (h) => ({ ...h, hidden: [...(h.hidden ?? []).filter((x) => x !== cwd), cwd] }));
+  const unhide = (host: string, cwd: string) => void keep(host, { show: cwd }, (h) => ({ ...h, hidden: (h.hidden ?? []).filter((x) => x !== cwd) }));
 
   useEffect(() => {
     if (sel >= convs.length && convs.length > 0) setSel(convs.length - 1);
@@ -515,7 +563,7 @@ export function YourWork({
           data-your-work-empty
         />
       )}
-      {!multi && hosts && !reading && total > 0 && convs.length === 0 && (!on || query) && (
+      {!multi && hosts && !reading && total > 0 && convs.length === 0 && (query || (!on && !hiddenCount)) && (
         <EmptyLine clear={() => setQuery("")}>Nothing matches.</EmptyLine>
       )}
       {view.map(({ h, repos }) => (
@@ -536,6 +584,17 @@ export function YourWork({
                   <b class="yw-repo-name">{repoName(r.cwd)}</b>
                   <span class="yw-mono">{tilde(r.cwd, r.home)}</span>
                   {branch && <span class="yw-mono">⎇ {branch}</span>}
+                  {keeps(h) && (
+                    <IconButton
+                      label="More"
+                      class="secondary sq small yw-repo-tools"
+                      aria-haspopup="menu"
+                      data-folder-more
+                      onClick={(e: MouseEvent) => openMenu(e, [{ label: "Hide this folder", attrs: { "data-hide-folder": "" }, run: () => hide(r.host, r.cwd) }], e.currentTarget as HTMLElement)}
+                    >
+                      <MoreIcon size="sm" />
+                    </IconButton>
+                  )}
                 </div>
                 <ul class="yw-rows">
                   {rows.map((c) => {
@@ -641,15 +700,72 @@ export function YourWork({
               </section>
             );
           })}
+          {!!h.hidden?.length && (
+            <div class="yw-hidden" data-hidden-folders={h.host}>
+              <button
+                class="yw-more"
+                aria-expanded={hiddenOpen.has(h.host)}
+                data-hidden-toggle
+                onClick={() =>
+                  setHiddenOpen((s) => {
+                    const n = new Set(s);
+                    if (!n.delete(h.host)) n.add(h.host);
+                    return n;
+                  })
+                }
+              >
+                <ChevronIcon open={hiddenOpen.has(h.host)} /> Hidden ({h.hidden.length})
+              </button>
+              {hiddenOpen.has(h.host) && (
+                <ul class="yw-rows">
+                  {h.hidden.map((cwd) => (
+                    <li key={cwd} class="yw-repo-head" title={cwd} data-hidden-folder={cwd}>
+                      <b class="yw-repo-name">{repoName(cwd)}</b>
+                      <span class="yw-mono">{tilde(cwd, homeOf(h.list.map((c) => c.cwd)))}</span>
+                      <button class="secondary small yw-repo-tools" data-show-folder onClick={() => unhide(h.host, cwd)}>
+                        Show
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
       ))}
       {error && <p class="error yw-error">{error}</p>}
     </div>
   );
+  // Folded (#2135): one line, the whole of it opens it again.
+  const unfold = (
+    <button type="button" class={on ? "ov-head k-needs-fold" : "yw-more yw-fold"} aria-expanded={false} data-yw-unfold onClick={() => fold(false)}>
+      <ChevronIcon open={false} />
+      {on ? <h2>Conversations ({listed})</h2> : <b class="yw-repo-name">Conversations ({listed})</b>}
+    </button>
+  );
+  const foldButton = !!hosts?.some(keeps) && (
+    <IconButton label="Fold" class={on ? "secondary sq small k-needs-end" : "secondary sq small"} aria-expanded data-yw-fold onClick={() => fold(true)}>
+      <ChevronIcon open />
+    </IconButton>
+  );
+  const cls = dialog ? "your-work in-dialog" : on ? "your-work on-overview" : phone ? "your-work page phone" : "your-work page";
+  if (folded)
+    return (
+      <div class={`${cls} folded`} data-your-work data-your-work-folded>
+        {unfold}
+      </div>
+    );
   return (
-    <div class={dialog ? "your-work in-dialog" : on ? "your-work on-overview" : phone ? "your-work page phone" : "your-work page"} data-your-work onKeyDown={dialog ? onKey : undefined}>
-      {/* The Overview heads it with its own pane head. */}
-      {on ? null : dialog ? (
+    <div class={cls} data-your-work onKeyDown={dialog ? onKey : undefined}>
+      {/* The Overview heads it with its own pane head, the fold at its end. */}
+      {on ? (
+        on.head && (
+          <header class="ov-head">
+            {on.head}
+            {foldButton}
+          </header>
+        )
+      ) : dialog ? (
         <div class="yw-dialog-head">
           <h2>Your work</h2>
           <span class="yw-sub">{sub}</span>
@@ -673,7 +789,7 @@ export function YourWork({
           />
         </div>
       ) : (
-        <PageHeader title={title} sub={sub} />
+        <PageHeader title={title} sub={sub} actions={foldButton} />
       )}
       {list}
     </div>
