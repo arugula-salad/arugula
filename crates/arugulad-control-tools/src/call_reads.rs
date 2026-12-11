@@ -592,9 +592,9 @@ const OUTLINE_MAX_TOKENS: u32 = 220;
 
 /// A Doc as markdown, without a session's `Place` sections, in
 /// [`READ_MAX_TOKENS`] (#2154): whole when it fits; else its outline and
-/// the passages that best match `question`, in the Doc's order (its first
-/// ones when nothing matches). `section` (an id or a heading) reads that
-/// section alone, the same way.
+/// the passages that best match `question`, in the Doc's order (its outline
+/// alone when nothing matches). `section` (an id or a heading) reads that
+/// section alone, the same way, from its start when nothing matches.
 fn doc_text(d: &DocView, question: Option<&str>, section: Option<&str>) -> Result<String, String> {
     let title = one_line(&d.doc.title);
     let sections: Vec<&Section> = d.sections.iter().filter(|s| !is_place(&s.heading)).collect();
@@ -603,8 +603,15 @@ fn doc_text(d: &DocView, question: Option<&str>, section: Option<&str>) -> Resul
         if tokens(&whole) <= READ_MAX_TOKENS {
             return Ok(whole);
         }
-        let head = format!("## Doc: {title}\n{}", outline(&sections));
-        return Ok(passages(&head, &sections, question, "Only part of it: read a section by its id for the rest."));
+        let head = format!("## Doc: {title}\n{}", outline(&sections, OUTLINE_MAX_TOKENS));
+        let more = "Only part of it: read a section by its id for the rest.";
+        // Nothing in it matches: its outline alone, so the talker asks for
+        // a section rather than guess from the opening.
+        return Ok(passages(&head, &sections, question, more, false).unwrap_or_else(|| {
+            let ask = "Nothing in it matches the question: read a section by its id.";
+            let budget = READ_MAX_TOKENS - tokens(&title) - tokens(ask) - 8;
+            format!("## Doc: {title}\n{}\n{ask}\n", outline(&sections, budget))
+        }));
     };
     let want = want.to_lowercase();
     let found = sections.iter().find(|s| s.id.to_lowercase() == want || one_line(&s.heading).to_lowercase() == want);
@@ -618,7 +625,8 @@ fn doc_text(d: &DocView, question: Option<&str>, section: Option<&str>) -> Resul
     if tokens(&whole) <= READ_MAX_TOKENS {
         return Ok(whole);
     }
-    Ok(passages(&head, &[s], question, "Only part of this section: ask with a question for another part."))
+    let more = "Only part of this section: ask with a question for another part.";
+    Ok(passages(&head, &[s], question, more, true).unwrap_or_default())
 }
 
 /// `sections` whole, as the talker reads a small Doc.
@@ -651,13 +659,13 @@ fn body_lines(s: &Section) -> Vec<String> {
     }
 }
 
-/// The sections' ids and headings on one line, cut to [`OUTLINE_MAX_TOKENS`].
-fn outline(sections: &[&Section]) -> String {
+/// The sections' ids and headings on one line, cut to `budget` [`tokens`].
+fn outline(sections: &[&Section], budget: u32) -> String {
     let all: Vec<String> = sections.iter().map(|s| format!("{} {}", s.id, one_line(&s.heading))).collect();
     let mut line = String::from("Sections:");
     for (i, s) in all.iter().enumerate() {
         let more = format!(" … {} more", all.len() - i);
-        if tokens(&line) + tokens(s) + tokens(&more) + 1 > OUTLINE_MAX_TOKENS {
+        if tokens(&line) + tokens(s) + tokens(&more) + 1 > budget {
             line += &more;
             break;
         }
@@ -734,7 +742,9 @@ fn words(s: &str) -> Vec<String> {
 
 /// `head`, then the passages of `sections` that best match `question`, in
 /// [`READ_MAX_TOKENS`], in the Doc's order; and `more` when any is left out.
-fn passages(head: &str, sections: &[&Section], question: Option<&str>, more: &str) -> String {
+/// When none matches: the opening ones if `opening`, else None. Scored
+/// here by the words they share, never by a model: a read must be quick.
+fn passages(head: &str, sections: &[&Section], question: Option<&str>, more: &str, opening: bool) -> Option<String> {
     let all: Vec<Passage> = sections.iter().enumerate().flat_map(|(n, s)| split(n, s)).collect();
     let terms: Vec<String> = {
         let mut t: Vec<String> =
@@ -776,7 +786,10 @@ fn passages(head: &str, sections: &[&Section], question: Option<&str>, more: &st
     let mut order: Vec<(usize, f64)> = (0..all.len()).map(|i| (i, score(i))).filter(|(_, s)| *s > 0.0).collect();
     order.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     if order.is_empty() {
-        // Nothing matches, or nothing was asked: its opening.
+        // Nothing matches, or nothing was asked: its opening, if wanted.
+        if !opening {
+            return None;
+        }
         order = (0..all.len()).map(|i| (i, 0.0)).collect();
     }
     // Room for the head, the line saying there's more, and a heading per
@@ -834,7 +847,7 @@ fn passages(head: &str, sections: &[&Section], question: Option<&str>, more: &st
         out.push_str(more);
         out.push('\n');
     }
-    out
+    Some(out)
 }
 
 /// A session's own section of a notes Doc: `Place`, or `Place · <session>`.

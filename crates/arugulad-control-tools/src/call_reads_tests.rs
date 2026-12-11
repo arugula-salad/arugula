@@ -727,12 +727,17 @@ async fn a_big_doc_is_answered_from_the_section_that_answers_the_question() {
 #[tokio::test]
 async fn a_big_doc_gives_its_outline_then_a_section_by_id_or_heading() {
     let (f, t) = kit_call();
-    // Nothing asked: its outline and its opening.
-    let outline = t.answer_with(&f, read("doc_read", json!({ "doc": "rehearsal kit" })), NOW).await;
-    let text = outline.text.unwrap();
-    assert!(outline.tokens.unwrap() <= READ_MAX_TOKENS, "{text}");
-    assert!(text.contains("s2 Rehearsal part 2;"), "{text}");
-    assert!(text.contains("### Rehearsal part 1 (s1)\nStep 1.0:"), "{text}");
+    // Nothing asked, or nothing in it matches: its outline alone, every
+    // section, so the talker asks for one rather than guess.
+    for ask in [json!({ "doc": "rehearsal kit" }), json!({ "doc": KIT, "question": "Who brings the pizza?" })] {
+        let outline = t.answer_with(&f, read("doc_read", ask), NOW).await;
+        let text = outline.text.unwrap();
+        assert!(outline.tokens.unwrap() <= READ_MAX_TOKENS, "{text}");
+        assert!(text.starts_with("## Doc: Clean-machine rehearsal kit\nSections: s1 Rehearsal part 1; s2 "), "{text}");
+        assert!(text.contains("; s37 Rollback; ") && text.contains("s40 Rehearsal part 40"), "{text}");
+        assert!(text.ends_with("\nNothing in it matches the question: read a section by its id.\n"), "{text}");
+        assert!(!text.contains("Step "), "{text}");
+    }
     // Then the section it names, by its id or its heading.
     for section in ["s37", "S37", "Rollback", "rollback"] {
         let ask = json!({ "doc": KIT, "section": section, "question": "undo the install" });
