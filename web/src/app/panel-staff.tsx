@@ -281,7 +281,7 @@ export function StaffStart({ project, fleet, hostedIn }: { project: string; flee
     <div data-ov-staff-start>
       <h3>Start your chief of staff</h3>
       <p class="dim" data-ov-staff-about>
-        An agent that keeps up with {personal ? "your personal projects" : "this project"} for you: it reads the boards and threads, tells you what moved and what needs you, and answers here when you write to it. It runs on one of your machines and wakes when something happens.
+        The agent you talk to the whole time, about anything in {personal ? "your personal projects" : "this project"}. It reads the boards and threads, tells you what moved and what needs you, and files the issues and boards you ask for. Arugula zooms: your chief of staff is the farthest-out view, the Overview shows every board and agent, and you can zoom all the way into an agent's running terminal and take it over. It runs on one of your machines and wakes when something happens.
       </p>
       {s.can.length > 0 && <StaffGo s={s} go="Start" />}
       <StaffCannot s={s} />

@@ -280,7 +280,7 @@ test.describe("on a computer", () => {
     await page.evaluate((mine) => (window as unknown as { __projects(p: unknown[]): void }).__projects([mine]), mine);
     await chatOn(page);
     const start = panel.locator("[data-ov-staff-start]");
-    await expect(start.locator("[data-ov-staff-about]")).toContainText("An agent that keeps up with your personal projects for you");
+    await expect(start.locator("[data-ov-staff-about]")).toContainText("The agent you talk to the whole time, about anything in your personal projects");
     await expect(start.locator("[data-ov-staff-go]")).toBeVisible();
     // Its home is the one of all the reader's personal projects: its room
     // is in place of Start.
@@ -311,7 +311,7 @@ test.describe("on a computer", () => {
       w.__projects([team]);
       w.__chat.emit();
     }, team);
-    await expect(start.locator("[data-ov-staff-about]")).toContainText("An agent that keeps up with this project for you");
+    await expect(start.locator("[data-ov-staff-about]")).toContainText("The agent you talk to the whole time, about anything in this project");
     await expect(start.locator("[data-ov-staff-go]")).toBeVisible();
   });
 
