@@ -1925,7 +1925,7 @@ export type ChatLevel = { level: NotifyLevel | null, };
  * behind, or missed more events than control keeps) gets `resync`: reload
  * the rooms.
  */
-export type ChatLive = { "type": "hello", stream: string, } | { "type": "message", room: string, seq: number, } | { "type": "pinned", room: string, } | { "type": "changed", room: string, seq: number, } | { "type": "reacted", room: string, seq: number, } | { "type": "reply", room: string, parent: number, seq: number, } | { "type": "threadread", room: string, parent: number, seq: number, } | { "type": "room", room: string, } | { "type": "read", room: string, seq: number, } | { "type": "object", room: string, target: string, } | { "type": "session", room: string, ses: string, } | { "type": "typing", room: string, account: string, name: string, } | { "type": "sidebar", } | { "type": "pins", } | { "type": "saved", } | { "type": "github", room: string, seq: number, github: ChatToGithub, } | { "type": "inbox", count: number, by_project: { [key in string]: number }, changed: Array<string>, } | { "type": "layout", place: string, rev: number, } | { "type": "resync", };
+export type ChatLive = { "type": "hello", stream: string, } | { "type": "message", room: string, seq: number, } | { "type": "pinned", room: string, } | { "type": "changed", room: string, seq: number, } | { "type": "reacted", room: string, seq: number, } | { "type": "reply", room: string, parent: number, seq: number, } | { "type": "threadread", room: string, parent: number, seq: number, } | { "type": "room", room: string, } | { "type": "read", room: string, seq: number, } | { "type": "object", room: string, target: string, } | { "type": "session", room: string, ses: string, } | { "type": "typing", room: string, account: string, name: string, } | { "type": "sidebar", } | { "type": "pins", } | { "type": "saved", } | { "type": "github", room: string, seq: number, github: ChatToGithub, } | { "type": "inbox", count: number, by_project: { [key in string]: number }, changed: Array<string>, } | { "type": "layout", place: string, rev: number, } | { "type": "guided", room: string, id: string, rev: number, } | { "type": "resync", };
 
 /**
  * How far a [`ChatMentionStatus`] has got.
@@ -3703,6 +3703,11 @@ provider_name: string,
  */
 domain: string, };
 
+/**
+ * What a [`GuidedEntry`] is.
+ */
+export type EntryKind = "started" | "moved" | "passed" | "snagged" | "skipped" | "reopened" | "note" | "question" | "answer" | "recording" | "ended" | "other";
+
 export type Event = { 
 /**
  * Provider-prefixed, stable across polls (`fj-1403`).
@@ -4491,6 +4496,284 @@ host?: string | null,
  * joined to one that has a jump host and no address is named].
  */
 relay?: boolean | null, };
+
+/**
+ * Who did something to a guided session.
+ */
+export type GuidedBy = { 
+/**
+ * `account` (a person on the page), `agent` (a machine's agent, as
+ * its owner) or `character` (a talker on the call).
+ */
+kind: string, 
+/**
+ * The account, or the character (`chr_…`).
+ */
+id: string, 
+/**
+ * As people read it.
+ */
+name: string, };
+
+/**
+ * One line of a guided session's log.
+ */
+export type GuidedEntry = { 
+/**
+ * Its place in the log, from 1.
+ */
+seq: number, 
+/**
+ * When it was said or done, in ms since the epoch.
+ */
+at: number, 
+/**
+ * The step it's about.
+ */
+step?: string, kind: EntryKind, 
+/**
+ * A note's, a snag's, a question's or an answer's words; empty for a
+ * move.
+ */
+text: string, by: GuidedBy, };
+
+/**
+ * Where what a guided session finds goes: the summary and its rows.
+ */
+export type GuidedFindings = { 
+/**
+ * The issue its summary is posted on, `iss_…`.
+ */
+issue?: string, 
+/**
+ * The board its rows are filed on, `brd_…`.
+ */
+board?: string, };
+
+/**
+ * `POST` [`chat_room_guided_moves`]: one move.
+ */
+export type GuidedMove = { 
+/**
+ * The move's own name, at most [`KEY_MAX`] characters: made again
+ * with the same key, control answers what it did the first time
+ * (`again`) and changes nothing, so a move whose answer was lost can
+ * be made again safely. A talker names one by the line it heard.
+ */
+key?: string, 
+/**
+ * When it was said, in ms since the epoch: a talker's heard line's
+ * start, so a note keeps its time on the call, not its arrival's.
+ * Kept between [`GuidedSession::started_at`] and now. Default: now.
+ */
+at?: number, } & ({ "op": "go", step: string, } | { "op": "next", from?: string, } | { "op": "back", from?: string, } | { "op": "mark", step?: string, state: StepState, text?: string, next?: boolean, } | { "op": "log", step?: string, kind: EntryKind, text: string, } | { "op": "recording", recording: GuidedRecording, } | { "op": "end", });
+
+/**
+ * What a [`GuidedMove`] did.
+ */
+export type GuidedMoved = { 
+/**
+ * The guided session as it is now, with its whole log.
+ */
+session: GuidedSession, 
+/**
+ * The entries the move logged: none for one that changed nothing (a
+ * `next` from a step that's no longer current).
+ */
+entries: Array<GuidedEntry>, 
+/**
+ * The move's key was used already: nothing changed, and `entries` are
+ * what it logged the first time.
+ */
+again?: boolean, };
+
+/**
+ * What [`chat_room_guided_one`] reads.
+ */
+export type GuidedQuery = { 
+/**
+ * Only the log entries after this `seq`. Default: all of them.
+ */
+after?: number, };
+
+/**
+ * A screen recording made alongside a guided session.
+ */
+export type GuidedRecording = { 
+/**
+ * The machine holding it, by id.
+ */
+machine: string, 
+/**
+ * When it started, in ms since the epoch: an entry is `at - this`
+ * into the video.
+ */
+at: number, 
+/**
+ * Where it is on that machine, when it's known.
+ */
+path?: string, };
+
+/**
+ * Who runs a guided session: whose talker carries its script on the call,
+ * and whose Needs you gets what it found.
+ */
+export type GuidedRunner = { kind: RunnerKind, 
+/**
+ * A chief of staff's owner, an account. Default: whoever starts it.
+ */
+account?: string, 
+/**
+ * A lead's board, `brd_…`.
+ */
+board?: string, 
+/**
+ * As people read it ("Jake's chief of staff", "Guided sessions'
+ * lead"): control's, set when it starts.
+ */
+name: string, };
+
+/**
+ * Where a guided session's steps came from: a project Doc's section.
+ */
+export type GuidedScript = { 
+/**
+ * The Doc, `pdc_…`.
+ */
+doc: string, 
+/**
+ * Its project, `prj_…`.
+ */
+project: string, 
+/**
+ * The section's id (`s2`).
+ */
+section: string, 
+/**
+ * The section's heading, as it was when the guided session started.
+ */
+heading: string, };
+
+/**
+ * A guided session as it is now.
+ */
+export type GuidedSession = { 
+/**
+ * `gds_…`.
+ */
+id: string, 
+/**
+ * The room whose call it's on.
+ */
+room: string, 
+/**
+ * The room's project, when it has one.
+ */
+project?: string, 
+/**
+ * What it's called: [`GuidedStart::title`], else its section's
+ * heading.
+ */
+title: string, 
+/**
+ * Where its steps came from. None when they were given outright.
+ */
+script?: GuidedScript, 
+/**
+ * The steps, in order.
+ */
+steps: Array<GuidedStep>, 
+/**
+ * The current step's id. None once every step is past the last.
+ */
+current?: string, 
+/**
+ * The clock: when it started, in ms since the epoch (control's).
+ */
+started_at: number, 
+/**
+ * When it ended. None while it runs.
+ */
+ended_at?: number, runner: GuidedRunner, findings: GuidedFindings, 
+/**
+ * The screen recording made with it, once someone marks its start.
+ */
+recording?: GuidedRecording, 
+/**
+ * Who started it.
+ */
+started_by: GuidedBy, 
+/**
+ * One more for each change: a page with this `rev` has it all.
+ */
+rev: number, 
+/**
+ * Its log, oldest first: all of it, or what came after
+ * [`GuidedQuery::after`].
+ */
+log: Array<GuidedEntry>, };
+
+/**
+ * `POST` [`chat_room_guided`]: start a guided session on the room's call.
+ * Its steps come from `doc`'s `section`, or are `steps`; one or the other.
+ */
+export type GuidedStart = { 
+/**
+ * The Doc, `pdc_…`.
+ */
+doc?: string, 
+/**
+ * The Doc's project. Default: the room's.
+ */
+project?: string, 
+/**
+ * The section: its id (`s2`) or its heading, any case.
+ */
+section?: string, 
+/**
+ * Or the steps themselves (their `state` and `at` are ignored).
+ */
+steps?: Array<GuidedStep>, 
+/**
+ * What to call it. Default: the section's heading.
+ */
+title?: string, 
+/**
+ * Who runs it. Default: the starter's chief of staff.
+ */
+runner: GuidedRunner, findings: GuidedFindings, };
+
+/**
+ * One step of a guided session's script.
+ */
+export type GuidedStep = { 
+/**
+ * Its id, unique in the script: the script's own (`a1`), else its
+ * place (`1`, `2`…).
+ */
+id: string, 
+/**
+ * What to do, or the question to ask. Markdown.
+ */
+title: string, 
+/**
+ * What you should see. Markdown; empty when the script doesn't say.
+ */
+see: string, 
+/**
+ * What counts as a snag. Markdown; empty when the script doesn't say.
+ */
+snag_if: string, 
+/**
+ * The heading it's under in the script ("Step (a): own conversation
+ * in a pane"), when it's under one.
+ */
+group?: string, state: StepState, 
+/**
+ * When its state last changed, in ms since the epoch. None while it's
+ * never been marked.
+ */
+at?: number, };
 
 /**
  * A tool a hand offers (S33).
@@ -7772,6 +8055,11 @@ deploy?: RunDeployView,
  */
 events?: Array<RunEventView>, artifacts?: Array<RunArtifactView>, };
 
+/**
+ * What kind of runner.
+ */
+export type RunnerKind = "chief_of_staff" | "lead";
+
 export type SendDraft = { 
 /**
  * `browser` or `machine` (the default).
@@ -8584,6 +8872,11 @@ presence?: Array<Presence>,
  * Attention that belongs to no pane (#551): the owner's alone.
  */
 notices?: Array<Notice>, };
+
+/**
+ * Where a step is.
+ */
+export type StepState = "open" | "passed" | "snagged" | "skipped";
 
 /**
  * One decision or open question in a [`ChatCallSummary`].

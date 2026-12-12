@@ -7,6 +7,7 @@
 //! work out of a project (`project_split`, Arugula #973), runs (`start_run`, `read_run`, M216), deploys
 //! (`plan_deploy`, `read_deploy`, M252) and agent sessions
 //! (`session_start`, `session_reply`, `session_stop`, aru-121; `read_session`, Fleet 5),
+//! guided sessions on a call (`guide`, Arugula #2240),
 //! with `list`'s kinds `cloud_workspaces`, `cloud_agents`, `linked_repos`,
 //! `threads` and `sessions`.
 //!
@@ -32,6 +33,7 @@ pub mod call_talker;
 mod cloud;
 mod deploys;
 mod forge_ops;
+mod guided;
 mod issues;
 mod links;
 mod places;
@@ -95,7 +97,7 @@ pub fn register() {
     arugulad_base::calls::talkers(Box::new(call_talker::Hooks));
     /// What a tool is listed after, its row and its call.
     type Listed = (&'static str, fn() -> Def, registry::Run);
-    let tools: [Listed; 26] = [
+    let tools: [Listed; 27] = [
         ("draft", forge_read_def, run_forge_read),
         ("forge_read", forge_draft_def, run_forge_draft),
         ("device_call", read_cloud_def, run_read_cloud),
@@ -122,6 +124,7 @@ pub fn register() {
         (watches::TOOL, ask_approval_def, run_ask_approval),
         (approvals::TOOL, todo_def, run_todo),
         (todos::TOOL, leave_call_def, run_leave_call),
+        (call_leave::TOOL, guide_def, run_guide),
     ];
     for (after, def, run) in tools {
         registry::tool(registry::Tool { after: Some(after), def, run });
@@ -302,6 +305,7 @@ one!(run_project_split, splits::project_split);
 one!(run_ask_approval, approvals::ask_approval);
 one!(run_leave_call, call_leave::leave_call);
 grouped!(run_todo, todos::TOOL, |c, kind, args| todos::todo(c, kind, args));
+grouped!(run_guide, guided::TOOL, |c, kind, args| guided::guide(c, kind, args));
 one!(run_start_run, runs::start_run);
 one!(run_read_run, runs::read_run);
 one!(run_plan_deploy, deploys::plan_deploy);
@@ -641,6 +645,27 @@ fn leave_call_def() -> Def {
             "take its voice off a call when you ask it to hang up, or end the call for you",
             "Hang up the call.",
             Needs::Nothing,
+        ),
+    }
+}
+
+// Arugula #2240: a guided session on a room's call.
+fn guide_def() -> Def {
+    Def {
+        name: guided::TOOL,
+        title: "Run a guided session on a call",
+        description: guided::DESCRIPTION,
+        args: Args::Kinds { kinds: table(guided::KINDS), default: None },
+        read_only: false,
+        destructive: false,
+        idempotent: false,
+        open_world: true,
+        flag: None,
+        output: None,
+        human: line(
+            "run a checklist or an interview guide on a call: its steps, a clock, each step passed or snagged, and a log of notes",
+            "Start a guided session on this call from the rehearsal kit's macOS checklist.",
+            Needs::Threads,
         ),
     }
 }

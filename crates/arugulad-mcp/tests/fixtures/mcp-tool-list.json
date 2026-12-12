@@ -48,6 +48,7 @@
       "ask_approval",
       "todo",
       "leave_call",
+      "guide",
       "feedback"
     ],
     "block, labs true": [
@@ -99,6 +100,7 @@
       "ask_approval",
       "todo",
       "leave_call",
+      "guide",
       "feedback"
     ],
     "full, labs false": [
@@ -149,6 +151,7 @@
       "ask_approval",
       "todo",
       "leave_call",
+      "guide",
       "feedback"
     ],
     "full, labs true": [
@@ -200,6 +203,7 @@
       "ask_approval",
       "todo",
       "leave_call",
+      "guide",
       "feedback"
     ],
     "read, labs false": [
@@ -2735,6 +2739,175 @@
       },
       "name": "forge_read",
       "title": "Read a linked repo's PRs and issues"
+    },
+    "guide": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "Run a guided session on a call"
+      },
+      "description": "Run a guided session on a room's call in Arugula cloud, as your person's agent on this machine: a script someone runs through out loud (a user-acceptance checklist, an interview guide), with its steps, a clock that starts with it, each step passed, snagged, skipped or open, and a log of notes, snags, questions and answers, each at its time. Its steps come from a Doc's section: a table with a Do column and a You should see or Snag if column, else the section's list items. A room has one running at a time. room is a room's id, an issue's or board's id (its thread), or staff. Read needs your person's threads.read grant over the room; start and move need threads.post.\n- start {doc, room, section, board?, findings_board?, findings_issue?, project?, runner?, title?}: Start one on room's call from doc's section (its id, s2, or its heading), with who runs it (chief_of_staff, the default, or lead with its board) and where findings go (an issue and a board). Its clock starts now. Refused while the room has one running.\n- read {room, after?, id?}: The room's guided session (the running one, else the last): the current and next step with what you should see and what's a snag, each step's state, and the log's newest lines at their time on the clock. after: only the log after that seq.\n- move {op, room, from?, id?, next?, step?, text?}: Move the room's guided session on: next, back, go (to step), passed, snagged, skipped, reopen (a step, default the current one; with next: true, then the next step), note, question, answer (text, to a step, default the current one) or end. from (on next and back): only if that's the current step, so two of you saying next move it once.",
+      "inputSchema": {
+        "$defs": {
+          "MoveOp": {
+            "enum": [
+              "next",
+              "back",
+              "go",
+              "passed",
+              "snagged",
+              "skipped",
+              "reopen",
+              "note",
+              "question",
+              "answer",
+              "end"
+            ],
+            "type": "string"
+          },
+          "RunnerArg": {
+            "enum": [
+              "chief_of_staff",
+              "lead"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "after": {
+            "default": null,
+            "description": "read: Only the log after this seq.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "board": {
+            "default": null,
+            "description": "start: The lead's board (brd_…), with runner lead.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "doc": {
+            "description": "start: The Doc, pdc_….",
+            "type": "string"
+          },
+          "findings_board": {
+            "default": null,
+            "description": "start: The board its rows go on: brd_….",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "findings_issue": {
+            "default": null,
+            "description": "start: The issue its summary goes on: #N or iss_….",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "default": null,
+            "description": "move: next, back: only if this is the current step.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "default": null,
+            "description": "read: One of its guided sessions, gds_…. Default: the running one, else\nthe last. move: The guided session, gds_…. Default: the room's running one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "Which one (see the tool's description).",
+            "enum": [
+              "start",
+              "read",
+              "move"
+            ],
+            "type": "string"
+          },
+          "next": {
+            "default": false,
+            "description": "move: passed, snagged, skipped: then go to the next step.",
+            "type": "boolean"
+          },
+          "op": {
+            "$ref": "#/$defs/MoveOp",
+            "description": "move: next, back, go, passed, snagged, skipped, reopen, note, question,\nanswer or end."
+          },
+          "project": {
+            "default": null,
+            "description": "start: The Doc's project, prj_…. Default: the room's.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "room": {
+            "description": "start: The room whose call it's on: a room's id, an issue's or board's id\n(its thread), or staff. read, move: The room, as start takes it.",
+            "type": "string"
+          },
+          "runner": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/RunnerArg"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "start: chief_of_staff (the default: your person's) or lead."
+          },
+          "section": {
+            "description": "start: The Doc's section: its id (s2) or its heading.",
+            "type": "string"
+          },
+          "step": {
+            "default": null,
+            "description": "move: go: the step to go to. passed, snagged, skipped, reopen, note,\nquestion, answer: the step (default the current one).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "default": null,
+            "description": "move: snagged: what happened. note, question, answer: the words.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "default": null,
+            "description": "start: What to call it. Default: the section's heading.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "name": "guide",
+      "title": "Run a guided session on a call"
     },
     "history": {
       "annotations": {

@@ -1,0 +1,858 @@
+{
+  "$defs": {
+    "EntryKind": {
+      "anyOf": [
+        {
+          "oneOf": [
+            {
+              "const": "started",
+              "description": "It started: the clock's zero. Its step is the first.",
+              "type": "string"
+            },
+            {
+              "const": "moved",
+              "description": "The current step moved to `step`.",
+              "type": "string"
+            },
+            {
+              "const": "passed",
+              "description": "`step` passed.",
+              "type": "string"
+            },
+            {
+              "const": "snagged",
+              "description": "`step` snagged: the text is what happened.",
+              "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "`step` was skipped for now.",
+              "type": "string"
+            },
+            {
+              "const": "reopened",
+              "description": "`step` was put back to open.",
+              "type": "string"
+            },
+            {
+              "const": "note",
+              "description": "A note, logged with no answer.",
+              "type": "string"
+            },
+            {
+              "const": "question",
+              "description": "A question someone asked.",
+              "type": "string"
+            },
+            {
+              "const": "answer",
+              "description": "What the talker answered.",
+              "type": "string"
+            },
+            {
+              "const": "recording",
+              "description": "The recording's start was marked.",
+              "type": "string"
+            },
+            {
+              "const": "ended",
+              "description": "It ended.",
+              "type": "string"
+            },
+            {
+              "const": "other",
+              "description": "A kind this side doesn't know yet.",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "What a [`GuidedEntry`] is."
+    },
+    "GuidedBy": {
+      "description": "Who did something to a guided session.",
+      "properties": {
+        "id": {
+          "description": "The account, or the character (`chr_…`).",
+          "type": "string"
+        },
+        "kind": {
+          "description": "`account` (a person on the page), `agent` (a machine's agent, as\nits owner) or `character` (a talker on the call).",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "description": "As people read it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "GuidedEntry": {
+      "description": "One line of a guided session's log.",
+      "properties": {
+        "at": {
+          "description": "When it was said or done, in ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "$ref": "#/$defs/GuidedBy"
+        },
+        "kind": {
+          "$ref": "#/$defs/EntryKind"
+        },
+        "seq": {
+          "description": "Its place in the log, from 1.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "step": {
+          "description": "The step it's about.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "default": "",
+          "description": "A note's, a snag's, a question's or an answer's words; empty for a\nmove.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "seq",
+        "at",
+        "kind",
+        "by"
+      ],
+      "type": "object"
+    },
+    "GuidedFindings": {
+      "description": "Where what a guided session finds goes: the summary and its rows.",
+      "properties": {
+        "board": {
+          "description": "The board its rows are filed on, `brd_…`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "issue": {
+          "description": "The issue its summary is posted on, `iss_…`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "GuidedMove": {
+      "description": "`POST` [`chat_room_guided_moves`]: one move.",
+      "oneOf": [
+        {
+          "description": "Make `step` the current one.",
+          "properties": {
+            "op": {
+              "const": "go",
+              "type": "string"
+            },
+            "step": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "step"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The next step. With `from`, only if that's the current one: two\npeople saying \"next\" at once move it once.",
+          "properties": {
+            "from": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "next",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The step before, as [`GuidedOp::Next`].",
+          "properties": {
+            "from": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "back",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Mark a step (default the current one) passed, snagged, skipped or\nopen again, with what happened (a snag's words). With `next`, and\nthe step the current one, then move to the next step too.",
+          "properties": {
+            "next": {
+              "type": "boolean"
+            },
+            "op": {
+              "const": "mark",
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/$defs/StepState"
+            },
+            "step": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Log a note, a question or an answer to a step (default the\ncurrent one). `kind` is `note`, `question` or `answer`.",
+          "properties": {
+            "kind": {
+              "$ref": "#/$defs/EntryKind"
+            },
+            "op": {
+              "const": "log",
+              "type": "string"
+            },
+            "step": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "kind",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Mark where the screen recording started.",
+          "properties": {
+            "op": {
+              "const": "recording",
+              "type": "string"
+            },
+            "recording": {
+              "$ref": "#/$defs/GuidedRecording"
+            }
+          },
+          "required": [
+            "op",
+            "recording"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "End it. Its open and skipped steps stay so, for the next run.",
+          "properties": {
+            "op": {
+              "const": "end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "at": {
+          "description": "When it was said, in ms since the epoch: a talker's heard line's\nstart, so a note keeps its time on the call, not its arrival's.\nKept between [`GuidedSession::started_at`] and now. Default: now.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "The move's own name, at most [`KEY_MAX`] characters: made again\nwith the same key, control answers what it did the first time\n(`again`) and changes nothing, so a move whose answer was lost can\nbe made again safely. A talker names one by the line it heard.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "GuidedMoved": {
+      "description": "What a [`GuidedMove`] did.",
+      "properties": {
+        "again": {
+          "description": "The move's key was used already: nothing changed, and `entries` are\nwhat it logged the first time.",
+          "type": "boolean"
+        },
+        "entries": {
+          "default": [],
+          "description": "The entries the move logged: none for one that changed nothing (a\n`next` from a step that's no longer current).",
+          "items": {
+            "$ref": "#/$defs/GuidedEntry"
+          },
+          "type": "array"
+        },
+        "session": {
+          "$ref": "#/$defs/GuidedSession",
+          "description": "The guided session as it is now, with its whole log."
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "GuidedOp": {
+      "description": "What a [`GuidedMove`] does.",
+      "oneOf": [
+        {
+          "description": "Make `step` the current one.",
+          "properties": {
+            "op": {
+              "const": "go",
+              "type": "string"
+            },
+            "step": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "step"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The next step. With `from`, only if that's the current one: two\npeople saying \"next\" at once move it once.",
+          "properties": {
+            "from": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "next",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The step before, as [`GuidedOp::Next`].",
+          "properties": {
+            "from": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "back",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Mark a step (default the current one) passed, snagged, skipped or\nopen again, with what happened (a snag's words). With `next`, and\nthe step the current one, then move to the next step too.",
+          "properties": {
+            "next": {
+              "type": "boolean"
+            },
+            "op": {
+              "const": "mark",
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/$defs/StepState"
+            },
+            "step": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Log a note, a question or an answer to a step (default the\ncurrent one). `kind` is `note`, `question` or `answer`.",
+          "properties": {
+            "kind": {
+              "$ref": "#/$defs/EntryKind"
+            },
+            "op": {
+              "const": "log",
+              "type": "string"
+            },
+            "step": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "kind",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Mark where the screen recording started.",
+          "properties": {
+            "op": {
+              "const": "recording",
+              "type": "string"
+            },
+            "recording": {
+              "$ref": "#/$defs/GuidedRecording"
+            }
+          },
+          "required": [
+            "op",
+            "recording"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "End it. Its open and skipped steps stay so, for the next run.",
+          "properties": {
+            "op": {
+              "const": "end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GuidedQuery": {
+      "description": "What [`chat_room_guided_one`] reads.",
+      "properties": {
+        "after": {
+          "description": "Only the log entries after this `seq`. Default: all of them.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "GuidedRecording": {
+      "description": "A screen recording made alongside a guided session.",
+      "properties": {
+        "at": {
+          "description": "When it started, in ms since the epoch: an entry is `at - this`\ninto the video.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "machine": {
+          "description": "The machine holding it, by id.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Where it is on that machine, when it's known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "machine",
+        "at"
+      ],
+      "type": "object"
+    },
+    "GuidedRunner": {
+      "description": "Who runs a guided session: whose talker carries its script on the call,\nand whose Needs you gets what it found.",
+      "properties": {
+        "account": {
+          "description": "A chief of staff's owner, an account. Default: whoever starts it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "board": {
+          "description": "A lead's board, `brd_…`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/RunnerKind"
+        },
+        "name": {
+          "default": "",
+          "description": "As people read it (\"Jake's chief of staff\", \"Guided sessions'\nlead\"): control's, set when it starts.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "GuidedScript": {
+      "description": "Where a guided session's steps came from: a project Doc's section.",
+      "properties": {
+        "doc": {
+          "description": "The Doc, `pdc_…`.",
+          "type": "string"
+        },
+        "heading": {
+          "default": "",
+          "description": "The section's heading, as it was when the guided session started.",
+          "type": "string"
+        },
+        "project": {
+          "description": "Its project, `prj_…`.",
+          "type": "string"
+        },
+        "section": {
+          "description": "The section's id (`s2`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "doc",
+        "project",
+        "section"
+      ],
+      "type": "object"
+    },
+    "GuidedSession": {
+      "description": "A guided session as it is now.",
+      "properties": {
+        "current": {
+          "description": "The current step's id. None once every step is past the last.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ended_at": {
+          "description": "When it ended. None while it runs.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "findings": {
+          "$ref": "#/$defs/GuidedFindings",
+          "default": {}
+        },
+        "id": {
+          "description": "`gds_…`.",
+          "type": "string"
+        },
+        "log": {
+          "default": [],
+          "description": "Its log, oldest first: all of it, or what came after\n[`GuidedQuery::after`].",
+          "items": {
+            "$ref": "#/$defs/GuidedEntry"
+          },
+          "type": "array"
+        },
+        "project": {
+          "description": "The room's project, when it has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recording": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GuidedRecording"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The screen recording made with it, once someone marks its start."
+        },
+        "rev": {
+          "default": 0,
+          "description": "One more for each change: a page with this `rev` has it all.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "room": {
+          "description": "The room whose call it's on.",
+          "type": "string"
+        },
+        "runner": {
+          "$ref": "#/$defs/GuidedRunner"
+        },
+        "script": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GuidedScript"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where its steps came from. None when they were given outright."
+        },
+        "started_at": {
+          "description": "The clock: when it started, in ms since the epoch (control's).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "started_by": {
+          "$ref": "#/$defs/GuidedBy",
+          "description": "Who started it."
+        },
+        "steps": {
+          "default": [],
+          "description": "The steps, in order.",
+          "items": {
+            "$ref": "#/$defs/GuidedStep"
+          },
+          "type": "array"
+        },
+        "title": {
+          "description": "What it's called: [`GuidedStart::title`], else its section's\nheading.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "room",
+        "title",
+        "started_at",
+        "runner",
+        "started_by"
+      ],
+      "type": "object"
+    },
+    "GuidedStart": {
+      "description": "`POST` [`chat_room_guided`]: start a guided session on the room's call.\nIts steps come from `doc`'s `section`, or are `steps`; one or the other.",
+      "properties": {
+        "doc": {
+          "description": "The Doc, `pdc_…`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "findings": {
+          "$ref": "#/$defs/GuidedFindings",
+          "default": {}
+        },
+        "project": {
+          "description": "The Doc's project. Default: the room's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runner": {
+          "$ref": "#/$defs/GuidedRunner",
+          "default": {
+            "kind": "chief_of_staff",
+            "name": ""
+          },
+          "description": "Who runs it. Default: the starter's chief of staff."
+        },
+        "section": {
+          "description": "The section: its id (`s2`) or its heading, any case.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "steps": {
+          "description": "Or the steps themselves (their `state` and `at` are ignored).",
+          "items": {
+            "$ref": "#/$defs/GuidedStep"
+          },
+          "type": "array"
+        },
+        "title": {
+          "description": "What to call it. Default: the section's heading.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "GuidedStep": {
+      "description": "One step of a guided session's script.",
+      "properties": {
+        "at": {
+          "description": "When its state last changed, in ms since the epoch. None while it's\nnever been marked.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "group": {
+          "description": "The heading it's under in the script (\"Step (a): own conversation\nin a pane\"), when it's under one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Its id, unique in the script: the script's own (`a1`), else its\nplace (`1`, `2`…).",
+          "type": "string"
+        },
+        "see": {
+          "default": "",
+          "description": "What you should see. Markdown; empty when the script doesn't say.",
+          "type": "string"
+        },
+        "snag_if": {
+          "default": "",
+          "description": "What counts as a snag. Markdown; empty when the script doesn't say.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/StepState",
+          "default": "open"
+        },
+        "title": {
+          "description": "What to do, or the question to ask. Markdown.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "type": "object"
+    },
+    "RunnerKind": {
+      "description": "What kind of runner.",
+      "oneOf": [
+        {
+          "const": "chief_of_staff",
+          "description": "A person's chief of staff.",
+          "type": "string"
+        },
+        {
+          "const": "lead",
+          "description": "A board's lead.",
+          "type": "string"
+        }
+      ]
+    },
+    "StepState": {
+      "description": "Where a step is.",
+      "oneOf": [
+        {
+          "const": "open",
+          "description": "Not run yet, or put back.",
+          "type": "string"
+        },
+        {
+          "const": "passed",
+          "description": "It did what the script said.",
+          "type": "string"
+        },
+        {
+          "const": "snagged",
+          "description": "It didn't: a snag, with what happened in the log.",
+          "type": "string"
+        },
+        {
+          "const": "skipped",
+          "description": "Jumped over for now: offered again at the end.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "arugula_control_wire::guided"
+}

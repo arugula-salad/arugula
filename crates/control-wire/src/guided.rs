@@ -1,0 +1,865 @@
+//! A guided session on a call (Arugula #2240, the Guided sessions Doc's
+//! ticket 1): a script someone runs through out loud, such as a
+//! user-acceptance checklist or an interview guide, with its steps, a
+//! clock, each step's state and a log of what was said, kept by control so
+//! a restart of the talker's machine loses none of it. Always "guided
+//! session": a session alone is a group of tabs (docs/data-model.md).
+//!
+//! - **Where it lives.** On a room's call: a room has at most one running
+//!   ([`GuidedSession::ended_at`] none) at a time. A call has no id of its
+//!   own (it's the room's current call), so the room is the key.
+//! - **The script.** A project Doc's section, parsed into steps by
+//!   [`parse_steps`] when the guided session starts and copied in, so
+//!   editing the Doc doesn't move one that's running. Or steps given
+//!   outright ([`GuidedStart::steps`]).
+//! - **The clock** starts with it, [`GuidedSession::started_at`]. A log
+//!   entry's time on the call is its `at` less that, or less
+//!   [`GuidedRecording::at`] for its time in the recording.
+//! - **Each step's state:** open, passed, snagged or skipped
+//!   ([`StepState`]); one step is current.
+//! - **The log:** notes, snags, questions and answers, each with its time
+//!   and its step ([`GuidedEntry`]), oldest first, never rewritten.
+//!   Time spent on each step is read from its `moved` entries.
+//! - **Who runs it** ([`GuidedRunner`]: the chief of staff, or a board's
+//!   lead) and **where findings go** ([`GuidedFindings`]: an issue and a
+//!   board).
+//!
+//! It's read and moved by people on the page ([`chat_room_guided`]) and
+//! by agents ([`agent_room_guided`]): a machine's agent with `threads.post`
+//! over the room, or a talker on the room's call, with its call's
+//! credential. Every change is [`crate::chat::ChatLive::Guided`] to the
+//! room's readers.
+
+use serde::{Deserialize, Serialize};
+
+/// `GET`: the room's guided session, the running one, else the last that
+/// ran ([`GuidedSession`]; 404 when it never had one). `POST` a
+/// [`GuidedStart`]: start one, answered the [`GuidedSession`] (409 while
+/// one is running, naming it). A reader of the room reads it; one who may
+/// post there starts it, and must read the Doc it's from.
+pub fn chat_room_guided(room: &str) -> String {
+    format!("/api/chat/rooms/{room}/guided")
+}
+
+/// `GET` one of the room's guided sessions by its id (`gds_…`), with
+/// [`GuidedQuery`].
+pub fn chat_room_guided_one(room: &str, id: &str) -> String {
+    format!("/api/chat/rooms/{room}/guided/{id}")
+}
+
+/// `POST` a [`GuidedMove`]: move a guided session on, answered
+/// [`GuidedMoved`]. Whoever may post in the room; a guided session that
+/// ended takes no move (409).
+pub fn chat_room_guided_moves(room: &str, id: &str) -> String {
+    format!("/api/chat/rooms/{room}/guided/{id}/moves")
+}
+
+/// [`chat_room_guided`] for a machine's agent, signed by the machine: with
+/// its `threads.read` power over the room to read, `threads.post` to start.
+/// A talker's credential (a character on the room's call) reads, and
+/// starts none.
+pub fn agent_room_guided(room: &str) -> String {
+    format!("/api/daemon/chat/rooms/{room}/guided")
+}
+
+/// [`chat_room_guided_one`] for a machine's agent, as [`agent_room_guided`].
+pub fn agent_room_guided_one(room: &str, id: &str) -> String {
+    format!("/api/daemon/chat/rooms/{room}/guided/{id}")
+}
+
+/// [`chat_room_guided_moves`] for a machine's agent: with its
+/// `threads.post` power over the room, or a talker's credential for a
+/// character on the room's call.
+pub fn agent_room_guided_moves(room: &str, id: &str) -> String {
+    format!("/api/daemon/chat/rooms/{room}/guided/{id}/moves")
+}
+
+/// The most steps a guided session has.
+pub const STEPS_MAX: usize = 100;
+/// The most characters of a step's id.
+pub const STEP_ID_MAX: usize = 40;
+/// The most characters of a step's title, `see`, `snag_if` or group.
+pub const STEP_TEXT_MAX: usize = 2_000;
+/// The most characters of a log entry's text.
+pub const ENTRY_TEXT_MAX: usize = 4_000;
+/// The most entries a guided session's log keeps: a move past it is
+/// refused (409).
+pub const ENTRIES_MAX: usize = 5_000;
+/// The most characters of a move's key ([`GuidedMove::key`]).
+pub const KEY_MAX: usize = 120;
+
+/// A guided session as it is now.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedSession {
+    /// `gds_…`.
+    pub id: String,
+    /// The room whose call it's on.
+    pub room: String,
+    /// The room's project, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub project: Option<String>,
+    /// What it's called: [`GuidedStart::title`], else its section's
+    /// heading.
+    pub title: String,
+    /// Where its steps came from. None when they were given outright.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub script: Option<GuidedScript>,
+    /// The steps, in order.
+    #[serde(default)]
+    pub steps: Vec<GuidedStep>,
+    /// The current step's id. None once every step is past the last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub current: Option<String>,
+    /// The clock: when it started, in ms since the epoch (control's).
+    pub started_at: u64,
+    /// When it ended. None while it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ended_at: Option<u64>,
+    pub runner: GuidedRunner,
+    #[serde(default)]
+    pub findings: GuidedFindings,
+    /// The screen recording made with it, once someone marks its start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub recording: Option<GuidedRecording>,
+    /// Who started it.
+    pub started_by: GuidedBy,
+    /// One more for each change: a page with this `rev` has it all.
+    #[serde(default)]
+    pub rev: u64,
+    /// Its log, oldest first: all of it, or what came after
+    /// [`GuidedQuery::after`].
+    #[serde(default)]
+    pub log: Vec<GuidedEntry>,
+}
+
+impl GuidedSession {
+    /// A step by its id.
+    pub fn step(&self, id: &str) -> Option<&GuidedStep> {
+        self.steps.iter().find(|s| s.id == id)
+    }
+
+    /// The current step, if there is one.
+    pub fn current_step(&self) -> Option<&GuidedStep> {
+        self.current.as_deref().and_then(|c| self.step(c))
+    }
+
+    /// The step after the current one, if there is one.
+    pub fn next_step(&self) -> Option<&GuidedStep> {
+        let i = self.steps.iter().position(|s| Some(&s.id) == self.current.as_ref())?;
+        self.steps.get(i + 1)
+    }
+
+    /// The steps still to run: open or skipped.
+    pub fn left(&self) -> impl Iterator<Item = &GuidedStep> {
+        self.steps.iter().filter(|s| matches!(s.state, StepState::Open | StepState::Skipped))
+    }
+}
+
+/// Where a guided session's steps came from: a project Doc's section.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedScript {
+    /// The Doc, `pdc_…`.
+    pub doc: String,
+    /// Its project, `prj_…`.
+    pub project: String,
+    /// The section's id (`s2`).
+    pub section: String,
+    /// The section's heading, as it was when the guided session started.
+    #[serde(default)]
+    pub heading: String,
+}
+
+/// One step of a guided session's script.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedStep {
+    /// Its id, unique in the script: the script's own (`a1`), else its
+    /// place (`1`, `2`…).
+    pub id: String,
+    /// What to do, or the question to ask. Markdown.
+    pub title: String,
+    /// What you should see. Markdown; empty when the script doesn't say.
+    #[serde(default)]
+    pub see: String,
+    /// What counts as a snag. Markdown; empty when the script doesn't say.
+    #[serde(default)]
+    pub snag_if: String,
+    /// The heading it's under in the script ("Step (a): own conversation
+    /// in a pane"), when it's under one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub state: StepState,
+    /// When its state last changed, in ms since the epoch. None while it's
+    /// never been marked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub at: Option<u64>,
+}
+
+/// Where a step is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    /// Not run yet, or put back.
+    #[default]
+    Open,
+    /// It did what the script said.
+    Passed,
+    /// It didn't: a snag, with what happened in the log.
+    Snagged,
+    /// Jumped over for now: offered again at the end.
+    Skipped,
+}
+
+impl StepState {
+    /// The word for it.
+    pub fn word(self) -> &'static str {
+        match self {
+            StepState::Open => "open",
+            StepState::Passed => "passed",
+            StepState::Snagged => "snagged",
+            StepState::Skipped => "skipped",
+        }
+    }
+}
+
+/// Who runs a guided session: whose talker carries its script on the call,
+/// and whose Needs you gets what it found.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedRunner {
+    pub kind: RunnerKind,
+    /// A chief of staff's owner, an account. Default: whoever starts it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub account: Option<String>,
+    /// A lead's board, `brd_…`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub board: Option<String>,
+    /// As people read it ("Jake's chief of staff", "Guided sessions'
+    /// lead"): control's, set when it starts.
+    #[serde(default)]
+    pub name: String,
+}
+
+/// What kind of runner.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum RunnerKind {
+    /// A person's chief of staff.
+    #[default]
+    ChiefOfStaff,
+    /// A board's lead.
+    Lead,
+}
+
+/// Where what a guided session finds goes: the summary and its rows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedFindings {
+    /// The issue its summary is posted on, `iss_…`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub issue: Option<String>,
+    /// The board its rows are filed on, `brd_…`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub board: Option<String>,
+}
+
+/// A screen recording made alongside a guided session.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedRecording {
+    /// The machine holding it, by id.
+    pub machine: String,
+    /// When it started, in ms since the epoch: an entry is `at - this`
+    /// into the video.
+    pub at: u64,
+    /// Where it is on that machine, when it's known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub path: Option<String>,
+}
+
+/// Who did something to a guided session.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedBy {
+    /// `account` (a person on the page), `agent` (a machine's agent, as
+    /// its owner) or `character` (a talker on the call).
+    pub kind: String,
+    /// The account, or the character (`chr_…`).
+    pub id: String,
+    /// As people read it.
+    #[serde(default)]
+    pub name: String,
+}
+
+/// One line of a guided session's log.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedEntry {
+    /// Its place in the log, from 1.
+    pub seq: u64,
+    /// When it was said or done, in ms since the epoch.
+    pub at: u64,
+    /// The step it's about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub step: Option<String>,
+    pub kind: EntryKind,
+    /// A note's, a snag's, a question's or an answer's words; empty for a
+    /// move.
+    #[serde(default)]
+    pub text: String,
+    pub by: GuidedBy,
+}
+
+/// What a [`GuidedEntry`] is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", schemars(transform = crate::open_enum))]
+#[serde(rename_all = "snake_case")]
+pub enum EntryKind {
+    /// It started: the clock's zero. Its step is the first.
+    Started,
+    /// The current step moved to `step`.
+    #[default]
+    Moved,
+    /// `step` passed.
+    Passed,
+    /// `step` snagged: the text is what happened.
+    Snagged,
+    /// `step` was skipped for now.
+    Skipped,
+    /// `step` was put back to open.
+    Reopened,
+    /// A note, logged with no answer.
+    Note,
+    /// A question someone asked.
+    Question,
+    /// What the talker answered.
+    Answer,
+    /// The recording's start was marked.
+    Recording,
+    /// It ended.
+    Ended,
+    /// A kind this side doesn't know yet.
+    #[serde(other)]
+    Other,
+}
+
+/// What [`chat_room_guided_one`] reads.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedQuery {
+    /// Only the log entries after this `seq`. Default: all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub after: Option<u64>,
+}
+
+/// `POST` [`chat_room_guided`]: start a guided session on the room's call.
+/// Its steps come from `doc`'s `section`, or are `steps`; one or the other.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedStart {
+    /// The Doc, `pdc_…`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub doc: Option<String>,
+    /// The Doc's project. Default: the room's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub project: Option<String>,
+    /// The section: its id (`s2`) or its heading, any case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub section: Option<String>,
+    /// Or the steps themselves (their `state` and `at` are ignored).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<GuidedStep>>"))]
+    pub steps: Vec<GuidedStep>,
+    /// What to call it. Default: the section's heading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub title: Option<String>,
+    /// Who runs it. Default: the starter's chief of staff.
+    #[serde(default)]
+    pub runner: GuidedRunner,
+    #[serde(default)]
+    pub findings: GuidedFindings,
+}
+
+/// `POST` [`chat_room_guided_moves`]: one move.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedMove {
+    #[serde(flatten)]
+    pub op: GuidedOp,
+    /// The move's own name, at most [`KEY_MAX`] characters: made again
+    /// with the same key, control answers what it did the first time
+    /// (`again`) and changes nothing, so a move whose answer was lost can
+    /// be made again safely. A talker names one by the line it heard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub key: Option<String>,
+    /// When it was said, in ms since the epoch: a talker's heard line's
+    /// start, so a note keeps its time on the call, not its arrival's.
+    /// Kept between [`GuidedSession::started_at`] and now. Default: now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub at: Option<u64>,
+}
+
+/// What a [`GuidedMove`] does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum GuidedOp {
+    /// Make `step` the current one.
+    Go { step: String },
+    /// The next step. With `from`, only if that's the current one: two
+    /// people saying "next" at once move it once.
+    Next {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        from: Option<String>,
+    },
+    /// The step before, as [`GuidedOp::Next`].
+    Back {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        from: Option<String>,
+    },
+    /// Mark a step (default the current one) passed, snagged, skipped or
+    /// open again, with what happened (a snag's words). With `next`, and
+    /// the step the current one, then move to the next step too.
+    Mark {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        step: Option<String>,
+        state: StepState,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+        next: bool,
+    },
+    /// Log a note, a question or an answer to a step (default the
+    /// current one). `kind` is `note`, `question` or `answer`.
+    Log {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        step: Option<String>,
+        kind: EntryKind,
+        text: String,
+    },
+    /// Mark where the screen recording started.
+    Recording { recording: GuidedRecording },
+    /// End it. Its open and skipped steps stay so, for the next run.
+    End {},
+}
+
+impl Default for GuidedOp {
+    fn default() -> Self {
+        GuidedOp::Next { from: None }
+    }
+}
+
+/// What a [`GuidedMove`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedMoved {
+    /// The guided session as it is now, with its whole log.
+    pub session: GuidedSession,
+    /// The entries the move logged: none for one that changed nothing (a
+    /// `next` from a step that's no longer current).
+    #[serde(default)]
+    pub entries: Vec<GuidedEntry>,
+    /// The move's key was used already: nothing changed, and `entries` are
+    /// what it logged the first time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub again: bool,
+}
+
+/// A Doc section's steps (`markdown`, its body), for a guided session.
+///
+/// A **table** is a script when its header row names what to do (`Do`,
+/// `What`, `Task`, `Question`, …) and at least one of what you should see
+/// (`You should see`, `See`, `Expect`, `Listen for`) and what counts as a
+/// snag (`Snag if`, `Snag`, `Fails if`); its id column (`#`, `Id`, `Step`)
+/// names the steps. Every such table counts, in order, each step under the
+/// heading above it. With no such table, the section's top-level list
+/// items are the steps (an interview guide's questions), each item's own
+/// `You should see:` and `Snag if:` lines read into it. At most
+/// [`STEPS_MAX`] steps; each text cut to [`STEP_TEXT_MAX`]. Ids are made
+/// unique (`a1`, then `a1-2`), and a step with none is numbered by place.
+pub fn parse_steps(markdown: &str) -> Vec<GuidedStep> {
+    let lines: Vec<&str> = markdown.lines().collect();
+    let mut steps = tables(&lines);
+    if steps.is_empty() {
+        steps = list(&lines);
+    }
+    steps.truncate(STEPS_MAX);
+    for (i, s) in steps.iter_mut().enumerate() {
+        if s.id.is_empty() {
+            s.id = (i + 1).to_string();
+        }
+    }
+    unique(&mut steps);
+    steps
+}
+
+/// What a column of a script's table is.
+#[derive(Clone, Copy, PartialEq)]
+enum Col {
+    Id,
+    Do,
+    See,
+    Snag,
+}
+
+fn col_of(header: &str) -> Option<Col> {
+    let h = plain(header).to_lowercase();
+    let h = h.trim_end_matches(['?', ':', '.']).trim();
+    match h {
+        "#" | "id" | "no" | "n" | "step #" | "step" => Some(Col::Id),
+        "do" | "what" | "what to do" | "task" | "action" | "try" | "question" | "ask" | "prompt" => Some(Col::Do),
+        "you should see" | "should see" | "see" | "expect" | "expected" | "you see" | "listen for" => Some(Col::See),
+        "snag if" | "snag" | "snag when" | "fails if" | "fail if" | "it's a snag if" => Some(Col::Snag),
+        _ => None,
+    }
+}
+
+/// The steps of every script table in `lines`.
+fn tables(lines: &[&str]) -> Vec<GuidedStep> {
+    let mut out = vec![];
+    let mut group: Option<String> = None;
+    let mut fence = false;
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i].trim();
+        if line.starts_with("```") || line.starts_with("~~~") {
+            fence = !fence;
+        }
+        if fence {
+            i += 1;
+            continue;
+        }
+        if let Some(h) = heading(line) {
+            group = Some(h);
+        }
+        let is_table = line.starts_with('|') && lines.get(i + 1).is_some_and(|l| separator(l.trim()));
+        if !is_table {
+            i += 1;
+            continue;
+        }
+        let cols: Vec<Option<Col>> = cells(line).iter().map(|c| col_of(c)).collect();
+        let at = |want: Col| cols.iter().position(|c| *c == Some(want));
+        // A "Step" header names what to do when nothing else does.
+        let (id, todo) = match (at(Col::Id), at(Col::Do)) {
+            (Some(id), None) if plain(cells(line)[id].as_str()).eq_ignore_ascii_case("step") => (None, Some(id)),
+            other => other,
+        };
+        let (see, snag) = (at(Col::See), at(Col::Snag));
+        i += 2;
+        let script = todo.is_some() && (see.is_some() || snag.is_some());
+        while i < lines.len() && lines[i].trim().starts_with('|') {
+            if script {
+                let row = cells(lines[i].trim());
+                let cell = |c: Option<usize>| c.and_then(|c| row.get(c)).map(|s| s.trim().to_owned()).unwrap_or_default();
+                let title = cell(todo);
+                if !title.is_empty() {
+                    out.push(GuidedStep {
+                        id: cut(&plain(&cell(id)), STEP_ID_MAX),
+                        title: cut(&title, STEP_TEXT_MAX),
+                        see: cut(&cell(see), STEP_TEXT_MAX),
+                        snag_if: cut(&cell(snag), STEP_TEXT_MAX),
+                        group: group.as_deref().map(|g| cut(g, STEP_TEXT_MAX)),
+                        ..Default::default()
+                    });
+                }
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The steps of a section with no script table: its top-level list items.
+fn list(lines: &[&str]) -> Vec<GuidedStep> {
+    let mut out: Vec<GuidedStep> = vec![];
+    let mut group: Option<String> = None;
+    let mut fence = false;
+    for raw in lines {
+        let line = raw.trim();
+        if line.starts_with("```") || line.starts_with("~~~") {
+            fence = !fence;
+        }
+        if fence {
+            continue;
+        }
+        if let Some(h) = heading(line) {
+            group = Some(h);
+            continue;
+        }
+        let top = !raw.starts_with([' ', '\t']);
+        match item(line) {
+            Some(text) if top => out.push(GuidedStep {
+                title: cut(text, STEP_TEXT_MAX),
+                group: group.as_deref().map(|g| cut(g, STEP_TEXT_MAX)),
+                ..Default::default()
+            }),
+            Some(text) => {
+                let Some(step) = out.last_mut() else { continue };
+                if let Some(see) = labelled(text, &["you should see", "should see", "see", "expect", "listen for"]) {
+                    step.see = cut(see, STEP_TEXT_MAX);
+                } else if let Some(snag) = labelled(text, &["snag if", "snag", "fails if"]) {
+                    step.snag_if = cut(snag, STEP_TEXT_MAX);
+                }
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+/// A Markdown heading's text.
+fn heading(line: &str) -> Option<String> {
+    let rest = line.trim_start_matches('#');
+    let level = line.len() - rest.len();
+    ((1..=6).contains(&level) && rest.starts_with(' ')).then(|| rest.trim().to_owned())
+}
+
+/// A list item's text: `- x`, `* x`, `+ x`, `1. x` or `1) x`.
+fn item(line: &str) -> Option<&str> {
+    if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")).or_else(|| line.strip_prefix("+ ")) {
+        return Some(rest.trim()).filter(|r| !r.is_empty());
+    }
+    let digits = line.find(|c: char| !c.is_ascii_digit())?;
+    let rest = line[digits..].strip_prefix(". ").or_else(|| line[digits..].strip_prefix(") "));
+    rest.filter(|_| digits > 0).map(str::trim).filter(|r| !r.is_empty())
+}
+
+/// `Label: text`'s text, for one of `labels` (any case, bold or not).
+fn labelled<'a>(text: &'a str, labels: &[&str]) -> Option<&'a str> {
+    let (label, rest) = text.split_once(':')?;
+    let label = plain(label).to_lowercase();
+    let rest = rest.trim_start_matches(['*', '_']).trim();
+    labels.contains(&label.trim()).then_some(rest)
+}
+
+/// A table's separator row: `|---|:--:|`.
+fn separator(line: &str) -> bool {
+    line.starts_with('|')
+        && line.contains('-')
+        && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
+}
+
+/// A table row's cells, `\|` kept as a `|` in its cell.
+fn cells(line: &str) -> Vec<String> {
+    let inner = line.trim().strip_prefix('|').unwrap_or(line);
+    let inner = inner.strip_suffix('|').filter(|i| !i.ends_with('\\')).unwrap_or(inner);
+    let mut out = vec![String::new()];
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&'|') => {
+                chars.next();
+                out.last_mut().unwrap().push('|');
+            }
+            '|' => out.push(String::new()),
+            c => out.last_mut().unwrap().push(c),
+        }
+    }
+    out
+}
+
+/// Text without the Markdown that wraps it: `**a1**`, `` `a1` ``.
+fn plain(s: &str) -> String {
+    s.trim().trim_matches(['*', '_', '`']).trim().to_owned()
+}
+
+/// `s` cut to at most `max` characters.
+fn cut(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((i, _)) => s[..i].to_owned(),
+        None => s.to_owned(),
+    }
+}
+
+/// Make every step's id unique: a second `a1` is `a1-2`.
+fn unique(steps: &mut [GuidedStep]) {
+    let mut seen = std::collections::HashSet::new();
+    for s in steps {
+        let mut id = s.id.clone();
+        let mut n = 2;
+        while !seen.insert(id.clone()) {
+            id = format!("{}-{n}", s.id);
+            n += 1;
+        }
+        s.id = id;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rehearsal kit's macOS checklist (#2071): its a1–c2 are the
+    /// steps, each with what to see and what's a snag, under its heading.
+    #[test]
+    fn the_rehearsal_kits_checklist_is_its_steps() {
+        let steps = parse_steps(include_str!("../fixtures/guided-rehearsal-macos.md"));
+        let ids: Vec<&str> = steps.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "b1", "b2", "b3", "c1", "c2"]);
+        let a1 = &steps[0];
+        assert!(a1.title.starts_with("**Start the timer.** In Safari"), "{}", a1.title);
+        assert!(a1.see.starts_with("It downloads `arugula-desktop-macos-arm64.dmg`"), "{}", a1.see);
+        assert!(a1.snag_if.contains("sign-up wall"), "{}", a1.snag_if);
+        assert_eq!(a1.group.as_deref(), Some("3 · Step (a): no account, own conversation in a pane (clock: 2 min)"));
+        assert_eq!(steps[8].group.as_deref(), Some("4 · Step (b): sign in, the same work on the Overview"));
+        assert_eq!(steps[12].see, "The pane in the VM moves on.");
+        assert!(steps.iter().all(|s| s.state == StepState::Open && s.at.is_none()));
+    }
+
+    /// A table that isn't a script (a timing sheet: no "you should see"
+    /// or "snag if") gives no steps, and a code block's table isn't read.
+    #[test]
+    fn only_script_tables_count() {
+        let md = "\
+### Timing
+| Step | What | Start | End |
+|---|---|---|---|
+| a1 | Download | | |
+
+```
+| # | Do | Snag if |
+|---|---|---|
+| x | not this | no |
+```
+
+| # | Do | Snag if |
+|:-:|---|---|
+| **z1** | Pipe \\| inside | Never |
+";
+        let steps = parse_steps(md);
+        assert_eq!(steps.len(), 1, "{steps:?}");
+        assert_eq!((steps[0].id.as_str(), steps[0].title.as_str()), ("z1", "Pipe | inside"));
+        assert_eq!((steps[0].see.as_str(), steps[0].snag_if.as_str()), ("", "Never"));
+        assert_eq!(steps[0].group.as_deref(), Some("Timing"));
+    }
+
+    /// An interview guide: its questions are a list, each with its own
+    /// "You should see" and "Snag if" lines, numbered by place.
+    #[test]
+    fn a_guides_list_is_its_steps() {
+        let md = "\
+Intro words.
+
+## Warm up
+1. How do you start your day?
+   - **You should see:** a routine
+   - Snag if: they never use a terminal
+2. What did you try last?
+
+## Close
+- Anything else?
+  - nested aside
+";
+        let steps = parse_steps(md);
+        let got: Vec<(&str, &str, &str, &str)> =
+            steps.iter().map(|s| (s.id.as_str(), s.title.as_str(), s.see.as_str(), s.snag_if.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("1", "How do you start your day?", "a routine", "they never use a terminal"),
+                ("2", "What did you try last?", "", ""),
+                ("3", "Anything else?", "", ""),
+            ]
+        );
+        assert_eq!(steps[2].group.as_deref(), Some("Close"));
+    }
+
+    /// A "Step" header with no other "Do" column names what to do, ids
+    /// repeat as `-2`, and an empty one is its place.
+    #[test]
+    fn step_headers_and_ids() {
+        let md = "\
+| Step | You should see |
+|---|---|
+| Open it | A window |
+| Close it | Nothing |
+";
+        let steps = parse_steps(md);
+        assert_eq!(steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["1", "2"]);
+        assert_eq!(steps[0].title, "Open it");
+        let md = "| # | Do | See |\n|---|---|---|\n| a | x | y |\n| a | x2 | y2 |\n";
+        assert_eq!(parse_steps(md).iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["a", "a-2"]);
+        assert!(parse_steps("just words, no steps").is_empty());
+    }
+
+    /// A move is its op's fields, flat, beside its key and time; an
+    /// unknown entry kind reads as `other`.
+    #[test]
+    fn a_move_on_the_wire() {
+        let m = GuidedMove {
+            op: GuidedOp::Mark { step: None, state: StepState::Snagged, text: Some("a modal".into()), next: false },
+            key: Some("line:1".into()),
+            at: None,
+        };
+        let v = serde_json::to_value(&m).unwrap();
+        assert_eq!(v, serde_json::json!({ "op": "mark", "state": "snagged", "text": "a modal", "key": "line:1" }));
+        assert_eq!(serde_json::from_value::<GuidedMove>(v).unwrap(), m);
+        let next: GuidedMove = serde_json::from_value(serde_json::json!({ "op": "next", "from": "a3" })).unwrap();
+        assert_eq!(next.op, GuidedOp::Next { from: Some("a3".into()) });
+        let end: GuidedMove = serde_json::from_value(serde_json::json!({ "op": "end" })).unwrap();
+        assert_eq!(end.op, GuidedOp::End {});
+        let k: EntryKind = serde_json::from_value(serde_json::json!("clip")).unwrap();
+        assert_eq!(k, EntryKind::Other);
+    }
+
+    #[test]
+    fn current_and_next() {
+        let s = GuidedSession {
+            steps: parse_steps("| # | Do | See |\n|---|---|---|\n| a | x | y |\n| b | x | y |\n"),
+            current: Some("a".into()),
+            ..Default::default()
+        };
+        assert_eq!(s.current_step().map(|s| s.id.as_str()), Some("a"));
+        assert_eq!(s.next_step().map(|s| s.id.as_str()), Some("b"));
+        assert_eq!(s.left().count(), 2);
+    }
+}

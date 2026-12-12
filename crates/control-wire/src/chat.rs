@@ -2659,6 +2659,16 @@ pub enum ChatLive {
         place: String,
         rev: u64,
     },
+    /// Guided session `id` on `room`'s call changed (Arugula #2240): it
+    /// started, moved or ended. Read it again
+    /// ([`crate::guided::chat_room_guided_one`], with `after` the last
+    /// entry the page has) unless the page has `rev` already. Sent to the
+    /// room's readers.
+    Guided {
+        room: String,
+        id: String,
+        rev: u64,
+    },
     Resync {},
 }
 

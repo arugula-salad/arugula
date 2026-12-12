@@ -194,6 +194,15 @@ fn generate() -> String {
         c.visit::<ChatSavedDone>();
         c.visit::<ChatTyping>();
     }
+    // A guided session on a room's call (Arugula #2240).
+    {
+        use arugula_control_wire::guided::*;
+        c.visit::<GuidedSession>();
+        c.visit::<GuidedQuery>();
+        c.visit::<GuidedStart>();
+        c.visit::<GuidedMove>();
+        c.visit::<GuidedMoved>();
+    }
     // A project's member characters (Arugula #1908).
     c.visit::<arugula_control_wire::sessions::ProjectCharacters>();
     c.visit::<arugula_control_wire::sessions::CharacterVoice>();
