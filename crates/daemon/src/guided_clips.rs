@@ -14,8 +14,9 @@
 //!   recording that covers the guided session in [`folder`] (Movies/Arugula),
 //!   macOS's screenshot folder (⌘⇧5's "Save to", the Desktop unless set) or
 //!   Movies. macOS writes a recording when it's stopped, so it waits up to
-//!   [`FILE_WAIT`] after the end for one. Its real start is its file's: its
-//!   last write less its length ([`recorded`]).
+//!   [`FILE_WAIT`] after the end for one. Its real start is its file's:
+//!   the time in its name, else its last write less its length
+//!   ([`recorded`]).
 //! - **Cuts** each clip ([`clip_span`]: 20 s before to 10 s after) at
 //!   720p, H.264 with no sound, and a still at the entry's time: with
 //!   `ffmpeg` when it's here, else macOS's own `avconvert` and `qlmanage`.
@@ -409,7 +410,10 @@ fn safe(s: &str) -> String {
 }
 
 /// A recording's start and length, in ms: its length from its `mvhd`, its
-/// start its last write less that.
+/// start the time in its name (macOS's "Screen Recording 2026-12-11 at
+/// 8.13.29 AM.mov"), else its last write less its length. macOS writes a
+/// recording a while after it's stopped (16 s and 40 s on jake-air's), and
+/// its `mvhd`'s own time is its end, so the name's is the nearer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Recorded {
     pub start_ms: u64,
@@ -426,7 +430,46 @@ pub fn recorded(path: &Path) -> Option<Recorded> {
     }
     let length_ms = movie_length(path)?;
     let end_ms = end.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64;
-    Some(Recorded { start_ms: end_ms.saturating_sub(length_ms), length_ms })
+    let written = end_ms.saturating_sub(length_ms);
+    // The name's time, when it's one before the write's (by up to 10 min).
+    let named = named_start(&name_of(path)).filter(|n| *n <= written && written - n < 10 * 60_000);
+    Some(Recorded { start_ms: named.unwrap_or(written), length_ms })
+}
+
+/// The local time in a recording's name, in ms since the epoch: a date
+/// (`2026-12-11`), then a time (`8.13.29`, `08:13:29`), and `AM` or `PM`
+/// when it says, as macOS names one in any language.
+fn named_start(name: &str) -> Option<u64> {
+    let b = name.as_bytes();
+    let num = |at: usize, n: usize| -> Option<i64> {
+        let d = b.get(at..at + n)?;
+        d.iter().all(u8::is_ascii_digit).then(|| std::str::from_utf8(d).ok()?.parse().ok())?
+    };
+    let date = (0..b.len()).find(|&i| {
+        num(i, 4).is_some() && b.get(i + 4) == Some(&b'-') && num(i + 5, 2).is_some() && b.get(i + 7) == Some(&b'-')
+    })?;
+    let (y, mo, d) = (num(date, 4)?, num(date + 5, 2)?, num(date + 8, 2)?);
+    let mut at = date + 10;
+    while at < b.len() && !b[at].is_ascii_digit() {
+        at += 1;
+    }
+    let hl = if b.get(at + 1).is_some_and(u8::is_ascii_digit) { 2 } else { 1 };
+    let h = num(at, hl)?;
+    at += hl;
+    let sep = |c: Option<&u8>| matches!(c, Some(b'.' | b':'));
+    if !sep(b.get(at)) || !sep(b.get(at + 3)) {
+        return None;
+    }
+    let (mi, sec) = (num(at + 1, 2)?, num(at + 4, 2)?);
+    let rest = name[at + 6..].trim_start().to_ascii_lowercase();
+    let h = match (rest.starts_with("am"), rest.starts_with("pm")) {
+        (true, _) if h == 12 => 0,
+        (_, true) if h < 12 => h + 12,
+        _ => h,
+    };
+    let t = jiff::civil::date(y as i16, mo as i8, d as i8).at(h as i8, mi as i8, sec as i8, 0);
+    let z = t.to_zoned(jiff::tz::TimeZone::system()).ok()?;
+    u64::try_from(z.timestamp().as_millisecond()).ok()
 }
 
 /// A QuickTime or MP4 file's length, in ms, from its movie header (`moov`'s
@@ -654,6 +697,22 @@ mod tests {
         assert_eq!(&jpg[..3], &[0xFF, 0xD8, 0xFF]);
         assert!(cut_clip(&cutter, &d.join("none.mov"), &d, "x", 0, 1000).await.is_err());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// macOS's names, in English and another language, and a name with no
+    /// time.
+    #[test]
+    fn a_recordings_name_says_when_it_started() {
+        let local = |h: i8, m: i8, s: i8| {
+            let t = jiff::civil::date(2026, 12, 11).at(h, m, s, 0);
+            t.to_zoned(jiff::tz::TimeZone::system()).unwrap().timestamp().as_millisecond() as u64
+        };
+        assert_eq!(named_start("Screen Recording 2026-12-11 at 8.13.29 AM.mov"), Some(local(8, 13, 29)));
+        assert_eq!(named_start("Screen Recording 2026-12-11 at 12.05.00 AM.mov"), Some(local(0, 5, 0)));
+        assert_eq!(named_start("Screen Recording 2026-12-11 at 1.02.03 PM.mov"), Some(local(13, 2, 3)));
+        assert_eq!(named_start("Bildschirmaufnahme 2026-12-11 um 17.40.09.mov"), Some(local(17, 40, 9)));
+        assert_eq!(named_start("rec.mov"), None);
+        assert_eq!(named_start("2026-12-11 notes.mov"), None);
     }
 
     #[test]
