@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::{
     call_acts::{self, ActAsk, ActDone, Acts},
+    call_guided::{self, Guided, MoveAsk},
     call_pack::{self, CallPerson, PackAsk, TalkerPack, talker_session},
     call_reads::{self, ReadAsk, ReadDone, Talker},
     server::App,
@@ -41,7 +42,8 @@ impl Talkers for Hooks {
             let (machine, id) =
                 app.control.enrolled().map(|e| (e.saved.cert.name.clone(), e.keys.id())).unwrap_or_default();
             let talker = Talker::new(ask, arugula_e2e::now_ms());
-            Ok(Arc::new(Session { pack, talker, acts: Acts::new(&machine, &id) }) as Arc<dyn TalkerSession>)
+            let acts = Acts::new(&machine, &id);
+            Ok(Arc::new(Session { pack, talker, acts, guided: Guided::default() }) as Arc<dyn TalkerSession>)
         })
     }
 
@@ -112,11 +114,13 @@ pub fn people_of(people: Vec<Value>) -> Vec<CallPerson> {
         .collect()
 }
 
-/// One talker: its pack, its reads and its hand-offs.
+/// One talker: its pack, its reads, its hand-offs and its guided session
+/// (#2242).
 struct Session {
     pack: TalkerPack,
     talker: Talker,
     acts: Acts,
+    guided: Guided,
 }
 
 /// What the talker may call: its reads (a board's lead's, when `lead`),
@@ -174,6 +178,21 @@ impl TalkerSession for Session {
 
     fn reply<'a>(&'a self, app: &'a App, thread: i64, after: i64) -> BoxFuture<'a, Option<(String, i64)>> {
         Box::pin(self.acts.reply(app, &self.talker.ask, thread, after))
+    }
+
+    fn guided<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value> {
+        Box::pin(async move {
+            let id = ask["id"].as_str().unwrap_or_default().to_owned();
+            match serde_json::from_value::<MoveAsk>(ask) {
+                Ok(ask) => self.guided.moved(app, &self.talker.ask, ask).await,
+                Err(e) => json!({ "type": call_guided::GUIDED_DONE, "id": id, "ok": false,
+                                  "error": format!("that move isn't one: {e}") }),
+            }
+        })
+    }
+
+    fn guided_now<'a>(&'a self, app: &'a App) -> BoxFuture<'a, Option<Value>> {
+        Box::pin(self.guided.watch(app, &self.talker.ask))
     }
 }
 
