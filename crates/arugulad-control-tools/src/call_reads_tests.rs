@@ -131,7 +131,7 @@ fn the_pipes_messages_read() {
     assert_eq!(ask, ReadAsk { id: "r7".into(), tool: "board_read".into(), args: json!({ "board": "brd_1" }) });
     let none: ReadAsk = serde_json::from_str(r#"{"type": "talker.read", "id": "r8", "tool": "notes"}"#).unwrap();
     assert_eq!(none.args, Value::Null);
-    let done = serde_json::to_value(ReadDone::ok("r7", "Hi".into())).unwrap();
+    let done = serde_json::to_value(ReadDone::ok("r7", "Hi".into(), None)).unwrap();
     assert_eq!(done, json!({ "type": "talker.read.done", "id": "r7", "ok": true, "text": "Hi", "tokens": 1 }));
     let failed = serde_json::to_value(ReadDone::failed("r8", "no".into())).unwrap();
     assert_eq!(failed, json!({ "type": "talker.read.done", "id": "r8", "ok": false, "error": "no" }));
@@ -565,10 +565,12 @@ async fn one_read_at_a_time_and_none_past_its_time() {
 #[test]
 fn an_answer_is_never_past_the_budget() {
     let long = "word ".repeat(10_000);
-    let t = cut(long);
-    assert!(tokens(&t) <= READ_MAX_TOKENS);
-    assert!(t.ends_with('…'));
-    assert_eq!(cut("short".into()), "short");
+    for max in [READ_MAX_TOKENS, DOC_WHOLE_MAX_TOKENS] {
+        let t = cut(long.clone(), max);
+        assert!(tokens(&t) <= max);
+        assert!(t.ends_with('…'));
+    }
+    assert_eq!(cut("short".into(), READ_MAX_TOKENS), "short");
 }
 
 #[test]
@@ -727,16 +729,23 @@ async fn a_big_doc_is_answered_from_the_section_that_answers_the_question() {
 #[tokio::test]
 async fn a_big_doc_gives_its_outline_then_a_section_by_id_or_heading() {
     let (f, t) = kit_call();
-    // Nothing asked, or nothing in it matches: its outline alone, every
-    // section, so the talker asks for one rather than guess.
+    // Nothing asked, or nothing in it matches: its outline and its opening
+    // (#2237), never the outline alone, since the talker can't read again
+    // on the same turn.
     for ask in [json!({ "doc": "rehearsal kit" }), json!({ "doc": KIT, "question": "Who brings the pizza?" })] {
         let outline = t.answer_with(&f, read("doc_read", ask), NOW).await;
+        assert_eq!(outline.shape, Some(Shape::Outline));
         let text = outline.text.unwrap();
         assert!(outline.tokens.unwrap() <= READ_MAX_TOKENS, "{text}");
         assert!(text.starts_with("## Doc: Clean-machine rehearsal kit\nSections: s1 Rehearsal part 1; s2 "), "{text}");
-        assert!(text.contains("; s37 Rollback; ") && text.contains("s40 Rehearsal part 40"), "{text}");
-        assert!(text.ends_with("\nNothing in it matches the question: read a section by its id.\n"), "{text}");
-        assert!(!text.contains("Step "), "{text}");
+        assert!(text.contains("\n### Rehearsal part 1 (s1)\nStep 1.0: check the fixture output"), "{text}");
+        assert!(text.contains("Step 1.1:") && !text.contains("Step 2.0:"), "from its start, no gap: {text}");
+        assert!(
+            text.ends_with(
+                "\nNothing in it matched the question: this is its opening. Read a section by its id for the rest.\n"
+            ),
+            "{text}"
+        );
     }
     // Then the section it names, by its id or its heading.
     for section in ["s37", "S37", "Rollback", "rollback"] {
@@ -812,4 +821,197 @@ async fn a_big_docs_read_keeps_the_calls_limits() {
     let done =
         t.answer_with(&f, read("doc_read", json!({ "doc": POLISH, "question": "where is the session" })), NOW).await;
     assert!(!done.text.unwrap().contains("SECRET-PLACE"));
+}
+
+/// #2237's Doc: Aaron's stand-up of Dec 12, about 4.4 KB (some 1,270
+/// [`tokens`]), in Site, a project of the zone that isn't the staff room's.
+const STANDUP: &str = "pdc_564658f83d3e1c5383ebec29a61f2a0e";
+
+fn standup() -> Value {
+    let line =
+        |n: usize, what: &str| format!("- {what} {n}: the build/park list, the clean-Mac proof and Monday's go.");
+    let mut d = doc(vec![
+        section("s1", "Today", "> [!NOTE]\n> The onboarding fixes are all out. What's left is proof."),
+        section(
+            "s2",
+            "Needs you",
+            &format!(
+                "1. **The Feedback board's list.** Reply \"go\" for the lot.\n{}",
+                (0..20).map(|n| line(n, "Build or park")).collect::<Vec<_>>().join("\n")
+            ),
+        ),
+        section(
+            "s3",
+            "Shipped since yesterday's stand-up",
+            &(0..24).map(|n| line(n, "Shipped")).collect::<Vec<_>>().join("\n"),
+        ),
+        section("s4", "In flight", &(0..16).map(|n| line(n, "In flight")).collect::<Vec<_>>().join("\n")),
+        section("s5", "Risks", "- Disk on dust hit 3.9 GB at about 5 AM: LAST-LINE"),
+    ]);
+    d["doc"]["id"] = json!(STANDUP);
+    d["doc"]["project"] = json!(SITE);
+    d["doc"]["title"] = json!("Stand-up · Sat 12-12");
+    d
+}
+
+fn doc_list(project: &str, docs: &[(&str, &str)]) -> Value {
+    let docs: Vec<Value> = docs
+        .iter()
+        .map(|(id, title)| {
+            json!({ "id": id, "project": project, "title": title, "author": "a", "agent": null, "sections": 1,
+                    "written": 1, "rev": 1, "created_at": 1, "updated_at": 2 })
+        })
+        .collect();
+    json!({ "project": project, "docs": docs, "writer": true })
+}
+
+/// Aaron's staff room call (#2237): the staff room is in Arugula (HOME) and
+/// has no board; the stand-up is in Site, and a Doc of the same title is in
+/// a project outside the zone.
+fn staff_call() -> (Fake, Talker) {
+    staff_call_with(standup())
+}
+
+/// [`staff_call`], its stand-up `standup`.
+fn staff_call_with(standup: Value) -> (Fake, Talker) {
+    let f = control()
+        .on(&agent_project_docs(HOME), doc_list(HOME, &[("pdc_notes1", "Chief of staff notes · Aaron Biller")]))
+        .on(&agent_project_docs(SITE), doc_list(SITE, &[(STANDUP, "Stand-up · Sat 12-12")]))
+        .on(&agent_project_docs(ELSEWHERE), doc_list(ELSEWHERE, &[("pdc_else", "Elsewhere plan")]))
+        .on(&agent_project_doc(SITE, STANDUP), standup)
+        .on(&agent_project_doc(ELSEWHERE, "pdc_else"), notes_doc());
+    let mut ask = ask();
+    ask.room = "ob_staff".into();
+    (f, Talker::new(ask, JOINED))
+}
+
+#[tokio::test]
+async fn a_staff_room_reads_a_short_zone_doc_whole_by_its_id_or_title() {
+    let size =
+        standup()["sections"].as_array().unwrap().iter().map(|s| s["body"].as_str().unwrap().len()).sum::<usize>();
+    assert!((4_000..5_000).contains(&size), "about 4 KB: {size}");
+    let (f, t) = staff_call();
+    // The call's ask: the Doc's words share nothing with it, which #2154
+    // answered with the outline alone, 54 tokens.
+    let question = "What's the decision waiting on me?";
+    for doc in [STANDUP, "Stand-up · Sat 12-12", "stand-up"] {
+        let done = t.answer_with(&f, read("doc_read", json!({ "doc": doc, "question": question })), NOW).await;
+        assert!(done.ok, "{doc}: {done:?}");
+        assert_eq!(done.shape, Some(Shape::Whole), "{doc}");
+        let text = done.text.unwrap();
+        assert!(done.tokens.unwrap() > READ_MAX_TOKENS && done.tokens.unwrap() <= DOC_WHOLE_MAX_TOKENS, "{text}");
+        assert!(text.starts_with("## Doc: Stand-up · Sat 12-12\n### Today\n"), "{doc}: {text}");
+        assert!(text.contains("### Needs you\n1. **The Feedback board's list.**"), "{doc}: {text}");
+        assert!(text.ends_with("LAST-LINE\n"), "whole, to its last line: {text}");
+    }
+    let asked = f.asked();
+    assert_eq!(asked.iter().filter(|p| **p == agent_project_doc(SITE, STANDUP)).count(), 3, "{asked:?}");
+    // Only the zone's projects' Docs are listed, never another's.
+    assert!(!asked.contains(&agent_project_docs(ELSEWHERE)), "{asked:?}");
+    assert_eq!(serde_json::to_value(ReadDone::ok("r1", "x".into(), Some(Shape::Whole))).unwrap()["shape"], "whole");
+}
+
+#[tokio::test]
+async fn a_doc_outside_a_staff_rooms_zone_is_a_failed_read() {
+    let (f, t) = staff_call();
+    // By its title: never looked for outside the zone.
+    let done = t.answer_with(&f, read("doc_read", json!({ "doc": "Elsewhere plan" })), NOW).await;
+    assert!(!done.ok && done.text.is_none() && done.shape.is_none(), "{done:?}");
+    assert_eq!(done.error.unwrap(), "no Doc called Elsewhere plan in this character's zone");
+    // By its id, with its project or without: refused, or not found.
+    let done = t.answer_with(&f, read("doc_read", json!({ "doc": "pdc_else", "project": ELSEWHERE })), NOW).await;
+    assert_eq!(done.error.unwrap(), "project prj_elsewhere isn't in this character's zone");
+    // Not among the zone's Docs: looked for in the staff room's own project
+    // alone, where control has none.
+    let done = t.answer_with(&f, read("doc_read", json!({ "doc": "pdc_else" })), NOW).await;
+    assert!(!done.ok && done.text.is_none(), "{done:?}");
+    assert!(f.asked().contains(&agent_project_doc(HOME, "pdc_else")), "{:?}", f.asked());
+    assert!(!f.asked().contains(&agent_project_doc(ELSEWHERE, "pdc_else")), "{:?}", f.asked());
+
+    // A staff room outside the zone reads none of its Docs.
+    let other = json!({ "id": "ob_staff", "kind": "object", "team": null, "name": "staff", "target": null,
+                        "project": ELSEWHERE, "with": null, "last": 1, "last_mention": null, "powers": [],
+                        "writable": true, "staff": true });
+    let f = Fake::new()
+        .on(AGENT_DIGEST, digest_page(vec![], "d", false))
+        .on(&agent_messages("ob_staff"), messages(other, vec![], vec![]))
+        .on(&agent_project_doc(SITE, STANDUP), standup());
+    for doc in [STANDUP, "Stand-up"] {
+        let done = t.answer_with(&f, read("doc_read", json!({ "doc": doc })), NOW).await;
+        assert_eq!(done.error.unwrap(), "room ob_staff isn't in this character's zone", "{doc}");
+    }
+    assert!(!f.asked().iter().any(|p| p.contains("/docs")), "{:?}", f.asked());
+}
+
+#[tokio::test]
+async fn a_personal_home_staff_room_reads_its_owners_zone_docs() {
+    // Aaron's personal home names no prj_: in his own zone alone.
+    let home = json!({ "id": "ob_home", "kind": "object", "team": null, "name": "staff", "target": null,
+                       "project": PERSONAL_HOME, "with": null, "last": 1, "last_mention": null, "powers": [],
+                       "writable": true, "staff": true });
+    let mut d = digest_page(vec![], "d", false);
+    d["zone"] = json!("account:acct_aaron");
+    let f = Fake::new()
+        .on(AGENT_DIGEST, d)
+        .on(&agent_messages("ob_home"), messages(home, vec![], vec![]))
+        .on(&agent_project_docs(HOME), doc_list(HOME, &[]))
+        .on(&agent_project_docs(SITE), doc_list(SITE, &[(STANDUP, "Stand-up · Sat 12-12")]))
+        .on(&agent_project_doc(SITE, STANDUP), standup());
+    let mine = PackAsk { room: "ob_home".into(), zone: "account:acct_aaron".into(), ..ask() };
+    let t = Talker::new(mine.clone(), JOINED);
+    for doc in [STANDUP, "stand-up"] {
+        let done = t.answer_with(&f, read("doc_read", json!({ "doc": doc })), NOW).await;
+        assert_eq!(done.shape, Some(Shape::Whole), "{doc}: {done:?}");
+    }
+    // Someone else's zone: their personal home isn't this owner's.
+    let jakes = PackAsk { owner: "acct_jake".into(), ..mine };
+    let done = Talker::new(jakes, JOINED).answer_with(&f, read("doc_read", json!({ "doc": "stand-up" })), NOW).await;
+    assert_eq!(done.error.unwrap(), "room ob_home isn't in this character's zone");
+}
+
+#[tokio::test]
+async fn a_board_calls_doc_reads_list_no_projects_docs() {
+    // #2147's board-channel calls are as they were: the board's Docs alone.
+    let (f, t) = board_call();
+    let done = t.answer_with(&f, read("doc_read", json!({ "doc": "polish call" })), NOW).await;
+    assert_eq!(done.shape, Some(Shape::Whole), "{done:?}");
+    let done = t.answer_with(&f, read("doc_read", json!({ "doc": "Stand-up" })), NOW).await;
+    assert_eq!(done.error.unwrap(), "no Doc called Stand-up on this call's board");
+    assert!(!f.asked().iter().any(|p| p.ends_with("/docs")), "{:?}", f.asked());
+}
+
+#[tokio::test]
+async fn a_big_doc_that_shares_no_word_with_the_question_gives_its_opening() {
+    // #2237's 54 tokens: a stand-up past the whole Doc's budget, asked
+    // "What's the decision waiting on me?", which none of its words match.
+    // The outline alone was "ok" and answered nothing; its opening is the
+    // part that answers ("Needs you").
+    let mut big = standup();
+    let more =
+        (0..60).map(|n| format!("- Shipped {n}: one more line of what merged and went out.")).collect::<Vec<_>>();
+    big["sections"][2]["body"] = json!(more.join("\n"));
+    let (f, t) = staff_call_with(big);
+    let done = t
+        .answer_with(
+            &f,
+            read("doc_read", json!({ "doc": STANDUP, "question": "What's the decision waiting on me?" })),
+            NOW,
+        )
+        .await;
+    assert!(done.ok, "{done:?}");
+    assert_eq!(done.shape, Some(Shape::Outline));
+    let text = done.text.unwrap();
+    assert!(done.tokens.unwrap() > 54 * 4 && done.tokens.unwrap() <= READ_MAX_TOKENS, "{text}");
+    assert!(text.starts_with("## Doc: Stand-up · Sat 12-12\nSections: s1 Today; s2 Needs you; "), "{text}");
+    assert!(text.contains("### Today (s1)\n> [!NOTE]"), "{text}");
+    assert!(text.contains("### Needs you (s2)\n1. **The Feedback board's list.** Reply \"go\" for the lot."), "{text}");
+    assert!(!text.contains("LAST-LINE"), "{text}");
+    assert!(text.ends_with("this is its opening. Read a section by its id for the rest.\n"), "{text}");
+}
+
+#[test]
+fn a_stop_word_with_an_apostrophe_is_never_a_match() {
+    // "What's" became "what'" before STOP was looked at, so it matched any
+    // "What's" in the Doc: #2237's question then "matched" one line.
+    assert_eq!(terms(Some("What's the decision waiting on me? It's there's")), ["decision", "waiting"]);
 }
