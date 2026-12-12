@@ -6,7 +6,6 @@
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
-import "../ui/list-page.css";
 
 /** The thread's width when nothing is kept (threads.css's own). */
 export const THREAD_W = 400;
