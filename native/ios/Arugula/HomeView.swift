@@ -100,9 +100,9 @@ struct HomeView: View {
             NewSheet(control: control, model: model, fleet: fleet, open: { o in
                 tab = .overview
                 made = o
-            }, toast: show) {
+            }, toast: show, made: {
                 Task { if let p = scope.current { await model.load(control, project: p.id) } }
-            }
+            }, call: { tab = .overview })
             .environmentObject(scope)
         }
         // More (an iPhone's): Docs and Machines are places; Running and

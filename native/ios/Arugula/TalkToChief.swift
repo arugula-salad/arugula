@@ -38,13 +38,18 @@ struct ArugulaShortcuts: AppShortcutsProvider {
     }
 }
 
-/// A press from the intent, until Home takes it.
+/// A press from the intent or ＋'s menu, until Home takes it.
 @MainActor
 final class TalkCenter: ObservableObject {
     static let shared = TalkCenter()
 
+    /// Where a press came from.
+    enum From { case intent, menu }
+
     /// When the intent asked, if Home hasn't taken it yet.
     @Published private(set) var asked: Date?
+    /// Where the press waiting came from.
+    private(set) var from = From.intent
 
     /// A press older than this is dropped: one left waiting through a
     /// sign-in doesn't start a call when it's done.
@@ -56,7 +61,8 @@ final class TalkCenter: ObservableObject {
         self.now = now
     }
 
-    func request() {
+    func request(from: From = .intent) {
+        self.from = from
         asked = now()
     }
 
@@ -79,6 +85,8 @@ extension ChiefCall {
         case wait
         /// No staff room has been opened, so there's no chief of staff to call.
         case noProject
+        /// Already on the call: its staff room is open, nothing else.
+        case showing
     }
 
     /// The project an intent's press goes to: the call's own, else the
@@ -97,5 +105,15 @@ extension ChiefCall {
         guard let project = Self.lastProject else { return .noProject }
         await join(project: project, fetch: fetch)
         return .joining(project)
+    }
+}
+
+extension ChiefCall {
+    /// ＋'s "Call your chief of staff" (Arugula #2214): off the call it
+    /// joins as the Action Button does; on it, it only opens the staff room,
+    /// whose bar holds the call.
+    func pressFromMenu(fetch: @escaping Fetch) async -> Pressed {
+        if isOn { return .showing }
+        return await pressFromIntent(fetch: fetch)
     }
 }

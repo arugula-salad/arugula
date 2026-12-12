@@ -1152,9 +1152,10 @@ struct PhoneHome: View {
         zoom(r.zoom)
     }
 
-    /// The intent's press (Arugula #2178), once home reads its project: the
-    /// call's own, else the staff room opened last. That project is picked
-    /// first, then its staff room opens and the call is pressed there.
+    /// The intent's press (Arugula #2178), or ＋'s (#2214), once home reads
+    /// its project: the call's own, else the staff room opened last. That
+    /// project is picked first, then its staff room opens and the call is
+    /// pressed there.
     private func pressChief() {
         guard talk.asked != nil, !scope.projects.isEmpty else { return }
         let p = call.pressProject.flatMap { id in scope.projects.first { $0.id == id } }
@@ -1162,13 +1163,20 @@ struct PhoneHome: View {
             scope.pick(p)
             return
         }
+        let from = talk.from
         guard talk.take() else { return }
         guard let p else {
             show("Open your chief of staff once, then this calls it")
             return
         }
         openStaff(p.id)
-        Task { _ = await call.pressFromIntent(fetch: ChiefCall.fetch(control)) }
+        let fetch = ChiefCall.fetch(control)
+        Task {
+            switch from {
+            case .intent: _ = await call.pressFromIntent(fetch: fetch)
+            case .menu: _ = await call.pressFromMenu(fetch: fetch)
+            }
+        }
     }
 
     private func refresh(soon: Bool = false) async {

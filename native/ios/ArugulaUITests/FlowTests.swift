@@ -277,7 +277,7 @@ final class FlowTests: XCTestCase {
             XCTAssertTrue(app.buttons["more-Docs"].gone(within: 10), "a swipe down didn't close More")
             XCTAssertTrue(app.tabBars.buttons["Home"].isSelected, "More moved off Home")
             app.tabBars.buttons["New"].tap()
-            XCTAssertTrue(app.buttons["new-board"].shows(within: 10) && app.buttons["new-idea"].exists, "＋ didn't open New")
+            XCTAssertTrue(app.buttons["new-board"].shows(within: 10) && app.buttons["new-idea"].exists && app.buttons["new-call"].exists, "＋ didn't open New")
             shot(app, "2-new")
             app.swipeDown(velocity: .fast)
             XCTAssertTrue(app.buttons["new-board"].gone(within: 10), "a swipe down didn't close New")
