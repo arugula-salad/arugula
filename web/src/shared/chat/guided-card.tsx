@@ -8,14 +8,16 @@
 // way the summary goes on the guided session's findings issue. Answered,
 // it's the rows each with the issue it became. Needs you draws it in a
 // row's body; the staff room, in its approval card. Each row keeps a place
-// for its clip and still (Arugula #2244).
+// for its clips: the recording around each of its snags and notes, cut on
+// the machine that holds it, each a player with its still (Arugula #2244).
 
 import { useState } from "preact/hooks";
-import type { GuidedCard, GuidedFile, GuidedRow } from "../proto";
+import type { GuidedCard, GuidedFile, GuidedMark, GuidedRow } from "../proto";
 import { Row } from "../kit/row";
 import { Button } from "../kit/button";
 import { TextField } from "../kit/field";
-import { atWords, draftsOf, fileLabel, fileOf, filedWords, kept, mergeUp, over, rowKind, stepTime, tally, timesWhere, tookWords, whenWords, type RowDraft } from "./guided-card-words";
+import { clockWords } from "./guided-words.ts";
+import { atWords, draftsOf, fileLabel, fileOf, filedWords, kept, mergeUp, over, rowKind, stepTime, tally, timesWhere, tookWords, type RowDraft } from "./guided-card-words";
 
 const STEP_MARK = { passed: "done", snagged: "failing", skipped: "waits", open: "idle" } as const;
 
@@ -31,6 +33,11 @@ function Summary({ c }: { c: GuidedCard }) {
         <strong>{c.title}</strong> · <span data-guided-tally>{tally(s)}</span> · <span class="dim">{tookWords(s)}</span>
       </p>
       {c.rows.length > 0 && <p class="dim">{timesWhere(c)}.</p>}
+      {c.clips_note && (
+        <p class="dim" data-guided-clips-note>
+          No clips of the recording: {c.clips_note}
+        </p>
+      )}
       {s.steps.length > 0 && (
         <Row
           title="Each step"
@@ -48,25 +55,41 @@ function Summary({ c }: { c: GuidedCard }) {
   );
 }
 
-/** A row's clip and still, once Arugula #2244 makes them. */
-function Clip({ r }: { r: GuidedRow }) {
-  const c = r.clip;
-  if (!c?.still && !c?.video) return null;
-  const still = c.still && /^https?:\/\//.test(c.still) ? c.still : null;
+// The clips' own layout, here: the card is drawn in Needs you and in chat,
+// and chat's stylesheet must not come with it into Needs you.
+const CLIPS = { display: "flex", flexWrap: "wrap", gap: "var(--gap)" } as const;
+const FIGURE = { margin: 0, width: "min(100%, 360px)" } as const;
+const MEDIA = { display: "block", width: "100%", borderRadius: "var(--radius)" } as const;
+
+/** A link the card may draw: control's own file route, or https. */
+const drawable = (u: string | undefined) => (u && /^(https:\/\/|\/api\/)/.test(u) ? u : undefined);
+
+/** A row's clips of the recording, each a player with its still
+ * (Arugula #2244): those around its marks, so a merged row has its merged
+ * rows' too. */
+function Clips({ c, marks }: { c: GuidedCard; marks: readonly GuidedMark[] }) {
+  const seqs = new Set(marks.map((m) => m.seq));
+  const clips = (c.clips ?? []).filter((x) => x.seq != null && seqs.has(x.seq) && (drawable(x.video) || drawable(x.still)));
+  if (!clips.length) return null;
   return (
-    <p data-guided-clip>
-      {still && <img src={still} alt={`At ${whenWords(r.marks)}`} loading="lazy" />}
-      {c.video && /^https?:\/\//.test(c.video) && (
-        <a href={c.video} target="_blank" rel="noopener">
-          The clip
-        </a>
-      )}
-    </p>
+    <div style={CLIPS} data-guided-clips={clips.length}>
+      {clips.map((x) => {
+        const span = `${clockWords(x.from_ms)} to ${clockWords(x.to_ms)} in the recording`;
+        const video = drawable(x.video);
+        const still = drawable(x.still);
+        return (
+          <figure key={x.seq} style={FIGURE} data-guided-clip={x.seq}>
+            {video ? <video src={video} poster={still} controls preload="none" aria-label={span} style={MEDIA} /> : <img src={still} alt={span} loading="lazy" style={MEDIA} />}
+            <figcaption class="dim">{span}</figcaption>
+          </figure>
+        );
+      })}
+    </div>
   );
 }
 
 /** One proposed row, while the card is open. */
-function Proposed({ r, d, first, editing, edit, change, merge, disabled }: { r: GuidedRow; d: RowDraft; first: boolean; editing: boolean; edit: () => void; change: (d: RowDraft) => void; merge: () => void; disabled: boolean }) {
+function Proposed({ c, r, d, first, editing, edit, change, merge, disabled }: { c: GuidedCard; r: GuidedRow; d: RowDraft; first: boolean; editing: boolean; edit: () => void; change: (d: RowDraft) => void; merge: () => void; disabled: boolean }) {
   const merged = d.merged.length ? [`with ${d.merged.length} merged`] : [];
   return (
     <Row
@@ -83,7 +106,7 @@ function Proposed({ r, d, first, editing, edit, change, merge, disabled }: { r: 
       <TextField label="Title" value={d.title} onInput={(title) => change({ ...d, title })} disabled={disabled} data-guided-title={d.id} />
       <TextField label="In their words" value={d.words} lines={3} onInput={(words) => change({ ...d, words })} disabled={disabled} data-guided-words={d.id} />
       <TextField label="Done when" value={d.done_when} onInput={(done_when) => change({ ...d, done_when })} disabled={disabled} data-guided-done-when={d.id} />
-      <Clip r={r} />
+      <Clips c={c} marks={r.marks} />
       {!first && (
         <div class="k-row-actions">
           <Button disabled={disabled} onClick={merge} data-guided-merge={d.id}>
@@ -118,7 +141,12 @@ export function GuidedCardBody({ c, state, mine, answer }: { c: GuidedCard; stat
         {c.rows.map((r) => {
           const n = r.filed?.number;
           const meta = [atWords(r.marks), ...(r.filed?.error ? [`not filed: ${r.filed.error}`] : [])];
-          return <Row key={r.id} kind={done ? "done" : "plain"} label={n != null ? `#${n}` : rowKind(r)} title={r.title} meta={meta} data-guided-row={r.id} data-guided-row-filed={n ?? undefined} />;
+          const clips = (c.clips ?? []).some((x) => r.marks.some((m) => m.seq === x.seq));
+          return (
+            <Row key={r.id} kind={done ? "done" : "plain"} label={n != null ? `#${n}` : rowKind(r)} title={r.title} meta={meta} open={clips || undefined} data-guided-row={r.id} data-guided-row-filed={n ?? undefined}>
+              {clips && <Clips c={c} marks={r.marks} />}
+            </Row>
+          );
         })}
         {!done && <p class="dim">Waiting for its person to file them.</p>}
       </div>
@@ -147,6 +175,7 @@ export function GuidedCardBody({ c, state, mine, answer }: { c: GuidedCard; stat
           {drafts.map((d, n) => (
             <Proposed
               key={d.id}
+              c={c}
               r={{ ...rowOf(d.id), marks: [rowOf(d.id), ...d.merged.map(rowOf)].flatMap((x) => x.marks).sort((a, b) => a.seq - b.seq) }}
               d={d}
               first={n === 0}

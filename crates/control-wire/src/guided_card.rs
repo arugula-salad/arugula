@@ -20,6 +20,13 @@
 //!   the board's project and a row on the board, its body
 //!   [`GuidedCard::issue_body`]; [`GuidedCard::summary_markdown`] is posted
 //!   on the findings issue. Deny files nothing and posts the summary.
+//! - **Clips** (Arugula #2244): when the guided session's screen was
+//!   recorded, the machine holding the recording cuts a clip
+//!   ([`CLIP_BEFORE_MS`] before each snag and note to [`CLIP_AFTER_MS`]
+//!   after it, [`clip_spans`]) and a still once it ends, and sends them;
+//!   they're the card's [`GuidedCard::clips`], each by the log entry it's
+//!   around, so a row edited or merged keeps its own ([`GuidedCard::clips_of`]).
+//!   A filed row's clips are posted in its issue's thread ([`clip_comment`]).
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -39,6 +46,11 @@ pub const ROW_TEXT_MAX: usize = 4_000;
 /// How long a title made from the tester's words is, before it's cut at a
 /// word and ends in "…".
 const TITLE_WORDS: usize = 90;
+/// How far before a snag or note its clip starts: what led up to it, since
+/// a snag is said just after it's seen.
+pub const CLIP_BEFORE_MS: u64 = 20_000;
+/// How far after a snag or note its clip ends.
+pub const CLIP_AFTER_MS: u64 = 10_000;
 
 /// A guided session's card, as its session names it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,6 +113,17 @@ pub struct GuidedCard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub filed_on: Option<GuidedPlace>,
+    /// The recording's clips as they come from its machine (Arugula
+    /// #2244), each by the log entry it's around ([`GuidedClip::seq`]),
+    /// oldest entry first: a row's are its marks' ([`GuidedCard::clips_of`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<GuidedClip>>"))]
+    pub clips: Vec<GuidedClip>,
+    /// Why the recording's machine made no clips, as it said
+    /// ([`crate::guided::GuidedClipsNote`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub clips_note: Option<String>,
 }
 
 /// A board or an issue a card names.
@@ -189,7 +212,9 @@ pub struct GuidedRow {
     pub done_when: String,
     /// The log entries it's from, oldest first.
     pub marks: Vec<GuidedMark>,
-    /// A clip of the recording around it, with a still: Arugula #2244's.
+    /// A clip of the recording around its first mark, with a still: the
+    /// first of [`GuidedCard::clips_of`] it, as control last set it. Read
+    /// the card's `clips` for all of a merged row's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub clip: Option<GuidedClip>,
@@ -224,8 +249,8 @@ pub struct GuidedMark {
     pub by: Option<GuidedBy>,
 }
 
-/// A clip of the recording around a row (Arugula #2244), made on the
-/// machine that holds the recording.
+/// A clip of the recording around a snag or a note (Arugula #2244), made
+/// on the machine that holds the recording.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -235,14 +260,23 @@ pub struct GuidedClip {
     /// Its span in the recording, in ms from its start.
     pub from_ms: u64,
     pub to_ms: u64,
-    /// Where the clip is, once made: a link or a path on `machine`.
+    /// Where the clip is, once made: its chat file's link on control
+    /// (`/api/chat/rooms/…/files/…`, for the card's readers).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub video: Option<String>,
-    /// A still frame at the row's time, as `video`.
+    /// A still frame at the entry's time, as `video`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub still: Option<String>,
+    /// The log entry it's around, by its `seq`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub seq: Option<u64>,
+    /// The entry's time in the recording, in ms: where the still is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub at_ms: Option<u64>,
 }
 
 /// What filing a row did.
@@ -331,7 +365,7 @@ pub fn card(s: &GuidedSession) -> GuidedCard {
     if s.steps.iter().any(|st| st.budget.is_some()) {
         summary.budget_ms = Some(s.steps.iter().filter_map(|st| st.budget).sum::<u64>() * 1000);
     }
-    let found: Vec<_> = s.log.iter().filter(|e| matches!(e.kind, EntryKind::Snagged | EntryKind::Note)).collect();
+    let found: Vec<_> = found(s).collect();
     let rows = found
         .iter()
         .take(ROWS_MAX)
@@ -362,6 +396,67 @@ pub fn card(s: &GuidedSession) -> GuidedCard {
         recording: s.recording.is_some(),
         ..Default::default()
     }
+}
+
+/// The log entries a card proposes rows for: its snags and notes.
+fn found(s: &GuidedSession) -> impl Iterator<Item = &GuidedEntry> {
+    s.log.iter().filter(|e| matches!(e.kind, EntryKind::Snagged | EntryKind::Note))
+}
+
+/// The clips a recording of `s` has (Arugula #2244): one around each snag
+/// and note its card proposes a row for, with the recording starting at
+/// `recording_at` (ms since the epoch) and `length_ms` long, when that's
+/// known. Each runs from [`CLIP_BEFORE_MS`] before its entry to
+/// [`CLIP_AFTER_MS`] after, inside the recording; an entry from before the
+/// recording started, or after it ended, has none. Their `video` and
+/// `still` are for the machine to fill.
+pub fn clip_spans(s: &GuidedSession, recording_at: u64, length_ms: Option<u64>) -> Vec<GuidedClip> {
+    let Some(rec) = &s.recording else { return vec![] };
+    found(s)
+        .take(ROWS_MAX)
+        .filter_map(|e| {
+            let at_ms = e.at.checked_sub(recording_at)?;
+            let (from_ms, to_ms) = clip_span(at_ms, length_ms)?;
+            Some(GuidedClip {
+                machine: rec.machine.clone(),
+                from_ms,
+                to_ms,
+                seq: Some(e.seq),
+                at_ms: Some(at_ms),
+                ..Default::default()
+            })
+        })
+        .collect()
+}
+
+/// The span of a clip around `at_ms` into a recording `length_ms` long
+/// (when known), in ms: [`CLIP_BEFORE_MS`] before it to [`CLIP_AFTER_MS`]
+/// after, inside the recording. None past its end.
+pub fn clip_span(at_ms: u64, length_ms: Option<u64>) -> Option<(u64, u64)> {
+    if length_ms.is_some_and(|len| at_ms >= len) {
+        return None;
+    }
+    let to = at_ms + CLIP_AFTER_MS;
+    Some((at_ms.saturating_sub(CLIP_BEFORE_MS), length_ms.map_or(to, |len| to.min(len))))
+}
+
+/// What the recording's machine is to clip for `s`, an ended guided
+/// session with all its log, and `card`, its card as it is now
+/// ([`crate::guided::agent_room_guided_clips`]). None when nothing was
+/// recorded.
+pub fn clips_wanted(s: &GuidedSession, card: Option<&GuidedCard>) -> Option<crate::guided::GuidedClipsWanted> {
+    let recording = s.recording.clone()?;
+    Some(crate::guided::GuidedClipsWanted {
+        title: s.title.clone(),
+        started_at: s.started_at,
+        ended_at: s.ended_at.unwrap_or_else(|| s.log.last().map_or(s.started_at, |e| e.at)),
+        recording,
+        entries: found(s).take(ROWS_MAX).map(|e| crate::guided::GuidedClipAt { seq: e.seq, at: e.at }).collect(),
+        done: card
+            .map(|c| c.clips.iter().filter(|c| c.video.is_some()).filter_map(|c| c.seq).collect())
+            .unwrap_or_default(),
+        noted: card.is_some_and(|c| c.clips_note.is_some()),
+    })
 }
 
 /// How long each step was the current one, in ms, read from the log's
@@ -531,13 +626,71 @@ impl GuidedCard {
             }
         }
         out.push_str(&format!("\n{}\n", times(&row.marks)));
-        if let Some(v) = row.clip.as_ref().and_then(|c| c.video.as_ref()) {
-            out.push_str(&format!("Clip: {v}\n"));
+        match self.clips_of(row).len() {
+            0 => {}
+            1 => out.push_str("The recording's clip of it is in this issue's thread.\n"),
+            _ => out.push_str("The recording's clips of it are in this issue's thread.\n"),
         }
         if !row.done_when.is_empty() {
             out.push_str(&format!("\n**Done when:** {}\n", row.done_when));
         }
         out
+    }
+
+    /// `row`'s clips: those of its marks, in their order.
+    pub fn clips_of(&self, row: &GuidedRow) -> Vec<&GuidedClip> {
+        row.marks.iter().filter_map(|m| self.clips.iter().find(|c| c.seq == Some(m.seq))).collect()
+    }
+
+    /// Keep `clip`, in place of the one for the same entry, and as the
+    /// `clip` of each row whose first mark it's around.
+    pub fn set_clip(&mut self, clip: GuidedClip) {
+        match self.clips.iter_mut().find(|c| c.seq == clip.seq) {
+            Some(c) => *c = clip.clone(),
+            None => {
+                self.clips.push(clip.clone());
+                self.clips.sort_by_key(|c| c.seq);
+            }
+        }
+        for r in &mut self.rows {
+            if r.marks.first().map(|m| m.seq) == clip.seq {
+                r.clip = Some(clip.clone());
+            }
+        }
+    }
+
+    /// Put the rows' times right for a recording that really started at
+    /// `recording_at` (ms since the epoch), as its file says: each mark from
+    /// then on is at its time in the recording, and one from before at its
+    /// time in the guided session.
+    pub fn retime(&mut self, recording_at: u64) {
+        self.recording = true;
+        let started_at = self.started_at;
+        for m in self.rows.iter_mut().flat_map(|r| r.marks.iter_mut()) {
+            (m.offset_ms, m.in_recording) = match m.at.checked_sub(recording_at) {
+                Some(o) => (o, true),
+                None => (m.at.saturating_sub(started_at), false),
+            };
+        }
+    }
+
+    /// What's posted with one of a filed row's clips in its issue's
+    /// thread: "The recording from 2:52 to 3:22, around step a2 at 3:12."
+    pub fn clip_comment(&self, row: &GuidedRow, clip: &GuidedClip) -> String {
+        let step = row
+            .marks
+            .iter()
+            .find(|m| Some(m.seq) == clip.seq)
+            .and_then(|m| m.step.as_deref())
+            .map(|s| format!("step {s} "))
+            .unwrap_or_default();
+        let at = clip.at_ms.map(|a| format!(", around {step}at {}", clock(a))).unwrap_or_default();
+        format!(
+            "The recording of **{}** from {} to {}{at}.",
+            one_line(&self.title),
+            clock(clip.from_ms),
+            clock(clip.to_ms)
+        )
     }
 
     /// What's posted on the findings issue once the card is answered:
@@ -867,6 +1020,110 @@ mod tests {
         assert!(md.contains("1 of 2 rows weren't filed"), "{md}");
         assert!(md.ends_with("Still to run, where the next run starts: a3, a4.\n"), "{md}");
         assert!(c.summary_markdown(&[]).contains("No rows filed."));
+    }
+
+    /// A clip around each snag and note, 20 s before to 10 s after, kept
+    /// inside the recording: none for an entry past its end.
+    #[test]
+    fn a_clip_spans_each_snag_and_note_inside_the_recording() {
+        let s = session();
+        let rec = s.recording.as_ref().unwrap().at;
+        let spans: Vec<_> =
+            clip_spans(&s, rec, None).iter().map(|c| (c.seq.unwrap(), c.from_ms, c.at_ms.unwrap(), c.to_ms)).collect();
+        assert_eq!(
+            spans,
+            [(4, 70_000, 90_000, 100_000), (5, 100_000, 120_000, 130_000), (6, 170_000, 190_000, 200_000)]
+        );
+        assert!(clip_spans(&s, rec, None).iter().all(|c| c.machine == "m1" && c.video.is_none()));
+        // A recording that started 5 s into the first snag's lead-up and
+        // ends 2:05 in: the first is cut short at the start, the second at
+        // the end, the third is past it.
+        let spans: Vec<_> =
+            clip_spans(&s, rec + 75_000, Some(50_000)).iter().map(|c| (c.seq.unwrap(), c.from_ms, c.to_ms)).collect();
+        assert_eq!(spans, [(4, 0, 25_000), (5, 25_000, 50_000)]);
+        // One that started after them all has none, and no recording none.
+        assert!(clip_spans(&s, rec + 250_000, None).is_empty());
+        assert!(clip_spans(&GuidedSession { recording: None, ..s }, rec, None).is_empty());
+    }
+
+    /// Clips are kept by entry: an edited row keeps its own, a merged row
+    /// has its marks' clips, the issue body says where they are, and the
+    /// thread's line names the span and the step.
+    #[test]
+    fn a_rows_clips_follow_its_marks() {
+        let s = session();
+        let mut c = card(&s);
+        let rec = s.recording.as_ref().unwrap().at;
+        for mut clip in clip_spans(&s, rec, None) {
+            clip.video = Some(format!("/api/chat/rooms/st_1/files/cf_v{}", clip.seq.unwrap()));
+            c.set_clip(clip);
+        }
+        assert_eq!(c.clips.len(), 3);
+        assert_eq!(c.rows[0].clip.as_ref().and_then(|c| c.seq), Some(4));
+        // Sent again, it's kept once.
+        let again = c.clips[0].clone();
+        c.set_clip(again);
+        assert_eq!(c.clips.len(), 3);
+
+        let answer = GuidedFile {
+            board: None,
+            rows: Some(vec![GuidedRowEdit {
+                id: "r3".into(),
+                title: Some("a2: the password prompt".into()),
+                merged: vec!["r1".into()],
+                ..Default::default()
+            }]),
+        };
+        let rows = c.filing(Some(&answer)).unwrap();
+        let seqs: Vec<_> = c.clips_of(&rows[0]).iter().map(|c| c.seq.unwrap()).collect();
+        assert_eq!(seqs, [4, 6]);
+        let body = c.issue_body(&rows[0], &s.steps);
+        assert!(body.contains("The recording's clips of it are in this issue's thread.\n"), "{body}");
+        let body = c.issue_body(&c.rows[1], &s.steps);
+        assert!(body.contains("The recording's clip of it is in this issue's thread.\n"), "{body}");
+        let mut bare = card(&s);
+        bare.clips.clear();
+        assert!(!bare.issue_body(&bare.rows[0], &s.steps).contains("thread"));
+
+        assert_eq!(
+            c.clip_comment(&rows[0], c.clips_of(&rows[0])[1]),
+            "The recording of **macOS rehearsal** from 2:50 to 3:20, around step a2 at 3:10."
+        );
+    }
+
+    /// What the machine is asked to clip: each snag and note with its time,
+    /// and what control has already.
+    #[test]
+    fn what_the_machine_clips() {
+        let s = session();
+        let mut c = card(&s);
+        let w = clips_wanted(&s, Some(&c)).unwrap();
+        assert_eq!(
+            w.entries.iter().map(|e| (e.seq, e.at - s.started_at)).collect::<Vec<_>>(),
+            [(4, 100_000), (5, 130_000), (6, 200_000)]
+        );
+        assert!(w.done.is_empty() && !w.noted);
+        assert_eq!((w.recording.machine.as_str(), w.ended_at), ("m1", s.started_at + 300_000));
+        let mut clip = clip_spans(&s, w.recording.at, None).remove(1);
+        clip.video = Some("/v".into());
+        c.set_clip(clip);
+        c.clips_note = Some("no".into());
+        let w = clips_wanted(&s, Some(&c)).unwrap();
+        assert_eq!((w.done, w.noted), (vec![5], true));
+        assert!(clips_wanted(&GuidedSession { recording: None, ..s }, None).is_none());
+        assert_eq!(clip_span(5_000, Some(12_000)), Some((0, 12_000)));
+        assert_eq!(clip_span(12_000, Some(12_000)), None);
+    }
+
+    /// The recording's own start, from its file, puts the rows' times right.
+    #[test]
+    fn retime_puts_the_rows_in_the_recordings_time() {
+        let s = session();
+        let mut c = card(&s);
+        let t = s.started_at;
+        c.retime(t + 110_000);
+        let marks: Vec<_> = c.rows.iter().map(|r| (r.marks[0].offset_ms, r.marks[0].in_recording)).collect();
+        assert_eq!(marks, [(100_000, false), (20_000, true), (90_000, true)]);
     }
 
     #[test]

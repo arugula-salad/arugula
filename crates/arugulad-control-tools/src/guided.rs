@@ -21,9 +21,9 @@
 //! room. The talker's own reads and moves are its own (#2242).
 
 use arugula_control_wire::guided::{
-    EntryKind, GuidedEntry, GuidedFindings, GuidedMove, GuidedMoved, GuidedOp, GuidedPrep, GuidedRunner, GuidedSession,
-    GuidedStart, PrepWho, RunnerKind, StepState, agent_room_guided, agent_room_guided_moves, agent_room_guided_one,
-    parse_prep,
+    EntryKind, GuidedEntry, GuidedFindings, GuidedMove, GuidedMoved, GuidedOp, GuidedPrep, GuidedRecording,
+    GuidedRunner, GuidedSession, GuidedStart, PrepWho, RunnerKind, StepState, agent_room_guided,
+    agent_room_guided_moves, agent_room_guided_one, parse_prep,
 };
 use arugula_control_wire::project_docs::{DocView, Section, agent_project_doc};
 use reqwest::Method;
@@ -39,7 +39,7 @@ use crate::{
 
 pub(crate) const TOOL: &str = "guided_session";
 
-pub(crate) const DESCRIPTION: &str = "Run a guided session on a room's call in Arugula cloud, as your person's agent on this machine: a script someone runs through out loud (a user-acceptance checklist, an interview guide), with its steps, a clock that starts with it, each step passed, snagged, skipped or open, and a log of notes, snags, questions and answers, each at its time. Its steps come from a Doc's section: a table with a Do column and a You should see or Snag if column, else the section's list items. A room has one running at a time. room is a room's id, an issue's or board's id (its thread), or staff. Read needs your person's threads.read grant over the room; start and move need threads.post.";
+pub(crate) const DESCRIPTION: &str = "Run a guided session on a room's call in Arugula cloud, as your person's agent on this machine: a script someone runs through out loud (a user-acceptance checklist, an interview guide), with its steps, a clock, each step's state and a log of what was said, each at its time. Its steps come from a Doc's section: a table with a Do column and a You should see or Snag if column, else the section's list items. A room has one running at a time. room is a room's id, an issue's or board's id (its thread), or staff. Read needs your person's threads.read grant over the room; start and move need threads.post.";
 
 /// `guided_session`'s kinds.
 pub(crate) const KINDS: &[Kind] = &[
@@ -57,7 +57,7 @@ pub(crate) const KINDS: &[Kind] = &[
     },
     Kind {
         name: "move",
-        description: "Move the room's guided session on: next, back, go (to step), passed, snagged, skipped, reopen (a step, default the current one; with next: true, then the next step), note, question, answer (text, to a step, default the current one) or end. from (on next and back): only if that's the current step, so two of you saying next move it once.",
+        description: "Move the room's guided session on: next, back, go (to step), passed, snagged, skipped, reopen (a step, default the current one; with next: true, then the next step), note, question, answer (text, to a step, default the current one) or end. from (on next and back): only if that's the current step. recording: this machine records the screen (path, at): it clips each snag and note after.",
         schema: schema_for_type::<MoveArgs>,
         flag: None,
     },
@@ -158,6 +158,12 @@ pub struct MoveArgs {
     /// The guided session, gds_…. Default: the room's running one.
     #[serde(default)]
     pub id: Option<String>,
+    /// recording: the recording's file on this machine, an absolute path.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// recording: when it started, in ms since the epoch. Default: now.
+    #[serde(default)]
+    pub at: Option<u64>,
 }
 
 #[derive(Deserialize, JsonSchema, Clone, Copy, PartialEq, Debug)]
@@ -173,6 +179,7 @@ pub enum MoveOp {
     Note,
     Question,
     Answer,
+    Recording,
     End,
 }
 
@@ -241,10 +248,18 @@ async fn moved(c: &Call<'_>, a: MoveArgs) -> Out {
             s.id
         }
     };
-    let body = GuidedMove { op: op_of(&a)?, key: None, at: None, speaker: None };
+    let (op, job) = match a.op {
+        MoveOp::Recording => recording(c, &a, &room, &id)?,
+        _ => (op_of(&a)?, None),
+    };
+    let body = GuidedMove { op, key: None, at: None, speaker: None };
     let body = serde_json::to_value(body).map_err(|e| e.to_string())?;
     let v = call(c, Method::POST, &agent_room_guided_moves(&room, &id), Some(body)).await?;
     let m: GuidedMoved = read_answer(v)?;
+    // Marked: this machine clips it once the guided session ends.
+    if let Some(job) = job {
+        arugulad_base::guided_clips::watch(&c.app().control, job)?;
+    }
     let did = match m.entries.as_slice() {
         [] => "Nothing changed.".to_owned(),
         e => e.iter().map(|e| entry_line(&m.session, e)).collect::<Vec<_>>().join("\n"),
@@ -313,6 +328,42 @@ fn prep_view(p: &Prepped) -> String {
     out.join("\n")
 }
 
+/// A `recording` move (Arugula #2244): the recording on this machine, and
+/// the job that clips it here.
+fn recording(
+    c: &Call<'_>,
+    a: &MoveArgs,
+    room: &str,
+    id: &str,
+) -> Result<(GuidedOp, Option<arugulad_base::guided_clips::Job>), String> {
+    let machine = c.app().control.enrolled().ok_or("this machine hasn't joined Arugula cloud")?.keys.id().to_owned();
+    if !arugulad_base::guided_clips::can() {
+        return Err("this machine has nothing to cut clips with: install ffmpeg first".into());
+    }
+    let path = match a.path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        None => None,
+        Some(p) => {
+            let full = match p.strip_prefix("~/") {
+                Some(rest) => format!("{}/{rest}", std::env::var("HOME").unwrap_or_default()),
+                None => p.to_owned(),
+            };
+            if !full.starts_with('/') || !std::path::Path::new(&full).is_file() {
+                return Err(format!("{p} isn't a file on this machine: give its absolute path"));
+            }
+            Some(full)
+        }
+    };
+    let at = a.at.unwrap_or_else(now);
+    let job = arugulad_base::guided_clips::Job {
+        room: room.to_owned(),
+        session: id.to_owned(),
+        at,
+        path: path.clone(),
+        made: now(),
+    };
+    Ok((GuidedOp::Recording { recording: GuidedRecording { machine, at, path } }, Some(job)))
+}
+
 /// The wire's op for a move's arguments.
 fn op_of(a: &MoveArgs) -> Result<GuidedOp, String> {
     let mark = |state| GuidedOp::Mark { step: a.step.clone(), state, text: a.text.clone(), next: a.next };
@@ -332,6 +383,7 @@ fn op_of(a: &MoveArgs) -> Result<GuidedOp, String> {
         MoveOp::Question => log(EntryKind::Question)?,
         MoveOp::Answer => log(EntryKind::Answer)?,
         MoveOp::End => GuidedOp::End {},
+        MoveOp::Recording => return Err("a recording is marked with its machine: see recording".into()),
     })
 }
 

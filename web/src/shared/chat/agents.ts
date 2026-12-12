@@ -46,10 +46,11 @@ export function lineParts(text: string): ({ text: string } | { link: string; hre
 
 /** A message Arugula itself wrote (control's `via` `arugula`, no author: a
  * taken row #765, a closed session #1691, a cleared ask #1870, shared
- * characters #1931): drawn as a message, Arugula's, with its mark, never as
- * a deleted account's (Arugula #2049). */
+ * characters #1931; or `guided`: a guided session's summary #2243 and its
+ * recording's clips #2244): drawn as a message, Arugula's, with its mark,
+ * never as a deleted account's (Arugula #2049). */
 export function isArugulaLine(m: ChatMessage): boolean {
-  return m.via === "arugula" && !m.author;
+  return (m.via === "arugula" || m.via === "guided") && !m.author;
 }
 
 /** The GitHub login of a comment brought in from GitHub (M205: an issue

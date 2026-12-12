@@ -25,7 +25,7 @@ import { openMenu } from "../ui/menu";
 import { chat } from "../chat-store";
 import { ChatMarkdown } from "./chat-markdown";
 import "./threads.css";
-import { guidedOf, moveGuided, startGuided, subscribeGuided, watchGuided } from "./guided";
+import { guidedOf, moveGuided, recordersOf, recordGuided, startGuided, subscribeGuided, watchGuided } from "./guided";
 import { setNoting } from "./call";
 import { atEnd, budgetWords, cardWords, clockOf, clockWords, entryWords, onStepFor, placeOf, plainWords, saidBy, shownLog, STATE_MARK, stillToRun, tallyWords } from "./guided-words.ts";
 
@@ -237,6 +237,7 @@ function GuidedRunning({ room, s, docked, on, noting, error }: { room: string; s
               {noting ? "Noting…" : "Hold to note"}
             </Button>
           )}
+          <GuidedRecord room={room} s={s} on={on} failed={setFailed} />
           <Button aria-expanded={open} data-guided-toggle onClick={() => setOpen(!open)}>
             {open ? "Hide steps" : "Steps"}
           </Button>
@@ -349,6 +350,60 @@ function GuidedRunning({ room, s, docked, on, noting, error }: { room: string; s
         </div>
       )}
     </section>
+  );
+}
+
+/** The machines whose names the page has seen, by id: a recording's. */
+const machineNames = new Map<string, string>();
+
+/** Its screen recording (Arugula #2244): "Record…" picks the Mac the
+ * person records on with macOS's own recording, which then cuts a clip
+ * and a still around each snag and note once the session ends; marked, a
+ * dot says where. */
+function GuidedRecord({ room, s, on, failed }: { room: string; s: GuidedSession; on: boolean; failed: (words: string) => void }) {
+  const r = s.recording;
+  if (r) {
+    const where = machineNames.get(r.machine);
+    return (
+      <span class="m-meta" style={{ color: "var(--fail)", whiteSpace: "nowrap" }} title={`The screen is being recorded${where ? ` on ${where}` : ""}: each snag and note gets a clip of it when the session ends`} data-guided-recording={r.machine}>
+        ● Recording{where ? ` on ${where}` : ""}
+      </span>
+    );
+  }
+  return (
+    <Button
+      aria-haspopup="menu"
+      disabled={!on}
+      title="Record the screen with the session: each snag and note gets a clip and a still of it"
+      data-guided-record
+      onClick={(e) => {
+        const from = e.currentTarget as HTMLElement;
+        const at = from.getBoundingClientRect();
+        const where = { clientX: at.left, clientY: at.bottom + 4, preventDefault: () => e.preventDefault() };
+        failed("");
+        recordersOf(room, s.id).then(
+          (machines) => {
+            for (const m of machines) machineNames.set(m.id, m.name);
+            openMenu(
+              where,
+              [
+                { header: "Record the screen", note: "Start macOS's screen recording (⌘⇧5) and save it to Movies/Arugula, then pick that Mac. When the session ends, it cuts a clip and a still around each snag and note." },
+                ...machines.map((m) => ({
+                  label: `I'm recording on ${m.name}`,
+                  run: () => void recordGuided(room, s.id, m.id).catch((e: Error) => failed(e.message)),
+                  attrs: { "data-guided-record-on": m.id },
+                })),
+                ...(machines.length ? [] : [{ label: "None of your machines can make clips now: update Arugula on your Mac", run: () => {}, disabled: true }]),
+              ],
+              { from, label: "Record the screen" },
+            );
+          },
+          (e: Error) => failed(e.message),
+        );
+      }}
+    >
+      Record…
+    </Button>
   );
 }
 

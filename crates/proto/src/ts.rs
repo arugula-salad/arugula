@@ -202,6 +202,9 @@ fn generate() -> String {
         c.visit::<GuidedStart>();
         c.visit::<GuidedMove>();
         c.visit::<GuidedMoved>();
+        // Its recording's machine, and its clips (Arugula #2244).
+        c.visit::<GuidedRecorders>();
+        c.visit::<GuidedRecordStart>();
     }
     // A project's member characters (Arugula #1908).
     c.visit::<arugula_control_wire::sessions::ProjectCharacters>();

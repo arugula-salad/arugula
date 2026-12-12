@@ -223,6 +223,12 @@ pub const CALL_OPS: &[&str] = &["calls.transcribe", "calls.stop"];
 /// worker.
 pub const TALK_OPS: &[&str] = &["calls.talk", "calls.quiet", "calls.voice"];
 
+/// A guided session's screen recording (Arugula #2244). Not in
+/// [`Ops::ours`]: a daemon lists it only while it can cut a recording's
+/// clips (it finds `ffmpeg`, or macOS's own `avconvert` and `qlmanage`), so
+/// a person is never offered a machine that can't.
+pub const GUIDED_OPS: &[&str] = &["guided.record"];
+
 /// `{"t": "ops", "ops": [...]}`, daemon to control, on connecting and
 /// again whenever the list changes (Arugula #2025): the [`DaemonOp`]s it
 /// knows, the latest list replacing the one before. A daemon that never says knows none, and control
@@ -428,6 +434,17 @@ pub enum DaemonOp {
     /// `unknown`, and the voice reaches the talker at its next join.
     #[serde(rename = "calls.voice")]
     CallVoice(CallVoiceAsk),
+    /// A guided session's screen is being recorded on this machine
+    /// (Arugula #2244): its person said so on the call bar. The daemon keeps
+    /// the job, and once the guided session has ended and the recording's
+    /// file is whole, it finds the file, cuts a clip and a still around each
+    /// snag and note, and sends them to control
+    /// ([`crate::guided::agent_room_guided_clips`]). It answers `done` once
+    /// it has the job (control then marks the recording on the guided
+    /// session), `cant` with why when it can't cut clips here. Only a
+    /// daemon that listed it ([`GUIDED_OPS`]) is asked.
+    #[serde(rename = "guided.record")]
+    GuidedRecord(GuidedRecordAsk),
 }
 
 impl DaemonOp {
@@ -453,6 +470,7 @@ impl DaemonOp {
             DaemonOp::CallTalk(_) => "calls.talk",
             DaemonOp::CallQuiet(_) => "calls.quiet",
             DaemonOp::CallVoice(_) => "calls.voice",
+            DaemonOp::GuidedRecord(_) => "guided.record",
         }
     }
 }
@@ -504,6 +522,22 @@ pub struct CallTalkAsk {
     /// hears nothing either.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused: Option<crate::chat::CallPause>,
+}
+
+/// `guided.record` (Arugula #2244): the guided session whose recording to
+/// watch for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct GuidedRecordAsk {
+    /// The chat room whose call it's on.
+    pub room: String,
+    /// The guided session, `gds_…`.
+    pub session: String,
+    /// When the person said the recording started, in ms since the epoch
+    /// (control's): the recording's start until its file says otherwise.
+    pub at: u64,
+    /// Who said so: their account.
+    pub by: String,
 }
 
 /// `calls.stop` (Arugula #1922), and `calls.quiet` (#2002).

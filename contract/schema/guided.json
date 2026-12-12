@@ -135,6 +135,148 @@
       ],
       "type": "object"
     },
+    "GuidedClipAt": {
+      "description": "A snag or note to clip, and when it was said.",
+      "properties": {
+        "at": {
+          "description": "In ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq",
+        "at"
+      ],
+      "type": "object"
+    },
+    "GuidedClipQuery": {
+      "description": "What [`agent_room_guided_clips`] takes with a part's bytes.",
+      "properties": {
+        "at_ms": {
+          "description": "The entry's time in the recording, in ms: where the still is.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from_ms": {
+          "description": "Its span in the recording, in ms from the recording's start.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "part": {
+          "description": "`still` or `video`.",
+          "type": "string"
+        },
+        "recording_at": {
+          "description": "When the recording really started, in ms since the epoch, as its\nfile says (its end less its length): the card's times are put right\nby it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "seq": {
+          "description": "The log entry it's around, by its `seq`: a snag or a note.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "still": {
+          "description": "With the video: the still's file, as its own upload answered.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq",
+        "part",
+        "from_ms",
+        "to_ms",
+        "at_ms"
+      ],
+      "type": "object"
+    },
+    "GuidedClipsNote": {
+      "description": "What [`agent_room_guided_clips_note`] takes.",
+      "properties": {
+        "note": {
+          "description": "Why there are no clips, in a line a person reads (\"The recording is\non the Desktop, which Arugula can't read here…\"). At most\n[`ENTRY_TEXT_MAX`] characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "note"
+      ],
+      "type": "object"
+    },
+    "GuidedClipsWanted": {
+      "description": "What [`agent_room_guided_clips`] answers a `GET`: the snags and notes to\nclip, with when each was said, and those control has clips for.",
+      "properties": {
+        "done": {
+          "default": [],
+          "description": "The entries (their `seq`) control has a clip of already.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "ended_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "entries": {
+          "default": [],
+          "description": "Each snag and note the card proposes a row for, oldest first.",
+          "items": {
+            "$ref": "#/$defs/GuidedClipAt"
+          },
+          "type": "array"
+        },
+        "noted": {
+          "description": "The machine said it couldn't make them ([`GuidedClipsNote`]).",
+          "type": "boolean"
+        },
+        "recording": {
+          "$ref": "#/$defs/GuidedRecording",
+          "description": "The recording as marked: its machine, when it was said to start,\nand its file when that's known."
+        },
+        "started_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "description": "The guided session's title, for the clips' file names.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "started_at",
+        "ended_at",
+        "recording"
+      ],
+      "type": "object"
+    },
     "GuidedEntry": {
       "description": "One line of a guided session's log.",
       "properties": {
@@ -606,6 +748,47 @@
             "integer",
             "null"
           ]
+        }
+      },
+      "type": "object"
+    },
+    "GuidedRecordStart": {
+      "description": "What [`chat_room_guided_record`] takes: the machine recording the\nscreen, by id: one of the person's own.",
+      "properties": {
+        "machine": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine"
+      ],
+      "type": "object"
+    },
+    "GuidedRecorder": {
+      "description": "A machine that can record a guided session's screen.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "GuidedRecorders": {
+      "description": "What [`chat_room_guided_record`] answers a `GET`.",
+      "properties": {
+        "machines": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/GuidedRecorder"
+          },
+          "type": "array"
         }
       },
       "type": "object"

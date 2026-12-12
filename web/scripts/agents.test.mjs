@@ -40,6 +40,10 @@ test("an agent's message is its owner's agent's, on its machine", () => {
   assert.equal(authorLabel(msg({ agent: { machine: "d1", machine_name: "geek" } })), "Jake's agent on geek");
   assert.equal(authorLabel(msg({ agent: { machine: "d1", machine_name: "" } })), "Jake's agent on a machine that left");
   assert.equal(authorLabel(msg({ author: "", name: "" })), "a deleted account");
+  // A guided session's summary and clips are Arugula's too (#2243, #2244).
+  const clip = msg({ author: "", name: "", via: "guided", text: "The recording of **Checkout** from 0:39 to 1:09, around step a2 at 0:59." });
+  assert.equal(isArugulaLine(clip), true);
+  assert.equal(authorLabel(clip), "Arugula");
 });
 
 test("a comment from GitHub on an issue opened there is its login's, and only with no author (M205)", () => {

@@ -193,8 +193,15 @@ fn a_machine_sends_its_persons_draft_when_control_asks() {
 
     d.wait_for("both answers", || answer(&f, "mine").is_some() && answer(&f, "theirs").is_some());
     let ops = f.said.lock().unwrap().iter().find(|v| v["t"] == "ops").cloned().unwrap();
+    // `guided.record` (Arugula #2244) comes last when the machine can cut a
+    // recording's clips: it finds ffmpeg, or it's a Mac (avconvert and
+    // qlmanage are macOS's own). That's the host's, not this test's.
+    let mut listed = ops["ops"].as_array().cloned().unwrap_or_default();
+    if listed.last() == Some(&json!("guided.record")) {
+        listed.pop();
+    }
     assert_eq!(
-        ops["ops"],
+        Value::Array(listed),
         json!([
             "forge.send",
             "runs.start",
