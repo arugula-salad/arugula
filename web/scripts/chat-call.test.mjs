@@ -2,10 +2,10 @@
 // disconnect says why. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { endedWords, LINES_KEPT, macMicWords, micClaim, micPacket, micWords, outranks, pausedBy, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
+import { endedWords, LINES_KEPT, macMicWords, micClaim, micPacket, micStopped, micWords, othersPausedWords, outranks, pausedBy, pausedOf, pausedPacket, pausedWords, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
 
 const meta = (kind, id) => JSON.stringify({ kind, id, zone: "team:tm_1", chat_room: "ch_1" });
-const join = (identity, name, metadata, more = {}) => ({ identity, account: whoseJoin(identity, metadata).id, agent: whoseJoin(identity, metadata).agent, name, me: false, muted: false, speaking: false, ...more });
+const join = (identity, name, metadata, more = {}) => ({ identity, account: whoseJoin(identity, metadata).id, agent: whoseJoin(identity, metadata).agent, name, me: false, muted: false, paused: false, speaking: false, ...more });
 
 test("a join is whose its metadata says; the identity is never parsed", () => {
   assert.deepEqual(whoseJoin("account:acct_a:1f2e3d4c", JSON.stringify({ kind: "account", id: "acct_a", account: "acct_a", zone: "team:tm_1" })), { id: "acct_a", agent: false });
@@ -183,4 +183,35 @@ test("one person's joins settle on one microphone: the higher claim, then the hi
   // Taken at once on both: each side picks the same one.
   assert.equal(outranks(b, a), true);
   assert.equal(outranks(a, b), false);
+});
+
+test("a microphone the phone stopped is one muted or ended; none, or a live one, isn't (Arugula #2222)", () => {
+  assert.equal(micStopped(null), false);
+  assert.equal(micStopped({ muted: false, readyState: "live" }), false);
+  assert.equal(micStopped({ muted: true, readyState: "live" }), true);
+  assert.equal(micStopped({ muted: false, readyState: "ended" }), true);
+  assert.match(pausedWords(true), /screen locked/);
+  assert.doesNotMatch(pausedWords(false), /screen locked/);
+});
+
+test("a paused join is paused only while the person has no join talking, and the others' bar names them", () => {
+  const sam = (id, more) => join(`account:acct_a:${id}`, "Sam", meta("account", "acct_a"), more);
+  const jake = join("account:acct_b:00000001", "Jake", meta("account", "acct_b"), { me: true });
+  const one = peopleOf([jake, sam("00000001", { muted: true, paused: true })]);
+  assert.equal(one.find((p) => p.account === "acct_a").paused, true);
+  assert.equal(othersPausedWords(one), "Sam's mic paused when their phone locked: they can hear you but you can't hear them.");
+  // Their laptop still talks: not paused.
+  const two = peopleOf([jake, sam("00000001", { muted: true, paused: true }), sam("00000002")]);
+  assert.equal(two.find((p) => p.account === "acct_a").paused, false);
+  assert.equal(othersPausedWords(two), null);
+  // Your own pause is your banner's, not this line's.
+  assert.equal(othersPausedWords([{ name: "Me", me: true, paused: true }]), null);
+  assert.match(othersPausedWords([{ name: "Sam", me: false, paused: true }, { name: "Ava", me: false, paused: true }, { name: "Lee", me: false, paused: true }]), /^Sam, Ava and Lee's mics paused when their phones locked/);
+});
+
+test("a paused packet says paused or back; anything else is none", () => {
+  assert.equal(pausedOf(pausedPacket(true)), true);
+  assert.equal(pausedOf(pausedPacket(false)), false);
+  assert.equal(pausedOf("{}"), null);
+  assert.equal(pausedOf("nope"), null);
 });

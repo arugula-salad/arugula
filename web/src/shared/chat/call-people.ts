@@ -11,6 +11,9 @@ export interface CallPerson {
   me: boolean;
   /** Every one of their joins is muted. */
   muted: boolean;
+  /** Muted because a phone stopped their microphone (Arugula #2222): the
+   * screen locked, or the page went to the background. */
+  paused: boolean;
   speaking: boolean;
   /** How many joins (tabs, devices) they're in it with. */
   joins: number;
@@ -44,6 +47,8 @@ export interface CallJoin {
   name: string;
   me: boolean;
   muted: boolean;
+  /** Its microphone was stopped by the phone (Arugula #2222). */
+  paused: boolean;
   speaking: boolean;
 }
 
@@ -53,11 +58,13 @@ export function peopleOf(joins: CallJoin[]): CallPerson[] {
   for (const j of joins) {
     const p = by.get(j.account);
     if (!p) {
-      by.set(j.account, { account: j.account, agent: j.agent, name: j.name || j.account, me: j.me, muted: j.muted, speaking: j.speaking, joins: 1 });
+      by.set(j.account, { account: j.account, agent: j.agent, name: j.name || j.account, me: j.me, muted: j.muted, paused: j.muted && j.paused, speaking: j.speaking, joins: 1 });
       continue;
     }
     p.me ||= j.me;
     p.muted &&= j.muted;
+    // Paused only while none of their joins is talking.
+    p.paused = p.muted && (p.paused || j.paused);
     p.speaking ||= j.speaking;
     p.joins += 1;
     if (j.me && j.name) p.name = j.name;
@@ -229,4 +236,44 @@ export function micClaim(text: string, identity: string): MicClaim | null {
 export function outranks(a: MicClaim, b: MicClaim | null): boolean {
   if (!b) return true;
   return a.n !== b.n ? a.n > b.n : a.identity > b.identity;
+}
+
+/** Whether the phone stopped a microphone that was on (Arugula #2222):
+ * iOS mutes, or ends, a page's microphone track when the screen locks or
+ * the page goes to the background, and no page can stop it. `track` is the
+ * published microphone's, or null when there's none. */
+export function micStopped(track: { muted: boolean; readyState: string } | null): boolean {
+  return !!track && (track.muted || track.readyState === "ended");
+}
+
+/** What the bar says when your microphone paused: when the screen locked
+ * if the page was hidden meanwhile, else something else on the phone took
+ * it (a phone call, Siri). */
+export function pausedWords(hidden: boolean): string {
+  return hidden ? "Your mic paused when the screen locked." : "Your mic paused: something else on your phone took it.";
+}
+
+/** What the others' bar says of the people whose microphone paused, or
+ * null when nobody's did. */
+export function othersPausedWords(people: { name: string; me: boolean; paused: boolean }[]): string | null {
+  const names = people.filter((p) => p.paused && !p.me).map((p) => p.name);
+  if (!names.length) return null;
+  const who = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return names.length === 1 ? `${who}'s mic paused when their phone locked: they can hear you but you can't hear them.` : `${who}'s mics paused when their phones locked: they can hear you but you can't hear them.`;
+}
+
+/** A paused packet (topic `call.paused`): this join's microphone was
+ * stopped by the phone, or is back. */
+export function pausedPacket(paused: boolean): string {
+  return JSON.stringify({ paused });
+}
+
+/** Whether a paused packet says paused; null when it isn't one. */
+export function pausedOf(text: string): boolean | null {
+  try {
+    const { paused } = JSON.parse(text) as { paused?: unknown };
+    return typeof paused === "boolean" ? paused : null;
+  } catch {
+    return null;
+  }
 }

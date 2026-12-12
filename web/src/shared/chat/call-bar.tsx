@@ -14,6 +14,8 @@
 // On the call from another device too, the newest one speaks: this one
 // says so, with "Use this device" to take the microphone back (Arugula
 // #2153).
+// A phone that stopped your microphone (its screen locked, Arugula #2222)
+// says so, with Resume; the others' bars say whose paused.
 // The call itself is ./call's.
 
 import { useEffect, useState } from "preact/hooks";
@@ -44,7 +46,7 @@ import {
   type CallPerson,
   type CallState,
 } from "./call";
-import { type CallCharacterRow, addControl, onCall } from "./call-people.ts";
+import { type CallCharacterRow, addControl, onCall, othersPausedWords } from "./call-people.ts";
 
 /** Rooms whose bar is on screen now: the dock shows only for a call whose
  * room isn't. */
@@ -137,6 +139,7 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
   useBinding(on ? { ...control("chat.call-mute"), run: () => void setCallMuted(!call.muted) } : null, [on, call.muted]);
   useBinding(call.phase !== "ended" ? { ...control("chat.call-leave"), run: () => void leaveCall() } : null, [call.phase]);
   const talking = call.people.filter((p) => p.speaking);
+  const othersPaused = othersPausedWords(call.people);
   const character = onCall(call.characters);
   const [failed, setFailed] = useState("");
   const act = (run: () => Promise<void>) => {
@@ -282,6 +285,20 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           </Button>
         </p>
       )}
+      {on && call.micPaused && (
+        <p class="chat-call-banner" role="alert" data-call-mic-paused>
+          <span>{call.micPaused} The others see you muted; you can still hear the call.</span>
+          <Button kind="primary" data-call-resume onClick={() => void setCallMuted(false)}>
+            <MicIcon />
+            Resume mic
+          </Button>
+        </p>
+      )}
+      {on && othersPaused && (
+        <p class="chat-call-banner" role="status" data-call-others-paused>
+          <span>{othersPaused}</span>
+        </p>
+      )}
       {on && call.noMic && (
         <p class="chat-call-banner" role="alert" data-call-no-mic>
           <span>{call.noMic} You can still hear the call.</span>
@@ -372,7 +389,7 @@ function AddCharacter({ call, act }: { call: CallState; act: (run: () => Promise
 }
 
 function CallFace({ p, remove }: { p: CallPerson; remove?: () => void }) {
-  const words = [p.me ? "you" : "", p.joins > 1 ? `${p.joins} devices` : "", p.speaking ? "talking" : "", p.muted ? "muted" : ""].filter(Boolean).join(", ");
+  const words = [p.me ? "you" : "", p.joins > 1 ? `${p.joins} devices` : "", p.speaking ? "talking" : "", p.paused ? "mic paused by their phone" : p.muted ? "muted" : ""].filter(Boolean).join(", ");
   if (remove)
     return (
       <li class={p.speaking ? "chat-call-person is-speaking" : "chat-call-person"} data-call-person={p.account} data-speaking={p.speaking} data-muted={p.muted} data-joins={p.joins}>
@@ -402,6 +419,7 @@ function CallFace({ p, remove }: { p: CallPerson; remove?: () => void }) {
       data-call-person={p.account}
       data-speaking={p.speaking}
       data-muted={p.muted}
+      data-paused={p.paused}
       data-joins={p.joins}
     >
       <Avatar name={p.name} id={p.account} agent={p.agent} />

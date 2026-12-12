@@ -38,8 +38,15 @@
 // speaks, and an older one stops publishing its microphone and offers "Use
 // this device", which takes it back with a claim to the others
 // (`call.mic`, ./call-people's `MicClaim`). They all keep hearing the call.
+//
+// A phone stops a page's microphone when its screen locks or the page goes
+// to the background (Arugula #2222: iOS mutes or ends the track, and no
+// page can keep it). Seen from the track's own events or when the page
+// comes back, the join mutes its microphone, so the others see it muted
+// rather than silent, tells them why (`call.paused`), and the bar says so
+// with Resume, which opens the microphone again.
 
-import type { Participant, RemoteTrack, Room } from "livekit-client";
+import type { LocalAudioTrack, Participant, RemoteTrack, Room } from "livekit-client";
 import { chat, call as controlCall } from "../chat-store";
 import { macMicAccess } from "../desktop";
 import type { CallCharacter, CallCharacters, ChatCallTicket } from "../proto";
@@ -48,9 +55,13 @@ import {
   macMicWords,
   micClaim,
   micPacket,
+  micStopped,
   micWords,
   outranks,
   pausedBy,
+  pausedOf,
+  pausedPacket,
+  pausedWords,
   peopleOf,
   pttPacket,
   textOnly,
@@ -74,6 +85,8 @@ const CONTROL_TOPIC = "transcript.control";
 const PTT_TOPIC = "ptt";
 /** A join of yours taking your microphone from the others (Arugula #2153). */
 const MIC_TOPIC = "call.mic";
+/** The phone stopped a join's microphone, or it's back (Arugula #2222). */
+const PAUSED_TOPIC = "call.paused";
 /** Where this browser keeps characters' voices off. */
 const VOICES_KEY = "arugula.call.voices";
 
@@ -133,6 +146,9 @@ export interface CallState {
    * your microphone (Arugula #2153): this one's is off, and the bar offers
    * "Use this device". */
   elsewhere: boolean;
+  /** The phone stopped your microphone (Arugula #2222), in words: it's
+   * muted, and the bar offers Resume. */
+  micPaused: string | null;
   /** You've closed the join banner saying the call is transcribed. */
   bannerSeen: boolean;
   /** Why it ended, in words, unless you left. */
@@ -144,7 +160,7 @@ let state: CallState | null = null;
 let attempts = 0;
 /** The call's room, each remote audio track playing and its element, and
  * the characters' audio tracks (Arugula #2066), by whose they are. */
-type Live = { room: Room; players: Map<RemoteTrack, HTMLMediaElement>; voices: Map<RemoteTrack, { identity: string; id: string }>; take: () => Promise<void> };
+type Live = { room: Room; players: Map<RemoteTrack, HTMLMediaElement>; voices: Map<RemoteTrack, { identity: string; id: string }>; take: () => Promise<void>; resume: () => Promise<void> };
 let live: Live | null = null;
 const listeners = new Set<() => void>();
 
@@ -191,7 +207,7 @@ export async function joinCall(room: string): Promise<void> {
     clearTimeout(soon);
     unheard();
   };
-  state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], textOnly: null, asking: false, voices: voicesKept(), elsewhere: false, bannerSeen: false };
+  state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], textOnly: null, asking: false, voices: voicesKept(), elsewhere: false, micPaused: null, bannerSeen: false };
   tell();
   const latest = () => attempt === attempts && state !== null;
   let ticket: ChatCallTicket;
@@ -205,7 +221,7 @@ export async function joinCall(room: string): Promise<void> {
   set({ transcribed: ticket.transcribed });
   const lk = await import("livekit-client");
   if (!latest()) return;
-  const { Room: LkRoom, RoomEvent, Track, DisconnectReason } = lk;
+  const { Room: LkRoom, RoomEvent, Track, TrackEvent, DisconnectReason } = lk;
   const r = new LkRoom({ adaptiveStream: false, dynacast: false });
   const players = new Map<RemoteTrack, HTMLMediaElement>();
   const voices: Live["voices"] = new Map();
@@ -224,7 +240,7 @@ export async function joinCall(room: string): Promise<void> {
   /** Your microphone off here: another join of yours has it. */
   const yieldMic = async () => {
     if (live?.room !== r) return;
-    set({ elsewhere: true });
+    set({ elsewhere: true, micPaused: null });
     await micOff().catch(() => {});
     people();
   };
@@ -239,7 +255,44 @@ export async function joinCall(room: string): Promise<void> {
     const to = [...r.remoteParticipants.values()].filter(yours).map((p) => p.identity);
     if (to.length) await r.localParticipant.publishData(new TextEncoder().encode(micPacket(claim.n)), { reliable: true, topic: MIC_TOPIC, destinationIdentities: to });
   };
-  const here: Live = { room: r, players, voices, take };
+  // Others' joins whose microphone their phone stopped (Arugula #2222).
+  const paused = new Set<string>();
+  const micTrack = () => r.localParticipant.getTrackPublication(Track.Source.Microphone)?.track;
+  const tellPaused = (on: boolean) => r.localParticipant.publishData(new TextEncoder().encode(pausedPacket(on)), { reliable: true, topic: PAUSED_TOPIC }).catch(() => {});
+  // The page was hidden since the microphone was last seen working.
+  let hidden = document.visibilityState === "hidden";
+  /** Whether the phone stopped your microphone: if so it's muted here,
+   * so the others see it, they're told why, and the bar says so. */
+  const check = () => {
+    if (live?.room !== r || !state || state.micPaused || state.elsewhere) return;
+    const mic = micTrack();
+    if (!mic || mic.isMuted || !micStopped(mic.mediaStreamTrack)) return;
+    set({ micPaused: pausedWords(hidden) });
+    void r.localParticipant
+      .setMicrophoneEnabled(false)
+      .catch(() => {})
+      .then(() => (people(), tellPaused(true)));
+  };
+  const seen = () => {
+    if (live?.room !== r) return document.removeEventListener("visibilitychange", seen);
+    if (document.visibilityState === "hidden") hidden = true;
+    check();
+    if (document.visibilityState === "visible") hidden = false;
+  };
+  document.addEventListener("visibilitychange", seen);
+  /** Open your microphone again after the phone stopped it: a stopped
+   * track is opened anew, since unmuting it alone hears nothing. */
+  const resume = async () => {
+    const mic = micTrack();
+    if (mic && micStopped(mic.mediaStreamTrack)) await (mic as LocalAudioTrack).restartTrack();
+    // LiveKit paused sending 5 s after the phone muted it.
+    if (mic?.isUpstreamPaused) await mic.resumeUpstream();
+    await openMic(r);
+    hidden = document.visibilityState === "hidden";
+    set({ micPaused: null });
+    await tellPaused(false);
+  };
+  const here: Live = { room: r, players, voices, take, resume };
   live = here;
   let connected = false;
   const joinOf = (p: Participant, me: boolean, speaking: Set<string>): CallJoin => {
@@ -252,6 +305,7 @@ export async function joinCall(room: string): Promise<void> {
       name: p.name || "",
       me,
       muted: !mic || mic.isMuted,
+      paused: me ? !!state?.micPaused : paused.has(p.identity),
       speaking: speaking.has(p.identity),
     };
   };
@@ -313,13 +367,20 @@ export async function joinCall(room: string): Promise<void> {
       people();
     })
     .on(RoomEvent.DataReceived, (payload, p, _kind, topic) => {
+      if (topic === PAUSED_TOPIC && p && live?.room === r) {
+        const on = pausedOf(new TextDecoder().decode(payload));
+        if (on === null) return;
+        if (on) paused.add(p.identity);
+        else paused.delete(p.identity);
+        return people();
+      }
       if (topic !== MIC_TOPIC || !p || live?.room !== r || !yours(p)) return;
       const claim = micClaim(new TextDecoder().decode(payload), p.identity);
       if (!claim || !outranks(claim, top)) return;
       top = claim;
       void yieldMic();
     })
-    .on(RoomEvent.ParticipantDisconnected, people)
+    .on(RoomEvent.ParticipantDisconnected, (p) => (paused.delete(p.identity), people()))
     .on(RoomEvent.ParticipantNameChanged, people)
     .on(RoomEvent.ParticipantMetadataChanged, people)
     .on(RoomEvent.ParticipantAttributesChanged, people)
@@ -327,7 +388,11 @@ export async function joinCall(room: string): Promise<void> {
     .on(RoomEvent.TrackUnpublished, people)
     .on(RoomEvent.TrackMuted, people)
     .on(RoomEvent.TrackUnmuted, people)
-    .on(RoomEvent.LocalTrackPublished, people)
+    .on(RoomEvent.LocalTrackPublished, (pub) => {
+      // iOS mutes the track (LiveKit pauses it 5 s later) or ends it.
+      if (pub.source === Track.Source.Microphone) pub.track?.on(TrackEvent.UpstreamPaused, check).on(TrackEvent.Ended, check);
+      people();
+    })
     .on(RoomEvent.LocalTrackUnpublished, people)
     .on(RoomEvent.ActiveSpeakersChanged, people)
     .on(RoomEvent.AudioPlaybackStatusChanged, () => live?.room === r && set({ blocked: !r.canPlaybackAudio }))
@@ -422,11 +487,12 @@ export async function setCallMuted(muted: boolean): Promise<void> {
   try {
     if (muted) await r.localParticipant.setMicrophoneEnabled(false);
     else if (state?.elsewhere) await on.take();
+    else if (state?.micPaused) await on.resume();
     else await openMic(r);
     if (live?.room === r) set({ muted: !r.localParticipant.isMicrophoneEnabled, noMic: null, micSettings: false });
   } catch (e) {
     const why = await micFailure(e as Error);
-    if (live?.room === r) set({ muted: true, ...why });
+    if (live?.room === r) set({ muted: true, micPaused: null, ...why });
   }
 }
 
