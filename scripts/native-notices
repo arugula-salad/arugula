@@ -466,10 +466,17 @@ def livekit_ffi_entries(pins):
         shutil.rmtree(work, ignore_errors=True)
     entries = []
     for lic in data["licenses"]:
+        text = lic["text"]
+        # MPL-2.0 §3.2: a binary's recipients are told where the covered
+        # files' source is. Each crate's, at the version built in.
+        if lic.get("id", "").startswith("MPL") or "Mozilla Public License" in lic["name"]:
+            text += "\n\nThe source code of the files covered by this licence, as built into RustLiveKitFFI:\n\n"
+            text += "\n".join(f"  {u['crate']['name']} {u['crate']['version']}: https://docs.rs/crate/{u['crate']['name']}/{u['crate']['version']}/source/"
+                              for u in sorted(lic["used_by"], key=lambda u: (u["crate"]["name"], u["crate"]["version"])))
         for used in lic["used_by"]:
             c = used["crate"]
             url = c.get("repository") or f"https://crates.io/crates/{c['name']}"
-            entries.append((f"{c['name']} (in RustLiveKitFFI)", c["version"], url, lic["name"], lic["text"]))
+            entries.append((f"{c['name']} (in RustLiveKitFFI)", c["version"], url, lic["name"], text))
     return entries
 
 

@@ -7866,6 +7866,16 @@
       This Source Code Form is "Incompatible With Secondary Licenses", as
       defined by the Mozilla Public License, v. 2.0.
 
+
+    The source code of the files covered by this licence, as built into RustLiveKitFFI:
+
+      uniffi 0.31.2: https://docs.rs/crate/uniffi/0.31.2/source/
+      uniffi_core 0.31.2: https://docs.rs/crate/uniffi_core/0.31.2/source/
+      uniffi_internal_macros 0.31.2: https://docs.rs/crate/uniffi_internal_macros/0.31.2/source/
+      uniffi_macros 0.31.2: https://docs.rs/crate/uniffi_macros/0.31.2/source/
+      uniffi_meta 0.31.2: https://docs.rs/crate/uniffi_meta/0.31.2/source/
+      uniffi_pipeline 0.31.2: https://docs.rs/crate/uniffi_pipeline/0.31.2/source/
+
 ## pffft
 
 - pffft (in LiveKitWebRTC)	483453d8f766	https://bitbucket.org/jpommier/pffft/
