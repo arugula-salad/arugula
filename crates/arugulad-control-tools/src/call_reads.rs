@@ -82,6 +82,10 @@ const READ_LINE_MAX: usize = 1500;
 /// question asked in a thread before the call is seen.
 const THREADS_OPENED: usize = 3;
 const REPLIES_SHOWN: usize = 2;
+/// How long the threads' one round of reads may take, inside
+/// [`READ_TIMEOUT`]: past it they're left shut and the room is read
+/// without them, so a slow control slows no answer for long (#2112).
+const THREADS_WAIT: Duration = Duration::from_millis(1200);
 
 /// The most of an opened thread's first post and of each reply a read
 /// keeps, in characters: a post and its replies are kept or left out
@@ -489,7 +493,8 @@ impl Talker {
 
     /// A room's read (#2235): each post with its seq and how many replies
     /// it has, and under the newest [`THREADS_OPENED`] threads their newest
-    /// replies. Those are read at once, and one that fails is left shut.
+    /// replies. Those are read at once, within [`THREADS_WAIT`], and one
+    /// that fails is left shut; how many and how long go in the daemon's log.
     /// This call's own hand-offs are left out: their answers are said on
     /// the call, which the talker has.
     async fn room(&self, r: &dyn Reads, room: &str, m: AgentMessages, now: u64, what: &str) -> String {
@@ -506,9 +511,19 @@ impl Talker {
             .take(THREADS_OPENED)
             .map(|p| p.seq)
             .collect();
-        let read = futures_util::future::join_all(open.iter().map(|&s| posts(r, room, Some(s), REPLIES_SHOWN))).await;
+        let t0 = std::time::Instant::now();
+        let round = futures_util::future::join_all(open.iter().map(|&s| posts(r, room, Some(s), REPLIES_SHOWN)));
+        let read = tokio::time::timeout(THREADS_WAIT, round).await.unwrap_or_default();
         let replies: Vec<(i64, Vec<ChatMessage>)> =
-            open.into_iter().zip(read).filter_map(|(s, m)| Some((s, m.ok()?.messages))).collect();
+            open.iter().copied().zip(read).filter_map(|(s, m)| Some((s, m.ok()?.messages))).collect();
+        if !open.is_empty() {
+            tracing::info!(
+                "call talker read_thread: {} of {} thread(s) opened in {} ms",
+                replies.len(),
+                open.len(),
+                t0.elapsed().as_millis()
+            );
+        }
         let lines = list
             .iter()
             .map(|p| {

@@ -814,14 +814,11 @@ async fn a_big_docs_read_keeps_the_calls_limits() {
     assert!(!done.text.unwrap().contains("SECRET-PLACE"));
 }
 
-/// Aaron's call of 2026-12-11 (Feedback #129, #2235): "let's go back to
-/// those questions you had for me in the thread". `read_thread {}` read the
-/// call's room, but the Chief had asked them in a reply under a post from
-/// before the call, and a room's read showed no replies, nor a seq to read
-/// them by. Now the newest threads' replies are under their posts, and this
-/// call's own hand-offs are left out: their answers were said on the call.
-#[tokio::test]
-async fn the_calls_room_shows_the_replies_in_its_threads() {
+/// The call's room on Aaron's call of 2026-12-11, as control answers it:
+/// a post from an earlier call's hand-off, the post the Chief's questions
+/// are under, the transcript and this call's own hand-off; then the
+/// threads' replies, in the order they're read.
+fn staff_room() -> Fake {
     let threaded = |mut p: Value, replies: u32| {
         p["thread"] = json!({ "replies": replies, "last": NOW - 12 * MIN, "repliers": [], "following": false,
                               "read": 0, "unread": 0, "mentions": 0 });
@@ -851,15 +848,25 @@ async fn the_calls_room_shows_the_replies_in_its_threads() {
     question["parent"] = json!(350);
     let thread_page =
         call_page(vec![post(355, NOW - 15 * MIN, "Chief of staff", "Looking into it."), question], false, true);
-    let f = Fake::new()
+    Fake::new()
         .on(&agent_messages(ROOM), room_page)
         .on(&agent_messages(ROOM), thread_page)
         .on(
             &agent_messages(ROOM),
             call_page(vec![post(341, NOW - 29 * MIN, "Chief of staff", "Old answer.")], false, true),
         )
-        .on(AGENT_DIGEST, digest_page(vec![], "d1.0.0", false));
+        .on(AGENT_DIGEST, digest_page(vec![], "d1.0.0", false))
+}
 
+/// Aaron's call of 2026-12-11 (Feedback #129, #2235): "let's go back to
+/// those questions you had for me in the thread". `read_thread {}` read the
+/// call's room, but the Chief had asked them in a reply under a post from
+/// before the call, and a room's read showed no replies, nor a seq to read
+/// them by. Now the newest threads' replies are under their posts, and this
+/// call's own hand-offs are left out: their answers were said on the call.
+#[tokio::test]
+async fn the_calls_room_shows_the_replies_in_its_threads() {
+    let f = staff_room();
     let t = text(&f, "read_thread", json!({})).await;
     assert!(
         t.contains(
@@ -882,4 +889,20 @@ async fn the_calls_room_shows_the_replies_in_its_threads() {
             format!("{base}?limit=2&without_transcript=true&thread=340"),
         ]
     );
+}
+
+/// A slow control (#2112): the threads' round of reads is given up after
+/// `THREADS_WAIT`, and the room is read without them.
+#[tokio::test(start_paused = true)]
+async fn slow_threads_are_left_shut() {
+    let f = staff_room().slow(THREADS_WAIT + Duration::from_millis(300));
+    let mut t = talker();
+    t.timeout = Duration::from_secs(10);
+    let done = t.answer_with(&f, read("read_thread", json!({})), NOW).await;
+    let text = done.text.unwrap();
+    assert!(
+        text.contains("(seq 350): Chief, anything you need from me on the AI standard? [2 in its thread]"),
+        "{text}"
+    );
+    assert!(!text.contains("reply"), "{text}");
 }
