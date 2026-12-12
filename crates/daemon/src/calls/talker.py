@@ -192,12 +192,16 @@ LATER_WAIT_S = 120.0
 # (`about`) with what was asked and answered. If the talk has moved on, it
 # isn't said: the session already put it in the thread. Nor is one that
 # was said on the call since it was asked (`LATE_SAID` of its words), late
-# or not.
+# or not. A cut keeps every question whole (`cut`, #2235).
 LATE_RECENT = 2
 LATE_SHARED = 2
 LATE_SENTENCES = 2
 LATE_SAID = 0.7
 LATE_LEAD = "{name}, on your earlier question:"
+# How many sentences after a question a cut keeps with it: its options, and
+# a pick (#2235: Aaron never heard "Do you want a test written first, or
+# will you make an exception?").
+AFTER_QUESTION = 2
 # The hand-offs whose answers it keeps track of, newest.
 ASKS_KEPT = 8
 # Words too common to say what a line is about (`about`).
@@ -946,6 +950,17 @@ def sentences(buf):
     """Whole sentences in `buf`, and what's left after them."""
     parts = SENTENCE_END.split(buf)
     return [p.strip() for p in parts[:-1] if p.strip()], parts[-1]
+
+
+def cut(said, n):
+    """`said`'s first `n` sentences, and every question in it with the
+    `AFTER_QUESTION` sentences after it, in order (#2235): a cut answer
+    never drops what it asks."""
+    keep = set(range(min(n, len(said))))
+    for i, s in enumerate(said):
+        if s.endswith("?"):
+            keep.update(range(i, min(i + 1 + AFTER_QUESTION, len(said))))
+    return [s for i, s in enumerate(said) if i in keep]
 
 
 CLAUSE_END = re.compile(r"(?<=[,;:\u2014])\s+")
@@ -2649,23 +2664,28 @@ class Talker:
             return None
         first = (asked["name"] or "").split()
         lead = LATE_LEAD.format(name=first[0]) if first else LATE_LEAD.split(", ", 1)[1].capitalize()
-        log(f"an answer after {len(theirs)} turn(s) still on it: said late, {min(len(said), LATE_SENTENCES)} of {len(said)} sentence(s)")
-        return lead, said[:LATE_SENTENCES]
+        kept = cut(said, LATE_SENTENCES)
+        log(f"an answer after {len(theirs)} turn(s) still on it: said late, {len(kept)} of {len(said)} sentence(s)")
+        return lead, kept
 
     async def catch_up(self):
         """Say every answer waiting for this gap as one line (#2218), each
         as `fit` has it, in the order they came: a late one after its
         lead-in (once for each asker in a row), and `LATE_SENTENCES` of
-        late ones in all, the newest kept. Its caller holds `replying`."""
+        late ones in all, the newest kept, and any that asks something.
+        Its caller holds `replying`."""
         waiting, self.waiting = self.waiting, []
         fits = [self.fit(w) for w in waiting]
         late = [i for i, f in enumerate(fits) if f and f[0] and not waiting[i]["news"]]
         if len(late) > 1:
+            asking = [i for i in late if any(s.endswith("?") for s in fits[i][1])]
             for i in late[:-LATE_SENTENCES]:
-                log("a late answer past the catch-up's length: left to the thread")
-                fits[i] = None
-            for i in late[-LATE_SENTENCES:]:
-                fits[i] = (fits[i][0], fits[i][1][:1])  # several: a sentence each
+                if i not in asking:
+                    log("a late answer past the catch-up's length: left to the thread")
+                    fits[i] = None
+            for i in late:
+                if fits[i] is not None:
+                    fits[i] = (fits[i][0], cut(fits[i][1], 1))  # several: a sentence each, and its questions
         parts, lead = [], None
         for w, f in zip(waiting, fits):
             w["said"] = f is not None
@@ -5607,6 +5627,26 @@ def _late_tests():
         assert await answer(t, "The Android release goes out Thursday. QA signs off Wednesday. Then the store.")
         assert lines(n) == ["Aaron, on your earlier question: The Android release goes out Thursday. QA signs off Wednesday."], lines(n)
 
+        # Still on it, and the answer asks something (#2235, the Chief's seq
+        # 393 on Aaron's call of 2026-12-11): the cut keeps the question
+        # and its options whole.
+        t = call()
+        await ask(t, "Chief, anything else we need to settle while we're here?", 49)
+        await talk(t, (jake, "The Escape fix is the one I'd settle now."), (aaron, "Yeah, the Escape fix first."))
+        n = len(said)
+        assert await answer(
+            t,
+            "Yes, a few things. First, the companion mod's Escape fix. It has no test, so under the new rules it's "
+            "held. Do you want a test written first, or will you make an exception for this one? Second, Freight "
+            "gantries has a new design question.",
+        )
+        assert lines(n) == [
+            "Aaron, on your earlier question: Yes, a few things. First, the companion mod's Escape fix. "
+            "Do you want a test written first, or will you make an exception for this one? Second, Freight gantries "
+            "has a new design question."
+        ], lines(n)
+        assert cut(["A.", "B?", "C.", "D.", "E.", "F?"], 1) == ["A.", "B?", "C.", "D.", "F?"]
+
         # Said on the call since it was asked: never said again.
         t = call()
         await ask(t, "Chief, when does the Android release go out?", 44)
@@ -5648,6 +5688,41 @@ def _late_tests():
             "The Android release goes out Thursday."
         ], lines(n)
         assert t.talk[-1] == (True, lines(n)[0]) and not t.waiting
+
+        # The same three, the oldest asking something: past the catch-up's
+        # length, but never left out for it (#2235), and its question whole.
+        t = call()
+        await ask(t, "Chief, when does the Android release go out?", 50)
+        await ask(t, "Chief, who's writing the pricing copy?", 51)
+        await ask(t, "Chief, is the staging deploy fixed?", 52)
+        t.barge("acc_j")
+        answers = [
+            asyncio.ensure_future(t.later(a, poll=0))
+            for a in [
+                "The staging deploy is fixed. Do you want it promoted to production today, or after the release? "
+                "I'd wait for the release.",
+                "Maya is writing the pricing copy. She'll have it Friday.",
+                "The Android release goes out Thursday. QA signs off Wednesday.",
+            ]
+        ]
+        for _ in range(20):
+            await asyncio.sleep(0)
+        await talk(
+            t,
+            (jake, "So the pricing page is fine as it is for now."),
+            (aaron, "Okay. The staging deploy, the pricing copy and the Android release are what's left."),
+            (jake, "Right: the staging deploy, Maya's pricing copy, then the Android release."),
+        )
+        clock[0] += 100
+        t.stopped("acc_j")
+        n = len(said)
+        clock[0] += GAP_S
+        assert [await a for a in answers] == [True, True, True]
+        assert lines(n) == [
+            "Aaron, on your earlier question: The staging deploy is fixed. Do you want it promoted to production "
+            "today, or after the release? I'd wait for the release. Maya is writing the pricing copy. "
+            "The Android release goes out Thursday."
+        ], lines(n)
 
         # A hand-off that didn't go in after all is news however late: it's
         # in no thread.

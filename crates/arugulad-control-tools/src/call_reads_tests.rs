@@ -244,7 +244,7 @@ async fn an_issue_from_the_forge_has_no_checks() {
 async fn the_calls_thread_or_another_in_the_zone() {
     let t = text(&control(), "read_thread", json!({})).await;
     assert!(t.starts_with("## This call's thread (issue #2104)\nTopic: Pricing page launch"), "{t}");
-    assert!(t.contains("- 2 min ago · Aaron: Starting the call now"), "{t}");
+    assert!(t.contains("- 2 min ago · Aaron (seq 29): Starting the call now"), "{t}");
 
     let other = messages(room("ob_site", Some(HOME), None), vec![post(4, NOW - MIN, "Jake", "Copy's in")], vec![]);
     let f = control().on(&agent_messages("ob_site"), other);
@@ -303,7 +303,7 @@ async fn a_dm_a_staff_room_or_a_private_channel_is_never_read_on_a_call() {
 
     let open = private_room("ch_open", "channel", json!({}));
     let f = control().on(&agent_messages("ch_open"), messages(open, vec![post(1, NOW, "Jake", "Copy's in")], vec![]));
-    assert!(text(&f, "read_thread", json!({ "room": "ch_open" })).await.contains("Jake: Copy's in"));
+    assert!(text(&f, "read_thread", json!({ "room": "ch_open" })).await.contains("Jake (seq 1): Copy's in"));
 }
 
 #[tokio::test]
@@ -315,11 +315,11 @@ async fn the_calls_own_dm_is_read() {
         json!({ "project": null, "team": "t", "with": { "account": "acct_jake", "name": "Jake" } }),
     );
     let f = Fake::new().on(&agent_messages(ROOM), messages(dm, vec![post(1, NOW, "Jake", "Ship it?")], vec![]));
-    assert!(text(&f, "read_thread", json!({})).await.contains("Jake: Ship it?"));
+    assert!(text(&f, "read_thread", json!({})).await.contains("Jake (seq 1): Ship it?"));
 
     let staff = private_room("ob_mine", "object", json!({ "staff": true, "target": ROOM }));
     let f = control().on(&agent_messages("ob_mine"), messages(staff, vec![post(1, NOW, "Aaron", "Call me")], vec![]));
-    assert!(text(&f, "read_thread", json!({ "room": "ob_mine" })).await.contains("Aaron: Call me"));
+    assert!(text(&f, "read_thread", json!({ "room": "ob_mine" })).await.contains("Aaron (seq 1): Call me"));
 }
 
 #[test]
@@ -630,7 +630,7 @@ async fn the_calls_thread_past_its_transcript() {
 
     let t = text(&f, "read_thread", json!({})).await;
     assert!(t.starts_with("## This call's thread"), "{t}");
-    assert!(t.contains("Chief of staff: 1. Decision 1") && t.contains("6. Decision 6"), "the whole post: {t}");
+    assert!(t.contains("Chief of staff (seq 1): 1. Decision 1") && t.contains("6. Decision 6"), "the whole post: {t}");
     assert!(!t.contains("let's start with number one"), "never the transcript: {t}");
     let pages: Vec<String> = f.asked().into_iter().filter(|p| p.starts_with(&agent_messages(ROOM))).collect();
     let base = agent_messages(ROOM);
@@ -653,7 +653,7 @@ async fn control_leaves_the_transcript_out() {
         .on(AGENT_DIGEST, digest_page(vec![], "d1.0.0", false));
 
     let t = text(&f, "read_thread", json!({})).await;
-    assert!(t.contains("Chief of staff: 1. Decision 1") && t.contains("6. Decision 6"), "{t}");
+    assert!(t.contains("Chief of staff (seq 1): 1. Decision 1") && t.contains("6. Decision 6"), "{t}");
     let pages: Vec<String> = f.asked().into_iter().filter(|p| p.starts_with(&agent_messages(ROOM))).collect();
     assert_eq!(pages, [format!("{}?limit=20&without_transcript=true", agent_messages(ROOM))]);
 }
@@ -821,6 +821,99 @@ async fn a_big_docs_read_keeps_the_calls_limits() {
     let done =
         t.answer_with(&f, read("doc_read", json!({ "doc": POLISH, "question": "where is the session" })), NOW).await;
     assert!(!done.text.unwrap().contains("SECRET-PLACE"));
+}
+
+/// The call's room on Aaron's call of 2026-12-11, as control answers it:
+/// a post from an earlier call's hand-off, the post the Chief's questions
+/// are under, the transcript and this call's own hand-off; then the
+/// threads' replies, in the order they're read.
+fn staff_room() -> Fake {
+    let threaded = |mut p: Value, replies: u32| {
+        p["thread"] = json!({ "replies": replies, "last": NOW - 12 * MIN, "repliers": [], "following": false,
+                              "read": 0, "unread": 0, "mentions": 0 });
+        p
+    };
+    let asked = post(350, NOW - 20 * MIN, "Aaron", "Chief, anything you need from me on the AI standard?");
+    let mut handed = post(
+        386,
+        NOW - 2 * MIN,
+        "Aaron",
+        "@dust/chief **From the call, not handled live**\n\n> those questions from before\n\nAsked: those questions",
+    );
+    handed["via"] = json!(talker_via("chr_cos"));
+    let mut earlier = post(340, NOW - 30 * MIN, "Aaron", "Asked: from an earlier call");
+    earlier["via"] = json!(talker_via("chr_cos"));
+    let room_page = call_page(
+        vec![threaded(earlier, 1), threaded(asked, 2), transcript(360, NOW - 5 * MIN), threaded(handed, 1)],
+        false,
+        true,
+    );
+    let mut question = post(
+        366,
+        NOW - 12 * MIN,
+        "Chief of staff",
+        "There are three questions. Do those sprites count as kitbash, or are they placeholders? I think kitbash.",
+    );
+    question["parent"] = json!(350);
+    let thread_page =
+        call_page(vec![post(355, NOW - 15 * MIN, "Chief of staff", "Looking into it."), question], false, true);
+    Fake::new()
+        .on(&agent_messages(ROOM), room_page)
+        .on(&agent_messages(ROOM), thread_page)
+        .on(
+            &agent_messages(ROOM),
+            call_page(vec![post(341, NOW - 29 * MIN, "Chief of staff", "Old answer.")], false, true),
+        )
+        .on(AGENT_DIGEST, digest_page(vec![], "d1.0.0", false))
+}
+
+/// Aaron's call of 2026-12-11 (Feedback #129, #2235): "let's go back to
+/// those questions you had for me in the thread". `read_thread {}` read the
+/// call's room, but the Chief had asked them in a reply under a post from
+/// before the call, and a room's read showed no replies, nor a seq to read
+/// them by. Now the newest threads' replies are under their posts, and this
+/// call's own hand-offs are left out: their answers were said on the call.
+#[tokio::test]
+async fn the_calls_room_shows_the_replies_in_its_threads() {
+    let f = staff_room();
+    let t = text(&f, "read_thread", json!({})).await;
+    assert!(
+        t.contains(
+            "- 20 min ago · Aaron (seq 350): Chief, anything you need from me on the AI standard? [2 in its thread]\n  \
+             - reply 15 min ago · Chief of staff: Looking into it.\n  \
+             - reply 12 min ago · Chief of staff: There are three questions. Do those sprites count as kitbash, or \
+             are they placeholders? I think kitbash."
+        ),
+        "{t}"
+    );
+    assert!(t.contains("(seq 340): Asked: from an earlier call [1 in its thread]"), "{t}");
+    assert!(!t.contains("seq 386") && !t.contains("those questions from before"), "not this call's own: {t}");
+    let base = agent_messages(ROOM);
+    let pages: Vec<String> = f.asked().into_iter().filter(|p| p.starts_with(&base)).collect();
+    assert_eq!(
+        pages,
+        [
+            format!("{base}?limit=20&without_transcript=true"),
+            format!("{base}?limit=2&without_transcript=true&thread=350"),
+            format!("{base}?limit=2&without_transcript=true&thread=340"),
+        ]
+    );
+}
+
+/// A slow control (#2112): the threads' round of reads is given up after
+/// `THREADS_WAIT`, and the room is read without them.
+#[tokio::test(start_paused = true)]
+async fn slow_threads_are_left_shut() {
+    let f = staff_room().slow(THREADS_WAIT + Duration::from_millis(300));
+    let mut t = talker();
+    t.timeout = Duration::from_secs(10);
+    let done = t.answer_with(&f, read("read_thread", json!({})), NOW).await;
+    let text = done.text.unwrap();
+    assert!(
+        text.contains("(seq 350): Chief, anything you need from me on the AI standard? [2 in its thread]"),
+        "{text}"
+    );
+    assert!(!text.contains("reply"), "{text}");
 }
 
 /// #2237's Doc: Aaron's stand-up of Dec 12, about 4.4 KB (some 1,270
