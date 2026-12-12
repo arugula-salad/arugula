@@ -475,3 +475,46 @@ test("Add a machine: In the cloud, for someone with no team, makes it in their p
   await expect(page).toHaveURL(new RegExp(`/p/${ME}[^/]*/workspaces/hw_mine`));
   expect(posted).toEqual([`/api/projects/${ME}/workspaces`]);
 });
+
+// Arugula #2203: a project with no model login asks its owner for one as the
+// workspace is made: Sign in with Claude (on its page, once it's up), or an
+// API key, set as the project's once the workspace is made. Codex is a key.
+test("Create a cloud workspace: its owner picks Sign in with Claude or an API key, kept as the project's", async ({ page }) => {
+  const ME = "prj_aaaa0002";
+  await page.addInitScript((id) => {
+    const w = window as unknown as { __hosted: boolean; __projectList: unknown[] };
+    w.__hosted = true;
+    w.__projectList = [{ id, name: "Default", owner: { kind: "personal" }, team: null }];
+  }, ME);
+  const keys = `**/api/projects/${ME}/inference-keys`;
+  await page.route(keys, (r) => r.fulfill({ json: { keys: [{ provider: "anthropic", set: false }, { provider: "openai", set: false }] } }));
+  const put: { path: string; body: unknown }[] = [];
+  await page.route(`${keys}/*`, async (r) => {
+    put.push({ path: new URL(r.request().url()).pathname, body: r.request().postDataJSON() });
+    await r.fulfill({ json: {} });
+  });
+  await page.route("**/api/projects/*/workspaces", async (r) => {
+    if (r.request().method() !== "POST") return r.fallback();
+    await r.fulfill({ json: { id: "hw_keyed" } });
+  });
+  await reset(page);
+  await inProject(page, ME, "Default");
+  const body = await fixturePage("./app-frame-page.tsx");
+  await page.route(/\/(p\/|machines)/, (r) => r.fulfill({ contentType: "text/html", body }));
+  await page.goto("/machines?add&cloud");
+  const form = page.getByRole("dialog", { name: "Add a machine", exact: true }).locator("[data-hosted-new-form]");
+  const login = form.locator("[data-hosted-new-login]");
+  await expect(login).toContainText("Whose Claude or Codex do its agents use? Arugula never pays for them.");
+  await expect(login).toContainText("Codex takes an OpenAI API key; signing in with ChatGPT isn't supported yet.");
+  await expect(login.locator("[data-hosted-new-login-claude]")).toBeChecked();
+  await form.locator("[data-hosted-new-name]").fill("dev");
+  // An API key, Codex's: asked for before anything is made.
+  await login.locator("[data-hosted-new-login-key]").check();
+  await form.locator("[data-hosted-new-create]").click();
+  await expect(form.locator("[data-hosted-new-error]")).toContainText("Paste the API key");
+  await login.locator("[data-hosted-new-key-provider]").selectOption("openai");
+  await login.locator("[data-hosted-new-key]").fill("sk-e2e-not-a-key");
+  await form.locator("[data-hosted-new-create]").click();
+  await expect(page).toHaveURL(new RegExp(`/p/${ME}[^/]*/workspaces/hw_keyed`));
+  expect(put).toEqual([{ path: `/api/projects/${ME}/inference-keys/openai`, body: { value: "sk-e2e-not-a-key" } }]);
+});
