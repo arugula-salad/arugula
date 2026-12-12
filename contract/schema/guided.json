@@ -76,11 +76,11 @@
       "description": "Who did something to a guided session.",
       "properties": {
         "id": {
-          "description": "The account, or the character (`chr_…`).",
+          "description": "The account, the character (`chr_…`) or the guest's join. Empty for\na speaker whose account isn't known.",
           "type": "string"
         },
         "kind": {
-          "description": "`account` (a person on the page), `agent` (a machine's agent, as\nits owner), `character` (a talker on the call) or `arugula` (control\nitself: it ended as its call ended, Arugula #2243).",
+          "description": "`account` (a person on the page), `agent` (a machine's agent, as\nits owner), `character` (a talker on the call) or `arugula` (control\nitself: it ended as its call ended, Arugula #2243). As a speaker\n([`GuidedEntry::speaker`]), also `guest` (a guest's join on the\ncall).",
           "type": "string"
         },
         "name": {
@@ -145,7 +145,8 @@
           "type": "integer"
         },
         "by": {
-          "$ref": "#/$defs/GuidedBy"
+          "$ref": "#/$defs/GuidedBy",
+          "description": "Who made the move: on a call, the talker."
         },
         "kind": {
           "$ref": "#/$defs/EntryKind"
@@ -155,6 +156,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "speaker": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GuidedBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who said it on the call, when the move was someone's words there\n(Arugula #2258): the transcript's speaker, as the move gave it."
         },
         "step": {
           "description": "The step it's about.",
@@ -361,6 +373,17 @@
             "string",
             "null"
           ]
+        },
+        "speaker": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GuidedBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who said it, when the move is someone's words on a call (Arugula\n#2258): a talker's heard line's speaker, by their join's `kind` and\n`id` and the name they're shown by. Kept on each entry the move\nlogs ([`GuidedEntry::speaker`]); the move is still `by` its maker.\nControl keeps an `account`'s id only when that account joined the\nroom's call, and names it; a name is cut to [`SPEAKER_NAME_MAX`]."
         }
       },
       "type": "object"

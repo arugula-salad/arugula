@@ -126,7 +126,8 @@ async fn a_move_is_posted_with_its_key_and_time() {
             &p,
             ROOM,
             ask(json!({ "type": GUIDED, "id": "g1", "guided": "gds_1",
-                        "move": { "op": "mark", "state": "snagged", "text": "a modal first", "key": "acct_jake:1999", "at": 1_999 } })),
+                        "move": { "op": "mark", "state": "snagged", "text": "a modal first", "key": "acct_jake:1999", "at": 1_999,
+                                  "speaker": { "kind": "account", "id": "acct_jake", "name": "Jake" } } })),
         )
         .await;
     assert_eq!(done["type"], GUIDED_DONE);
@@ -142,6 +143,8 @@ async fn a_move_is_posted_with_its_key_and_time() {
         GuidedOp::Mark { step: None, state: StepState::Snagged, text: Some("a modal first".into()), next: false }
     );
     assert_eq!((mv.key.as_deref(), mv.at), (Some("acct_jake:1999"), Some(1_999)));
+    // Who said it goes up with it (Arugula #2258).
+    assert_eq!(mv.speaker.map(|s| (s.kind, s.id, s.name)), Some(("account".into(), "acct_jake".into(), "Jake".into())));
     // The move told the talker this rev: the watch doesn't again.
     let f = Fake::new().on(&one(), session(4, "a1", &[4]));
     assert!(g.watch_with(&f, ROOM).await.is_none());

@@ -87,6 +87,8 @@ pub const ENTRY_TEXT_MAX: usize = 4_000;
 pub const ENTRIES_MAX: usize = 5_000;
 /// The most characters of a move's key ([`GuidedMove::key`]).
 pub const KEY_MAX: usize = 120;
+/// The most characters of a speaker's name ([`GuidedMove::speaker`]).
+pub const SPEAKER_NAME_MAX: usize = 120;
 
 /// The reason of a start refused because the room has a guided session
 /// running (409).
@@ -331,9 +333,12 @@ pub struct GuidedRecording {
 pub struct GuidedBy {
     /// `account` (a person on the page), `agent` (a machine's agent, as
     /// its owner), `character` (a talker on the call) or `arugula` (control
-    /// itself: it ended as its call ended, Arugula #2243).
+    /// itself: it ended as its call ended, Arugula #2243). As a speaker
+    /// ([`GuidedEntry::speaker`]), also `guest` (a guest's join on the
+    /// call).
     pub kind: String,
-    /// The account, or the character (`chr_…`).
+    /// The account, the character (`chr_…`) or the guest's join. Empty for
+    /// a speaker whose account isn't known.
     pub id: String,
     /// As people read it.
     #[serde(default)]
@@ -358,7 +363,21 @@ pub struct GuidedEntry {
     /// move.
     #[serde(default)]
     pub text: String,
+    /// Who made the move: on a call, the talker.
     pub by: GuidedBy,
+    /// Who said it on the call, when the move was someone's words there
+    /// (Arugula #2258): the transcript's speaker, as the move gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub speaker: Option<GuidedBy>,
+}
+
+impl GuidedEntry {
+    /// Who it's from, as people read it: its speaker when it has one, else
+    /// who made the move.
+    pub fn said_by(&self) -> &GuidedBy {
+        self.speaker.as_ref().unwrap_or(&self.by)
+    }
 }
 
 /// What a [`GuidedEntry`] is.
@@ -468,6 +487,15 @@ pub struct GuidedMove {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub at: Option<u64>,
+    /// Who said it, when the move is someone's words on a call (Arugula
+    /// #2258): a talker's heard line's speaker, by their join's `kind` and
+    /// `id` and the name they're shown by. Kept on each entry the move
+    /// logs ([`GuidedEntry::speaker`]); the move is still `by` its maker.
+    /// Control keeps an `account`'s id only when that account joined the
+    /// room's call, and names it; a name is cut to [`SPEAKER_NAME_MAX`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub speaker: Option<GuidedBy>,
 }
 
 /// What a [`GuidedMove`] does.
@@ -954,10 +982,18 @@ Intro words.
             op: GuidedOp::Mark { step: None, state: StepState::Snagged, text: Some("a modal".into()), next: false },
             key: Some("line:1".into()),
             at: None,
+            speaker: None,
         };
         let v = serde_json::to_value(&m).unwrap();
         assert_eq!(v, serde_json::json!({ "op": "mark", "state": "snagged", "text": "a modal", "key": "line:1" }));
         assert_eq!(serde_json::from_value::<GuidedMove>(v).unwrap(), m);
+        // Who said it (Arugula #2258), beside the op.
+        let said = serde_json::json!({
+            "op": "log", "kind": "note", "text": "slow", "speaker": { "kind": "account", "id": "acc_a", "name": "Ann" },
+        });
+        let note: GuidedMove = serde_json::from_value(said.clone()).unwrap();
+        assert_eq!(note.speaker.as_ref().map(|s| s.name.as_str()), Some("Ann"));
+        assert_eq!(serde_json::to_value(&note).unwrap(), said);
         let next: GuidedMove = serde_json::from_value(serde_json::json!({ "op": "next", "from": "a3" })).unwrap();
         assert_eq!(next.op, GuidedOp::Next { from: Some("a3".into()) });
         let end: GuidedMove = serde_json::from_value(serde_json::json!({ "op": "end" })).unwrap();

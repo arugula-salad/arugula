@@ -217,7 +217,7 @@ async fn moved(c: &Call<'_>, a: MoveArgs) -> Out {
             s.id
         }
     };
-    let body = GuidedMove { op: op_of(&a)?, key: None, at: None };
+    let body = GuidedMove { op: op_of(&a)?, key: None, at: None, speaker: None };
     let body = serde_json::to_value(body).map_err(|e| e.to_string())?;
     let v = call(c, Method::POST, &agent_room_guided_moves(&room, &id), Some(body)).await?;
     let m: GuidedMoved = read_answer(v)?;
@@ -310,7 +310,8 @@ fn entry_line(s: &GuidedSession, e: &GuidedEntry) -> String {
     let kind = serde_json::to_value(e.kind).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
     let step = e.step.as_deref().map(|st| format!(" {st}")).unwrap_or_default();
     let text = if e.text.is_empty() { String::new() } else { format!(": {}", e.text) };
-    let by = if e.by.name.is_empty() { String::new() } else { format!(" ({})", e.by.name) };
+    let who = &e.said_by().name;
+    let by = if who.is_empty() { String::new() } else { format!(" ({who})") };
     format!("{}{step} {kind}{text}{by} [seq {}]", clock(e.at.saturating_sub(s.started_at)), e.seq)
 }
 
@@ -381,6 +382,7 @@ mod tests {
             kind: EntryKind::Snagged,
             text: "a modal".into(),
             by: GuidedBy { kind: "account".into(), id: "acc".into(), name: "Jake".into() },
+            speaker: None,
         });
         s
     }

@@ -32,12 +32,23 @@ export function whenWords(marks: readonly GuidedMark[]): string {
   return marks.every((m) => m.in_recording) ? `${list} in the recording` : `${list} into the guided session`;
 }
 
-/** A row's times, short for its line: "at 1:23", "at 1:23 and 3:10".
- * Whether they're in the recording is the summary's to say. */
+const listed = (clocks: readonly string[]) => (clocks.length === 1 ? clocks[0]! : `${clocks.slice(0, -1).join(", ")} and ${clocks[clocks.length - 1]}`);
+
+/** A row's times, short for its line, with who said them (Arugula #2258):
+ * "Ann at 1:23", "Ann at 1:23 and 3:10", "Ann at 1:23, Bo at 3:10", or
+ * "at 1:23" when no mark names anyone. Whether they're in the recording
+ * is the summary's to say. */
 export function atWords(marks: readonly GuidedMark[]): string {
-  const clocks = marks.map((m) => clockWords(m.offset_ms));
-  if (!clocks.length) return "";
-  return `at ${clocks.length === 1 ? clocks[0] : `${clocks.slice(0, -1).join(", ")} and ${clocks[clocks.length - 1]}`}`;
+  if (!marks.length) return "";
+  const name = (m: GuidedMark) => m.by?.name.trim() ?? "";
+  if (marks.every((m) => !name(m))) return `at ${listed(marks.map((m) => clockWords(m.offset_ms)))}`;
+  const runs: { who: string; clocks: string[] }[] = [];
+  for (const m of marks) {
+    const last = runs[runs.length - 1];
+    if (last && last.who === name(m)) last.clocks.push(clockWords(m.offset_ms));
+    else runs.push({ who: name(m), clocks: [clockWords(m.offset_ms)] });
+  }
+  return runs.map((r) => `${r.who || "someone"} at ${listed(r.clocks)}`).join(", ");
 }
 
 /** Where a card's times are: "Times are in the recording", or from the

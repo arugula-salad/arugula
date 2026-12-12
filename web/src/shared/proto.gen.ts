@@ -4542,11 +4542,14 @@ export type GuidedBy = {
 /**
  * `account` (a person on the page), `agent` (a machine's agent, as
  * its owner), `character` (a talker on the call) or `arugula` (control
- * itself: it ended as its call ended, Arugula #2243).
+ * itself: it ended as its call ended, Arugula #2243). As a speaker
+ * ([`GuidedEntry::speaker`]), also `guest` (a guest's join on the
+ * call).
  */
 kind: string, 
 /**
- * The account, or the character (`chr_…`).
+ * The account, the character (`chr_…`) or the guest's join. Empty for
+ * a speaker whose account isn't known.
  */
 id: string, 
 /**
@@ -4664,7 +4667,16 @@ step?: string, kind: EntryKind,
  * A note's, a snag's, a question's or an answer's words; empty for a
  * move.
  */
-text: string, by: GuidedBy, };
+text: string, 
+/**
+ * Who made the move: on a call, the talker.
+ */
+by: GuidedBy, 
+/**
+ * Who said it on the call, when the move was someone's words there
+ * (Arugula #2258): the transcript's speaker, as the move gave it.
+ */
+speaker?: GuidedBy, };
 
 /**
  * Approve's answer to a guided session's card: which rows, as edited, and
@@ -4723,7 +4735,12 @@ at: number,
  * How far in, in ms: into the recording when `in_recording`, else
  * into the guided session.
  */
-offset_ms: number, in_recording?: boolean, };
+offset_ms: number, in_recording?: boolean, 
+/**
+ * Who said it (Arugula #2258): the entry's speaker on the call when
+ * it has one, else who made the move ([`GuidedEntry::said_by`]).
+ */
+by?: GuidedBy, };
 
 /**
  * `POST` [`chat_room_guided_moves`]: one move.
@@ -4741,7 +4758,16 @@ key?: string,
  * start, so a note keeps its time on the call, not its arrival's.
  * Kept between [`GuidedSession::started_at`] and now. Default: now.
  */
-at?: number, } & ({ "op": "go", step: string, } | { "op": "next", from?: string, } | { "op": "back", from?: string, } | { "op": "mark", step?: string, state: StepState, text?: string, next?: boolean, } | { "op": "log", step?: string, kind: EntryKind, text: string, } | { "op": "recording", recording: GuidedRecording, } | { "op": "end", });
+at?: number, 
+/**
+ * Who said it, when the move is someone's words on a call (Arugula
+ * #2258): a talker's heard line's speaker, by their join's `kind` and
+ * `id` and the name they're shown by. Kept on each entry the move
+ * logs ([`GuidedEntry::speaker`]); the move is still `by` its maker.
+ * Control keeps an `account`'s id only when that account joined the
+ * room's call, and names it; a name is cut to [`SPEAKER_NAME_MAX`].
+ */
+speaker?: GuidedBy, } & ({ "op": "go", step: string, } | { "op": "next", from?: string, } | { "op": "back", from?: string, } | { "op": "mark", step?: string, state: StepState, text?: string, next?: boolean, } | { "op": "log", step?: string, kind: EntryKind, text: string, } | { "op": "recording", recording: GuidedRecording, } | { "op": "end", });
 
 /**
  * What a [`GuidedMove`] did.

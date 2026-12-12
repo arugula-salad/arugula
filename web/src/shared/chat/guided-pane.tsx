@@ -24,7 +24,7 @@ import { chat } from "../chat-store";
 import { ChatMarkdown } from "./chat-markdown";
 import "./threads.css";
 import { guidedOf, moveGuided, startGuided, subscribeGuided, watchGuided } from "./guided";
-import { atEnd, budgetWords, cardWords, clockOf, clockWords, entryWords, onStepFor, placeOf, plainWords, shownLog, STATE_MARK, stillToRun, tallyWords } from "./guided-words.ts";
+import { atEnd, budgetWords, cardWords, clockOf, clockWords, entryWords, onStepFor, placeOf, plainWords, saidBy, shownLog, STATE_MARK, stillToRun, tallyWords } from "./guided-words.ts";
 
 /** How many of the log's newest lines the pane shows. */
 const LOG_SHOWN = 5;
@@ -319,7 +319,7 @@ function GuidedLog({ s }: { s: GuidedSession }) {
             <span class="m-meta">{clockWords(e.at - s.started_at)}</span>
             {e.step && <span class="m-id">{e.step}</span>}
             <span>{entryWords(e)}</span>
-            {e.by.name && <span class="m-meta">· {e.by.name}</span>}
+            {saidBy(e) && <span class="m-meta">· {saidBy(e)}</span>}
           </li>
         ))
       ) : (

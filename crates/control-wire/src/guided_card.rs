@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::guided::{EntryKind, GuidedSession, GuidedStep, StepState, cut, plain};
+use crate::guided::{EntryKind, GuidedBy, GuidedEntry, GuidedSession, GuidedStep, StepState, cut, plain};
 
 /// The `action` of a guided session's card (`ChatProposal::action`).
 pub const CARD_ACTION: &str = "guided_findings";
@@ -217,6 +217,11 @@ pub struct GuidedMark {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
     pub in_recording: bool,
+    /// Who said it (Arugula #2258): the entry's speaker on the call when
+    /// it has one, else who made the move ([`GuidedEntry::said_by`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub by: Option<GuidedBy>,
 }
 
 /// A clip of the recording around a row (Arugula #2244), made on the
@@ -340,7 +345,7 @@ pub fn card(s: &GuidedSession) -> GuidedCard {
                 title: title_of(step, &words, e.kind),
                 done_when: done_when_of(step),
                 words,
-                marks: vec![mark_of(s, e.seq, e.step.clone(), e.at)],
+                marks: vec![mark_of(s, e)],
                 ..Default::default()
             }
         })
@@ -396,12 +401,12 @@ fn spent(s: &GuidedSession, ended_at: u64) -> BTreeMap<String, u64> {
     out
 }
 
-fn mark_of(s: &GuidedSession, seq: u64, step: Option<String>, at: u64) -> GuidedMark {
+fn mark_of(s: &GuidedSession, e: &GuidedEntry) -> GuidedMark {
     let (offset_ms, in_recording) = match &s.recording {
-        Some(r) if at >= r.at => (at - r.at, true),
-        _ => (at.saturating_sub(s.started_at), false),
+        Some(r) if e.at >= r.at => (e.at - r.at, true),
+        _ => (e.at.saturating_sub(s.started_at), false),
     };
-    GuidedMark { seq, step, at, offset_ms, in_recording }
+    GuidedMark { seq: e.seq, step: e.step.clone(), at: e.at, offset_ms, in_recording, by: Some(e.said_by().clone()) }
 }
 
 /// A row's title: its step's id and the tester's first words, or the
@@ -604,28 +609,54 @@ fn state_word(state: StepState) -> &'static str {
     }
 }
 
-/// "At 3:12 in the recording.", or "At 3:12 and 7:40 into the guided
-/// session."
+/// "Said by Ann at 3:12 in the recording.", "Said by Ann at 3:12, Bo at
+/// 7:40 into the guided session.", or "At 3:12 in the recording." when
+/// no mark names who said it.
 fn times(marks: &[GuidedMark]) -> String {
-    match when(marks) {
-        w if w.is_empty() => w,
-        w => format!("At {w}."),
+    if marks.is_empty() {
+        return String::new();
     }
+    let name = |m: &GuidedMark| m.by.as_ref().map(|b| one_line(&b.name)).unwrap_or_default();
+    if marks.iter().all(|m| name(m).is_empty()) {
+        return format!("At {}.", when(marks));
+    }
+    // Each run of marks by the same person: "Ann at 3:12 and 7:40".
+    let mut runs: Vec<(String, Vec<String>)> = vec![];
+    for m in marks {
+        let who = name(m);
+        match runs.last_mut() {
+            Some((w, clocks)) if *w == who => clocks.push(clock(m.offset_ms)),
+            _ => runs.push((who, vec![clock(m.offset_ms)])),
+        }
+    }
+    let said: Vec<String> = runs
+        .iter()
+        .map(|(who, clocks)| format!("{} at {}", if who.is_empty() { "someone" } else { who }, listed(clocks)))
+        .collect();
+    format!("Said by {} {}.", said.join(", "), within(marks))
 }
 
 /// "3:12 in the recording", or "3:12 and 7:40 into the guided session".
 fn when(marks: &[GuidedMark]) -> String {
+    if marks.is_empty() {
+        return String::new();
+    }
     let clocks: Vec<String> = marks.iter().map(|m| clock(m.offset_ms)).collect();
-    let list = match clocks.as_slice() {
-        [] => return String::new(),
+    format!("{} {}", listed(&clocks), within(marks))
+}
+
+/// "3:12", "3:12 and 7:40", "1:02, 3:12 and 7:40".
+fn listed(clocks: &[String]) -> String {
+    match clocks {
+        [] => String::new(),
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    };
-    if marks.iter().all(|m| m.in_recording) {
-        format!("{list} in the recording")
-    } else {
-        format!("{list} into the guided session")
     }
+}
+
+/// Where `marks`' times are from.
+fn within(marks: &[GuidedMark]) -> &'static str {
+    if marks.iter().all(|m| m.in_recording) { "in the recording" } else { "into the guided session" }
 }
 
 fn edited(s: &str, max: usize, what: &str) -> Result<String, String> {
@@ -663,7 +694,7 @@ mod tests {
     }
 
     fn entry(seq: u64, at: u64, step: &str, kind: EntryKind, text: &str) -> GuidedEntry {
-        GuidedEntry { seq, at, step: Some(step.into()), kind, text: text.into(), by: GuidedBy::default() }
+        GuidedEntry { seq, at, step: Some(step.into()), kind, text: text.into(), ..Default::default() }
     }
 
     /// Three steps, three snags and a note: a1 passed in 40 s, a2 snagged
@@ -784,6 +815,33 @@ mod tests {
              At 1:30 and 3:10 in the recording.\n\n\
              **Done when:** You see a2.\n"
         );
+    }
+
+    /// Each mark says who said it (Arugula #2258): the speaker on the
+    /// call, else who made the move; the issue's body names them.
+    #[test]
+    fn a_row_says_who_said_it() {
+        let person =
+            |kind: &str, id: &str, name: &str| GuidedBy { kind: kind.into(), id: id.into(), name: name.into() };
+        let talker = person("character", "chr_1", "Chief of staff");
+        let mut s = session();
+        for e in &mut s.log {
+            e.by = talker.clone();
+        }
+        s.log[3].speaker = Some(person("account", "acc_a", "Ann"));
+        s.log[4].speaker = Some(person("guest", "g_1", "Bo"));
+        let c = card(&s);
+        let who: Vec<_> = c.rows.iter().map(|r| r.marks[0].by.as_ref().map(|b| b.name.as_str())).collect();
+        assert_eq!(who, [Some("Ann"), Some("Bo"), Some("Chief of staff")], "the speaker, else by");
+
+        let mut row = c.rows[0].clone();
+        row.marks.extend(c.rows[2].marks.clone());
+        assert!(
+            c.issue_body(&row, &s.steps).contains("\nSaid by Ann at 1:30, Chief of staff at 3:10 in the recording.\n")
+        );
+        let mut both = c.rows[0].clone();
+        both.marks.push(GuidedMark { seq: 9, offset_ms: 200_000, ..both.marks[0].clone() });
+        assert!(c.issue_body(&both, &s.steps).contains("\nSaid by Ann at 1:30 and 3:20 in the recording.\n"));
     }
 
     #[test]

@@ -129,6 +129,10 @@ export function entryWords(e: GuidedEntry): string {
   }
 }
 
+/** Who an entry is from, as the log says it (Arugula #2258): who said it
+ * on the call when it's known, else who made the move. */
+export const saidBy = (e: Pick<GuidedEntry, "by" | "speaker">): string => (e.speaker ?? e.by).name;
+
 /** The newest `n` lines worth showing, oldest first. */
 export function shownLog(log: readonly GuidedEntry[], n: number): GuidedEntry[] {
   return log.filter((e) => SHOWN.has(e.kind)).slice(-n);
