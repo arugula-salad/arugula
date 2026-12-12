@@ -1738,6 +1738,32 @@ export type ChatAsks = { asks: Array<ChatAsk>, };
 export type ChatBeat = { idle: boolean, gone: boolean, mode: PresenceMode | null, machines: Array<string>, };
 
 /**
+ * A call's item as a page draws it ([`ChatMessage::call`], Arugula
+ * #2219). Who's on it now is the room's ([`ChatRoom::call`]) while it's
+ * on.
+ */
+export type ChatCall = { 
+/**
+ * When the first person joined it, in ms since the epoch.
+ */
+started_at: number, 
+/**
+ * When everyone had left it, in ms since the epoch. `None` while it's
+ * on.
+ */
+ended_at?: number, 
+/**
+ * Everyone who was on it, people then characters, by their names now,
+ * each once, in the order they first joined.
+ */
+people: Array<string>, 
+/**
+ * Its summary's number ([`SUMMARY_VIA`], in its thread), once it's
+ * posted: a proposal is made or dismissed through it.
+ */
+summary?: number, };
+
+/**
  * A call's summary ([`SUMMARY_VIA`], Arugula #1923): `text` has the same
  * as Markdown, for agents and anything that doesn't draw it.
  */
@@ -2020,6 +2046,13 @@ transcript?: Array<TranscriptItem>,
  * proposals as they are now. `None` for any other message.
  */
 summary?: ChatCallSummary, 
+/**
+ * A call's item ([`CALL_ITEM_VIA`], Arugula #2219): when it started,
+ * whether it ended, who was on it and its summary's place. With its
+ * summary, once there is one, in `summary`. `None` for any other
+ * message.
+ */
+call?: ChatCall, 
 /**
  * Not something said but something that happened (#119): `author` set
  * the topic or pinned a message. Drawn dim and centered; never
