@@ -411,16 +411,20 @@ mod tests {
         assert!(!logs.text().contains("sk-ant-"), "a token in the logs: {}", logs.text());
     }
 
-    /// What was logged, kept.
+    /// What was logged, kept: for the login test, which needs a Unix
+    /// terminal.
+    #[cfg(unix)]
     #[derive(Clone, Default)]
     struct Logs(Arc<Mutex<Vec<u8>>>);
 
+    #[cfg(unix)]
     impl Logs {
         fn text(&self) -> String {
             String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
         }
     }
 
+    #[cfg(unix)]
     impl std::io::Write for Logs {
         fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
             self.0.lock().unwrap().extend_from_slice(b);
@@ -431,6 +435,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logs {
         type Writer = Logs;
         fn make_writer(&'a self) -> Logs {
