@@ -3,8 +3,9 @@
 // chief of staff does, and Start, with a pick of the reader's machines that
 // can run it: their own, online here and on a daemon that says it starts
 // one (`features.chief_of_staff`), and the project's Cloud workspaces as one
-// more entry, never the default. The default is the machine the page is on
-// (a daemon's own page), if it can.
+// more entry, the default only when it's the one (#2198: a browser-only
+// person's box; a paused one offers Wake it). The default is the machine
+// the page is on (a daemon's own page), if it can.
 //
 // Start calls `start_agent {character: "cos", project}` on that machine
 // (Arugula #1907: its character's row, found or made; `recipe:
@@ -25,7 +26,7 @@
 // closes nothing and sends no handoff.
 
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { call, chat } from "../shared/chat-store";
 import { charactersOf, COS, learnVoice, subscribeCharacters, voiceChoices } from "../shared/characters";
 import { platformFetch } from "../shared/maintenance";
@@ -93,7 +94,9 @@ function useStaffStart(project: string, fleet: Fleet, hostedIn: (id: string | un
   const spots = staffSpots(fleet.list, { project, here: directory.home, features: (n) => fleet.clientOf(n)?.features, hostedIn });
   const can = spots.can.filter((s) => s.name !== except && (only === undefined || s.name === only));
   const cannot = spots.cannot.filter((c) => c.name !== except && (only === undefined || c.name === only));
-  const pick = only !== undefined ? (can[0]?.name ?? null) : spots.pick !== except ? spots.pick : (can.find((s) => !s.cloud)?.name ?? null);
+  const asleep = spots.asleep.filter((b) => b.name !== except && (only === undefined || b.name === only));
+  // A lone Cloud workspace is the pick, as in staffSpots (#2198).
+  const pick = only !== undefined ? (can[0]?.name ?? null) : spots.pick !== except ? spots.pick : ((can.find((s) => !s.cloud) ?? (can.length === 1 ? can[0] : undefined))?.name ?? null);
   const [chosen, setChosen] = useState<string | null>(null);
   const [step, setStep] = useState<Step>({ at: "idle" });
   const on = can.find((s) => s.name === (chosen ?? pick)) ?? null;
@@ -135,7 +138,7 @@ function useStaffStart(project: string, fleet: Fleet, hostedIn: (id: string | un
     await start(spot, false);
   }
 
-  return { project, can, cannot, on, step, setChosen, setStep, start, allow };
+  return { project, can, cannot, asleep, on, step, setChosen, setStep, start, allow };
 }
 type StaffStarting = ReturnType<typeof useStaffStart>;
 
@@ -174,12 +177,66 @@ function StaffGo({ s, go }: { s: StaffStarting; go: string }) {
 /** Machines › Add a machine, in `project`. */
 const addMachine = (project: string) => pathOf({ page: "machines", project, at: { at: "machines", add: true } }, names);
 
-/** None of the reader's machines can run it, and the ones left out and why. */
-function StaffCannot({ s }: { s: StaffStarting }) {
+/** A Cloud workspace's project and id, by its machine's id. */
+export type WorkspaceOf = (machine: string | undefined) => { project: string; workspace: string } | undefined;
+
+/** How long a woken box has to come up before Wake it is offered again. */
+const WAKE_WAIT_MS = 90_000;
+
+/** A Cloud workspace of the project's whose box is paused, when nothing
+ * else can run it (#2198): it only needs waking. Wake it opens the
+ * workspace on control (`GET /api/projects/…/workspaces/hw_…`), which
+ * wakes a paused box as its page does; once its daemon is back, the fleet
+ * dials it, it's a spot and Start shows in place of this. A box control
+ * won't wake (its maker past their box-hours, say) says why. */
+function StaffAsleep({ name, id, workspaceOf }: { name: string; id?: string; workspaceOf?: WorkspaceOf }) {
+  const [at, setAt] = useState<{ at: "idle" } | { at: "waking" } | { at: "failed"; why: string }>({ at: "idle" });
+  const w = workspaceOf?.(id);
+  useEffect(() => {
+    if (at.at !== "waking") return;
+    const t = setTimeout(() => setAt({ at: "failed", why: "It didn't wake in time. Try again in a moment." }), WAKE_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [at.at]);
+  async function wake() {
+    if (!w) return;
+    setAt({ at: "waking" });
+    try {
+      const r = await platformFetch(`/api/projects/${encodeURIComponent(w.project)}/workspaces/${encodeURIComponent(w.workspace)}`, { credentials: "same-origin" });
+      const v = (await r.json().catch(() => ({}))) as { error?: string | null; state?: string };
+      if (!r.ok) return setAt({ at: "failed", why: v.error ?? `couldn't wake it (${r.status})` });
+      if (v.state === "failed") return setAt({ at: "failed", why: v.error ?? "It didn't wake." });
+    } catch (e) {
+      setAt({ at: "failed", why: (e as Error).message });
+    }
+  }
+  return (
+    <p data-ov-staff-asleep={name}>
+      <span class="dim">{shortHost(name)}, your Cloud workspace, is asleep.</span>{" "}
+      {w && (
+        <Button disabled={at.at === "waking"} data-ov-staff-wake onClick={() => void wake()}>
+          {at.at === "waking" ? "Waking…" : "Wake it"}
+        </Button>
+      )}
+      {at.at === "failed" && (
+        <>
+          {" "}
+          <span class="dim" data-ov-staff-wake-failed>
+            {at.why}
+          </span>
+        </>
+      )}
+    </p>
+  );
+}
+
+/** None of the reader's machines can run it, and the ones left out and why;
+ * a paused Cloud workspace, to wake. */
+function StaffCannot({ s, workspaceOf }: { s: StaffStarting; workspaceOf?: WorkspaceOf }) {
   return (
     <>
+      {s.can.length === 0 && s.asleep.map((b) => <StaffAsleep key={b.name} name={b.name} id={b.id} workspaceOf={workspaceOf} />)}
       {/* Or add one (Arugula #2200): this computer, or one in the cloud with nothing to install. */}
-      {s.can.length === 0 && (
+      {s.can.length === 0 && s.asleep.length === 0 && (
         <p class="dim" data-ov-staff-none>
           None of your machines can run it now: start one that's online here, on the newest Arugula, or{" "}
           <a href={addMachine(s.project)} data-ov-staff-add onClick={(e) => follow(e, addMachine(s.project))}>
@@ -282,7 +339,7 @@ function StaffAfter({ s }: { s: StaffStarting }) {
 /** The tab's body with no staff room yet. A personal project's chief of
  * staff is the one for all of the person's personal projects (Arugula
  * #1909): one home, started from any of them. */
-export function StaffStart({ project, fleet, hostedIn }: { project: string; fleet: Fleet; hostedIn: (id: string | undefined) => string | undefined }) {
+export function StaffStart({ project, fleet, hostedIn, workspaceOf }: { project: string; fleet: Fleet; hostedIn: (id: string | undefined) => string | undefined; workspaceOf?: WorkspaceOf }) {
   useSubscribe((fn) => session.subscribe(fn));
   const s = useStaffStart(project, fleet, hostedIn);
   const p = session.project(project);
@@ -294,7 +351,7 @@ export function StaffStart({ project, fleet, hostedIn }: { project: string; flee
         It's your way into Arugula: the agent you talk to the whole time, about anything in {personal ? "your personal projects" : "this project"}. It keeps up with the boards and threads and tells you what needs you. From here you zoom in, through the Overview, a board, an agent, down to a running terminal you can take over. It runs on one of your machines and wakes when something happens.
       </p>
       {s.can.length > 0 && <StaffGo s={s} go="Start" />}
-      <StaffCannot s={s} />
+      <StaffCannot s={s} workspaceOf={workspaceOf} />
       <StaffAfter s={s} />
     </div>
   );
@@ -307,7 +364,7 @@ export function StaffStart({ project, fleet, hostedIn }: { project: string; flee
  * lead, and the room's head follows it there. With no lead at all
  * (`asleepOn` absent, #1472), the same pick starts one, and every state of
  * the tab has a way to start it. */
-export function StaffMove({ project, fleet, hostedIn, asleepOn }: { project: string; fleet: Fleet; hostedIn: (id: string | undefined) => string | undefined; asleepOn?: string }) {
+export function StaffMove({ project, fleet, hostedIn, workspaceOf, asleepOn }: { project: string; fleet: Fleet; hostedIn: (id: string | undefined) => string | undefined; workspaceOf?: WorkspaceOf; asleepOn?: string }) {
   const s = useStaffStart(project, fleet, hostedIn, asleepOn);
   return (
     <Surface kind="card" data-ov-staff-move={asleepOn ?? ""} data-ov-staff-lead={asleepOn ? "asleep" : "none"}>
@@ -317,7 +374,7 @@ export function StaffMove({ project, fleet, hostedIn, asleepOn }: { project: str
         <p class="dim">No chief of staff leads this room, so nothing hears what you write here. Start one on a machine of yours.</p>
       )}
       {s.can.length > 0 && <StaffGo s={s} go={asleepOn ? "Run it on another machine" : "Start"} />}
-      <StaffCannot s={s} />
+      <StaffCannot s={s} workspaceOf={workspaceOf} />
       <StaffAfter s={s} />
     </Surface>
   );

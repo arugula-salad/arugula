@@ -76,7 +76,7 @@ import { session } from "../platform/session";
 import { isStaffRoom } from "../shared/chat/agent-rooms";
 import { boot } from "./machine-page";
 import { paneOwner, receiptOf, sessionName, yours } from "./needs";
-import { StaffMove, StaffStart, useStaffRestart, useStaffVoice } from "./panel-staff";
+import { StaffMove, StaffStart, useStaffRestart, useStaffVoice, type WorkspaceOf } from "./panel-staff";
 import type { AppSession } from "./session";
 import { NeedsYou } from "./needs-list";
 
@@ -97,6 +97,8 @@ interface Place {
   fleet: Fleet;
   project: string;
   hostedIn: (machine: string | undefined) => string | undefined;
+  /** A Cloud workspace's, by its machine's id: what wakes its box. */
+  workspaceOf: WorkspaceOf;
 }
 
 /** What a tab draws in the frame. */
@@ -179,7 +181,8 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
   useSubscribe(subscribeCharacters);
   useEffect(() => void loadCharacters(project, (path) => platformCall("GET", path)), [project]);
   const api = usePlatformApi();
-  const place: Place = { fleet, project, hostedIn: (id) => (id ? session?.daemons.find((d) => d.id === id)?.hosted?.project : undefined) };
+  const hosted = (id: string | undefined) => (id ? session?.daemons.find((d) => d.id === id)?.hosted : undefined);
+  const place: Place = { fleet, project, hostedIn: (id) => hosted(id)?.project, workspaceOf: hosted };
   const hostName = (m: string) => (fleet.hostById(m) ?? fleet.host(m))?.name;
   // This project's chief of staff, by its session or its pane's, is the
   // chief of staff's tab, the staff room's lead now (Arugula #1856): never
@@ -343,7 +346,7 @@ function TerminalWell({ machine, pane, watch }: { machine: string; pane: number;
 function useChief(on: boolean, place: Place, picked: PanelView | undefined, setView: (v: PanelView) => void): { shown: Shown; room: ChatRoom | null } {
   // Its room first: it's where you talk to it.
   const view = picked ?? "chat";
-  const { fleet, project, hostedIn } = place;
+  const { fleet, project, hostedIn, workspaceOf } = place;
   const { projectName } = usePlatformApi();
   const { r, lead, personal, at } = chiefLead(fleet, project, projectName, on);
   const head = chiefHead(at);
@@ -363,7 +366,7 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
       chat.on === null ? (
         <p class="dim">Reaching chat…</p>
       ) : chat.on || personal ? (
-        <StaffStart project={project} fleet={fleet} hostedIn={hostedIn} />
+        <StaffStart project={project} fleet={fleet} hostedIn={hostedIn} workspaceOf={workspaceOf} />
       ) : (
         <PanelNote data-panel-chat-off>Your chief of staff talks with you in a room, and rooms come with chat, which is off for you.</PanelNote>
       );
@@ -374,7 +377,7 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
     : "No session leads this room yet, so what you write waits here. Only you and your agents read it.";
   const lede =
     (at.state === "asleep" || at.state === "none") && r.project ? (
-      <StaffMove key={at.state === "asleep" ? at.machine : ""} project={r.project} fleet={fleet} hostedIn={hostedIn} asleepOn={at.state === "asleep" ? at.machine : undefined} />
+      <StaffMove key={at.state === "asleep" ? at.machine : ""} project={r.project} fleet={fleet} hostedIn={hostedIn} workspaceOf={workspaceOf} asleepOn={at.state === "asleep" ? at.machine : undefined} />
     ) : restart.card || voice.card ? (
       <>
         {restart.card}
