@@ -79,8 +79,7 @@
    (fixed over the window's right edge): UI audit #156. Two classes, to
    win over .chat-details whichever stylesheet a page loads first. */
 .chat-details.chat-thread-panel {
-  /* As wide as its reader dragged it (./thread-width, Arugula #2172). */
-  width: var(--thread-w, 400px);
+  width: 400px;
   position: relative;
   min-height: 0;
   /* Narrow: smaller pictures, as the pane drawer's. */
@@ -118,11 +117,6 @@
   cursor: pointer;
 }
 
-/* Its handle (./thread-width) is the list page's, on its left edge. */
-.list-handle.chat-thread-handle {
-  left: 0;
-}
-
 /* A room too narrow for itself and the panel side by side: the panel
    covers the room, as a phone's does. The room's width, not the window's,
    so a chat block in a narrow slot does the same (UI audit #156). */
@@ -139,11 +133,6 @@
     width: min(420px, 100%);
     /* UI audit #198: the shared shadow, lighter on a light palette. */
     box-shadow: var(--shadow-raised);
-  }
-
-  /* Over the room, not beside it: nothing to drag. */
-  .chat-thread-handle {
-    display: none;
   }
 }
 

@@ -668,7 +668,7 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
       <div class="chat-body">
         <aside class="chat-side" aria-label="Rooms" onContextMenu={(e) => e.target === e.currentTarget && workspaceMenu(e)}>
           {list}
-          <div class="chat-resize" role="separator" aria-orientation="vertical" title="Drag to resize" onPointerDown={resize} />
+          <div class="list-handle chat-resize" role="separator" aria-orientation="vertical" title="Drag to resize" onPointerDown={resize} />
         </aside>
         {view ?? (
           <div class="chat-thread">

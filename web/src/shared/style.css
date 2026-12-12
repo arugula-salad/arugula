@@ -7508,18 +7508,12 @@ button.thread-quote:hover {
   vertical-align: -2px;
 }
 
-.chat-resize {
-  position: absolute;
-  top: 0;
-  right: -3px;
-  bottom: 0;
-  width: 6px;
-  cursor: col-resize;
-  z-index: 1;
+/* Chat's handles are the list page's (./ui/list-page.css): the rooms' right edge, a thread's left. */
+.list-handle.chat-resize {
+  left: 100%;
 }
-
-.chat-resize:hover {
-  background: color-mix(in srgb, var(--accent-fill) 40%, transparent);
+.list-handle.chat-thread-handle {
+  left: 0;
 }
 
 .chat.phone {

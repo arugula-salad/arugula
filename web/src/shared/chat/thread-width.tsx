@@ -52,7 +52,7 @@ function clamp(px: number, room: number): number {
   return Math.round(Math.max(THREAD_MIN, Math.min(most, px)));
 }
 
-/** The thread panel's width (as `--thread-w`) and its handle, for the panel
+/** The thread panel's width and its handle, for the panel
  * `self`; `on` is false where it isn't beside a room (in place, a phone). */
 export function useThreadWidth(
   self: RefObject<HTMLElement | null>,
@@ -62,19 +62,25 @@ export function useThreadWidth(
   const key = keyOf(me);
   const [want, setWant] = useState<number | null>(() => kept(key));
   const [room, setRoom] = useState(0);
+  // Over the room instead (threads.css' narrow `.chat-main`): its own width, no handle.
+  const [over, setOver] = useState(false);
   useEffect(() => setWant(kept(key)), [key]);
-  // The window or the rooms' column changed: what's left for the thread may too.
+  // The window, the rooms' column or the room's slot changed: what's left
+  // for the thread may too.
   useEffect(() => {
     const el = self.current;
-    const box = el?.closest(".chat-body") ?? el?.parentElement;
-    if (!on || !el || !box) return;
-    const seen = new ResizeObserver(() => setRoom(shared(el)));
-    seen.observe(box);
+    if (!on || !el) return;
+    const seen = new ResizeObserver(() => {
+      setOver(getComputedStyle(el).position === "absolute");
+      setRoom(shared(el));
+    });
+    for (const box of [el.closest(".chat-body"), el.parentElement])
+      if (box) seen.observe(box);
     return () => seen.disconnect();
   }, [on]);
   const drag = useRef(false);
   const width = clamp(want ?? THREAD_W, room);
-  if (!on) return { style: undefined, handle: null };
+  if (!on || over) return { style: undefined, handle: null };
 
   const set = (px: number) => {
     const v = clamp(px, self.current ? shared(self.current) : 0);
@@ -98,7 +104,7 @@ export function useThreadWidth(
     const move = (m: PointerEvent) => {
       drag.current = true;
       to = clamp(w0 - (m.clientX - x0), total);
-      el.style.setProperty("--thread-w", `${to}px`);
+      el.style.width = `${to}px`;
     };
     const up = () => {
       handle.classList.remove("dragging");
@@ -137,7 +143,7 @@ export function useThreadWidth(
     />
   );
   return {
-    style: { "--thread-w": `${width}px` } as Record<string, string>,
+    style: { width: `${width}px` },
     handle,
   };
 }
