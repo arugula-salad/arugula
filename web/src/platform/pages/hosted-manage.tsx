@@ -20,6 +20,7 @@ import { Time } from "../../shared/ui/time";
 import { session, type PlatformProject } from "../session";
 import { SIZES, sizeOf, type Size } from "../settings/workspace-size";
 import { mayWrite, nameIn } from "./issues";
+import { ExternalIcon } from "../../shared/ui/icons";
 
 /** A workspace's spec, as the platform answers it (`hosted::Spec`). */
 export interface Spec {
@@ -58,7 +59,7 @@ const base = (p: string, w: string) => `/api/projects/${encodeURIComponent(p)}/w
 const whyNot = (p: PlatformProject) => (mayWrite(p) ? null : "A team's owners and editors change its cloud workspaces.");
 
 /** A project's owner: only they set its inference keys. */
-const owns = (p: PlatformProject) => !p.team || p.team.role === "owner";
+export const owns = (p: PlatformProject) => !p.team || p.team.role === "owner";
 
 /** Lines of a textarea, trimmed, without the empty ones. */
 const lines = (s: string) =>
@@ -406,20 +407,78 @@ interface Key {
 
 const PROVIDER: Record<string, string> = { anthropic: "Anthropic", openai: "OpenAI" };
 
-/** The project's own inference keys, which its hosted agents run on, as
- * `arugula cloud key`: set or not, never read back. */
-export function InferenceKeys({ p }: { p: PlatformProject }) {
+/** Codex's one way in (Arugula #2203): its ChatGPT login keeps a session
+ * on the machine, which a box's agents never hold. */
+export const CODEX_KEY_ONLY = "Codex takes an OpenAI API key; signing in with ChatGPT isn't supported yet.";
+
+/** The project's keys, loaded again when the page is looked at again: Sign
+ * in with Claude sets one from another tab. */
+function useKeys(p: PlatformProject) {
   const [keys, setKeys] = useState<Key[] | null>(null);
   const [err, setErr] = useState("");
-  const [setting, setSetting] = useState<string | null>(null);
-  const [value, setValue] = useState("");
   const path = `/api/projects/${encodeURIComponent(p.id)}/inference-keys`;
   const load = () =>
     call<{ keys: Key[] }>("GET", path).then(
-      (v) => setKeys(v.keys),
+      (v) => (setKeys(v.keys), setErr("")),
       (e: Error) => setErr(e.message),
     );
-  useEffect(() => void load(), [path]);
+  useEffect(() => {
+    void load();
+    const again = () => document.visibilityState === "visible" && void load();
+    document.addEventListener("visibilitychange", again);
+    return () => document.removeEventListener("visibilitychange", again);
+  }, [path]);
+  return { keys, err, setErr, load, path };
+}
+
+/** Sign in with Claude (Arugula #2203): `href` opens the workspace's
+ * machine with it, or null while its box isn't up. */
+function SignInWithClaude({ href, primary }: { href: string | null; primary?: boolean }) {
+  return (
+    <button
+      type="button"
+      class={`${primary ? "primary" : "secondary"} small`}
+      disabled={!href}
+      title={href ? undefined : "Once its box is ready"}
+      onClick={() => href && window.open(href, "_blank", "noopener")}
+      data-hosted-claude-signin
+    >
+      Sign in with Claude <ExternalIcon size="xs" />
+    </button>
+  );
+}
+
+/** A workspace whose agents have no login yet (Arugula #2202, #2203): what
+ * to do about it, at the top of its page. Nothing once a key is set. */
+export function NoLogin({ p, signin }: { p: PlatformProject; signin: string | null }) {
+  const { keys } = useKeys(p);
+  if (!keys || keys.some((k) => k.set)) return null;
+  return (
+    <div class="hosted-none" data-hosted-no-login>
+      <p>
+        <strong>Its agents have no Claude or Codex login yet.</strong> They run on yours: Arugula never pays for them.
+      </p>
+      {owns(p) ? (
+        <p>
+          <SignInWithClaude href={signin} primary /> for your Claude Pro or Max plan, or set an API key under <a href="#hosted-keys">Inference keys</a>.{" "}
+          {signin ? "" : "Signing in needs its box ready."}
+        </p>
+      ) : (
+        <p class="dim">An owner of the project signs in with Claude or sets an API key, on this page.</p>
+      )}
+      <p class="dim">{CODEX_KEY_ONLY}</p>
+    </div>
+  );
+}
+
+/** The project's own inference keys, which its hosted agents run on, as
+ * `arugula cloud key`: set or not, never read back. An Anthropic one may
+ * be a Claude plan's, from Sign in with Claude (`signin`, the workspace's
+ * machine's address for it, or null while its box isn't up). */
+export function InferenceKeys({ p, signin = null }: { p: PlatformProject; signin?: string | null }) {
+  const { keys, err, setErr, load, path } = useKeys(p);
+  const [setting, setSetting] = useState<string | null>(null);
+  const [value, setValue] = useState("");
   const mine = owns(p);
   const save = (e: Event) => {
     e.preventDefault();
@@ -435,7 +494,7 @@ export function InferenceKeys({ p }: { p: PlatformProject }) {
     call("DELETE", `${path}/${provider}`).then(() => void load(), (e: Error) => setErr(e.message));
   };
   return (
-    <section data-hosted-keys>
+    <section data-hosted-keys id="hosted-keys">
       <h2>Inference keys</h2>
       <p class="dim">The project's, for every one of its cloud workspaces: its hosted agents run on them. Kept sealed, never in a box, never shown again.</p>
       {keys === null && !err && <p class="dim">Loading…</p>}
@@ -455,6 +514,7 @@ export function InferenceKeys({ p }: { p: PlatformProject }) {
               </span>
               {mine && setting !== k.provider && (
                 <span class="hosted-row-actions">
+                  {k.provider === "anthropic" && <SignInWithClaude href={signin} />}
                   <button type="button" class="secondary small" data-hosted-key-set={k.provider} onClick={() => (setSetting(k.provider), setValue(""))}>
                     {k.set ? "Replace" : "Set"}
                   </button>
@@ -472,7 +532,7 @@ export function InferenceKeys({ p }: { p: PlatformProject }) {
                     autocomplete="off"
                     autofocus
                     aria-label={`${PROVIDER[k.provider] ?? k.provider} key`}
-                    placeholder={k.provider === "anthropic" ? "An API key, or a token from claude setup-token" : "An API key"}
+                    placeholder={k.provider === "anthropic" ? "An Anthropic API key (sk-ant-api…)" : "An OpenAI API key (sk-…)"}
                     value={value}
                     data-hosted-key-value
                     onInput={(e) => setValue(e.currentTarget.value)}
@@ -489,6 +549,7 @@ export function InferenceKeys({ p }: { p: PlatformProject }) {
           ))}
         </ul>
       )}
+      <p class="dim">{CODEX_KEY_ONLY}</p>
       {!mine && <p class="dim">Only a project's owners set its keys.</p>}
       {err && (
         <p class="control-error" role="alert">

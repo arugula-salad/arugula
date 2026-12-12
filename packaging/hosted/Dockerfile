@@ -34,6 +34,10 @@ ARG FLYCTL_SHA256=4023d2a4f5e76198197f80bde74271184b200b9034bb16d799acba373714bf
 ARG CLAUDE_ACP=@agentclientprotocol/claude-agent-acp@0.85.0
 ARG CODEX_ACP=@agentclientprotocol/codex-acp@2.1.0
 ARG CODEX=@openai/codex@0.163.0
+# Claude Code itself, for Sign in with Claude (Arugula #2203): the daemon
+# runs its `setup-token` for a person with only a browser. Agent blocks
+# still run through the ACP adapter's own copy.
+ARG CLAUDE_CODE=@anthropic-ai/claude-code@2.1.346
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates \
@@ -64,6 +68,12 @@ RUN set -eu; cd /tmp; f="flyctl_${FLYCTL_VERSION}_Linux_x86_64.tar.gz"; \
 # Codex's CLI, which codex-acp drives (the daemon installs codex-acp without
 # its bundled copy).
 RUN npm install -g --no-fund --no-audit "$CODEX" && npm cache clean --force && codex --version
+
+# Claude Code's CLI, whose `setup-token` is Sign in with Claude on a box
+# (crates/daemon/src/hosted/claude_login.rs). `script` (util-linux, in
+# Ubuntu's base) gives it the terminal it draws in.
+RUN npm install -g --no-fund --no-audit "$CLAUDE_CODE" && npm cache clean --force \
+ && DISABLE_AUTOUPDATER=1 claude --version && command -v script
 
 # The workspace's user, `user` at uid 1000 with sudo, as on E2B's base (whose
 # build makes it before this runs; Ubuntu's image has `ubuntu` there).

@@ -20,6 +20,7 @@ import { directory } from "../shell/hosts";
 import { followSource, Machines } from "../shell/machines";
 import { shellPlatformApi } from "../shell/platform-api";
 import { AgentDialogLayer, startAgent } from "../shell/ui/agent-dialog";
+import { ClaudeSignInLayer, signInWithClaude } from "../shell/ui/claude-signin";
 import { measureCell, type Cell } from "../shell/ui/cells";
 import { installKeys } from "../shell/ui/keys";
 import { MachineView, OldLinkLanding } from "../shell/views";
@@ -384,6 +385,12 @@ function Place({ project, at, b: { machines, cell, show }, session }: { project:
         startAgent(c, {});
         return true;
       });
+    if (at.at === "machine" && at.signin)
+      machines.untilShown((c) => {
+        if (!c.connected) return false;
+        signInWithClaude(c);
+        return true;
+      });
   }, [project, machine, name, pane, known, list]);
   // Arugula #1658: a machine's page dials its machine, after the one the
   // address names is picked above, so the client it replaces isn't dialed
@@ -419,6 +426,7 @@ function Place({ project, at, b: { machines, cell, show }, session }: { project:
       {/* An old `#swarm` link lands here (Lift 6a). */}
       <OldLinkLanding client={client} />
       <AgentDialogLayer />
+      <ClaudeSignInLayer />
     </PlatformApiContext.Provider>
   );
 }

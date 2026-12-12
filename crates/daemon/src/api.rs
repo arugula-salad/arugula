@@ -113,6 +113,13 @@ pub fn routes() -> Router<Arc<App>> {
         .op::<AcpAgentsList>()
         .op::<AcpAgentAdd>()
         .op::<AcpAgentRemove>()
+        // Sign in with Claude on a hosted box (Arugula #2203): the owner's,
+        // as authz has every route it doesn't name.
+        .route(
+            "/api/hosted/claude-login",
+            post(crate::hosted::claude_login::start_post).delete(crate::hosted::claude_login::cancel_delete),
+        )
+        .route("/api/hosted/claude-login/code", post(crate::hosted::claude_login::code_post))
         .route("/api/blocks", post(open_block))
         .route("/api/blocks/{id}", get(describe))
         .route("/api/blocks/{id}/call/{method}", post(call))
