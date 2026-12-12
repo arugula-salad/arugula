@@ -447,3 +447,31 @@ test("Add a machine: In the cloud is off, with why, for an account not let in", 
   await expect(sheet.getByRole("radio", { name: "This computer" })).toHaveAttribute("aria-checked", "true");
   await expect(sheet.locator("[data-join-token-make]")).toBeVisible();
 });
+
+// Arugula #2200: with no team, control's link (`/machines?add&cloud`) lands
+// on the personal project's Add a machine, and makes the workspace there.
+test("Add a machine: In the cloud, for someone with no team, makes it in their personal project", async ({ page }) => {
+  const ME = "prj_aaaa0001";
+  await page.addInitScript((id) => {
+    const w = window as unknown as { __hosted: boolean; __projectList: unknown[] };
+    w.__hosted = true;
+    w.__projectList = [{ id, name: "Default", owner: { kind: "personal" }, team: null }];
+  }, ME);
+  const posted: string[] = [];
+  await page.route("**/api/projects/*/workspaces", async (r) => {
+    if (r.request().method() !== "POST") return r.fallback();
+    posted.push(new URL(r.request().url()).pathname);
+    await r.fulfill({ json: { id: "hw_mine" } });
+  });
+  await reset(page);
+  await inProject(page, ME, "Default");
+  const body = await fixturePage("./app-frame-page.tsx");
+  await page.route(/\/(p\/|machines)/, (r) => r.fulfill({ contentType: "text/html", body }));
+  await page.goto("/machines?add&cloud");
+  const sheet = page.getByRole("dialog", { name: "Add a machine", exact: true });
+  await expect(sheet.locator("[data-hosted-new-form]")).toBeVisible();
+  await sheet.locator("[data-hosted-new-name]").fill("dev");
+  await sheet.locator("[data-hosted-new-create]").click();
+  await expect(page).toHaveURL(new RegExp(`/p/${ME}[^/]*/workspaces/hw_mine`));
+  expect(posted).toEqual([`/api/projects/${ME}/workspaces`]);
+});
