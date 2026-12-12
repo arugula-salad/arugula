@@ -39,7 +39,7 @@ use crate::{
 
 pub(crate) const TOOL: &str = "guided_session";
 
-pub(crate) const DESCRIPTION: &str = "Run a guided session on a room's call in Arugula cloud, as your person's agent on this machine: a script someone runs through out loud (a user-acceptance checklist, an interview guide), with its steps, a clock that starts with it, each step passed, snagged, skipped or open, and a log of notes, snags, questions and answers, each at its time. Its steps come from a Doc's section: a table with a Do column and a You should see or Snag if column, else the section's list items. A room has one running at a time. room is a room's id, an issue's or board's id (its thread), or staff. Read needs your person's threads.read grant over the room; start and move need threads.post.";
+pub(crate) const DESCRIPTION: &str = "Run a guided session on a room's call in Arugula cloud, as your person's agent on this machine: a script someone runs through out loud (a user-acceptance checklist, an interview guide), with its steps, a clock, each step's state and a log of what was said, each at its time. Its steps come from a Doc's section: a table with a Do column and a You should see or Snag if column, else the section's list items. A room has one running at a time. room is a room's id, an issue's or board's id (its thread), or staff. Read needs your person's threads.read grant over the room; start and move need threads.post.";
 
 /// `guided_session`'s kinds.
 pub(crate) const KINDS: &[Kind] = &[
@@ -57,7 +57,7 @@ pub(crate) const KINDS: &[Kind] = &[
     },
     Kind {
         name: "move",
-        description: "Move the room's guided session on: next, back, go (to step), passed, snagged, skipped, reopen (a step, default the current one; with next: true, then the next step), note, question, answer (text, to a step, default the current one) or end. from (on next and back): only if that's the current step, so two of you saying next move it once. recording: this machine records the screen (path: the file, absolute; at: its start, ms, default now); at the end it clips each snag and note.",
+        description: "Move the room's guided session on: next, back, go (to step), passed, snagged, skipped, reopen (a step, default the current one; with next: true, then the next step), note, question, answer (text, to a step, default the current one) or end. from (on next and back): only if that's the current step. recording: this machine records the screen (path, at): it clips each snag and note after.",
         schema: schema_for_type::<MoveArgs>,
         flag: None,
     },
