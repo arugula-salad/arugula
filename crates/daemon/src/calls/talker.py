@@ -2063,6 +2063,16 @@ def speakable(md):
     return re.sub(r"[*_`#>]+", "", md).strip().rstrip(".!:; ")
 
 
+def speaker_of_line(who, name):
+    """Who said a heard line, for a guided session's move (#2258): their
+    join's signed `{kind, id}` and the name they're shown by, or None
+    when neither is known."""
+    kind, id_ = who.get("kind", ""), who.get("id", "")
+    if not (id_ or name):
+        return None
+    return {"kind": kind, "id": id_, "name": name or ""}
+
+
 def step_name(step):
     """"Step a3": the script's own id."""
     return f"Step {step.get('id')}"
@@ -2187,6 +2197,7 @@ class Talker:
         self.moves = {}
         self.n_moves = 0
         self.turn_key, self.turn_ms = "", 0  # the turn being answered's, for its log (`logged`)
+        self.turn_speaker = None  # and who said it (#2258)
 
     # -- its own connection, to speak --
 
@@ -2705,7 +2716,7 @@ class Talker:
             if self.guiding():
                 # "Note: …" said while holding it is one note, not "Note: …".
                 word, rest = step_word(text, self.names_said()) or (None, "")
-                await self.step(who, ("note", rest if word == "note" else text.strip()), text, at or now_ms())
+                await self.step(who, name, ("note", rest if word == "note" else text.strip()), text, at or now_ms())
             else:
                 log("a note with no guided session: not answered")
             return
@@ -2714,7 +2725,7 @@ class Talker:
         step = step_word(text, self.names_said()) if self.guiding() else None
         if step is not None:
             self.window.add(self.label(who, name), text)
-            await self.step(who, step, text, at or now_ms())
+            await self.step(who, name, step, text, at or now_ms())
             return
         if pushed:
             why = "push"
@@ -2746,6 +2757,7 @@ class Talker:
             if await self.confirming(who, name, text):
                 return
             self.turn_key, self.turn_ms = f"{who.get('id', '')}:{at or now_ms()}", at or now_ms()
+            self.turn_speaker = speaker_of_line(who, name)
             answer = self.where(text) if self.guiding() else None
             if answer is not None:
                 # From the script, at once: never handed on (#2242).
@@ -3305,16 +3317,19 @@ class Talker:
         if fut is not None and not fut.done():
             fut.set_result(msg)
 
-    async def move(self, op, key, at, timeout=GUIDED_WAIT_S):
+    async def move(self, op, key, at, speaker=None, timeout=GUIDED_WAIT_S):
         """One move of the guided session, made by the daemon as the
-        talker (`talker.guided`), named by the heard line (`key`) and
-        timed at it (`at`): its `talker.guided.done`, the session as it is
-        now kept; None if it didn't go."""
+        talker (`talker.guided`), named by the heard line (`key`), timed at
+        it (`at`) and said by its `speaker` (#2258): its
+        `talker.guided.done`, the session as it is now kept; None if it
+        didn't go."""
         self.n_moves += 1
         mid = f"g{self.n_moves}"
         fut = asyncio.get_running_loop().create_future()
         self.moves[mid] = fut
         mv = {**op, "key": key[:120], "at": int(at)}
+        if speaker:
+            mv["speaker"] = speaker
         self.out({"type": "talker.guided", "id": mid, "guided": self.guided["id"], "move": mv})
         try:
             done = await asyncio.wait_for(fut, timeout)
@@ -3330,19 +3345,20 @@ class Talker:
             self.guided_told({"session": done["session"]})
         return done
 
-    async def step(self, who, step, text, at):
+    async def step(self, who, name, step, text, at):
         """A step word or a note (`step_word`): the guided session moved,
-        never handed on. Next, back, passed and skip say the step it's on
-        now, its goal; a snag and a note say nothing, unless they didn't go
-        in."""
+        never handed on, as said by `who` (#2258). Next, back, passed and
+        skip say the step it's on now, its goal; a snag and a note say
+        nothing, unless they didn't go in."""
         word, rest = step
         cur, _, _ = guided_steps(self.guided)
         here = cur.get("id") if cur else None
         key = f"{who.get('id', '')}:{at}:{word}"
+        said = speaker_of_line(who, name)
         if word == "note":
             if not rest:
                 return
-            done = await self.move({"op": "log", "step": here, "kind": "note", "text": rest}, key, at)
+            done = await self.move({"op": "log", "step": here, "kind": "note", "text": rest}, key, at, said)
             log("a note, logged" if done else "a note that didn't go in")
             if done is None:
                 async with self.replying:
@@ -3352,7 +3368,7 @@ class Talker:
             op = {"op": "mark", "step": here, "state": "snagged"}
             if rest:
                 op["text"] = rest
-            done = await self.move(op, key, at) if here else None
+            done = await self.move(op, key, at, said) if here else None
             log("a snag, marked" if done else "a snag that didn't go in")
             if done is None:
                 async with self.replying:
@@ -3366,7 +3382,7 @@ class Talker:
             op = {"op": word, "from": here}
         else:
             op = {"op": "mark", "step": here, "state": "skipped" if word == "skip" else "passed", "next": True}
-        done = await self.move(op, key, at)
+        done = await self.move(op, key, at, said)
         now, _, _ = guided_steps(self.guided)
         log(f"{word}: on {now.get('id') if now else 'none'}" if done else f"{word} didn't go in")
         async with self.replying:
@@ -3398,13 +3414,14 @@ class Talker:
     def logged(self, question, answer):
         """A question asked in a guided session and its answer, in its
         log for the after-call card (#2242), named by the turn: left to
-        go in on its own."""
+        go in on its own. The question is its asker's (#2258); the answer,
+        the talker's own."""
         if not self.guiding() or not self.turn_key:
             return
-        key, at = self.turn_key, self.turn_ms
+        key, at, asker = self.turn_key, self.turn_ms, self.turn_speaker
 
         async def both():
-            if await self.move({"op": "log", "kind": "question", "text": question}, f"{key}:q", at):
+            if await self.move({"op": "log", "kind": "question", "text": question}, f"{key}:q", at, asker):
                 await self.move({"op": "log", "kind": "answer", "text": answer}, f"{key}:a", at)
 
         asyncio.ensure_future(both())
@@ -5697,6 +5714,7 @@ def _guided_tests():
             yield "FROM One macOS question\nSAY You should see one macOS question."
 
     jake = {"kind": "account", "id": "acc_j"}
+    said_jake = {"kind": "account", "id": "acc_j", "name": "Jake"}
 
     def talker(llm=None, fail=False, g=None):
         out = []
@@ -5739,7 +5757,7 @@ def _guided_tests():
         await t.heard(jake, "Jake", "Note: this is awkward for a new user.", at=1_700)
         (mv,) = moves(out)
         assert mv == {"op": "log", "step": "a2", "kind": "note", "text": "this is awkward for a new user.",
-                      "key": "acc_j:1700:note", "at": 1_700}, mv
+                      "key": "acc_j:1700:note", "at": 1_700, "speaker": said_jake}, mv
         assert out[0]["guided"] == "gds_1"
         assert not items(out) and not t.llm.prompts, "silent, and no LLM call"
         assert not any(m.get("type") == "talker.act" for m in out), "never handed on"
@@ -5755,7 +5773,7 @@ def _guided_tests():
             t, out = talker()
             await t.heard(jake, "Jake", said, pushed=True, at=1_750, noted=True)
             assert moves(out) == [{"op": "log", "step": "a2", "kind": "note", "text": note,
-                                   "key": "acc_j:1750:note", "at": 1_750}], moves(out)
+                                   "key": "acc_j:1750:note", "at": 1_750, "speaker": said_jake}], moves(out)
             assert not items(out) and not t.llm.prompts and t.guided["current"] == "a2"
             assert not any(m.get("type") == "talker.act" for m in out)
         # With no guided session on, it's left unanswered.
@@ -5767,7 +5785,7 @@ def _guided_tests():
         t, out = talker()
         await t.heard(jake, "Jake", "Snag, a modal came up first.", at=1_800)
         assert moves(out) == [{"op": "mark", "step": "a2", "state": "snagged", "text": "a modal came up first.",
-                               "key": "acc_j:1800:snag", "at": 1_800}]
+                               "key": "acc_j:1800:snag", "at": 1_800, "speaker": said_jake}]
         assert not items(out) and t.guided["steps"][1]["state"] == "snagged"
 
         # Next: moved from the step it's on, and the new step's goal said.
@@ -5778,7 +5796,7 @@ def _guided_tests():
         # Passed: marked, and on to the next; past the last, it says so.
         await t.heard(jake, "Jake", "That passed.", at=2_000)
         assert moves(out)[1] == {"op": "mark", "step": "a3", "state": "passed", "next": True,
-                                 "key": "acc_j:2000:passed", "at": 2_000}
+                                 "key": "acc_j:2000:passed", "at": 2_000, "speaker": said_jake}
         assert items(out)[-1] == GUIDED_LAST and t.guided["current"] is None
         # Back from the first step: it stays, and says where it is.
         t, out = talker(g=session("a1"))
@@ -5794,6 +5812,18 @@ def _guided_tests():
         for _ in range(3):
             await asyncio.sleep(0)
         assert [(m["kind"], m["key"]) for m in moves(out)] == [("question", "acc_j:2200:q"), ("answer", "acc_j:2200:a")]
+        # The question is Jake's; the answer is the talker's own (#2258).
+        assert [m.get("speaker") for m in moves(out)] == [said_jake, None]
+
+        # Two people on the call (#2258): each one's note is theirs, a
+        # guest's by their join, and a line with no join by its name.
+        t, out = talker()
+        await t.heard(jake, "Jake", "Note: the button's tiny.", at=2_300)
+        await t.heard({"kind": "guest", "id": "g_1"}, "Bo", "Snag: it hung on open.", at=2_400)
+        await t.heard({}, "", "Note: nobody knows who said this.", at=2_500)
+        assert [m.get("speaker") for m in moves(out)] == [
+            said_jake, {"kind": "guest", "id": "g_1", "name": "Bo"}, None,
+        ], moves(out)
         t, out = talker()
         for ask in ["Where are we on the pricing page, Chief?", "Chief, what do I do about the modal?"]:
             assert t.where(ask) is None, ask

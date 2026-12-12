@@ -4,7 +4,7 @@
 // `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { atEnd, budgetWords, clockOf, clockWords, entryWords, onStepFor, placeOf, plainWords, shownLog, stillToRun, tallyWords, wholeTo, withEntries } from "../src/shared/chat/guided-words.ts";
+import { atEnd, budgetWords, clockOf, clockWords, entryWords, onStepFor, placeOf, plainWords, saidBy, shownLog, stillToRun, tallyWords, wholeTo, withEntries } from "../src/shared/chat/guided-words.ts";
 
 const by = { kind: "account", id: "a", name: "Ada" };
 const entry = (seq, kind, step, at = 1_000 + seq * 1_000, text = "") => ({ seq, at, step, kind, text, by });
@@ -54,6 +54,9 @@ test("the log shows what was said and marked, in words, not the moves", () => {
   const log = [entry(1, "started", "a"), entry(2, "snagged", "a", 0, "a modal"), entry(3, "moved", "b"), entry(4, "skipped", "b"), entry(5, "note", "b", 0, "slow"), entry(6, "passed", "c")];
   assert.deepEqual(shownLog(log, 3).map(entryWords), ["Skipped: offered again at the end", "slow", "Passed"]);
   assert.equal(entryWords(entry(2, "snagged", "a", 0, "a modal")), "Snag: a modal");
+  // Who said it on the call, else who moved it (Arugula #2258).
+  assert.equal(saidBy(entry(5, "note", "b")), by.name);
+  assert.equal(saidBy({ ...entry(5, "note", "b"), speaker: { kind: "guest", id: "g_1", name: "Bo" } }), "Bo");
 });
 
 test("a step's Markdown reads as one plain line in the bar", () => {

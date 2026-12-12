@@ -94,6 +94,12 @@ test("the ended pane's line says what its card waits on", () => {
 test("a row's line says its times short; the summary says where they are", () => {
   assert.equal(atWords([mark(1, 83_000)]), "at 1:23");
   assert.equal(atWords([mark(1, 83_000), mark(2, 190_000)]), "at 1:23 and 3:10");
+  // Who said each (Arugula #2258): the speaker, else who made the move.
+  const by = (name) => ({ kind: "account", id: "", name });
+  assert.equal(atWords([{ ...mark(1, 83_000), by: by("Ann") }]), "Ann at 1:23");
+  assert.equal(atWords([{ ...mark(1, 83_000), by: by("Ann") }, { ...mark(2, 190_000), by: by("Ann") }]), "Ann at 1:23 and 3:10");
+  assert.equal(atWords([{ ...mark(1, 83_000), by: by("Ann") }, { ...mark(2, 190_000), by: by("Bo") }]), "Ann at 1:23, Bo at 3:10");
+  assert.equal(atWords([{ ...mark(1, 83_000), by: by("Ann") }, mark(2, 190_000)]), "Ann at 1:23, someone at 3:10");
   assert.equal(timesWhere({ recording: true }), "Times are in the recording");
   assert.equal(timesWhere({}), "Times are from the guided session's start");
 });

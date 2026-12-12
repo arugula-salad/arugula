@@ -169,7 +169,7 @@ lasts, and reads it again when the lock lifts (
 | **Pane thread**, **session thread** | A room about one pane, or about a session (a group of tabs), on a machine | `th_` |
 | **Reply thread** | A message and its replies, in any room. Who follows one is in `chat_thread_reads`, and `read_thread`'s `thread` names one by its first message | Room + seq |
 | **Mention** | Naming a person, machine or agent in a message | Room + seq + machine |
-| **Guided session** | A script (a Doc section's steps) run through on a room's call, with its clock, each step's state and a log of notes, snags, questions and answers (Arugula #2240). Platform `guided_sessions` and `guided_entries`; at most one running in a room | `gds_` |
+| **Guided session** | A script (a Doc section's steps) run through on a room's call, with its clock, each step's state and a log of notes, snags, questions and answers (Arugula #2240), each by who made the move and, for words heard on the call, who said them (Arugula #2258). Platform `guided_sessions` and `guided_entries`; at most one running in a room | `gds_` |
 
 "Thread" alone is a room: a pane thread, session thread or object thread, as
 the `read_thread` and `post_thread` tools and the `threads.read` power mean

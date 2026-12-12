@@ -13181,6 +13181,29 @@
         ],
         "type": "object"
       },
+      "GuidedBy": {
+        "description": "Who did something to a guided session.",
+        "properties": {
+          "id": {
+            "description": "The account, the character (`chr_…`) or the guest's join. Empty for\na speaker whose account isn't known.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`account` (a person on the page), `agent` (a machine's agent, as\nits owner), `character` (a talker on the call) or `arugula` (control\nitself: it ended as its call ended, Arugula #2243). As a speaker\n([`GuidedEntry::speaker`]), also `guest` (a guest's join on the\ncall).",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "description": "As people read it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
       "GuidedCard": {
         "description": "What a guided session's card shows and files (`sessions::ChatProposal::guided`).",
         "properties": {
@@ -13377,6 +13400,17 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GuidedBy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who said it (Arugula #2258): the entry's speaker on the call when\nit has one, else who made the move ([`GuidedEntry::said_by`])."
           },
           "in_recording": {
             "type": "boolean"
