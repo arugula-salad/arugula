@@ -179,20 +179,19 @@ jobs:
 
   # `just native-ios` (#2215): the core for iOS, the app for the simulator,
   # check-info.sh on its Info.plist and PushTests, which only macos-vm.yml
-  # ran, nightly, until #2213's red sat on main unseen. On our Macs' Tart VMs
-  # (check.yml's macos (test)'s runners), so only a branch of this
-  # repository's: a fork's pull request skips it, since its code would reach
-  # our machines before anyone who may merge queued it (pull-request.yml).
-  # The core's build in rust-cache and sccache (macos-setup), the Swift
+  # ran, nightly, until #2213's red sat on main unseen. On GitHub's macos-15,
+  # not our Macs' Tart VMs: their image has the Command Line Tools but no
+  # Xcode, so no iOS SDK or simulator. A hosted runner is free for this
+  # public repository and runs a fork's pull request without its code
+  # reaching our machines. The core's build in rust-cache (macos-setup, and
+  # sccache's read-only login when the pull request has secrets), the Swift
   # packages in actions/cache; one CARGO_TARGET_DIR, so build.sh's core and
   # the recipe's are one build.
   native-ios:
     needs: native-ios-changes
-    if: >-
-      needs.native-ios-changes.outputs.run == 'true' &&
-      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, macos-arm64]
-    timeout-minutes: 45
+    if: needs.native-ios-changes.outputs.run == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
     env:
       # The compile cache's read-only login, as pull-request.yml's.
       SCCACHE_WEBDAV_PASSWORD: ${{ secrets.SCCACHE_WEBDAV_RO_PASSWORD }}
@@ -205,10 +204,9 @@ jobs:
         with:
           cache-key: native-ios
           workspaces: native/core -> target
-      - name: What the VM has (Xcode, its SDKs, the simulators)
+      - name: Xcode, and the simulators it has
         run: |
           xcodebuild -version
-          xcodebuild -showsdks
           xcrun simctl list runtimes available
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
