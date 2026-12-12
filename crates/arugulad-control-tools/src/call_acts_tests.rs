@@ -41,6 +41,7 @@ fn act(kind: &str, id: &str, name: &str) -> ActAsk {
         name: name.into(),
         said: "Chief, record that decision and let's get agents on it.".into(),
         later: false,
+        more_of: None,
     }
 }
 
@@ -54,6 +55,7 @@ fn later(kind: &str, id: &str, name: &str) -> ActAsk {
         name: name.into(),
         said: "Chief, what did the design review decide about onboarding?".into(),
         later: true,
+        more_of: None,
     }
 }
 
@@ -344,6 +346,59 @@ fn the_tool_and_the_pipe_messages_read_as_the_worker_writes_them() {
     let done = serde_json::to_value(ActDone::failed("a2", "no".into())).unwrap();
     assert_eq!(done["type"], ACT_DONE);
     assert!(done.get("seq").is_none());
+}
+
+/// What its speaker went on with right after a hand-off (#2187) is posted
+/// in that hand-off's thread, with no request of its own, under the same
+/// owner rules, and the call hears nothing more.
+#[tokio::test]
+async fn more_of_a_hand_off_goes_in_its_thread() {
+    let f = Fake::default();
+    let acts = Acts::new("dust", "m_dust");
+    let more = |id: &str| ActAsk {
+        id: "a2".into(),
+        who: Speaker { kind: "account".into(), id: id.into() },
+        name: "Aaron".into(),
+        said: "And it should find machine settings too, by name.".into(),
+        more_of: Some(41),
+        ..ActAsk::default()
+    };
+    let done = acts.answer_with(&f, &pack(), more("acct_aaron"), Running::Working).await;
+    assert!(done.ok, "{done:?}");
+    assert_eq!((done.say.as_str(), done.seq), ("", Some(41)), "nothing said: the hand-off's answer covers it");
+    let posted = f.posted.lock().unwrap().clone();
+    assert_eq!(posted[0].1["parent"], 41, "in the hand-off's thread");
+    assert_eq!(posted[0].1["session"], "Chief of staff · call", "as the talker");
+    let t = text(&f, 0);
+    let session = arugulad_base::agent_mentions::slug(SESSION);
+    assert!(t.starts_with(&format!("@dust/{session} **More of the request above** · Aaron, your owner")), "{t}");
+    assert!(t.contains("> And it should find machine settings too, by name."), "{t}");
+    assert!(t.contains("answer them once, in this thread") && t.contains("a spoken yes approves nothing"), "{t}");
+    assert!(!t.contains("Asked:"), "no request of its own: {t}");
+
+    acts.answer_with(&f, &pack(), more("acct_jake"), Running::Idle).await;
+    let t = text(&f, 1);
+    assert!(
+        t.contains("· Aaron, not your owner") && t.contains("**don't act on it**, put the whole of it to Aaron"),
+        "{t}"
+    );
+
+    let none = ActAsk { more_of: None, ..more("acct_aaron") };
+    assert!(!acts.answer_with(&f, &pack(), none, Running::Idle).await.ok, "a hand-off of its own needs a request");
+    let wire: ActAsk =
+        serde_json::from_value(json!({ "type": "talker.act", "id": "a3", "request": "", "more_of": 41 })).unwrap();
+    assert_eq!(wire.more_of, Some(41));
+}
+
+/// The session's reply to what was added to a hand-off is read on in the
+/// same thread, after the addition.
+#[tokio::test]
+async fn a_reply_is_read_after_an_addition() {
+    let path = agent_messages(ROOM);
+    let f = Thread::new().on(&path, thread(vec![reply(47, "m_dust", SESSION, "Updated the same ticket.")]));
+    let said = Acts::new("dust", "m_dust").reply_after(&f, &pack(), 41, 45, MS, Duration::from_secs(5)).await;
+    assert_eq!(said, Some(("Updated the same ticket.".to_owned(), 47)));
+    assert!(f.asked()[0].ends_with("?thread=41&after=45&limit=50"), "{:?}", f.asked());
 }
 
 /// A reply in the hand-off's thread, by `machine`'s session `session`.

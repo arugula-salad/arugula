@@ -6,7 +6,9 @@ talker on, each finished line also goes to `Talker.hear_line`, which holds
 it until its speaker has been quiet for the turn's wait (`TURN_WAIT_S`,
 longer for a line that stops mid-thought: `dangling`, #2059, or LiveKit's
 turn model, `Eou`, #2068), joined with what they say next, then hears the
-whole turn (`Talker.heard`). The talker joins the call a second time,
+whole turn (`Talker.heard`), however long it runs. A turn it hands on waits
+the same, and what its speaker goes on with right after the hand-off is
+added to it, never answered on its own (`Talker.goes_on`, #2187). The talker joins the call a second time,
 with the character's own token, only to speak (and to be seen by its
 name), and:
 
@@ -184,8 +186,20 @@ DUCK_GAIN = 0.25  # -12 dB
 VAD_SILENCE_S = 0.5
 TURN_WAIT_S = 1.2
 DANGLING_WAIT_S = 2.5
-# Past this, a held turn is answered even if its speaker hasn't stopped.
-MAX_HOLD_S = 30.0
+# Past this with no sign of its speaker (no line in, their voice neither
+# starting nor stopping), a held turn is answered anyway: a VAD end or a
+# transcription that never came. Never counted from the turn's start: a
+# long turn with pauses in it is one turn, however long (#2187: Aaron's
+# brain-dump was cut at 30 s, mid-sentence, and its first half answered).
+# Well past one line: his longest that evening ran about 30 s with no
+# half-second pause, and the VAD ends a line only at one.
+MAX_HOLD_S = 90.0
+# A hand-off's speaker taking it up again within the longer wait
+# (`DANGLING_WAIT_S`) of their last word, or still talking when it went,
+# is more of the same thought: added to that hand-off (`Talker.goes_on`),
+# never answered on its own (#2187). Fewer words than this ("Okay,
+# thanks.") are a turn of their own.
+MORE_WORDS = 5
 # Both waits may be tuned on a live call, with no release: `turn.json`
 # beside the worker, `{"wait_s": 1.4, "dangling_wait_s": 3}`, read at
 # each turn. Not a setting people see: for tuning them with Aaron.
@@ -199,6 +213,10 @@ TURN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "turn.json"
 # overrides it, for tuning.
 # A guess that hasn't come back this soon is no opinion.
 EOU_TIMEOUT_S = 1.0
+# A held turn waits this long after its last line came in for the guess
+# about it (#2187); one slower than that is no opinion for the turn, and
+# `dangling` decides alone, as with no model. A guess takes ~2 ms.
+EOU_WAIT_S = 0.3
 # A line that ends on one of these is mid-thought, unless it's a question
 # ("What's it for?").
 TRAILING = {
@@ -1742,6 +1760,9 @@ class Talker:
         self.no_model = False  # it said `NO_MODEL` on this call
         self.chiming = None  # its join chime, until it has played
         self.holding = {}  # speaker id -> their turn so far, held (#2059)
+        self.released = {}  # speaker id -> their last turn let go: its hand-off, if any (#2187)
+        self.turn_released = None  # that, for the turn being answered
+        self.spoke_at = {}  # speaker id -> when they last started talking
         self.quiet_at = {}  # speaker id -> when their last line ended
         self.pending = {}  # speaker id -> their lines being transcribed
         self.turn_file = TURN_FILE
@@ -1849,6 +1870,7 @@ class Talker:
         for h in self.holding.values():
             h["task"].cancel()
         self.holding.clear()
+        self.released.clear()
         if self.chiming is not None:
             self.chiming.cancel()
         if self.room is not None:
@@ -1878,6 +1900,11 @@ class Talker:
             pause = self.now() - self.quiet_at[who] + VAD_SILENCE_S
             if pause < 10:
                 log(f"pause {pause:.2f} s{' (held)' if who in self.holding else ''}")
+        if who not in self.talking:
+            self.spoke_at[who] = self.now()
+            last = self.released.get(who)
+            if last is not None and last["resumed"] is None:
+                last["resumed"] = self.now()
         self.talking.add(who)
         self.last_voice = self.now()
         if self.speaking and not self.speaking.done() and who not in self.ducking:
@@ -1917,7 +1944,12 @@ class Talker:
         """A line of `who`'s came to nothing: noise, or too short to
         transcribe. Once they're quiet with nothing being transcribed,
         its voice comes back up."""
-        if who in self.ducking and who not in self.talking and not self.pending.get(who):
+        if who in self.talking or self.pending.get(who):
+            return
+        last = self.released.get(who)
+        if last is not None and who not in self.holding:
+            last["resumed"] = None  # they didn't take it up again after all
+        if who in self.ducking:
             since = self.ducking.pop(who)
             log(f"not speech: back up after {self.now() - since:.2f} s")
 
@@ -2006,6 +2038,7 @@ class Talker:
             h["task"] = asyncio.ensure_future(self.settle(key))
         h["parts"].append(text)
         h["asides"].append(aside)
+        h["line_at"] = self.now()
         if self.eou is not None:
             asyncio.ensure_future(self.guess(h, self.last_said))
         # Push-to-ask counts for the turn if it was held for any line of it.
@@ -2016,9 +2049,21 @@ class Talker:
         """The turn model's chance that `h`'s turn so far is over, kept
         with how many lines it saw: a later line makes it stale."""
         n = len(h["parts"])
-        p = await self.eou.end_chance(" ".join(h["parts"]), before)
+        try:
+            p = await self.eou.end_chance(" ".join(h["parts"]), before)
+        finally:
+            h["guessed"] = max(h.get("guessed", 0), n)
         if p is not None:
             h["eou"] = (n, p)
+
+    def guessing(self, h):
+        """Whether the turn model's guess about `h` as it is now is still to
+        come, for at most `EOU_WAIT_S` after its last line came in: its turn
+        isn't over before it says (#2187: a line transcribed slower than the
+        turn's wait went at once, with no guess). Past that, a slow guess
+        never holds a turn up."""
+        loaded = self.eou is not None and self.eou.model is not None and self.eou.threshold is not None
+        return loaded and h.get("guessed", 0) < len(h["parts"]) and self.now() - h["line_at"] < EOU_WAIT_S
 
     def mid_thought(self, h):
         """Whether `h`'s turn stops mid-thought: `dangling`, or the turn
@@ -2033,12 +2078,14 @@ class Talker:
 
     def settled(self, key):
         """Whether `key`'s held turn is over: they're quiet, nothing of
-        theirs is being transcribed, and it's been the turn's wait since
-        their last word."""
+        theirs is being transcribed, the turn model has had its say, and
+        it's been the turn's wait since their last word."""
         h = self.holding[key]
-        if self.now() - h["at"] >= MAX_HOLD_S:
+        last = max(h["line_at"], self.quiet_at.get(key, 0.0), self.spoke_at.get(key, 0.0))
+        if self.now() - last >= MAX_HOLD_S:
+            log(f"no sign of them for {MAX_HOLD_S:.0f} s: their turn goes as it is")
             return True
-        if key in self.talking or self.pending.get(key):
+        if key in self.talking or self.pending.get(key) or self.guessing(h):
             return False
         wait, dangling_wait = turn_waits(self.turn_file)
         h["wait"] = dangling_wait if self.mid_thought(h) else wait
@@ -2054,15 +2101,78 @@ class Talker:
         log(f"turn of {len(h['parts'])} line(s), held {held:.2f} s (wait {h.get('wait', 0):.1f} s{chance})")
         # An aside only when every line of it is one.
         aside = h["asides"][0] if all(h["asides"]) else None
-        await self.heard(h["who"], h["name"], " ".join(h["parts"]), h["pushed"], h["began"], aside)
+        text = " ".join(h["parts"])
+        before = self.released.get(key)
+        # Let go: whether they were still talking, when they stopped, and
+        # its hand-off's seq once it's in, for what they say next (#2187).
+        now = self.released[key] = {
+            "seq": asyncio.get_running_loop().create_future(),
+            "cut": key in self.talking or bool(self.pending.get(key)),
+            "ended": self.quiet_at.get(key, h["at"]),
+            "resumed": None,
+        }
+        try:
+            if not aside and await self.goes_on(before, text):
+                seq = before["seq"].result()
+                if await self.add_to(seq, h["who"], h["name"], text):
+                    now["seq"].set_result(seq)
+                    return
+            await self.heard(h["who"], h["name"], text, h["pushed"], h["began"], aside, released=now)
+        finally:
+            if not now["seq"].done():
+                now["seq"].set_result(None)
 
-    async def heard(self, who, name, text, pushed=False, at=None, aside=None):
+    async def goes_on(self, before, text):
+        """Whether `text`, a speaker's turn, is more of their turn before
+        (`before`, as `settle` let it go) that went to the session as a
+        hand-off: it went while they were still talking, or they took it
+        up again within the longer wait of their last word (#2187). Waits
+        for that turn's hand-off to be in, or for it to be answered."""
+        if before is None or len(words(text)) < MORE_WORDS:
+            return False
+        if not before["cut"]:
+            if before["resumed"] is None:
+                return False
+            _, dangling_wait = turn_waits(self.turn_file)
+            if before["resumed"] - before["ended"] + VAD_SILENCE_S > dangling_wait:
+                return False
+        return await asyncio.shield(before["seq"]) is not None
+
+    async def add_to(self, seq, who, name, text, timeout=ACT_WAIT_S):
+        """`text`, more of the turn handed on at `seq`: up as a
+        `talker.act` with `more_of`, which the daemon posts in that
+        hand-off's thread, for the session to answer with it. Nothing is
+        said: the call heard the hand-off's words, and its answer is
+        coming. Whether it went in, or may yet."""
+        self.n_acts += 1
+        aid = f"a{self.n_acts}"
+        fut = asyncio.get_running_loop().create_future()
+        self.acts[aid] = fut
+        whose = {"kind": who.get("kind", ""), "id": who.get("id", "")}
+        self.out({"type": "talker.act", "id": aid, "request": "", "reading": "", "who": whose, "name": name, "said": text, "more_of": seq})
+        try:
+            done = await asyncio.wait_for(fut, timeout)
+        except asyncio.TimeoutError:
+            done = {"ok": True}
+            log("an addition to a hand-off is slow to post: it may yet")
+        finally:
+            self.acts.pop(aid, None)
+        if not done.get("ok"):
+            log(f"an addition to a hand-off didn't go: {done.get('error')}")
+            return False
+        log("more of a handed-on turn: added to its hand-off")
+        self.gate.met(name)
+        self.window.add(self.label(who, name), text)
+        return True
+
+    async def heard(self, who, name, text, pushed=False, at=None, aside=None, released=None):
         """A person's turn, as the transcriber wrote it: started at `at`
         (ms since the epoch), when it's known, so a follow-up counts from
         there (#2058). An aside (`aside`, the transcriber's, or `Gate.away`)
         is answered only when it names the talker or is pushed: one on a
         call alone with it, or in a follow-up's window, is in the call so
-        far, marked, and left (#2149)."""
+        far, marked, and left (#2149). `released`: the turn as `settle` let
+        it go, told its hand-off's seq."""
         self.gate.met(name)
         self.last_said = None
         began = None if at is None else self.now() - max(0.0, (now_ms() - at) / 1000)
@@ -2083,6 +2193,7 @@ class Talker:
             self.window.add(f"{label} (an aside: {aside})" if aside else label, text)
             return
         async with self.replying:
+            self.turn_released = released
             await self.reply(who, name, text, why)
 
     async def reply(self, who, name, text, why):
@@ -2286,6 +2397,7 @@ class Talker:
         it may well, and its answer is said when it comes; `failed` is said
         at a gap only if it didn't (`Talker.late`)."""
         who, name, text = self.turn or ({}, "", "")
+        released = self.turn_released
         self.n_acts += 1
         aid = f"a{self.n_acts}"
         fut = asyncio.get_running_loop().create_future()
@@ -2312,6 +2424,8 @@ class Talker:
         if not done.get("ok"):
             log(f"a hand-off didn't go: {done.get('error')}")
             return failed, False
+        if released is not None and done.get("seq") is not None and not released["seq"].done():
+            released["seq"].set_result(done["seq"])  # what they say next may go with it (#2187)
         return done.get("say") or LATER, True
 
     async def late(self, aid, fut, failed, wait=ACT_LATE_S):
@@ -2619,6 +2733,7 @@ def _tests():
     _voice_tests()
     _text_only_tests()
     _turn_tests()
+    _split_tests()
     _one_on_one_tests()
     _barge_tests()
 
@@ -4320,6 +4435,215 @@ def _turn_tests():
             assert not t.holding
 
         asyncio.run(run())
+
+
+class SlowEou(FakeEou):
+    """`FakeEou`, whose guess takes `delay` seconds of real time."""
+
+    def __init__(self, chances, delay):
+        super().__init__(chances)
+        self.delay = delay
+
+    async def end_chance(self, text, before=None):
+        await asyncio.sleep(self.delay)
+        return await super().end_chance(text, before)
+
+
+def _split_tests():
+    """A hand-off waits for the end of the turn as a spoken reply does, and
+    what its speaker goes on with is added to it (#2187). Aaron's call of
+    2026-12-11, staff seq 1015–1018, in other words: a turn that began 30 s
+    before a mid-sentence pause was let go while he talked on, handed off,
+    and its rest handed off as a second request."""
+    async def run():
+        clock = [100.0]
+        up = []
+        seqs = iter(range(1017, 1100))
+        os.environ["ARUGULA_TALKER_FAKE_WORD"] = ""
+        os.environ["ARUGULA_TALKER_FAKE_ACT"] = "settings"
+
+        def out(m):
+            up.append(m)
+            if m["type"] == "talker.act":
+                posted[m["id"]] = next(seqs)
+                done = {"type": "talker.act.done", "id": m["id"], "ok": True, "say": LATER, "seq": posted[m["id"]]}
+                asyncio.get_running_loop().call_soon(t.act_done, done)
+
+        posted = {}  # a hand-off's id -> its seq
+
+        start = {"name": "Chief", "names": ["Chief of staff"], "owner": "acc_a", "tools": [{"name": ACT}]}
+        t = Talker(start, FakeLlm(), FakeSpeaker(), out, now=lambda: clock[0])
+        t.turn_file = os.path.join(tempfile.mkdtemp(), "turn.json")
+        me = {"kind": "account", "id": "acc_a"}
+
+        async def tick(s):
+            clock[0] += s
+            for _ in range(3):
+                await asyncio.sleep(0.06)
+
+        def acts():
+            return [m for m in up if m["type"] == "talker.act"]
+
+        def talk(secs):
+            """`me` starts talking, for `secs`, and stops: the line is
+            being transcribed."""
+            t.barge("acc_a")
+            clock[0] += secs
+            t.stopped("acc_a")
+            t.queued("acc_a")
+
+        def line(text):
+            t.transcribed("acc_a")
+            return t.hear_line(me, "Aaron", text)
+
+        # A hand-off holds like a reply: a breath mid-request joins the two
+        # lines, and one hand-off goes with both, at the same wait.
+        t.gate.answered("acc_a")
+        talk(2.0)
+        await tick(0.3)
+        turn = line("Chief, the settings page is hard to find.")
+        await tick(0.3)
+        assert not acts() and not t.llm.prompts, "quiet 1.1 s: not yet"
+        talk(2.5)
+        await tick(0.3)
+        line("It sits under a tab of its own.")
+        await tick(0.3)
+        assert not acts(), "still theirs"
+        await tick(0.5)
+        await turn
+        assert len(acts()) == 1 and len(t.llm.prompts) == 1, (acts(), t.llm.prompts)
+        assert acts()[0]["said"] == "Chief, the settings page is hard to find. It sits under a tab of its own.", acts()[0]
+        assert "more_of" not in acts()[0]
+
+        # The replay: a short line, a long one, a 0.7 s pause mid-sentence,
+        # and a long rest still being said 30 s after the turn began. Its
+        # turn waits for him to finish, and goes as one hand-off.
+        await tick(FOLLOWUP_S + 1)
+        t.gate.answered("acc_a")
+        up.clear()
+        n = len(t.llm.prompts)
+        talk(1.0)
+        await tick(0.3)
+        turn = line("Okay Chief, let's see.")
+        talk(9.0)  # paused 1.2 s, held
+        await tick(0.22)
+        t.barge("acc_a")  # paused 0.7 s, held: talking again before the line is in
+        await tick(0.8)
+        line("Oh, the settings for a machine are buried two tabs deep.")
+        for _ in range(6):
+            await tick(5.0)  # 30 s past the turn's first line, still talking
+        assert not acts() and len(t.llm.prompts) == n, "no early answer"
+        t.stopped("acc_a")
+        t.queued("acc_a")
+        await tick(1.0)
+        line("And they look like every other settings page, so they should move in with the rest.")
+        await tick(1.3)
+        await turn
+        assert len(acts()) == 1 and len(t.llm.prompts) == n + 1, (acts(), t.llm.prompts[n:])
+        assert acts()[0]["said"].startswith("Okay Chief, let's see. Oh, the settings") and acts()[0]["said"].endswith("with the rest."), acts()[0]
+
+        # Taken up again just past the turn's wait, after its hand-off went:
+        # added to that hand-off, in its thread, and never answered.
+        up.clear()
+        n = len(t.llm.prompts)
+        talk(2.0)
+        await tick(0.3)
+        turn = line("Chief, file that the settings page needs a search box.")
+        await tick(1.0)
+        await turn
+        assert len(acts()) == 1 and acts()[0]["said"].endswith("search box."), acts()
+        seq = posted[acts()[0]["id"]]
+        await tick(0.6)  # 1.6 s from his last word: inside the longer wait
+        talk(3.0)
+        await tick(0.3)
+        turn = line("And it should find machine settings too, by name.")
+        await tick(1.0)
+        await turn
+        assert len(acts()) == 2 and len(t.llm.prompts) == n + 1, ("added, not answered", acts(), t.llm.prompts[n:])
+        more = acts()[1]
+        assert more["more_of"] == seq and more["said"] == "And it should find machine settings too, by name.", more
+        assert more["request"] == "" and more["who"] == me, more
+        assert '"And it should find machine settings too, by name."' in t.window.lines[-1], t.window.lines[-1]
+
+        # Later than that, or only "Okay, thanks.", is a turn of its own.
+        await tick(3.0)
+        talk(1.0)
+        await tick(0.3)
+        turn = line("Chief, what's on the settings board for today?")
+        await tick(1.0)
+        await turn
+        assert len(t.llm.prompts) == n + 2 and "more_of" not in acts()[-1], acts()[-1]
+        await tick(0.6)
+        talk(0.6)
+        await tick(0.3)
+        turn = line("Okay, thanks.")
+        await tick(1.0)
+        await turn
+        assert len(t.llm.prompts) == n + 3, "an acknowledgement is its own turn"
+
+        # A spoken reply's speaker going on is a turn of its own too: only a
+        # hand-off is added to.
+        os.environ["ARUGULA_TALKER_FAKE_ACT"] = ""
+        t.llm = FakeLlm()
+        await tick(FOLLOWUP_S + 1)
+        t.gate.answered("acc_a")
+        up.clear()
+        talk(1.0)
+        await tick(0.3)
+        turn = line("Chief, are the settings tests green tonight?")
+        await tick(1.0)
+        await turn
+        await tick(0.6)
+        talk(1.5)
+        await tick(0.3)
+        turn = line("And the release notes for them, are those written?")
+        await tick(1.0)
+        await turn
+        assert len(t.llm.prompts) == 2 and not acts(), (t.llm.prompts, acts())
+
+        # A line transcribed slower than the turn's wait waits for the turn
+        # model: here it says mid-thought, so the longer wait (the call's
+        # second half went at once, "held 0.00 s", with no guess).
+        t.eou = SlowEou({"So the machine section, the project section": 0.004}, 0.15)
+        await tick(FOLLOWUP_S + 1)
+        t.gate.answered("acc_a")
+        talk(2.0)
+        await tick(1.0)  # its transcription took longer than the wait
+        turn = line("So the machine section, the project section")
+        await asyncio.sleep(0.4)
+        assert len(t.llm.prompts) == 2, "the guess said mid-thought: the longer wait"
+        await tick(1.1)
+        await turn
+        assert len(t.llm.prompts) == 3
+
+        # A guess that's slow to come holds the turn no more than
+        # `EOU_WAIT_S` past its line: then `dangling` decides alone, as with
+        # no model, and a whole line goes at the usual wait.
+        t.eou = SlowEou({"Chief, is the settings fix in?": 0.004}, 60)
+        await tick(FOLLOWUP_S + 1)
+        talk(1.5)
+        await tick(1.0)  # transcribed slower than the wait
+        turn = line("Chief, is the settings fix in?")
+        await asyncio.sleep(0.2)
+        assert len(t.llm.prompts) == 3, "its guess may still come"
+        await tick(EOU_WAIT_S)
+        await turn
+        assert len(t.llm.prompts) == 4, "the guess is too slow: no opinion"
+        t.eou = None
+
+        # The cap is for a hold with no sign of its speaker (a stop the VAD
+        # never sent): it goes then, and what comes after is theirs as ever.
+        talk(1.0)
+        await tick(0.3)
+        line("Chief, one more thing about the settings.")
+        t.barge("acc_a")  # and never a stop
+        await tick(MAX_HOLD_S - 1)
+        assert len(t.llm.prompts) == 4, "talking, with no line in: still theirs"
+        await tick(1.5)
+        assert len(t.llm.prompts) == 5, "no sign of them for the cap: let go"
+        os.environ["ARUGULA_TALKER_FAKE_ACT"] = ""
+
+    asyncio.run(run())
 
 
 def _one_on_one_tests():

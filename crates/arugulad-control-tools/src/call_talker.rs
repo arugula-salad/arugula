@@ -172,8 +172,8 @@ impl TalkerSession for Session {
         })
     }
 
-    fn reply<'a>(&'a self, app: &'a App, seq: i64) -> BoxFuture<'a, Option<String>> {
-        Box::pin(self.acts.reply(app, &self.talker.ask, seq))
+    fn reply<'a>(&'a self, app: &'a App, thread: i64, after: i64) -> BoxFuture<'a, Option<(String, i64)>> {
+        Box::pin(self.acts.reply(app, &self.talker.ask, thread, after))
     }
 }
 

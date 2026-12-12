@@ -209,9 +209,10 @@ pub trait TalkerSession: Send + Sync + 'static {
     /// the character's session, and answer its `talker.act.done`: what the
     /// talker says now.
     fn act<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value>;
-    /// The character's session's reply to the hand-off at `seq`, as words
-    /// to say, once it comes; None if it doesn't in time.
-    fn reply<'a>(&'a self, app: &'a App, seq: i64) -> BoxFuture<'a, Option<String>>;
+    /// The character's session's next reply in the thread of the hand-off
+    /// at `thread`, after `after`, as words to say and its seq, once it
+    /// comes; None if it doesn't in time.
+    fn reply<'a>(&'a self, app: &'a App, thread: i64, after: i64) -> BoxFuture<'a, Option<(String, i64)>>;
 }
 
 static TALKERS: OnceLock<Box<dyn Talkers>> = OnceLock::new();
@@ -474,6 +475,55 @@ enum Said {
         #[serde(flatten)]
         ask: Value,
     },
+}
+
+/// The threads of a talker's hand-offs being watched for the session's
+/// reply, by the hand-off's seq: how many of its posts there (the hand-off,
+/// and what its speaker went on with, Arugula #2187) are still to be
+/// answered, and whose watch it is.
+type Threads = Arc<std::sync::Mutex<HashMap<i64, (usize, u64)>>>;
+
+/// One hand-off thread's watch: let go when it ends, or is aborted.
+struct Watch(Threads, i64, u64);
+
+impl Watch {
+    /// A post of the talker's in `thread`: its watch, unless one is on
+    /// already, which now reads on for it.
+    fn start(threads: &Threads, thread: i64) -> Option<Self> {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let mut w = threads.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((n, _)) = w.get_mut(&thread) {
+            *n += 1;
+            return None;
+        }
+        let id = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        w.insert(thread, (1, id));
+        Some(Self(threads.clone(), thread, id))
+    }
+
+    /// A reply in `thread` was said: whether one of its posts is still to
+    /// be answered. One reply may answer them all: then the watch reads on
+    /// until its time is up, and says any more there is. Done, it's let go
+    /// at once, so a post after it starts a watch of its own.
+    fn answered(threads: &Threads, thread: i64) -> bool {
+        let mut w = threads.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((n, _)) = w.get_mut(&thread) else { return false };
+        *n = n.saturating_sub(1);
+        if *n == 0 {
+            w.remove(&thread);
+            return false;
+        }
+        true
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        let mut w = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if w.get(&self.1).is_some_and(|&(_, id)| id == self.2) {
+            w.remove(&self.1);
+        }
+    }
 }
 
 /// Who said which lines of a call, by when each started and ended: a line
@@ -833,6 +883,7 @@ async fn run(
     // Its hand-offs' threads being watched for a reply: let go when the
     // talker leaves, so a reply is never said by the next one.
     let mut watching: Vec<tokio::task::AbortHandle> = Vec::new();
+    let threads = Threads::default();
     // It left because everyone had: the call is over.
     let mut over = false;
     loop {
@@ -889,17 +940,26 @@ async fn run(
                     },
                     Ok(Said::TalkerAct { ask }) => match &talker {
                         Some(t) => {
-                            let (t, app, back) = (t.session.clone(), app.clone(), back.clone());
+                            let (t, app, back, threads) =
+                                (t.session.clone(), app.clone(), back.clone(), threads.clone());
+                            let more_of = ask["more_of"].as_i64();
                             watching.retain(|w| !w.is_finished());
                             let task = crate::task::spawn(async move {
                                 let done = t.act(&app, ask).await;
                                 let seq = done["seq"].as_i64().filter(|_| done["ok"] == json!(true));
                                 let _ = back.send((0, Err(done)));
-                                if let Some(text) = match seq {
-                                    Some(seq) => t.reply(&app, seq).await,
-                                    None => None,
-                                } {
+                                let Some(seq) = seq else { return };
+                                // What was added to a hand-off is answered in
+                                // its thread: one watch reads on for it (#2187).
+                                let thread = more_of.unwrap_or(seq);
+                                let Some(_watch) = Watch::start(&threads, thread) else { return };
+                                let mut after = seq;
+                                while let Some((text, at)) = t.reply(&app, thread, after).await {
                                     let _ = back.send((0, Err(json!({ "type": "talker.say", "text": text }))));
+                                    if !Watch::answered(&threads, thread) {
+                                        break;
+                                    }
+                                    after = at;
                                 }
                             });
                             watching.push(task.abort_handle());
@@ -1311,7 +1371,7 @@ mod tests {
         fn act<'a>(&'a self, _: &'a App, _: Value) -> BoxFuture<'a, Value> {
             unreachable!()
         }
-        fn reply<'a>(&'a self, _: &'a App, _: i64) -> BoxFuture<'a, Option<String>> {
+        fn reply<'a>(&'a self, _: &'a App, _: i64, _: i64) -> BoxFuture<'a, Option<(String, i64)>> {
             unreachable!()
         }
     }
@@ -1695,5 +1755,24 @@ mod tests {
         assert_eq!(method, reqwest::Method::DELETE);
         assert_eq!(path, "/api/daemon/chat/rooms/ch_general/call/character");
         assert_eq!(body, json!({ "lease": "cwk_2", "character": "chr_1" }));
+    }
+
+    /// A hand-off's thread is watched once (Arugula #2187): what was added
+    /// to it is read on by the watch that's on, until each post of the
+    /// talker's there has had a reply; a post after it's let go, or after
+    /// it was aborted, starts one of its own.
+    #[test]
+    fn a_hand_offs_thread_is_watched_once() {
+        let threads = Threads::default();
+        let first = Watch::start(&threads, 41).expect("the hand-off's watch");
+        assert!(Watch::start(&threads, 41).is_none(), "the addition: read on by it");
+        assert!(Watch::start(&threads, 50).is_some(), "another hand-off's own");
+        assert!(Watch::answered(&threads, 41), "one reply: the addition is still to be answered");
+        assert!(!Watch::answered(&threads, 41), "both answered");
+        let again = Watch::start(&threads, 41).expect("a post after it was let go: a watch of its own");
+        drop(first);
+        assert!(Watch::start(&threads, 41).is_none(), "the old watch going leaves the new one on");
+        drop(again);
+        assert!(Watch::start(&threads, 41).is_some(), "aborted: let go");
     }
 }
