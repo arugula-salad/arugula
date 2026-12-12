@@ -26,7 +26,7 @@
 // closes nothing and sends no handoff.
 
 import type { ComponentChildren } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { call, chat } from "../shared/chat-store";
 import { charactersOf, COS, learnVoice, subscribeCharacters, voiceChoices } from "../shared/characters";
 import { platformFetch } from "../shared/maintenance";
@@ -37,6 +37,7 @@ import type { MenuItem } from "../shared/ui/menu";
 import type { Fleet } from "../shell/fleet";
 import { directory } from "../shell/hosts";
 import { shortHost } from "../shell/fleet-model";
+import { CloudAsleep } from "../shell/ui/cloud-asleep";
 import { staffSpots, type StaffSpot } from "../shell/fleet-overview";
 import { session } from "../platform/session";
 import { names } from "../platform/links";
@@ -180,53 +181,12 @@ const addMachine = (project: string) => pathOf({ page: "machines", project, at: 
 /** A Cloud workspace's project and id, by its machine's id. */
 export type WorkspaceOf = (machine: string | undefined) => { project: string; workspace: string } | undefined;
 
-/** How long a woken box has to come up before Wake it is offered again. */
-const WAKE_WAIT_MS = 90_000;
-
 /** A Cloud workspace of the project's whose box is paused, when nothing
- * else can run it (#2198): it only needs waking. Wake it opens the
- * workspace on control (`GET /api/projects/…/workspaces/hw_…`), which
- * wakes a paused box as its page does; once its daemon is back, the fleet
- * dials it, it's a spot and Start shows in place of this. A box control
- * won't wake (its maker past their box-hours, say) says why. */
+ * else can run it (#2198): it only needs waking. Once its daemon is back,
+ * the fleet dials it, it's a spot and Start shows in place of this. The
+ * line and its Wake it are Your work's too (CloudAsleep, #2208). */
 function StaffAsleep({ name, id, workspaceOf }: { name: string; id?: string; workspaceOf?: WorkspaceOf }) {
-  const [at, setAt] = useState<{ at: "idle" } | { at: "waking" } | { at: "failed"; why: string }>({ at: "idle" });
-  const w = workspaceOf?.(id);
-  useEffect(() => {
-    if (at.at !== "waking") return;
-    const t = setTimeout(() => setAt({ at: "failed", why: "It didn't wake in time. Try again in a moment." }), WAKE_WAIT_MS);
-    return () => clearTimeout(t);
-  }, [at.at]);
-  async function wake() {
-    if (!w) return;
-    setAt({ at: "waking" });
-    try {
-      const r = await platformFetch(`/api/projects/${encodeURIComponent(w.project)}/workspaces/${encodeURIComponent(w.workspace)}`, { credentials: "same-origin" });
-      const v = (await r.json().catch(() => ({}))) as { error?: string | null; state?: string };
-      if (!r.ok) return setAt({ at: "failed", why: v.error ?? `couldn't wake it (${r.status})` });
-      if (v.state === "failed") return setAt({ at: "failed", why: v.error ?? "It didn't wake." });
-    } catch (e) {
-      setAt({ at: "failed", why: (e as Error).message });
-    }
-  }
-  return (
-    <p data-ov-staff-asleep={name}>
-      <span class="dim">{shortHost(name)}, your Cloud workspace, is asleep.</span>{" "}
-      {w && (
-        <Button disabled={at.at === "waking"} data-ov-staff-wake onClick={() => void wake()}>
-          {at.at === "waking" ? "Waking…" : "Wake it"}
-        </Button>
-      )}
-      {at.at === "failed" && (
-        <>
-          {" "}
-          <span class="dim" data-ov-staff-wake-failed>
-            {at.why}
-          </span>
-        </>
-      )}
-    </p>
-  );
+  return <CloudAsleep name={name} workspace={workspaceOf?.(id)} tag="ov-staff" />;
 }
 
 /** None of the reader's machines can run it, and the ones left out and why;

@@ -128,9 +128,14 @@ test("a personal project's Overview shows its machine's Claude Code history unde
 
 test("a team's project lists no one's conversations", async ({ page }) => {
   seed("ledgerly", "Bump Rails to 7.2", 5);
+  // Nor asks for the project's Cloud workspaces where the reader has none
+  // (the fixture's platform says hosted is off): a 404 there (Arugula #2208).
+  const asked: string[] = [];
+  page.on("request", (q) => /\/api\/projects\/[^/]+\/workspaces$/.test(new URL(q.url()).pathname) && asked.push(q.url()));
   await overview(page, TEAM);
   await expect(page.locator("[data-ov-empty]")).toBeVisible();
   await expect(page.locator("[data-ov-your-work]")).toHaveCount(0);
+  expect(asked).toEqual([]);
 });
 
 // Arugula #2135: folded on the Overview, it's folded after a reload and on
@@ -199,4 +204,52 @@ test("a daemon from before #2135 shows its list open, with no fold or Hide this 
   await expect(yw.locator("[data-folder-more]")).toHaveCount(0);
   await expect(yw.locator("[data-hidden-toggle]")).toHaveCount(0);
   expect(asked).toEqual([]);
+});
+
+// Arugula #2208: on the personal project, the reader's own Cloud workspace
+// is one of their machines, beside their laptop. A stand-in fleet
+// (your-work-cloud-page.tsx): the app frame's fixture has no session to
+// say a box is the reader's, so which machines are theirs is
+// machine-list.test.mjs's (`yourWorkHosts`).
+async function cloud(page: Page, query = "") {
+  const body = await fixturePage("./your-work-cloud-page.tsx");
+  await page.route(/\/your-work-cloud(\?|$)/, (r) => r.fulfill({ contentType: "text/html", body }));
+  await page.goto(`/your-work-cloud${query}`);
+}
+
+test("your Cloud workspace's conversations list beside your laptop's, and Continue here goes on there", async ({ page }) => {
+  await cloud(page);
+  const yw = page.locator("[data-ov-your-work]");
+  await expect(yw.locator("[data-host-head]")).toHaveText([/^mini/, /^ws/]);
+  await expect(yw.locator('[data-host="ws"] .yw-repo-name')).toHaveText(["tiny-kv"]);
+  await expect(yw.locator('[data-host="mini"] .yw-repo-name')).toHaveText(["ledgerly"]);
+  const row = yw.locator('[data-conversation="c-ws"]');
+  await row.click();
+  await row.locator("[data-continue-here]").click();
+  await expect.poll(() => page.evaluate(() => window.__fx.shown)).toEqual([{ host: "ws", pane: 7 }]);
+  expect(await page.evaluate(() => window.__fx.asked.filter((a) => a.method === "POST"))).toEqual([{ host: "ws", method: "POST", path: "/api/conversations/continue", body: { id: "c-ws", home: false } }]);
+});
+
+test("a paused Cloud workspace isn't woken to be read: it says it's asleep, Wake it wakes it, then its list shows", async ({ page }) => {
+  const opened: string[] = [];
+  await page.route("**/api/projects/prj_1/workspaces/hw_1", (r) => {
+    opened.push(r.request().method());
+    return r.fulfill({ json: { id: "hw_1", project: "prj_1", state: "paused", asked: "wake", error: null } });
+  });
+  await cloud(page, "?only=ws&asleep");
+  const yw = page.locator("[data-ov-your-work]");
+  const asleep = yw.locator('[data-yw-asleep="ws"]');
+  await expect(asleep).toContainText("ws, your Cloud workspace, is asleep.");
+  await expect(yw.locator("[data-conversation]")).toHaveCount(0);
+  // Asked nothing while it sleeps, and the page has a line to show.
+  await expect.poll(() => page.evaluate(() => window.__fx.counted.at(-1))).toBe(1);
+  expect(await page.evaluate(() => window.__fx.asked)).toEqual([]);
+  await asleep.locator("[data-yw-wake]").click();
+  await expect(asleep.locator("[data-yw-wake]")).toHaveText("Waking…");
+  await expect(asleep.locator("[data-yw-wake]")).toBeDisabled();
+  expect(opened).toEqual(["GET"]);
+  // Its daemon back: the fleet has it connected, and its list is read.
+  await page.evaluate(() => window.__fx.set("connected"));
+  await expect(asleep).toHaveCount(0);
+  await expect(yw.locator('[data-conversation="c-ws"]')).toBeVisible();
 });

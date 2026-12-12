@@ -136,6 +136,22 @@ export function pinnedCards(machines: MachineSection[], pins: readonly SessionPi
   return { pinned, machines: rest };
 }
 
+/** Your work's machines on the Overview (Arugula #1400, #2078): on the
+ * reader's personal project, their own machines, and that project's Cloud
+ * workspaces they work on (not as a viewer), a paused one too, as a
+ * laptop's are theirs (Arugula #2208). Never a teammate's machine, a
+ * team's box or another project's workspace; on a team's project, none. */
+export function yourWorkHosts(hosts: FleetHost[], o: { project: string; personal: boolean; hosted: (id: string | undefined) => { project: string; role: string } | undefined }): string[] {
+  if (!o.personal) return [];
+  return hosts
+    .filter((h) => {
+      if (!h.hosted) return !h.owner && !h.teamBox;
+      const w = o.hosted(h.id);
+      return !!w && w.project === o.project && w.role !== "viewer";
+    })
+    .map((h) => h.name);
+}
+
 /** "3 machines · 5 sessions · 9 panes · 1 needs you": `asking` is Needs
  * you's one count (./needs' needsCount), so the line and the list agree
  * (Arugula #1718). */

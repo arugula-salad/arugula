@@ -142,17 +142,18 @@ function SnapshotLine({ s }: { s: Snapshot }) {
 }
 
 /** A project's hosted workspaces: null until they're read, and none where
- * the platform has none. */
-export function useHostedWorkspaces(id: string): HostedWorkspace[] | null {
+ * the platform has none. Not `asked`: none, and nothing asked. */
+export function useHostedWorkspaces(id: string, asked = true): HostedWorkspace[] | null {
   const [list, setList] = useState<HostedWorkspace[] | null>(null);
   useEffect(() => {
+    if (!asked) return void setList([]);
     let live = true;
     get<{ workspaces: HostedWorkspace[] }>(`${project(id)}/workspaces`).then(
       (v) => live && setList(v.workspaces),
       () => live && setList([]),
     );
     return () => void (live = false);
-  }, [id]);
+  }, [id, asked]);
   return list;
 }
 
