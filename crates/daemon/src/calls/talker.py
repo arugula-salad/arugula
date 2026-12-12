@@ -91,8 +91,10 @@ a turn that's only a step word ("next", "back", "passed", "skip"), or that
 starts with "snag" or "note", from anyone, said to it or not, moves it
 (`step_word`, `Talker.step`): up as `talker.guided` {id, guided, move},
 named by the heard line and timed at it, answered `talker.guided.done`.
-It's never a hand-off. A note and a snag say nothing; the others say the
-step it's on now. "Where are we?" and "what's next?" are answered from
+It's never a hand-off. A turn said while its speaker holds the note key
+(a data packet on `call.note`, as push-to-ask's, #2257) is a note however
+it's worded, a question or a step word too. A note and a snag say nothing;
+the others say the step it's on now. "Where are we?" and "what's next?" are answered from
 the script with no LLM call (`Talker.where`); any other turn's prompt has
 the current and next step (`guided_view`), outside the cached pack since
 it moves. Alone with it, a remark that asks nothing gets no answer. Its
@@ -139,7 +141,8 @@ from concurrent.futures import ThreadPoolExecutor
 # say its name again: a line they start inside it, however long it runs
 # (#2058).
 FOLLOWUP_S = 8.0
-# A turn that ends this soon after push-to-ask is let go still counts.
+# A turn that ends this soon after push-to-ask, or the note key, is let go
+# still counts.
 PTT_GRACE_S = 1.5
 # The call so far that each LLM turn sees (#2007, `Window`), in tokens
 # estimated as the pack's are (3.5 characters each, high): about 20 minutes
@@ -154,6 +157,9 @@ MAX_TOKENS = 200
 MODEL = os.environ.get("ARUGULA_TALKER_MODEL", "claude-haiku-4-5")
 LINES_TOPIC = "lk.transcription"
 PTT_TOPIC = "ptt"
+# The note key (#2257): a turn said while it's held is a guided session's
+# note, logged and never answered. The same packet as push-to-ask's.
+NOTE_TOPIC = "call.note"
 # The tool for a request the talker can't do by talking (#2006): the daemon
 # hands it to the character's session.
 ACT = "act"
@@ -646,7 +652,8 @@ class Gate:
         self.until = {}  # speaker id -> follow-up window's end
         self.others = set()  # the first names of the people on the call
         self.characters = set()  # other characters' names on the call, as `forms` (#2144)
-        self.held = {}  # speaker id -> [down, up]
+        self.held = {}  # speaker id -> [down, up], push-to-ask's
+        self.notes = {}  # speaker id -> [down, up], the note key's (#2257)
 
     def named(self, text):
         said = words(text)
@@ -659,20 +666,33 @@ class Gate:
         return False
 
     def ptt(self, who, state):
-        if state == "down":
-            self.held[who] = [self.now(), None]
-        elif state == "up" and who in self.held:
-            self.held[who][1] = self.now()
+        self.hold(self.held, who, state)
 
     def pushed(self, who):
-        down, up = self.held.get(who, (None, None))
+        return self.down(self.held, who)
+
+    def note(self, who, state):
+        self.hold(self.notes, who, state)
+
+    def noting(self, who):
+        """Whether `who` holds the note key, or let it go just now."""
+        return self.down(self.notes, who)
+
+    def hold(self, keys, who, state):
+        if state == "down":
+            keys[who] = [self.now(), None]
+        elif state == "up" and who in keys:
+            keys[who][1] = self.now()
+
+    def down(self, keys, who):
+        down, up = keys.get(who, (None, None))
         if down is None:
             return False
         if up is None:
             return True
         if self.now() - up <= PTT_GRACE_S:
             return True
-        self.held.pop(who, None)
+        keys.pop(who, None)
         return False
 
     def answered(self, who):
@@ -2461,6 +2481,9 @@ class Talker:
     def ptt(self, who, state):
         self.gate.ptt(who, state)
 
+    def note(self, who, state):
+        self.gate.note(who, state)
+
     def label(self, who, name):
         """Who said a line, by the name they're shown by, from their join's
         signed `{kind, id}`: the owner marked, and a second join by the same
@@ -2535,7 +2558,7 @@ class Talker:
         h = self.holding.get(key)
         if h is None:
             h = self.holding[key] = {
-                "who": who, "name": name, "parts": [], "asides": [], "pushed": False, "at": self.now(), "began": at,
+                "who": who, "name": name, "parts": [], "asides": [], "pushed": False, "noted": False, "at": self.now(), "began": at,
             }
             h["task"] = asyncio.ensure_future(self.settle(key))
         h["parts"].append(text)
@@ -2545,6 +2568,8 @@ class Talker:
             asyncio.ensure_future(self.guess(h, self.last_said))
         # Push-to-ask counts for the turn if it was held for any line of it.
         h["pushed"] = h["pushed"] or self.gate.pushed(key)
+        # So does the note key (#2257), over push-to-ask: it's a note.
+        h["noted"] = h["noted"] or self.gate.noting(key)
         return h["task"]
 
     async def guess(self, h, before):
@@ -2614,12 +2639,13 @@ class Talker:
             "resumed": None,
         }
         try:
-            if not aside and await self.goes_on(before, text):
+            # A note is never more of a hand-off (#2257).
+            if not aside and not h["noted"] and await self.goes_on(before, text):
                 seq = before["seq"].result()
                 if await self.add_to(seq, h["who"], h["name"], text):
                     now["seq"].set_result(seq)
                     return
-            await self.heard(h["who"], h["name"], text, h["pushed"], h["began"], aside, released=now)
+            await self.heard(h["who"], h["name"], text, h["pushed"], h["began"], aside, released=now, noted=h["noted"])
         finally:
             if not now["seq"].done():
                 now["seq"].set_result(None)
@@ -2670,19 +2696,30 @@ class Talker:
                 a["said"] += " " + text
         return True
 
-    async def heard(self, who, name, text, pushed=False, at=None, aside=None, released=None):
+    async def heard(self, who, name, text, pushed=False, at=None, aside=None, released=None, noted=False):
         """A person's turn, as the transcriber wrote it: started at `at`
         (ms since the epoch), when it's known, so a follow-up counts from
         there (#2058). An aside (`aside`, the transcriber's, or `Gate.away`)
         is answered only when it names the talker or is pushed: one on a
         call alone with it, or in a follow-up's window, is in the call so
         far, marked, and left (#2149). `released`: the turn as `settle` let
-        it go, told its hand-off's seq."""
+        it go, told its hand-off's seq. `noted`: said while they held the
+        note key (#2257), so the whole turn is a note: logged to the guided
+        session's step, never answered or handed on."""
         self.gate.met(name)
         self.last_said = None
         n = len(self.talk)
         self.talk.append((False, text))
         began = None if at is None else self.now() - max(0.0, (now_ms() - at) / 1000)
+        if noted:
+            self.window.add(f"{self.label(who, name)} (a note)", text)
+            if self.guiding():
+                # "Note: …" said while holding it is one note, not "Note: …".
+                word, rest = step_word(text, self.names_said()) or (None, "")
+                await self.step(who, name, ("note", rest if word == "note" else text.strip()), text, at or now_ms())
+            else:
+                log("a note with no guided session: not answered")
+            return
         # A step word or a note, from anyone, said to the call or not
         # (#2242): it moves the guided session, never a hand-off.
         step = step_word(text, self.names_said()) if self.guiding() else None
@@ -3429,6 +3466,14 @@ def _tests():
     assert g.check("b", "what's the plan") == "push", "just after letting go"
     clock[0] += 1
     assert g.check("b", "what's the plan") is None
+    # The note key (#2257) is held on its own, with the same grace.
+    g.note("b", "down")
+    assert g.noting("b") and not g.pushed("b") and not g.noting("a")
+    g.note("b", "up")
+    clock[0] += 1
+    assert g.noting("b"), "just after letting go"
+    clock[0] += 1
+    assert not g.noting("b") and not g.notes
     assert near("chief", "chiefs") and not near("chief", "thief s") and not near("cos", "cot")
     # A line said by name to someone else on the call isn't for it (#2031).
     g = Gate(["Chief of staff", "Chief of staff", "Chief"], now=lambda: clock[0])
@@ -5222,6 +5267,21 @@ def _turn_tests():
             await turn
             assert t.llm.prompts[-1].endswith(f"[push-to-ask]\n\n{REPLY_FORM}"), t.llm.prompts[-1]
 
+            # The note key held for any line of the turn makes all of it a
+            # note (#2257), over push-to-ask: never answered.
+            n = len(t.llm.prompts)
+            t.gate.ptt("acc_a", "down")
+            turn = line("Chief, what's the plan?")
+            t.gate.note("acc_a", "down")
+            line("this modal is odd")
+            t.gate.note("acc_a", "up")
+            t.gate.ptt("acc_a", "up")
+            await tick(5.0)
+            await turn
+            assert len(t.llm.prompts) == n, "a note: no answer"
+            assert t.window.lines[-1] == 'Aaron (your owner) (a note): "Chief, what\'s the plan? this modal is odd"', t.window.lines[-1]
+            await tick(2.0)
+
             # A held turn's follow-up counts from its first line's start
             # (#2058): begun inside the window, which ended while they
             # talked on.
@@ -5702,6 +5762,25 @@ def _guided_tests():
         assert not items(out) and not t.llm.prompts, "silent, and no LLM call"
         assert not any(m.get("type") == "talker.act" for m in out), "never handed on"
 
+        # Said while holding the note key (#2257): the whole turn is the
+        # note, a question or a step word too, named or not; "Note: …"
+        # loses its "Note". Nothing said, no LLM call, never handed on.
+        for said, note in [
+            ("Chief, where are we? This modal is odd.", "Chief, where are we? This modal is odd."),
+            ("Next.", "Next."),
+            ("Note: slow.", "slow."),
+        ]:
+            t, out = talker()
+            await t.heard(jake, "Jake", said, pushed=True, at=1_750, noted=True)
+            assert moves(out) == [{"op": "log", "step": "a2", "kind": "note", "text": note,
+                                   "key": "acc_j:1750:note", "at": 1_750, "speaker": said_jake}], moves(out)
+            assert not items(out) and not t.llm.prompts and t.guided["current"] == "a2"
+            assert not any(m.get("type") == "talker.act" for m in out)
+        # With no guided session on, it's left unanswered.
+        t, out = talker(g={**session(), "ended_at": 9})
+        await t.heard(jake, "Jake", "Chief, what's the plan?", noted=True)
+        assert not moves(out) and not items(out) and not t.llm.prompts
+
         # A snag marks the step, with what happened, and says nothing.
         t, out = talker()
         await t.heard(jake, "Jake", "Snag, a modal came up first.", at=1_800)
@@ -5791,6 +5870,9 @@ def _guided_tests():
         assert items(out) == [GUIDED_FAILED]
         t, out = talker(fail=True)
         await t.heard(jake, "Jake", "Note: slow.")
+        assert items(out) == [NOTE_FAILED]
+        t, out = talker(fail=True)
+        await t.heard(jake, "Jake", "It's slow.", noted=True)
         assert items(out) == [NOTE_FAILED]
 
         # No guided session, or one that ended: "next" is a turn like any.

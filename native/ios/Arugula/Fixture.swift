@@ -8,8 +8,10 @@
 // heading on an iPhone's bar, paged as Home in a team's project, with the
 // bell's count (Arugula #2114); `more` is an iPhone's More sheet over it;
 // `call` is the chief of staff's call bar off and on the call, and Home's
-// talk button (Arugula #2177); `rooms` is Chat's rooms list whose DM's call
-// fills two seconds in, its call alone changing (Arugula #2216);
+// talk button (Arugula #2177), and a thread's call with a guided session on
+// it, one step passed and one skipped (Arugula #2256); `rooms` is Chat's
+// rooms list whose DM's call fills two seconds in, its call alone changing
+// (Arugula #2216);
 // `callrows` is a DM with an ended call and a live one, each its own row
 // (Arugula #2251).
 
@@ -182,6 +184,22 @@ struct FixtureScreen: View {
 }
 
 private struct FixtureCall: View {
+    /// A guided session four minutes in: a1 passed, a2 skipped, on a3.
+    static var guided: String {
+        let start = Int(Date().timeIntervalSince1970 * 1000) - 247_000
+        return """
+        {"id":"gds_fixture","room":"room_dm","title":"Onboarding rehearsal · run 2","current":"a3","started_at":\(start),"rev":4,
+         "runner":{"kind":"chief_of_staff","name":"Chief"},"findings":{},"started_by":{"kind":"account","id":"fixture"},
+         "steps":[
+          {"id":"a1","title":"Install the app","see":"It opens on sign-in.","state":"passed"},
+          {"id":"a2","title":"Sign in with GitHub","see":"One click, then back in the app.","state":"skipped"},
+          {"id":"a3","title":"Open **app.arugula.io** on the phone","see":"This machine, and the waiting prompt as a card.","snag_if":"Offline, or no card.","budget":120},
+          {"id":"a4","title":"Answer it on the phone","see":"The pane on the machine moves on."}],
+         "log":[{"seq":1,"at":\(start),"step":"a1","kind":"started","by":{"kind":"account","id":"fixture","name":"Sam"}},
+                {"seq":2,"at":\(start + 200_000),"step":"a3","kind":"moved","by":{"kind":"account","id":"fixture","name":"Sam"}}]}
+        """
+    }
+
     @StateObject private var off = ChiefCall(makeRoom: { _ in FixtureCallRoom() }, makeSystem: { (PlainAudioSystem(), false) })
     @StateObject private var on = ChiefCall(makeRoom: { _ in FixtureCallRoom() }, makeSystem: { (PlainAudioSystem(), false) })
     @StateObject private var thread = ChiefCall(makeRoom: { _ in FixtureCallRoom() }, makeSystem: { (PlainAudioSystem(), false) })
@@ -205,7 +223,12 @@ private struct FixtureCall: View {
                         RoomCallButton(control: control, room: dm, call: off)
                     }
                     .padding(.horizontal)
-                    RoomCallBar(room: dm, call: thread)
+                    RoomCallBar(room: dm, call: thread, guide: GuidedSource(live: LiveChat(control: control)) {
+                        GuidedWatch(room: dm.id) { method, _, _ in
+                            guard method == "GET" else { throw GuidedRefused(status: 503, words: "A fixture: moves go nowhere") }
+                            return Data(Self.guided.utf8)
+                        }
+                    })
                 }
             }
         }

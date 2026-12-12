@@ -5,7 +5,9 @@
 // its mark (skipped ones stay, and come back at the end), the current step
 // big (what to do, what you should see, what's a snag, its time against
 // its budget), Passed, Snag and Skip with a free-form note, the newest of
-// the log, and End session. Everyone on the call sees the same step: a
+// the log, and End session. With a character on the call, Hold to note
+// (or hold `n`): what you say while holding is a note on the step, logged
+// by its talker with nothing said (Arugula #2257). Everyone on the call sees the same step: a
 // move by anyone, a tap here or a talker's step word, reaches every page
 // (./guided). Starting one is "Guide…" in the bar: one of the project's
 // Docs and its section, or the steps an earlier one left.
@@ -15,7 +17,7 @@ import { control } from "../controls";
 import { projectDocs } from "../docs/store";
 import { Button } from "../kit/button";
 import { TextField } from "../kit/field";
-import { useBinding } from "../keys";
+import { os, useBinding } from "../keys";
 import type { GuidedMove, GuidedSession } from "../proto";
 import { useSubscribe } from "../ui/hooks";
 import { usePlatformApi } from "../platform-api";
@@ -24,6 +26,7 @@ import { chat } from "../chat-store";
 import { ChatMarkdown } from "./chat-markdown";
 import "./threads.css";
 import { guidedOf, moveGuided, startGuided, subscribeGuided, watchGuided } from "./guided";
+import { setNoting } from "./call";
 import { atEnd, budgetWords, cardWords, clockOf, clockWords, entryWords, onStepFor, placeOf, plainWords, saidBy, shownLog, STATE_MARK, stillToRun, tallyWords } from "./guided-words.ts";
 
 /** How many of the log's newest lines the pane shows. */
@@ -119,8 +122,10 @@ export function GuidedStartButton({ room, act }: { room: string; act: (run: () =
 }
 
 /** The call bar's guided session: its line, and the pane under it. Shows
- * the running one, or one that ended while this page watched it. */
-export function CallGuided({ room, docked, on }: { room: string; docked: boolean; on: boolean }) {
+ * the running one, or one that ended while this page watched it. `note`:
+ * whether you hold the note key, or null when there's no talker to log
+ * what's said (no character on the call, or the transcript paused). */
+export function CallGuided({ room, docked, on, note = null }: { room: string; docked: boolean; on: boolean; note?: boolean | null }) {
   const { session, error } = useGuided(room);
   const [seen, setSeen] = useState<string | null>(null);
   const running = !!session && !session.ended_at;
@@ -129,10 +134,31 @@ export function CallGuided({ room, docked, on }: { room: string; docked: boolean
   }, [running, session?.id]);
   if (!session) return null;
   if (!running) return seen === session.id ? <GuidedEnded room={room} s={session} close={() => setSeen(null)} /> : null;
-  return <GuidedRunning room={room} s={session} docked={docked} on={on} error={error} />;
+  return <GuidedRunning room={room} s={session} docked={docked} on={on} noting={on ? note : null} error={error} />;
 }
 
-function GuidedRunning({ room, s, docked, on, error }: { room: string; s: GuidedSession; docked: boolean; on: boolean; error: string }) {
+/** The note key's own key, as `key:n` names it: let go of, it's up. */
+const NOTE_KEY = control("chat.guided-note").keys[os][0]?.replace(/^key:/, "");
+
+/** Hold to note (Arugula #2257): down while `note` is offered, by the key
+ * too; up when it's let go, the window loses focus, or it goes. */
+function useNoteKey(offered: boolean) {
+  useBinding(offered ? { ...control("chat.guided-note"), run: (e) => !e.repeat && void setNoting(true) } : null, [offered]);
+  useEffect(() => {
+    if (!offered) return;
+    const up = (e: KeyboardEvent) => e.key.toLowerCase() === NOTE_KEY && void setNoting(false);
+    const away = () => void setNoting(false);
+    window.addEventListener("keyup", up, true);
+    window.addEventListener("blur", away);
+    return () => {
+      window.removeEventListener("keyup", up, true);
+      window.removeEventListener("blur", away);
+      away();
+    };
+  }, [offered]);
+}
+
+function GuidedRunning({ room, s, docked, on, noting, error }: { room: string; s: GuidedSession; docked: boolean; on: boolean; noting: boolean | null; error: string }) {
   const now = useNow(true);
   const [open, setOpenState] = useState(opened.get(room) ?? !docked);
   const setOpen = (v: boolean) => (opened.set(room, v), setOpenState(v));
@@ -162,6 +188,7 @@ function GuidedRunning({ room, s, docked, on, error }: { room: string; s: Guided
   };
   useBinding(on ? { ...control("chat.guided-next"), run: next } : null, [on, s.id, s.current]);
   useBinding(on ? { ...control("chat.guided-back"), run: back } : null, [on, s.id, s.current]);
+  useNoteKey(noting !== null);
   const first = s.steps[0]?.id === s.current;
   const end = atEnd(s);
   const left = stillToRun(s);
@@ -193,6 +220,23 @@ function GuidedRunning({ room, s, docked, on, error }: { room: string; s: Guided
           <Button kind="primary" keys="." disabled={!on || !s.current} data-guided-next onClick={next}>
             Next
           </Button>
+          {noting !== null && (
+            <Button
+              kind={noting ? "primary" : "plain"}
+              keys={NOTE_KEY}
+              aria-pressed={noting}
+              title="While you hold it, what you say is a note on this step: logged, with nothing said back"
+              data-guided-hold-note={noting ? "held" : "up"}
+              onPointerDown={(e) => (e.currentTarget.setPointerCapture(e.pointerId), void setNoting(true))}
+              onPointerUp={() => void setNoting(false)}
+              onPointerLeave={() => noting && void setNoting(false)}
+              onKeyDown={(e) => (e.key === " " || e.key === "Enter") && !e.repeat && (e.preventDefault(), void setNoting(true))}
+              onKeyUp={(e) => (e.key === " " || e.key === "Enter") && (e.preventDefault(), void setNoting(false))}
+              onBlur={() => noting && void setNoting(false)}
+            >
+              {noting ? "Noting…" : "Hold to note"}
+            </Button>
+          )}
           <Button aria-expanded={open} data-guided-toggle onClick={() => setOpen(!open)}>
             {open ? "Hide steps" : "Steps"}
           </Button>

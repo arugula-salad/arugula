@@ -20,10 +20,12 @@ const whose = (p: RemoteParticipant): { kind?: string; id?: string } => {
 
 /** Push-to-ask packets heard (Arugula #2002), by whom. */
 const asks: string[] = [];
+/** The note key's packets heard (Arugula #2257), by whom. */
+const notes: string[] = [];
 
 room.on(RoomEvent.DataReceived, (data, from, _kind, topic) => {
-  if (topic === "ptt" && from && whose(from).kind === "account") {
-    asks.push(`${from.name}:${JSON.parse(new TextDecoder().decode(data)).state}`);
+  if ((topic === "ptt" || topic === "call.note") && from && whose(from).kind === "account") {
+    (topic === "ptt" ? asks : notes).push(`${from.name}:${JSON.parse(new TextDecoder().decode(data)).state}`);
     return;
   }
   if (topic !== "transcript.control" || !from || whose(from).kind !== "account") return;
@@ -38,6 +40,7 @@ declare global {
       say(account: string, text: string): Promise<void>;
       paused(): string;
       asks(): string[];
+      notes(): string[];
       connect(url: string, token: string): Promise<void>;
       leave(): Promise<void>;
       speak(): Promise<void>;
@@ -63,6 +66,7 @@ window.__transcriber = {
   },
   paused: () => room.localParticipant.attributes.paused_by ?? "",
   asks: () => [...asks],
+  notes: () => [...notes],
   /** Join as something else, a character's talker: no attributes of its own. */
   connect: (url, token) => room.connect(url, token),
   leave: () => room.disconnect(),

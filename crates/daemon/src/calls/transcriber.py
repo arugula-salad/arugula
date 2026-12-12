@@ -84,8 +84,9 @@ holds their lines until they've been quiet a while (`Talker.hear_line`,
 #2059), longer when `dangling` or LiveKit's text turn model
 (`livekit-plugins-turn-detector`, loaded as the first talker comes on,
 #2068) says they're mid-thought. Push-to-ask is a person's data packet on
-`ptt`. While transcription is paused, the talker hears nothing either: the call so far
-that it keeps (#2007) only says there was a pause.
+`ptt`, and the note key (#2257) one on `call.note`. While transcription is
+paused, the talker hears nothing either: the call so far that it keeps
+(#2007) only says there was a pause.
 """
 
 import asyncio
@@ -587,18 +588,19 @@ class Transcriber:
         )
 
     def on_data(self, pkt: rtc.DataPacket):
-        if not pkt.participant or pkt.topic not in (CONTROL_TOPIC, talking.PTT_TOPIC):
+        if not pkt.participant or pkt.topic not in (CONTROL_TOPIC, talking.PTT_TOPIC, talking.NOTE_TOPIC):
             return
         by = whose(pkt.participant)
-        if by["kind"] != "account":  # only a person pauses, or asks
+        if by["kind"] != "account":  # only a person pauses, asks or notes
             return
-        if pkt.topic == talking.PTT_TOPIC:
+        if pkt.topic in (talking.PTT_TOPIC, talking.NOTE_TOPIC):
             try:
                 state = json.loads(pkt.data).get("state")
             except (ValueError, AttributeError):
                 return
             if self.talker and not self.paused:
-                self.talker.ptt(by["id"], state)
+                held = self.talker.ptt if pkt.topic == talking.PTT_TOPIC else self.talker.note
+                held(by["id"], state)
             return
         try:
             pause = bool(json.loads(pkt.data)["pause"])
@@ -1170,6 +1172,31 @@ def _tests():
     assert far(usual, {"level_db": -40.0}, 6.0, " Honey, where are the keys? By the door.")
     assert not far(usual, {"level_db": -40.0}, 6.0, said_long), "long: an aside"
     assert aside(usual, {"level_db": -40.0})
+    # A person's push-to-ask and note key (#2257) reach the talker, each as
+    # its own; a character's never do, nor either while paused.
+    class Join:
+        def __init__(self, kind):
+            self.metadata = json.dumps({"kind": kind, "id": f"{kind}_1"})
+
+    class Pkt:
+        def __init__(self, topic, state, kind="account"):
+            self.participant, self.topic, self.data = Join(kind), topic, json.dumps({"state": state}).encode()
+
+    class Heard:
+        def __init__(self):
+            self.got = []
+            self.ptt = lambda who, state: self.got.append(("ptt", who, state))
+            self.note = lambda who, state: self.got.append(("note", who, state))
+
+    w = Transcriber.__new__(Transcriber)
+    w.talker, w.paused = Heard(), None
+    for pkt in [Pkt("call.note", "down"), Pkt("ptt", "down"), Pkt("call.note", "down", "character"), Pkt("other", "up")]:
+        w.on_data(pkt)
+    assert w.talker.got == [("note", "account_1", "down"), ("ptt", "account_1", "down")], w.talker.got
+    w.paused = {"name": "Jake"}
+    w.on_data(Pkt("call.note", "up"))
+    assert len(w.talker.got) == 2, "paused: not heard"
+
     # Its level as it's said is the level `measure` gives once it's over:
     # with numpy itself, not `talker.py test`'s stub.
     if not hasattr(np, "__version__"):

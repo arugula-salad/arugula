@@ -4,6 +4,9 @@
 // room, a call bar under it says who's on, with Mute, Hold to ask and Leave.
 // A thread's call (Arugula #2228): its 📞 in the thread's toolbar, and while
 // you're on it a bar over the composer with who's on, Mute and Leave.
+// On either call, a guided session running on it shows under who's on: its
+// step, one clock, Back and Next, Passed and Snag (Arugula #2256,
+// ./GuidedBar.swift).
 
 import SwiftUI
 
@@ -93,6 +96,8 @@ struct ChiefCallBar: View {
     let control: Control
     let project: String
     @ObservedObject var call: ChiefCall
+    /// The staff room's guided session, once the room is known.
+    var guide: GuidedSource?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -119,6 +124,13 @@ struct ChiefCallBar: View {
     }
 
     private var on: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            onCall
+            if let guide { GuidedBar(guide, on: call.phase == .on) }
+        }
+    }
+
+    private var onCall: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Circle().fill(call.phase == .on ? Palette.ok : Palette.warn).frame(width: 7, height: 7)
@@ -235,6 +247,8 @@ struct RoomCallButton: View {
 struct RoomCallBar: View {
     let room: ChatRoom
     @ObservedObject var call: ChiefCall
+    /// The room's guided session.
+    var guide: GuidedSource?
 
     var body: some View {
         if call.roomID == room.id, call.isOn || ended != nil {
@@ -264,6 +278,13 @@ struct RoomCallBar: View {
     }
 
     private var on: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            onCall
+            if let guide { GuidedBar(guide, on: call.phase == .on) }
+        }
+    }
+
+    private var onCall: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Circle().fill(call.phase == .on ? Palette.ok : Palette.warn).frame(width: 7, height: 7)

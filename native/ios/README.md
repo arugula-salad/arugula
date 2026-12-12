@@ -225,11 +225,25 @@ with no screen to start from (#2178).
   room reads its row again (`ChatRoomView.reread`). `ChatRoom`'s `==`
   compares what a row shows, not only its id, so a change to its call
   alone redraws; Chat picks a room by its id.
+- **A guided session on the call** (#2256, the web's #2241): both call
+  bars show the one running on the room's call (`Arugula/GuidedBar.swift`):
+  the step's id and title, one clock, Back and Next, and under a tap on
+  the step, Passed, Snag and Skip for now with a note, every step's mark,
+  and the skipped and unrun steps offered again at the end.
+  `Arugula/GuidedRead.swift` reads and moves it as the web's
+  `shared/chat/guided.ts` does: `GET /api/chat/rooms/{room}/guided`, again
+  with `?after=` on the stream's `guided {room, id, rev}`, and each move
+  with its own key (`from` on Next and Back). While the bar shows,
+  `LiveChat.keep` holds its room in `/api/chat/live/open`'s `more`, so the
+  stream carries its events. A control without guided routes (a bare 404
+  or a 405) shows nothing. Starting one is the desktop's and the web's.
+  `PushTests/guided.swift` checks it.
 - **Tests:** `ArugulaTests`, a unit test target in the scheme, covers the
   call model, the intent's press and the CallKit provider with fakes for
   LiveKit and CallKit.
   `xcodebuild test -scheme Arugula -only-testing:ArugulaTests` runs them
-  on a simulator. `-fixture call` draws the bar off and on a call.
+  on a simulator. `-fixture call` draws the bar off and on a call, and a
+  thread's with a guided session on it.
   CallKit, the lock screen and real audio need a phone.
 
 ## Acknowledgements
