@@ -140,9 +140,9 @@ fn every_tool_a_recipe_names_is_granted() {
 /// taking the zone (#1957), requests from a call (#2006), and what its
 /// talker couldn't handle live, posted to the call's thread (#2036), which
 /// the call heard only "One sec." of (#2058), and all of its reply
-/// spoken, every option read out (#2126), and one post per asking pane
-/// (#2167), and a request for after the call, never done during it
-/// (#2239).
+/// spoken, every option read out (#2126), one post per asking pane
+/// (#2167), `leave_call` when the call asks to hang up (#2230), and a
+/// request for after the call, never done during it (#2239).
 #[test]
 fn cos_prompt_is_unchanged() {
     use sha2::{Digest, Sha256};
