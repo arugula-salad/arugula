@@ -4701,6 +4701,11 @@ ended_at?: number, runner: GuidedRunner, findings: GuidedFindings,
  */
 recording?: GuidedRecording, 
 /**
+ * The earlier guided session this one is the next run of
+ * ([`GuidedStart::continues`]).
+ */
+continues?: string, 
+/**
  * Who started it.
  */
 started_by: GuidedBy, 
@@ -4742,7 +4747,15 @@ title?: string,
 /**
  * Who runs it. Default: the starter's chief of staff.
  */
-runner: GuidedRunner, findings: GuidedFindings, };
+runner: GuidedRunner, findings: GuidedFindings, 
+/**
+ * The next run of an earlier guided session that ended (`gds_…`, one
+ * whose room the starter reads), instead of `doc` or `steps`: its
+ * script and steps are copied with their states, as context, and it
+ * starts at the first step still open or skipped. Its title, runner
+ * and findings are the earlier one's unless given.
+ */
+continues?: string, };
 
 /**
  * One step of a guided session's script.
@@ -4765,6 +4778,12 @@ see: string,
  * What counts as a snag. Markdown; empty when the script doesn't say.
  */
 snag_if: string, 
+/**
+ * How long it should take, in seconds: the script's Budget, Time or
+ * Min column (or a list item's `Budget:` line). None when it doesn't
+ * say. A step over its budget is a snag even if nothing went wrong.
+ */
+budget?: number, 
 /**
  * The heading it's under in the script ("Step (a): own conversation
  * in a pane"), when it's under one.

@@ -7,7 +7,7 @@
 //! work out of a project (`project_split`, Arugula #973), runs (`start_run`, `read_run`, M216), deploys
 //! (`plan_deploy`, `read_deploy`, M252) and agent sessions
 //! (`session_start`, `session_reply`, `session_stop`, aru-121; `read_session`, Fleet 5),
-//! guided sessions on a call (`guide`, Arugula #2240),
+//! guided sessions on a call (`guided_session`, Arugula #2240),
 //! with `list`'s kinds `cloud_workspaces`, `cloud_agents`, `linked_repos`,
 //! `threads` and `sessions`.
 //!

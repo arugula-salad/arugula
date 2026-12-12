@@ -1,4 +1,4 @@
-//! `guide` (Arugula #2240): a guided session on a room's call, for the
+//! `guided_session` (Arugula #2240): a guided session on a room's call, for the
 //! chief of staff and a board's lead. A script (a Doc section's
 //! checklist, or an interview guide) with its steps, a clock, each step's
 //! state and a log, kept by control ([`arugula_control_wire::guided`]), so
@@ -31,15 +31,15 @@ use crate::{
     mcp::tools::{Call, Kind, Out, done, parse},
 };
 
-pub(crate) const TOOL: &str = "guide";
+pub(crate) const TOOL: &str = "guided_session";
 
 pub(crate) const DESCRIPTION: &str = "Run a guided session on a room's call in Arugula cloud, as your person's agent on this machine: a script someone runs through out loud (a user-acceptance checklist, an interview guide), with its steps, a clock that starts with it, each step passed, snagged, skipped or open, and a log of notes, snags, questions and answers, each at its time. Its steps come from a Doc's section: a table with a Do column and a You should see or Snag if column, else the section's list items. A room has one running at a time. room is a room's id, an issue's or board's id (its thread), or staff. Read needs your person's threads.read grant over the room; start and move need threads.post.";
 
-/// `guide`'s kinds.
+/// `guided_session`'s kinds.
 pub(crate) const KINDS: &[Kind] = &[
     Kind {
         name: "start",
-        description: "Start one on room's call from doc's section (its id, s2, or its heading), with who runs it (chief_of_staff, the default, or lead with its board) and where findings go (an issue and a board). Its clock starts now. Refused while the room has one running.",
+        description: "Start one on room's call from doc's section (its id, s2, or its heading), with who runs it (chief_of_staff, the default, or lead with its board) and where findings go (an issue and a board). Or continues: the next run of one that ended (gds_…), from its first step still open or skipped. Its clock starts now. Refused while the room has one running.",
         schema: schema_for_type::<StartArgs>,
         flag: None,
     },
@@ -62,10 +62,16 @@ pub struct StartArgs {
     /// The room whose call it's on: a room's id, an issue's or board's id
     /// (its thread), or staff.
     pub room: String,
-    /// The Doc, pdc_….
-    pub doc: String,
+    /// The Doc, pdc_…. Not with continues.
+    #[serde(default)]
+    pub doc: Option<String>,
     /// The Doc's section: its id (s2) or its heading.
-    pub section: String,
+    #[serde(default)]
+    pub section: Option<String>,
+    /// Or the next run of a guided session that ended, gds_…: its steps
+    /// and their states, from the first still open or skipped.
+    #[serde(default)]
+    pub continues: Option<String>,
     /// The Doc's project, prj_…. Default: the room's.
     #[serde(default)]
     pub project: Option<String>,
@@ -166,10 +172,14 @@ async fn start(c: &Call<'_>, a: StartArgs) -> Out {
         (Some(RunnerArg::Lead), None) => return Err("a lead runs it for its board: give board (brd_…)".into()),
         _ => GuidedRunner::default(),
     };
+    if a.continues.is_none() && (a.doc.is_none() || a.section.is_none()) {
+        return Err("start needs doc and section, or continues (an ended guided session's gds_…)".into());
+    }
     let body = GuidedStart {
-        doc: Some(a.doc),
+        doc: a.doc,
         project: a.project,
-        section: Some(a.section),
+        section: a.section,
+        continues: a.continues,
         title: a.title,
         runner,
         findings: GuidedFindings { issue: a.findings_issue, board: a.findings_board },
@@ -247,10 +257,10 @@ const LOG_LINES: usize = 20;
 /// and the log's newest `lines` lines.
 fn view(s: &GuidedSession, now: u64, lines: usize) -> String {
     let mut out = vec![];
-    let clock = clock(s.ended_at.unwrap_or(now).saturating_sub(s.started_at));
+    let on = clock(s.ended_at.unwrap_or(now).saturating_sub(s.started_at));
     let ended = match s.ended_at {
-        Some(_) => format!(", ended at {clock}"),
-        None => format!(", {clock} on the clock"),
+        Some(_) => format!(", ended at {on}"),
+        None => format!(", {on} on the clock"),
     };
     out.push(format!("{} ({}, run by {}{ended})", s.title, s.id, runner_name(&s.runner)));
     match s.current_step() {
@@ -262,6 +272,9 @@ fn view(s: &GuidedSession, now: u64, lines: usize) -> String {
             }
             if !st.snag_if.is_empty() {
                 out.push(format!("  Snag if: {}", st.snag_if));
+            }
+            if let Some(b) = st.budget {
+                out.push(format!("  Budget: {}", clock(b * 1000)));
             }
         }
         None if s.ended_at.is_none() => out.push("Every step is past: end it, or go back to one.".into()),
@@ -355,6 +368,7 @@ mod tests {
             ..Default::default()
         };
         s.steps[0].state = StepState::Passed;
+        s.steps[1].budget = Some(90);
         s.log.push(GuidedEntry {
             seq: 2,
             at: 76_000,
@@ -377,6 +391,7 @@ mod tests {
 Now: step 2 of 3, a2: Open it
   You should see: One question
   Snag if: A hang
+  Budget: 1:30
 Next: a3: Look
 Steps: 1 passed (a1); 2 open (a2, a3)
 Log (1 of 1):

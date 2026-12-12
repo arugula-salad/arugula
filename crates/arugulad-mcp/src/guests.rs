@@ -124,7 +124,7 @@ pub const OWNERS: &[Entry] = &[
     // Takes the owner's character off a call, or ends it for them (Arugula #2230).
     ("leave_call", None),
     // As the owner, in a room's call (Arugula #2240).
-    ("guide", None),
+    ("guided_session", None),
 ];
 
 /// Arguments that take a tab's tool past the tab, by tool (`*`: any):

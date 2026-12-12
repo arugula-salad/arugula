@@ -132,6 +132,11 @@ pub struct GuidedSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub recording: Option<GuidedRecording>,
+    /// The earlier guided session this one is the next run of
+    /// ([`GuidedStart::continues`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub continues: Option<String>,
     /// Who started it.
     pub started_by: GuidedBy,
     /// One more for each change: a page with this `rev` has it all.
@@ -199,6 +204,12 @@ pub struct GuidedStep {
     /// What counts as a snag. Markdown; empty when the script doesn't say.
     #[serde(default)]
     pub snag_if: String,
+    /// How long it should take, in seconds: the script's Budget, Time or
+    /// Min column (or a list item's `Budget:` line). None when it doesn't
+    /// say. A step over its budget is a snag even if nothing went wrong.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub budget: Option<u64>,
     /// The heading it's under in the script ("Step (a): own conversation
     /// in a pane"), when it's under one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -420,6 +431,14 @@ pub struct GuidedStart {
     pub runner: GuidedRunner,
     #[serde(default)]
     pub findings: GuidedFindings,
+    /// The next run of an earlier guided session that ended (`gds_…`, one
+    /// whose room the starter reads), instead of `doc` or `steps`: its
+    /// script and steps are copied with their states, as context, and it
+    /// starts at the first step still open or skipped. Its title, runner
+    /// and findings are the earlier one's unless given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub continues: Option<String>,
 }
 
 /// `POST` [`chat_room_guided_moves`]: one move.
@@ -555,12 +574,22 @@ enum Col {
     Do,
     See,
     Snag,
+    /// A budget, and the unit a bare number in it is in, in seconds.
+    Budget(u64),
 }
 
 fn col_of(header: &str) -> Option<Col> {
     let h = plain(header).to_lowercase();
     let h = h.trim_end_matches(['?', ':', '.']).trim();
+    // `Budget (s)`, `Time (min)`: the unit a bare number is in.
+    let (h, unit) = match h.split_once('(') {
+        Some((base, unit)) => (base.trim(), unit_secs(unit.trim_end_matches(')').trim())),
+        None => (h, None),
+    };
     match h {
+        "budget" | "time" | "time budget" | "clock" => Some(Col::Budget(unit.unwrap_or(60))),
+        "min" | "mins" | "minutes" => Some(Col::Budget(60)),
+        "sec" | "secs" | "seconds" => Some(Col::Budget(1)),
         "#" | "id" | "no" | "n" | "step #" | "step" => Some(Col::Id),
         "do" | "what" | "what to do" | "task" | "action" | "try" | "question" | "ask" | "prompt" => Some(Col::Do),
         "you should see" | "should see" | "see" | "expect" | "expected" | "you see" | "listen for" => Some(Col::See),
@@ -594,6 +623,10 @@ fn tables(lines: &[&str]) -> Vec<GuidedStep> {
         }
         let cols: Vec<Option<Col>> = cells(line).iter().map(|c| col_of(c)).collect();
         let at = |want: Col| cols.iter().position(|c| *c == Some(want));
+        let budget = cols.iter().enumerate().find_map(|(i, c)| match c {
+            Some(Col::Budget(unit)) => Some((i, *unit)),
+            _ => None,
+        });
         // A "Step" header names what to do when nothing else does.
         let (id, todo) = match (at(Col::Id), at(Col::Do)) {
             (Some(id), None) if plain(cells(line)[id].as_str()).eq_ignore_ascii_case("step") => (None, Some(id)),
@@ -614,6 +647,7 @@ fn tables(lines: &[&str]) -> Vec<GuidedStep> {
                         title: cut(&title, STEP_TEXT_MAX),
                         see: cut(&cell(see), STEP_TEXT_MAX),
                         snag_if: cut(&cell(snag), STEP_TEXT_MAX),
+                        budget: budget.and_then(|(c, unit)| duration(&cell(Some(c)), unit)),
                         group: group.as_deref().map(|g| cut(g, STEP_TEXT_MAX)),
                         ..Default::default()
                     });
@@ -655,12 +689,55 @@ fn list(lines: &[&str]) -> Vec<GuidedStep> {
                     step.see = cut(see, STEP_TEXT_MAX);
                 } else if let Some(snag) = labelled(text, &["snag if", "snag", "fails if"]) {
                     step.snag_if = cut(snag, STEP_TEXT_MAX);
+                } else if let Some(budget) = labelled(text, &["budget", "time"]) {
+                    step.budget = duration(budget, 60);
                 }
             }
             None => {}
         }
     }
     out
+}
+
+/// The seconds in one of a time's units: `s`, `min`, `h` and their
+/// longer words.
+fn unit_secs(unit: &str) -> Option<u64> {
+    match unit {
+        "s" | "sec" | "secs" | "second" | "seconds" => Some(1),
+        "m" | "min" | "mins" | "minute" | "minutes" => Some(60),
+        "h" | "hr" | "hrs" | "hour" | "hours" => Some(3600),
+        _ => None,
+    }
+}
+
+/// A budget's seconds: `2 min`, `90 s`, `1 min 30 s`, `1:30` (m:ss), or a
+/// bare number in `unit` seconds, with Markdown and `≤`, `<` or `~` before
+/// it ignored. None for anything else, or nothing.
+fn duration(text: &str, unit: u64) -> Option<u64> {
+    let t = plain(text).to_lowercase();
+    let t = t.trim_start_matches(['≤', '<', '=', '~', ' ']).trim();
+    if let Some((m, s)) = t.split_once(':') {
+        let (m, s): (u64, u64) = (m.trim().parse().ok()?, s.trim().parse().ok()?);
+        return (s < 60).then_some(m * 60 + s).filter(|&n| n > 0);
+    }
+    let mut total = 0f64;
+    let mut rest = t;
+    let mut any = false;
+    while !rest.is_empty() {
+        let n_end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(rest.len());
+        let n: f64 = rest[..n_end].parse().ok()?;
+        rest = rest[n_end..].trim_start();
+        let w_end = rest.find(|c: char| !c.is_alphabetic()).unwrap_or(rest.len());
+        let secs = match &rest[..w_end] {
+            "" => unit,
+            w => unit_secs(w)?,
+        };
+        total += n * secs as f64;
+        any = true;
+        rest = rest[w_end..].trim_start_matches([',', ' ']);
+    }
+    let secs = total.round() as u64;
+    (any && secs > 0).then_some(secs)
 }
 
 /// A Markdown heading's text.
@@ -786,6 +863,31 @@ mod tests {
         assert_eq!((steps[0].id.as_str(), steps[0].title.as_str()), ("z1", "Pipe | inside"));
         assert_eq!((steps[0].see.as_str(), steps[0].snag_if.as_str()), ("", "Never"));
         assert_eq!(steps[0].group.as_deref(), Some("Timing"));
+    }
+
+    /// A Budget, Time or Min column gives each step its budget, in
+    /// seconds, whatever unit it's written in.
+    #[test]
+    fn a_budget_column_is_each_steps_budget() {
+        let md = "\
+| # | Do | You should see | Budget |
+|---|---|---|---|
+| a1 | Download | The dmg | 2 min |
+| a2 | Open it | A window | **≤ 90 s** |
+| a3 | Look | Your work | 1:30 |
+| a4 | Wait | Nothing | 3 |
+| a5 | Go | Done | 1 min 30 s |
+| a6 | Skip | It | soon |
+";
+        let budgets: Vec<Option<u64>> = parse_steps(md).iter().map(|s| s.budget).collect();
+        assert_eq!(budgets, [Some(120), Some(90), Some(90), Some(180), Some(90), None]);
+        let md = "| # | Do | See | Budget (s) |\n|---|---|---|---|\n| a | x | y | 45 |\n";
+        assert_eq!(parse_steps(md)[0].budget, Some(45));
+        let md = "| # | Do | See | Min |\n|---|---|---|---|\n| a | x | y | 2 |\n";
+        assert_eq!(parse_steps(md)[0].budget, Some(120));
+        let md = "1. Ask it\n   - Budget: 5 min\n";
+        assert_eq!(parse_steps(md)[0].budget, Some(300));
+        assert_eq!(parse_steps(include_str!("../fixtures/guided-rehearsal-macos.md"))[0].budget, None);
     }
 
     /// An interview guide: its questions are a list, each with its own

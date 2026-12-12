@@ -603,6 +603,13 @@
     "GuidedSession": {
       "description": "A guided session as it is now.",
       "properties": {
+        "continues": {
+          "description": "The earlier guided session this one is the next run of\n([`GuidedStart::continues`]).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "current": {
           "description": "The current step's id. None once every step is past the last.",
           "type": [
@@ -714,6 +721,13 @@
     "GuidedStart": {
       "description": "`POST` [`chat_room_guided`]: start a guided session on the room's call.\nIts steps come from `doc`'s `section`, or are `steps`; one or the other.",
       "properties": {
+        "continues": {
+          "description": "The next run of an earlier guided session that ended (`gds_…`, one\nwhose room the starter reads), instead of `doc` or `steps`: its\nscript and steps are copied with their states, as context, and it\nstarts at the first step still open or skipped. Its title, runner\nand findings are the earlier one's unless given.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "doc": {
           "description": "The Doc, `pdc_…`.",
           "type": [
@@ -769,6 +783,15 @@
       "properties": {
         "at": {
           "description": "When its state last changed, in ms since the epoch. None while it's\nnever been marked.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "budget": {
+          "description": "How long it should take, in seconds: the script's Budget, Time or\nMin column (or a list item's `Budget:` line). None when it doesn't\nsay. A step over its budget is a snag even if nothing went wrong.",
           "format": "uint64",
           "minimum": 0,
           "type": [
