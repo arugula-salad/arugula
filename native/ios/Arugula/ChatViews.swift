@@ -194,7 +194,7 @@ struct ChatRoomView: View {
             if let problem {
                 Text(problem).font(Face.mono(12)).foregroundStyle(Palette.danger).padding(.horizontal)
             }
-            if !room.isStaff { RoomCallBar(room: room, call: call) }
+            if !room.isStaff { RoomCallBar(room: room, call: call, guide: GuidedSource(live: live, room: room.id, control: control)) }
             composer
         }
         .background(Palette.bg)
@@ -665,7 +665,10 @@ struct CodeBlock: View {
 /// new stream starts (its `hello`: anything could have been missed). A
 /// dropped stream is opened again; the room on screen is told to control, so
 /// nobody is pushed for what they're reading. `inbox` moves when the reader's
-/// Inbox count or items do (the one Inbox, Arugula #1434).
+/// Inbox count or items do (the one Inbox, Arugula #1434). `guided[room]` is
+/// the newest word on a room's guided session (Arugula #2256): control says
+/// it only to a stream that has the room open, so a call bar showing one
+/// keeps its room open (`keep`), as the web's `keepOpen` does.
 @MainActor
 final class LiveChat: ObservableObject {
     @Published private(set) var rooms = 0
@@ -675,6 +678,8 @@ final class LiveChat: ObservableObject {
     /// Moves when what an object room is on changes, by its target (a
     /// board, `brd_…`): an ask's card reads again (Arugula #1583).
     @Published private(set) var objects: [String: Int] = [:]
+    /// A room's guided session moved: its id and rev, by room.
+    @Published private(set) var guided: [String: GuidedPing] = [:]
     @Published private(set) var connected = false
     private let control: Control
     nonisolated(unsafe) private var live: OpaquePointer?
@@ -682,6 +687,8 @@ final class LiveChat: ObservableObject {
     private var failures = 0
     private var stream: String?
     private var shown: String?
+    /// Rooms kept open without being on screen, and how many views keep each.
+    private var kept: [String: Int] = [:]
 
     init(control: Control) { self.control = control }
 
@@ -726,10 +733,21 @@ final class LiveChat: ObservableObject {
         tell()
     }
 
+    /// Keep `room` open on the stream while it's off screen (`true`), or
+    /// stop (`false`): each keep is let go once.
+    func keep(_ room: String, _ on: Bool) {
+        let was = kept[room] ?? 0
+        let now = max(0, was + (on ? 1 : -1))
+        kept[room] = now > 0 ? now : nil
+        if (was > 0) != (now > 0) { tell() }
+    }
+
     private func tell() {
         guard let stream else { return }
         let room: Any = shown.map { $0 as Any } ?? NSNull()
-        let body: [String: Any] = ["stream": stream, "room": room, "people": [Any](), "machines_online": [Any]()]
+        var body: [String: Any] = ["stream": stream, "room": room, "people": [Any](), "machines_online": [Any]()]
+        let more = kept.keys.filter { $0 != shown }.sorted()
+        if !more.isEmpty { body["more"] = more }
         Task { _ = try? await control.call("POST", "/api/chat/live/open", body: body) }
     }
 
@@ -758,6 +776,8 @@ final class LiveChat: ObservableObject {
                 inbox += 1
             case "object":
                 if let target = ev["target"] as? String { objects[target, default: 0] += 1 }
+            case "guided":
+                if let room, let id = ev["id"] as? String { guided[room] = GuidedPing(id: id, rev: ev["rev"] as? Int ?? 0) }
             case "closed":
                 aru_chat_live_free(l)
                 live = nil
