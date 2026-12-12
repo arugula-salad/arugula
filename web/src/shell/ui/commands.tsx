@@ -28,6 +28,7 @@ import { openMachineTelemetry } from "./machine-telemetry";
 import { openSharing } from "./sharing";
 import { openAccess } from "./access";
 import { directory } from "../hosts";
+import { renamesOnControl } from "../../shared/hosted";
 import { openRules } from "./rules";
 import { openAppearance } from "../../shared/ui/appearance";
 import { desktopApp, desktopPlatform, openInNewWindow } from "../../shared/desktop";
@@ -581,6 +582,8 @@ function renameItems(client: Client): MenuItem[] {
   const session = getControlSession();
   if (!host?.id || !session) return [];
   const id = host.id;
+  // A cloud workspace's box isn't one control renames yet (Arugula #2204).
+  if (!renamesOnControl(session.daemons, id)) return [];
   return [
     {
       label: "Rename machine…",
