@@ -9,7 +9,9 @@
 // bell's count (Arugula #2114); `more` is an iPhone's More sheet over it;
 // `call` is the chief of staff's call bar off and on the call, and Home's
 // talk button (Arugula #2177); `rooms` is Chat's rooms list whose DM's call
-// fills two seconds in, its call alone changing (Arugula #2216).
+// fills two seconds in, its call alone changing (Arugula #2216);
+// `callrows` is a DM with an ended call and a live one, each its own row
+// (Arugula #2251).
 
 #if DEBUG
 import SwiftUI
@@ -80,6 +82,7 @@ struct FixtureScreen: View {
         }
         case "call": call
         case "rooms": FixtureRooms()
+        case "callrows": FixtureCallRows()
         default: screens
         }
     }
@@ -244,6 +247,50 @@ private struct FixtureRooms: View {
         .task {
             try? await Task.sleep(for: .seconds(2))
             rooms = Self.rooms(call: #"{"people":["acc_dana","acc_sam"],"names":["Dana","Sam"]}"#)
+        }
+    }
+}
+
+/// A DM with an ended call (its summary on it, its replies under it), a
+/// message, and a live call Dana is on (Arugula #2251).
+private struct FixtureCallRows: View {
+    static let room = #"{"id":"room_dm","kind":"dm","name":"Dana","last":3,"unread":0,"mentions":0,"archived":false,"writable":true,"call":{"people":["acc_dana"],"names":["Dana"]}}"#
+    static let messages = #"""
+    {"messages":[
+     {"seq":1,"at":1797080000000,"name":"","text":"📞 Call · 14 min · Dana, Sam","via":"call",
+      "call":{"started_at":1797080000000,"ended_at":1797080840000,"people":["Dana","Sam"],"summary":9},
+      "summary":{"started_at":1797080000000,"ended_at":1797080840000,"people":["Dana","Sam"],
+                 "decisions":[{"text":"Ship the call row in the next TestFlight"}],"questions":[{"text":"Who reviews the iPad layout?"}],"proposals":[]},
+      "thread":{"replies":6,"last":1797080900000}},
+     {"seq":2,"at":1797081000000,"author":"acc_sam","name":"Sam","text":"Thanks, I'll take the iPad one."},
+     {"seq":3,"at":1797084000000,"name":"","text":"📞 Call","via":"call",
+      "call":{"started_at":1797084000000,"people":["Dana"]},"thread":{"replies":2,"last":1797084100000}}
+    ]}
+    """#
+
+    var body: some View {
+        let stored = #"{"url": "https://control.arugula.io", "cookie": "", "account": "fixture"}"#
+        let control = try? Control(stored: stored)
+        let room = try? JSONDecoder().decode(ChatRoom.self, from: Data(Self.room.utf8))
+        let shown = (try? JSONDecoder().decode(ChatMessages.self, from: Data(Self.messages.utf8)).messages) ?? []
+        NavigationStack {
+            if let control, let room {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(shown) { m in
+                            if m.isCallItem {
+                                CallItemView(control: control, room: room, live: LiveChat(control: control), call: .shared, message: m)
+                            } else {
+                                MessageView(message: m, continues: false)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+                .background(Palette.bg)
+                .navigationTitle(room.title)
+                .navigationBarTitleDisplayMode(.inline)
+            }
         }
     }
 }
