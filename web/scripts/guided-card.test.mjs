@@ -3,7 +3,8 @@
 // `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clock, draftsOf, fileLabel, fileOf, filedWords, kept, mergeUp, stepTime, tally, tookWords, whenWords } from "../src/shared/chat/guided-card-words.ts";
+import { cardWords } from "../src/shared/chat/guided-words.ts";
+import { draftsOf, fileLabel, fileOf, filedWords, kept, mergeUp, stepTime, tally, tookWords, whenWords } from "../src/shared/chat/guided-card-words.ts";
 
 const mark = (seq, offset_ms, in_recording = true) => ({ seq, at: 1_000 + offset_ms, step: "a2", offset_ms, in_recording });
 const row = (id, kind, title, words, marks) => ({ id, kind, title, words, done_when: "You see a2.", marks });
@@ -23,6 +24,7 @@ const card = {
     steps: [
       { id: "a1", title: "Download", state: "passed", spent_ms: 40_000, budget_ms: 60_000 },
       { id: "a2", title: "Install", state: "snagged", spent_ms: 180_000, budget_ms: 120_000 },
+      { id: "a3", title: "Phone", state: "skipped", spent_ms: 10_000 },
       { id: "a4", title: "Sign in", state: "open", spent_ms: 0 },
     ],
   },
@@ -39,14 +41,13 @@ const card = {
 };
 
 test("the summary's words", () => {
-  assert.equal(clock(187_000), "3:07");
-  assert.equal(clock(3_727_000), "1:02:07");
-  assert.equal(tally(card.summary), "1 passed · 1 snagged · 1 skipped · 1 not run");
-  assert.equal(tally({ passed: 0, snagged: 0, skipped: 0, not_run: 0 }), "No steps");
+  assert.equal(tally(card.summary), "1 passed · 1 snag · 1 skipped · 1 to run");
+  assert.equal(tally({ passed: 0, snagged: 0, skipped: 0, not_run: 0, took_ms: 0, steps: [] }), "No steps");
   assert.equal(tookWords(card.summary), "Took 5:00 of 3:00");
   assert.equal(stepTime(card.summary.steps[0]), "passed · 0:40 of 1:00");
-  assert.equal(stepTime(card.summary.steps[1]), "snagged · 3:00 of 2:00, over");
-  assert.equal(stepTime(card.summary.steps[2]), "not run");
+  assert.equal(stepTime(card.summary.steps[1]), "snag · 3:00 of 2:00 · over budget");
+  assert.equal(stepTime(card.summary.steps[2]), "skipped · 0:10");
+  assert.equal(stepTime(card.summary.steps[3]), "to run");
   assert.equal(whenWords([mark(1, 90_000)]), "1:30 in the recording");
   assert.equal(whenWords([mark(1, 90_000, false), mark(2, 190_000)]), "1:30 and 3:10 into the guided session");
 });
@@ -80,4 +81,12 @@ test("an answered card says what it filed", () => {
   };
   assert.equal(filedWords(filed, "approved"), "Filed 2 rows on Onboarding; 1 not filed");
   assert.equal(filedWords(card, "denied"), "Not filed: the summary is on its issue");
+});
+
+test("the ended pane's line says what its card waits on", () => {
+  assert.equal(cardWords({ rows: 3, state: "open" }), "3 rows to file");
+  assert.equal(cardWords({ rows: 1, state: "open" }), "1 row to file");
+  assert.equal(cardWords({ rows: 0, state: "open" }), "No rows filed");
+  assert.equal(cardWords({ rows: 3, state: "approved" }), "Rows filed");
+  assert.equal(cardWords({ rows: 3, state: "denied" }), "No rows filed");
 });

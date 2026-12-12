@@ -80,7 +80,7 @@
           "type": "string"
         },
         "kind": {
-          "description": "`account` (a person on the page), `agent` (a machine's agent, as\nits owner) or `character` (a talker on the call).",
+          "description": "`account` (a person on the page), `agent` (a machine's agent, as\nits owner), `character` (a talker on the call) or `arugula` (control\nitself: it ended as its call hung up, Arugula #2243).",
           "type": "string"
         },
         "name": {

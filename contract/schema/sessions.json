@@ -1509,7 +1509,7 @@
           ]
         },
         "not_run": {
-          "description": "Steps never marked: still open.",
+          "description": "Steps never marked: still open, to run next time.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"

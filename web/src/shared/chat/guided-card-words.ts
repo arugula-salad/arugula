@@ -1,43 +1,25 @@
 // What a guided session's card says (Arugula #2243), and what its Approve
-// sends: kept apart from the card so it's tested without a page.
+// sends: kept apart from the card so it's tested without a page. Its
+// clock, tally and step words are the pane's (guided-words.ts).
 
 import type { GuidedCard, GuidedFile, GuidedMark, GuidedRow, GuidedStepTime, GuidedSummary } from "../proto";
+import { clockWords, STATE_MARK, tallyWords } from "./guided-words.ts";
 
-/** `ms` as a clock: `3:07`, or `1:02:07` past an hour. */
-export function clock(ms: number): string {
-  const s = Math.floor(ms / 1000);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor(s / 60) % 60;
-  const ss = String(s % 60).padStart(2, "0");
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
-}
-
-/** "3 passed · 2 snagged · 1 skipped · 4 not run", leaving out what's 0. */
-export function tally(s: GuidedSummary): string {
-  const parts = (
-    [
-      [s.passed, "passed"],
-      [s.snagged, "snagged"],
-      [s.skipped, "skipped"],
-      [s.not_run, "not run"],
-    ] as const
-  )
-    .filter(([n]) => n > 0)
-    .map(([n, w]) => `${n} ${w}`);
-  return parts.length ? parts.join(" · ") : "No steps";
-}
+/** "3 passed · 2 snags · 1 skipped · 4 to run", as the pane says it. */
+export const tally = (s: GuidedSummary): string => tallyWords(s);
 
 /** "Took 5:00 of 3:00", or "Took 5:00" with no budget. */
 export function tookWords(s: GuidedSummary): string {
-  return s.budget_ms != null ? `Took ${clock(s.took_ms)} of ${clock(s.budget_ms)}` : `Took ${clock(s.took_ms)}`;
+  return s.budget_ms != null ? `Took ${clockWords(s.took_ms)} of ${clockWords(s.budget_ms)}` : `Took ${clockWords(s.took_ms)}`;
 }
 
-/** A step's line in the summary: its state's word and its time against its budget. */
+/** A step's line in the summary: its state's word and its time against
+ * its budget, as the pane says them. */
 export function stepTime(st: GuidedStepTime): string {
-  const word = st.state === "open" ? "not run" : st.state;
+  const word = st.state === "open" ? "to run" : STATE_MARK[st.state].word;
   if (st.state === "open" && st.spent_ms === 0) return word;
-  const took = st.budget_ms != null ? `${clock(st.spent_ms)} of ${clock(st.budget_ms)}` : clock(st.spent_ms);
-  return `${word} · ${took}${over(st) ? ", over" : ""}`;
+  const took = st.budget_ms != null ? `${clockWords(st.spent_ms)} of ${clockWords(st.budget_ms)}` : clockWords(st.spent_ms);
+  return `${word} · ${took}${over(st) ? " · over budget" : ""}`;
 }
 
 export const over = (st: GuidedStepTime) => st.budget_ms != null && st.spent_ms > st.budget_ms;
@@ -45,7 +27,7 @@ export const over = (st: GuidedStepTime) => st.budget_ms != null && st.spent_ms 
 /** "1:30 in the recording", or "1:30 and 3:10 into the guided session". */
 export function whenWords(marks: readonly GuidedMark[]): string {
   if (!marks.length) return "";
-  const clocks = marks.map((m) => clock(m.offset_ms));
+  const clocks = marks.map((m) => clockWords(m.offset_ms));
   const list = clocks.length === 1 ? clocks[0]! : `${clocks.slice(0, -1).join(", ")} and ${clocks[clocks.length - 1]}`;
   return marks.every((m) => m.in_recording) ? `${list} in the recording` : `${list} into the guided session`;
 }

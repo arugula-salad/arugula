@@ -4515,7 +4515,8 @@ relay?: boolean | null, };
 export type GuidedBy = { 
 /**
  * `account` (a person on the page), `agent` (a machine's agent, as
- * its owner) or `character` (a talker on the call).
+ * its owner), `character` (a talker on the call) or `arugula` (control
+ * itself: it ended as its call hung up, Arugula #2243).
  */
 kind: string, 
 /**
@@ -5028,7 +5029,7 @@ budget_ms?: number, };
  */
 export type GuidedSummary = { passed: number, snagged: number, skipped: number, 
 /**
- * Steps never marked: still open.
+ * Steps never marked: still open, to run next time.
  */
 not_run: number, 
 /**

@@ -126,7 +126,7 @@ pub struct GuidedSummary {
     pub passed: u32,
     pub snagged: u32,
     pub skipped: u32,
-    /// Steps never marked: still open.
+    /// Steps never marked: still open, to run next time.
     pub not_run: u32,
     /// From its start to its end, in ms.
     pub took_ms: u64,
@@ -552,7 +552,7 @@ impl GuidedCard {
             for st in &s.steps {
                 let budget = st.budget_ms.map(clock).unwrap_or_default();
                 let took = if st.over() { format!("**{}** (over)", clock(st.spent_ms)) } else { clock(st.spent_ms) };
-                let word = if st.state == StepState::Open { "not run" } else { st.state.word() };
+                let word = state_word(st.state);
                 out.push_str(&format!(
                     "| {} {} | {word} | {took} | {budget} |\n",
                     st.id,
@@ -583,15 +583,25 @@ impl GuidedCard {
     }
 }
 
-/// "3 passed · 2 snagged · 1 skipped · 4 not run", leaving out what's 0.
+/// "3 passed · 2 snags · 1 skipped · 4 to run", leaving out what's 0: as
+/// the page's guided session pane says it.
 pub fn tally(s: &GuidedSummary) -> String {
-    let parts: Vec<String> =
-        [(s.passed, "passed"), (s.snagged, "snagged"), (s.skipped, "skipped"), (s.not_run, "not run")]
-            .into_iter()
-            .filter(|(n, _)| *n > 0)
-            .map(|(n, w)| format!("{n} {w}"))
-            .collect();
-    if parts.is_empty() { "No steps.".to_owned() } else { parts.join(" · ") }
+    let snags = if s.snagged == 1 { "snag" } else { "snags" };
+    let parts: Vec<String> = [(s.passed, "passed"), (s.snagged, snags), (s.skipped, "skipped"), (s.not_run, "to run")]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, w)| format!("{n} {w}"))
+        .collect();
+    if parts.is_empty() { "No steps".to_owned() } else { parts.join(" · ") }
+}
+
+/// A step's state as the summary's table says it, as the pane does.
+fn state_word(state: StepState) -> &'static str {
+    match state {
+        StepState::Open => "to run",
+        StepState::Snagged => "snag",
+        s => s.word(),
+    }
 }
 
 /// "At 3:12 in the recording.", or "At 3:12 and 7:40 into the guided
@@ -784,9 +794,14 @@ mod tests {
         rows[0].filed = Some(GuidedFiled { issue: Some("iss_9".into()), number: Some(2301), error: None });
         rows[1].filed = Some(GuidedFiled { error: Some("no".into()), ..Default::default() });
         let md = c.summary_markdown(&rows[..2]);
-        assert!(md.starts_with("**Guided session: macOS rehearsal**, 5:00 (budget 3:00)\n\n1 passed · 1 snagged · 1 skipped · 1 not run\n"), "{md}");
-        assert!(md.contains("| a2 Do a2 | snagged | **3:00** (over) | 2:00 |"), "{md}");
-        assert!(md.contains("| a4 Do a4 | not run | 1:10 |  |"), "{md}");
+        assert!(
+            md.starts_with(
+                "**Guided session: macOS rehearsal**, 5:00 (budget 3:00)\n\n1 passed · 1 snag · 1 skipped · 1 to run\n"
+            ),
+            "{md}"
+        );
+        assert!(md.contains("| a2 Do a2 | snag | **3:00** (over) | 2:00 |"), "{md}");
+        assert!(md.contains("| a4 Do a4 | to run | 1:10 |  |"), "{md}");
         assert!(
             md.contains("Filed on **Onboarding**:\n- #2301 a2: It asked for a password. (1:30 in the recording)\n"),
             "{md}"
