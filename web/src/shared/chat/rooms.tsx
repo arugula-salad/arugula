@@ -35,7 +35,7 @@ import { browseChannels, ChatDialogs, LeaveButton, leaveItem, MemberTools, newCh
 import { machineName, machineUp, roomLabel, roomSigil, RoomBody } from "./room";
 import { ChiefRowMark, ChiefState, useChiefLive } from "./chief-live";
 import { AgentsChip } from "./agents-chip";
-import { CallBar, CallButton } from "./call-bar";
+import { CallBar, CallButton, CallLive, CallLiveMark, callOn } from "./call-bar";
 import { newSection, openGroupMenu, openRoomMenu, RoomOptionsButton, RoomStarButton, starItem, toggleGroup } from "./sections";
 import { inScope, ordered, place, placed, present, sortOf, STARRED, type ChatScope } from "./sidebar";
 import { BookmarkIcon, ChevronIcon, CloseIcon, IconButton, MoreIcon, SearchIcon, ThreadIcon } from "../ui/icons";
@@ -405,6 +405,8 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
             </span>
           ),
           r.staff && <ChiefRowMark project={r.project} />,
+          // A call on now (Arugula #2216), for its readers not on it too.
+          callOn(r.call) > 0 && <CallLiveMark now={r.call} />,
           n > 0 && <Count for={r.mentions ? "mention" : "you"}>{r.mentions ? `@${n}` : n}</Count>,
         ].filter(Boolean)}
         line={{
@@ -935,6 +937,7 @@ function RoomView({
           }
         />
         <CallBar room={room.id} />
+        <CallLive room={room.id} now={room.call} keyed={!phone} />
         <RoomBody room={room} phone={phone} focus={thread === undefined ? focus : undefined} name={name} chip target={isAgentRoom(room) ? composerLine(isAgentsRoom(room) ? "agents" : "board", false) : ""} still={still} />
       </section>
       )}

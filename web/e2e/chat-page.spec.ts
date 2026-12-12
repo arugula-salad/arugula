@@ -281,6 +281,31 @@ test.describe("computer", () => {
     })).toBe(true);
   });
 
+  test("a call on in a room shows to its readers not on it (Arugula #2216): a 📞 and how many on its row, and under its head who's on it and Join", async ({ page }) => {
+    await open(page, `/p/${P}/chat/${GENERAL}`);
+    const dm = page.locator('[data-chat-room="dm_00000001"]');
+    const mark = dm.locator("[data-call-live]");
+    await expect(mark).toHaveText("1");
+    await expect(mark).toHaveAttribute("aria-label", "On a call: Jake");
+    // A room with calls but nobody on one has no mark, nor a strip.
+    await expect(page.locator(`[data-chat-room="${GENERAL}"] [data-call-live]`)).toHaveCount(0);
+    await expect(page.locator("[data-call-live-bar]")).toHaveCount(0);
+    await dm.click();
+    const strip = page.locator('[data-room-view="dm_00000001"] [data-call-live-bar="dm_00000001"]');
+    await expect(strip).toContainText("On a call");
+    await expect(strip.locator("[data-call-live-who]")).toHaveText("Jake");
+    const join = strip.locator('[data-call-join="dm_00000001"]');
+    await expect(join).toHaveAttribute("aria-keyshortcuts", "p");
+    // Join is the 📞's: this page has no calls, so the call bar says why, in
+    // the strip's place; closed, the strip is back.
+    await join.click();
+    const ended = page.locator('[data-call="dm_00000001"][data-call-phase="ended"]');
+    await expect(ended).toBeVisible();
+    await expect(strip).toHaveCount(0);
+    await ended.locator("[data-call-dismiss]").click();
+    await expect(strip).toBeVisible();
+  });
+
   test("your presence is behind your picture while chat is on (Arugula #1079)", async ({ page }) => {
     await open(page, `/p/${P}/chat/${GENERAL}`);
     await expect(page.locator(`[data-room-view="${GENERAL}"]`)).toBeVisible();
@@ -951,6 +976,19 @@ test.describe("phone", () => {
     // Its count stays on the screen.
     const count = (await page.locator('[data-chat-room="ch_00000003"] .k-row-meta').last().boundingBox())!;
     expect(count.x + count.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  });
+
+  test("a call on in a room: its row's 📞 and, in the room, who's on it with Join on the screen (Arugula #2216)", async ({ page }) => {
+    await open(page, `/p/${P}/chat`);
+    const dm = page.locator('[data-chat-room="dm_00000001"]');
+    await expect(dm.locator("[data-call-live]")).toBeVisible();
+    await dm.click();
+    const join = page.locator('[data-call-live-bar="dm_00000001"] [data-call-join]');
+    await expect(join).toBeVisible();
+    // A phone has no `p`.
+    await expect(join).not.toHaveAttribute("aria-keyshortcuts", /./);
+    const b = (await join.boundingBox())!;
+    expect(b.x + b.width).toBeLessThanOrEqual(page.viewportSize()!.width);
   });
 });
 

@@ -98,7 +98,8 @@ const rooms: ChatRoom[] = [
   // Unread on "mentions" with none of you: bold, no count; and a muted room's unread: dim (#1623).
   room("ch_00000004", "random", { unread: 3, level: "mentions" }),
   room("ch_00000005", "noise", { unread: 4, level: "nothing", muted: true }),
-  room("dm_00000001", "Jake", { kind: "dm", with: person("acct_b", "Jake"), others: [person("acct_b", "Jake")] }),
+  // Jake's on a call here, and the reader isn't (Arugula #2216).
+  room("dm_00000001", "Jake", { kind: "dm", with: person("acct_b", "Jake"), others: [person("acct_b", "Jake")], call: { people: ["acct_b"], names: ["Jake"] } }),
   room("dm_00000002", "Mira", { kind: "dm", with: person("acct_c", "Mira"), others: [person("acct_c", "Mira")] }),
   // The reader's chief of staff (#1275): a DM of them and their agents.
   room("dm_00000003", "Chief of staff", { kind: "dm", staff: true, project: P, others: [], lead: COS }),

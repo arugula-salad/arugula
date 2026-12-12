@@ -23,6 +23,7 @@ import { control } from "../controls";
 import { useBinding } from "../keys";
 import { isAgentRoom } from "./agent-rooms";
 import { escapeTaken } from "../ui/menu";
+import { CallLive } from "./call-bar";
 import { dialogUp } from "../ui/modal";
 import { composerLine } from "./tags";
 
@@ -236,6 +237,9 @@ export function ThreadPanel({
           ) : undefined
         }
       />}
+      {/* In the room's place (a phone, #agents, a board's channel), its call
+          too (Arugula #2216); beside the room, the room's head has it. */}
+      {!inPanel && (phone || inPlace) && <CallLive room={room.id} now={room.call} />}
       <ThreadAgents agents={agents} newest={newest} phone={phone} />
       <div class={`thread-list thread-replies${dropping ? " dropping" : ""}`} ref={list} onScroll={() => anchor.onScroll()} {...(room.writable ? dropTarget(setDropping, (f) => here.current?.attach(f)) : {})}>
         {t === undefined && !error && <BlockLoading inline what="the thread" />}
