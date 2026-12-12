@@ -1413,6 +1413,15 @@ mod tests {
         .unwrap();
         let Said::TalkerAct { ask } = act else { panic!("{act:?}") };
         assert_eq!((&ask["id"], &ask["who"]["id"]), (&json!("a1"), &json!("a")));
+        // A step word moving the call's guided session (Arugula #2242).
+        let moved: Said = serde_json::from_str(
+            r#"{"type": "talker.guided", "id": "g1", "guided": "gds_1", "move": {"op": "next", "from": "a2", "key": "a:1700:next", "at": 1700}}"#,
+        )
+        .unwrap();
+        let Said::TalkerGuided { ask } = moved else { panic!("{moved:?}") };
+        assert_eq!((&ask["guided"], &ask["move"]["op"]), (&json!("gds_1"), &json!("next")));
+        assert!(TALKER.contains(r#""type": "talker.guided", "id": mid"#), "the talker says talker.guided");
+        assert!(SCRIPT.contains(r#"kind == "talker.guided.done""#), "the worker hands its answer on");
         let talking: Said = serde_json::from_str(r#"{"type": "talking", "llm": "cli", "speaker": "say"}"#).unwrap();
         assert!(matches!(talking, Said::Talking { text_only: None }));
         // A talker with no speaker says why (Arugula #2102).
