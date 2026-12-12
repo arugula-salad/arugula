@@ -365,7 +365,7 @@ function GuidedRecord({ room, s, on, failed }: { room: string; s: GuidedSession;
   if (r) {
     const where = machineNames.get(r.machine);
     return (
-      <span class="guided-rec m-meta" title={`The screen is being recorded${where ? ` on ${where}` : ""}: each snag and note gets a clip of it when the session ends`} data-guided-recording={r.machine}>
+      <span class="m-meta" style={{ color: "var(--fail)", whiteSpace: "nowrap" }} title={`The screen is being recorded${where ? ` on ${where}` : ""}: each snag and note gets a clip of it when the session ends`} data-guided-recording={r.machine}>
         ● Recording{where ? ` on ${where}` : ""}
       </span>
     );

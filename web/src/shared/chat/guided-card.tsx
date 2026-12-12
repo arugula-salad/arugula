@@ -14,7 +14,6 @@
 import { useState } from "preact/hooks";
 import type { GuidedCard, GuidedFile, GuidedMark, GuidedRow } from "../proto";
 import { Row } from "../kit/row";
-import "./threads.css";
 import { Button } from "../kit/button";
 import { TextField } from "../kit/field";
 import { clockWords } from "./guided-words.ts";
@@ -56,6 +55,12 @@ function Summary({ c }: { c: GuidedCard }) {
   );
 }
 
+// The clips' own layout, here: the card is drawn in Needs you and in chat,
+// and chat's stylesheet must not come with it into Needs you.
+const CLIPS = { display: "flex", flexWrap: "wrap", gap: "var(--gap)" } as const;
+const FIGURE = { margin: 0, width: "min(100%, 360px)" } as const;
+const MEDIA = { display: "block", width: "100%", borderRadius: "var(--radius)" } as const;
+
 /** A link the card may draw: control's own file route, or https. */
 const drawable = (u: string | undefined) => (u && /^(https:\/\/|\/api\/)/.test(u) ? u : undefined);
 
@@ -67,14 +72,14 @@ function Clips({ c, marks }: { c: GuidedCard; marks: readonly GuidedMark[] }) {
   const clips = (c.clips ?? []).filter((x) => x.seq != null && seqs.has(x.seq) && (drawable(x.video) || drawable(x.still)));
   if (!clips.length) return null;
   return (
-    <div class="guided-clips" data-guided-clips={clips.length}>
+    <div style={CLIPS} data-guided-clips={clips.length}>
       {clips.map((x) => {
         const span = `${clockWords(x.from_ms)} to ${clockWords(x.to_ms)} in the recording`;
         const video = drawable(x.video);
         const still = drawable(x.still);
         return (
-          <figure key={x.seq} data-guided-clip={x.seq}>
-            {video ? <video src={video} poster={still} controls preload="none" aria-label={span} /> : <img src={still} alt={span} loading="lazy" />}
+          <figure key={x.seq} style={FIGURE} data-guided-clip={x.seq}>
+            {video ? <video src={video} poster={still} controls preload="none" aria-label={span} style={MEDIA} /> : <img src={still} alt={span} loading="lazy" style={MEDIA} />}
             <figcaption class="dim">{span}</figcaption>
           </figure>
         );
