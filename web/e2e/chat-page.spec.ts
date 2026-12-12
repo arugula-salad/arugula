@@ -64,6 +64,32 @@ test.describe("computer", () => {
     await expect(page.locator('[data-msg="1"]')).toBeInViewport();
   });
 
+  test("A call is one item (Arugula #2219): live with who's on it and Join, then how long it ran, who was on it and its summary, with its transcript and hand-offs in its thread, not the room", async ({ page }) => {
+    await open(page, `/p/${P}/chat/dm_00000002`);
+    const ended = page.locator('[data-call-item="2"]');
+    await expect(ended.locator("[data-call-item-heading]")).toHaveText("Call · 14 min · Sam and Mira");
+    await expect(ended).toContainText("ended");
+    await expect(ended.locator("[data-call-item-join]")).toHaveCount(0);
+    // Its summary is on it, made through the summary's own post.
+    await expect(ended.locator('[data-call-summary="5"] [data-summary-section="decided"] li')).toHaveText(["No flag."]);
+    // What the call posted isn't loose in the room.
+    for (const seq of [3, 4, 5]) await expect(page.locator(`[data-msg="${seq}"]`)).toHaveCount(0);
+    await expect(ended.locator("[data-thread-footer]")).toContainText("3 replies");
+
+    // The call on now: who's on it, as the room says, and Join.
+    const live = page.locator('[data-call-item="6"]');
+    await expect(live).toHaveAttribute("data-call-item-on", "");
+    await expect(live.locator("[data-call-item-heading]")).toHaveText("Call · Mira");
+    await expect(live).toContainText("live");
+    await expect(live.locator("[data-call-item-join]")).toHaveText("Join");
+
+    // Read the transcript opens the call's thread.
+    await ended.locator("[data-summary-transcript]").click();
+    await expect(page.locator('[data-msg="3"]')).toBeVisible();
+    await expect(page.locator('[data-msg="3"]')).toContainText("No flag.");
+    await expect(page.locator('[data-msg="4"]')).toContainText("Request from the call");
+  });
+
   test("Chat is the frame's: the room is the bar's last step, each room a kit row, and no head or presence row of its own", async ({ page }) => {
     await open(page, `/p/${P}/chat/${GENERAL}`);
     await expect(page.locator("[data-app-path]")).toHaveText(/Arugula ▾\s*Chat\s*#general/);

@@ -19,7 +19,8 @@
 // its link and no
 // buttons; an open question answered during the call, or asked on a row,
 // links that, and a decision where it's recorded. "Read the transcript"
-// jumps to the call's first transcript post.
+// jumps to the call's first transcript post, in its call's thread
+// (Arugula #2219). On a call's item it's drawn inside the item's card.
 
 import { useState } from "preact/hooks";
 import { platformFetch, refusalOf } from "../maintenance";
@@ -147,7 +148,26 @@ function Proposal({ room, seq, p: given, filesIn }: { room: ChatRoom; seq: numbe
 }
 
 /** A `summary` message's body, in place of its Markdown. */
-export function CallSummaryBody({ room, m, s }: { room: ChatRoom; m: ChatMessage; s: ChatCallSummary }) {
+export function CallSummaryBody({
+  room,
+  m,
+  s,
+  seq = m.seq,
+  thread = m.parent,
+  inside = false,
+}: {
+  room: ChatRoom;
+  m: ChatMessage;
+  s: ChatCallSummary;
+  /** The summary's own post, when it's drawn on its call's item
+   * (Arugula #2219): its proposals are made through it. */
+  seq?: number;
+  /** The call's thread, where its transcript is (Arugula #2219). */
+  thread?: number;
+  /** Drawn inside the call's item, which is the card and says how long
+   * it ran and who was on it. */
+  inside?: boolean;
+}) {
   const nav = usePlatformApi().nav;
   // What answered an open question during the call, the ask it's already
   // asked on, or where a decision is recorded (Arugula #2127): an issue or
@@ -176,11 +196,14 @@ export function CallSummaryBody({ room, m, s }: { room: ChatRoom; m: ChatMessage
         </ul>
       </section>
     );
-  return (
-    <Surface kind="card" as="article" data-call-summary={m.seq} aria-label="Call summary">
-      <p>
-        <strong data-summary-heading>{summaryHeading(s)}</strong> · <Time at={s.ended_at} />
-      </p>
+  const body = (
+    <>
+      {/* On its call's item, the item's line says it (Arugula #2219). */}
+      {!inside && (
+        <p>
+          <strong data-summary-heading>{summaryHeading(s)}</strong> · <Time at={s.ended_at} />
+        </p>
+      )}
       {points("Decided", s.decisions, "decided")}
       {points("Open questions", s.questions, "questions")}
       {s.decisions.length + s.questions.length + s.proposals.length === 0 && <p class="dim">Nothing was decided or left open.</p>}
@@ -188,24 +211,35 @@ export function CallSummaryBody({ room, m, s }: { room: ChatRoom; m: ChatMessage
         <section data-summary-section="proposed">
           <strong>Proposed</strong>
           {s.proposals.map((p) => (
-            <Proposal key={`${p.id}:${p.done?.at ?? 0}`} room={room} seq={m.seq} p={p} filesIn={s.files_in} />
+            <Proposal key={`${p.id}:${p.done?.at ?? 0}`} room={room} seq={seq} p={p} filesIn={s.files_in} />
           ))}
         </section>
       )}
       {s.from > 0 && (
         <p>
           <a
-            href={nav.roomLink(room.id, s.from)}
+            href={nav.roomLink(room.id, s.from, thread)}
             data-summary-transcript={s.from}
             onClick={(e) => {
               e.preventDefault();
-              nav.openRoom(room.id, s.from);
+              // In its call's thread (Arugula #2219); a call from before
+              // items has it in the room.
+              nav.openRoom(room.id, s.from, thread);
             }}
           >
             Read the transcript
           </a>
         </p>
       )}
+    </>
+  );
+  return inside ? (
+    <section data-call-summary={seq} aria-label="Call summary">
+      {body}
+    </section>
+  ) : (
+    <Surface kind="card" as="article" data-call-summary={seq} aria-label="Call summary">
+      {body}
     </Surface>
   );
 }

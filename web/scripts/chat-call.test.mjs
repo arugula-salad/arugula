@@ -97,6 +97,21 @@ test("a call's summary says how long it ran and who spoke, and what each proposa
   assert.equal(makeLabel({ kind: "ask" }, { id: "prj_1", name: "Arugula" }), "Make this ask");
 });
 
+test("a call's item says who's on it now, then how long it ran and who was, as the room's strip says them (Arugula #2219, #2216)", async () => {
+  const { callItemHeading, callItemOn } = await import("../src/shared/chat/call-summary-words.ts");
+  const live = { started_at: 1_000, people: ["Ada", "Bo", "Chief"] };
+  assert.equal(callItemOn(live), true);
+  assert.equal(callItemHeading(live, { people: ["a"], characters: ["chr_c"], names: ["Ada", "Chief"] }), "Call · Ada and Chief");
+  assert.equal(callItemHeading(live, { people: ["a", "b", "c", "d"], names: ["Ada", "Bo", "Cy", "Di"] }), "Call · Ada, Bo and 2 more");
+  // The room says nobody yet: who was on it.
+  assert.equal(callItemHeading(live, { people: [] }), "Call · Ada, Bo and Chief");
+  assert.equal(callItemHeading(live), "Call · Ada, Bo and Chief");
+  const ended = { ...live, ended_at: 1_000 + 14 * 60_000 };
+  assert.equal(callItemOn(ended), false);
+  assert.equal(callItemHeading(ended, { people: ["a"], names: ["Ada"] }), "Call · 14 min · Ada, Bo and Chief");
+  assert.equal(callItemHeading({ started_at: 0, ended_at: 10_000, people: [] }), "Call · under a minute");
+});
+
 test("a proposal that was there already says where, and a made or dismissed one doesn't (Arugula #2060)", async () => {
   const { alreadyLine } = await import("../src/shared/chat/call-summary-words.ts");
   const done = (d) => ({ made: true, by: "", name: "Chief", at: 1, item: "#58", ...d });

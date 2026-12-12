@@ -100,7 +100,8 @@ const rooms: ChatRoom[] = [
   room("ch_00000005", "noise", { unread: 4, level: "nothing", muted: true }),
   // Jake's on a call here, and the reader isn't (Arugula #2216).
   room("dm_00000001", "Jake", { kind: "dm", with: person("acct_b", "Jake"), others: [person("acct_b", "Jake")], call: { people: ["acct_b"], names: ["Jake"] } }),
-  room("dm_00000002", "Mira", { kind: "dm", with: person("acct_c", "Mira"), others: [person("acct_c", "Mira")] }),
+  // A call on now, with Mira on it (Arugula #2219).
+  room("dm_00000002", "Mira", { kind: "dm", with: person("acct_c", "Mira"), others: [person("acct_c", "Mira")], last: 6, read: 6, call: { people: ["acct_c"], names: ["Mira"] } }),
   // The reader's chief of staff (#1275): a DM of them and their agents.
   room("dm_00000003", "Chief of staff", { kind: "dm", staff: true, project: P, others: [], lead: COS }),
   // #agents: the project's own thread (#1522).
@@ -243,6 +244,19 @@ const messages: Record<string, ChatMessage[]> = {
   // an ask, which a channel has no row for, so control says Sam can't make
   // it (Arugula #2067). Another was filed by Chief while the call ran, and
   // it answered a question (Arugula #2060). Its issues go in Arugula.
+  // Calls as items (Arugula #2219): one that ended, with its summary, whose
+  // transcript and hand-off are in its thread, and one on now.
+  dm_00000002: [
+    msg(1, "Mira", "Can we talk about the flag?"),
+    msg(2, "", "📞 Call · 14 min · Sam, Mira", {
+      author: "",
+      via: "call",
+      call: { started_at: T0, ended_at: T0 + 14 * 60_000, people: ["Sam", "Mira"], summary: 5 },
+      summary: { from: 3, to: 3, started_at: T0, ended_at: T0 + 14 * 60_000, people: ["Sam", "Mira"], decisions: [{ text: "No flag.", at: T0 }], questions: [], proposals: [] },
+      thread: { replies: 3, last: T0 + 15 * 60_000, repliers: [], following: false, read: 0, unread: 0, mentions: 0 },
+    }),
+    msg(6, "", "📞 Call", { author: "", via: "call", call: { started_at: T0 + 60 * 60_000, people: ["Mira", "Sam"] } }),
+  ],
   ch_00000004: [
     msg(1, "Sam", "**Jake:** Ship it Thursday.\n\n**Sam:** Agreed. Jake, file an issue to write the notes.", { agent: agent("transcriber"), via: "transcript" }),
     msg(2, "Sam", "**Call summary** · Jake, Sam", {
@@ -451,6 +465,11 @@ declare global {
 }
 // The replies to Launch: engineering's post in #agents.
 const replies: Record<string, ChatMessage[]> = {
+  "dm_00000002/2": [
+    msg(3, "Sam", "**Mira:** Do we need a flag?\n\n**Sam:** No flag.", { agent: agent("transcriber"), via: "transcript", parent: 2 }),
+    msg(4, "Sam", "@dust/chief **Request from the call** · Mira: write it down.", { agent: agent("chief"), via: "talker:chr_chief", parent: 2 }),
+    msg(5, "Sam", "**Call summary** · Sam, Mira", { agent: agent("transcriber"), via: "summary", parent: 2 }),
+  ],
   "ch_00000001/1": [msg(4, "Sam", "I'll watch it.", { parent: 1 })],
   "ob_00000001/2": [
     msg(7, "Design lift", "Ack. #2920 is green; it goes first.", { agent: agent("Design lift"), parent: 2 }),
