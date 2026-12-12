@@ -672,7 +672,7 @@ async fn a_lead_starts_agents_on_another_machine_within_the_grant() {
     assert_eq!(leads[0]["session"], "lead-brd1");
 
     // At the grant's cap: control's refusal, as it said it.
-    let r = call(&s, json!({ "prompt": "Fix #8", "board": BOARD, "issue": "#8", "to": "bravo" })).await;
+    let r = call(&s, json!({ "prompt": "Fix #8", "board": BOARD, "issue": "#8", "to": "bravo", "cwd": clone_a })).await;
     assert_eq!(r.is_error, Some(true));
     assert!(text(&r).contains("allows 1 issue agents at once"), "{}", text(&r));
     drop(s);
@@ -892,6 +892,56 @@ async fn a_stalled_home_scan_cant_hang_a_board_start() {
     assert!(asked.elapsed() < Duration::from_secs(20), "it took {:?}", asked.elapsed());
     // It freed its slot under the grant.
     assert_eq!(f.running(), 0);
+}
+
+/// Arugula #2232: a lead in an agent block (whose pane says no folder)
+/// starts an issue agent with no `cwd` in a new worktree of its own repo's
+/// main clone, not the home folder. With no repo to be found, the start is
+/// refused before a ticket is asked, naming `cwd`; and a recipe the agent
+/// can't find there refuses the start, opening no block.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lead_with_no_cwd_starts_its_agents_in_its_own_repo() {
+    let Pair { a, b: _b, a_id: _, b_id: _, f, url: _ } = pair(2).await;
+    let work = a.state.join("ladder-work");
+    std::fs::create_dir_all(&work).unwrap();
+    let clone = clone_in(&work, "alpha-clone");
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap();
+    let s = bridge(&a).await;
+    let r = call(&s, json!({ "prompt": "Lead it", "board": BOARD, "cwd": clone })).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    let lead_cwd = r.structured_content.clone().unwrap()["cwd"].as_str().unwrap().to_owned();
+    assert_ne!(real(Path::new(&lead_cwd)), real(&clone), "the lead works in a worktree");
+    let lead = r.structured_content.clone().unwrap()["block"].as_u64().unwrap();
+
+    // No cwd, and the caller is in no pane: refused before any ticket.
+    let r = call(&s, json!({ "prompt": "Fix #1", "board": BOARD, "issue": "#1" })).await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("no git repo") && text(&r).contains("Pass cwd"), "{}", text(&r));
+    // Nor a cwd in no repo.
+    let r = call(&s, json!({ "prompt": "Fix #1", "board": BOARD, "issue": "#1", "cwd": work })).await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("Pass cwd"), "{}", text(&r));
+    assert_eq!(f.issued.lock().unwrap().len(), 1, "only the lead's ticket was asked");
+    drop(s);
+
+    // The lead, with no cwd: a new worktree of the main clone, not ~.
+    let lead_s = as_block(&a, lead).await;
+    let r = call(&lead_s, json!({ "prompt": "Fix #1", "board": BOARD, "issue": "#1" })).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    let wt = r.structured_content.clone().unwrap()["cwd"].as_str().unwrap().to_owned();
+    assert!(real(Path::new(&wt)).starts_with(real(&clone)), "{wt} isn't in {}", clone.display());
+    assert_ne!(real(Path::new(&wt)), real(Path::new(&lead_cwd)), "a worktree of its own");
+    assert_eq!(f.running(), 1);
+
+    // A recipe it can't find there: refused, no block opened, slot freed.
+    let panes = || a.get("/api/panes").as_array().unwrap().len();
+    let before = panes();
+    let r = call(&lead_s, json!({ "prompt": "Fix #2", "board": BOARD, "issue": "#2", "recipe": "nobody" })).await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("can't wear nobody") && text(&r).contains("no agent was started"), "{}", text(&r));
+    assert_eq!(panes(), before, "no block opened");
+    assert_eq!(f.failed.lock().unwrap().len(), 1, "its ticket was freed");
+    assert_eq!(f.running(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

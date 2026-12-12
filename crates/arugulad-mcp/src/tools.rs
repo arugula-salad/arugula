@@ -625,7 +625,9 @@ pub struct StartAgentArgs {
     /// A board it works for, under the board's grant (aru-143): with issue,
     /// an issue agent on that issue's row; without, the board's lead. It
     /// runs Claude Code (with recipe, wearing it), in a new worktree of that
-    /// machine's clone of cwd's repo (or your pane's), and control checks
+    /// machine's clone of cwd's repo (or your pane's: its main clone when
+    /// it's a worktree); an issue agent with neither in a clone is refused,
+    /// as is a recipe it can't find there, and control checks
     /// the board's grant first (its machines, how many agents at once, not
     /// lapsed or revoked) and that the machine is online. It opens in a tab
     /// of its own there. A lead runs board-lead's instructions first, an
@@ -3993,6 +3995,21 @@ impl ToolCall<'_, '_> {
         {
             return Err(format!("{held}; no agent was started"));
         }
+        // A recipe it can't wear in its folder refuses the start (Arugula
+        // #2232), rather than opening a block that only says so.
+        if let (Some(r), Some(dir), false, None) = (recipe, req.config["cwd"].as_str(), a.vm, host)
+            && let Err(why) = crate::lab_hooks::labs().find_recipe(
+                self.app.control.state_dir(),
+                std::path::Path::new(dir),
+                &arugula_mux::sys::home(),
+                r,
+            )
+        {
+            if let (Some(w), Ok(runner)) = (&owned, crate::worktree::local(self.app).await) {
+                crate::worktree::settle(&runner, w).await;
+            }
+            return Err(format!("can't wear {r}: {why}; no agent was started"));
+        }
         let block = match self.open_for(req, None, issue.clone()).await {
             Ok(b) => b,
             Err(e) => {
@@ -4391,10 +4408,9 @@ impl ToolCall<'_, '_> {
                 given.join(", ")
             ));
         }
-        let dir = match (&a.cwd, self.own_pane()) {
-            (Some(c), _) => Some(c.clone()),
-            (None, Some(p)) => self.readable(p).await.ok().and_then(|p| p.info.cwd),
-            (None, None) => None,
+        let dir = match &a.cwd {
+            Some(c) => Some(c.clone()),
+            None => self.own_dir().await,
         };
         let repo = match &dir {
             Some(d) => origin_repo(d).await,
@@ -4453,6 +4469,18 @@ impl ToolCall<'_, '_> {
             ),
             started,
         )
+    }
+
+    /// The folder the caller works in: its pane's, or an agent block's own,
+    /// which its pane doesn't say (Arugula #2232).
+    async fn own_dir(&self) -> Option<String> {
+        let p = self.own_pane()?;
+        let info = self.readable(p).await.ok()?.info;
+        if let Some(c) = info.cwd.filter(|c| !c.trim().is_empty()) {
+            return Some(c);
+        }
+        let b = self.app.mux.api(|r| Api::Block(p, r)).await.flatten()?;
+        b.state()["cwd"].as_str().filter(|c| !c.trim().is_empty()).map(str::to_owned)
     }
 
     /// What the agent just started can reach (Arugula #836): its MCP servers
@@ -4602,10 +4630,9 @@ impl ToolCall<'_, '_> {
                 None => Ok((None, None, None)),
             };
         }
-        let dir = match (&a.cwd, self.own_pane()) {
-            (Some(c), _) => Some(c.clone()),
-            (None, Some(p)) => self.readable(p).await.ok().and_then(|p| p.info.cwd),
-            (None, None) => None,
+        let dir = match &a.cwd {
+            Some(c) => Some(c.clone()),
+            None => self.own_dir().await,
         };
         let chosen = match named {
             Some(p) => Some(self.chosen_project(Some(p)).await?),
@@ -4653,12 +4680,9 @@ impl ToolCall<'_, '_> {
             (b, _) => b.to_owned(),
         };
         let branch = branch.as_str();
-        let dir = match (&a.cwd, self.own_pane()) {
-            (Some(c), _) => c.clone(),
-            (None, Some(p)) => {
-                self.readable(p).await?.info.cwd.ok_or("worktree needs cwd: a directory inside a git repo")?
-            }
-            (None, None) => return Err("worktree needs cwd: a directory inside a git repo".into()),
+        let dir = match &a.cwd {
+            Some(c) => c.clone(),
+            None => self.own_dir().await.ok_or("worktree needs cwd: a directory inside a git repo")?,
         };
         let runner = crate::worktree::local(self.app).await?;
         let base = w.base.as_deref().map(str::trim).unwrap_or_default();
