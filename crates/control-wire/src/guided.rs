@@ -599,7 +599,8 @@ fn tables(lines: &[&str]) -> Vec<GuidedStep> {
         while i < lines.len() && lines[i].trim().starts_with('|') {
             if script {
                 let row = cells(lines[i].trim());
-                let cell = |c: Option<usize>| c.and_then(|c| row.get(c)).map(|s| s.trim().to_owned()).unwrap_or_default();
+                let cell =
+                    |c: Option<usize>| c.and_then(|c| row.get(c)).map(|s| s.trim().to_owned()).unwrap_or_default();
                 let title = cell(todo);
                 if !title.is_empty() {
                     out.push(GuidedStep {
@@ -665,7 +666,8 @@ fn heading(line: &str) -> Option<String> {
 
 /// A list item's text: `- x`, `* x`, `+ x`, `1. x` or `1) x`.
 fn item(line: &str) -> Option<&str> {
-    if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")).or_else(|| line.strip_prefix("+ ")) {
+    if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")).or_else(|| line.strip_prefix("+ "))
+    {
         return Some(rest.trim()).filter(|r| !r.is_empty());
     }
     let digits = line.find(|c: char| !c.is_ascii_digit())?;
@@ -683,9 +685,7 @@ fn labelled<'a>(text: &'a str, labels: &[&str]) -> Option<&'a str> {
 
 /// A table's separator row: `|---|:--:|`.
 fn separator(line: &str) -> bool {
-    line.starts_with('|')
-        && line.contains('-')
-        && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
+    line.starts_with('|') && line.contains('-') && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
 }
 
 /// A table row's cells, `\|` kept as a `|` in its cell.

@@ -160,7 +160,9 @@ pub(crate) async fn guide(c: &Call<'_>, kind: &str, args: Value) -> Out {
 async fn start(c: &Call<'_>, a: StartArgs) -> Out {
     let room = crate::threads::thread_room(c, &a.room).await?;
     let runner = match (a.runner, a.board) {
-        (Some(RunnerArg::Lead), Some(board)) => GuidedRunner { kind: RunnerKind::Lead, board: Some(board), ..Default::default() },
+        (Some(RunnerArg::Lead), Some(board)) => {
+            GuidedRunner { kind: RunnerKind::Lead, board: Some(board), ..Default::default() }
+        }
         (Some(RunnerArg::Lead), None) => return Err("a lead runs it for its board: give board (brd_…)".into()),
         _ => GuidedRunner::default(),
     };
