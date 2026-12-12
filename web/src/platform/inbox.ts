@@ -7,7 +7,7 @@
 // stream says it changed (its `inbox` event, whose counts show at once).
 
 import { useEffect, useRef } from "preact/hooks";
-import type { Inbox, InboxItem } from "../shared/proto.gen";
+import type { GuidedFile, Inbox, InboxItem } from "../shared/proto.gen";
 import { chat } from "../shared/chat-store";
 import { platformFetch, refusalOf } from "../shared/maintenance";
 import { useSubscribe } from "../shared/ui/hooks";
@@ -69,14 +69,15 @@ export async function markItem(id: string, what: { seen?: boolean; done?: boolea
 }
 
 /** Answer an approval or a to-do (`POST /api/inbox/{id}` with its
- * `choice`, and a to-do's note), as its staff card's buttons do; throws
- * the server's words. Then read the bar's count again. */
-export async function answerItem(id: string, choice: string, note?: string): Promise<void> {
+ * `choice`, and a to-do's note, or a guided session's card's rows), as its
+ * staff card's buttons do; throws the server's words. Then read the bar's
+ * count again. */
+export async function answerItem(id: string, choice: string, note?: string, guided?: GuidedFile): Promise<void> {
   const r = await platformFetch(`/api/inbox/${encodeURIComponent(id)}`, {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(note?.trim() ? { choice, note: note.trim() } : { choice }),
+    body: JSON.stringify(note?.trim() ? { choice, note: note.trim() } : guided ? { choice, guided } : { choice }),
   });
   if (!r.ok) throw new Error(refusalOf(r.status, (await r.json().catch(() => ({}))) as { error?: string }));
   void load();

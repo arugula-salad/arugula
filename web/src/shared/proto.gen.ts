@@ -1719,7 +1719,13 @@ export type ChatAskAnswer = { choice: string,
  * is kept on the to-do and never put in an event, a push or chat; one
  * that looks like a secret is refused. Any other ask takes none.
  */
-note?: string, };
+note?: string, 
+/**
+ * A guided session's card's Approve (Arugula #2243): the rows to
+ * file, as edited, and the board. None: every row, on the card's
+ * board. Any other card takes none.
+ */
+guided?: GuidedFile, };
 
 /**
  * [`PROJECT_ASKS`]' answer: what waits on the reader in a project, oldest
@@ -2363,7 +2369,8 @@ export type ChatProposal = {
  */
 id: string, 
 /**
- * `start`, `close`, `run_board`, `todo` or `dismiss_asks`.
+ * `start`, `close`, `run_board`, `todo`, `dismiss_asks` or
+ * `guided_findings` (control's own, as a guided session ends).
  */
 action: string, 
 /**
@@ -2428,7 +2435,12 @@ asks: Array<ProposalAsk>,
  * was raised, so Approve would be refused there. A `run_board`'s
  * machines say it in [`ProposalRun::checkouts`].
  */
-remote_input_off?: string, };
+remote_input_off?: string, 
+/**
+ * `guided_findings` (Arugula #2243): the guided session's summary and
+ * its proposed rows, and once answered what each row became.
+ */
+guided?: GuidedCard, };
 
 /**
  * Why control pushed someone.
@@ -4503,7 +4515,8 @@ relay?: boolean | null, };
 export type GuidedBy = { 
 /**
  * `account` (a person on the page), `agent` (a machine's agent, as
- * its owner) or `character` (a talker on the call).
+ * its owner), `character` (a talker on the call) or `arugula` (control
+ * itself: it ended as its call ended, Arugula #2243).
  */
 kind: string, 
 /**
@@ -4514,6 +4527,96 @@ id: string,
  * As people read it.
  */
 name: string, };
+
+/**
+ * What a guided session's card shows and files (`sessions::ChatProposal::guided`).
+ */
+export type GuidedCard = { 
+/**
+ * The guided session, `gds_…`.
+ */
+session: string, 
+/**
+ * The room whose call it was on.
+ */
+room: string, title: string, started_at: number, ended_at: number, summary: GuidedSummary, 
+/**
+ * The proposed rows, in the order they were said.
+ */
+rows: Array<GuidedRow>, 
+/**
+ * Snags and notes past [`ROWS_MAX`], left out of `rows`.
+ */
+more?: number, 
+/**
+ * The board its rows go on: the guided session's findings board.
+ * None: the person picks one of `boards`.
+ */
+board?: GuidedPlace, 
+/**
+ * The boards of the project its person may add rows to, to file on
+ * another: open ones, newest first. Control's, set when it's drawn.
+ */
+boards: Array<GuidedPlace>, 
+/**
+ * The findings issue its summary is posted on.
+ */
+issue?: GuidedPlace, 
+/**
+ * Its times are in the recording (one was marked), not the session.
+ */
+recording?: boolean, 
+/**
+ * Once it was answered: the board its rows went on.
+ */
+filed_on?: GuidedPlace, };
+
+/**
+ * A guided session's card, as its session names it.
+ */
+export type GuidedCardRef = { 
+/**
+ * The card, `prp_…`.
+ */
+ask: string, 
+/**
+ * Whose it is: the account that answers it.
+ */
+person: string, 
+/**
+ * The staff room it's in, and its message there.
+ */
+room: string, seq: number, 
+/**
+ * How many rows it proposes.
+ */
+rows: number, 
+/**
+ * `open`, `approved` (rows filed), `denied` or `failed`.
+ */
+state: string, };
+
+/**
+ * A clip of the recording around a row (Arugula #2244), made on the
+ * machine that holds the recording.
+ */
+export type GuidedClip = { 
+/**
+ * The machine holding it, by id.
+ */
+machine: string, 
+/**
+ * Its span in the recording, in ms from its start.
+ */
+from_ms: number, to_ms: number, 
+/**
+ * Where the clip is, once made: a link or a path on `machine`.
+ */
+video?: string, 
+/**
+ * A still frame at the row's time, as `video`.
+ */
+still?: string, };
 
 /**
  * One line of a guided session's log.
@@ -4538,6 +4641,34 @@ step?: string, kind: EntryKind,
 text: string, by: GuidedBy, };
 
 /**
+ * Approve's answer to a guided session's card: which rows, as edited, and
+ * where.
+ */
+export type GuidedFile = { 
+/**
+ * The board, `brd_…`. Default: the card's.
+ */
+board?: string, 
+/**
+ * The rows to file, in order; a row left out isn't filed. None: every
+ * row, as proposed.
+ */
+rows?: Array<GuidedRowEdit>, };
+
+/**
+ * What filing a row did.
+ */
+export type GuidedFiled = { 
+/**
+ * The native issue it became, `iss_…`, and its number.
+ */
+issue?: string, number?: number, 
+/**
+ * Why it wasn't filed, or wasn't put on the board.
+ */
+error?: string, };
+
+/**
  * Where what a guided session finds goes: the summary and its rows.
  */
 export type GuidedFindings = { 
@@ -4549,6 +4680,24 @@ issue?: string,
  * The board its rows are filed on, `brd_…`.
  */
 board?: string, };
+
+/**
+ * One log entry a row is from, and where it is in the recording.
+ */
+export type GuidedMark = { 
+/**
+ * The entry's `seq`.
+ */
+seq: number, step?: string, 
+/**
+ * When, in ms since the epoch.
+ */
+at: number, 
+/**
+ * How far in, in ms: into the recording when `in_recording`, else
+ * into the guided session.
+ */
+offset_ms: number, in_recording?: boolean, };
 
 /**
  * `POST` [`chat_room_guided_moves`]: one move.
@@ -4589,6 +4738,19 @@ entries: Array<GuidedEntry>,
 again?: boolean, };
 
 /**
+ * A board or an issue a card names.
+ */
+export type GuidedPlace = { 
+/**
+ * `brd_…` or `iss_…`.
+ */
+id: string, title: string, 
+/**
+ * An issue's number.
+ */
+number?: number, };
+
+/**
  * What [`chat_room_guided_one`] reads.
  */
 export type GuidedQuery = { 
@@ -4614,6 +4776,54 @@ at: number,
  * Where it is on that machine, when it's known.
  */
 path?: string, };
+
+/**
+ * One proposed row: a snag or a note (or several, merged).
+ */
+export type GuidedRow = { 
+/**
+ * `r1`, `r2`…: its place on the card.
+ */
+id: string, 
+/**
+ * `snagged` or `note`: its first mark's.
+ */
+kind: EntryKind, 
+/**
+ * The issue's title: the step and the tester's first words.
+ */
+title: string, 
+/**
+ * What the tester said, as they said it. Empty for a snag marked with
+ * no words.
+ */
+words: string, 
+/**
+ * When it's done: the step's "you should see", unless edited.
+ */
+done_when: string, 
+/**
+ * The log entries it's from, oldest first.
+ */
+marks: Array<GuidedMark>, 
+/**
+ * A clip of the recording around it, with a still: Arugula #2244's.
+ */
+clip?: GuidedClip, 
+/**
+ * Once filed: the issue it became, or why it wasn't.
+ */
+filed?: GuidedFiled, };
+
+/**
+ * One row to file, by its id, with what the person changed.
+ */
+export type GuidedRowEdit = { id: string, title?: string, words?: string, done_when?: string, 
+/**
+ * Other rows folded into this one (their marks join its own; their
+ * words are the person's to add): they aren't filed on their own.
+ */
+merged?: Array<string>, };
 
 /**
  * Who runs a guided session: whose talker carries its script on the call,
@@ -4710,6 +4920,12 @@ continues?: string,
  */
 started_by: GuidedBy, 
 /**
+ * Once it ended (Arugula #2243): the card its runner answers, with
+ * its summary and proposed rows. None while it runs, and for a
+ * moment after it ends while control makes the card.
+ */
+card?: GuidedCardRef, 
+/**
  * One more for each change: a page with this `rev` has it all.
  */
 rev: number, 
@@ -4794,6 +5010,40 @@ group?: string, state: StepState,
  * never been marked.
  */
 at?: number, };
+
+/**
+ * One step's state and time, for a summary.
+ */
+export type GuidedStepTime = { id: string, title: string, state: StepState, 
+/**
+ * How long it was the current step, in ms: 0 when it never was.
+ */
+spent_ms: number, 
+/**
+ * Its budget, in ms.
+ */
+budget_ms?: number, };
+
+/**
+ * How a guided session went.
+ */
+export type GuidedSummary = { passed: number, snagged: number, skipped: number, 
+/**
+ * Steps never marked: still open, to run next time.
+ */
+not_run: number, 
+/**
+ * From its start to its end, in ms.
+ */
+took_ms: number, 
+/**
+ * Its steps' budgets added up, in ms, when any step has one.
+ */
+budget_ms?: number, 
+/**
+ * Each step, in order.
+ */
+steps: Array<GuidedStepTime>, };
 
 /**
  * A tool a hand offers (S33).
@@ -5111,7 +5361,13 @@ answer?: InboxAnswer,
 /**
  * When it started waiting on the reader (ms): it ranks the list.
  */
-since: number, seen_at?: number, done_at?: number, };
+since: number, seen_at?: number, done_at?: number, 
+/**
+ * A guided session's card (an `approval`, Arugula #2243): its summary
+ * and proposed rows, so Needs you draws and files them in place. Its
+ * answer is `POST /api/inbox/{id}` with [`InboxMark::guided`].
+ */
+guided?: GuidedCard, };
 
 /**
  * Mark an item's entries: `true` sets seen or done (now, if it wasn't),
@@ -5133,7 +5389,12 @@ choice?: string,
  * an item, a push or a live event. One that looks like a secret is
  * refused. Only with `choice`, and only a to-do's.
  */
-note?: string, };
+note?: string, 
+/**
+ * A guided session's card's Approve (Arugula #2243): the rows to
+ * file, as edited, and the board, as `sessions::ChatAskAnswer::guided`.
+ */
+guided?: GuidedFile, };
 
 export type InboxMarked = { item: string, 
 /**

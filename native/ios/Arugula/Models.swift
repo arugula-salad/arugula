@@ -272,7 +272,41 @@ struct ChatMessage: Decodable, Identifiable {
     var via: String?
     var reactions: [Reaction]?
     var files: [File]?
+    /// The thread of replies it starts, once it has any.
+    var thread: Thread?
+    /// A call's item (`ChatCall`, Arugula #2219): when it started, whether
+    /// it ended, who was on it.
+    var call: Call?
+    /// A call's summary (`ChatCallSummary`): on a summary's post, and on its
+    /// call's item once it's written.
+    var summary: Summary?
     var id: Int { seq }
+
+    struct Thread: Decodable { var replies: Int; var last: Int }
+    struct Call: Decodable, Equatable {
+        /// When the first person joined it, in ms.
+        var started_at: Int
+        /// When everyone had left it, in ms; none while it's on.
+        var ended_at: Int?
+        /// Everyone who was on it, by name, in the order they first joined.
+        var people: [String]
+        /// Its summary's post, in its thread.
+        var summary: Int?
+    }
+    struct Summary: Decodable {
+        struct Point: Decodable { var text: String }
+        /// Its proposals: counted here, made on the web.
+        struct Proposal: Decodable {}
+        var started_at: Int
+        var ended_at: Int
+        var decisions: [Point]?
+        var questions: [Point]?
+        var proposals: [Proposal]?
+    }
+
+    /// A call's item (Arugula #2219): written by Arugula, no author, drawn
+    /// as the call, not as a message.
+    var isCallItem: Bool { via == "call" }
 
     /// An agent's approval card: the platform's message `ask:prp_…`, no author.
     var isProposal: Bool { author == nil && (via ?? "").hasPrefix("ask:prp_") }

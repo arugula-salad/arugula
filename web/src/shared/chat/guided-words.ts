@@ -4,7 +4,7 @@
 // log kept whole as moves and live reads add to it. No page here, so
 // web/scripts/chat-guided.test.mjs runs it in node.
 
-import type { EntryKind, GuidedEntry, GuidedSession, GuidedStep, StepState } from "../proto.gen";
+import type { EntryKind, GuidedCardRef, GuidedEntry, GuidedSession, GuidedStep, StepState } from "../proto.gen";
 
 /** A step's state as a mark and a word: the list never says it in colour
  * alone. */
@@ -82,7 +82,7 @@ export function atEnd(s: Pick<GuidedSession, "steps" | "current">): boolean {
 }
 
 /** "7 passed · 2 snags · 1 skipped · 3 to run", leaving out the noughts. */
-export function tallyWords(s: Pick<GuidedSession, "steps">): string {
+export function tallyWords(s: { steps: readonly Pick<GuidedStep, "state">[] }): string {
   const n = (st: StepState) => s.steps.filter((x) => x.state === st).length;
   const parts: string[] = [];
   const passed = n("passed");
@@ -94,6 +94,16 @@ export function tallyWords(s: Pick<GuidedSession, "steps">): string {
   if (skipped) parts.push(`${skipped} skipped`);
   if (open) parts.push(`${open} to run`);
   return parts.join(" · ") || "No steps";
+}
+
+/** What an ended guided session's card waits on, a few words (Arugula
+ * #2243): "3 rows to file", then once answered "Rows filed" or "No rows
+ * filed". */
+export function cardWords(c: Pick<GuidedCardRef, "rows" | "state">): string {
+  if (c.state === "approved") return "Rows filed";
+  if (c.state === "denied" || c.rows === 0) return "No rows filed";
+  if (c.state === "failed") return "Rows not filed: see its card";
+  return c.rows === 1 ? "1 row to file" : `${c.rows} rows to file`;
 }
 
 /** The log lines the pane shows: what was said and marked, not the moves

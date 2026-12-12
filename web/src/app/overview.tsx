@@ -179,6 +179,11 @@ function useRefocus(): number {
   return n;
 }
 
+/** How long after a board's push the Overview gathers more before it reads
+ * them (Arugula #2108): a CI run's webhooks push the boards of its PRs a few
+ * at a time. */
+const BURST_MS = 300;
+
 /** The project's open boards' views from one read of the hub, so they paint
  * together (#1296), each read again when the platform says it changed, and
  * all of them when the page comes back into view after a while (`refocus`).
@@ -255,9 +260,27 @@ function useBoardViews(project: string, refocus: number): { views: BoardView[] |
         },
         () => {},
       );
-    // Each board read again when it changes; after the stream missed what
-    // might have, all of them in the one read (Arugula #2109).
-    const offs = ids.map((id) => chat.onObject(id, () => void again(id), false));
+    // Each board read again when it changes, at once; more pushed within
+    // BURST_MS after (a burst of webhooks, Arugula #2108) wait for its end,
+    // then are read alone, or in the one read when they're a third of the
+    // boards or more (it costs the platform about what four boards alone
+    // do, on a dozen). After the stream missed what might have, all of them
+    // in the one read (Arugula #2109).
+    let burst: Set<string> | null = null;
+    let ends: ReturnType<typeof setTimeout> | undefined;
+    const pushed = (id: string) => {
+      if (burst) return void burst.add(id);
+      burst = new Set();
+      void again(id);
+      ends = setTimeout(() => {
+        const got = [...burst!];
+        burst = null;
+        if (!live) return;
+        if (got.length > 1 && got.length * 3 >= ids.length && !eachNow.current) whole.current();
+        else got.forEach((b) => void again(b));
+      }, BURST_MS);
+    };
+    const offs = ids.map((id) => chat.onObject(id, () => pushed(id), false));
     offs.push(chat.onCatchUp(() => (eachNow.current ? ids.forEach((id) => void again(id)) : whole.current())));
     if (each && list !== null) {
       // Together, as the one read paints them.
@@ -271,6 +294,7 @@ function useBoardViews(project: string, refocus: number): { views: BoardView[] |
     again.current = () => ids.forEach((id) => void again(id));
     return () => {
       live = false;
+      clearTimeout(ends);
       offs.forEach((off) => off());
     };
   }, [key, each, list !== null]);

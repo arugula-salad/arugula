@@ -923,6 +923,12 @@ pub struct InboxItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub done_at: Option<u64>,
+    /// A guided session's card (an `approval`, Arugula #2243): its summary
+    /// and proposed rows, so Needs you draws and files them in place. Its
+    /// answer is `POST /api/inbox/{id}` with [`InboxMark::guided`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub guided: Option<Box<crate::guided_card::GuidedCard>>,
 }
 
 /// Who an item is from: a person, or an agent and its machine.
@@ -1091,6 +1097,11 @@ pub struct InboxMark {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub note: Option<String>,
+    /// A guided session's card's Approve (Arugula #2243): the rows to
+    /// file, as edited, and the board, as `sessions::ChatAskAnswer::guided`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub guided: Option<crate::guided_card::GuidedFile>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
