@@ -370,7 +370,7 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
       ) : chat.on || personal ? (
         <StaffStart project={project} fleet={fleet} hostedIn={hostedIn} workspaceOf={workspaceOf} />
       ) : (
-        <PanelNote data-panel-chat-off>Your chief of staff talks with you in a room, and rooms come with chat, which is off for you.</PanelNote>
+        <PanelNote data-panel-chat-off>Your chief of staff talks with you in a room, and rooms come with chat, which is off for you. You turn it on in Settings › You › Preferences.</PanelNote>
       );
     return { shown: { head, body }, room: null };
   }
@@ -441,7 +441,7 @@ function useThread(t: Extract<PanelTarget, { kind: "thread" }> | null): { shown:
   );
   const head: PanelHead = { name: t?.title ?? "", rung: t?.parent !== undefined ? "thread" : "room", person: true };
   if (!t) return { shown: { head, body: null }, room: null };
-  if (chat.on === false) return { shown: { head, body: <PanelNote>Rooms come with chat, which is off for you. A team owner turns it on for the team in its Team settings.</PanelNote> }, room: null };
+  if (chat.on === false) return { shown: { head, body: <PanelNote>Rooms come with chat, which is off for you. You turn it on in Settings › You › Preferences.</PanelNote> }, room: null };
   if (!room) return { shown: { head, body: <p class="dim">{opened?.error ? `The room didn't load: ${opened.error}` : "Loading the room…"}</p> }, room: null };
   return {
     room,
