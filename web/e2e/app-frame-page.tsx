@@ -98,6 +98,8 @@ window.fetch = async (input, init) => {
   }
   if (url.pathname === "/api/inbox") {
     const project = url.searchParams.get("project");
+    // Each project's read, counted (Arugula #2110).
+    if (project) (window as unknown as { __inboxReads?: string[] }).__inboxReads?.push(project);
     const item = (n: number, project: string | null) => ({ id: `iss_${n}:assigned`, kind: "assigned", group: "named", counts: true, title: `#${n} Thing ${n}`, from: {}, subject: { type: "issue", id: `iss_${n}`, url: "", ...(project ? { project } : {}) }, since: n });
     const all: InboxItem[] = (window as unknown as { __inbox?: InboxItem[] }).__inbox ?? [item(1, "prj_aaaa0002"), item(2, "prj_aaaa0002"), item(3, "prj_aaaa0002"), item(4, null)];
     const items = all.filter((i) => !project || i.subject.project === project);

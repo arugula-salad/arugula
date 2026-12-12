@@ -70,7 +70,7 @@ import { boardLead, leadAwake, type LeadAwake, type OvPane, type Standing } from
 import { store } from "../shell/upload";
 import { AgentLog, entriesOf, type Entry } from "../shell/blocks/agent-log";
 import type { AgentState } from "../shell/blocks/agent";
-import { answerItem, readInbox } from "../platform/inbox";
+import { answerItem, useProjectInbox } from "../platform/inbox";
 import { PERSONAL, ownerKey } from "../platform/owners";
 import { session } from "../platform/session";
 import { isStaffRoom } from "../shared/chat/agent-rooms";
@@ -760,17 +760,8 @@ function TodoFoot({ item }: { item: InboxItem }) {
  * (its subject names the asker's machine and block): Done carries the
  * conversation on. */
 function useTodo(t: Extract<PanelTarget, { kind: "agent" }> | null, host: string | undefined, project: string): InboxItem | null {
-  const [items, setItems] = useState<InboxItem[]>([]);
-  const on = !!t;
-  useEffect(() => {
-    if (!on) return;
-    let live = true;
-    readInbox(project).then(
-      (v) => live && setItems(v.items),
-      () => {},
-    );
-    return () => void (live = false);
-  }, [on, project, chat.inbox?.heard ?? 0]);
+  // The project's Inbox as Needs you reads it: one read for both (Arugula #2110).
+  const items = useProjectInbox(t ? project : null)?.items ?? [];
   // Answered here, it leaves the Inbox: the tab keeps it, for its receipt.
   const kept = useRef<{ key: string; item: InboxItem } | null>(null);
   if (!t) return null;

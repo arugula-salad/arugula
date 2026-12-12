@@ -15,7 +15,7 @@
 
 import { createContext, type ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { BoardRow, BoardView, ChatRoom, CiAlerts, InboxItem } from "../proto";
+import type { BoardRow, BoardView, ChatRoom, CiAlerts, Inbox, InboxItem } from "../proto";
 import { chat } from "../chat-store";
 import { platformFetch } from "../maintenance";
 import { usePlatformApi } from "../platform-api";
@@ -134,35 +134,28 @@ export interface BoardInbox {
   answer: (i: InboxItem, choice: string, note?: string) => Promise<boolean>;
 }
 
+/** No Inbox, where the page reads none. */
+const noInbox = (_project: string | null): Inbox | null => null;
+
 export function useBoardInbox(view: BoardView | null): BoardInbox | null {
   const api = usePlatformApi();
-  useSubscribe((fn) => chat.subscribe(fn));
-  const said = chat.inbox?.heard ?? 0;
-  const project = view?.board.project;
-  const [read, setRead] = useState<{ project: string; items: InboxItem[] } | null>(null);
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    if (!api.inbox || !project) return;
-    let live = true;
-    api.inbox.read(project).then(
-      (v) => live && setRead({ project, items: v.items ?? [] }),
-      () => {},
-    );
-    return () => void (live = false);
-  }, [project, said, tick]);
+  const project = view?.board.project ?? null;
+  // The project's one read, shared with Needs you and the panel (Arugula #2110).
+  const read = (api.inbox?.use ?? noInbox)(project);
   const inbox = api.inbox;
-  if (!inbox || !view || !read || read.project !== project) return null;
+  if (!inbox || !view || !read) return null;
+  const items = read.items ?? [];
   return {
     byRow: boardItems(
       view.zones.flatMap((z) => z.rows),
-      read.items,
+      items,
     ),
-    items: read.items,
+    items,
     me: inbox.me(),
     name: inbox.name,
     answer: (i, choice, note) =>
       inbox.answer(i.id, choice, note).then(
-        () => (setTick((n) => n + 1), true),
+        () => true,
         (e: Error) => (api.toast(`Couldn't answer it: ${e.message}`), false),
       ),
   };
