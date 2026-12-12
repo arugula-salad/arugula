@@ -204,8 +204,12 @@ jobs:
         with:
           cache-key: native-ios
           workspaces: native/core -> target
-      - name: Xcode, and the simulators it has
+      # The image's default is Xcode 16 (Swift 6.1); LiveKit's Swift
+      # package needs Swift 6.2's tools, so the newest Xcode 26 it has.
+      - name: Xcode 26, and the simulators it has
         run: |
+          xcode=$(find /Applications -maxdepth 1 -name "Xcode_26*.app" | sort -V | tail -1)
+          sudo xcode-select -s "$xcode"
           xcodebuild -version
           xcrun simctl list runtimes available
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
