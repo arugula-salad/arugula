@@ -5227,9 +5227,10 @@ def _worker_tests():
 
         said.clear()
         tr.stt, tr.turns, tr.later, tr.said, tr.speaking = Words(), asyncio.Queue(), [], [], {}
-        tr.levels, tr.spoken, tr.paused = {}, {}, None
+        tr.levels, tr.spoken, tr.paused = {"TR_J": [-25.0] * 3, "TR_A": [-25.0] * 3}, {}, None
         transcribing = asyncio.ensure_future(tr.transcribe())
-        # Jake's turn ends first; Aaron's mic, its echo, 300 ms on.
+        # Jake's turn ends first; Aaron's mic, its echo, 300 ms on and
+        # 13 dB under Aaron's own level.
         tr.turns.put_nowait(turn_of(J, "Okay, can you hear me now?", 1000, 2600, "TR_J"))
         tr.turns.put_nowait(turn_of(A, "Okay, can you hear me now?", 1300, 2900, "TR_A", db=-38.0))
         await settle()
@@ -5259,6 +5260,20 @@ def _worker_tests():
         tr.turns.put_nowait(turn_of(A, "I'm done, watermelon", 12200, 13300, "TR_A", db=-38.0))
         await settle()
         assert lines() == [("jhgaylor", "I'm done. Watermelon.")], lines()
+        # Both say "yeah" at once: short, both kept, however quiet one is.
+        said.clear()
+        tr.turns.put_nowait(turn_of(J, "Yeah.", 10000, 10400, "TR_J"))
+        tr.turns.put_nowait(turn_of(A, "Yeah.", 10100, 10500, "TR_A", db=-38.0))
+        await settle()
+        assert lines() == [("jhgaylor", "Yeah."), ("alecraso", "Yeah.")], lines()
+        # A turn heard alone never waits: said at once, with nobody else
+        # mid-turn, or with another person's turn that started after it.
+        said.clear()
+        tr.speaking["TR_A"] = (A, 11500)
+        tr.turns.put_nowait(turn_of(J, "Let me check the board.", 10600, 11400, "TR_J"))
+        await settle()
+        assert lines() == [("jhgaylor", "Let me check the board.")], lines()
+        del tr.speaking["TR_A"]
         # Another person mid-turn holds a line at most `TWIN_WAIT_S`.
         said.clear()
         worker.TWIN_WAIT_S, wait = 0.05, worker.TWIN_WAIT_S

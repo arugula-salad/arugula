@@ -35,8 +35,8 @@ elsewhere). Audio is kept in memory for one turn and never written.
 A person on two joins (a laptop and a phone, two tabs) is heard on each,
 and a turn of theirs is kept once (`repeat`, #2148). One person's voice
 on another's mic (speakers, or earbuds that leak) is heard on both: the
-same words at the same time are kept once, under whoever's own mic it's
-loudest on, else who started first (`together`, `twin`, #2220). A turn well under
+same words (three or more) at the same time, one clearly off its mic, are
+kept once, under whoever's own mic it's on (`together`, `leak`, #2220). A turn well under
 the speaker's own level is said to the talker as an aside (`aside`, #2149):
 kept in the transcript, never dropped. One further under is someone else
 in their room, or across it (`far`, #2155): never a line, unless it's
@@ -84,7 +84,6 @@ that it keeps (#2007) only says there was a pause.
 
 import asyncio
 import difflib
-import functools
 import json
 import os
 import re
@@ -162,13 +161,16 @@ PHRASE_QUIET_DB = -50.0  # its loudest 100 ms (said at -20 dB: -40)
 REPEAT_OVERLAP = 0.5
 # One person's voice on another's mic (#2220): Jake's speakers into Aaron's
 # mic, so each line came on both tracks, a few hundred ms apart, under both
-# names. Two people's turns this near in time (ms), whose words share this
-# much (`twin`), are one line, the louder for its own mic's level by
-# `TWIN_DB`, else the first started: an echo comes after its voice. A turn
-# whose start another person's turn overlaps waits for theirs, at most
-# `TWIN_WAIT_S`.
+# names. Two people's turns this near in time (ms), of `TWIN_WORDS` or
+# more whose words share this much (`twin`), are one line when one is
+# `TWIN_DB` further under its own mic's level than the other (`leak`): it's
+# the other's voice. Short ones ("yeah", "okay"), which two people do say at
+# once, and any pair whose level doesn't tell, are both kept. A turn another
+# person's turn overlaps, still being said, waits for theirs, at most
+# `TWIN_WAIT_S`; a turn heard alone never waits.
 TWIN_SHIFT_MS = 1000
 TWIN_SAME = 0.6
+TWIN_WORDS = 3
 TWIN_DB = 6.0
 TWIN_WAIT_S = 2.0
 TWIN_POLL_S = 0.05
@@ -362,37 +364,35 @@ def near(a, b):
 
 
 def twin(a, b):
-    """Whether line `b` is line `a` heard on another person's mic (#2220):
-    another speaker's, `near` in time, and the same words, near enough
-    (`TWIN_SAME` of the longer, or nearly all of a shorter one of four
-    words or more, for a turn cut in two on one mic and not the other)."""
+    """Whether lines `a` and `b` say the same (#2220): two speakers', `near`
+    in time, each of `TWIN_WORDS` words or more, sharing `TWIN_SAME` of the
+    longer's words, or nearly all of a shorter one of four or more (a turn
+    cut in two on one mic and not the other)."""
     if a["speaker"] == b["speaker"] or not near(a, b):
         return False
     wa, wb = _norm(a["text"]).split(), _norm(b["text"]).split()
-    if not wa or not wb:
+    if min(len(wa), len(wb)) < TWIN_WORDS:
         return False
     same = sum(m.size for m in difflib.SequenceMatcher(None, wa, wb, autojunk=False).get_matching_blocks())
     return same >= TWIN_SAME * max(len(wa), len(wb)) or (min(len(wa), len(wb)) >= 4 and same >= 0.8 * min(len(wa), len(wb)))
 
 
-def first_of(a, b):
-    """Which of two twins (`twin`) is the speaker's own, first: the one
-    nearer its own mic's level (`under`), when both are known and
-    `TWIN_DB` apart; else the one that started first."""
+def leak(a, b):
+    """Whether line `b` is `a`'s speaker heard on `b`'s mic (#2220): its
+    `twin`, and `TWIN_DB` or more further under its own mic's level
+    (`under`) than `a` is. Until both levels are known, it isn't."""
     ua, ub = a.get("under"), b.get("under")
-    if ua is not None and ub is not None and abs(ua - ub) >= TWIN_DB:
-        return -1 if ua < ub else 1
-    return (a["at"] > b["at"]) - (a["at"] < b["at"])
+    return ua is not None and ub is not None and ub - ua >= TWIN_DB and twin(a, b)
 
 
 def once(lines, said=()):
-    """`lines`, heard at the same time, less each that's the twin of a line
-    already `said` or of a better one of them (`first_of`): kept, and
-    dropped, each in the order they started."""
+    """`lines`, heard at the same time, less each that's a `leak` of
+    another of them or of a line already `said`: kept, and dropped, each in
+    the order they started."""
     kept, dropped = [], []
-    for line in sorted(lines, key=functools.cmp_to_key(first_of)):
-        (dropped if any(twin(k, line) for k in [*said, *kept]) else kept).append(line)
-    return sorted(kept, key=lambda l: l["at"]), sorted(dropped, key=lambda l: l["at"])
+    for line in sorted(lines, key=lambda l: l["at"]):
+        (dropped if any(leak(k, line) for k in [*said, *lines] if k is not line) else kept).append(line)
+    return kept, dropped
 
 
 def heard(segs, hint="", turn=None):
@@ -1065,9 +1065,10 @@ def _tests():
     def line(who, text, at, end, under_db=None):
         return {"speaker": {"kind": "account", "id": who}, "name": who, "text": text, "at": at, "end": end, "under": under_db}
 
-    said_j = line("j", "Okay, can you hear me now?", 1000, 2600)
-    copy = line("a", "Okay, can you hear me now?", 1300, 2900)
+    said_j = line("j", "Okay, can you hear me now?", 1000, 2600, 1.0)
+    copy = line("a", "Okay, can you hear me now?", 1300, 2900, 13.0)
     assert twin(said_j, copy) and twin(copy, said_j)
+    assert leak(said_j, copy) and not leak(copy, said_j), "13 dB under Aaron's own level: Jake's voice"
     j2 = line("j", "You don't need to, hey Chief, you don't need to check with me, I'm on the call.", 5000, 9000)
     a2 = line("a", "You don't need to, hey chief, you don't need to check with me, I'm on the call.", 5250, 9300)
     assert twin(j2, a2), "a capital apart"
@@ -1079,20 +1080,31 @@ def _tests():
     # Cut in two on one mic and whole on the other: each part is its twin.
     whole = line("a", "Okay, can you hear me now? Does it sound any better?", 1300, 5200)
     assert twin(said_j, whole) and twin(line("j", "Does it sound any better?", 3500, 5000), whole)
+    # Short lines, which two people do say at once, are never twins: both
+    # are kept, however far one is under its level.
+    for w in ["Yeah.", "Okay.", "Yeah, okay."]:
+        assert not twin(line("j", w, 1000, 1500, 1.0), line("a", w, 1100, 1600, 15.0)), w
+        kept, dropped = once([line("j", w, 1000, 1500, 1.0), line("a", w, 1100, 1600, 15.0)])
+        assert len(kept) == 2 and dropped == [], w
 
-    # Which is kept: the one nearer its own mic's level, else the first.
+    # A leak is dropped only when its level says so.
     kept, dropped = once([copy, said_j])
-    assert kept == [said_j] and dropped == [copy], "the echo comes after its voice"
-    loud = line("a", "Okay, can you hear me now?", 900, 2500, under_db=14.0)
-    kept, dropped = once([loud, line("j", "Okay, can you hear me now?", 1000, 2600, under_db=1.0)])
-    assert [k["name"] for k in kept] == ["j"], "14 dB under Aaron's own level: Jake's voice"
-    kept, dropped = once([line("a", "Okay.", 900, 1500, 3.0), line("j", "Okay.", 1000, 1600, 1.0)])
-    assert [k["name"] for k in kept] == ["a"], "2 dB apart: the first"
-    # One already said: its twin, later, isn't.
+    assert kept == [said_j] and dropped == [copy]
+    early = line("a", "Okay, can you hear me now?", 900, 2500, 14.0)
+    kept, dropped = once([early, said_j])
+    assert kept == [said_j] and dropped == [early], "Jake's, though Aaron's mic heard it first"
+    for ua, uj in [(3.0, 1.0), (None, 1.0), (13.0, None), (None, None)]:
+        a_, j_ = line("a", "Okay, can you hear me now?", 1300, 2900, ua), line("j", "Okay, can you hear me now?", 1000, 2600, uj)
+        kept, dropped = once([a_, j_])
+        assert kept == [j_, a_] and dropped == [], f"its level doesn't tell ({ua}, {uj}): both kept"
+    # One already said: its leak, later, isn't; a louder line after a
+    # quieter one said is kept (never the wrong name).
     kept, dropped = once([copy], said=[said_j])
     assert kept == [] and dropped == [copy]
+    kept, dropped = once([said_j], said=[copy])
+    assert kept == [said_j] and dropped == []
     # Two people at once, saying different things: both kept, in order.
-    other = line("a", "Yes, I can hear you fine.", 1300, 2900)
+    other = line("a", "Yes, I can hear you fine.", 1300, 2900, 13.0)
     kept, dropped = once([other, said_j])
     assert kept == [said_j, other] and dropped == []
 
