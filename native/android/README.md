@@ -108,8 +108,11 @@ library and font the app carries, with its licence (Arugula #2193). It reads
 writes: `core` (cargo-about over `native/core` for the two ABIs, with
 `jni`), `gradle` (the release build's runtime dependencies, by the
 AboutLibraries plugin's `:app:exportLibraryDefinitions`; `app/notices/`
-fills in what a POM leaves out) and `fonts`. `just notices-check` fails when
-one is older than what it's made from.
+fills in what a POM leaves out) and `fonts`. Play services' and Firebase's
+POMs name only Google's Android SDK terms, so they're listed with that name and
+link, and each AAR's `third_party_licenses` (what Google's oss-licenses plugin
+reads) adds the open-source code it builds in, with each one's text (#2196).
+`just notices-check` fails when one is older than what it's made from.
 
 ## Firebase
 

@@ -48,6 +48,12 @@ class NoticesReadTest {
         assertTrue("rustls, from the core", all.any { it.name == "rustls" && it.text.contains("Apache License") })
         assertTrue("AndroidX, from Gradle", all.any { it.name.startsWith("androidx.") })
         assertTrue("the fonts", all.any { it.licence == "SIL Open Font License 1.1" })
+        // A Google artifact keeps its SDK terms, and lists what it builds in
+        // from its AAR's third_party_licenses, each with its text (#2196).
+        assertTrue("Play services' own terms", all.any { it.name == "com.google.android.gms:play-services-basement" && it.licence == "Android Software Development Kit License" })
+        val bundled = all.filter { it.name.endsWith(" (in play-services-basement)") }
+        assertTrue("what play-services-basement builds in", bundled.any { it.name == "Kotlin (in play-services-basement)" })
+        assertTrue("each with its full text", bundled.all { it.text.lines().size > 10 })
         assertTrue("every one has a licence and its text", all.all { it.licence.isNotEmpty() && it.text.isNotEmpty() })
     }
 }
