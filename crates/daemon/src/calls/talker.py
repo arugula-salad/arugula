@@ -40,8 +40,8 @@ name), and:
   to nothing and its volume comes back (#2097), as does speech well under
   the speaker's own level: someone else in their room, or an aside (#2155).
   Its own voice coming back through someone's speakers into their mic is
-  no line (`echoes`, #2221): once one of theirs was, only a line of theirs
-  stops it.
+  no line (`echoes`, #2221): for `ECHO_HOLD_S` after one of theirs was,
+  only a line of theirs stops it.
 
 Its own lines go into the transcript as the character's. It reads nothing
 itself: the pack's tools (`talker.start`'s `tools`) are the daemon's reads
@@ -189,8 +189,12 @@ DUCK_GAIN = 0.25  # -12 dB
 # are what it said from then on, in order, `ECHO_RUN` of them in a row; a
 # line under `ECHO_WORDS` words only as a whole sentence of its ("One
 # sec."). A line that shares a few words with it is a line. What it said
-# is kept `ECHO_KEEP_S`.
+# is kept `ECHO_KEEP_S`. For `ECHO_HOLD_S` after the last such line from a
+# mic, its VAD neither ducks nor stops it (a line of theirs does, about a
+# second later); then it does again, as someone who had the call on
+# speaker for a while shouldn't lose a quick interruption for good.
 ECHO_SLACK_S = 1.0
+ECHO_HOLD_S = 60.0
 ECHO_SHARE = 0.8
 ECHO_RUN = 3
 ECHO_WORDS = 3
@@ -1802,7 +1806,7 @@ class Talker:
         self.eou = None  # the worker's turn model (#2068), when it has one
         self.last_said = None  # its own last line, until someone's turn is heard
         self.voiced = []  # [start, end, sentence] it spoke, `ECHO_KEEP_S` of them (#2221)
-        self.echoing = set()  # whose mic its own voice came back through
+        self.echoing = {}  # whose mic its own voice came back through -> when it last did
         self.text_only = None  # why it can't speak, as the bar shows it (#2102)
         self.machine = start.get("machine") or ""
 
@@ -1943,7 +1947,7 @@ class Talker:
         self.talking.add(who)
         self.last_voice = self.now()
         # One whose mic its voice came back through: their line decides (#2221).
-        if self.speaking and not self.speaking.done() and who not in self.ducking and who not in self.echoing:
+        if self.speaking and not self.speaking.done() and who not in self.ducking and not self.echoes_from(who):
             self.ducking[who] = self.now()
 
     def speech(self, who, secs, quiet=False):
@@ -1999,7 +2003,8 @@ class Talker:
         """Whether `text`, a line from `who`'s mic that began at `at` (ms
         since the epoch), is its own voice back through their speakers
         (`echoes`, #2221): never heard, nor in the transcript, and from then
-        on only a line of theirs stops it, as their VAD hears it too."""
+        on, for `ECHO_HOLD_S`, only a line of theirs stops it, as their VAD
+        hears it too."""
         if at is None:
             return False
         began = self.now() - max(0.0, (now_ms() - at) / 1000)
@@ -2008,11 +2013,21 @@ class Talker:
         if not since or since[0][0] - ECHO_SLACK_S > began or not echoes(text, [p[2] for p in since]):
             return False
         log(f"its own voice back through a mic: not a line ({len(words(text))} words)")
-        self.echoing.add(who)
+        self.echoing[who] = self.now()
         self.far.pop(who, None)
         if who in self.ducking:
             log(f"back up after {self.now() - self.ducking.pop(who):.2f} s")
         return True
+
+    def echoes_from(self, who):
+        """Whether its own voice came back through `who`'s mic in the last
+        `ECHO_HOLD_S`: their VAD may be hearing it."""
+        at = self.echoing.get(who)
+        if at is not None and self.now() - at >= ECHO_HOLD_S:
+            log(f"no echo from a mic for {ECHO_HOLD_S:.0f} s: its VAD stops it again")
+            del self.echoing[who]
+            return False
+        return at is not None
 
     def queued(self, who):
         """A line of `who`'s is being transcribed: their turn waits for it."""
@@ -2081,7 +2096,7 @@ class Talker:
         turn's first line's is the turn's (#2058). `aside`: why the
         transcriber thinks it wasn't said to the call (#2149)."""
         key = who.get("id", "")
-        over = key in self.ducking or (key in self.echoing and self.speaking is not None and not self.speaking.done())
+        over = key in self.ducking or (self.echoes_from(key) and self.speaking is not None and not self.speaking.done())
         if over and aside:  # not said to it: back up (#2155)
             self.dropped(key)
         elif over:  # a short "No." over it, but a line
@@ -5108,6 +5123,23 @@ def _barge_tests():
         for h in t.holding.values():
             h["task"].cancel()
         t.holding.clear()
+
+        # Off speaker: once `ECHO_HOLD_S` goes by with no echo from his mic,
+        # his VAD stops it again at `BARGE_SPEECH_S`.
+        clock[0] += ECHO_HOLD_S - 1.0
+        speaking = talk(said)
+        await frames(src, 2)
+        vad("acc_j", 0.1, 0.5)
+        assert not t.ducking and not speaking.done(), "still in the window: not stopped"
+        t.stopped("acc_j")
+        clock[0] += 1.0
+        vad("acc_j", 0.1, 0.31)
+        try:
+            await speaking
+        except asyncio.CancelledError:
+            pass
+        assert speaking.cancelled() and "acc_j" not in t.echoing, "fast again"
+        t.stopped("acc_j")
 
     try:
         asyncio.run(run())
