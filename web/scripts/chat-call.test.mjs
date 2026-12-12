@@ -2,7 +2,7 @@
 // disconnect says why. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { endedWords, LINES_KEPT, macMicWords, MIC_CAPTURE, micClaim, micPacket, micStopped, micWords, othersPausedWords, outranks, pausedBy, pausedOf, pausedPacket, pausedWords, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
+import { endedWords, LINES_KEPT, macMicWords, MIC_CAPTURE, micClaim, micPacket, micStopped, micWords, onCallWho, othersPausedWords, outranks, pausedBy, pausedOf, pausedPacket, pausedWords, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
 
 const meta = (kind, id) => JSON.stringify({ kind, id, zone: "team:tm_1", chat_room: "ch_1" });
 const join = (identity, name, metadata, more = {}) => ({ identity, account: whoseJoin(identity, metadata).id, agent: whoseJoin(identity, metadata).agent, name, me: false, muted: false, paused: false, speaking: false, ...more });
@@ -221,4 +221,18 @@ test("the call's microphone cancels the speakers' echo, so a character never hea
   const source = (await import("node:fs")).readFileSync(new URL("../src/shared/chat/call.ts", import.meta.url), "utf8");
   assert.match(source, /new LkRoom\(\{[^}]*audioCaptureDefaults: MIC_CAPTURE/, "the room's microphone defaults");
   assert.match(source, /setMicrophoneEnabled\(true, MIC_CAPTURE\)/, "and the microphone it opens");
+});
+
+test("a room's call says who's on it to its readers: names, then how many more (Arugula #2216)", () => {
+  assert.deepEqual(onCallWho(undefined), { on: 0, who: "0 people" });
+  assert.deepEqual(onCallWho({ people: [] }), { on: 0, who: "0 people" });
+  assert.deepEqual(onCallWho({ people: ["acc_a"], names: ["Ada"] }), { on: 1, who: "Ada" });
+  assert.deepEqual(onCallWho({ people: ["acc_a"], characters: ["chr_c"], names: ["Ada", "Chief"] }), { on: 2, who: "Ada and Chief" });
+  assert.deepEqual(onCallWho({ people: ["a", "b", "c"], names: ["Ada", "Sam", "Jo"] }), { on: 3, who: "Ada, Sam and Jo" });
+  assert.deepEqual(onCallWho({ people: ["a", "b", "c", "d"], names: ["Ada", "Sam", "Jo", "Lu"] }), { on: 4, who: "Ada, Sam and 2 more" });
+  // A server before names: only how many.
+  assert.deepEqual(onCallWho({ people: ["a", "b"] }), { on: 2, who: "2 people" });
+  assert.deepEqual(onCallWho({ people: ["a"] }), { on: 1, who: "1 person" });
+  // A name left empty counts in "more".
+  assert.deepEqual(onCallWho({ people: ["a", "b"], names: ["Ada", ""] }), { on: 2, who: "Ada and 1 more" });
 });

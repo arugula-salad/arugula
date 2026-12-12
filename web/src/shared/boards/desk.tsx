@@ -21,7 +21,7 @@ import { platformFetch } from "../maintenance";
 import { usePlatformApi } from "../platform-api";
 import { shownSession } from "../chief-of-staff";
 import { RoomBody } from "../chat/room";
-import { CallBar, CallButton, useInCall } from "../chat/call-bar";
+import { CallBar, CallButton, CallLive, useInCall } from "../chat/call-bar";
 import { useSubscribe } from "../ui/hooks";
 import { Avatar } from "../kit/avatar";
 import { CHIEF_KEY, Panel, panelKey, usePanel, type PanelTarget } from "../kit/panel";
@@ -301,7 +301,7 @@ export function LeadPanel({ view, id, phone, write }: { view: BoardView; id: str
       label="The board's lead"
       head={head}
       tools={room?.call ? <CallButton room={room.id} now={room.call} keyed={false} class="k-panel-tool" /> : undefined}
-      lede={room && inCall ? <CallBar room={room.id} /> : undefined}
+      lede={room ? inCall ? <CallBar room={room.id} /> : <CallLive room={room.id} now={room.call} /> : undefined}
     >
       <LeadThread {...thread} phone={phone} write={write} name={lead ? "the lead" : "the board's thread"} />
     </Panel>
@@ -322,6 +322,9 @@ function useLeadRoom(id: string): { room: ChatRoom | null; error: string | null;
     );
     return () => void (live = false);
   }, [id, on]);
+  // Again when control says it changed: who's on its call (Arugula #2216).
+  const roomId = room?.id;
+  useEffect(() => (roomId ? chat.onRoom(roomId, () => void boards.thread(id).then(setRoom, () => {})) : undefined), [roomId, id]);
   return { room, error, on };
 }
 

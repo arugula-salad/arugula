@@ -26,7 +26,7 @@ import { agentFace } from "../agent-name";
 import { MsgAvatar } from "../chat/avatar";
 import { useLedBoards } from "../chat/project-boards";
 import { RoomBody, type Between } from "../chat/room";
-import { CallBar, CallButton, useInCall } from "../chat/call-bar";
+import { CallBar, CallButton, CallLive, useInCall } from "../chat/call-bar";
 import { ThreadBeside } from "../chat/thread-beside";
 import { Time } from "../ui/time";
 import { Avatar } from "../kit/avatar";
@@ -221,6 +221,10 @@ export function IssueView({
       document.removeEventListener("visibilitychange", back);
     };
   }, [id, api]);
+  // Its thread again when control says it changed: who's on its call
+  // (Arugula #2216).
+  const roomId = room?.id;
+  useEffect(() => (roomId ? chat.onRoom(roomId, () => void api.thread(id).then(setRoom, () => {})) : undefined), [roomId, id, api]);
   const said = useRef(refresh);
   useEffect(() => {
     if (said.current === refresh) return;
@@ -354,6 +358,7 @@ export function IssueView({
         )}
       </PageHeader>
       {room && inCall && <CallBar room={room.id} />}
+      {room && <CallLive room={room.id} now={room.call} />}
       {stale && (
         <p class="issue-stale" role="status" data-issue-stale>
           Can't reach Arugula cloud now: this is what it said {read ? <Time at={read} long /> : "last"}.
