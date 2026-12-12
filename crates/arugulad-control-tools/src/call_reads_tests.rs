@@ -729,16 +729,23 @@ async fn a_big_doc_is_answered_from_the_section_that_answers_the_question() {
 #[tokio::test]
 async fn a_big_doc_gives_its_outline_then_a_section_by_id_or_heading() {
     let (f, t) = kit_call();
-    // Nothing asked, or nothing in it matches: its outline alone, every
-    // section, so the talker asks for one rather than guess.
+    // Nothing asked, or nothing in it matches: its outline and its opening
+    // (#2237), never the outline alone, since the talker can't read again
+    // on the same turn.
     for ask in [json!({ "doc": "rehearsal kit" }), json!({ "doc": KIT, "question": "Who brings the pizza?" })] {
         let outline = t.answer_with(&f, read("doc_read", ask), NOW).await;
+        assert_eq!(outline.shape, Some(Shape::Outline));
         let text = outline.text.unwrap();
         assert!(outline.tokens.unwrap() <= READ_MAX_TOKENS, "{text}");
         assert!(text.starts_with("## Doc: Clean-machine rehearsal kit\nSections: s1 Rehearsal part 1; s2 "), "{text}");
-        assert!(text.contains("; s37 Rollback; ") && text.contains("s40 Rehearsal part 40"), "{text}");
-        assert!(text.ends_with("\nNothing in it matches the question: read a section by its id.\n"), "{text}");
-        assert!(!text.contains("Step "), "{text}");
+        assert!(text.contains("\n### Rehearsal part 1 (s1)\nStep 1.0: check the fixture output"), "{text}");
+        assert!(text.contains("Step 1.1:") && !text.contains("Step 2.0:"), "from its start, no gap: {text}");
+        assert!(
+            text.ends_with(
+                "\nNothing in it matched the question: this is its opening. Read a section by its id for the rest.\n"
+            ),
+            "{text}"
+        );
     }
     // Then the section it names, by its id or its heading.
     for section in ["s37", "S37", "Rollback", "rollback"] {
@@ -862,11 +869,16 @@ fn doc_list(project: &str, docs: &[(&str, &str)]) -> Value {
 /// has no board; the stand-up is in Site, and a Doc of the same title is in
 /// a project outside the zone.
 fn staff_call() -> (Fake, Talker) {
+    staff_call_with(standup())
+}
+
+/// [`staff_call`], its stand-up `standup`.
+fn staff_call_with(standup: Value) -> (Fake, Talker) {
     let f = control()
         .on(&agent_project_docs(HOME), doc_list(HOME, &[("pdc_notes1", "Chief of staff notes · Aaron Biller")]))
         .on(&agent_project_docs(SITE), doc_list(SITE, &[(STANDUP, "Stand-up · Sat 12-12")]))
         .on(&agent_project_docs(ELSEWHERE), doc_list(ELSEWHERE, &[("pdc_else", "Elsewhere plan")]))
-        .on(&agent_project_doc(SITE, STANDUP), standup())
+        .on(&agent_project_doc(SITE, STANDUP), standup)
         .on(&agent_project_doc(ELSEWHERE, "pdc_else"), notes_doc());
     let mut ask = ask();
     ask.room = "ob_staff".into();
@@ -966,4 +978,40 @@ async fn a_board_calls_doc_reads_list_no_projects_docs() {
     let done = t.answer_with(&f, read("doc_read", json!({ "doc": "Stand-up" })), NOW).await;
     assert_eq!(done.error.unwrap(), "no Doc called Stand-up on this call's board");
     assert!(!f.asked().iter().any(|p| p.ends_with("/docs")), "{:?}", f.asked());
+}
+
+#[tokio::test]
+async fn a_big_doc_that_shares_no_word_with_the_question_gives_its_opening() {
+    // #2237's 54 tokens: a stand-up past the whole Doc's budget, asked
+    // "What's the decision waiting on me?", which none of its words match.
+    // The outline alone was "ok" and answered nothing; its opening is the
+    // part that answers ("Needs you").
+    let mut big = standup();
+    let more =
+        (0..60).map(|n| format!("- Shipped {n}: one more line of what merged and went out.")).collect::<Vec<_>>();
+    big["sections"][2]["body"] = json!(more.join("\n"));
+    let (f, t) = staff_call_with(big);
+    let done = t
+        .answer_with(
+            &f,
+            read("doc_read", json!({ "doc": STANDUP, "question": "What's the decision waiting on me?" })),
+            NOW,
+        )
+        .await;
+    assert!(done.ok, "{done:?}");
+    assert_eq!(done.shape, Some(Shape::Outline));
+    let text = done.text.unwrap();
+    assert!(done.tokens.unwrap() > 54 * 4 && done.tokens.unwrap() <= READ_MAX_TOKENS, "{text}");
+    assert!(text.starts_with("## Doc: Stand-up · Sat 12-12\nSections: s1 Today; s2 Needs you; "), "{text}");
+    assert!(text.contains("### Today (s1)\n> [!NOTE]"), "{text}");
+    assert!(text.contains("### Needs you (s2)\n1. **The Feedback board's list.** Reply \"go\" for the lot."), "{text}");
+    assert!(!text.contains("LAST-LINE"), "{text}");
+    assert!(text.ends_with("this is its opening. Read a section by its id for the rest.\n"), "{text}");
+}
+
+#[test]
+fn a_stop_word_with_an_apostrophe_is_never_a_match() {
+    // "What's" became "what'" before STOP was looked at, so it matched any
+    // "What's" in the Doc: #2237's question then "matched" one line.
+    assert_eq!(terms(Some("What's the decision waiting on me? It's there's")), ["decision", "waiting"]);
 }

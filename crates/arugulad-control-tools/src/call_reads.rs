@@ -672,10 +672,12 @@ const OUTLINE_MAX_TOKENS: u32 = 220;
 
 /// A Doc as markdown, without a session's `Place` sections (#2154): whole
 /// when it fits [`DOC_WHOLE_MAX_TOKENS`] (#2237); else, in
-/// [`READ_MAX_TOKENS`], its outline and
-/// the passages that best match `question`, in the Doc's order (its outline
-/// alone when nothing matches). `section` (an id or a heading) reads that
-/// section alone, the same way, from its start when nothing matches.
+/// [`READ_MAX_TOKENS`], its outline and the passages that best match
+/// `question`, in the Doc's order; when nothing matches, its outline and its
+/// opening, never the outline alone: the talker makes one read a turn, so
+/// it can't read a section next (#2237), and what's asked of a stand-up is
+/// mostly near its top. `section` (an id or a heading) reads that section
+/// alone, the same way, from its start when nothing matches.
 fn doc_text(d: &DocView, question: Option<&str>, section: Option<&str>) -> Result<(String, Shape), String> {
     let title = one_line(&d.doc.title);
     let sections: Vec<&Section> = d.sections.iter().filter(|s| !is_place(&s.heading)).collect();
@@ -686,12 +688,10 @@ fn doc_text(d: &DocView, question: Option<&str>, section: Option<&str>) -> Resul
         }
         let head = format!("## Doc: {title}\n{}", outline(&sections, OUTLINE_MAX_TOKENS));
         let more = "Only part of it: read a section by its id for the rest.";
-        // Nothing in it matches: its outline alone, so the talker asks for
-        // a section rather than guess from the opening.
         let text = passages(&head, &sections, question, more, false).unwrap_or_else(|| {
-            let ask = "Nothing in it matches the question: read a section by its id.";
-            let budget = READ_MAX_TOKENS - tokens(&title) - tokens(ask) - 8;
-            format!("## Doc: {title}\n{}\n{ask}\n", outline(&sections, budget))
+            let more =
+                "Nothing in it matched the question: this is its opening. Read a section by its id for the rest.";
+            passages(&head, &sections, None, more, true).unwrap_or(head)
         });
         return Ok((text, Shape::Outline));
     };
@@ -822,19 +822,23 @@ fn words(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// `question`'s words that tell passages apart: without [`STOP`]'s, which
+/// are looked for as [`words`] makes them (`what's` is `what'`).
+fn terms(question: Option<&str>) -> Vec<String> {
+    let stop: Vec<String> = STOP.iter().flat_map(|w| words(w)).collect();
+    let mut t: Vec<String> = words(question.unwrap_or("")).into_iter().filter(|w| !stop.contains(w)).collect();
+    t.sort();
+    t.dedup();
+    t
+}
+
 /// `head`, then the passages of `sections` that best match `question`, in
 /// [`READ_MAX_TOKENS`], in the Doc's order; and `more` when any is left out.
 /// When none matches: the opening ones if `opening`, else None. Scored
 /// here by the words they share, never by a model: a read must be quick.
 fn passages(head: &str, sections: &[&Section], question: Option<&str>, more: &str, opening: bool) -> Option<String> {
     let all: Vec<Passage> = sections.iter().enumerate().flat_map(|(n, s)| split(n, s)).collect();
-    let terms: Vec<String> = {
-        let mut t: Vec<String> =
-            words(question.unwrap_or("")).into_iter().filter(|w| !STOP.contains(&w.as_str())).collect();
-        t.sort();
-        t.dedup();
-        t
-    };
+    let terms = terms(question);
     // Each term counts for how rare it is in the Doc, twice in a heading.
     let texts: Vec<(Vec<String>, Vec<String>)> = all
         .iter()
@@ -867,7 +871,8 @@ fn passages(head: &str, sections: &[&Section], question: Option<&str>, more: &st
     };
     let mut order: Vec<(usize, f64)> = (0..all.len()).map(|i| (i, score(i))).filter(|(_, s)| *s > 0.0).collect();
     order.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-    if order.is_empty() {
+    let matched = !order.is_empty();
+    if !matched {
         // Nothing matches, or nothing was asked: its opening, if wanted.
         if !opening {
             return None;
@@ -892,6 +897,10 @@ fn passages(head: &str, sections: &[&Section], question: Option<&str>, more: &st
     };
     for &(i, _) in &order {
         keep(i, &mut kept);
+        // An opening runs on from the start, with no gap.
+        if !matched && !kept.contains(&i) {
+            break;
+        }
     }
     // Then what follows each, best first, as an answer may run on.
     for (i, _) in order {
