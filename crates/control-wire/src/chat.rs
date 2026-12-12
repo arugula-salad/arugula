@@ -585,6 +585,12 @@ pub struct CallMade {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
     pub closed: bool,
+    /// A tracked issue that's there because the call named it, its `#N`
+    /// said or posted in the room while it ran (Arugula #2248), though no
+    /// board row holds it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub named: bool,
 }
 
 /// `POST` a [`CallSummary`]: `room`'s call's summary (Arugula #1923),
@@ -850,9 +856,35 @@ pub struct CallProposalDone {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub seq: Option<i64>,
+    /// The others that do it together with `item` (Arugula #2248): work
+    /// several issues cover between them, each one of
+    /// [`CallSummaryTicket::made`] or [`CallSummaryTicket::tracked`] as
+    /// `item` is. With `already` and `item`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<CallItemLink>>"))]
+    pub also: Vec<CallItemLink>,
+}
+
+/// An item a [`CallProposalDone`] links besides its own (Arugula #2248).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallItemLink {
+    /// An issue's `#N`, or an ask's row's.
+    pub item: String,
+    /// Where it is, for a link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub url: Option<String>,
 }
 
 impl CallProposalDone {
+    /// Its items, `item` then `also`, as a list: "#2099, #2108, #2110".
+    pub fn items(&self) -> Option<String> {
+        let first = self.item.as_deref()?;
+        Some(std::iter::once(first).chain(self.also.iter().map(|l| l.item.as_str())).collect::<Vec<_>>().join(", "))
+    }
+
     /// Done only by a post in the call's room (Arugula #2150): the
     /// model's judgment, not an item's match, so a person may still make
     /// it anyway.
@@ -947,11 +979,16 @@ pub fn summary_text(s: &ChatCallSummary) -> String {
                     Some(_) if p.kind == CallProposalKind::Todo => {
                         format!("{kind}: {} (already a to-do)", p.title.trim())
                     }
-                    Some(CallProposalDone { item: Some(item), tracked: true, .. }) => {
-                        format!("{kind}: {} (already tracked: {item})", p.title.trim())
+                    Some(d @ CallProposalDone { item: Some(_), tracked: true, .. }) => {
+                        format!("{kind}: {} (already tracked: {})", p.title.trim(), d.items().unwrap_or_default())
                     }
-                    Some(CallProposalDone { item: Some(item), .. }) => {
-                        format!("{kind}: {} ({} {item})", p.title.trim(), already_word(p.kind))
+                    Some(d @ CallProposalDone { item: Some(_), .. }) => {
+                        format!(
+                            "{kind}: {} ({} {})",
+                            p.title.trim(),
+                            already_word(p.kind),
+                            d.items().unwrap_or_default()
+                        )
                     }
                     Some(CallProposalDone { seq: Some(_), .. }) => {
                         format!("{kind}: {} (done in this room)", p.title.trim())
@@ -3424,6 +3461,51 @@ mod tests {
             summary_text(&s),
             "**Call summary**\n\n**Proposed**\n\n- Issue: Research the loader-to-bay joint (done in this room)"
         );
+    }
+
+    /// Work several tracked issues cover between them (Arugula #2248): the
+    /// mark names each, `item` first, and an older reader still sees the
+    /// first; a tracked issue there only because the call named it says so.
+    #[test]
+    fn a_call_summary_marks_work_several_issues_cover() {
+        use super::{
+            CallItemLink, CallMade, CallProposal, CallProposalDone, CallProposalKind, ChatCallSummary, summary_text,
+        };
+        let m: CallMade =
+            serde_json::from_value(json!({ "kind": "issue", "item": "#2108", "title": "t", "at": 1 })).unwrap();
+        assert!(!m.named, "an older control names none");
+        assert_eq!(serde_json::to_value(CallMade { named: true, ..m }).unwrap()["named"], true);
+        let link = |n: &str| CallItemLink { item: n.into(), url: Some(format!("/issues/iss_{n}")) };
+        let done = CallProposalDone {
+            made: true,
+            at: 1,
+            item: Some("#2099".into()),
+            already: true,
+            tracked: true,
+            also: vec![link("#2108"), link("#2110")],
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&done).unwrap();
+        assert_eq!((&v["item"], &v["also"][1]["item"]), (&json!("#2099"), &json!("#2110")));
+        assert!(!done.by_post());
+        let one: CallProposalDone =
+            serde_json::from_value(json!({ "made": true, "by": "", "name": "", "at": 1 })).unwrap();
+        assert!(one.also.is_empty() && one.items().is_none());
+        let p = |done: CallProposalDone| CallProposal {
+            id: "p1".into(),
+            kind: CallProposalKind::Issue,
+            title: "Overview: stop hammering control".into(),
+            done: Some(done),
+            ..Default::default()
+        };
+        let s = ChatCallSummary { proposals: vec![p(done.clone())], ..Default::default() };
+        assert_eq!(
+            summary_text(&s),
+            "**Call summary**\n\n**Proposed**\n\n- Issue: Overview: stop hammering control (already tracked: #2099, #2108, #2110)"
+        );
+        let s =
+            ChatCallSummary { proposals: vec![p(CallProposalDone { tracked: false, ..done })], ..Default::default() };
+        assert!(summary_text(&s).ends_with("(filed as #2099, #2108, #2110)"));
     }
 
     /// A to-do for one person on the call (Arugula #2133) goes by its kind,

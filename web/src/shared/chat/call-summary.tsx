@@ -13,7 +13,8 @@
 // dim receipt for everyone ("Made by Ada now · #123"). Nothing is made by
 // itself. One done while the call ran, or found already there on a click,
 // says so instead ("Filed as #2058", Arugula #2060; "Already tracked:
-// #224" for one tracked apart from the call, #2127; "Done in this room"
+// #224" for one tracked apart from the call, #2127, or "Already tracked:
+// #2099, #2108, #2110", a link each, for work several cover, #2248; "Done in this room"
 // for one an agent's post said it did while the call ran, #2150, with a
 // quiet "Make anyway", since that mark is the model's judgment), with
 // its link and no
@@ -33,7 +34,7 @@ import { TextField } from "../kit/field";
 import { receiptLine } from "../kit/need-row";
 import { Time } from "../ui/time";
 import { chat } from "../chat-store";
-import { alreadyLine, byPost, makeLabel, makes, pointLinkWords, proposalMeta, summaryHeading, todoReceipt } from "./call-summary-words";
+import { alreadyItems, alreadyLine, alreadyWords, byPost, makeLabel, makes, pointLinkWords, proposalMeta, summaryHeading, todoReceipt } from "./call-summary-words";
 
 /** A made or dismissed proposal's receipt, from where the reader stands. */
 export function proposalReceipt(p: CallProposal, me: (account: string) => boolean): string | null {
@@ -83,6 +84,22 @@ function Proposal({ room, seq, p: given, filesIn }: { room: ChatRoom; seq: numbe
   };
   const receipt = proposalReceipt(now, (a) => a === chat.me);
   const meta = [proposalMeta(now), ...(now.said_by ? [`said by ${now.said_by}`] : [])];
+  // Work several items cover between them (Arugula #2248): a link to each.
+  const several = alreadyItems(now);
+  const linked =
+    several.length > 1 ? (
+      <span data-proposal-already>
+        {alreadyWords(now)}
+        {several.map((l, i) => (
+          <>
+            {i > 0 && ", "}
+            {l.url ? <a href={l.url}>{l.item}</a> : l.item}
+          </>
+        ))}
+      </span>
+    ) : (
+      receipt
+    );
   if (receipt) {
     // Where it was done: its issue or ask, or the post in this room that did it (Arugula #2150).
     const d = now.done;
@@ -94,7 +111,7 @@ function Proposal({ room, seq, p: given, filesIn }: { room: ChatRoom; seq: numbe
         kind="done"
         mark="done"
         title={href ? <a href={href}>{now.title}</a> : now.title}
-        meta={[...meta, receipt]}
+        meta={[...meta, linked]}
         open={anyway || undefined}
         data-proposal={now.id}
         data-proposal-done={now.done?.already ? "already" : now.done?.made ? "made" : "dismissed"}

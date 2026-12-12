@@ -1137,6 +1137,26 @@
       ],
       "type": "object"
     },
+    "CallItemLink": {
+      "description": "An item a [`CallProposalDone`] links besides its own (Arugula #2248).",
+      "properties": {
+        "item": {
+          "description": "An issue's `#N`, or an ask's row's.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Where it is, for a link.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "item"
+      ],
+      "type": "object"
+    },
     "CallMade": {
       "description": "One thing done while a call ran (Arugula #2060), in its room or its\nroom's project, as control saw it.",
       "properties": {
@@ -1171,6 +1191,10 @@
         },
         "kind": {
           "$ref": "#/$defs/CallMadeKind"
+        },
+        "named": {
+          "description": "A tracked issue that's there because the call named it, its `#N`\nsaid or posted in the room while it ran (Arugula #2248), though no\nboard row holds it.",
+          "type": "boolean"
         },
         "seq": {
           "description": "A post's seq in the room.",
@@ -1353,6 +1377,13 @@
         "already": {
           "description": "It was there already (Arugula #2060), so nothing new was made:\ndone during the call (the summary came with it so), or found when\nsomeone clicked Make. `item` and `url` are what was there; `by` is\nempty when it was done during the call.",
           "type": "boolean"
+        },
+        "also": {
+          "description": "The others that do it together with `item` (Arugula #2248): work\nseveral issues cover between them, each one of\n[`CallSummaryTicket::made`] or [`CallSummaryTicket::tracked`] as\n`item` is. With `already` and `item`.",
+          "items": {
+            "$ref": "#/$defs/CallItemLink"
+          },
+          "type": "array"
         },
         "at": {
           "description": "In ms since the epoch.",
