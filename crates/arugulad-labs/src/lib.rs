@@ -261,6 +261,13 @@ impl Hooks for Labs {
         })
     }
 
+    fn find_recipe(&self, state_dir: &Path, cwd: &Path, home: &Path, name: &str) -> Result<(), String> {
+        if !on(state_dir, arugula_proto::flags::AGENT_DELEGATION) {
+            return Err("agent recipes are in Labs: `arugulad flags agent-delegation on` turns them on here".into());
+        }
+        agents::find(cwd, home, name).map(|_| ())
+    }
+
     fn open_app<'a>(&'a self, call: &'a Call<'a>, a: OpenAppArgs) -> BoxFuture<'a, Out> {
         Box::pin(apps::tool::open_app(call, a))
     }

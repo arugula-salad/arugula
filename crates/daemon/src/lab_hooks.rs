@@ -194,6 +194,13 @@ pub trait Hooks: Send + Sync + 'static {
         Box::pin(async { Err(not_built("Agent recipes")) })
     }
 
+    /// Whether a block working in `cwd` finds the recipe `name` to wear
+    /// (`.claude/agents/` there, else `home`'s), before it's opened
+    /// (Arugula #2232): a start that can't wear it is refused, not left idle.
+    fn find_recipe(&self, _state_dir: &Path, _cwd: &Path, _home: &Path, _name: &str) -> Result<(), String> {
+        Err(not_built("Agent recipes"))
+    }
+
     // ------------------------------------------------------------ MCP
 
     /// `show {kind: "app"}`: a studio app, or the user's apps.
