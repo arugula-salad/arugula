@@ -72,16 +72,19 @@ pub fn updated(text: &str) -> String {
     )
 }
 
-/// Whether two chiefs of staff serve one home: the same character's row,
-/// the same session, or one from before rows (`Chief of staff · prj_…`)
-/// for the other's project.
+/// Whether two chiefs of staff serve one home: the same session, the same
+/// character's row in the same zone (in a team's, for the same project:
+/// each team project is a home of its own), or one from before rows
+/// (`Chief of staff · prj_…`) for the other's project. One character is
+/// the chief of staff of each of its person's zones, so its team
+/// project's and its personal one are two homes (Arugula #2233).
 pub fn same_home(a: &Character, b: &Character) -> bool {
     if a.template.word != COS || b.template.word != COS {
         return false;
     }
     match (&a.row, &b.row) {
         _ if a.session.eq_ignore_ascii_case(&b.session) => true,
-        (Some((x, _)), Some((y, _))) => x == y,
+        (Some((x, zx)), Some((y, zy))) => x == y && zx == zy && (zx.starts_with("account:") || a.project == b.project),
         _ => a.project == b.project,
     }
 }
@@ -183,7 +186,11 @@ mod tests {
     }
 
     fn row(id: &str, project: &str) -> serde_json::Value {
-        json!({ "id": id, "template": "cos", "zone": "account:a1", "project": project })
+        in_zone(id, "account:a1", project)
+    }
+
+    fn in_zone(id: &str, zone: &str, project: &str) -> serde_json::Value {
+        json!({ "id": id, "template": "cos", "zone": zone, "project": project })
     }
 
     /// A start's recipe is the current one; a mark of another text isn't,
@@ -216,6 +223,31 @@ mod tests {
         assert!(!same_home(&mine, &theirs));
         assert!(!same_home(&legacy, &other_legacy));
         assert!(!same_home(&theirs, &other_legacy));
+    }
+
+    /// Arugula #2233: one character is its person's chief of staff in each
+    /// zone, as cloud names it: its team project's and its personal one are
+    /// two homes, and so are two team projects'. Two in one home still are
+    /// one, whatever personal project each started from.
+    #[test]
+    fn a_team_chief_of_staff_and_a_personal_one_are_two_homes() {
+        let personal = |project: &str| {
+            chief(json!({ "session": "Chief of staff · chr_1", "character": in_zone("chr_1", "account:a1", project) }))
+        };
+        let team = |project: &str| {
+            chief(
+                json!({ "session": format!("Chief of staff · {project}"), "character": in_zone("chr_1", "team:t1", project) }),
+            )
+        };
+        assert!(!same_home(&team("prj_t"), &personal("prj_p")) && !same_home(&personal("prj_p"), &team("prj_t")));
+        assert!(!same_home(&team("prj_t"), &team("prj_u")));
+        assert!(same_home(&team("prj_t"), &team("prj_t")));
+        assert!(same_home(&personal("prj_p"), &personal("prj_q")));
+        // A personal one renamed since (its session by a project's id, from
+        // before #1909) is its zone's home all the same.
+        let renamed =
+            chief(json!({ "session": "Chief of staff · prj_q", "character": in_zone("chr_1", "account:a1", "prj_q") }));
+        assert!(same_home(&personal("prj_p"), &renamed));
     }
 
     #[test]
