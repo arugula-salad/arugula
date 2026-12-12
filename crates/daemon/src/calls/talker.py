@@ -39,6 +39,9 @@ name), and:
   speech (`BARGE_SPEECH_S`) or a line of theirs is kept; a click comes
   to nothing and its volume comes back (#2097), as does speech well under
   the speaker's own level: someone else in their room, or an aside (#2155).
+  Its own voice coming back through someone's speakers into their mic is
+  no line (`echoes`, #2221): for `ECHO_HOLD_S` after one of theirs was,
+  only a line of theirs stops it.
 
 Its own lines go into the transcript as the character's. It reads nothing
 itself: the pack's tools (`talker.start`'s `tools`) are the daemon's reads
@@ -91,6 +94,7 @@ log says why. The talker never writes the voice. The LLM's key, when there is on
 """
 
 import asyncio
+import difflib
 import importlib.util
 import json
 import logging
@@ -177,6 +181,24 @@ LATER_WAIT_S = 120.0
 # transcribed.
 BARGE_SPEECH_S = 0.3
 DUCK_GAIN = 0.25  # -12 dB
+# Its own voice back through someone's speakers (#2221): the browser's and
+# the phone's echo cancellation take most of it out, not all of it, and
+# the rest is a line Whisper keeps. A line is its own when it began while
+# it was speaking, within `ECHO_SLACK_S` of a sentence (the VAD's padding
+# before a line, and the trip out and back), and `ECHO_SHARE` of its words
+# are what it said from then on, in order, `ECHO_RUN` of them in a row; a
+# line under `ECHO_WORDS` words only as a whole sentence of its ("One
+# sec."). A line that shares a few words with it is a line. What it said
+# is kept `ECHO_KEEP_S`. For `ECHO_HOLD_S` after the last such line from a
+# mic, its VAD neither ducks nor stops it (a line of theirs does, about a
+# second later); then it does again, as someone who had the call on
+# speaker for a while shouldn't lose a quick interruption for good.
+ECHO_SLACK_S = 1.0
+ECHO_HOLD_S = 60.0
+ECHO_SHARE = 0.8
+ECHO_RUN = 3
+ECHO_WORDS = 3
+ECHO_KEEP_S = 30.0
 
 # The end of a person's turn (#2059). The transcriber's VAD cuts a line at
 # `VAD_SILENCE_S` of quiet, so Whisper starts early; the talker holds it
@@ -317,6 +339,21 @@ def now_ms():
 def words(text):
     """Lower-case words, with dots dropped so "C.O.S." is "cos"."""
     return re.findall(r"[a-z0-9']+", text.lower().replace(".", ""))
+
+
+def echoes(heard, said):
+    """Whether `heard`, a line the transcriber kept, is `said` (the
+    sentences it spoke from when the line began) coming back (#2221): most
+    of its words, in order, a run of them together, since Whisper mishears
+    a word or two; a short line only as a whole sentence."""
+    h = words(heard)
+    if not h:
+        return False
+    if len(h) < ECHO_WORDS:
+        return any(words(s) == h for s in said)
+    blocks = difflib.SequenceMatcher(None, h, [w for s in said for w in words(s)], autojunk=False).get_matching_blocks()
+    run = max(b.size for b in blocks)
+    return sum(b.size for b in blocks) >= ECHO_SHARE * len(h) and run >= ECHO_RUN
 
 
 def dangling(text):
@@ -1768,6 +1805,8 @@ class Talker:
         self.turn_file = TURN_FILE
         self.eou = None  # the worker's turn model (#2068), when it has one
         self.last_said = None  # its own last line, until someone's turn is heard
+        self.voiced = []  # [start, end, sentence] it spoke, `ECHO_KEEP_S` of them (#2221)
+        self.echoing = {}  # whose mic its own voice came back through -> when it last did
         self.text_only = None  # why it can't speak, as the bar shows it (#2102)
         self.machine = start.get("machine") or ""
 
@@ -1907,7 +1946,8 @@ class Talker:
                 last["resumed"] = self.now()
         self.talking.add(who)
         self.last_voice = self.now()
-        if self.speaking and not self.speaking.done() and who not in self.ducking:
+        # One whose mic its voice came back through: their line decides (#2221).
+        if self.speaking and not self.speaking.done() and who not in self.ducking and not self.echoes_from(who):
             self.ducking[who] = self.now()
 
     def speech(self, who, secs, quiet=False):
@@ -1958,6 +1998,36 @@ class Talker:
         self.talking.discard(who)
         self.far.pop(who, None)
         self.last_voice = self.quiet_at[who] = self.now()
+
+    def own_voice(self, who, text, at=None):
+        """Whether `text`, a line from `who`'s mic that began at `at` (ms
+        since the epoch), is its own voice back through their speakers
+        (`echoes`, #2221): never heard, nor in the transcript, and from then
+        on, for `ECHO_HOLD_S`, only a line of theirs stops it, as their VAD
+        hears it too."""
+        if at is None:
+            return False
+        began = self.now() - max(0.0, (now_ms() - at) / 1000)
+        end = lambda p: self.now() if p[1] is None else p[1]
+        since = [p for p in self.voiced if end(p) + ECHO_SLACK_S >= began]
+        if not since or since[0][0] - ECHO_SLACK_S > began or not echoes(text, [p[2] for p in since]):
+            return False
+        log(f"its own voice back through a mic: not a line ({len(words(text))} words)")
+        self.echoing[who] = self.now()
+        self.far.pop(who, None)
+        if who in self.ducking:
+            log(f"back up after {self.now() - self.ducking.pop(who):.2f} s")
+        return True
+
+    def echoes_from(self, who):
+        """Whether its own voice came back through `who`'s mic in the last
+        `ECHO_HOLD_S`: their VAD may be hearing it."""
+        at = self.echoing.get(who)
+        if at is not None and self.now() - at >= ECHO_HOLD_S:
+            log(f"no echo from a mic for {ECHO_HOLD_S:.0f} s: its VAD stops it again")
+            del self.echoing[who]
+            return False
+        return at is not None
 
     def queued(self, who):
         """A line of `who`'s is being transcribed: their turn waits for it."""
@@ -2026,9 +2096,10 @@ class Talker:
         turn's first line's is the turn's (#2058). `aside`: why the
         transcriber thinks it wasn't said to the call (#2149)."""
         key = who.get("id", "")
-        if key in self.ducking and aside:  # not said to it: back up (#2155)
+        over = key in self.ducking or (self.echoes_from(key) and self.speaking is not None and not self.speaking.done())
+        if over and aside:  # not said to it: back up (#2155)
             self.dropped(key)
-        elif key in self.ducking:  # a short "No." over it, but a line
+        elif over:  # a short "No." over it, but a line
             self.cut(key, "a line")
         h = self.holding.get(key)
         if h is None:
@@ -2280,22 +2351,30 @@ class Talker:
 
         async def make():
             while (s := await queue.get()) is not None:
-                await made.put(await self.speaker.pcm(s))
+                await made.put((s, await self.speaker.pcm(s)))
                 if getattr(self.speaker, "failed", None):
                     await self.cannot_speak(self.speaker.failed)
             await made.put(None)
 
         maker = asyncio.ensure_future(make())
         first = True
+        piece = None
         try:
-            while (pcm := await made.get()) is not None:
+            while (got := await made.get()) is not None:
+                s, pcm = got
                 if pcm and first:
                     first = False
                     log(f"first audio in {(time.monotonic() - self.turn_at) * 1000:.0f} ms")
+                if piece is not None:
+                    piece[1] = self.now()
+                piece = [self.now(), None, s]
+                self.voiced = [p for p in self.voiced if p[1] is None or self.now() - p[1] < ECHO_KEEP_S] + [piece]
                 await self.play(pcm)
             await self.source.wait_for_playout()
         finally:
             maker.cancel()
+            if piece is not None:
+                piece[1] = self.now()
 
     async def play(self, pcm):
         """`pcm` onto its track, 20 ms at a time."""
@@ -2735,6 +2814,7 @@ def _tests():
     _turn_tests()
     _split_tests()
     _one_on_one_tests()
+    _echo_tests()
     _barge_tests()
 
     async def said_of(*cs):
@@ -4809,6 +4889,22 @@ def _methods_once(path):
             assert not twice, f"{os.path.basename(path)}: {node.name} defines {sorted(twice)} twice"
 
 
+def _echo_tests():
+    """`echoes` (#2221): its own sentence back, a word misheard or cut
+    short, is its own; a line that only shares words with it isn't."""
+    said = ["I'll put that in the board's thread now.", "One sec."]
+    assert echoes("I'll put that in the boards thread now.", said)
+    assert echoes("I'll put that in the board's threat now", said), "a word misheard"
+    assert echoes("put that in the board's", said), "cut short"
+    assert echoes("thread now. One sec.", said), "across two sentences"
+    assert echoes("One sec.", said), "a short line, a whole sentence of its"
+    assert not echoes("One", said) and not echoes("Sec.", said), "a short line, not one"
+    assert not echoes("Yes.", said) and not echoes("", said)
+    assert not echoes("Can you put the thread in the board now?", said), "its words, another line"
+    assert not echoes("No, don't put that in the thread.", said)
+    assert not echoes("I'll put that in the board's thread now.", []), "nothing said"
+
+
 def _barge_tests():
     """Someone talking over it (#2097): a click (a short VAD burst that
     `junk` drops) ducks it and its volume comes back, its sentence
@@ -4855,9 +4951,9 @@ def _barge_tests():
         t = Talker({"name": "Chief", "owner": "acc_a"}, FakeLlm(), FakeSpeaker(), [].append, now=lambda: clock[0])
         t.source = src = Source()
 
-        def talk():
+        def talk(said=("One.", "Two.", "Three.", "Four.", "Five.", "Six.")):
             queue = asyncio.Queue()
-            for s in ["One.", "Two.", "Three.", "Four.", "Five.", "Six.", None]:
+            for s in [*said, None]:
                 queue.put_nowait(s)
             t.speaking = asyncio.ensure_future(t.say(queue))
             return t.speaking
@@ -4986,6 +5082,64 @@ def _barge_tests():
         except asyncio.CancelledError:
             pass
         assert speaking.cancelled()
+
+        # Its own voice back through Jake's speakers (#2221). The first time,
+        # his VAD stops it, as a person would; the line it hears is its own
+        # last sentence, misheard a word, and is no line.
+        jake = {"kind": "account", "id": "acc_j"}
+        said = ["The release went out this morning.", "Jake has the notes for it.", "Six fixes are in it."]
+        speaking = talk(said)
+        await frames(src, 2)
+        vad("acc_j", 0.1, 0.31)
+        try:
+            await speaking
+        except asyncio.CancelledError:
+            pass
+        assert speaking.cancelled()
+        t.stopped("acc_j")
+        assert t.own_voice("acc_j", "The release went out this mourning.", at=now_ms())
+        assert "acc_j" in t.echoing and not t.ducking
+        # His own line on its words, at once: a line.
+        assert not t.own_voice("acc_j", "Did the release go out this morning?", at=now_ms())
+        # The same words said back once it's been quiet a while: a line.
+        clock[0] += 5.0
+        assert not t.own_voice("acc_j", "The release went out this morning.", at=now_ms())
+
+        # Its next reply: his VAD hearing its voice neither ducks nor stops
+        # it, nor does its voice's line; a line of his own does.
+        speaking = talk(said)
+        await frames(src, 2)
+        vad("acc_j", 0.1, 0.5, 1.4)
+        assert not t.ducking and all(p == peak for p in await frames(src, 3)), "full voice"
+        t.stopped("acc_j")
+        assert t.own_voice("acc_j", "release went out this morning", at=now_ms())
+        assert not speaking.done(), "never cut off by its own voice"
+        t.hear_line(jake, "Jake", "Hold on, which notes?")
+        try:
+            await speaking
+        except asyncio.CancelledError:
+            pass
+        assert speaking.cancelled(), "stopped by his line"
+        for h in t.holding.values():
+            h["task"].cancel()
+        t.holding.clear()
+
+        # Off speaker: once `ECHO_HOLD_S` goes by with no echo from his mic,
+        # his VAD stops it again at `BARGE_SPEECH_S`.
+        clock[0] += ECHO_HOLD_S - 1.0
+        speaking = talk(said)
+        await frames(src, 2)
+        vad("acc_j", 0.1, 0.5)
+        assert not t.ducking and not speaking.done(), "still in the window: not stopped"
+        t.stopped("acc_j")
+        clock[0] += 1.0
+        vad("acc_j", 0.1, 0.31)
+        try:
+            await speaking
+        except asyncio.CancelledError:
+            pass
+        assert speaking.cancelled() and "acc_j" not in t.echoing, "fast again"
+        t.stopped("acc_j")
 
     try:
         asyncio.run(run())
@@ -5143,6 +5297,7 @@ def _worker_tests():
         t = worker.talking.Talker({"name": "Chief"}, worker.talking.FakeLlm(), None, said.append)
         t.speaking = asyncio.get_running_loop().create_future()  # mid-sentence
         tr.talker, tr.paused, tr.listening, tr.vad, tr.levels, tr.spoken = t, None, set(), Vad(), {}, {}
+        tr.speaking, tr.later, tr.said = {}, [], []
         aaron = types.SimpleNamespace(metadata='{"kind": "account", "id": "acc_a"}', name="Aaron")
         listening = asyncio.ensure_future(tr.listen(types.SimpleNamespace(sid="TR_1"), aaron))
         await feed(ev(E.START_OF_SPEECH, 0.05), ev(E.INFERENCE_DONE, 0.06), ev(E.INFERENCE_DONE, 0.1))
@@ -5198,6 +5353,91 @@ def _worker_tests():
         await turn(-24.0, 3.0)
         assert await turn(-45.0) == [], "steady: someone else, dropped"
         assert await turn(-30.0) == ["-30"], "theirs, turned away: kept"
+        transcribing.cancel()
+
+        # Aaron and Jake's call of 2026-12-11 (#2220): Jake's voice came
+        # through Aaron's mic too, so each line of his was transcribed on
+        # both tracks and said under both names. Replayed: a line once,
+        # under whoever said it.
+        class Words:
+            async def run(self, f, *a):
+                return f(*a)
+
+            def text(self, pcm, hint, turn=None):
+                return turn["text"]
+
+        J, A = {"kind": "account", "id": "acc_j"}, {"kind": "account", "id": "acc_a"}
+
+        def turn_of(who, text, at, end, sid, db=-25.0):
+            name = "jhgaylor" if who is J else "alecraso"
+            return (who, name, [], at, end, sid, {"level_db": db, "speech_s": (end - at) / 1000, "text": text})
+
+        async def settle(n=20):
+            for _ in range(n):
+                await asyncio.sleep(0)
+
+        def lines():
+            return [(m["item"]["name"], m["item"]["text"]) for m in said if m.get("type") == "item"]
+
+        said.clear()
+        tr.stt, tr.turns, tr.later, tr.said, tr.speaking = Words(), asyncio.Queue(), [], [], {}
+        tr.levels, tr.spoken, tr.paused = {"TR_J": [-25.0] * 3, "TR_A": [-25.0] * 3}, {}, None
+        transcribing = asyncio.ensure_future(tr.transcribe())
+        # Jake's turn ends first; Aaron's mic, its echo, 300 ms on and
+        # 13 dB under Aaron's own level.
+        tr.turns.put_nowait(turn_of(J, "Okay, can you hear me now?", 1000, 2600, "TR_J"))
+        tr.turns.put_nowait(turn_of(A, "Okay, can you hear me now?", 1300, 2900, "TR_A", db=-38.0))
+        await settle()
+        assert lines() == [("jhgaylor", "Okay, can you hear me now?")], lines()
+        # The echo's turn ends first (its quiet tail cut): Jake's, still
+        # being said, is waited for, and his is kept.
+        said.clear()
+        tr.speaking["TR_J"] = (J, 5000)
+        tr.turns.put_nowait(turn_of(A, "Does it sound any better?", 5300, 6500, "TR_A", db=-38.0))
+        await settle()
+        assert lines() == [], "Aaron's waits for Jake's"
+        del tr.speaking["TR_J"]
+        tr.turns.put_nowait(turn_of(J, "Does it sound any better?", 5000, 6800, "TR_J"))
+        await asyncio.sleep(worker.TWIN_POLL_S * 2)
+        await settle()
+        assert lines() == [("jhgaylor", "Does it sound any better?")], lines()
+        # Each answering the other is a line each, in order.
+        said.clear()
+        tr.turns.put_nowait(turn_of(A, "Yeah, that's way better.", 8000, 9500, "TR_A"))
+        tr.turns.put_nowait(turn_of(J, "Word.", 9200, 9800, "TR_J"))
+        await settle()
+        assert lines() == [("alecraso", "Yeah, that's way better."), ("jhgaylor", "Word.")], lines()
+        # A copy that comes after its line was said isn't said either.
+        said.clear()
+        tr.turns.put_nowait(turn_of(J, "I'm done. Watermelon.", 12000, 13000, "TR_J"))
+        await settle()
+        tr.turns.put_nowait(turn_of(A, "I'm done, watermelon", 12200, 13300, "TR_A", db=-38.0))
+        await settle()
+        assert lines() == [("jhgaylor", "I'm done. Watermelon.")], lines()
+        # Both say "yeah" at once: short, both kept, however quiet one is.
+        said.clear()
+        tr.turns.put_nowait(turn_of(J, "Yeah.", 10000, 10400, "TR_J"))
+        tr.turns.put_nowait(turn_of(A, "Yeah.", 10100, 10500, "TR_A", db=-38.0))
+        await settle()
+        assert lines() == [("jhgaylor", "Yeah."), ("alecraso", "Yeah.")], lines()
+        # A turn heard alone never waits: said at once, with nobody else
+        # mid-turn, or with another person's turn that started after it.
+        said.clear()
+        tr.speaking["TR_A"] = (A, 11500)
+        tr.turns.put_nowait(turn_of(J, "Let me check the board.", 10600, 11400, "TR_J"))
+        await settle()
+        assert lines() == [("jhgaylor", "Let me check the board.")], lines()
+        del tr.speaking["TR_A"]
+        # Another person mid-turn holds a line at most `TWIN_WAIT_S`.
+        said.clear()
+        worker.TWIN_WAIT_S, wait = 0.05, worker.TWIN_WAIT_S
+        tr.speaking["TR_A"] = (A, 15100)
+        tr.turns.put_nowait(turn_of(J, "Hold on.", 15000, 16000, "TR_J"))
+        await asyncio.sleep(0.15)
+        await settle()
+        assert lines() == [("jhgaylor", "Hold on.")], lines()
+        worker.TWIN_WAIT_S = wait
+        tr.speaking.clear()
         transcribing.cancel()
 
     asyncio.run(run())

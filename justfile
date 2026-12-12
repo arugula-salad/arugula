@@ -526,8 +526,10 @@ notices-check: notices
 
 # The iPhone and Android apps' Acknowledgements (Arugula #2193): native/core's
 # crates (cargo-about 0.9.2), the Swift packages in Package.resolved (a Mac
-# with Xcode), the Gradle runtime dependencies (the Android toolchain) and
-# the fonts. PARTS: core, swift, gradle or fonts, to regenerate only those;
+# with Xcode), what LiveKit's WebRTC and RustLiveKitFFI binaries build in
+# (#2195, a Mac with Xcode and cargo-about), the Gradle runtime dependencies
+# (the Android toolchain) and the fonts. PARTS: core, swift, swift-bundled,
+# gradle or fonts, to regenerate only those;
 # `notices-check` says which are stale.
 native-notices *parts:
     scripts/native-notices {{parts}}
@@ -897,6 +899,8 @@ macos cmd="tools" *args:
 # `just notices` keeping THIRD_PARTY.md when cargo-about fails;
 # `scripts/native-notices check` failing on stale apps' notices (#2193);
 # `scripts/release check-green` refusing a tag on a commit CI didn't pass;
+# `scripts/release cut` cutting again, then failing, when its release isn't
+# on origin's chant/lifecycle (#2224);
 # `scripts/release check-openvsx` warning of a release Open VSX refused (#2136);
 # the hosted template's supervision of arugulad (M258); its templates, one
 # per workspace size (M266); its tools for session users (Arugula #215);
@@ -928,6 +932,7 @@ test-scripts:
     scripts/tests/notices.sh
     scripts/tests/native-notices.sh
     scripts/tests/release-green.sh
+    scripts/tests/release-cut.sh
     scripts/tests/suite-lock.sh
     scripts/tests/release-bump.sh
     scripts/tests/release-notes.sh

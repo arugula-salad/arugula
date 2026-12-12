@@ -453,16 +453,19 @@ export interface StaffSpot {
 /** Where the chief of staff can start: `can`, here first, then the
  * reader's machines by name, then the project's Cloud workspaces; the
  * default (`pick`), here if it can, else the first of the reader's own
- * machines (never a Cloud workspace); and `cannot`, the reader's machines
- * left out and why (Arugula #1341). `hostedIn` is the project of a Cloud
+ * machines, else a Cloud workspace when it's the only one (Arugula #2198:
+ * a browser-only person's lone box; one of several never is); `cannot`,
+ * the reader's machines left out and why (Arugula #1341); and `asleep`,
+ * the project's Cloud workspaces whose box is paused, to wake. `hostedIn` is the project of a Cloud
  * workspace's machine; `features`, what a machine's daemon says it does:
  * an older one doesn't say `chief_of_staff`. */
 export function staffSpots(
   hosts: { name: string; id?: string; state: string; status?: string; owner?: string; teamBox?: boolean; hosted?: boolean }[],
   o: { project: string; here: string | null; features: (name: string) => { chief_of_staff?: boolean } | null | undefined; hostedIn: (id: string | undefined) => string | undefined },
-): { can: StaffSpot[]; pick: string | null; cannot: { name: string; why: string }[] } {
+): { can: StaffSpot[]; pick: string | null; cannot: { name: string; why: string }[]; asleep: { name: string; id?: string }[] } {
   const can: StaffSpot[] = [];
   const cannot: { name: string; why: string }[] = [];
+  const asleep: { name: string; id?: string }[] = [];
   for (const h of hosts) {
     // Yours: not a teammate's, not a team's own box; a Cloud workspace of this project's.
     const cloud = !!h.hosted;
@@ -472,12 +475,14 @@ export function staffSpots(
     const why = away ?? (o.features(h.name)?.chief_of_staff !== true ? "needs an update" : null);
     if (why) {
       if (!cloud) cannot.push({ name: h.name, why });
+      else if (away === "asleep") asleep.push({ name: h.name, id: h.id });
       continue;
     }
     can.push({ name: h.name, id: h.id, cloud, here: !!o.here && h.name === o.here });
   }
   can.sort((a, b) => Number(b.here) - Number(a.here) || Number(a.cloud) - Number(b.cloud) || a.name.localeCompare(b.name));
   cannot.sort((a, b) => a.name.localeCompare(b.name));
-  const pick = can.find((s) => s.here)?.name ?? can.find((s) => !s.cloud)?.name ?? null;
-  return { can, pick, cannot };
+  asleep.sort((a, b) => a.name.localeCompare(b.name));
+  const pick = can.find((s) => s.here)?.name ?? can.find((s) => !s.cloud)?.name ?? (can.length === 1 ? can[0].name : null);
+  return { can, pick, cannot, asleep };
 }

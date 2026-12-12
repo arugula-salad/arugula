@@ -53,6 +53,7 @@ import type { CallCharacter, CallCharacters, ChatCallTicket } from "../proto";
 import {
   endedWords,
   macMicWords,
+  MIC_CAPTURE,
   micClaim,
   micPacket,
   micStopped,
@@ -222,7 +223,7 @@ export async function joinCall(room: string): Promise<void> {
   const lk = await import("livekit-client");
   if (!latest()) return;
   const { Room: LkRoom, RoomEvent, Track, TrackEvent, DisconnectReason } = lk;
-  const r = new LkRoom({ adaptiveStream: false, dynacast: false });
+  const r = new LkRoom({ adaptiveStream: false, dynacast: false, audioCaptureDefaults: MIC_CAPTURE });
   const players = new Map<RemoteTrack, HTMLMediaElement>();
   const voices: Live["voices"] = new Map();
   // The highest microphone claim this join has seen among yours.
@@ -284,7 +285,7 @@ export async function joinCall(room: string): Promise<void> {
    * track is opened anew, since unmuting it alone hears nothing. */
   const resume = async () => {
     const mic = micTrack();
-    if (mic && micStopped(mic.mediaStreamTrack)) await (mic as LocalAudioTrack).restartTrack();
+    if (mic && micStopped(mic.mediaStreamTrack)) await (mic as LocalAudioTrack).restartTrack(MIC_CAPTURE);
     // LiveKit paused sending 5 s after the phone muted it.
     if (mic?.isUpstreamPaused) await mic.resumeUpstream();
     await openMic(r);
@@ -474,7 +475,7 @@ async function micFailure(e: Error): Promise<Pick<CallState, "noMic" | "micSetti
  * resolves with the microphone still off. */
 async function openMic(r: Room): Promise<void> {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error("no mediaDevices");
-  await r.localParticipant.setMicrophoneEnabled(true);
+  await r.localParticipant.setMicrophoneEnabled(true, MIC_CAPTURE);
   if (!r.localParticipant.isMicrophoneEnabled) throw new Error("it didn't start");
 }
 

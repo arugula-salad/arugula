@@ -2,7 +2,7 @@
 // disconnect says why. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { endedWords, LINES_KEPT, macMicWords, micClaim, micPacket, micStopped, micWords, othersPausedWords, outranks, pausedBy, pausedOf, pausedPacket, pausedWords, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
+import { endedWords, LINES_KEPT, macMicWords, MIC_CAPTURE, micClaim, micPacket, micStopped, micWords, othersPausedWords, outranks, pausedBy, pausedOf, pausedPacket, pausedWords, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
 
 const meta = (kind, id) => JSON.stringify({ kind, id, zone: "team:tm_1", chat_room: "ch_1" });
 const join = (identity, name, metadata, more = {}) => ({ identity, account: whoseJoin(identity, metadata).id, agent: whoseJoin(identity, metadata).agent, name, me: false, muted: false, paused: false, speaking: false, ...more });
@@ -214,4 +214,11 @@ test("a paused packet says paused or back; anything else is none", () => {
   assert.equal(pausedOf(pausedPacket(false)), false);
   assert.equal(pausedOf("{}"), null);
   assert.equal(pausedOf("nope"), null);
+});
+
+test("the call's microphone cancels the speakers' echo, so a character never hears itself (Arugula #2221)", async () => {
+  assert.deepEqual(MIC_CAPTURE, { echoCancellation: true, autoGainControl: true, noiseSuppression: true });
+  const source = (await import("node:fs")).readFileSync(new URL("../src/shared/chat/call.ts", import.meta.url), "utf8");
+  assert.match(source, /new LkRoom\(\{[^}]*audioCaptureDefaults: MIC_CAPTURE/, "the room's microphone defaults");
+  assert.match(source, /setMicrophoneEnabled\(true, MIC_CAPTURE\)/, "and the microphone it opens");
 });
