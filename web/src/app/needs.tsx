@@ -562,7 +562,9 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     const drawn = ask ? { ...base, subject: ask.subject ?? base.subject, lines: ask.lines, why: ask.why, answer: a ? ask.answer : undefined } : base;
     // What waits in a tab here says which one (Lift 9).
     const tab = tabOf?.(i);
-    const need = tab ? { ...drawn, kind: `tab ${tab.n}` } : drawn;
+    // A guided session's card says its summary and rows in its body, and
+    // answers there: no lines above it, and no kind's default answers.
+    const need = guided ? { ...drawn, kind: "guided session", lines: [] } : tab ? { ...drawn, kind: `tab ${tab.n}` } : drawn;
     const from = i.from.name ?? i.from.agent;
     return (
       <NeedRow
@@ -588,7 +590,9 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
         children={guided ? <GuidedCardBody c={guided} state="open" mine={!forTeammate(i, me)} answer={(choice, file) => fileGuided(i, choice, file)} /> : undefined}
         data-inbox-kind={i.kind}
         extra={
-          extra
+          guided
+            ? undefined
+            : extra
             ? extra(i, !!a)
             : !tab && reviews(i) && api.openForge
               ? (

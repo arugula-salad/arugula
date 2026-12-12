@@ -15,7 +15,7 @@ import type { GuidedCard, GuidedFile, GuidedRow } from "../proto";
 import { Row } from "../kit/row";
 import { Button } from "../kit/button";
 import { TextField } from "../kit/field";
-import { draftsOf, fileLabel, fileOf, filedWords, kept, mergeUp, over, rowKind, stepTime, tally, tookWords, whenWords, type RowDraft } from "./guided-card-words";
+import { atWords, draftsOf, fileLabel, fileOf, filedWords, kept, mergeUp, over, rowKind, stepTime, tally, timesWhere, tookWords, whenWords, type RowDraft } from "./guided-card-words";
 
 const STEP_MARK = { passed: "done", snagged: "failing", skipped: "waits", open: "idle" } as const;
 
@@ -30,6 +30,7 @@ function Summary({ c }: { c: GuidedCard }) {
       <p>
         <strong>{c.title}</strong> · <span data-guided-tally>{tally(s)}</span> · <span class="dim">{tookWords(s)}</span>
       </p>
+      {c.rows.length > 0 && <p class="dim">{timesWhere(c)}.</p>}
       {s.steps.length > 0 && (
         <Row
           title="Each step"
@@ -73,7 +74,7 @@ function Proposed({ r, d, first, editing, edit, change, merge, disabled }: { r: 
       lead={<input type="checkbox" checked={d.keep} disabled={disabled} aria-label={`File ${d.title}`} data-guided-keep={d.id} onClick={(e) => e.stopPropagation()} onChange={() => change({ ...d, keep: !d.keep })} />}
       label={rowKind(r)}
       title={d.title}
-      meta={[whenWords(r.marks), ...merged]}
+      meta={[atWords(r.marks), ...merged]}
       open={editing}
       onClick={edit}
       data-guided-row={d.id}
@@ -116,7 +117,7 @@ export function GuidedCardBody({ c, state, mine, answer }: { c: GuidedCard; stat
         )}
         {c.rows.map((r) => {
           const n = r.filed?.number;
-          const meta = [whenWords(r.marks), ...(r.filed?.error ? [`not filed: ${r.filed.error}`] : [])];
+          const meta = [atWords(r.marks), ...(r.filed?.error ? [`not filed: ${r.filed.error}`] : [])];
           return <Row key={r.id} kind={done ? "done" : "plain"} label={n != null ? `#${n}` : rowKind(r)} title={r.title} meta={meta} data-guided-row={r.id} data-guided-row-filed={n ?? undefined} />;
         })}
         {!done && <p class="dim">Waiting for its person to file them.</p>}

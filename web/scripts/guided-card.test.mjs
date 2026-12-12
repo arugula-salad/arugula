@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cardWords } from "../src/shared/chat/guided-words.ts";
-import { draftsOf, fileLabel, fileOf, filedWords, kept, mergeUp, stepTime, tally, tookWords, whenWords } from "../src/shared/chat/guided-card-words.ts";
+import { atWords, draftsOf, fileLabel, fileOf, filedWords, kept, mergeUp, stepTime, tally, timesWhere, tookWords, whenWords } from "../src/shared/chat/guided-card-words.ts";
 
 const mark = (seq, offset_ms, in_recording = true) => ({ seq, at: 1_000 + offset_ms, step: "a2", offset_ms, in_recording });
 const row = (id, kind, title, words, marks) => ({ id, kind, title, words, done_when: "You see a2.", marks });
@@ -89,4 +89,11 @@ test("the ended pane's line says what its card waits on", () => {
   assert.equal(cardWords({ rows: 0, state: "open" }), "No rows filed");
   assert.equal(cardWords({ rows: 3, state: "approved" }), "Rows filed");
   assert.equal(cardWords({ rows: 3, state: "denied" }), "No rows filed");
+});
+
+test("a row's line says its times short; the summary says where they are", () => {
+  assert.equal(atWords([mark(1, 83_000)]), "at 1:23");
+  assert.equal(atWords([mark(1, 83_000), mark(2, 190_000)]), "at 1:23 and 3:10");
+  assert.equal(timesWhere({ recording: true }), "Times are in the recording");
+  assert.equal(timesWhere({}), "Times are into the guided session");
 });

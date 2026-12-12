@@ -32,6 +32,18 @@ export function whenWords(marks: readonly GuidedMark[]): string {
   return marks.every((m) => m.in_recording) ? `${list} in the recording` : `${list} into the guided session`;
 }
 
+/** A row's times, short for its line: "at 1:23", "at 1:23 and 3:10".
+ * Whether they're in the recording is the summary's to say. */
+export function atWords(marks: readonly GuidedMark[]): string {
+  const clocks = marks.map((m) => clockWords(m.offset_ms));
+  if (!clocks.length) return "";
+  return `at ${clocks.length === 1 ? clocks[0] : `${clocks.slice(0, -1).join(", ")} and ${clocks[clocks.length - 1]}`}`;
+}
+
+/** Where a card's times are: "Times are in the recording", or into the
+ * guided session when none was marked. */
+export const timesWhere = (c: Pick<GuidedCard, "recording">) => (c.recording ? "Times are in the recording" : "Times are into the guided session");
+
 /** What a row is, a word: a snag or a note. */
 export const rowKind = (r: GuidedRow) => (r.kind === "snagged" ? "snag" : "note");
 
