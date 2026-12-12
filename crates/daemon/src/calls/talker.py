@@ -213,6 +213,10 @@ TURN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "turn.json"
 # overrides it, for tuning.
 # A guess that hasn't come back this soon is no opinion.
 EOU_TIMEOUT_S = 1.0
+# A held turn waits this long after its last line came in for the guess
+# about it (#2187); one slower than that is no opinion for the turn, and
+# `dangling` decides alone, as with no model. A guess takes ~2 ms.
+EOU_WAIT_S = 0.3
 # A line that ends on one of these is mid-thought, unless it's a question
 # ("What's it for?").
 TRAILING = {
@@ -2054,10 +2058,12 @@ class Talker:
 
     def guessing(self, h):
         """Whether the turn model's guess about `h` as it is now is still to
-        come: its turn isn't over before it says (#2187: a line transcribed
-        slower than the turn's wait went at once, with no guess)."""
+        come, for at most `EOU_WAIT_S` after its last line came in: its turn
+        isn't over before it says (#2187: a line transcribed slower than the
+        turn's wait went at once, with no guess). Past that, a slow guess
+        never holds a turn up."""
         loaded = self.eou is not None and self.eou.model is not None and self.eou.threshold is not None
-        return loaded and h.get("guessed", 0) < len(h["parts"]) and self.now() - h["line_at"] < EOU_TIMEOUT_S
+        return loaded and h.get("guessed", 0) < len(h["parts"]) and self.now() - h["line_at"] < EOU_WAIT_S
 
     def mid_thought(self, h):
         """Whether `h`'s turn stops mid-thought: `dangling`, or the turn
@@ -4609,6 +4615,20 @@ def _split_tests():
         await tick(1.1)
         await turn
         assert len(t.llm.prompts) == 3
+
+        # A guess that's slow to come holds the turn no more than
+        # `EOU_WAIT_S` past its line: then `dangling` decides alone, as with
+        # no model, and a whole line goes at the usual wait.
+        t.eou = SlowEou({"Chief, is the settings fix in?": 0.004}, 60)
+        await tick(FOLLOWUP_S + 1)
+        talk(1.5)
+        await tick(1.0)  # transcribed slower than the wait
+        turn = line("Chief, is the settings fix in?")
+        await asyncio.sleep(0.2)
+        assert len(t.llm.prompts) == 3, "its guess may still come"
+        await tick(EOU_WAIT_S)
+        await turn
+        assert len(t.llm.prompts) == 4, "the guess is too slow: no opinion"
         t.eou = None
 
         # The cap is for a hold with no sign of its speaker (a stop the VAD
@@ -4618,9 +4638,9 @@ def _split_tests():
         line("Chief, one more thing about the settings.")
         t.barge("acc_a")  # and never a stop
         await tick(MAX_HOLD_S - 1)
-        assert len(t.llm.prompts) == 3, "talking, with no line in: still theirs"
+        assert len(t.llm.prompts) == 4, "talking, with no line in: still theirs"
         await tick(1.5)
-        assert len(t.llm.prompts) == 4, "no sign of them for the cap: let go"
+        assert len(t.llm.prompts) == 5, "no sign of them for the cap: let go"
         os.environ["ARUGULA_TALKER_FAKE_ACT"] = ""
 
     asyncio.run(run())
