@@ -12,11 +12,11 @@ The tab bar is always there (#1262). On an iPhone it's navigation option B
 (`Arugula/Places.swift`, #1928), as the web phone's and Android's: **Home ·
 Boards · ＋ · Chat · More**. Home is the Overview's place, and the app opens
 on it; in a team's project the chief of staff is one swipe right of it. ＋
-opens New (Tell a board, New idea). More is a sheet of **Docs, Machines,
-Running and Settings**, and stays lit while Docs or Machines is open; Running
-is the web's page, signed in as Settings is. A board's row on Home opens its
-thread, with **Lanes** one tap away, and its **Board** button the Board
-level. On an iPad the bar keeps the web's five places (#1361), **Overview ·
+opens New (Call your chief of staff, Tell a board, New idea). More is a
+sheet of **Docs, Machines, Running and Settings**, and stays lit while Docs
+or Machines is open; Running is the web's page, signed in as Settings is.
+A board's row on Home opens its thread, with **Lanes** one tap away, and its
+**Board** button the Board level. On an iPad the bar keeps the web's five places (#1361), **Overview ·
 Boards · Docs · Machines · Chat**, `.sidebarAdaptable`: a sidebar in
 landscape that folds into the floating bar in portrait. Every place is
 headed by the project's menu, **New** (an iPad's; an iPhone's is on its bar),
@@ -206,6 +206,10 @@ with no screen to start from (#2178).
   from an intent in the background, so it opens the app and Home presses
   the call: off it, it joins in the staff room opened last; on it, it
   mutes or unmutes.
+- **＋'s Call your chief of staff** (#2214) leaves the same press with
+  `TalkCenter`, marked as the menu's: off the call it joins in the staff
+  room opened last (the current project's, if none has been); on it, it
+  opens that staff room and its call bar, and doesn't mute.
 - **Tests:** `ArugulaTests`, a unit test target in the scheme, covers the
   call model, the intent's press and the CallKit provider with fakes for
   LiveKit and CallKit.

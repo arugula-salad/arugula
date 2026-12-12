@@ -1,5 +1,10 @@
-// New on home (Arugula #1257): tell a board, or start a New idea.
+// New on home (Arugula #1257): call your chief of staff, tell a board, or
+// start a New idea.
 //
+// - Call your chief of staff (#2214): #2177's call, in one tap, as the Action
+//   Button starts it (#2178): Home takes the press from `TalkCenter`, opens
+//   the staff room opened last (this project's, if none has been) and joins
+//   its call. On the call already, it opens that staff room and its call bar.
 // - Tell a board: pick one; its thread opens, and a post there reaches the
 //   session that leads it.
 // - New idea: what you say (typed, or dictated with the keyboard's mic)
@@ -37,7 +42,7 @@ struct IssueAgent: Decodable {
     var session: String?
 }
 
-/// New's two choices, then the one picked.
+/// New's choices, then the one picked.
 struct NewSheet: View {
     let control: Control
     @ObservedObject var model: HomeModel
@@ -47,6 +52,8 @@ struct NewSheet: View {
     let toast: (String) -> Void
     /// Something was made: home looks again.
     let made: () -> Void
+    /// Call your chief of staff: Overview, where Home takes the press.
+    let call: () -> Void
     @EnvironmentObject private var scope: Scope
     @Environment(\.dismiss) private var dismiss
     @State private var step = Step.choose
@@ -84,9 +91,17 @@ struct NewSheet: View {
 
     private var choose: some View {
         VStack(alignment: .leading, spacing: 10) {
+            choice("Call your chief of staff", "Talk now, by voice", id: "new-call") { callChief() }
             choice("Tell a board", "Posts in its thread; the session leading it picks it up", id: "new-board") { step = .board }
             choice("New idea", "An agent asks a question or two and writes a Doc", id: "new-idea") { step = .idea }
         }
+    }
+
+    private func callChief() {
+        if ChiefCall.lastProject == nil, let p = scope.current { ChiefCall.remember(project: p.id) }
+        TalkCenter.shared.request(from: .menu)
+        dismiss()
+        call()
     }
 
     private func choice(_ title: String, _ says: String, id: String, _ go: @escaping () -> Void) -> some View {
