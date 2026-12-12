@@ -36,7 +36,7 @@ import { session as platform } from "../platform/session";
 import { useProjectInbox } from "../platform/inbox";
 import { paneOf } from "../platform/places-kept";
 import { follow, go, pathOf } from "../platform/router";
-import { machineSections, pinnedCards, statsLine, type MachineSection, type SessionCard, type SessionTab } from "./machine-list";
+import { machineSections, newSessionSpots, pinnedCards, statsLine, type MachineSection, type SessionCard, type SessionTab } from "./machine-list";
 import { inShown, onShownProject } from "../shell/project-view";
 import { AddMachine } from "./add-machine";
 import type { AppSession } from "./session";
@@ -224,7 +224,7 @@ export function MachinesList({
                 Add a machine
               </button>
             )}
-            <NewSession fleet={fleet} to={to} />
+            <NewSession project={project} fleet={fleet} session={session} to={to} />
           </>
         }
       />
@@ -441,16 +441,34 @@ function Quiet({ quiet, to, name, picked }: { quiet: MachineSection[]; to: To; n
 }
 
 /** New session: on this computer, else your one machine that's on, else
- * the one you pick; its first pane opens once it's there. */
-function NewSession({ fleet, to }: { fleet: Fleet; to: To }) {
-  const yours = fleet.list.filter((h) => !h.owner && !h.hosted && (h.status ? h.status !== "offline" : h.state === "connected") && fleet.clientOf(h.name));
+ * the one you pick; its first pane opens once it's there. The project's
+ * Cloud workspaces are yours here too (Arugula #2199): a paused one's page
+ * opens first, which wakes it, and the session starts once it answers. */
+function NewSession({ project, fleet, session, to }: { project: string; fleet: Fleet; session: AppSession | null; to: To }) {
+  const hosted = (id: string | undefined) => (id ? session?.daemons.find((d) => d.id === id)?.hosted : undefined);
+  const yours = newSessionSpots(fleet.list, { project, hosted }).filter((h) => fleet.clientOf(h.name));
   if (!yours.length) return null;
   const start = (name: string) => {
     const c = fleet.clientOf(name);
-    if (!c) return;
-    const before = new Set(fleet.host(name)?.summary?.sessions.map((s) => s.id) ?? []);
-    c.intent({ op: "new_session", name: null, from_pane: null });
+    const h = fleet.host(name);
+    if (!c || !h) return;
+    // A paused box: its page wakes it (the list's link never does, #1658),
+    // and the fleet's link dials it now rather than at its slow retry.
+    const page = h.state === "asleep" && h.id ? to(machineAt({ id: h.id, name })) : null;
+    if (page) {
+      go(page);
+      c.wake();
+    }
+    const before = new Set(h.summary?.sessions.map((s) => s.id) ?? []);
+    let asked = false;
+    const ask = () => {
+      if (asked || !c.connected) return;
+      asked = true;
+      c.intent({ op: "new_session", name: null, from_pane: null });
+    };
+    ask();
     const off = fleet.subscribe(() => {
+      ask();
       const h = fleet.host(name);
       const st = h?.summary;
       const s = st?.sessions.find((x) => !before.has(x.id));
@@ -458,9 +476,12 @@ function NewSession({ fleet, to }: { fleet: Fleet; to: To }) {
       if (pane === undefined) return;
       off();
       clearTimeout(timer);
+      // Not if they've gone elsewhere while it woke.
+      if (page && location.pathname !== new URL(page, location.origin).pathname) return;
       go(to(machineAt({ id: h!.id, name }, pane)));
     });
-    const timer = setTimeout(off, 15_000);
+    // A paused box takes a while: its wake, then its daemon joining.
+    const timer = setTimeout(off, page ? 90_000 : 15_000);
   };
   const here = yours.find((h) => h.name === directory.home);
   const pick = (e: MouseEvent) => {
