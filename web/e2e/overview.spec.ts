@@ -596,8 +596,20 @@ test.describe("on a computer", () => {
     await expect(perms.locator('[role=switch][aria-checked="true"]')).toHaveCount(8);
     await expect(boards).toContainText("Work on boards in");
     await page.screenshot({ path: info.outputPath("panel-chief-permissions.png") });
-    // Off: that one grant is revoked, and the tab doesn't ask for it again.
+    // It says plainly they're the machine's grants, for all its agents.
+    await expect(perms.locator("[data-ov-staff-perms-scope]")).toContainText("Each applies to all of laptop's agents in");
+    // Off asks first, naming who else loses it; Keep it revokes nothing.
+    const confirm = perms.locator('[data-ov-staff-perm-confirm="project/boards.write"]');
     await boards.click();
+    await expect(confirm).toContainText("for all of laptop's agents? Its chief of staff, board leads and issue agents there all lose it.");
+    await confirm.locator("[data-ov-staff-perm-keep]").click();
+    await expect(confirm).toHaveCount(0);
+    await expect(boards).toHaveAttribute("aria-checked", "true");
+    expect(revoked).toEqual([]);
+    // Switch off: that one grant is revoked, and the tab doesn't ask for it again.
+    await boards.click();
+    await page.screenshot({ path: info.outputPath("panel-chief-switch-off.png") });
+    await confirm.locator("[data-ov-staff-perm-off]").click();
     await expect(boards).toHaveAttribute("aria-checked", "false");
     expect(revoked).toEqual([grants.find((g) => g.power === "boards.write")!.id]);
     await expect(perms.locator('[role=switch][aria-checked="true"]')).toHaveCount(7);

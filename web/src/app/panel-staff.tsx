@@ -419,20 +419,31 @@ export function useStaffVoice(project: string): { item: MenuItem | null; card: C
   return { item, card };
 }
 
+/** The line that confirms a switch turned off: whom it's taken from. The
+ * grant is the machine's, so a board lead or an issue agent there loses
+ * it as well as the chief of staff. */
+export function offLine(n: NeedGrant, host: string, where: string): string {
+  const what = needLabel(n.power, where).replace(/^./, (c) => c.toLowerCase());
+  return `Switch off "${what}" for all of ${host}'s agents? Its chief of staff, board leads and issue agents there all lose it.`;
+}
+
 /** Its grants (Arugula #2189), in the chief of staff's ⋯ while it runs on
  * `runsOn`: Permissions, one switch for each grant its template needs on
  * that machine, over your DMs and this project. Off takes the grant back,
  * on gives it again, each as the reader. While it runs without some it
  * needs that were never given (started by an agent, #2168), the tab asks
  * for them on Start's own card. A chief of staff holds what its owner
- * gives its machine (control, #1929), so these are the machine's: Settings
- * shows them too. */
+ * gives its machine (control, #1929), so these are the machine's: the card
+ * says so, and switching one off first names who else loses it, in one
+ * line to confirm. Settings shows them too. */
 export function useStaffGrants(project: string, fleet: Fleet, hostedIn: (id: string | undefined) => string | undefined, runsOn: string | undefined): { item: MenuItem | null; card: ComponentChildren } {
   const s = useStaffStart(project, fleet, hostedIn, undefined, runsOn ?? "");
   const machine = runsOn && s.on?.id ? s.on.id : "";
   const [have, setHave] = useState<{ machine: string; grants: Grant[] } | null>(null);
   const [open, setOpen] = useState(false);
   const [later, setLater] = useState(false);
+  // The grant whose switch was turned off, waiting for its confirm.
+  const [off, setOff] = useState<NeedGrant | null>(null);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   // Read quietly on its own: a failed read says so only once the reader acts.
@@ -460,17 +471,30 @@ export function useStaffGrants(project: string, fleet: Fleet, hostedIn: (id: str
     setBusy("");
   };
   const keyOf = (n: NeedGrant) => `${n.scope.kind === "project" ? "project" : "dms"}/${n.power}`;
+  // On gives at once; off asks first: it's the machine's grant, so every
+  // agent there loses it, never only the chief of staff.
   const turn = (n: NeedGrant, on: boolean) => {
     if (!all || busy) return;
     const live = liveNeed(all, machine, n);
-    void act(keyOf(n), async () => {
-      if (on && !live) await giveAll(machine, [n]);
-      if (!on && live) await revoke(live);
-    });
+    if (!on && live) return setOff(n);
+    setOff(null);
+    if (on && !live) void act(keyOf(n), () => giveAll(machine, [n]));
   };
+  const switchOff = (n: NeedGrant) => {
+    const live = all && liveNeed(all, machine, n);
+    setOff(null);
+    if (live) void act(keyOf(n), () => revoke(live));
+  };
+  const host = shortHost(runsOn);
+  const projectName = session.project(project)?.name ?? "this project";
   const missing = all ? cosMissing(all, machine, scoped, role) : [];
-  const item: MenuItem = { label: "Permissions", id: "staff-grants", hint: `What it may do on ${shortHost(runsOn)}`, run: () => {
+  const item: MenuItem = {
+    label: "Permissions",
+    id: "staff-grants",
+    hint: `What it may do on ${host}`,
+    run: () => {
       setOpen(!open);
+      setOff(null);
       if (!open) void load(machine, true);
     },
   };
@@ -491,6 +515,9 @@ export function useStaffGrants(project: string, fleet: Fleet, hostedIn: (id: str
       <p>
         <b>What your chief of staff may do</b>
       </p>
+      <p class="dim" data-ov-staff-perms-scope>
+        These are {host}'s grants, which your chief of staff acts with. Each applies to all of {host}'s agents in {projectName}, or in your DMs, not only to it: Settings shows them too.
+      </p>
       {all === null ? (
         <p class="dim">Reading its grants…</p>
       ) : (
@@ -502,7 +529,17 @@ export function useStaffGrants(project: string, fleet: Fleet, hostedIn: (id: str
           ))}
         </div>
       )}
-      <p class="dim">They're {shortHost(runsOn)}'s grants, which it acts with: Settings shows them too.</p>
+      {off && (
+        <p data-ov-staff-perm-confirm={keyOf(off)}>
+          {offLine(off, host, whereOf(off, project))}{" "}
+          <Button kind="primary" data-ov-staff-perm-off onClick={() => switchOff(off)}>
+            Switch off
+          </Button>{" "}
+          <Button data-ov-staff-perm-keep onClick={() => setOff(null)}>
+            Keep it
+          </Button>
+        </p>
+      )}
     </Surface>
   ) : null;
   const failed = err ? (
