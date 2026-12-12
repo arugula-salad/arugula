@@ -10,6 +10,8 @@ name: binaries
 # #1989), which only `just check` ran.
 # desktop-xvfb: `just desktop-xvfb`, only for a pull request that changes
 # the desktop app or its Xvfb tests (#1677; #1616 broke it unseen).
+# native-ios: `just native-ios` on our Macs, only for a change to the iPhone
+# app or what it builds on (#2215; #2213 broke it unseen).
 # notes: what the pull request means for people using Arugula (#722).
 on:
   pull_request:
@@ -139,6 +141,83 @@ jobs:
         env:
           ARUGULA_DESKTOP_IMAGE_REPO: ghcr.io/arugula-salad/arugula-desktop-xvfb
 
+  # Whether the change touches the iPhone app or what `just native-ios`
+  # builds into it (#2215): native/ios, native/core and the crates and
+  # vendored Ghostty it depends on by path, the toolchain's pins, the
+  # notices script, and this file. A pull request's files from the API; a
+  # push to main's from the compare API, so main runs it after such a merge
+  # too, and saves the caches pull requests restore. Not the justfile: it
+  # changes in most pull requests.
+  native-ios-changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.ask.outputs.run }}
+    steps:
+      - id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ -n "$PR" ]; then
+            files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename')
+          else
+            files=$(gh api "repos/$REPO/compare/$BEFORE...$SHA" --jq '.files[].filename')
+          fi
+          if echo "$files" | grep -qE '^(native/(ios|core)/|crates/(proto|control-wire|e2e)/|vendor/libghostty-vt-sys/|rust-toolchain\.toml$|\.mise\.toml$|scripts/native-notices$|\.github/workflows/binaries\.yml$|\.github/actions/macos-setup/)'; then
+            echo "the iPhone app or what it builds on changed: running native-ios"
+            echo run=true >> "$GITHUB_OUTPUT"
+          else
+            echo "the iPhone app and what it builds on are untouched: skipping native-ios"
+            echo run=false >> "$GITHUB_OUTPUT"
+          fi
+
+  # `just native-ios` (#2215): the core for iOS, the app for the simulator,
+  # check-info.sh on its Info.plist and PushTests, which only macos-vm.yml
+  # ran, nightly, until #2213's red sat on main unseen. On our Macs' Tart VMs
+  # (check.yml's macos (test)'s runners), so only a branch of this
+  # repository's: a fork's pull request skips it, since its code would reach
+  # our machines before anyone who may merge queued it (pull-request.yml).
+  # The core's build in rust-cache and sccache (macos-setup), the Swift
+  # packages in actions/cache; one CARGO_TARGET_DIR, so build.sh's core and
+  # the recipe's are one build.
+  native-ios:
+    needs: native-ios-changes
+    if: >-
+      needs.native-ios-changes.outputs.run == 'true' &&
+      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, macos-arm64]
+    timeout-minutes: 45
+    env:
+      # The compile cache's read-only login, as pull-request.yml's.
+      SCCACHE_WEBDAV_PASSWORD: ${{ secrets.SCCACHE_WEBDAV_RO_PASSWORD }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: One target directory, native/core's
+        run: echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/native/core/target" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/macos-setup
+        with:
+          cache-key: native-ios
+          workspaces: native/core -> target
+      - name: What the VM has (Xcode, its SDKs, the simulators)
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+          xcrun simctl list runtimes available
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            native/ios/build/dd/SourcePackages
+            ~/Library/Caches/org.swift.swiftpm
+          key: spm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/ios/Arugula.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - run: just native-ios
+
   # The merge queue's check on a pull request (docs/development.md,
   # "Merging through the queue"): its ruleset requires `chant-verdict` by
   # name, on the pull request before it's queued and on its merge group
@@ -152,9 +231,10 @@ jobs:
     # skipping it on a failure let #2312 merge with its notes check red and
     # hold the release train (#795). desktop-xvfb is skipped on most pull
     # requests, and a skipped job passes here. desktop-changes is here too, so
-    # its failing can't pass as desktop-xvfb skipped.
+    # its failing can't pass as desktop-xvfb skipped. native-ios and
+    # native-ios-changes the same way (#2215).
     if: github.event_name == 'pull_request' && always()
-    needs: [binaries, quick, notes, desktop-changes, desktop-xvfb]
+    needs: [binaries, quick, notes, desktop-changes, desktop-xvfb, native-ios-changes, native-ios]
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -165,4 +245,4 @@ jobs:
             echo "$red"
             exit 1
           fi
-          echo "binaries, quick and notes passed (and desktop-xvfb, when it ran); the merge queue runs check.yml on the group"
+          echo "binaries, quick and notes passed (and desktop-xvfb and native-ios, when they ran); the merge queue runs check.yml on the group"

@@ -146,7 +146,15 @@ Xvfb scripts are in `xvfb/`) or binaries.yml itself also runs
 `desktop-changes` job asks the API for the pull request's files, so other
 pull requests skip it. It builds the musl daemon and CLI itself
 (`just static-daemon`; check.yml gets them from `static`), cold, and
-pulls the test image from GHCR. Adding the `full-check` label to a pull
+pulls the test image from GHCR. A pull request that changes the iPhone
+app or what it builds on (`native/ios/`, `native/core/`, the crates and
+vendored Ghostty the core depends on by path, the toolchain's pins,
+`scripts/native-notices`, binaries.yml or `.github/actions/macos-setup`)
+also runs **native-ios** (`just native-ios`: the core for iOS, the app
+for the simulator, `check-info.sh` and PushTests; #2215), on our Macs'
+Tart VMs, and so only from a branch of this repository: a fork's pull
+request skips it. `native-ios-changes` decides, as `desktop-changes` does;
+a push to main that changes them runs it too. Adding the `full-check` label to a pull
 request from a branch of this repository dispatches check.yml on that
 branch (`.github/workflows/full-check.yml`, the same as `gh workflow run
 check.yml --ref BRANCH`); a fork's pull request can't. To run it again,
