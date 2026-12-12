@@ -1,6 +1,6 @@
 ---
 section: Fixed
-title: iPhone: Chat keeps its last rooms list when the app opens on a locked phone
+title: iPhone: Chat keeps its rooms list on a locked phone
 line: On an iPhone, Chat's last rooms list is kept and read even when the app starts or refreshes while the phone is locked, for a notification or a call.
 headline: no
 ---
