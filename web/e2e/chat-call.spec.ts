@@ -816,7 +816,7 @@ class GuidedControl {
     const steps = was ? was.steps.map((x: any) => ({ ...x })) : GuidedControl.STEPS.map((x) => ({ ...x, state: "open" }));
     const first = steps.find((x: any) => x.state === "open" || x.state === "skipped") ?? steps[0];
     const now = Date.now();
-    this.s = { id: `gds_${randomBytes(4).toString("hex")}`, room, project: P, title: was?.title ?? "Checklist", steps, current: first.id, started_at: now, runner: { kind: "chief_of_staff", name: "Sam's chief of staff" }, findings: {}, started_by: { kind: "account", id: "acct_a", name: "Sam" }, rev: 1, log: [], ...(was ? { continues: was.id } : {}) };
+    this.s = { id: `gds_${randomBytes(4).toString("hex")}`, room, project: P, title: body.title ?? was?.title ?? "Checklist", steps, current: first.id, started_at: now, runner: { kind: "chief_of_staff", name: "Sam's chief of staff" }, findings: {}, started_by: { kind: "account", id: "acct_a", name: "Sam" }, rev: 1, log: [], ...(was ? { continues: was.id } : {}) };
     this.entry("started", first.id, "", { kind: "account", id: "acct_a", name: "Sam" });
     this.tell();
     return [200, this.s];
@@ -906,7 +906,8 @@ test("a guided session on the call: one starts it, both see the same step, and a
   await expect(pane(sam).locator("[data-guided-see]")).toContainText("It downloads the dmg.");
   await expect(pane(sam).locator("[data-guided-snag-if]")).toContainText("A sign-up wall.");
   await expect(pane(sam).locator("[data-guided-clock]")).toHaveText(/^\d+:\d\d$/);
-  await expect(pane(jake).locator("[data-guided-where]")).toContainText("Step 1 of 4");
+  await expect(pane(jake).locator("[data-guided-current]")).toContainText("Step 1 of 4");
+  expect(control.posted[0]).toMatchObject({ title: "Rehearsal kit · Checklist" });
   // The phone's steps run across, marks and ids, in view.
   await expect(state(jake, "a4")).toBeVisible();
 
@@ -963,6 +964,8 @@ test("a guided session on the call: one starts it, both see the same step, and a
   await sam.locator('[data-chat-room="ch_00000002"]').click();
   const dock = sam.locator(`[data-call-dock="${GENERAL}"] [data-guided]`);
   await expect(dock.locator("[data-guided-back]")).toBeVisible();
+  // Shut in the dock, its line says where it is.
+  await expect(dock.locator("[data-guided-where]")).toContainText("Step 4 of 4");
   await dock.locator("[data-guided-back]").click();
   await expect(dock).toHaveAttribute("data-guided-step", "a3");
   await expect(pane(jake)).toHaveAttribute("data-guided-step", "a3");

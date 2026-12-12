@@ -109,7 +109,7 @@ export function GuidedStartButton({ room, act }: { room: string; act: (run: () =
         where,
         [
           { header: v.doc.title, name: true, note: "The section whose checklist or questions are the steps" },
-          ...v.sections.map((s) => ({ label: s.heading || s.id, run: () => act(() => startGuided(room, { doc, project, section: s.id, runner: { kind: "chief_of_staff", name: "" }, findings: {} })), attrs: { "data-guided-section": s.id } })),
+          ...v.sections.map((s) => ({ label: s.heading || s.id, run: () => act(() => startGuided(room, { doc, project, section: s.id, title: `${v.doc.title} · ${s.heading || s.id}`, runner: { kind: "chief_of_staff", name: "" }, findings: {} })), attrs: { "data-guided-section": s.id } })),
         ],
         { from, label: v.doc.title },
       );
@@ -158,8 +158,9 @@ function GuidedRunning({ room, s, docked, on, error }: { room: string; s: Guided
     <section class="guided" aria-label={`Guided session: ${s.title}`} data-guided={s.id} data-guided-step={s.current ?? ""} data-guided-rev={s.rev}>
       <div class="guided-line">
         <strong class="guided-title">{s.title}</strong>
+        {/* Open, the pane says where it is; the line says it only shut. */}
         <span class="guided-where" data-guided-where>
-          {step ? (
+          {open ? null : step ? (
             <>
               <span class="m-meta">
                 Step {place} of {s.steps.length} · <span class="m-id">{step.id}</span>
@@ -246,7 +247,7 @@ function GuidedRunning({ room, s, docked, on, error }: { room: string; s: Guided
                 <p class={`guided-budget m-meta${budget.over ? " is-over" : ""}`} data-guided-budget={budget.over ? "over" : "in"}>
                   {budget.words}
                 </p>
-                <TextField label="Note" value={note} onInput={setNote} onEnter={log} placeholder="What happened, or what you noticed" hint="goes with Passed or Snag; Enter keeps it alone" disabled={!on} data-guided-note />
+                <TextField label="Note" value={note} onInput={setNote} onEnter={log} placeholder="What happened: goes with Passed or Snag" disabled={!on} data-guided-note />
                 <span class="guided-acts">
                   <Button kind="primary" disabled={!on} data-guided-pass onClick={() => mark("passed")}>
                     Passed
