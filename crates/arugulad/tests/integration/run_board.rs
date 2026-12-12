@@ -483,8 +483,10 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
 
     // Arugula #1744: an issue agent started under the grant, naming no mode,
     // runs in auto with the lead's tools and the person's settings, in the
-    // board's project.
-    let started = mcp.call("start_agent", json!({ "board": BOARD, "issue": "#5", "prompt": "Fix it" })).unwrap();
+    // board's project. The chief of staff works in no repo, so it names the
+    // clone (Arugula #2232).
+    let started =
+        mcp.call("start_agent", json!({ "board": BOARD, "issue": "#5", "prompt": "Fix it", "cwd": clone })).unwrap();
     let agent = started["pane"].as_u64().or_else(|| started["block"].as_u64()).expect("its block");
     let p = pane(&d, agent).expect("the issue agent");
     assert_eq!(p["session_project"]["id"], "prj_2", "the board's project: {p}");

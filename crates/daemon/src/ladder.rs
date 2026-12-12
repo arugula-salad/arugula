@@ -87,6 +87,9 @@ pub struct Ask {
 /// another; only the person starts an agent like that.
 pub const SKIPS_CHECKS: &[&str] = &["bypassPermissions", "full-access", "agent-full-access"];
 
+/// Why an issue agent's start found no repo to work in (Arugula #2232).
+pub const NO_REPO: &str = "no git repo to start the issue's agent in: neither cwd nor the calling pane is in a clone with an origin. Pass cwd, a folder in a clone of the repo; no agent was started";
+
 /// Start an agent for a board, here or on another machine of this account,
 /// under the board's grant: what the target answered, or why not, in words
 /// an agent can pass on to its person.
@@ -98,6 +101,9 @@ pub async fn start(app: &Arc<App>, ask: Ask) -> Result<LadderStarted, String> {
     }
     if let Some(m) = ask.permission_mode.as_deref().map(str::trim).filter(|m| SKIPS_CHECKS.contains(m)) {
         return Err(format!("permission_mode {m} skips every check: only the user starts an agent like that"));
+    }
+    if rung == Rung::Issue && ask.repo.as_deref().is_none_or(|r| r.trim().is_empty()) {
+        return Err(NO_REPO.into());
     }
     let here = e.keys.id();
     let target = match ask.machine.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
@@ -317,7 +323,11 @@ async fn send(
     };
     let Some(m) = target else {
         let claims = app.control.check_start_ticket(&start.ticket).await.map_err(|why| format!("the ticket: {why}"))?;
-        return start_here(app, claims, start, here, app.hosts.name(), cwd.as_deref()).await.map_err(|(_, why)| why);
+        // Boxed: a start here is a big future, and a debug build's worker
+        // stack overflowed on it inline (Arugula #2232).
+        return Box::pin(start_here(app, claims, start, here, app.hosts.name(), cwd.as_deref()))
+            .await
+            .map_err(|(_, why)| why);
     };
     let body = serde_json::to_value(&start).map_err(|e| e.to_string())?;
     let (status, bytes) = crate::peer::request(&app.control, &m, "POST", START_PATH, Some(&body), &[])
@@ -368,7 +378,7 @@ pub async fn start_post(
         Some(_) => machine_name(&app, &from).await.unwrap_or(from_name),
         None => from_name,
     };
-    match start_here(&app, claims, s, &from, &name, None).await {
+    match Box::pin(start_here(&app, claims, s, &from, &name, None)).await {
         Ok(started) => Json(started).into_response(),
         Err((status, why)) => refuse(status, why),
     }
@@ -474,8 +484,26 @@ pub async fn start_here(
             let owned = crate::worktree::Owned { repo: made.repo, path: made.path.clone(), branch, base: made.base };
             (made.path, Some(owned))
         }
+        // Arugula #2232: an issue agent works in a worktree of its repo;
+        // in the home folder it would find neither its code nor its recipe.
+        None if claims.rung == Rung::Issue => return Err((StatusCode::BAD_REQUEST, NO_REPO.into())),
         None => (arugula_mux::sys::home().display().to_string(), None),
     };
+    // A recipe it can't wear refuses the start (Arugula #2232), rather than
+    // opening a block that only says so.
+    if let Some(r) = &worn
+        && let Err(why) = crate::lab_hooks::labs().find_recipe(
+            app.control.state_dir(),
+            std::path::Path::new(&cwd),
+            &arugula_mux::sys::home(),
+            r,
+        )
+    {
+        if let (Some(w), Ok(runner)) = (&worktree, crate::worktree::local(app).await) {
+            crate::worktree::settle(&runner, w).await;
+        }
+        return Err((StatusCode::BAD_REQUEST, format!("can't wear {r}: {why}; no agent was started")));
+    }
     let ladder = crate::board_attach::LadderWork {
         board: claims.board.clone(),
         rung: claims.rung,
