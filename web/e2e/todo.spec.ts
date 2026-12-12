@@ -154,7 +154,7 @@ for (const [name, viewport] of [
       expect(order).toEqual([ASK.id, TODO.id]);
       await expect(page.locator("[data-needs-todo]")).toContainText("To do");
       await expect(r.locator(".k-mark").first()).toHaveText("◇");
-      await expect(r).toContainText("Why: the printer stopped, and only you can reach it.");
+      await expect(r.locator("[data-need-why]")).toContainText("the printer stopped, and only you can reach it.");
       await expect(r.locator("[data-kit=well] pre")).toHaveText("1. Open the lid\n2. Swap the spool\n3. Press resume");
       await expect(r.getByRole("button", { name: /^Copy/ })).toBeVisible();
       await expect(r).toContainText("no secrets");

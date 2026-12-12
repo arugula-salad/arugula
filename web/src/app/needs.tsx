@@ -263,6 +263,9 @@ function placeOf(i: InboxItem, fleet: Fleet | null): string {
   return i.subject.type === "room" ? "" : (i.from.name ?? "");
 }
 
+/** How the cloud starts an approval's or a to-do's why line. */
+const WHY = "Why: ";
+
 /** An item that is the reader's to decide: amber, and answered here. */
 const decides = (i: InboxItem) => i.group === "decide" && !ALERTS.has(i.kind);
 
@@ -273,6 +276,8 @@ function needOf(i: InboxItem, me: string | null | undefined, fleet: Fleet | null
   const lines = i.lines?.length ? i.lines : ask?.kind === "permission" ? [permissionTarget(ask)] : ask?.questions?.[0]?.question && ask.questions[0].question !== i.title ? [ask.questions[0].question] : i.snippet ? [i.snippet] : [];
   // A to-do's how is its last line with newlines in it (#1467): the well's.
   const how = i.kind === "todo" ? lines.find((l) => l.includes("\n")) : undefined;
+  // An approval's or a to-do's `Why: …` line is its why (Arugula #2226): drawn under its label.
+  const why = i.kind === "todo" || KIND[i.kind] === "approval" ? lines.find((l) => l.startsWith(WHY)) : undefined;
   return {
     kind: KIND[i.kind] ?? i.kind,
     title: i.title,
@@ -280,7 +285,8 @@ function needOf(i: InboxItem, me: string | null | undefined, fleet: Fleet | null
     // What isn't a decision (a mention, a review, an alert) is no one's ask: neutral.
     for: forTeammate(i, me) ? memberName(i.for!) : decides(i) ? "you" : "",
     subject: { kind: i.subject.type, id: placeOf(i, fleet), url: i.subject.url },
-    lines: lines.filter((l) => l !== how),
+    lines: lines.filter((l) => l !== how && l !== why),
+    why: why?.slice(WHY.length).trim() || undefined,
     answer: a ? { via: i.kind === "todo" ? "todo" : "card", options: a.options, typed: a.typed } : undefined,
     escalated: i.escalated,
     how,
@@ -564,8 +570,9 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     const tab = tabOf?.(i);
     // A guided session's card says its summary and rows in its body, and
     // answers there: no lines above it, and no kind's default answers.
-    const need = guided ? { ...drawn, kind: "findings", lines: [] } : tab ? { ...drawn, kind: `tab ${tab.n}` } : drawn;
+    const need = guided ? { ...drawn, kind: "findings", lines: [], why: undefined } : tab ? { ...drawn, kind: `tab ${tab.n}` } : drawn;
     const from = i.from.name ?? i.from.agent;
+    const review = !tab && reviews(i) && api.openForge;
     return (
       <NeedRow
         key={i.id}
@@ -590,29 +597,26 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
         children={guided ? <GuidedCardBody c={guided} state="open" mine={!forTeammate(i, me)} answer={(choice, file) => fileGuided(i, choice, file)} /> : undefined}
         data-inbox-kind={i.kind}
         extra={
-          guided
-            ? undefined
-            : extra
-            ? extra(i, !!a)
-            : !tab && reviews(i) && api.openForge
-              ? (
-                // Arugula #1789: a PR to review, reviewed here; GitHub's page beside it.
-                <>
-                  <Button keys={keyed ? "↵" : undefined} onClick={() => goTo(i)} data-need-review={i.id}>
-                    Review
-                  </Button>
-                  <a class="k-button is-plain" href={i.subject.url} target="_blank" rel="noopener" data-need-github={i.id}>
-                    On GitHub
-                  </a>
-                </>
-              )
-              : tab || opens(i)
-                ? (
-                  <Button keys={keyed ? "↵" : undefined} onClick={() => goTo(i)}>
-                    Open
-                  </Button>
-                )
-                : undefined
+          guided ? undefined : extra ? (
+            extra(i, !!a)
+          ) : review ? (
+            // Arugula #1789: a PR to review, reviewed here; GitHub's page beside it.
+            <Button keys={keyed ? "↵" : undefined} onClick={() => goTo(i)} data-need-review={i.id}>
+              Review
+            </Button>
+          ) : undefined
+        }
+        go={
+          guided || extra ? undefined : review ? (
+            <a class="k-button is-plain k-need-go" href={i.subject.url} target="_blank" rel="noopener" data-need-github={i.id}>
+              On GitHub
+            </a>
+          ) : tab || opens(i) ? (
+            // Where it leads, not an answer (Arugula #2226): a link apart from them.
+            <Button class="k-need-go" keys={keyed ? "↵" : undefined} onClick={() => goTo(i)} data-need-open>
+              Open
+            </Button>
+          ) : undefined
         }
       />
     );

@@ -13,15 +13,22 @@
 // at a third of a wide screen or a phone (360–480px): put rows in a
 // `NeedList`, and the meta wraps under the title.
 //
-// A board ask's why reads as a chat message (#1622): its Markdown, a long
-// link shortened (a Doc's to its title), folded past six lines with "more".
-// Its options wrap in a row; the recommended one carries a quiet label.
+// Each item has the same parts (Arugula #2226): its title; closed, a one-line
+// summary under it, the why's first sentence, marked "more below" when there
+// is more; open, its why (labelled) and its description (an approval's terms,
+// a to-do's how) in one box, shown whole up to a cutoff and scrolled inside
+// past it, with the answers under the box; at most four answers; and `go`
+// (Open), a link set apart at the end of the answers' line, not one of them.
+//
+// A why reads as a chat message (#1622): its Markdown, a long link shortened
+// (a Doc's to its title). Options wrap in a row; the recommended one carries
+// a quiet label.
 //
 // The keys (`a`, `x`, `D`; #1534) are shown on the buttons, as trailing
 // keycaps; the screen's key table binds them, and presses a row's answer by its `data-answer` (the
 // option's place: 0 is `a` or `D`, 1 is `x`), only in a row that's open and
 // focused (#1593). `extra` holds what a row
-// can do besides answer (Open, where it can't be answered here), and
+// can do besides answer (a PR's Review), `go` where it leads (Open), and
 // `children` what a place shows under its lines (a diff, a gate's why).
 // `held` says why the reader can't answer it here (Arugula #1860: the page
 // only watches its session, as remote input off holds it), in place of its
@@ -68,7 +75,8 @@ export interface Need {
   subject?: { kind: string; id: string; url?: string };
   /** The decision's lines: the question, the command, the folder, the why. */
   lines?: string[];
-  /** A board ask's why: Markdown, drawn as chat draws a message. */
+  /** Why it's asked: a board ask's, or an approval's or to-do's `Why: …`
+   * line. Markdown, drawn as chat draws a message. */
   why?: string;
   /** `even`: no option is the default (a board's ask, whose answer starts
    * work, #1593): each is a plain button, the recommended one labelled so.
@@ -115,6 +123,21 @@ const DEFAULTS: Record<string, [NeedOption, NeedOption]> = {
 
 const KEYS = ["a", "x"];
 
+/** The most answers a row offers (Arugula #2226): a board ask's cap. */
+export const OPTIONS_MAX = 4;
+
+/** A why's first sentence, as plain words, for a closed row's summary:
+ * Markdown's marks dropped, up to the first stop or line break. */
+export function summaryOf(why: string): string {
+  const plain = why
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*_`>#]+/g, "")
+    .trim();
+  const line = plain.split(/\n/)[0]!.trim();
+  const stop = /[.!?](?=\s|$)/.exec(line);
+  return stop ? line.slice(0, stop.index + 1) : line;
+}
+
 /** "asks you", "waits on you", "asks Jake". */
 export function who(n: Pick<Need, "kind" | "for">): string {
   return `${n.kind === "todo" ? "waits on" : "asks"} ${n.for}`;
@@ -134,6 +157,7 @@ export function NeedRow({
   onAnswer,
   receipt,
   extra,
+  go,
   ask,
   actions,
   meta: metaOf,
@@ -171,6 +195,8 @@ export function NeedRow({
   onAnswer?: (option: NeedOption, note?: string) => void;
   receipt?: Receipt;
   extra?: ComponentChildren;
+  /** Where it leads (Open): a link at the end of the answers' line, apart from them. */
+  go?: ComponentChildren;
 }) {
   const [note, setNote] = useState("");
   const [copied, setCopied] = useState(false);
@@ -188,7 +214,10 @@ export function NeedRow({
 
   // The note's check, as it's typed: what it looks like, if a secret.
   const secret = todo ? looksSecret(note) : null;
-  const options = need.answer?.options?.length ? need.answer.options : (DEFAULTS[need.kind] ?? []);
+  const options = (need.answer?.options?.length ? need.answer.options : (DEFAULTS[need.kind] ?? [])).slice(0, OPTIONS_MAX);
+  // Closed: the why's first sentence under the title, and whether there's more.
+  const summary = !open && !receipt && need.why ? summaryOf(need.why) : "";
+  const more = !!summary && (need.why!.trim().length > summary.length + 1 || !!need.lines?.length || !!need.how);
   // Your own words, sent as an option with no id: the answer of a question
   // with no options, or under its options once Something else… is pressed.
   const typed = (
@@ -211,6 +240,14 @@ export function NeedRow({
       mark={receipt ? "done" : (mark ?? (todo ? "waits" : "asks"))}
       label={need.kind}
       title={need.title}
+      sub={
+        summary ? (
+          <>
+            <span class="k-need-sum">{summary}</span>
+            {more ? <span class="k-need-below">more below</span> : null}
+          </>
+        ) : undefined
+      }
       meta={meta}
       open={receipt && !children ? undefined : open}
       onClick={onToggle}
@@ -222,32 +259,47 @@ export function NeedRow({
       inert={inert}
       {...data}
     >
-      {need.lines?.map((l, i) =>
-        need.kind === "permission" && i === 0 ? (
-          <Well key={i} label="command">
-            <pre>{l}</pre>
-          </Well>
-        ) : (
-          <p key={i} data-need-line={i}>
-            {l}
-          </p>
-        ),
-      )}
-      {need.why ? <Why text={need.why} /> : null}
+      {need.why || need.lines?.length || need.how ? (
+        <Body>
+          {need.why ? <Why text={need.why} /> : null}
+          {need.lines?.map((l, i) =>
+            need.kind === "permission" && i === 0 ? (
+              <Well key={i} label="command">
+                <pre>{l}</pre>
+              </Well>
+            ) : (
+              <p key={i} data-need-line={i}>
+                {l}
+              </p>
+            ),
+          )}
+          {need.how ? (
+            <Well label="how">
+              <pre>{need.how}</pre>
+              <div class="k-row-actions">
+                <Button onClick={copy}>{copied ? "Copied" : "Copy"}</Button>
+              </div>
+            </Well>
+          ) : null}
+        </Body>
+      ) : null}
       {children}
       {held ? (
         <p data-need-held>
           {held}
         </p>
       ) : null}
-      {ask && actions ? <AskBody ask={ask} actions={actions} more={extra} /> : null}
-      {need.how ? (
-        <Well label="how">
-          <pre>{need.how}</pre>
-          <div class="k-row-actions">
-            <Button onClick={copy}>{copied ? "Copied" : "Copy"}</Button>
-          </div>
-        </Well>
+      {ask && actions ? (
+        <AskBody
+          ask={ask}
+          actions={actions}
+          more={
+            <>
+              {extra}
+              {go}
+            </>
+          }
+        />
       ) : null}
       {todo && mine ? (
         <TextField
@@ -260,7 +312,7 @@ export function NeedRow({
         />
       ) : null}
       {!ask && mine && !todo && !options.length && onAnswer ? typed : null}
-      {!ask && ((mine && !held && options.length) || extra) ? (
+      {!ask && ((mine && !held && options.length) || extra || go) ? (
         <div class="k-row-actions">
           {mine && !held
             ? options.map((o, i) => (
@@ -283,6 +335,7 @@ export function NeedRow({
             </Button>
           ) : null}
           {extra}
+          {go}
         </div>
       ) : null}
       {!ask && mine && !todo && !held && options.length > 0 && other && onAnswer ? typed : null}
@@ -315,13 +368,29 @@ function shortUrl(url: string): string {
   return `${u.host}${last ? `/…/${last.length > 24 ? `${last.slice(0, 23)}…` : last}` : ""}`;
 }
 
-/** A board ask's why (#1622): chat's Markdown, its links short, folded past
- * six lines with "more". */
-function Why({ text }: { text: string }) {
-  const [more, setMore] = useState(false);
-  const [long, setLong] = useState(false);
-  const [, redraw] = useState(0);
+/** An item's why and description (Arugula #2226): whole up to the cutoff,
+ * then scrolled inside, a fade at its foot until its end is reached. */
+function Body({ children }: { children: ComponentChildren }) {
   const box = useRef<HTMLDivElement>(null);
+  const [long, setLong] = useState(false);
+  const [end, setEnd] = useState(false);
+  const fit = () => {
+    const el = box.current;
+    if (!el) return;
+    setLong(el.scrollHeight > el.clientHeight + 1);
+    setEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 2);
+  };
+  useLayoutEffect(fit);
+  return (
+    <div ref={box} class="k-need-body" data-need-body data-long={long || undefined} data-end={end || undefined} onScroll={fit}>
+      {children}
+    </div>
+  );
+}
+
+/** An item's why (#1622): chat's Markdown, its links short, under a label. */
+function Why({ text }: { text: string }) {
+  const [, redraw] = useState(0);
   // Its Docs' titles: each project's list read once, and drawn again as titles come.
   useEffect(() => {
     const off = projectDocs.subscribe(() => redraw((n) => n + 1));
@@ -332,21 +401,10 @@ function Why({ text }: { text: string }) {
       }
     return off;
   }, [text]);
-  // Folded, whether there's more than shows.
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (el && !more) setLong(el.scrollHeight > el.clientHeight + 1);
-  });
   return (
-    <div class="k-need-why" data-need-why data-folded={more ? undefined : ""}>
-      <div ref={box}>
-        <ChatMarkdown text={shortLinks(text, projectDocs.title)} />
-      </div>
-      {long || more ? (
-        <button type="button" class="k-need-more" aria-expanded={more} onClick={() => setMore(!more)}>
-          {more ? "less" : "more"}
-        </button>
-      ) : null}
+    <div class="k-need-why" data-need-why>
+      <span class="k-need-label">Why</span>
+      <ChatMarkdown text={shortLinks(text, projectDocs.title)} />
     </div>
   );
 }
