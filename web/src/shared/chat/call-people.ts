@@ -254,9 +254,11 @@ export function micStopped(track: { muted: boolean; readyState: string } | null)
 
 /** What the bar says when your microphone paused: when the screen locked
  * if the page was hidden meanwhile, else something else on the phone took
- * it (a phone call, Siri). */
-export function pausedWords(hidden: boolean): string {
-  return hidden ? "Your mic paused when the screen locked." : "Your mic paused: something else on your phone took it.";
+ * it (a phone call, Siri). On an iPhone or iPad, where the app holds a
+ * thread's call with the screen locked (Arugula #2228), it says so. */
+export function pausedWords(hidden: boolean, ios = false): string {
+  if (!hidden) return "Your mic paused: something else on your phone took it.";
+  return ios ? "Your mic paused when the screen locked. Use the Arugula app to keep talking with the screen locked." : "Your mic paused when the screen locked.";
 }
 
 /** What the others' bar says of the people whose microphone paused, or
@@ -282,4 +284,18 @@ export function pausedOf(text: string): boolean | null {
   } catch {
     return null;
   }
+}
+
+/** Who's on a room's call as control says (`ChatRoomCall`, Arugula #2016),
+ * for its readers who aren't (Arugula #2216): how many, and who in a line
+ * ("Ada, Sam and 2 more"). A name a server before them left out counts in
+ * "more". */
+export function onCallWho(call: { people: string[]; characters?: string[]; names?: string[] } | undefined): { on: number; who: string } {
+  const on = (call?.people.length ?? 0) + (call?.characters?.length ?? 0);
+  const names = (call?.names ?? []).filter(Boolean).slice(0, on);
+  const shown = names.slice(0, names.length > 3 ? 2 : 3);
+  const more = on - shown.length;
+  if (!shown.length) return { on, who: on === 1 ? "1 person" : `${on} people` };
+  if (more > 0) return { on, who: `${shown.join(", ")} and ${more} more` };
+  return { on, who: shown.length === 1 ? shown[0] : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}` };
 }

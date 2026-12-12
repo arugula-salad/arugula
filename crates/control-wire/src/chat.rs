@@ -438,6 +438,42 @@ pub struct CallTranscript {
 /// (Arugula #1924) keeps it.
 pub const SUMMARY_VIA: &str = "summary";
 
+/// The `via` of a call's item in its room (Arugula #2219): one message
+/// per call, which Arugula writes (no author) when someone joins a call
+/// nobody is on, with [`ChatMessage::call`] for a page to draw. What the
+/// call posts goes in its thread: its transcript batches, its talker's
+/// posts and its summary, whichever machine posts them and however old
+/// its daemon, since control sets their `parent`. A reply there to one of
+/// them (a hand-off's answer) is a reply in the call's thread. Its `text`
+/// says the call in words, for a client that doesn't draw it. It pushes
+/// nobody and wakes no agent.
+pub const CALL_ITEM_VIA: &str = "call";
+
+/// A call's item as a page draws it ([`ChatMessage::call`], Arugula
+/// #2219). Who's on it now is the room's ([`ChatRoom::call`]) while it's
+/// on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatCall {
+    /// When the first person joined it, in ms since the epoch.
+    pub started_at: u64,
+    /// When everyone had left it, in ms since the epoch. `None` while it's
+    /// on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ended_at: Option<u64>,
+    /// Everyone who was on it, people then characters, by their names now,
+    /// each once, in the order they first joined.
+    #[serde(default)]
+    pub people: Vec<String>,
+    /// Its summary's number ([`SUMMARY_VIA`], in its thread), once it's
+    /// posted: a proposal is made or dismissed through it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub summary: Option<i64>,
+}
+
 /// The `via` control gives a post made with a call's talker's credential
 /// (Arugula #2006), before its character's `chr_…` ([`talker_via`]): a
 /// request heard on the call, handed to the character's session in the
@@ -1314,6 +1350,13 @@ pub struct ChatMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub summary: Option<ChatCallSummary>,
+    /// A call's item ([`CALL_ITEM_VIA`], Arugula #2219): when it started,
+    /// whether it ended, who was on it and its summary's place. With its
+    /// summary, once there is one, in `summary`. `None` for any other
+    /// message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub call: Option<ChatCall>,
     /// Not something said but something that happened (#119): `author` set
     /// the topic or pinned a message. Drawn dim and centered; never
     /// counted unread, pushed, edited or reacted to.
@@ -2614,6 +2657,16 @@ pub enum ChatLive {
     /// to that account only.
     Layout {
         place: String,
+        rev: u64,
+    },
+    /// Guided session `id` on `room`'s call changed (Arugula #2240): it
+    /// started, moved or ended. Read it again
+    /// ([`crate::guided::chat_room_guided_one`], with `after` the last
+    /// entry the page has) unless the page has `rev` already. Sent to the
+    /// room's readers.
+    Guided {
+        room: String,
+        id: String,
         rev: u64,
     },
     Resync {},

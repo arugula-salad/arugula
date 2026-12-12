@@ -136,6 +136,9 @@ export class ChatStore {
   /** The rooms this page shows, by who shows each: a page with two chat
    * blocks (#123) has two, and closing one mustn't say the other's shut. */
   private open = new Map<unknown, string>();
+  /** Rooms this page keeps hearing without showing them (`keepOpen`): the
+   * room of a call with a guided session on it, wherever the page is. */
+  private kept = new Map<unknown, string>();
   private listeners = new Set<() => void>();
   private probe: number | undefined;
   private roomsTimer: number | undefined;
@@ -214,6 +217,21 @@ export class ChatStore {
     return () => {
       this.catchUps.delete(h);
       this.owed.delete(h);
+    };
+  }
+
+  private guidedHeard = new Map<string, Set<(id: string, rev: number) => void>>();
+
+  /** Call `fn` with a guided session's id and rev when one on `room`'s call
+   * changes (Arugula #2241). Control tells only a stream that has the room
+   * open, so the caller keeps it open (`setOpen`), and reads again on
+   * `onCatchUp`. */
+  onGuided(room: string, fn: (id: string, rev: number) => void): () => void {
+    const fns = this.guidedHeard.get(room) ?? new Set();
+    this.guidedHeard.set(room, fns.add(fn));
+    return () => {
+      fns.delete(fn);
+      if (!fns.size) this.guidedHeard.delete(room);
     };
   }
 
@@ -556,6 +574,11 @@ export class ChatStore {
         this.inbox = { count: ev.count, by_project: ev.by_project ?? {}, heard: (this.inbox?.heard ?? 0) + 1 };
         this.emit();
         return;
+      case "guided":
+        // A room's guided session moved (Arugula #2241): its pane reads
+        // what's new (`onGuided(room)`), whoever moved it.
+        for (const fn of [...(this.guidedHeard.get(ev.room) ?? [])]) fn(ev.id, ev.rev);
+        return;
       case "layout":
         // A place's layout changed (Arugula #1496): its page reads it again (`onObject(place)`).
         this.objectChanged(ev.place);
@@ -591,6 +614,17 @@ export class ChatStore {
     this.tellOpen();
   }
 
+  /** Keep hearing `room`'s live events while it isn't shown (null: stop),
+   * for `by` (Arugula #2241: the call's guided session, from the dock).
+   * Told after the rooms shown, so the first is still the one a thread is
+   * open in. */
+  keepOpen(room: string | null, by: unknown) {
+    if ((this.kept.get(by) ?? null) === room) return;
+    if (room === null) this.kept.delete(by);
+    else this.kept.set(by, room);
+    this.tellOpen();
+  }
+
   /** The thread open beside it (#106): replies in it aren't pushed for. */
   private openThread: number | null = null;
   setOpenThread(parent: number | null) {
@@ -614,14 +648,16 @@ export class ChatStore {
       this.tellAgain = this.tellAgain === true || force;
       return;
     }
-    const rooms = document.visibilityState === "visible" ? [...new Set(this.open.values())] : [];
+    const visible = document.visibilityState === "visible";
+    const rooms = visible ? [...new Set(this.open.values())] : [];
+    const kept = visible ? [...new Set(this.kept.values())].filter((r) => !rooms.includes(r)) : [];
     // The thread is the first room's (the one a page shows first).
     const thread = rooms.length ? this.openThread : null;
-    const key = `${rooms.join(" ")}|${thread ?? ""}`;
+    const key = `${rooms.join(" ")}|${thread ?? ""}|${kept.join(" ")}`;
     if (!force && key === this.told) return;
     this.told = key;
     this.telling = true;
-    void call("POST", "/api/chat/live/open", { stream: this.stream, room: rooms[0] ?? null, more: rooms.slice(1), ...(thread !== null ? { thread } : {}) })
+    void call("POST", "/api/chat/live/open", { stream: this.stream, room: rooms[0] ?? null, more: [...rooms.slice(1), ...kept], ...(thread !== null ? { thread } : {}) })
       .catch(() => {})
       .finally(() => {
         this.telling = false;

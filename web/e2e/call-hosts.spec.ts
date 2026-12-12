@@ -35,8 +35,14 @@ test("an issue's page has its thread's 📞 in its head, and the call bar under 
   await expect(call).toHaveAttribute("title", "Join the call (2 in it): Ada, Chief");
   // No key outside Chat: `p` there is the page's own.
   await expect(call).not.toHaveAttribute("aria-keyshortcuts", /./);
+  // Under the head, who's on it, with Join (Arugula #2216).
+  const strip = page.locator('[data-issue] [data-call-live-bar="ob_call"]');
+  await expect(strip.locator("[data-call-live-who]")).toHaveText("Ada and Chief");
+  await expect(strip.locator("[data-call-join]")).not.toHaveAttribute("aria-keyshortcuts", /./);
   await call.click();
+  await expect(strip).toHaveCount(0);
   await bar(page, "[data-issue]", "ob_call");
+  await expect(strip).toBeVisible();
 });
 
 test.describe("the Overview", () => {

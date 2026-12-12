@@ -38,7 +38,7 @@ struct IssueList: Decodable { var issues: [Issue] }
 struct Board: Decodable, Identifiable, Hashable {
     struct Progress: Decodable { var done: Int?; var review: Int?; var doing: Int?; var total: Int? }
     /// The session that leads it: a post on its thread reaches it.
-    struct Lead: Decodable { var machine: String; var machine_name: String?; var session: String }
+    struct Lead: Decodable, Equatable { var machine: String; var machine_name: String?; var session: String }
     var id: String
     var title: String
     var goal: String?
@@ -166,8 +166,44 @@ struct ChatRoom: Decodable, Identifiable, Hashable {
     var level: String?
     var wants: Int?
     var muted: Bool?
-    struct Person: Decodable { var name: String }
-    static func == (a: ChatRoom, b: ChatRoom) -> Bool { a.id == b.id }
+    /// Its voice call as the reader sees it (`ChatRoomCall`): there when
+    /// the reader may start or join one, so the room shows its 📞 only then.
+    var call: Call?
+    struct Person: Decodable, Equatable { var name: String }
+    struct Call: Decodable, Equatable {
+        /// Who's on it now, by account; empty when nobody is.
+        var people: [String]
+        var characters: [String]?
+        /// Their names, people's then characters'.
+        var names: [String]?
+        /// How many are on it, people and characters.
+        var on: Int { people.count + (characters?.count ?? 0) }
+        /// Who's on it in a line, for its readers who aren't (Arugula
+        /// #2216): "Ada, Sam and 2 more", as the web's `onCallWho`. A name
+        /// a server left out counts in "more".
+        var who: String {
+            let known = Array((names ?? []).filter { !$0.isEmpty }.prefix(on))
+            let shown = Array(known.prefix(known.count > 3 ? 2 : 3))
+            let more = on - shown.count
+            if shown.isEmpty { return on == 1 ? "1 person" : "\(on) people" }
+            if more > 0 { return "\(shown.joined(separator: ", ")) and \(more) more" }
+            if shown.count == 1 { return shown[0] }
+            return "\(shown.dropLast().joined(separator: ", ")) and \(shown[shown.count - 1])"
+        }
+        /// "On a call: Ada and Sam", as the web's row says it; none when
+        /// nobody is on.
+        var onCall: String? { on > 0 ? "On a call: \(who)" : nil }
+    }
+    /// The same room as the list says it now: what it shows (its counts, its
+    /// call), not only its id, so a row or a room redraws when one changes
+    /// (Arugula #2216). Its hash stays its id's.
+    static func == (a: ChatRoom, b: ChatRoom) -> Bool {
+        a.id == b.id && a.kind == b.kind && a.name == b.name && a.last == b.last && a.unread == b.unread
+            && a.mentions == b.mentions && a.archived == b.archived && a.writable == b.writable && a.team == b.team
+            && a.with == b.with && a.others == b.others && a.project == b.project && a.staff == b.staff
+            && a.lead == b.lead && a.target == b.target && a.level == b.level && a.wants == b.wants
+            && a.muted == b.muted && a.call == b.call
+    }
 
     var isStaff: Bool { staff == true }
 
@@ -236,7 +272,41 @@ struct ChatMessage: Decodable, Identifiable {
     var via: String?
     var reactions: [Reaction]?
     var files: [File]?
+    /// The thread of replies it starts, once it has any.
+    var thread: Thread?
+    /// A call's item (`ChatCall`, Arugula #2219): when it started, whether
+    /// it ended, who was on it.
+    var call: Call?
+    /// A call's summary (`ChatCallSummary`): on a summary's post, and on its
+    /// call's item once it's written.
+    var summary: Summary?
     var id: Int { seq }
+
+    struct Thread: Decodable { var replies: Int; var last: Int }
+    struct Call: Decodable, Equatable {
+        /// When the first person joined it, in ms.
+        var started_at: Int
+        /// When everyone had left it, in ms; none while it's on.
+        var ended_at: Int?
+        /// Everyone who was on it, by name, in the order they first joined.
+        var people: [String]
+        /// Its summary's post, in its thread.
+        var summary: Int?
+    }
+    struct Summary: Decodable {
+        struct Point: Decodable { var text: String }
+        /// Its proposals: counted here, made on the web.
+        struct Proposal: Decodable {}
+        var started_at: Int
+        var ended_at: Int
+        var decisions: [Point]?
+        var questions: [Point]?
+        var proposals: [Proposal]?
+    }
+
+    /// A call's item (Arugula #2219): written by Arugula, no author, drawn
+    /// as the call, not as a message.
+    var isCallItem: Bool { via == "call" }
 
     /// An agent's approval card: the platform's message `ask:prp_…`, no author.
     var isProposal: Bool { author == nil && (via ?? "").hasPrefix("ask:prp_") }

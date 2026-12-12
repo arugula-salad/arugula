@@ -6,7 +6,7 @@
 // comes up, when the reader comes back to the window, and again when chat's
 // stream says it changed (its `inbox` event, whose counts show at once).
 
-import { useEffect } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import type { Inbox, InboxItem } from "../shared/proto.gen";
 import { chat } from "../shared/chat-store";
 import { platformFetch, refusalOf } from "../shared/maintenance";
@@ -146,10 +146,15 @@ const projects = new Map<string, Inbox>();
 const reading = new Map<string, Promise<void>>();
 /** Projects asked for again while a read of theirs was out: read once more when it lands, so what changed meanwhile isn't lost. */
 const stale = new Set<string>();
-function loadProject(project: string): Promise<void> {
+/** How many mounts draw each project's Inbox now: the stream's `inbox` event reads each of these once (Arugula #2110), not once a mount. */
+const shown = new Map<string, number>();
+/** Read `project`'s Inbox. `again`: what was read may be old (the stream
+ * said it changed, or a page asked again), so a read that's out is read
+ * once more when it lands; otherwise a read that's out is joined. */
+function loadProject(project: string, again = true): Promise<void> {
   const r = reading.get(project);
   if (r) {
-    stale.add(project);
+    if (again) stale.add(project);
     return r;
   }
   const next = readInbox(project)
@@ -170,14 +175,38 @@ const reloadProjects = () => projects.forEach((_, p) => void loadProject(p));
 /** Read the Inbox again, all of it and each project's: after an answer that went elsewhere (a board's, a machine's). */
 export const reloadInbox = () => (void load(), reloadProjects());
 
-/** One project's Inbox (Needs you, on every page), read now, when `again`
- * changes, and when the stream says the Inbox changed; null until read. A
- * read that fails leaves the last one. Every page that draws it shares the
- * one read. */
-export function useProjectInbox(project: string, again = ""): Inbox | null {
+/** What the stream said last, for the projects drawn now. */
+let heardProjects = 0;
+chat.subscribe(() => {
+  const ev = chat.inbox;
+  if (!ev || ev.heard === heardProjects) return;
+  heardProjects = ev.heard;
+  shown.forEach((_, p) => void loadProject(p));
+});
+
+/** One project's Inbox (Needs you, on every page), read when it's first
+ * drawn, when `again` changes, and when the stream says the Inbox changed;
+ * null until read, and for a null `project` (nothing to read). A read that
+ * fails leaves the last one. Every mount that draws it shares the one
+ * read: the stream's event reads each drawn project once, here, not once a
+ * mount (Arugula #2110). */
+export function useProjectInbox(project: string | null, again = ""): Inbox | null {
   useSubscribe(listen);
-  useSubscribe((fn) => chat.subscribe(fn));
-  const said = chat.inbox?.heard ?? 0;
-  useEffect(() => void loadProject(project), [project, again, said]);
-  return projects.get(project) ?? null;
+  useEffect(() => {
+    if (project === null) return;
+    shown.set(project, (shown.get(project) ?? 0) + 1);
+    return () => {
+      const n = (shown.get(project) ?? 1) - 1;
+      if (n) shown.set(project, n);
+      else shown.delete(project);
+    };
+  }, [project]);
+  // Drawn again: join a read that's out. Asked again (`again`): read anew.
+  const first = useRef(true);
+  useEffect(() => {
+    if (project === null) return;
+    void loadProject(project, !first.current);
+    first.current = false;
+  }, [project, again]);
+  return project === null ? null : (projects.get(project) ?? null);
 }

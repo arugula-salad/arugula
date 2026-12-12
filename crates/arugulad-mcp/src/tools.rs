@@ -64,6 +64,60 @@ impl<'a> Deref for ToolCall<'_, 'a> {
 /// The last lines a finished command's result carries.
 const TAIL_LINES: usize = 40;
 
+/// The grants `t` needs (its template's `grants`) that this machine
+/// doesn't hold, over `project` (named `name`) and over its person's DMs
+/// (Arugula #2168). Control's reach lists each power a scope's grants
+/// give, and `boards.write` reads too.
+fn grants_missing(
+    t: &arugula_proto::characters::Template,
+    project: &str,
+    name: &str,
+    threads: &[crate::mcp::results::ThreadScope],
+    boards: &[crate::mcp::results::BoardsProject],
+) -> Vec<results::MissingGrant> {
+    let held = |kind: &str, id: Option<&str>, power: &str| {
+        let has = |p: &str| {
+            threads.iter().any(|s| s.kind == kind && id.is_none_or(|i| s.id == i) && s.powers.iter().any(|x| x == p))
+                || (kind == "project"
+                    && boards.iter().any(|b| Some(b.id.as_str()) == id && b.powers.iter().any(|x| x == p)))
+        };
+        has(power) || (power == "boards.read" && has("boards.write"))
+    };
+    let name = if name.is_empty() { project } else { name };
+    let over = |kind: &str, id: Option<&str>, name: &str, powers: &[String]| {
+        powers
+            .iter()
+            .filter(|p| !held(kind, id, p))
+            .map(|p| results::MissingGrant {
+                power: p.clone(),
+                scope: kind.to_owned(),
+                id: id.unwrap_or_default().to_owned(),
+                name: name.to_owned(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut out = over("project", Some(project), name, &t.grants.project);
+    out.extend(over("account", None, "your person's DMs", &t.grants.dms));
+    out
+}
+
+/// What `start_agent` says of the grants a chief of staff lacks: each, by
+/// scope, and that only its person gives them, on one card.
+fn missing_said(missing: &[results::MissingGrant]) -> String {
+    let mut scopes: Vec<(&str, Vec<&str>)> = vec![];
+    for m in missing {
+        match scopes.iter_mut().find(|(n, _)| *n == m.name) {
+            Some((_, p)) => p.push(&m.power),
+            None => scopes.push((&m.name, vec![&m.power])),
+        }
+    }
+    let each: Vec<String> = scopes.iter().map(|(n, p)| format!("{} over {n}", p.join(", "))).collect();
+    format!(
+        "This machine lacks grants it needs: {}. It can't use them until your person allows them, in one go, on its tab in the Overview (Chief of staff, Allow); you can't grant them",
+        each.join("; ")
+    )
+}
+
 /// Permission modes that approve everything (Claude Code's, codex-acp's):
 /// start_agent won't start an agent in one (#163), here or for a board.
 use arugulad_base::ladder::SKIPS_CHECKS;
@@ -3991,12 +4045,21 @@ impl ToolCall<'_, '_> {
         if let Some(on) = &on {
             tail.push_str(&format!(". {}", on.said));
         }
-        let chief_of_staff = match (&staff, &chief_name) {
+        let mut chief_of_staff = match (&staff, &chief_name) {
             (Some(p), Some(name)) => Some(self.lead_staff(block, p, name, row.as_ref(), before, olds).await),
             _ => None,
         };
-        if let Some(c) = &chief_of_staff {
+        if let Some(c) = &mut chief_of_staff {
             tail.push_str(&format!(". {}", c.said));
+            // Arugula #2168: what web Start's card would have asked for,
+            // named, so the caller tells its person; never granted here.
+            if let (Some(t), Some(p)) = (character, &staff) {
+                let (missing, said) = self.chief_grants(t, p).await;
+                c.missing_grants = missing;
+                if let Some(said) = said {
+                    tail.push_str(&format!(". {said}"));
+                }
+            }
         }
         // Posts held for it while no chief of staff ran here (Arugula #1765).
         if let Some(name) = &chief_name {
@@ -4089,7 +4152,16 @@ impl ToolCall<'_, '_> {
             said.push_str(&format!(" (%{me}, yours, in a moment: the new one carries on)"));
         }
         let character = row.map(|r| r.id.clone());
-        results::StartedChief { character, project: project.id.clone(), session, lead, said, moved_from, closed }
+        results::StartedChief {
+            character,
+            project: project.id.clone(),
+            session,
+            lead,
+            said,
+            moved_from,
+            closed,
+            missing_grants: vec![],
+        }
     }
 
     /// Who leads the person's staff room in `project` now (Arugula #1340),
@@ -4404,6 +4476,28 @@ impl ToolCall<'_, '_> {
             grants,
             grants_note,
         }
+    }
+
+    /// The grants a character's template needs over `project` and its
+    /// person's DMs that this machine doesn't hold (Arugula #2168), and a
+    /// sentence for the caller: what's missing and who gives it, or why
+    /// it isn't known.
+    async fn chief_grants(
+        &self,
+        t: &arugula_proto::characters::Template,
+        project: &crate::mcp::issues::Chosen,
+    ) -> (Vec<results::MissingGrant>, Option<String>) {
+        if self.app.control.enrolled().is_none() {
+            return (vec![], None);
+        }
+        let (boards, (_, threads, _, _)) =
+            tokio::join!(crate::mcp::registry::boards_reach(self.app), crate::mcp::registry::reach(self.app));
+        if !threads.answered {
+            return (vec![], Some(format!("Whether it has the grants it needs isn't known ({})", threads.note)));
+        }
+        let missing = grants_missing(t, &project.id, &project.name, &threads.scopes, &boards.projects);
+        let said = (!missing.is_empty()).then(|| missing_said(&missing));
+        (missing, said)
     }
 
     /// The powers this machine's grants give, a line per project, and why
@@ -5112,6 +5206,50 @@ const NO_BROWSER: &str =
 #[cfg(test)]
 mod tests {
     use crate::mcp::tools::open_lands_on_machine;
+
+    /// Arugula #2168: a chief of staff started by an agent names the grants
+    /// web Start's card would have asked for, by scope.
+    #[test]
+    fn a_chief_of_staffs_missing_grants_are_named() {
+        use super::{grants_missing, missing_said};
+        use crate::mcp::results::{BoardsProject, ThreadScope};
+        let cos = arugula_proto::characters::cos();
+        let scope = |kind: &str, id: &str, powers: &[&str]| ThreadScope {
+            kind: kind.into(),
+            id: id.into(),
+            name: id.into(),
+            powers: powers.iter().map(|p| (*p).to_owned()).collect(),
+        };
+        // Feedback #118's machine: threads.read over the project, nothing else.
+        let threads = [scope("project", "prj_1", &["threads.read"]), scope("project", "prj_2", &["threads.post"])];
+        let missing = grants_missing(cos, "prj_1", "Mods", &threads, &[]);
+        let powers: Vec<(&str, &str)> = missing.iter().map(|m| (m.scope.as_str(), m.power.as_str())).collect();
+        assert_eq!(
+            powers,
+            [
+                ("project", "threads.post"),
+                ("project", "issues.write"),
+                ("project", "docs.write"),
+                ("project", "boards.read"),
+                ("project", "boards.write"),
+                ("account", "threads.read"),
+                ("account", "threads.post"),
+            ],
+            "another project's grant isn't this one's"
+        );
+        let said = missing_said(&missing);
+        assert!(said.contains("threads.post, issues.write, docs.write, boards.read, boards.write over Mods"), "{said}");
+        assert!(said.contains("threads.read, threads.post over your person's DMs"), "{said}");
+        assert!(said.contains("you can't grant them"), "{said}");
+        // All given (boards.write reads too, and boards' reach counts): nothing to say.
+        let threads = [
+            scope("project", "prj_1", &["threads.read", "threads.post", "issues.write", "docs.write"]),
+            scope("account", "acc_1", &["threads.read", "threads.post"]),
+        ];
+        let boards =
+            [BoardsProject { id: "prj_1".into(), name: "Mods".into(), powers: vec!["boards.write".into()], boards: 0 }];
+        assert_eq!(grants_missing(cos, "prj_1", "Mods", &threads, &boards), vec![]);
+    }
 
     #[test]
     fn messages_page_by_message_under_the_cap() {

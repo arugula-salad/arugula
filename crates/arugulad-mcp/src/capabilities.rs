@@ -371,6 +371,27 @@ mod tests {
         n.iter().map(|n| (*n).to_owned()).collect()
     }
 
+    /// A character's start gives it every grant its tools need (Arugula
+    /// #2189): each tool of its template's that needs one is covered by
+    /// its `grants`, and so is `doc`'s writing a project's Docs, which
+    /// needs none here (a Doc on this machine is anyone's).
+    #[test]
+    fn a_template_asks_for_what_its_tools_need() {
+        let needs = GRANTS.iter().copied().chain([("doc", &["docs.write"] as &[&str])]);
+        for t in arugula_proto::characters::templates() {
+            if t.grants == Default::default() {
+                continue;
+            }
+            for (tool, powers) in needs.clone().filter(|(tool, _)| t.tools.iter().any(|x| x == tool)) {
+                assert!(
+                    powers.iter().any(|p| t.grants.project.iter().any(|g| g == p)),
+                    "{}'s {tool} needs one of {powers:?} in its grants",
+                    t.word
+                );
+            }
+        }
+    }
+
     /// Only what a session lacks is said, and a tool its client has
     /// listed says nothing: the common case stays empty.
     #[test]

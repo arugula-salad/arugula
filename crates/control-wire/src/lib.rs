@@ -76,6 +76,7 @@ mod examples;
 pub mod feedback;
 pub mod forge;
 pub mod forge_ops;
+pub mod guided;
 pub mod hosted;
 pub mod issues;
 pub mod join;

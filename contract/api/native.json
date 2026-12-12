@@ -11,6 +11,10 @@
   ],
   "out": [
     {
+      "match": "^/api/chat/rooms/\\{id\\}/guided",
+      "why": "Guided sessions are run on the web and the desktop first (Arugula #2240); the native apps' pane is Arugula #2241"
+    },
+    {
       "match": "^/api/chat/rooms/\\{id\\}/summaries/",
       "why": "A call summary's proposals are made on the web first (Arugula #1923), as calls are"
     },

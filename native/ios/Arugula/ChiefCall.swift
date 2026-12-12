@@ -1,8 +1,10 @@
 // Talking to your chief of staff (Arugula #2177, spike #2176): the call in
 // your staff room, joined from control's one route for it
 // (`POST /api/chat/projects/{project}/staff/call`, #2180), which brings the
-// chief of staff on. One call at a time, for the whole app: it outlives the
-// view that started it, as the web's does.
+// chief of staff on. Or a thread's call (a DM, a channel, an issue's thread,
+// Arugula #2228): the one the web's 📞 starts or joins, by the same ticket
+// (`POST /api/chat/rooms/{id}/call`). One call at a time, for the whole app:
+// it outlives the view that started it, as the web's does.
 //
 // The call runs in LiveKit (`CallRoom`, ./CallLiveKit.swift) and is held by
 // the system (`CallSystem`, ./CallSystem.swift): CallKit's, so it keeps going
@@ -77,6 +79,14 @@ protocol CallSystemDelegate: AnyObject {
     func systemEnded(_ id: UUID) async
 }
 
+/// Where the app's call is: your staff room in a project, or a thread.
+enum CallPlace: Equatable {
+    case staff(project: String)
+    /// A chat room (a DM, a channel, an object's thread) and its title, for
+    /// the lock screen.
+    case room(id: String, title: String)
+}
+
 @MainActor
 final class ChiefCall: ObservableObject {
     static let shared = ChiefCall(
@@ -93,8 +103,8 @@ final class ChiefCall: ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .idle
-    /// The project whose staff room the call is in.
-    @Published private(set) var project: String?
+    /// Where the call is.
+    @Published private(set) var place: CallPlace?
     @Published private(set) var people: [CallPerson] = []
     @Published private(set) var muted = false
     /// Your microphone is on another device of yours (Arugula #2153).
@@ -110,8 +120,22 @@ final class ChiefCall: ObservableObject {
     /// On the call, or on the way.
     var isOn: Bool { phase == .joining || phase == .on || phase == .reconnecting }
 
+    /// The project whose staff room the call is in; none for a thread's.
+    var project: String? {
+        if case .staff(let p) = place { return p }
+        return nil
+    }
+
+    /// The thread whose call it is; none for a staff room's.
+    var roomID: String? {
+        if case .room(let id, _) = place { return id }
+        return nil
+    }
+
     /// Gets the staff call's ticket for a project: control, or a test's.
     typealias Fetch = (String) async throws -> StaffCall
+    /// Gets a thread's call ticket by its room: control, or a test's.
+    typealias RoomFetch = (String) async throws -> CallTicket
 
     private let makeRoom: (Bool) -> CallRoom
     private let makeSystem: () async -> (CallSystem, Bool)
@@ -141,9 +165,10 @@ final class ChiefCall: ObservableObject {
 
     /// One press (the call button, later the Action Button): off the call
     /// it joins, on it it mutes or unmutes.
+    /// On another place's call it waits.
     func press(project: String, fetch: @escaping Fetch) async {
         if isOn {
-            if phase == .on { setMuted(!muted) }
+            if phase == .on, self.project == project { setMuted(!muted) }
         } else {
             await join(project: project, fetch: fetch)
         }
@@ -152,6 +177,7 @@ final class ChiefCall: ObservableObject {
     /// Hold to ask (`down`) or let go. Off the call, holding joins it first,
     /// and asks once it's up if it's still held.
     func ask(_ down: Bool, project: String, fetch: @escaping Fetch) async {
+        if isOn, self.project != project { return }
         wantsAsk = down
         if down, !isOn {
             await join(project: project, fetch: fetch)
@@ -162,34 +188,52 @@ final class ChiefCall: ObservableObject {
 
     func join(project: String, fetch: @escaping Fetch) async {
         guard !isOn else { return }
+        Self.remember(project: project)
+        await begin(.staff(project: project), title: "Chief of staff") {
+            let got = try await fetch(project)
+            return (got.ticket, got.chief, got.chief == nil)
+        }
+    }
+
+    /// Join a thread's call (Arugula #2228): the same LiveKit room as the
+    /// web's 📞, held by the system so it keeps sending while the phone is
+    /// locked. Nothing while you're on another call: leave that one first.
+    func join(room id: String, title: String, fetch: @escaping RoomFetch) async {
+        await begin(.room(id: id, title: title), title: title) {
+            (try await fetch(id), nil, false)
+        }
+    }
+
+    /// Ask control for a ticket, then the system for the call.
+    private func begin(_ place: CallPlace, title: String, ticket get: () async throws -> (CallTicket, CallCharacter?, Bool)) async {
+        guard !isOn else { return }
         // Held to ask as it joins: kept for once it's up.
         let held = wantsAsk
         reset()
         wantsAsk = held
         phase = .joining
-        self.project = project
-        Self.remember(project: project)
-        let got: StaffCall
+        self.place = place
+        let got: (ticket: CallTicket, chief: CallCharacter?, noChief: Bool)
         do {
-            got = try await fetch(project)
+            got = try await get()
         } catch {
-            if phase == .joining, self.project == project { phase = .ended("Couldn't start the call: \(describe(error))") }
+            if phase == .joining, self.place == place { phase = .ended("Couldn't start the call: \(describe(error))") }
             return
         }
         // Left while control was asked.
-        guard phase == .joining, self.project == project else { return }
+        guard phase == .joining, self.place == place else { return }
         ticket = got.ticket
         chief = got.chief
-        noChief = got.chief == nil
+        noChief = got.noChief
         let (sys, callKit) = await makeSystem()
-        guard phase == .joining, self.project == project else { return }
+        guard phase == .joining, self.place == place else { return }
         sys.delegate = self
         system = sys
         self.callKit = callKit
         let id = UUID()
         self.id = id
         do {
-            try await sys.start(id: id, title: "Chief of staff")
+            try await sys.start(id: id, title: title)
         } catch where callKit {
             // CallKit refused it (a phone it won't hold calls on): the call
             // goes on without it, on background audio alone.
@@ -198,7 +242,7 @@ final class ChiefCall: ObservableObject {
             plain.delegate = self
             system = plain
             self.callKit = false
-            try? await plain.start(id: id, title: "Chief of staff")
+            try? await plain.start(id: id, title: title)
         } catch {
             if self.id == id { finish(.ended("Couldn't start the call: \(describe(error))")) }
         }
@@ -419,6 +463,18 @@ extension ChiefCall {
     static func fetch(_ control: Control) -> Fetch {
         { project in
             try JSONDecoder().decode(StaffCall.self, from: try await control.call("POST", "/api/chat/projects/\(project)/staff/call"))
+        }
+    }
+
+    /// Join a thread's call with this app's control: the entry point for
+    /// every way into a thread's call (the thread's 📞, a huddle's Join).
+    func join(room: ChatRoom, _ control: Control) async {
+        await join(room: room.id, title: room.title, fetch: Self.roomFetch(control))
+    }
+
+    static func roomFetch(_ control: Control) -> RoomFetch {
+        { room in
+            try JSONDecoder().decode(CallTicket.self, from: try await control.call("POST", "/api/chat/rooms/\(room)/call"))
         }
     }
 }

@@ -194,12 +194,14 @@ export interface PlatformApi {
   };
   /** One project's Inbox (Arugula #1469), where the page reads it (the
    * platform's): a board's Needs you and its card take the agents' items on
-   * their issues from it (`subject.issue`). `me` is the reader's account,
+   * their issues from it (`subject.issue`). `use` is the project's Inbox
+   * as a hook, the one read every mount shares (Arugula #2110), null until
+   * read or for a null project. `me` is the reader's account,
    * `name` a teammate's name, `answer` an approval's or a to-do's choice
    * (`POST /api/inbox/{id}`), throwing the server's words. A page without
    * it draws board asks alone. */
   inbox?: {
-    read(project: string): Promise<Inbox>;
+    use(project: string | null): Inbox | null;
     me(): string | null;
     name(account: string): string;
     answer(id: string, choice: string, note?: string): Promise<void>;

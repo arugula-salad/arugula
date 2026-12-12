@@ -15,13 +15,13 @@
 
 import { createContext, type ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { BoardRow, BoardView, ChatRoom, CiAlerts, InboxItem } from "../proto";
+import type { BoardRow, BoardView, ChatRoom, CiAlerts, Inbox, InboxItem } from "../proto";
 import { chat } from "../chat-store";
 import { platformFetch } from "../maintenance";
 import { usePlatformApi } from "../platform-api";
 import { shownSession } from "../chief-of-staff";
 import { RoomBody } from "../chat/room";
-import { CallBar, CallButton, useInCall } from "../chat/call-bar";
+import { CallBar, CallButton, CallLive, useInCall } from "../chat/call-bar";
 import { useSubscribe } from "../ui/hooks";
 import { Avatar } from "../kit/avatar";
 import { CHIEF_KEY, Panel, panelKey, usePanel, type PanelTarget } from "../kit/panel";
@@ -134,35 +134,28 @@ export interface BoardInbox {
   answer: (i: InboxItem, choice: string, note?: string) => Promise<boolean>;
 }
 
+/** No Inbox, where the page reads none. */
+const noInbox = (_project: string | null): Inbox | null => null;
+
 export function useBoardInbox(view: BoardView | null): BoardInbox | null {
   const api = usePlatformApi();
-  useSubscribe((fn) => chat.subscribe(fn));
-  const said = chat.inbox?.heard ?? 0;
-  const project = view?.board.project;
-  const [read, setRead] = useState<{ project: string; items: InboxItem[] } | null>(null);
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    if (!api.inbox || !project) return;
-    let live = true;
-    api.inbox.read(project).then(
-      (v) => live && setRead({ project, items: v.items ?? [] }),
-      () => {},
-    );
-    return () => void (live = false);
-  }, [project, said, tick]);
+  const project = view?.board.project ?? null;
+  // The project's one read, shared with Needs you and the panel (Arugula #2110).
+  const read = (api.inbox?.use ?? noInbox)(project);
   const inbox = api.inbox;
-  if (!inbox || !view || !read || read.project !== project) return null;
+  if (!inbox || !view || !read) return null;
+  const items = read.items ?? [];
   return {
     byRow: boardItems(
       view.zones.flatMap((z) => z.rows),
-      read.items,
+      items,
     ),
-    items: read.items,
+    items,
     me: inbox.me(),
     name: inbox.name,
     answer: (i, choice, note) =>
       inbox.answer(i.id, choice, note).then(
-        () => (setTick((n) => n + 1), true),
+        () => true,
         (e: Error) => (api.toast(`Couldn't answer it: ${e.message}`), false),
       ),
   };
@@ -301,7 +294,7 @@ export function LeadPanel({ view, id, phone, write }: { view: BoardView; id: str
       label="The board's lead"
       head={head}
       tools={room?.call ? <CallButton room={room.id} now={room.call} keyed={false} class="k-panel-tool" /> : undefined}
-      lede={room && inCall ? <CallBar room={room.id} /> : undefined}
+      lede={room ? inCall ? <CallBar room={room.id} /> : <CallLive room={room.id} now={room.call} /> : undefined}
     >
       <LeadThread {...thread} phone={phone} write={write} name={lead ? "the lead" : "the board's thread"} />
     </Panel>
@@ -322,6 +315,9 @@ function useLeadRoom(id: string): { room: ChatRoom | null; error: string | null;
     );
     return () => void (live = false);
   }, [id, on]);
+  // Again when control says it changed: who's on its call (Arugula #2216).
+  const roomId = room?.id;
+  useEffect(() => (roomId ? chat.onRoom(roomId, () => void boards.thread(id).then(setRoom, () => {})) : undefined), [roomId, id]);
   return { room, error, on };
 }
 

@@ -1537,6 +1537,7 @@ mod tests {
             pinned: false,
             transcript: vec![],
             summary: None,
+            call: None,
             system: None,
             parent: None,
             also: false,
