@@ -347,6 +347,65 @@ test("one person alone on a call mutes and unmutes, and is transcribed (Arugula 
   await worker.context().close();
 });
 
+/** Keep each microphone track the page opens, newest last, so a test can
+ * play the phone stopping it. */
+async function keepMics(page: Page) {
+  await page.evaluate(() => {
+    const md = navigator.mediaDevices;
+    const open = md.getUserMedia.bind(md);
+    const w = window as unknown as { __mics: MediaStreamTrack[] };
+    w.__mics = [];
+    md.getUserMedia = async (c) => {
+      const s = await open(c);
+      w.__mics.push(...s.getAudioTracks());
+      return s;
+    };
+  });
+}
+
+test("a phone that stops the mic when its screen locks: you see it paused with Resume, the others see you muted and why, and Resume opens it again (Arugula #2222)", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const sam = await person(browser, "acct_a", "Sam");
+  const jake = await person(browser, "acct_b", "Jake");
+  await keepMics(sam);
+  await join(sam);
+  await join(jake);
+  await expect(who(jake, "acct_a")).toHaveAttribute("data-muted", "false", { timeout: 15_000 });
+
+  // The screen locks: the page is hidden and iOS mutes the microphone's
+  // track; then it's unlocked.
+  await sam.evaluate(() => {
+    const mic = (window as unknown as { __mics: MediaStreamTrack[] }).__mics.at(-1)!;
+    Object.defineProperty(mic, "muted", { configurable: true, get: () => true });
+    mic.dispatchEvent(new Event("mute"));
+    const show = (state: string) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    show("hidden");
+    show("visible");
+  });
+  await expect(bar(sam).locator("[data-call-mic-paused]")).toContainText("Your mic paused when the screen locked.");
+  await expect(bar(sam).locator("[data-call-mute]")).toHaveAttribute("data-call-mute", "muted");
+  await expect(who(jake, "acct_a")).toHaveAttribute("data-muted", "true", { timeout: 15_000 });
+  await expect(who(jake, "acct_a")).toHaveAttribute("data-paused", "true");
+  await expect(bar(jake).locator("[data-call-others-paused]")).toContainText("Sam's mic paused when their phone locked");
+
+  // Resume opens a new microphone and unmutes it, for everyone.
+  await bar(sam).locator("[data-call-resume]").click();
+  await expect(bar(sam).locator("[data-call-mic-paused]")).toHaveCount(0);
+  await expect(bar(sam).locator("[data-call-mute]")).toHaveAttribute("data-call-mute", "on");
+  await expect.poll(() => sam.evaluate(() => (window as unknown as { __mics: MediaStreamTrack[] }).__mics.at(-1)!.readyState)).toBe("live");
+  expect(await sam.evaluate(() => (window as unknown as { __mics: MediaStreamTrack[] }).__mics.length)).toBeGreaterThan(1);
+  await expect(who(jake, "acct_a")).toHaveAttribute("data-muted", "false", { timeout: 15_000 });
+  await expect(who(jake, "acct_a")).toHaveAttribute("data-paused", "false");
+  await expect(bar(jake).locator("[data-call-others-paused]")).toHaveCount(0);
+  // Sam is heard again.
+  await expect(who(jake, "acct_a")).toHaveAttribute("data-speaking", "true", { timeout: 20_000 });
+  await bar(jake).locator("[data-call-leave]").click();
+  await bar(sam).locator("[data-call-leave]").click();
+});
+
 test("a microphone that can't open says why, and Unmute tries again (Arugula #2041)", async ({ browser }) => {
   test.setTimeout(60_000);
   const sam = await person(browser, "acct_a", "Sam", [], false);
