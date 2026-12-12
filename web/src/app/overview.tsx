@@ -84,6 +84,7 @@ import { isStaffRoom } from "../shared/chat/agent-rooms";
 import { where } from "../platform/where";
 import { boot } from "./machine-page";
 import { YourWork } from "../shell/ui/conversations";
+import { yourWorkHosts } from "./machine-list";
 import type { AppSession } from "./session";
 
 export function OverviewPlace({ project, board, card, zoom, session }: { project: string; board?: string; card?: string; zoom?: OverviewZoom; session: AppSession | null }) {
@@ -530,8 +531,9 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     ciRuns && plural(ciRuns, "CI run"),
   ].filter(Boolean);
   const machines = pathOf({ page: "machines", project, at: { at: "machines", running: true } }, names);
-  // Your work's machines: on the reader's personal project, their own; on a team's, none (Arugula #1400).
-  const ownMachines = p && ownerKey(p) === PERSONAL ? fleet.list.filter((h) => !h.owner && !h.teamBox && !h.hosted).map((h) => h.name) : [];
+  // Your work's machines: on the reader's personal project, their own and its Cloud workspaces; on a team's, none (Arugula #1400, #2208).
+  const hosted = (id: string | undefined) => (id ? session?.daemons.find((d) => d.id === id)?.hosted : undefined);
+  const ownMachines = yourWorkHosts(fleet.list, { project, personal: !!p && ownerKey(p) === PERSONAL, hosted });
   const [convs, setConvs] = useState<number | null>(null);
   /** Pane `id` of machine `host`, on its machine's page, as Open in Panes shows one. */
   const paneAt = (host: string, id: number) => {
@@ -720,7 +722,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       )}
     </header>
   );
-  // Your work (Arugula #1400, #2078), on the reader's personal project: their own machines' conversations, never a teammate's, a team's box or a hosted one; shown once it lists one, under the boards in their pane.
+  // Your work (Arugula #1400, #2078), on the reader's personal project: their own machines' conversations and its Cloud workspaces' (#2208), never a teammate's or a team's box; shown once it lists one, or a paused box to wake, under the boards in their pane.
   const yourWork = ownMachines.length > 0 && (
     <section class="ov-your-work" aria-label="Your work" data-ov-your-work hidden={!convs}>
       {/* Its head is Your work's: it folds to one line there (#2135). */}
@@ -729,6 +731,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
         on={{
           fleet,
           hosts: ownMachines,
+          workspaceOf: (h) => hosted(fleet.host(h)?.id),
           show: paneAt,
           toast: (t) => api.toast(t),
           counted: setConvs,

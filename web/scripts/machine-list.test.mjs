@@ -4,7 +4,7 @@
 // and the stats line. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { machineSections, newSessionSpots, pinnedCards, statsLine } from "../src/app/machine-list.ts";
+import { machineSections, newSessionSpots, pinnedCards, statsLine, yourWorkHosts } from "../src/app/machine-list.ts";
 
 const site = { id: "p1", name: "Site" };
 const app = { id: "p2", name: "App" };
@@ -95,6 +95,30 @@ test("pinned sessions first, in pin order, and not again under their machine", (
 
 // "Needs you" is Needs you's own count, passed in, so the line and the
 // list below it agree (Arugula #1718).
+test("Your work, on your personal project: your machines and its Cloud workspaces, a paused one too (Arugula #2208)", () => {
+  const own = "prj_personal0001";
+  const work = { dev0000: { project: own, role: "owner" }, other0000: { project: "prj_team0001", role: "owner" }, look0000: { project: own, role: "viewer" }, nap0000: { project: own, role: "owner" } };
+  const hosts = [
+    host("mini", []),
+    host("pal", [], { owner: "pal" }),
+    host("box", [], { teamBox: true }),
+    host("dev", [], { hosted: true }),
+    host("other", [], { hosted: true }),
+    host("look", [], { hosted: true }),
+    host("nap", [], { hosted: true, state: "asleep" }),
+    host("stray", [], { hosted: true }),
+  ];
+  const hosted = (id) => work[id];
+  assert.deepEqual(yourWorkHosts(hosts, { project: own, personal: true, hosted }), ["mini", "dev", "nap"]);
+  assert.deepEqual(yourWorkHosts(hosts, { project: "prj_team0001", personal: false, hosted }), [], "a team's project lists none, its box neither");
+});
+
+test("with only a Cloud workspace, Your work lists it", () => {
+  const own = "prj_personal0001";
+  const hosts = [host("dev", [], { hosted: true })];
+  assert.deepEqual(yourWorkHosts(hosts, { project: own, personal: true, hosted: () => ({ project: own, role: "owner" }) }), ["dev"]);
+});
+
 test("the stats line", () => {
   const h = host("mini", [[1, null, [[10, [1, 2]]]], [2, null, [[11, [3]]]]]);
   const { machines } = machineSections([h], [pane("mini", 1), pane("mini", 2), pane("mini", 3)]);

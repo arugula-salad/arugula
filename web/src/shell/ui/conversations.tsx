@@ -32,6 +32,11 @@
 // of another host's opens it on that host and shows it there. The page is
 // this machine's.
 //
+// On the Overview a Cloud workspace of the reader's is one of their
+// machines (Arugula #2208). A paused one's conversations are on its disk,
+// so it isn't woken to be asked: it shows as a line with Wake it, and its
+// list once it's back.
+//
 // The owner can fold it to one line, "Conversations (N)", and hide a
 // folder from its `⋯` (Arugula #2135). Each machine keeps both for its
 // owner (`conversations.view`), so every browser, phone and app that reaches
@@ -57,6 +62,7 @@ import { openMenu, type MenuItem } from "../../shared/ui/menu";
 import { ChevronIcon, CloseIcon, IconButton, MoreIcon } from "../../shared/ui/icons";
 import { useSubscribe } from "../../shared/ui/hooks";
 import { homeOf, tilde } from "./home-path";
+import { CloudAsleep, type Workspace } from "./cloud-asleep";
 import { shownProject } from "../project-view";
 
 export interface Conversation {
@@ -216,13 +222,16 @@ function elsewhere(c: Conversation): string {
 /** Your work on the Overview (Arugula #1400): the reader's own machines,
  * by name, asked through `fleet`; `show` opens a pane of one, `toast` says
  * what went wrong, and `counted` hears how many it lists (null while it
- * reads), so the page knows whether it's empty. */
+ * reads), a paused Cloud workspace to wake counting as one, so the page
+ * knows whether it's empty. */
 export interface YourWorkOn {
   fleet: Fleet;
   hosts: string[];
   show: (host: string, pane: PaneId) => void;
   toast: (text: string) => void;
   counted?: (n: number | null) => void;
+  /** A Cloud workspace's, by its machine's name: what wakes its box (#2208). */
+  workspaceOf?: (host: string) => Workspace | undefined;
   /** The page's pane head (its title and line); the fold's chevron goes at its end. */
   head?: ComponentChildren;
 }
@@ -367,8 +376,11 @@ export function YourWork({
   const total = hosts?.reduce((n, h) => n + h.list.length, 0) ?? 0;
   const listed = view.reduce((n, v) => n + v.repos.reduce((m, r) => m + r.convs.length, 0), 0);
   const hiddenCount = hosts?.reduce((n, h) => n + (h.hidden?.length ?? 0), 0) ?? 0;
-  // Hidden folders count too: "Hidden (N)" is how they come back.
-  const counted = !hosts || (reading && listed === 0) ? null : listed + hiddenCount;
+  /** A paused Cloud workspace of the reader's, shown as a line to wake (#2208). */
+  const napping = (h: HostConvs) => (h.state === "asleep" && on?.workspaceOf?.(h.host)) || undefined;
+  const naps = hosts?.filter(napping).length ?? 0;
+  // Hidden folders count too: "Hidden (N)" is how they come back; and a box to wake.
+  const counted = !hosts || (reading && listed === 0) ? null : listed + hiddenCount + naps;
   useEffect(() => on?.counted?.(counted), [counted]);
   // Folded when its machine says so; on the Overview, when any of them does.
   const folded = !dialog && !!hosts?.some((h) => h.state === "ok" && h.folded);
@@ -696,6 +708,7 @@ export function YourWork({
               </section>
             );
           })}
+          {napping(h) && <CloudAsleep name={h.host} workspace={napping(h)} tag="yw" />}
           {!!h.hidden?.length && (
             <div class="yw-hidden" data-hidden-folders={h.host}>
               <button
