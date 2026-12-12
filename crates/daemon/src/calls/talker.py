@@ -172,6 +172,14 @@ READ_FAILED = "I couldn't find that."
 PRIVATE = "That's private, so I can't read it out on a call."
 # No model to answer with (`NoModel`): said once a call (#2054).
 NO_MODEL = "I can't think right now, my model isn't set up on this machine."
+# Asked to hang up (#2230, `END`): said, then it leaves the call, and ends
+# it for its owner when they asked and are alone with it.
+GOODBYE = "Bye for now."
+# How long a goodbye its session asked for waits for a gap in the talk.
+GOODBYE_WAIT_S = 10.0
+# Where it tells its owner's joins the call is over (#2230): their call
+# bar leaves it, as on Leave. Only a character's join is listened to.
+END_TOPIC = "call.end"
 # A gap in the talk, for the session's reply: nobody talking for this long.
 GAP_S = 1.0
 # How long a reply waits for a gap before it's left to the thread.
@@ -777,6 +785,18 @@ NO_LINE = None  # `spoken`'s word for a line with a NO in it
 # spoken, checked against what it was given (`grounded`).
 FROM_LINE = "FROM"
 FROM_MARK = re.compile(r"FROM(?:[ \t:]|\*\*)[\s:*\"“]*")
+# Asked to hang up, end the call or leave it (#2230): a line of its own,
+# never spoken. Whether the call ends or only it leaves is the talker's to
+# decide, from who asked and who's on (`Talker.depart`), never the LLM's.
+END_LINE = "END"
+END_MARK = re.compile(r"[\s*>]*END[\s.!*]*")
+
+
+class Ending:
+    """`spoken`'s word for an `END` line."""
+
+
+END_ASK = Ending()
 
 
 class From(str):
@@ -794,6 +814,7 @@ FROM_FORM = (
 # fake LLM reads the turn's words between them.
 REPLY_FORM = (
     f"Reply with one line: {SAY_LINE}, then what you say aloud; or NO when it isn't for you; "
+    f"or {END_LINE} when they ask you to hang up, end the call or leave it; "
     f"or a tool call. Only a {SAY_LINE} line is spoken. {FROM_FORM}"
 )
 # Instead, on a call with only one person and the talker (#2094): every
@@ -802,6 +823,7 @@ REPLY_FORM_ALONE = (
     "Only you and they are on the call, so they're talking to you, named or not, "
     "unless they're plainly speaking to someone in the room with them, which needs no answer. "
     f"Reply with one line: {SAY_LINE}, then what you say aloud; or NO when it needs no answer; "
+    f"or {END_LINE} when they ask you to hang up, end the call or leave it (\"that's all\"); "
     f"or a tool call. Only a {SAY_LINE} line is spoken. {FROM_FORM}"
 )
 
@@ -857,9 +879,10 @@ def basis(line):
 async def spoken(chunks):
     """An LLM's reply as what's to be said: the words of its `SAY` lines as
     they stream, each line's end as a space, each `FROM` line's words as a
-    `From` once it ends, and its tool calls as they are. Every other line
-    is dropped, and one with a NO in it (`says_no`) comes as `NO_LINE`, so
-    a reply with no `SAY` line says nothing."""
+    `From` once it ends, an `END` line as `END_ASK` (#2230), and its tool
+    calls as they are. Every other line is dropped, and one with a NO in it
+    (`says_no`) comes as `NO_LINE`, so a reply with no `SAY` line says
+    nothing."""
     line, state = "", "head"  # head: not known yet; say; from; skip
     marked = unmarked = 0  # lines said, and characters of lines dropped (not a NO)
 
@@ -881,6 +904,8 @@ async def spoken(chunks):
                     yield " "
                 elif state == "from":
                     yield basis(line)
+                elif END_MARK.fullmatch(line):
+                    yield END_ASK
                 elif dropped(line):
                     yield NO_LINE
                 line, state = "", "head"
@@ -904,6 +929,8 @@ async def spoken(chunks):
         marked += 1
     elif state == "from":
         yield basis(line)
+    elif END_MARK.fullmatch(line):
+        yield END_ASK
     elif dropped(line):
         yield NO_LINE
     if unmarked:
@@ -1683,6 +1710,7 @@ class Turn:
         self.speak = None
         self.kept = []  # what's said
         self.ended = False  # the LLM said NO after words
+        self.ending = False  # it was asked to hang up (`END`, #2230)
         self.promised = False  # it said it'd put it in the thread (`PROMISE`)
         self.noted = False  # it said it took it in (`NOTED`)
         self.left = False  # it's been left to the thread (`Talker.leave`)
@@ -1779,7 +1807,10 @@ class Turn:
                 continue
             if chunk is NO_LINE:
                 self.ended = True
-            if calls or self.ended:
+            if chunk is END_ASK:
+                # Its goodbye is the talker's (`GOODBYE`): nothing after it.
+                self.ending = True
+            if calls or self.ended or self.ending:
                 continue
             if isinstance(chunk, From):
                 # What's before it rests on the `FROM` before that.
@@ -1800,8 +1831,9 @@ class Turn:
                 done = [clause] if clause else []
             for s in done:
                 self.put(s)
-        self.put(buf if named else unname(buf, self.talker.names)[0])
-        return [] if self.ended else calls
+        if not self.ending:
+            self.put(buf if named else unname(buf, self.talker.names)[0])
+        return [] if self.ended or self.ending else calls
 
 
 
@@ -1862,6 +1894,10 @@ class Talker:
         self.turn_n = None
         self.asks = []
         self.waiting = []
+        # Asked to hang up (#2230): what takes it off the call (the
+        # worker's, `on_leave(end)`), and its leaving once it's begun.
+        self.on_leave = None
+        self.departing = None
 
     # -- its own connection, to speak --
 
@@ -1976,6 +2012,59 @@ class Talker:
         if self.room is not None:
             await self.room.disconnect()
             self.room = None
+
+    # -- asked to hang up (#2230) --
+
+    def owns(self, who):
+        """Whether `who`, a join's signed `{kind, id}`, is its owner."""
+        return who.get("kind") == "account" and who.get("id") == self.owner
+
+    def depart(self, end, why):
+        """Leave the call, once: its goodbye has been said. `end`: its
+        owner asked and is alone with it, so their joins are told the call
+        is over (`END_TOPIC`) first. Not `hang_up`, which the worker's
+        `on_leave` makes, outside the turn that asked."""
+        if self.departing is not None:
+            return
+        log(f"leaving the call ({why}){': it ends for its owner' if end else ''}")
+        self.departing = asyncio.ensure_future(self._depart(end))
+
+    async def _depart(self, end):
+        if end:
+            await self.end_for_owner()
+        if self.on_leave is not None:
+            await self.on_leave(end)
+
+    async def end_for_owner(self):
+        """Tell its owner's joins the call is over (`END_TOPIC`): their
+        call bar leaves it. Sent before the leave chime, which gives it
+        the time to go out."""
+        if self.room is None:
+            return
+        joins = [p.identity for p in self.room.remote_participants.values() if joined_as(p) == ("account", self.owner)]
+        if not joins:
+            return
+        try:
+            await self.room.local_participant.publish_data(
+                b"{}", reliable=True, topic=END_TOPIC, destination_identities=joins
+            )
+        except Exception as e:
+            log(f"its owner's joins weren't told the call ended: {e!r}")
+
+    async def part(self, end, wait=GOODBYE_WAIT_S, poll=0.1):
+        """Its session asked it to leave (`talker.leave`, the session's
+        `leave_call`): its goodbye at the next gap in the talk, or after
+        `wait` without one, then it leaves; `end` ends the call for its
+        owner too, only while they're alone with it."""
+        if self.departing is not None:
+            return
+        until = self.now() + wait
+        while not self.gap() and self.now() < until:
+            await asyncio.sleep(poll)
+        async with self.replying:
+            if self.departing is None:
+                await self.line(GOODBYE)
+        self.depart(end and self.one_on_one(), "asked by its session")
 
     # -- what the transcriber tells it --
 
@@ -2344,6 +2433,8 @@ class Talker:
         try:
             calls = await turn.stream(self.llm.stream(prompt, self.offered()))
             rest = []
+            if turn.ending:
+                turn.fixed(GOODBYE)
             if calls:
                 call, rest = calls[0], calls[1:]
                 if call.get("tool") == ACT:
@@ -2383,6 +2474,9 @@ class Talker:
             self.talk.append((True, reply))
             self.gate.answered(who.get("id", ""))
             await self.written(reply, turn.at)
+            if turn.ending:
+                # Its owner, alone with it: the call ends for them too.
+                self.depart(self.owns(who) and self.one_on_one(), "asked on the call")
         except NoModel as e:
             log(f"no model to answer with: {e}")
             if turn.speak is not None:
@@ -2977,6 +3071,7 @@ def _tests():
     _turn_tests()
     _split_tests()
     _one_on_one_tests()
+    _end_tests()
     _echo_tests()
     _barge_tests()
     _late_tests()
@@ -4890,6 +4985,135 @@ def _split_tests():
     asyncio.run(run())
 
 
+def _end_tests():
+    """Asked to hang up (#2230): an `END` line is never said; the talker
+    says `GOODBYE` and leaves, and ends the call for its owner only when
+    they asked and are alone with it. Its session may ask too (`part`)."""
+
+    async def said(*cs):
+        async def chunks():
+            for c in cs:
+                yield c
+
+        return [c async for c in spoken(chunks())]
+
+    async def lines():
+        for reply in ["END", "END.", "**END**", " END\n", "> END"]:
+            assert await said(reply) == [END_ASK], reply
+        assert await said("E", "ND") == [END_ASK], "however it streams"
+        for reply in ["ENDED", "SAY End of the week.", "The END is near", "END it now"]:
+            assert END_ASK not in await said(reply), reply
+        assert await said("SAY Okay.\nEND") == ["Okay.", " ", END_ASK]
+
+    asyncio.run(lines())
+
+    class Join:
+        def __init__(self, kind, id_, identity):
+            self.metadata = json.dumps({"kind": kind, "id": id_})
+            self.identity = identity
+
+    class Local:
+        def __init__(self):
+            self.data = []
+
+        async def send_text(self, text, **kw):
+            pass
+
+        async def publish_data(self, payload, **kw):
+            self.data.append((payload, kw))
+
+    class Room:
+        def __init__(self, *joins):
+            self.local_participant = Local()
+            self.remote_participants = {j.identity: j for j in joins}
+
+    class Says(FakeLlm):
+        def __init__(self, reply):
+            super().__init__()
+            self.reply = reply
+
+        async def stream(self, prompt, tools=None):
+            self.prompts.append(prompt)
+            yield self.reply
+
+    aaron = {"kind": "account", "id": "acc_a"}
+    jake = {"kind": "account", "id": "acc_j"}
+    scribe = Join("transcriber", "m1", "transcriber:m1")
+
+    async def run():
+        async def call(room, llm, who, name, text):
+            said, left = [], []
+            t = Talker({"name": "Chief", "character": "chr_1", "owner": "acc_a"}, llm, None, said.append)
+            t.room = room
+
+            async def on_leave(end):
+                left.append(end)
+
+            t.on_leave = on_leave
+            await t.heard(who, name, text)
+            if t.departing is not None:
+                await t.departing
+            return t, [m["item"]["text"] for m in said if m.get("type") == "item"], left
+
+        # The owner, alone with it: goodbye, its joins told, the call ends.
+        room = Room(scribe, Join("account", "acc_a", "acc_a:1"), Join("account", "acc_a", "acc_a:2"))
+        t, lines_, left = await call(room, Says("END"), aaron, "Aaron", "Can you hang this call up?")
+        assert lines_ == [GOODBYE] and left == [True], (lines_, left)
+        (payload, kw), = room.local_participant.data
+        assert kw["topic"] == END_TOPIC and sorted(kw["destination_identities"]) == ["acc_a:1", "acc_a:2"], kw
+        assert "END" in t.llm.prompts[0].rsplit("CURRENT turn", 1)[-1], "the reply form offers END"
+        # Its words before END are said, and its goodbye after them; none after.
+        room = Room(scribe, Join("account", "acc_a", "acc_a:1"))
+        t, lines_, left = await call(room, Says("SAY Sure.\nEND\nSAY More."), aaron, "Aaron", "That's all, thanks.")
+        assert lines_ == [f"Sure. {GOODBYE}"] and left == [True], lines_
+
+        # Jake asks, Chief named: only it leaves, and nobody's joins are told.
+        room = Room(scribe, Join("account", "acc_a", "acc_a:1"), Join("account", "acc_j", "acc_j:1"))
+        t, lines_, left = await call(room, Says("END"), jake, "Jake", "Chief, you can hang up now.")
+        assert lines_ == [GOODBYE] and left == [False] and not room.local_participant.data
+        # Its owner asks with Jake on: it leaves, the call goes on for them.
+        room = Room(scribe, Join("account", "acc_a", "acc_a:1"), Join("account", "acc_j", "acc_j:1"))
+        t, lines_, left = await call(room, Says("END"), aaron, "Aaron", "Chief, end the call.")
+        assert left == [False] and not room.local_participant.data
+        # Not asked: nothing of the kind.
+        room = Room(scribe, Join("account", "acc_a", "acc_a:1"))
+        t, lines_, left = await call(room, Says("SAY The call ends at noon."), aaron, "Aaron", "When does it end?")
+        assert lines_ == ["The call ends at noon."] and not left and t.departing is None
+
+        # Its session asks (`leave_call`): at a gap, goodbye, then off.
+        clock = [100.0]
+        said_, left = [], []
+        t = Talker({"name": "Chief", "character": "chr_1", "owner": "acc_a"}, FakeLlm(), None, said_.append, now=lambda: clock[0])
+        t.room = room = Room(scribe, Join("account", "acc_a", "acc_a:1"))
+
+        async def on_leave(end):
+            left.append(end)
+
+        t.on_leave = on_leave
+        clock[0] += GAP_S  # nobody's spoken for a while
+        await t.part(True)
+        await t.departing
+        assert [m["item"]["text"] for m in said_ if m.get("type") == "item"] == [GOODBYE] and left == [True]
+        assert room.local_participant.data, "its owner's joins are told"
+        await t.part(True)
+        assert left == [True], "once"
+        # End with Jake on: it only leaves.
+        left.clear()
+        t = Talker({"name": "Chief", "character": "chr_1", "owner": "acc_a"}, FakeLlm(), None, [].append, now=lambda: clock[0])
+        t.room = room = Room(scribe, Join("account", "acc_a", "acc_a:1"), Join("account", "acc_j", "acc_j:1"))
+        t.on_leave = on_leave
+        t.talking.add("acc_j")  # Jake's talking: no gap, so it goes after its wait
+        later = asyncio.ensure_future(t.part(True))
+        await asyncio.sleep(0.05)
+        assert t.departing is None, "it waits for a gap"
+        clock[0] += GOODBYE_WAIT_S
+        await later
+        await t.departing
+        assert left == [False] and not room.local_participant.data
+
+    asyncio.run(run())
+
+
 def _one_on_one_tests():
     """A call with one person and the talker (#2094): every turn of theirs
     is for it, named or not, counted again at each turn."""
@@ -5514,6 +5738,13 @@ def _worker_tests():
         assert tr.talker is None and said == [{"type": "quiet"}], said
         await tr.quiet()
         assert said == [{"type": "quiet"}], "quiet twice says it once"
+        # Asked to hang up (#2230): it left by itself, and ended the call.
+        t = worker.talking.Talker({"name": "Chief"}, worker.talking.FakeLlm(), None, said.append)
+        t.room = Room()
+        tr.talker = t
+        assert not tr.ended
+        await tr.quiet(left=True, end=True)
+        assert said[-1] == {"type": "quiet", "left": True, "end": True} and tr.ended, said
 
         # Whom a line may be said to instead (#2031, #2144): the people on
         # the call and the other characters, never its own join.

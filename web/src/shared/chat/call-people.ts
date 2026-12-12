@@ -285,3 +285,17 @@ export function pausedOf(text: string): boolean | null {
     return null;
   }
 }
+
+/** Who's on a room's call as control says (`ChatRoomCall`, Arugula #2016),
+ * for its readers who aren't (Arugula #2216): how many, and who in a line
+ * ("Ada, Sam and 2 more"). A name a server before them left out counts in
+ * "more". */
+export function onCallWho(call: { people: string[]; characters?: string[]; names?: string[] } | undefined): { on: number; who: string } {
+  const on = (call?.people.length ?? 0) + (call?.characters?.length ?? 0);
+  const names = (call?.names ?? []).filter(Boolean).slice(0, on);
+  const shown = names.slice(0, names.length > 3 ? 2 : 3);
+  const more = on - shown.length;
+  if (!shown.length) return { on, who: on === 1 ? "1 person" : `${on} people` };
+  if (more > 0) return { on, who: `${shown.join(", ")} and ${more} more` };
+  return { on, who: shown.length === 1 ? shown[0] : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}` };
+}

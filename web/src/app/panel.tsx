@@ -43,7 +43,7 @@ import { boards } from "../shared/boards/store";
 import { call as platformCall, chat } from "../shared/chat-store";
 import { characterTabs, characterTitle, COS, loadCharacters, subscribeCharacters } from "../shared/characters";
 import { RoomBody } from "../shared/chat/room";
-import { CallBar, CallButton, useInCall } from "../shared/chat/call-bar";
+import { CallBar, CallButton, CallLive, callOn, useInCall } from "../shared/chat/call-bar";
 import { call, saidOf } from "../shared/chat/session-card";
 import { TodoAnswer } from "../shared/chat/todo-answer";
 import { followThread, followingThread, ThreadPanel } from "../shared/chat/thread-panel";
@@ -70,7 +70,7 @@ import { boardLead, leadAwake, type LeadAwake, type OvPane, type Standing } from
 import { store } from "../shell/upload";
 import { AgentLog, entriesOf, type Entry } from "../shell/blocks/agent-log";
 import type { AgentState } from "../shell/blocks/agent";
-import { answerItem, readInbox } from "../platform/inbox";
+import { answerItem, useProjectInbox } from "../platform/inbox";
 import { PERSONAL, ownerKey } from "../platform/owners";
 import { session } from "../platform/session";
 import { isStaffRoom } from "../shared/chat/agent-rooms";
@@ -242,9 +242,10 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
     }),
   ];
   const note = target?.kind === "agent" && target.note ? <p class="m-meta" data-panel-note>{target.note}</p> : null;
-  // A room's call (Arugula #1921): its 📞 in the head, its bar under it.
+  // A room's call (Arugula #1921): its 📞 in the head, its bar under it;
+  // when others are on it and you aren't, who and Join (Arugula #2216).
   const inCall = useInCall(room?.id);
-  const callBar = room && inCall ? <CallBar room={room.id} /> : null;
+  const callBar = !room ? null : inCall ? <CallBar room={room.id} /> : callOn(room.call) > 0 ? <CallLive room={room.id} now={room.call} /> : null;
   return (
     <Panel
       label="Agent panel"
@@ -423,6 +424,19 @@ function useThread(t: Extract<PanelTarget, { kind: "thread" }> | null): { shown:
     return () => void (live = false);
   }, [id, !!listed, chat.on]);
   const room = listed ?? (opened?.id === id ? opened.room : null);
+  // One opened here, not in the list, again when control says it changed:
+  // who's on its call (Arugula #2216).
+  const openedId = !listed && opened?.id === id ? opened.room?.id : undefined;
+  useEffect(
+    () =>
+      openedId
+        ? chat.onRoom(openedId, () => {
+            const again = id.startsWith("brd_") ? boards.thread(id) : chat.openObject(id);
+            again.then((room) => setOpened((had) => (had?.id === id ? { id, room } : had)), () => {});
+          })
+        : undefined,
+    [openedId, id],
+  );
   const head: PanelHead = { name: t?.title ?? "", rung: t?.parent !== undefined ? "thread" : "room", person: true };
   if (!t) return { shown: { head, body: null }, room: null };
   if (chat.on === false) return { shown: { head, body: <PanelNote>Rooms come with chat, which is off for you. A team owner turns it on for the team in its Team settings.</PanelNote> }, room: null };
@@ -760,17 +774,8 @@ function TodoFoot({ item }: { item: InboxItem }) {
  * (its subject names the asker's machine and block): Done carries the
  * conversation on. */
 function useTodo(t: Extract<PanelTarget, { kind: "agent" }> | null, host: string | undefined, project: string): InboxItem | null {
-  const [items, setItems] = useState<InboxItem[]>([]);
-  const on = !!t;
-  useEffect(() => {
-    if (!on) return;
-    let live = true;
-    readInbox(project).then(
-      (v) => live && setItems(v.items),
-      () => {},
-    );
-    return () => void (live = false);
-  }, [on, project, chat.inbox?.heard ?? 0]);
+  // The project's Inbox as Needs you reads it: one read for both (Arugula #2110).
+  const items = useProjectInbox(t ? project : null)?.items ?? [];
   // Answered here, it leaves the Inbox: the tab keeps it, for its receipt.
   const kept = useRef<{ key: string; item: InboxItem } | null>(null);
   if (!t) return null;

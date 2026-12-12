@@ -257,7 +257,8 @@
 }
 .chat-call-state,
 .chat-call-person,
-.chat-call-actions {
+.chat-call-actions,
+.chat-call-live {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -307,6 +308,13 @@
   border-radius: var(--radius);
   box-shadow: var(--shadow-raised);
 }
-.chat-call-start.on {
+/* A call its reader isn't on (Arugula #2216): its row's 📞 and count, and
+   the line under its head with who and Join. */
+.chat-call-live-bar {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.chat-call-start.on,
+.chat-call-live,
+.chat-call-live-bar .chat-call-state {
   color: var(--accent);
 }

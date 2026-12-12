@@ -45,6 +45,11 @@
 // comes back, the join mutes its microphone, so the others see it muted
 // rather than silent, tells them why (`call.paused`), and the bar says so
 // with Resume, which opens the microphone again.
+//
+// Asked to hang up by its owner when they're alone on the call with it
+// (Arugula #2230), a character says goodbye and sends their joins
+// `call.end`: each leaves the call as on Leave, and the call's summary
+// follows. Only a character's join is listened to.
 
 import type { LocalAudioTrack, Participant, RemoteTrack, Room } from "livekit-client";
 import { chat, call as controlCall } from "../chat-store";
@@ -88,6 +93,8 @@ const PTT_TOPIC = "ptt";
 const MIC_TOPIC = "call.mic";
 /** The phone stopped a join's microphone, or it's back (Arugula #2222). */
 const PAUSED_TOPIC = "call.paused";
+/** Your character hung up for you (Arugula #2230). */
+const END_TOPIC = "call.end";
 /** Where this browser keeps characters' voices off. */
 const VOICES_KEY = "arugula.call.voices";
 
@@ -368,6 +375,8 @@ export async function joinCall(room: string): Promise<void> {
       people();
     })
     .on(RoomEvent.DataReceived, (payload, p, _kind, topic) => {
+      // Only a character's join (its token's signed metadata) ends it.
+      if (topic === END_TOPIC && p && live?.room === r && whoseJoin(p.identity, p.metadata).agent) return void leaveCall();
       if (topic === PAUSED_TOPIC && p && live?.room === r) {
         const on = pausedOf(new TextDecoder().decode(payload));
         if (on === null) return;

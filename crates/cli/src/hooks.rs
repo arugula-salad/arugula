@@ -193,6 +193,7 @@ const ACTING_RULES: &[&str] = &[
     "mcp__arugula__watch",
     "mcp__arugula__ask_approval",
     "mcp__arugula__todo",
+    "mcp__arugula__leave_call",
 ];
 
 #[derive(Subcommand)]

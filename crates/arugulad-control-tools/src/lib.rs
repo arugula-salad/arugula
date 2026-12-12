@@ -25,6 +25,7 @@ mod agent_sessions;
 mod approvals;
 mod boards;
 pub mod call_acts;
+mod call_leave;
 pub mod call_pack;
 pub mod call_reads;
 pub mod call_talker;
@@ -94,7 +95,7 @@ pub fn register() {
     arugulad_base::calls::talkers(Box::new(call_talker::Hooks));
     /// What a tool is listed after, its row and its call.
     type Listed = (&'static str, fn() -> Def, registry::Run);
-    let tools: [Listed; 25] = [
+    let tools: [Listed; 26] = [
         ("draft", forge_read_def, run_forge_read),
         ("forge_read", forge_draft_def, run_forge_draft),
         ("device_call", read_cloud_def, run_read_cloud),
@@ -120,6 +121,7 @@ pub fn register() {
         (splits::TOOL, watch_def, run_watch),
         (watches::TOOL, ask_approval_def, run_ask_approval),
         (approvals::TOOL, todo_def, run_todo),
+        (todos::TOOL, leave_call_def, run_leave_call),
     ];
     for (after, def, run) in tools {
         registry::tool(registry::Tool { after: Some(after), def, run });
@@ -298,6 +300,7 @@ one!(run_link, links::link);
 grouped!(run_watch, watches::TOOL, |c, kind, args| watches::watch(c, kind, args));
 one!(run_project_split, splits::project_split);
 one!(run_ask_approval, approvals::ask_approval);
+one!(run_leave_call, call_leave::leave_call);
 grouped!(run_todo, todos::TOOL, |c, kind, args| todos::todo(c, kind, args));
 one!(run_start_run, runs::start_run);
 one!(run_read_run, runs::read_run);
@@ -616,6 +619,28 @@ fn todo_def() -> Def {
             "hand you a to-do it can't do itself (an approval, a script with your credentials, a secret), under Needs you until you mark it Done or Can't",
             "If you need me to approve the deploy, add a to-do.",
             Needs::Threads,
+        ),
+    }
+}
+
+// Arugula #2230: a character's session takes its talker off a voice call,
+// or ends the call for its person, when a hand-off from the call asks.
+fn leave_call_def() -> Def {
+    Def {
+        name: call_leave::TOOL,
+        title: "Leave a voice call",
+        description: call_leave::DESCRIPTION,
+        args: Args::One(schema_for_type::<call_leave::LeaveCallArgs>),
+        read_only: false,
+        destructive: false,
+        idempotent: false,
+        open_world: false,
+        flag: None,
+        output: None,
+        human: line(
+            "take its voice off a call when you ask it to hang up, or end the call for you",
+            "Hang up the call.",
+            Needs::Nothing,
         ),
     }
 }

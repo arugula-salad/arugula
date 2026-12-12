@@ -279,6 +279,19 @@ test.describe("on a computer", () => {
     await expect(r).toContainText(/Start by you/);
   });
 
+  test("one inbox event, with the Overview and Needs you both shown, reads the project's Inbox once (Arugula #2110)", async ({ page }) => {
+    await overview(page);
+    await expect(needs(page)).toBeVisible();
+    // The reads from here on, once the page's first ones are in.
+    await expect(needs(page).locator("[data-needs-count]")).toHaveCount(1);
+    await page.evaluate(() => void ((window as unknown as { __inboxReads: string[] }).__inboxReads = []));
+    await say(page, [APPROVAL]);
+    await expect(row(page, APPROVAL.id)).toBeVisible();
+    // A second read would follow the first at once (#2110's was marked stale): give it time to come.
+    await page.waitForTimeout(1_000);
+    expect(await page.evaluate(() => (window as unknown as { __inboxReads: string[] }).__inboxReads)).toEqual([P]);
+  });
+
   test("an answered ask shows its ✓ for a few seconds, then leaves on its own, with no reload; one answered elsewhere leaves too (Arugula #1827)", async ({ page }) => {
     await overview(page);
     const other = item("prp_other", "approval", "Close the stale sessions?", { answer: { via: "card", options: ["Close", "Not now"] } });
