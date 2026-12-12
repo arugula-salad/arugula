@@ -31,7 +31,12 @@
 //! takes the new lease and starts talking; `calls.quiet` stops the talker
 //! and leaves the transcript running. When its owner changes the
 //! character's voice, `calls.voice` (Arugula #2057) sends it down
-//! (`talker.voice`), and its next line is in the new voice.
+//! (`talker.voice`), and its next line is in the new voice. Asked to hang
+//! up (Arugula #2230), on the call or by its session ([`leave`], MCP's
+//! `leave_call`: `talker.leave`), the talker says its goodbye and leaves,
+//! ending the call for its owner when they're alone with it; it says
+//! `quiet` {left}, and control is told to take it off, as for one that
+//! couldn't join.
 //!
 //! When it left because everyone had (`ended`), control answers that batch
 //! with the whole call's transcript, and this machine writes the call's
@@ -107,6 +112,10 @@ enum Down {
     Quiet,
     /// Its voice changed (`calls.voice`, Arugula #2057).
     Voice(CallVoiceAsk),
+    /// Its character's session asks its talker to hang up (`leave_call`,
+    /// Arugula #2230): the session's name (none: the owner's own call),
+    /// whether to end the call for its owner, and the answer.
+    Leave(Box<(Option<String>, bool, tokio::sync::oneshot::Sender<Result<String, String>>)>),
 }
 
 /// How long `calls.talk` waits on its talker's quick check (the call's
@@ -363,6 +372,19 @@ fn tell_failed(app: &Arc<App>, room: &str, off: CallCharacterOff, c: Character, 
     });
 }
 
+/// Take `off`'s character off `room`'s call in control: it left by itself
+/// (Arugula #2230), so the bar shows it off and offers Add again.
+fn take_off(app: &Arc<App>, room: &str, off: CallCharacterOff) {
+    tracing::info!("call talker for {room}: it hung up");
+    let (app, room) = (app.clone(), room.to_owned());
+    crate::task::spawn(async move {
+        let (method, path, body) = character_off(&room, &off);
+        if let Err(e) = app.control.cloud(method, &path, Some(&body)).await {
+            tracing::warn!("call talker for {room}: taking it off the call: {}", said(&e));
+        }
+    });
+}
+
 /// Say once in `room`'s thread, as `c`'s talker, the line its join shows
 /// the bar: it can't speak on this machine, and why (Arugula #2102).
 fn tell_text_only(app: &Arc<App>, room: &str, c: Character, line: String) {
@@ -419,6 +441,64 @@ fn is_character(characters: &Characters, running: Option<&Value>, ask: &CallTalk
     }
 }
 
+/// A call's talker asked by its session to hang up (`leave_call`, Arugula
+/// #2230): `session` names the caller's character's session (none: the
+/// owner's own call). It says its goodbye at the next gap and leaves, as
+/// when asked on the call; with `end`, the call ends for its owner too,
+/// only while they're alone with it. What to tell the session.
+pub async fn leave(room: &str, session: Option<String>, end: bool) -> Result<String, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let sent = match RUNNING.lock().unwrap().get(room) {
+        Some((_, worker)) => worker.send(Down::Leave(Box::new((session, end, tx)))).is_ok(),
+        None => false,
+    };
+    if !sent {
+        return Err(NO_TALKER.into());
+    }
+    rx.await.unwrap_or_else(|_| Err("its call worker here is leaving".into()))
+}
+
+/// No talker of a character's on the call here (`leave_call`).
+const NO_TALKER: &str = "no character is on that call on this machine";
+
+/// Whether the talker on a call may hang up as asked (Arugula #2230):
+/// `on`, the character whose talker is on (none: none is); `session`,
+/// the asking character's session (none: the owner's own call); `end`,
+/// ending it for its owner, who must then be the only person on it
+/// (`people`, as the worker last said, by their join's signed kind and
+/// id). What to tell the session.
+fn leaving(on: Option<&Character>, session: Option<&str>, end: bool, people: &[Value], owner: &str) -> Result<String, String> {
+    let c = on.ok_or(NO_TALKER)?;
+    if session.is_some_and(|s| s.trim() != c.session.trim()) {
+        return Err(format!("the character on that call is {}'s talker, not yours", c.session));
+    }
+    if end && !alone(people, owner, c) {
+        return Err("others are on the call, so end would only take its owner off it: leave instead (end: false)".into());
+    }
+    Ok(if end {
+        "It says its goodbye at the next gap in the talk, then the call ends for its owner, and its summary follows."
+    } else {
+        "It says its goodbye at the next gap in the talk, then leaves the call; the call goes on."
+    }
+    .into())
+}
+
+/// Whether `owner` is the only person on the call with `c`'s talker: no
+/// other account and no other character joined.
+fn alone(people: &[Value], owner: &str, c: &Character) -> bool {
+    let mine = c.row.as_ref().map(|(id, _)| id.as_str());
+    let mut owned = false;
+    for p in people {
+        match (p["kind"].as_str(), p["id"].as_str()) {
+            (Some("account"), Some(id)) if id == owner => owned = true,
+            (Some("account"), _) => return false,
+            (Some("character"), id) if id != mine => return false,
+            _ => {}
+        }
+    }
+    owned
+}
+
 /// `calls.quiet` (Arugula #2002): the character leaves the call; the
 /// transcript goes on.
 pub fn quiet(ask: &CallStopAsk) -> OpAnswer {
@@ -450,8 +530,12 @@ enum Said {
         #[serde(default)]
         text_only: Option<String>,
     },
-    /// Its talker left it.
-    Quiet {},
+    /// Its talker left it: `left`, by itself, asked to hang up (Arugula
+    /// #2230).
+    Quiet {
+        #[serde(default)]
+        left: bool,
+    },
     /// Its talker couldn't join (Arugula #2088).
     #[serde(rename = "talker.failed")]
     TalkerFailed {
@@ -981,7 +1065,16 @@ async fn run(
                             tell_text_only(app, room, c.clone(), text);
                         }
                     }
-                    Ok(Said::Quiet {}) => speaking_as = None,
+                    Ok(Said::Quiet { left }) => {
+                        // Asked to hang up, it left by itself: control is
+                        // told, so the bar shows it off (Arugula #2230).
+                        if let Some(key) = speaking_as.take().and_then(|c| c.row).map(|(id, _)| id).filter(|_| left) {
+                            talk_n += 1;
+                            talker = None;
+                            watching.drain(..).for_each(|w| w.abort());
+                            take_off(app, room, CallCharacterOff { lease: lease.clone(), character: key });
+                        }
+                    }
                     Ok(Said::Joined) => {}
                     Err(_) => {}
                 },
@@ -1008,6 +1101,16 @@ async fn run(
                     speaking_as = None;
                     watching.drain(..).for_each(|w| w.abort());
                     tell_worker = Some(json!({ "type": "talker.stop" }));
+                }
+                Some(Down::Leave(ask)) => {
+                    let (session, end, done) = *ask;
+                    let owner = app.control.account().unwrap_or_default();
+                    let on = speaking_as.as_ref().filter(|_| talker.is_some());
+                    let answer = leaving(on, session.as_deref(), end, &people, &owner);
+                    if answer.is_ok() {
+                        tell_worker = Some(json!({ "type": "talker.leave", "end": end }));
+                    }
+                    let _ = done.send(answer);
                 }
                 Some(Down::Voice(ask)) => {
                     // Another character's, or none on: its next join reads
@@ -1774,5 +1877,41 @@ mod tests {
         assert!(Watch::start(&threads, 41).is_none(), "the old watch going leaves the new one on");
         drop(again);
         assert!(Watch::start(&threads, 41).is_some(), "aborted: let go");
+    }
+
+    /// `leave_call` (Arugula #2230): only the talker's own session, and
+    /// `end` only while its owner is alone on the call with it.
+    #[test]
+    fn a_talker_hangs_up_for_its_own_session_and_ends_only_its_owner_alone() {
+        let c = Character {
+            session: "cos".into(),
+            template: arugula_proto::characters::cos(),
+            project: "prj_1".into(),
+            row: Some(("chr_1".into(), "team:t".into())),
+            name: None,
+            board: None,
+        };
+        let join = |kind: &str, id: &str| json!({ "kind": kind, "id": id, "name": "", "identity": format!("{kind}:{id}") });
+        let alone = [join("account", "acc_a"), join("account", "acc_a"), join("character", "chr_1"), join("transcriber", "m")];
+        assert_eq!(leaving(None, None, false, &alone, "acc_a").unwrap_err(), NO_TALKER);
+        assert!(leaving(Some(&c), Some("cos"), true, &alone, "acc_a").unwrap().contains("ends"));
+        assert!(leaving(Some(&c), None, true, &alone, "acc_a").is_ok(), "the owner's own call");
+        assert!(leaving(Some(&c), Some("other"), false, &alone, "acc_a").unwrap_err().contains("not yours"));
+        let jake = [alone.as_slice(), &[join("account", "acc_j")]].concat();
+        assert!(leaving(Some(&c), Some("cos"), true, &jake, "acc_a").unwrap_err().contains("leave instead"));
+        assert!(leaving(Some(&c), Some("cos"), false, &jake, "acc_a").unwrap().contains("goes on"));
+        let lead = [alone.as_slice(), &[join("character", "chr_2")]].concat();
+        assert!(leaving(Some(&c), Some("cos"), true, &lead, "acc_a").is_err(), "another character on");
+        assert!(leaving(Some(&c), Some("cos"), true, &[join("account", "acc_j")], "acc_a").is_err(), "not its owner");
+    }
+
+    /// A talker that hung up says so (`quiet` {left}); one taken off, as before.
+    #[test]
+    fn quiet_says_whether_it_left_by_itself() {
+        let left: Said = serde_json::from_str(r#"{"type":"quiet","left":true,"end":true}"#).unwrap();
+        assert!(matches!(left, Said::Quiet { left: true }));
+        let off: Said = serde_json::from_str(r#"{"type":"quiet"}"#).unwrap();
+        assert!(matches!(off, Said::Quiet { left: false }));
+        assert!(SCRIPT.contains(r#""talker.leave""#), "the worker reads talker.leave");
     }
 }
