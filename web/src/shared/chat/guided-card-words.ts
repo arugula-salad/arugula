@@ -40,9 +40,9 @@ export function atWords(marks: readonly GuidedMark[]): string {
   return `at ${clocks.length === 1 ? clocks[0] : `${clocks.slice(0, -1).join(", ")} and ${clocks[clocks.length - 1]}`}`;
 }
 
-/** Where a card's times are: "Times are in the recording", or into the
- * guided session when none was marked. */
-export const timesWhere = (c: Pick<GuidedCard, "recording">) => (c.recording ? "Times are in the recording" : "Times are into the guided session");
+/** Where a card's times are: "Times are in the recording", or from the
+ * guided session's start when none was marked. */
+export const timesWhere = (c: Pick<GuidedCard, "recording">) => (c.recording ? "Times are in the recording" : "Times are from the guided session's start");
 
 /** What a row is, a word: a snag or a note. */
 export const rowKind = (r: GuidedRow) => (r.kind === "snagged" ? "snag" : "note");

@@ -95,5 +95,5 @@ test("a row's line says its times short; the summary says where they are", () =>
   assert.equal(atWords([mark(1, 83_000)]), "at 1:23");
   assert.equal(atWords([mark(1, 83_000), mark(2, 190_000)]), "at 1:23 and 3:10");
   assert.equal(timesWhere({ recording: true }), "Times are in the recording");
-  assert.equal(timesWhere({}), "Times are into the guided session");
+  assert.equal(timesWhere({}), "Times are from the guided session's start");
 });
