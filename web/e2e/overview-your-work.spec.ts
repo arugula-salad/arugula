@@ -128,8 +128,8 @@ test("a personal project's Overview shows its machine's Claude Code history unde
 
 test("a team's project lists no one's conversations", async ({ page }) => {
   seed("ledgerly", "Bump Rails to 7.2", 5);
-  // Nor asks for the project's Cloud workspaces: the Overview has no use for
-  // the old home's list, a 404 where hosted is off (Arugula #2208).
+  // Nor asks for the project's Cloud workspaces where the reader has none
+  // (the fixture's platform says hosted is off): a 404 there (Arugula #2208).
   const asked: string[] = [];
   page.on("request", (q) => /\/api\/projects\/[^/]+\/workspaces$/.test(new URL(q.url()).pathname) && asked.push(q.url()));
   await overview(page, TEAM);
