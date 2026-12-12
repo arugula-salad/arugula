@@ -61,6 +61,8 @@ checkRoomsCache()
 failed += failedRooms
 checkNotices()
 failed += failedNotices
+await checkGuided()
+failed += failedGuided
 
 if failed > 0 {
     print("\(failed) failed")

@@ -1903,7 +1903,8 @@ struct StaffRoom: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Palette.void)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ChiefCallBar(control: control, project: project, call: call)
+            ChiefCallBar(control: control, project: project, call: call,
+                         guide: room.map { GuidedSource(live: live, room: $0.id, control: control) })
         }
     }
 }
