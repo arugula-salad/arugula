@@ -250,6 +250,22 @@ final class ChiefCallTests: XCTestCase {
         XCTAssertTrue(system.ended.isEmpty, "you ended it: nothing to report")
     }
 
+    func testYourChiefOfStaffHangingUpEndsItAsLeaveDoes() async throws {
+        let id = try await joined()
+        let jake = CallJoin(identity: "account:acc_jake:dddd", metadata: #"{"kind":"account","id":"acc_jake"}"#, name: "Jake")
+        room.others = [jake, chiefJoin, transcriber]
+        // Only a character's join ends it.
+        call.received(Data("{}".utf8), topic: "call.end", from: jake.identity)
+        call.received(Data("{}".utf8), topic: "call.end", from: transcriber.identity)
+        call.received(Data("{}".utf8), topic: "call.end", from: "character:chr_9:gone")
+        XCTAssertEqual(system.ends, 0)
+        call.received(Data("{}".utf8), topic: "call.end", from: chiefJoin.identity)
+        XCTAssertEqual(system.ends, 1)
+        await call.systemEnded(id)
+        XCTAssertEqual(call.phase, .idle)
+        XCTAssertTrue(room.disconnected)
+    }
+
     func testADropSaysWhyAndTellsTheSystem() async throws {
         let id = try await joined()
         call.dropped("The call ended.")

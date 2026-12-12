@@ -50,7 +50,7 @@ the VAD heard little.
 
 In: `join` {url, token, hint, paused, stt}; `stop`; and for a talker,
 `talker.start`, `talker.stop`, `talker.read.done`, `talker.act.done`,
-`talker.say` and `talker.voice` (below).
+`talker.say`, `talker.voice` and `talker.leave` (below).
 Out: `joined`; `item` {item: a TranscriptItem}; `people` {people}; `leaving`
 {why}; `error` {error}; and a talker's `talking`, `quiet`, `talker.read` and
 `talker.act` (a request handed to the character's session, #2006), whose
@@ -72,7 +72,9 @@ more consumer of each line, and a connection of its own to speak.
 owner, voice, prefix (its pack, #2004), tools (its reads, #2005), vocab
 (the call's names, #2149), llm, speaker} turns it on, at join or later, and `talker.stop` off; the
 transcript goes on either way. `talker.voice` {voice} (#2057) is its
-owner's new pick: its next line is in it. Its own track isn't transcribed: it writes
+owner's new pick: its next line is in it. `talker.leave` {end} (#2230) is
+its session asking it to hang up (`leave_call`): it says its goodbye and
+leaves, as when asked on the call, and says `quiet` {left, end}. Its own track isn't transcribed: it writes
 its lines itself. It answers a person's whole turn, not each line: it
 holds their lines until they've been quiet a while (`Talker.hear_line`,
 #2059), longer when `dangling` or LiveKit's text turn model
@@ -105,6 +107,9 @@ CONTROL_TOPIC = "transcript.control"
 LINES_TOPIC = "lk.transcription"
 # Leave once no person has been on the call this long (a reconnect's grace).
 EMPTY_S = 30.0
+# Sooner once its talker ended the call (#2230): nobody's coming back, and
+# the summary is waited for.
+ENDED_S = 3.0
 # A turn this short is a cough or a click: Whisper makes words up for it.
 MIN_TURN_S = 0.3
 WHISPER = "small.en"
@@ -506,6 +511,8 @@ class Stt:
 
 
 class Transcriber:
+    ended = False  # its talker ended the call for its owner (#2230)
+
     def __init__(self, room: rtc.Room, stt: Stt, vad_model, hint, paused):
         self.room, self.stt, self.vad = room, stt, vad_model
         self.hint = list(hint)
@@ -799,6 +806,7 @@ class Transcriber:
             # `dangling`'s alone. Later talkers on the call share it.
             self.eou.loading = asyncio.ensure_future(self.eou.load())
         t.eou = self.eou
+        t.on_leave = lambda end: self.quiet(left=True, end=end)
         await t.join(start["url"], start["token"])
         for n in [start.get("name"), *start.get("names", [])]:
             if n and n not in self.hint:
@@ -824,12 +832,16 @@ class Transcriber:
         except Exception as e:
             log(f"the talker's new voice didn't take: {e!r}")
 
-    async def quiet(self):
-        """The talker leaves (`talker.stop`); transcribing goes on."""
+    async def quiet(self, left=False, end=False):
+        """The talker leaves (`talker.stop`); transcribing goes on. `left`:
+        it left by itself, asked to hang up (#2230), and the daemon takes it
+        off the call; `end`: it ended the call for its owner, so once no
+        one's left the worker goes after `ENDED_S`, not `EMPTY_S`."""
         t, self.talker = self.talker, None
         if t is not None:
+            self.ended = self.ended or end
             await t.hang_up()
-            say({"type": "quiet"})
+            say({"type": "quiet", "left": True, "end": end} if left else {"type": "quiet"})
 
 
 async def main():
@@ -889,6 +901,8 @@ async def main():
                 t.talker.act_done(msg)
             elif kind == "talker.say" and t.talker and msg.get("text"):
                 asyncio.ensure_future(t.talker.later(str(msg["text"])))
+            elif kind == "talker.leave" and t.talker:
+                asyncio.ensure_future(t.talker.part(bool(msg.get("end"))))
             elif kind == "talker.voice" and msg.get("voice"):
                 asyncio.ensure_future(t.revoice(str(msg["voice"])))
         stop.set()
@@ -905,7 +919,7 @@ async def main():
             empty_since = None
         elif empty_since is None:
             empty_since = time.monotonic()
-        elif time.monotonic() - empty_since > EMPTY_S:
+        elif time.monotonic() - empty_since > (ENDED_S if t.ended else EMPTY_S):
             why = "empty"
             break
     if room.connection_state != rtc.ConnectionState.CONN_CONNECTED and why == "stopped" and stop.is_set():
