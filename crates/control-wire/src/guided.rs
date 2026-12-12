@@ -116,6 +116,11 @@ pub fn agent_room_guided_clips(room: &str, id: &str) -> String {
     format!("/api/daemon/chat/rooms/{room}/guided/{id}/clips")
 }
 
+/// The most one part of a clip is, in bytes: the body control takes at
+/// [`agent_room_guided_clips`], past its 1 MB for other signed requests. A
+/// 30 s clip at 720p is a few MB even of a busy screen.
+pub const CLIP_BODY_MAX: usize = 32 << 20;
+
 /// `POST` a [`GuidedClipsNote`]: the machine holding the recording couldn't
 /// make clips, and why, for the card to say (Arugula #2244). As
 /// [`agent_room_guided_clips`].

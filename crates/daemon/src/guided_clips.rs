@@ -34,7 +34,8 @@ use std::{
 use arugula_control_wire::{
     forge::{GuidedRecordAsk, OpAnswer},
     guided::{
-        GuidedClipQuery, GuidedClipsNote, GuidedClipsWanted, agent_room_guided_clips, agent_room_guided_clips_note,
+        CLIP_BODY_MAX, GuidedClipQuery, GuidedClipsNote, GuidedClipsWanted, agent_room_guided_clips,
+        agent_room_guided_clips_note,
     },
     guided_card::clip_span,
 };
@@ -283,6 +284,10 @@ async fn send(
     q.part = "video".into();
     q.still = f["id"].as_str().map(str::to_owned);
     let bytes = std::fs::read(&clip).map_err(|e| e.to_string())?;
+    if bytes.len() > CLIP_BODY_MAX {
+        let mb = bytes.len() >> 20;
+        return Err(format!("its clip is {mb} MB, past the {} MB control takes", CLIP_BODY_MAX >> 20));
+    }
     control.cloud_bytes(Method::POST, &format!("{path}?{}", query(&q)), bytes).await.map_err(|e| e.to_string())?;
     Ok(())
 }
