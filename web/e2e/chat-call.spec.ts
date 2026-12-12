@@ -1039,6 +1039,8 @@ test("a guided session with a character on the call: Hold to note, by pointer or
   await pane.locator("[data-guided-note]").pressSequentially("no");
   await expect(pane.locator("[data-guided-note]")).toHaveValue("no");
   await expect(hold).toHaveAttribute("data-guided-hold-note", "up");
+  // Long enough for a stray packet to have reached the worker.
+  await sam.waitForTimeout(1_000);
   expect(await heard("notes")).toHaveLength(4);
   expect(await heard("asks")).toEqual([]);
 
