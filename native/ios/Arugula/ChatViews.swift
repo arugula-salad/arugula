@@ -252,9 +252,7 @@ struct ChatRoomView: View {
                         if i == 0 || !Calendar.current.isDate(shown[i - 1].date, inSameDayAs: m.date) {
                             DayRule(date: m.date)
                         }
-                        MessageView(message: m, continues: i > 0 && continues(shown[i - 1], m), card: m.isProposal ? AnyView(ProposalCardView(control: control, room: room, message: m)) : nil, under: asks[m.seq].map { cards in
-                            AnyView(ForEach(cards, id: \.url) { AskCardView(control: control, card: $0, again: loadAsks) })
-                        })
+                        row(m, continues: i > 0 && continues(shown[i - 1], m))
                             .id(m.seq)
                     }
                 }
@@ -266,6 +264,18 @@ struct ChatRoomView: View {
             .onChange(of: messages.last?.seq) { _, last in
                 if let last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
             }
+        }
+    }
+
+    /// One message, or a call's item (Arugula #2251): its own row, not a
+    /// message from its author.
+    @ViewBuilder private func row(_ m: ChatMessage, continues: Bool) -> some View {
+        if m.isCallItem {
+            CallItemView(control: control, room: current, live: live, call: call, message: m, inThread: thread == m.seq)
+        } else {
+            MessageView(message: m, continues: continues, card: m.isProposal ? AnyView(ProposalCardView(control: control, room: room, message: m)) : nil, under: asks[m.seq].map { cards in
+                AnyView(ForEach(cards, id: \.url) { AskCardView(control: control, card: $0, again: loadAsks) })
+            })
         }
     }
 
@@ -323,7 +333,7 @@ struct ChatRoomView: View {
     /// The same person (or agent) again within five minutes, on the same day:
     /// no avatar, name and time over it.
     private func continues(_ a: ChatMessage, _ b: ChatMessage) -> Bool {
-        a.from == b.from && a.author == b.author && b.at - a.at < 5 * 60 * 1000
+        !a.isCallItem && a.from == b.from && a.author == b.author && b.at - a.at < 5 * 60 * 1000
             && Calendar.current.isDate(a.date, inSameDayAs: b.date)
     }
 
