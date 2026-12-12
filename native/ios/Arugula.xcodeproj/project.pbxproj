@@ -212,6 +212,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Arugula;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Arugula's calls are voice only. It never turns on the camera.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Arugula uses the microphone when you talk on a call, such as to your chief of staff.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -232,6 +233,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Arugula;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Arugula's calls are voice only. It never turns on the camera.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Arugula uses the microphone when you talk on a call, such as to your chief of staff.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

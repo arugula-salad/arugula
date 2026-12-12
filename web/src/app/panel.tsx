@@ -76,7 +76,7 @@ import { session } from "../platform/session";
 import { isStaffRoom } from "../shared/chat/agent-rooms";
 import { boot } from "./machine-page";
 import { paneOwner, receiptOf, sessionName, yours } from "./needs";
-import { StaffMove, StaffStart, useStaffRestart, useStaffVoice, type WorkspaceOf } from "./panel-staff";
+import { StaffMove, StaffStart, useStaffGrants, useStaffRestart, useStaffVoice, type WorkspaceOf } from "./panel-staff";
 import type { AppSession } from "./session";
 import { NeedsYou } from "./needs-list";
 
@@ -359,6 +359,7 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
   const runs = on && r?.project && (at.state === "awake" || at.state === "idle" || at.state === "unknown") ? at.machine : undefined;
   const restart = useStaffRestart(project, fleet, hostedIn, runs);
   const voice = useStaffVoice(project);
+  const grants = useStaffGrants(project, fleet, hostedIn, runs);
   if (!on) return { shown: { head, body: null }, room: null };
   if (!r) {
     // A personal project's home is the reader's own, and needs no team's
@@ -379,13 +380,14 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
   const lede =
     (at.state === "asleep" || at.state === "none") && r.project ? (
       <StaffMove key={at.state === "asleep" ? at.machine : ""} project={r.project} fleet={fleet} hostedIn={hostedIn} workspaceOf={workspaceOf} asleepOn={at.state === "asleep" ? at.machine : undefined} />
-    ) : restart.card || voice.card ? (
+    ) : restart.card || voice.card || grants.card ? (
       <>
         {restart.card}
         {voice.card}
+        {grants.card}
       </>
     ) : null;
-  const more = [restart.item, voice.item].filter((i): i is MenuItem => !!i);
+  const more = [restart.item, voice.item, grants.item].filter((i): i is MenuItem => !!i);
   const terminal = term && view === "terminal";
   return {
     room: r,

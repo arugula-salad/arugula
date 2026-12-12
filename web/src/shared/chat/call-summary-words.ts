@@ -2,7 +2,8 @@
 // and its receipts, apart from the card (`./call-summary`) so the node
 // tests read them.
 
-import type { CallMade, CallProject, CallProposal, ChatCallSummary, ChatRoom } from "../proto";
+import type { CallMade, CallProject, CallProposal, ChatCall, ChatCallSummary, ChatRoom, ChatRoomCall } from "../proto";
+import { onCallWho } from "./call-people.ts";
 
 /** How long the call ran, in words: "under a minute", "14 min", "1 h 5 min". */
 export function callLength(s: Pick<ChatCallSummary, "started_at" | "ended_at">): string {
@@ -80,4 +81,22 @@ export function proposalMeta(p: Pick<CallProposal, "kind" | "who">): string {
 export function pointLinkWords(section: "decided" | "questions", a: Pick<CallMade, "kind">): string {
   if (section === "decided") return "";
   return a.kind === "ask" ? "asked on: " : "answered: ";
+}
+
+/** Whether a call's item (Arugula #2219) is of a call still on. */
+export function callItemOn(c: Pick<ChatCall, "ended_at">): boolean {
+  return c.ended_at == null;
+}
+
+/** A call's item's line (Arugula #2219), after its mark and word (live
+ * or ended): "Call · Ada, Sam and 2 more" while it's on, by who's on it
+ * now (the room's word, `now`; who was on it when the room has nobody);
+ * "Call · 14 min · Ada and Sam" once it ended, by everyone who was. Names
+ * as the room's strip and row say them (`onCallWho`, Arugula #2216). */
+export function callItemHeading(c: ChatCall, now?: ChatRoomCall): string {
+  const was = { people: c.people, names: c.people };
+  const on = callItemOn(c);
+  const { on: n, who } = onCallWho(on && now && onCallWho(now).on > 0 ? now : was);
+  const parts = on ? ["Call"] : ["Call", callLength({ started_at: c.started_at, ended_at: c.ended_at ?? c.started_at })];
+  return [...parts, n > 0 ? who : ""].filter(Boolean).join(" · ");
 }

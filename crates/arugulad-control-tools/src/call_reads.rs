@@ -14,12 +14,15 @@
 //!   joined, its notes, a board, an issue or PR (with its checks), a thread
 //!   and a Doc. Nothing here writes.
 //! - **A Doc by its id or title** (#2147): the call's board's Docs, as
-//!   its pack names them, are read in the board's project. An id that's
-//!   only `pdc_` is refused before anything is read.
-//! - **Never a whole large Doc** (#2154): one that doesn't fit the budget
-//!   is answered with its outline (its sections' ids and headings) and the
-//!   passages that best match the `question`, and the talker can read one
-//!   `section` next ([`doc_text`]).
+//!   its pack names them, are read in the board's project. A staff room
+//!   has no board (#2237): its Docs are the zone's projects', its own
+//!   project's first. An id that's only `pdc_` is refused before anything
+//!   is read.
+//! - **A short Doc whole, never a whole large one** (#2154): one that fits
+//!   [`DOC_WHOLE_MAX_TOKENS`] comes whole; a bigger one is answered with its
+//!   outline (its sections' ids and headings) and the passages that best
+//!   match the `question`, and the talker can read one `section` next
+//!   ([`doc_text`]). The answer says which it was ([`Shape`]).
 //! - **In its zone:** a project, room or Doc outside the character's zone
 //!   is refused here before it's read, as the pack does.
 //! - **Short:** one read at a time per call, each answered within
@@ -46,7 +49,7 @@ use arugula_control_wire::{
     chat::{AgentMessages, AgentRoom, ChatKind, agent_messages},
     events::{AGENT_DIGEST, Digest, SCOPE_ZONE},
     issues::{Issue, agent_issue, agent_project_issue},
-    project_docs::{DocView, Section, agent_project_doc},
+    project_docs::{DocList, DocView, Section, agent_project_doc, agent_project_docs},
     projects::{ForgeChecks, ForgeItem, ForgeItems},
 };
 use arugulad_base::acting::as_character;
@@ -64,6 +67,11 @@ use crate::{
 /// The most one read's answer may be, in [`tokens`]: about a minute of
 /// speech's worth of facts, which keeps the talker's next turn quick.
 pub const READ_MAX_TOKENS: u32 = 800;
+
+/// The most a Doc read whole may be, in [`tokens`] (#2237): a stand-up of
+/// about 5 KB, so a short Doc is never cut to its outline, which the talker
+/// can't follow with another read on the same turn.
+pub const DOC_WHOLE_MAX_TOKENS: u32 = 1600;
 
 /// How long a read may take before it's given up and the talker leaves the
 /// question to the thread.
@@ -198,6 +206,21 @@ pub struct ReadDone {
     /// A read refused as private (#2063): the room's kind, never the room.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private: Option<Private>,
+    /// A Doc's read (#2237): whole, or only part of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<Shape>,
+}
+
+/// What a Doc's read gave (#2237), for the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shape {
+    /// The Doc, whole.
+    Whole,
+    /// Its outline, with the passages that match, if any.
+    Outline,
+    /// One section, whole or the part that matches.
+    Section,
 }
 
 /// A room a call's read never reads, unless it's the call's own (#2063).
@@ -243,7 +266,7 @@ impl From<String> for Refused {
 pub const READ_DONE: &str = "talker.read.done";
 
 impl ReadDone {
-    fn ok(id: &str, text: String) -> Self {
+    fn ok(id: &str, text: String, shape: Option<Shape>) -> Self {
         Self {
             kind: READ_DONE.into(),
             id: id.to_owned(),
@@ -252,6 +275,7 @@ impl ReadDone {
             text: Some(text),
             error: None,
             private: None,
+            shape,
         }
     }
 
@@ -265,6 +289,7 @@ impl ReadDone {
             tokens: None,
             error: Some(why),
             private: None,
+            shape: None,
         }
     }
 
@@ -314,38 +339,45 @@ impl Talker {
         }
         let _busy = Busy(&self.busy);
         match tokio::time::timeout(self.timeout, self.read(r, &ask, now)).await {
-            Ok(Ok(text)) => ReadDone::ok(&ask.id, cut(text)),
+            Ok(Ok((text, shape))) => {
+                let max = if shape == Some(Shape::Whole) { DOC_WHOLE_MAX_TOKENS } else { READ_MAX_TOKENS };
+                ReadDone::ok(&ask.id, cut(text, max), shape)
+            }
             Ok(Err(Refused::Failed(why))) => ReadDone::failed(&ask.id, why),
             Ok(Err(Refused::Private(kind))) => ReadDone::private(&ask.id, kind),
             Err(_) => ReadDone::failed(&ask.id, format!("it took more than {} ms", self.timeout.as_millis())),
         }
     }
 
-    /// The read `ask` names, as text.
-    async fn read(&self, r: &dyn Reads, ask: &ReadAsk, now: u64) -> Result<String, Refused> {
+    /// The read `ask` names, as text, and a Doc's [`Shape`].
+    async fn read(&self, r: &dyn Reads, ask: &ReadAsk, now: u64) -> Result<(String, Option<Shape>), Refused> {
         let arg = |k: &str| ask.args.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
         let need = |k: &str| arg(k).ok_or_else(|| format!("{} needs {k}", ask.tool));
-        Ok(match ask.tool.as_str() {
-            "digest_since_join" => self.digest(r, now).await?,
-            "notes" => {
-                let zone = self.zone(r).await?;
-                notes(&read_notes(r, &self.ask, &zone).await, NOTES_BUDGETS).0
-            }
-            "board_read" => {
-                let board = arg("board").or(self.ask.board.as_deref());
-                self.board(r, board.ok_or_else(|| format!("{} needs board", ask.tool))?).await?
-            }
-            "forge_read" => self.item(r, need("item")?).await?,
-            "read_thread" => {
-                let room = arg("room").unwrap_or(&self.ask.room);
-                return self.thread(r, room, ask.args.get("thread").and_then(Value::as_i64), now).await;
-            }
-            "doc_read" => {
-                let d = self.doc(r, need("doc")?, arg("project")).await?;
-                doc_text(&d, arg("question"), arg("section"))?
-            }
-            other => return Err(format!("no read {other}: the talker reads only {}", names()).into()),
-        })
+        Ok((
+            match ask.tool.as_str() {
+                "digest_since_join" => self.digest(r, now).await?,
+                "notes" => {
+                    let zone = self.zone(r).await?;
+                    notes(&read_notes(r, &self.ask, &zone).await, NOTES_BUDGETS).0
+                }
+                "board_read" => {
+                    let board = arg("board").or(self.ask.board.as_deref());
+                    self.board(r, board.ok_or_else(|| format!("{} needs board", ask.tool))?).await?
+                }
+                "forge_read" => self.item(r, need("item")?).await?,
+                "read_thread" => {
+                    let room = arg("room").unwrap_or(&self.ask.room);
+                    self.thread(r, room, ask.args.get("thread").and_then(Value::as_i64), now).await?
+                }
+                "doc_read" => {
+                    let d = self.doc(r, need("doc")?, arg("project")).await?;
+                    let (text, shape) = doc_text(&d, arg("question"), arg("section"))?;
+                    return Ok((text, Some(shape)));
+                }
+                other => return Err(format!("no read {other}: the talker reads only {}", names()).into()),
+            },
+            None,
+        ))
     }
 
     /// The zone's projects: from the digest, read once.
@@ -472,8 +504,9 @@ impl Talker {
         Ok(thread(Some(&m), now, what, READ_MAX_TOKENS, READ_LINE_MAX).0)
     }
 
-    /// A Doc by its id, or by its title among the call's board's. Its
-    /// project is the one given, else the call's (its board's, or its
+    /// A Doc by its id, or by its title among the call's Docs: its board's,
+    /// or a staff room's zone's (#2237). Its project is the one given, else
+    /// the one it was found in, else the call's (its board's, or its
     /// room's), else the character's.
     async fn doc(&self, r: &dyn Reads, doc: &str, project: Option<&str>) -> Result<DocView, String> {
         let id = match doc.strip_prefix("pdc_") {
@@ -488,49 +521,96 @@ impl Talker {
             (Some(id), Some(p)) => (id.to_owned(), p.to_owned()),
             (Some(id), None) => {
                 let call = self.call_docs(r).await?;
-                let p = call.project.unwrap_or_else(|| self.ask.project.clone());
-                (id.to_owned(), p)
+                match call.docs.iter().find(|d| d.id == id) {
+                    Some(d) => (d.id.clone(), d.project.clone()),
+                    None => (id.to_owned(), call.project.unwrap_or_else(|| self.ask.project.clone())),
+                }
             }
             (None, _) => {
                 let call = self.call_docs(r).await?;
                 let want = doc.to_lowercase();
-                let found = call.docs.iter().find(|(t, _)| t.to_lowercase() == want);
-                let found = found.or_else(|| call.docs.iter().find(|(t, _)| t.to_lowercase().contains(&want)));
-                let (_, id) = found.ok_or_else(|| format!("no Doc called {doc} on this call's board"))?;
-                (id.clone(), call.project.unwrap_or_else(|| self.ask.project.clone()))
+                let found = call.docs.iter().find(|d| d.title.to_lowercase() == want);
+                let found = found.or_else(|| call.docs.iter().find(|d| d.title.to_lowercase().contains(&want)));
+                let d = found.ok_or_else(|| format!("no Doc called {doc} {}", call.place))?;
+                (d.id.clone(), d.project.clone())
             }
         };
         self.in_zone(r, &project, &format!("project {project}")).await?;
         get(r, &agent_project_doc(&project, &id)).await
     }
 
-    /// The call's project and its board's Docs (#2147), read at each Doc
-    /// read, so one linked during the call is found.
+    /// The call's project and its Docs, read at each Doc read, so one
+    /// linked or written during the call is found: its board's (#2147), or
+    /// in a staff room, which has no board, the zone's projects' (#2237).
     async fn call_docs(&self, r: &dyn Reads) -> Result<CallDocs, String> {
+        const BOARD: &str = "on this call's board";
         let room = &self.ask.room;
         let (board, project) = if room.starts_with("brd_") {
             (Some(room.clone()), None)
         } else {
             let m: AgentMessages = get(r, &format!("{}?limit=1", agent_messages(room))).await?;
+            if m.room.staff && m.room.target.is_none() {
+                return self.zone_docs(r, &m.room).await;
+            }
             let board = m.room.target.filter(|t| t.starts_with("brd_"));
             (board, m.room.project.filter(|p| p != PERSONAL_HOME))
         };
-        let Some(board) = board else { return Ok(CallDocs { project, docs: vec![] }) };
+        let Some(board) = board else { return Ok(CallDocs { project, docs: vec![], place: BOARD }) };
         let b: BoardView = get(r, &agent_board(&board)).await?;
         // Only a board of the room's own project (#2063): its Docs are its
         // project's, and a title is never looked for anywhere else.
         if project.as_ref().is_some_and(|p| *p != b.board.project) {
-            return Ok(CallDocs { project, docs: vec![] });
+            return Ok(CallDocs { project, docs: vec![], place: BOARD });
         }
-        let docs = board_docs(&b).into_iter().map(|(t, id)| (t.to_owned(), id.to_owned())).collect();
-        Ok(CallDocs { project: Some(b.board.project), docs })
+        let docs = board_docs(&b)
+            .into_iter()
+            .map(|(t, id)| CallDoc { title: t.to_owned(), id: id.to_owned(), project: b.board.project.clone() })
+            .collect();
+        Ok(CallDocs { project: Some(b.board.project), docs, place: BOARD })
+    }
+
+    /// A staff room's Docs (#2237): those of the zone's projects, as its
+    /// pack reads them, the room's own project's first. The room is in the
+    /// zone as [`room_in_zone`] says (a personal home, its owner's alone),
+    /// or none is read.
+    async fn zone_docs(&self, r: &dyn Reads, room: &AgentRoom) -> Result<CallDocs, String> {
+        let zone = self.zone(r).await?;
+        if !room_in_zone(room, &self.ask.zone, &zone, &self.ask.owner) {
+            return Err(format!("room {} isn't in this character's zone", room.id));
+        }
+        let own = room.project.clone().filter(|p| zone.contains(p)).unwrap_or_else(|| self.ask.project.clone());
+        let mut order: Vec<&String> = zone.iter().filter(|p| **p == own).collect();
+        order.extend(zone.iter().filter(|p| **p != own));
+        let lists = futures_util::future::join_all(order.iter().map(|p| async move {
+            let path = agent_project_docs(p);
+            get::<DocList>(r, &path).await
+        }))
+        .await;
+        // A project whose Docs can't be read is left out; the rest are kept.
+        let docs = order
+            .iter()
+            .zip(lists)
+            .filter_map(|(p, l)| l.ok().map(|l| (p, l)))
+            .flat_map(|(p, l)| {
+                l.docs.into_iter().map(move |d| CallDoc { title: d.title, id: d.id, project: (*p).clone() })
+            })
+            .collect();
+        Ok(CallDocs { project: Some(own), docs, place: "in this character's zone" })
     }
 }
 
-/// The call's project, and its board's Docs: title and id.
+/// The call's project, its Docs, and where they were looked for.
 struct CallDocs {
     project: Option<String>,
-    docs: Vec<(String, String)>,
+    docs: Vec<CallDoc>,
+    place: &'static str,
+}
+
+/// One of the call's Docs: its title, id and project.
+struct CallDoc {
+    title: String,
+    id: String,
+    project: String,
 }
 
 /// The read names, for a refusal.
@@ -590,28 +670,30 @@ const PASSAGE_MAX_TOKENS: u32 = 160;
 /// The most a big Doc's outline takes of a read, in [`tokens`].
 const OUTLINE_MAX_TOKENS: u32 = 220;
 
-/// A Doc as markdown, without a session's `Place` sections, in
-/// [`READ_MAX_TOKENS`] (#2154): whole when it fits; else its outline and
-/// the passages that best match `question`, in the Doc's order (its outline
-/// alone when nothing matches). `section` (an id or a heading) reads that
-/// section alone, the same way, from its start when nothing matches.
-fn doc_text(d: &DocView, question: Option<&str>, section: Option<&str>) -> Result<String, String> {
+/// A Doc as markdown, without a session's `Place` sections (#2154): whole
+/// when it fits [`DOC_WHOLE_MAX_TOKENS`] (#2237); else, in
+/// [`READ_MAX_TOKENS`], its outline and the passages that best match
+/// `question`, in the Doc's order; when nothing matches, its outline and its
+/// opening, never the outline alone: the talker makes one read a turn, so
+/// it can't read a section next (#2237), and what's asked of a stand-up is
+/// mostly near its top. `section` (an id or a heading) reads that section
+/// alone, the same way, from its start when nothing matches.
+fn doc_text(d: &DocView, question: Option<&str>, section: Option<&str>) -> Result<(String, Shape), String> {
     let title = one_line(&d.doc.title);
     let sections: Vec<&Section> = d.sections.iter().filter(|s| !is_place(&s.heading)).collect();
     let Some(want) = section else {
         let whole = whole(&title, &sections);
-        if tokens(&whole) <= READ_MAX_TOKENS {
-            return Ok(whole);
+        if tokens(&whole) <= DOC_WHOLE_MAX_TOKENS {
+            return Ok((whole, Shape::Whole));
         }
         let head = format!("## Doc: {title}\n{}", outline(&sections, OUTLINE_MAX_TOKENS));
         let more = "Only part of it: read a section by its id for the rest.";
-        // Nothing in it matches: its outline alone, so the talker asks for
-        // a section rather than guess from the opening.
-        return Ok(passages(&head, &sections, question, more, false).unwrap_or_else(|| {
-            let ask = "Nothing in it matches the question: read a section by its id.";
-            let budget = READ_MAX_TOKENS - tokens(&title) - tokens(ask) - 8;
-            format!("## Doc: {title}\n{}\n{ask}\n", outline(&sections, budget))
-        }));
+        let text = passages(&head, &sections, question, more, false).unwrap_or_else(|| {
+            let more =
+                "Nothing in it matched the question: this is its opening. Read a section by its id for the rest.";
+            passages(&head, &sections, None, more, true).unwrap_or(head)
+        });
+        return Ok((text, Shape::Outline));
     };
     let want = want.to_lowercase();
     let found = sections.iter().find(|s| s.id.to_lowercase() == want || one_line(&s.heading).to_lowercase() == want);
@@ -623,10 +705,10 @@ fn doc_text(d: &DocView, question: Option<&str>, section: Option<&str>) -> Resul
     let head = format!("## Doc: {title}");
     let whole = whole_section(&head, s);
     if tokens(&whole) <= READ_MAX_TOKENS {
-        return Ok(whole);
+        return Ok((whole, Shape::Section));
     }
     let more = "Only part of this section: ask with a question for another part.";
-    Ok(passages(&head, &[s], question, more, true).unwrap_or_default())
+    Ok((passages(&head, &[s], question, more, true).unwrap_or_default(), Shape::Section))
 }
 
 /// `sections` whole, as the talker reads a small Doc.
@@ -740,19 +822,23 @@ fn words(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// `question`'s words that tell passages apart: without [`STOP`]'s, which
+/// are looked for as [`words`] makes them (`what's` is `what'`).
+fn terms(question: Option<&str>) -> Vec<String> {
+    let stop: Vec<String> = STOP.iter().flat_map(|w| words(w)).collect();
+    let mut t: Vec<String> = words(question.unwrap_or("")).into_iter().filter(|w| !stop.contains(w)).collect();
+    t.sort();
+    t.dedup();
+    t
+}
+
 /// `head`, then the passages of `sections` that best match `question`, in
 /// [`READ_MAX_TOKENS`], in the Doc's order; and `more` when any is left out.
 /// When none matches: the opening ones if `opening`, else None. Scored
 /// here by the words they share, never by a model: a read must be quick.
 fn passages(head: &str, sections: &[&Section], question: Option<&str>, more: &str, opening: bool) -> Option<String> {
     let all: Vec<Passage> = sections.iter().enumerate().flat_map(|(n, s)| split(n, s)).collect();
-    let terms: Vec<String> = {
-        let mut t: Vec<String> =
-            words(question.unwrap_or("")).into_iter().filter(|w| !STOP.contains(&w.as_str())).collect();
-        t.sort();
-        t.dedup();
-        t
-    };
+    let terms = terms(question);
     // Each term counts for how rare it is in the Doc, twice in a heading.
     let texts: Vec<(Vec<String>, Vec<String>)> = all
         .iter()
@@ -785,7 +871,8 @@ fn passages(head: &str, sections: &[&Section], question: Option<&str>, more: &st
     };
     let mut order: Vec<(usize, f64)> = (0..all.len()).map(|i| (i, score(i))).filter(|(_, s)| *s > 0.0).collect();
     order.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-    if order.is_empty() {
+    let matched = !order.is_empty();
+    if !matched {
         // Nothing matches, or nothing was asked: its opening, if wanted.
         if !opening {
             return None;
@@ -810,6 +897,10 @@ fn passages(head: &str, sections: &[&Section], question: Option<&str>, more: &st
     };
     for &(i, _) in &order {
         keep(i, &mut kept);
+        // An opening runs on from the start, with no gap.
+        if !matched && !kept.contains(&i) {
+            break;
+        }
     }
     // Then what follows each, best first, as an answer may run on.
     for (i, _) in order {
@@ -856,13 +947,14 @@ fn is_place(heading: &str) -> bool {
     h.eq_ignore_ascii_case("place") || h.to_lowercase().starts_with("place ·")
 }
 
-/// `text`, at most [`READ_MAX_TOKENS`]: each part keeps to it, and this
-/// keeps the promise if one doesn't.
-fn cut(text: String) -> String {
-    if tokens(&text) <= READ_MAX_TOKENS {
+/// `text`, at most `max` [`tokens`] ([`READ_MAX_TOKENS`], or a whole Doc's
+/// [`DOC_WHOLE_MAX_TOKENS`]): each part keeps to it, and this keeps the
+/// promise if one doesn't.
+fn cut(text: String, max: u32) -> String {
+    if tokens(&text) <= max {
         return text;
     }
-    let keep = usize::try_from(READ_MAX_TOKENS * 7 / 2).unwrap_or(usize::MAX);
+    let keep = usize::try_from(max * 7 / 2).unwrap_or(usize::MAX);
     let mut t: String = text.chars().take(keep.saturating_sub(1)).collect();
     t.push('…');
     t

@@ -22,8 +22,9 @@ import {
   machinesOf,
   matrixOf,
   powersFor,
-  dmPowersMissing,
-  projectPowersMissing,
+  cosMissing,
+  cosNeeds,
+  needLabel,
   reaching,
   RUN_POWERS,
   SINGLE,
@@ -501,27 +502,27 @@ test("the Boards page names the machines whose agents can't see a project's boar
   assert.equal(blindLine(["a", "b", "c", "d"]), "Agents on a, b and 2 more can't see these boards.");
 });
 
-// Arugula #1341: what a machine is missing to lead your staff room, a DM:
-// threads.read and threads.post over your DMs, live, its own.
-test("a machine's missing DM powers are the DMs switch's it isn't given, live, over your DMs", () => {
-  const g = (power, more = {}) => ({ id: `g_${power}`, subject: { kind: "daemon", id: "m_geek", name: "geek" }, power, scope: { kind: "account", id: "acct_a" }, live: true, ...more });
-  assert.deepEqual(dmPowersMissing([], "m_geek"), ["threads.read", "threads.post"]);
-  assert.deepEqual(dmPowersMissing([g("threads.read"), g("threads.post")], "m_geek"), []);
-  // Over a project, revoked, or another machine's: still missing.
-  assert.deepEqual(dmPowersMissing([g("threads.read", { scope: { kind: "project", id: "prj_1" } }), g("threads.post", { live: false })], "m_geek"), ["threads.read", "threads.post"]);
-  assert.deepEqual(dmPowersMissing([g("threads.read")], "m_mini"), ["threads.read", "threads.post"]);
-  assert.deepEqual(dmPowersMissing([g("threads.post")], "m_geek"), ["threads.read"]);
-});
-
-// Arugula #1944: what a machine is missing to start a chief of staff in a
-// project: threads.read and threads.post over that project, live, its own;
-// never its writes.
-test("a machine's missing project powers are the conversation ones over that project, live", () => {
-  const g = (power, more = {}) => ({ id: `g_${power}`, subject: { kind: "daemon", id: "m_geek", name: "geek" }, power, scope: { kind: "project", id: "prj_1" }, live: true, ...more });
-  assert.deepEqual(projectPowersMissing([], "m_geek", "prj_1"), ["threads.read", "threads.post"]);
-  assert.deepEqual(projectPowersMissing([g("threads.read"), g("threads.post")], "m_geek", "prj_1"), []);
-  // Over the DMs, another project, revoked, or another machine's: still missing.
-  assert.deepEqual(projectPowersMissing([g("threads.read", { scope: { kind: "account", id: "acct_a" } }), g("threads.post", { scope: { kind: "project", id: "prj_2" } })], "m_geek", "prj_1"), ["threads.read", "threads.post"]);
-  assert.deepEqual(projectPowersMissing([g("threads.read", { live: false }), g("threads.post")], "m_mini", "prj_1"), ["threads.read", "threads.post"]);
-  assert.deepEqual(projectPowersMissing([g("threads.post")], "m_geek", "prj_1"), ["threads.read"]);
+// Arugula #1341, #1944, #2189: what the chief of staff's Start asks its
+// machine for: its template's grants over your DMs and the project, the
+// ones not live, its own; one switched off stays off unless it leads with it.
+test("the chief of staff needs its template's grants, and Start asks for the ones not given", () => {
+  const needs = (project, role) => cosNeeds(project, role).map((n) => `${n.scope.kind === "project" ? n.scope.id : "dms"}/${n.power}`);
+  assert.deepEqual(needs("prj_1"), ["dms/threads.read", "dms/threads.post", "prj_1/threads.read", "prj_1/threads.post", "prj_1/issues.write", "prj_1/docs.write", "prj_1/boards.read", "prj_1/boards.write"]);
+  assert.deepEqual(needs(""), ["dms/threads.read", "dms/threads.post"], "no project: the DMs' alone");
+  assert.ok(!needs("prj_1", "viewer").includes("prj_1/issues.write") && !needs("prj_1", "viewer").includes("prj_1/docs.write"), "never what a viewer's machine is refused");
+  const g = (power, scope, more = {}) => ({ id: `g_${power}_${scope.kind}`, subject: { kind: "daemon", id: "m_geek", name: "geek" }, power, scope, live: true, ...more });
+  const dms = { kind: "account", id: "acct_a" };
+  const here = { kind: "project", id: "prj_1" };
+  const missing = (grants, machine = "m_geek") => cosMissing(grants, machine, "prj_1").map((n) => `${n.scope.kind}/${n.power}`);
+  assert.equal(missing([]).length, 8, "nothing given: all of it, on one card");
+  const all = cosNeeds("prj_1").map((n) => g(n.power, n.scope.kind === "account" ? dms : here));
+  assert.deepEqual(missing(all), []);
+  assert.equal(missing(all, "m_mini").length, 8, "another machine's aren't its");
+  // Over another project, or the DMs' over a project: still missing.
+  assert.deepEqual(missing([...all.filter((x) => x.power !== "docs.write"), g("docs.write", { kind: "project", id: "prj_2" })]), ["project/docs.write"]);
+  // Switched off (revoked, none live): not asked again, unless it leads with it.
+  const off = all.map((x) => (x.power === "boards.write" || (x.power === "threads.post" && x.scope.kind === "account") ? { ...x, live: false, revoked_at: 5 } : x));
+  assert.deepEqual(missing(off), ["account/threads.post"]);
+  assert.equal(needLabel("boards.write", "Mods"), "Work on boards in Mods");
+  assert.equal(needLabel("threads.read", "your DMs"), "Read threads in your DMs");
 });

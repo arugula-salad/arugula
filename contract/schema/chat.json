@@ -985,6 +985,46 @@
       },
       "type": "object"
     },
+    "ChatCall": {
+      "description": "A call's item as a page draws it ([`ChatMessage::call`], Arugula\n#2219). Who's on it now is the room's ([`ChatRoom::call`]) while it's\non.",
+      "properties": {
+        "ended_at": {
+          "description": "When everyone had left it, in ms since the epoch. `None` while it's\non.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "people": {
+          "default": [],
+          "description": "Everyone who was on it, people then characters, by their names now,\neach once, in the order they first joined.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "started_at": {
+          "description": "When the first person joined it, in ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "summary": {
+          "description": "Its summary's number ([`SUMMARY_VIA`], in its thread), once it's\nposted: a proposal is made or dismissed through it.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "started_at"
+      ],
+      "type": "object"
+    },
     "ChatCallSummary": {
       "description": "A call's summary ([`SUMMARY_VIA`], Arugula #1923): `text` has the same\nas Markdown, for agents and anything that doesn't draw it.",
       "properties": {
@@ -1960,6 +2000,17 @@
         "author": {
           "description": "The author's account, and their name now. Both are empty for a\ndeleted account.",
           "type": "string"
+        },
+        "call": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A call's item ([`CALL_ITEM_VIA`], Arugula #2219): when it started,\nwhether it ended, who was on it and its summary's place. With its\nsummary, once there is one, in `summary`. `None` for any other\nmessage."
         },
         "deleted": {
           "description": "When it was deleted: its text, quote and pane are gone.",
