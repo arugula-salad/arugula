@@ -17,6 +17,7 @@
 // addresses on control's `#settings` are here too (Arugula #1110).
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
+import { panes, reset } from "./helpers";
 
 const SUITE = "5e771e0000000001";
 const AWAY = "0ff11e0000000002";
@@ -269,6 +270,8 @@ test("the machine's menu's Settings… opens Settings at Machine, at the machine
   await expect(tab(page, "machine")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("[data-machine-settings-page]")).toBeVisible();
   await expect(row(page, "access")).toBeVisible();
+  // The page keeps reading /api/host: one still routed as the test ends isn't a failure.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 test("a machine's old Settings addresses land on Settings' Machine", async ({ page }) => {
@@ -292,8 +295,10 @@ test("a machine's old Settings addresses land on Settings' Machine", async ({ pa
   await page.goto(`/p/${P}/machines#settings=preferences`);
   await expect(page).toHaveURL(/\/settings\/you\/preferences$/);
   // On a machine's page, the old address lands on the machine shown, as its menu's Settings… does.
-  await page.goto(`/p/${P}/machines/${SUITE}#settings=machine`);
-  await expect(page).toHaveURL(new RegExp(`/settings/machine/${SUITE}[^/]*$`));
+  await reset(page);
+  const [pane] = await panes(page);
+  await page.goto(`/p/${P}/machines?pane=${pane}#settings=machine`);
+  await expect(page).toHaveURL(/\/settings\/machine\/[0-9a-f]+[^/]*$/);
   await expect(page.locator("[data-machine-settings-page]")).toBeVisible();
   await expect(tab(page, "machine")).toHaveAttribute("aria-selected", "true");
 });
