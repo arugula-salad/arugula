@@ -52,8 +52,13 @@ found and says that (`Talker.look`), with a filler (`FILLER`) if the answer
 hasn't started within `FILLER_S`. It writes nothing: a request to act goes
 up as `talker.act` (#2006), with who said it as the transcript has them, and
 the daemon hands it to the character's session in the call's thread;
-`talker.act.done` says what to say now. One tool call a turn: any more
-aren't made. What it can't handle live (those, a read that didn't answer
+`talker.act.done` says what to say now. A request weighs what it would do
+first (`Talker.handing_off`, #2239): one that restarts or updates the
+talker's own machine or daemon would end the call, so it goes up
+`after_call`, for a card after it, and the call hears `NOT_DURING`; one
+that starts, stops or restarts anything else is said back (`SAY_BACK`)
+and goes up `confirmed` only on its asker's plain yes, so a vague "do it"
+is what it proposed. One tool call a turn: any more aren't made. What it can't handle live (those, a read that didn't answer
 it, a question its LLM says it'll put in the thread: `PROMISE`) it leaves
 to the session the same way (#2036): a `talker.act` with `later`, posted as
 "not handled live", and only then says `LATER` ("One sec."), or
@@ -177,6 +182,17 @@ NO_MODEL = "I can't think right now, my model isn't set up on this machine."
 GOODBYE = "Bye for now."
 # How long a goodbye its session asked for waits for a gap in the talk.
 GOODBYE_WAIT_S = 10.0
+# A hand-off that starts, stops or restarts something (#2239), said back
+# before it goes: what will happen, then this. Handed on only after a yes.
+SAY_BACK = "{effect} Say yes to go."
+# One with no words for what will happen: the request itself.
+SAY_BACK_ASKED = "To be sure: {request}."
+# A request to restart or update its own machine or its daemon, which ends
+# the call (#2239: on Dec 11, a stray "do it" restarted geek's mid-call):
+# never handed on to be done, but posted for a card after the call.
+NOT_DURING = "Not during the call: that restarts {machine} and would end it. I'll put it on a card for after."
+# How long a hand-off said back waits for its yes.
+CONFIRM_S = 60.0
 # Where it tells its owner's joins the call is over (#2230): their call
 # bar leaves it, as on Leave. Only a character's join is listened to.
 END_TOPIC = "call.end"
@@ -1212,6 +1228,80 @@ def unready(tools, name, args):
     return None
 
 
+# What a hand-off would do (#2239), from its request's first verb, past a
+# lead-in ("go ahead and restart…"): restart or update a machine
+# (`RESTARTS`), the talker's own when it names it or `OWN` does (`HERE`);
+# or start, stop or restart anything (`STARTS`).
+HERE = "here"
+STARTS = "starts"
+LEAD_IN = re.compile(
+    r"^(?:(?:please|can you|could you|would you|will you|go ahead and|just|now|then|and|so|ok|okay|yes|yeah|"
+    r"let's|lets|i want you to|you can)[\s,]+)+"
+)
+RESTARTS = re.compile(r"(?:restart|reboot|update|upgrade|reinstall|shut ?down|turn off|power off|stop|kill)\b")
+RUNS = re.compile(
+    r"(?:start|launch|run|deploy|release|ship|merge|close|cancel|pause|resume|wake|install|roll ?back|revert|"
+    r"spin up|kick off|fire up|put (?:an )?agents? on|get (?:an )?agents? on)\b"
+)
+OWN = re.compile(
+    r"\b(?:daemon|arugulad|arugula|yourself|this (?:machine|box|computer)|every machine|all (?:the |my |our )?machines|"
+    r"(?:the )?fleet|everything)\b"
+)
+# A machine named after "on" ("the daemon on jake-mini"): another's.
+ON = re.compile(r"\bon ([a-z0-9][a-z0-9-]*)")
+NOT_MACHINES = {"the", "this", "my", "our", "all", "every", "it", "that"}
+# A plain yes to a hand-off said back (`affirms`): only these words, one of
+# them a yes. "Do it if it's the last step" isn't one.
+YES = {"yes", "yeah", "yep", "yup", "ya", "sure", "ok", "okay", "alright", "go", "do", "confirm", "confirmed",
+       "correct", "absolutely", "definitely", "affirmative"}
+YES_TOO = {"ahead", "it", "for", "please", "right", "that's", "thats", "that", "sounds", "good", "fine", "great",
+           "perfect", "thanks", "thank", "you", "let's", "lets", "all", "one", "then"}
+
+
+def would_do(args, machine=""):
+    """What an `act` would do (#2239): `HERE`, restart or update the
+    talker's own machine (`machine`) or its daemon, which ends the call;
+    `STARTS`, start, stop or restart anything else; None, neither (record,
+    file, post). From its request's first verb, or the LLM's own
+    `this_call` and `effect`: either is enough."""
+    verb = LEAD_IN.sub("", str(args.get("request") or "").strip().lower())
+    machine = machine.strip().lower()
+    if args.get("this_call") in (True, "true") or (RESTARTS.match(verb) and ours(verb, machine)):
+        return HERE
+    if RESTARTS.match(verb) or RUNS.match(verb) or str(args.get("effect") or "").strip():
+        return STARTS
+    return None
+
+
+def ours(request, machine):
+    """Whether `request` names the talker's own machine, or its daemon or
+    every machine with no other machine named."""
+    if machine and re.search(rf"\b{re.escape(machine)}\b", request):
+        return True
+    elsewhere = [m for m in ON.findall(request) if m not in NOT_MACHINES and m != machine]
+    return OWN.search(request) is not None and not elsewhere
+
+
+def say_back(args):
+    """A hand-off said back (#2239): what will happen (the LLM's
+    `effect`), else what was asked, then `SAY_BACK`'s ask for a yes."""
+    effect = " ".join(str(args.get("effect") or "").split())
+    if not effect:
+        request = " ".join(str(args.get("request") or "").split()).rstrip(".!?")
+        effect = SAY_BACK_ASKED.format(request=request[:1].lower() + request[1:])
+    elif effect[-1] not in ".!?":
+        effect += "."
+    return SAY_BACK.format(effect=effect)
+
+
+def affirms(text, skip=()):
+    """Whether `text` is a plain yes (#2239): a few words, every one of them
+    `YES` or `YES_TOO` (names in `skip` aside), at least one `YES`, and no
+    question."""
+    w = [x for x in words(text) if x not in skip]
+    return bool(w) and not text.rstrip().endswith("?") and set(w) <= YES | YES_TOO and bool(YES & set(w))
+
+
 def parse_tool(line):
     """A `TOOL <name> <json>` line as a tool call, or None. Arguments that
     aren't JSON are the request's words."""
@@ -1913,6 +2003,9 @@ class Talker:
         # worker's, `on_leave(end)`), and its leaving once it's begun.
         self.on_leave = None
         self.departing = None
+        # Hand-offs said back, waiting for their asker's yes (#2239): by
+        # asker, the last one each.
+        self.proposals = {}
 
     # -- its own connection, to speak --
 
@@ -2435,6 +2528,8 @@ class Talker:
             moved = queued and any(not mine for mine, _ in self.talk[n + 1 :])
             if moved:
                 log(f"a turn that waited {self.now() - since:.1f} s while people talked on: answered short or not at all")
+            if await self.confirming(who, name, text):
+                return
             await self.reply(who, name, text, why, late=self.now() - since if moved else None)
 
     async def reply(self, who, name, text, why, late=None):
@@ -2455,7 +2550,7 @@ class Talker:
                 if call.get("tool") == ACT:
                     # The daemon's words, said as they are: its post keeps
                     # any promise in the words before it.
-                    turn.hand(*await self.handing(call.get("args") or {}))
+                    turn.hand(*await self.handing_off(call.get("args") or {}))
                 else:
                     # The read keeps a promise before it ("Let me find
                     # out."), and stands for a fact it had nothing for and
@@ -2735,11 +2830,57 @@ class Talker:
         to say now (`talker.act.done`)."""
         return (await self.handing(args, timeout, later))[0]
 
-    async def handing(self, args, timeout=ACT_WAIT_S, later=False, failed=ACT_FAILED):
+    async def handing_off(self, args):
+        """An `act` the LLM called, weighed by what it would do (`would_do`,
+        #2239), the one place a hand-off is: one that restarts or updates
+        this machine or its daemon ends the call, so it's posted for a card
+        after it (`after_call`) and `NOT_DURING` is said; one that starts,
+        stops or restarts anything else is said back (`say_back`) and kept
+        for its asker's yes (`confirming`); any other is handed on. What to
+        say now, and whether it went in."""
+        who, _, text = self.turn or ({}, "", "")
+        does = would_do(args, self.machine)
+        if does == HERE:
+            log("a hand-off that would end the call: posted for after it")
+            said, went = await self.handing(args, marks={"after_call": True})
+            return (NOT_DURING.format(machine=self.machine or "this machine") if went else said), went
+        if does == STARTS:
+            log("a hand-off that starts, stops or restarts something: said back first")
+            words_ = say_back(args)
+            self.proposals[who.get("id", "")] = {"args": args, "said": text, "back": words_, "at": self.now()}
+            return words_, False
+        return await self.handing(args)
+
+    async def confirming(self, who, name, text):
+        """A turn after a hand-off was said back (#2239): its asker's plain
+        yes (`affirms`) hands it on, marked `confirmed`, with no LLM call,
+        so a vague "do it" is what was proposed, never what was said last.
+        Any other turn of theirs drops it, as `CONFIRM_S` does; someone
+        else's leaves it waiting. Whether the turn was the yes. Its caller
+        holds `replying`."""
+        p = self.proposals.pop(who.get("id", ""), None)
+        if p is None:
+            return False
+        if self.now() - p["at"] > CONFIRM_S:
+            log("a hand-off said back got no yes in time: dropped")
+            return False
+        if not affirms(text, self.names_said()):
+            log("a hand-off said back, and no yes: dropped")
+            return False
+        log("a hand-off said back, and its yes: handed on")
+        self.window.add(self.label(who, name), text)
+        self.turn = (who, name, p["said"])
+        said, _ = await self.handing(p["args"], marks={"confirmed": True, "said_back": p["back"]})
+        await self.line(said)
+        self.gate.answered(who.get("id", ""))
+        return True
+
+    async def handing(self, args, timeout=ACT_WAIT_S, later=False, failed=ACT_FAILED, marks=None):
         """`act`, and whether the post went in: the session's answer is
         coming. One slow to post (#2129) says `LATER` and counts as gone in:
         it may well, and its answer is said when it comes; `failed` is said
-        at a gap only if it didn't (`Talker.late`)."""
+        at a gap only if it didn't (`Talker.late`). `marks`: more for the
+        daemon, as `handing_off` weighed it (#2239)."""
         who, name, text = self.turn or ({}, "", "")
         released = self.turn_released
         self.n_acts += 1
@@ -2757,6 +2898,7 @@ class Talker:
         }
         if later:
             ask["later"] = True
+        ask.update(marks or {})
         self.out(ask)
         # What its answer will be weighed against when it comes (#2218).
         n = len(self.talk) - 1 if self.turn_n is None else self.turn_n
@@ -3092,6 +3234,7 @@ def _tests():
     _split_tests()
     _one_on_one_tests()
     _end_tests()
+    _confirm_tests()
     _echo_tests()
     _barge_tests()
     _late_tests()
@@ -5130,6 +5273,142 @@ def _end_tests():
         await later
         await t.departing
         assert left == [False] and not room.local_participant.data
+
+    asyncio.run(run())
+
+
+def _confirm_tests():
+    """A hand-off weighed by what it would do (#2239): one that restarts or
+    updates the talker's own machine is posted for after the call and
+    refused live; one that starts, stops or restarts something is said
+    back and handed on only after its asker's plain yes."""
+    m = "geek"
+    for request, does in [
+        ("Update geek", HERE),
+        ("Go ahead and restart geek's daemon.", HERE),
+        ("Restart the daemon", HERE),
+        ("Update everything", HERE),
+        ("Upgrade all the machines", HERE),
+        ("Update arugula on jake-mini", STARTS),
+        ("Restart jake-mini", STARTS),
+        ("Start an agent on #2239", STARTS),
+        ("Please stop the agent on the pricing page", STARTS),
+        ("Merge the PR for #12", STARTS),
+        ("Record that we ship Thursday", None),
+        ("File an issue to update the docs on geek", None),
+        ("Note that the daemon restarted", None),
+    ]:
+        assert would_do({"request": request}, m) == does, (request, does)
+    assert would_do({"request": "Get it going", "effect": "That starts the release."}, m) == STARTS
+    assert would_do({"request": "Do the last step", "this_call": True}, m) == HERE
+    assert would_do({"request": "Restart the daemon"}, "") == HERE, "no name: its own daemon all the same"
+
+    for yes in ["Yes.", "Yeah, go ahead.", "Okay, do it.", "Do it.", "Yes please, Chief.", "Yep, sounds good.", "Go for it"]:
+        assert affirms(yes, {"chief"}), yes
+    for no in ["Do it if it's the last step.", "No.", "Okay, what's next?", "Wait.", "Yes, but not now.",
+               "Sounds good", "Thanks", "Do it?", ""]:
+        assert not affirms(no, {"chief"}), no
+
+    assert say_back({"request": "Start an agent on #2239", "effect": "That starts an agent on issue 2239"}) == (
+        "That starts an agent on issue 2239. Say yes to go."
+    )
+    assert say_back({"request": "Start an agent on #2239."}) == "To be sure: start an agent on #2239. Say yes to go."
+
+    class Acting(FakeLlm):
+        """Calls `act` with `args` on every turn."""
+
+        def __init__(self, args):
+            super().__init__()
+            self.args = args
+
+        async def stream(self, prompt, tools=None):
+            self.prompts.append(prompt)
+            yield {"tool": ACT, "args": dict(self.args), "id": "t_act"}
+
+    aaron = {"kind": "account", "id": "acc_a"}
+    jake = {"kind": "account", "id": "acc_j"}
+
+    async def run():
+        clock = [100.0]
+        up = []
+
+        def talker(args):
+            start = {"name": "Chief", "character": "chr_1", "owner": "acc_a", "machine": "geek", "tools": [{"name": ACT}]}
+            return Talker(start, Acting(args), None, up.append, now=lambda: clock[0])
+
+        def lines():
+            return [x["item"]["text"] for x in up if x.get("type") == "item"]
+
+        def acts():
+            return [x for x in up if x.get("type") == "talker.act"]
+
+        async def turn(t, who, name, text, say=LATER):
+            """`text` heard; a hand-off it makes is answered with `say`."""
+            n = len(acts())
+            task = asyncio.ensure_future(t.heard(who, name, text))
+            for _ in range(100):
+                await asyncio.sleep(0)
+                if len(acts()) > n:
+                    t.act_done({"type": "talker.act.done", "id": acts()[-1]["id"], "ok": True, "say": say, "seq": 7})
+                    break
+            await task
+            return acts()[n:]
+
+        # "Start an agent on #N": said back, and nothing handed on.
+        start = {"request": "Start an agent on #2239", "effect": "That starts an agent on issue 2239."}
+        t = talker(start)
+        assert await turn(t, aaron, "Aaron", "Chief, start an agent on 2239.") == []
+        assert lines()[-1] == "That starts an agent on issue 2239. Say yes to go.", lines()
+        # Someone else's yes isn't its asker's: it still waits.
+        asked = len(t.llm.prompts)
+        assert await turn(t, jake, "Jake", "Chief, yes.") == [] and "acc_a" in t.proposals
+        # Its asker's yes: handed on, confirmed, with no LLM call.
+        asked = len(t.llm.prompts)
+        sent = await turn(t, aaron, "Aaron", "Yes, do it.")
+        assert len(t.llm.prompts) == asked, "a yes needs no LLM"
+        assert len(sent) == 1 and sent[0]["confirmed"] is True and sent[0]["request"] == start["request"], sent
+        assert sent[0]["said"] == "Chief, start an agent on 2239." and sent[0]["said_back"].startswith("That starts"), sent
+        assert sent[0]["who"] == aaron and "after_call" not in sent[0], sent
+        assert lines()[-1] == LATER and "acc_a" not in t.proposals, lines()
+        assert t.window.lines[-2].endswith('"Yes, do it."'), t.window.lines
+
+        # Dec 11's "do it if it's the last step": no yes, so nothing goes;
+        # the turn is answered as any other (here, said back again).
+        t = talker(start)
+        await turn(t, aaron, "Aaron", "Chief, start an agent on 2239.")
+        asked = len(t.llm.prompts)
+        assert await turn(t, aaron, "Aaron", "Chief, do it if it's the last step.") == []
+        assert len(t.llm.prompts) == asked + 1 and lines()[-1].endswith("Say yes to go."), lines()
+
+        # A yes too late finds it gone.
+        t = talker(start)
+        await turn(t, aaron, "Aaron", "Chief, start an agent on 2239.")
+        clock[0] += CONFIRM_S + 1
+        asked = len(t.llm.prompts)
+        assert await turn(t, aaron, "Aaron", "Chief, yes.") == [] and len(t.llm.prompts) == asked + 1
+
+        # "Update geek", on geek: refused live, posted for after the call.
+        t = talker({"request": "Update geek"})
+        sent = await turn(t, aaron, "Aaron", "Chief, update geek.", say="One sec.")
+        assert len(sent) == 1 and sent[0]["after_call"] is True and "confirmed" not in sent[0], sent
+        assert lines()[-1] == NOT_DURING.format(machine="geek"), lines()
+        assert not t.proposals, "nothing waits for a yes"
+        # Not posted: never the refusal, which promises a card.
+        t = talker({"request": "Restart the daemon"})
+        n = len(acts())
+        task = asyncio.ensure_future(t.heard(aaron, "Aaron", "Chief, restart the daemon."))
+        for _ in range(100):
+            await asyncio.sleep(0)
+            if len(acts()) > n:
+                t.act_done({"type": "talker.act.done", "id": acts()[-1]["id"], "ok": False, "say": "", "error": "x"})
+                break
+        await task
+        assert lines()[-1] == ACT_FAILED, lines()
+
+        # Anything else goes as it always has.
+        t = talker({"request": "Record that we ship Thursday"})
+        sent = await turn(t, aaron, "Aaron", "Chief, record that we ship Thursday.")
+        assert len(sent) == 1 and not {"after_call", "confirmed"} & set(sent[0]) and lines()[-1] == LATER, sent
 
     asyncio.run(run())
 

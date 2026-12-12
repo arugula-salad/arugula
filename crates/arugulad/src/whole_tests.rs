@@ -141,7 +141,8 @@ fn every_tool_a_recipe_names_is_granted() {
 /// talker couldn't handle live, posted to the call's thread (#2036), which
 /// the call heard only "One sec." of (#2058), and all of its reply
 /// spoken, every option read out (#2126), one post per asking pane
-/// (#2167), and `leave_call` when the call asks to hang up (#2230).
+/// (#2167), `leave_call` when the call asks to hang up (#2230), and a
+/// request for after the call, never done during it (#2239).
 #[test]
 fn cos_prompt_is_unchanged() {
     use sha2::{Digest, Sha256};
@@ -149,7 +150,7 @@ fn cos_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("875364dea7f8cd458d179de83b9b7cebc4c84abb780b21f223e185d6e538fba3", 50330)
+        ("6b569df64bcb0a6a0618611bb4dcd5e8cc06327676a82cf74162a69876d033ea", 50868)
     );
     let cos = arugula_proto::characters::by_recipe(arugulad_base::mcp::registry::CHIEF_OF_STAFF);
     assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));
