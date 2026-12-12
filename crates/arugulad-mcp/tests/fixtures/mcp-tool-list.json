@@ -2748,7 +2748,7 @@
         "readOnlyHint": false,
         "title": "Run a guided session on a call"
       },
-      "description": "Run a guided session on a room's call in Arugula cloud, as your person's agent on this machine: a script someone runs through out loud (a user-acceptance checklist, an interview guide), with its steps, a clock that starts with it, each step passed, snagged, skipped or open, and a log of notes, snags, questions and answers, each at its time. Its steps come from a Doc's section: a table with a Do column and a You should see or Snag if column, else the section's list items. A room has one running at a time. room is a room's id, an issue's or board's id (its thread), or staff. Read needs your person's threads.read grant over the room; start and move need threads.post.\n- start {room, board?, continues?, doc?, findings_board?, findings_issue?, project?, runner?, section?, title?}: Start one on room's call from doc's section (its id, s2, or its heading), with who runs it (chief_of_staff, the default, or lead with its board) and where findings go (an issue and a board). Or continues: the next run of one that ended (gds_…), from its first step still open or skipped. Its clock starts now. Refused while the room has one running.\n- read {room, after?, id?}: The room's guided session (the running one, else the last): the current and next step with what you should see and what's a snag, each step's state, and the log's newest lines at their time on the clock. after: only the log after that seq.\n- move {op, room, from?, id?, next?, step?, text?}: Move the room's guided session on: next, back, go (to step), passed, snagged, skipped, reopen (a step, default the current one; with next: true, then the next step), note, question, answer (text, to a step, default the current one) or end. from (on next and back): only if that's the current step, so two of you saying next move it once.",
+      "description": "Run a guided session on a room's call in Arugula cloud, as your person's agent on this machine: a script someone runs through out loud (a user-acceptance checklist, an interview guide), with its steps, a clock that starts with it, each step passed, snagged, skipped or open, and a log of notes, snags, questions and answers, each at its time. Its steps come from a Doc's section: a table with a Do column and a You should see or Snag if column, else the section's list items. A room has one running at a time. room is a room's id, an issue's or board's id (its thread), or staff. Read needs your person's threads.read grant over the room; start and move need threads.post.\n- start {room, board?, continues?, doc?, findings_board?, findings_issue?, project?, runner?, section?, title?}: Start one on room's call from doc's section (its id, s2, or its heading), with who runs it (chief_of_staff, the default, or lead with its board) and where findings go (an issue and a board). Or continues: the next run of one that ended (gds_…), from its first step still open or skipped. Its clock starts now. Refused while the room has one running.\n- read {room, after?, id?}: The room's guided session (the running one, else the last): the current and next step with what you should see and what's a snag, each step's state, and the log's newest lines at their time on the clock. after: only the log after that seq.\n- move {op, room, from?, id?, next?, step?, text?}: Move the room's guided session on: next, back, go (to step), passed, snagged, skipped, reopen (a step, default the current one; with next: true, then the next step), note, question, answer (text, to a step, default the current one) or end. from (on next and back): only if that's the current step, so two of you saying next move it once.\n- prep {doc, section, project?}: Before start: the Prep table of doc's section (what to set up, Done when, Who), each yours or the tester's, with nothing started. Do yours, tell the tester what's left, and start when they're ready.",
       "inputSchema": {
         "$defs": {
           "MoveOp": {
@@ -2805,7 +2805,7 @@
           },
           "doc": {
             "default": null,
-            "description": "start: The Doc, pdc_…. Not with continues.",
+            "description": "start: The Doc, pdc_…. Not with continues. prep: The Doc, pdc_….",
             "type": [
               "string",
               "null"
@@ -2848,7 +2848,8 @@
             "enum": [
               "start",
               "read",
-              "move"
+              "move",
+              "prep"
             ],
             "type": "string"
           },
@@ -2863,7 +2864,7 @@
           },
           "project": {
             "default": null,
-            "description": "start: The Doc's project, prj_…. Default: the room's.",
+            "description": "start: The Doc's project, prj_…. Default: the room's. prep: The Doc's project, prj_…. Default: the current project.",
             "type": [
               "string",
               "null"
@@ -2886,7 +2887,7 @@
           },
           "section": {
             "default": null,
-            "description": "start: The Doc's section: its id (s2) or its heading.",
+            "description": "start, prep: The Doc's section: its id (s2) or its heading.",
             "type": [
               "string",
               "null"
