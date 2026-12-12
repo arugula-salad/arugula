@@ -146,3 +146,16 @@ export function statsLine(machines: number, cards: SessionCard[], asking: number
   if (asking) parts.push(`${asking} ${asking === 1 ? "needs" : "need"} you`);
   return parts.join(" · ");
 }
+
+/** Where New session can start: your machines that are on, and the
+ * project's Cloud workspaces you may work on (not as a viewer), a paused
+ * one too, since opening it wakes it (Arugula #2199). Never a teammate's
+ * machine, nor another project's workspace. */
+export function newSessionSpots(hosts: FleetHost[], o: { project: string; hosted: (id: string | undefined) => { project: string; role: string } | undefined }): FleetHost[] {
+  const on = (h: FleetHost) => (h.status ? h.status !== "offline" : h.state === "connected");
+  return hosts.filter((h) => {
+    if (!h.hosted) return !h.owner && on(h);
+    const w = o.hosted(h.id);
+    return !!w && w.project === o.project && w.role !== "viewer" && (h.state === "asleep" || on(h));
+  });
+}

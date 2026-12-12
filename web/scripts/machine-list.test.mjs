@@ -4,7 +4,7 @@
 // and the stats line. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { machineSections, pinnedCards, statsLine } from "../src/app/machine-list.ts";
+import { machineSections, newSessionSpots, pinnedCards, statsLine } from "../src/app/machine-list.ts";
 
 const site = { id: "p1", name: "Site" };
 const app = { id: "p2", name: "App" };
@@ -101,4 +101,27 @@ test("the stats line", () => {
   assert.equal(statsLine(1, machines[0].sessions, 1), "1 machine · 2 sessions · 3 panes · 1 needs you");
   assert.equal(statsLine(1, machines[0].sessions, 2), "1 machine · 2 sessions · 3 panes · 2 need you");
   assert.equal(statsLine(2, [], 0), "2 machines · 0 sessions · 0 panes");
+});
+
+test("New session offers the project's Cloud workspace, a paused one too, beside your machines (Arugula #2199)", () => {
+  const work = { dev0000: { project: "p1", role: "owner" }, other0000: { project: "p2", role: "owner" }, look0000: { project: "p1", role: "viewer" }, nap0000: { project: "p1", role: "editor" }, gone0000: { project: "p1", role: "owner" } };
+  const hosts = [
+    host("mini", [], { status: "online" }),
+    host("pal", [], { status: "online", owner: "pal" }),
+    host("dev", [], { hosted: true, status: "online" }),
+    host("other", [], { hosted: true, status: "online" }),
+    host("look", [], { hosted: true, status: "online" }),
+    host("nap", [], { hosted: true, status: "offline", state: "asleep" }),
+    host("gone", [], { hosted: true, status: "offline", state: "offline" }),
+  ];
+  const spots = newSessionSpots(hosts, { project: "p1", hosted: (id) => work[id] });
+  assert.deepEqual(
+    spots.map((h) => h.name),
+    ["mini", "dev", "nap"],
+  );
+});
+
+test("with only a Cloud workspace, New session is there", () => {
+  const spots = newSessionSpots([host("dev", [], { hosted: true, status: "online" })], { project: "p1", hosted: () => ({ project: "p1", role: "owner" }) });
+  assert.deepEqual(spots.map((h) => h.name), ["dev"]);
 });
