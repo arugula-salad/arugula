@@ -326,6 +326,33 @@ marks it `via` `talker:<chr_…>`, the character it speaks for. While the call i
 thread for the session's reply, to say it on the call
 (`crates/arugulad-control-tools/src/call_acts.rs`).
 
+### A guided session's screen recording
+
+When you say on the call bar that you're recording a guided session's
+screen on one of your machines (**Record…**, Arugula #2244), control asks
+that machine (`guided.record`), and it keeps a small job under its state
+directory (`guided-clips/`). Your recording stays on that machine. You make it
+with macOS's own screen recording (⌘⇧5), saved to `~/Movies/Arugula`.
+Arugula doesn't record the screen itself. Once the guided session ends,
+the machine looks for the recording that covers it in that folder, the
+screenshot folder and `~/Movies`, and cuts, with `ffmpeg` or macOS's own
+`avconvert` and `qlmanage`, for each snag and note:
+
+- **A clip:** from 20 s before to 10 s after, at most 1280 wide, H.264 with
+  no sound.
+- **A still:** one frame at the snag's or note's time.
+
+Only those go to **Arugula cloud**
+(`POST /api/daemon/chat/rooms/{room}/guided/{id}/clips`), signed by the
+machine. Control takes them only from the machine the guided session names
+as its recording's. They're kept as chat files, in a reply under the
+guided session's card in your staff room. Once a row is filed, they go in
+its issue's thread too, where the issue's readers see them, as any file
+there. If it finds no recording, or can't cut one, it sends a line saying
+why for the card
+(`POST …/clips/note`). The whole recording is never sent
+(`crates/daemon/src/guided_clips.rs`).
+
 ## Cloud workspaces
 
 ### From your machine

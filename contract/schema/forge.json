@@ -887,6 +887,20 @@
             "op"
           ],
           "type": "object"
+        },
+        {
+          "$ref": "#/$defs/GuidedRecordAsk",
+          "description": "A guided session's screen is being recorded on this machine\n(Arugula #2244): its person said so on the call bar. The daemon keeps\nthe job, and once the guided session has ended and the recording's\nfile is whole, it finds the file, cuts a clip and a still around each\nsnag and note, and sends them to control\n([`crate::guided::agent_room_guided_clips`]). It answers `done` once\nit has the job (control then marks the recording on the guided\nsession), `cant` with why when it can't cut clips here. Only a\ndaemon that listed it ([`GUIDED_OPS`]) is asked.",
+          "properties": {
+            "op": {
+              "const": "guided.record",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1202,6 +1216,36 @@
         "delegation",
         "running",
         "at"
+      ],
+      "type": "object"
+    },
+    "GuidedRecordAsk": {
+      "description": "`guided.record` (Arugula #2244): the guided session whose recording to\nwatch for.",
+      "properties": {
+        "at": {
+          "description": "When the person said the recording started, in ms since the epoch\n(control's): the recording's start until its file says otherwise.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "description": "Who said so: their account.",
+          "type": "string"
+        },
+        "room": {
+          "description": "The chat room whose call it's on.",
+          "type": "string"
+        },
+        "session": {
+          "description": "The guided session, `gds_…`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "room",
+        "session",
+        "at",
+        "by"
       ],
       "type": "object"
     },

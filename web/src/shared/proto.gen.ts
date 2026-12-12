@@ -4598,7 +4598,18 @@ recording?: boolean,
 /**
  * Once it was answered: the board its rows went on.
  */
-filed_on?: GuidedPlace, };
+filed_on?: GuidedPlace, 
+/**
+ * The recording's clips as they come from its machine (Arugula
+ * #2244), each by the log entry it's around ([`GuidedClip::seq`]),
+ * oldest entry first: a row's are its marks' ([`GuidedCard::clips_of`]).
+ */
+clips?: Array<GuidedClip>, 
+/**
+ * Why the recording's machine made no clips, as it said
+ * ([`crate::guided::GuidedClipsNote`]).
+ */
+clips_note?: string, };
 
 /**
  * A guided session's card, as its session names it.
@@ -4626,8 +4637,8 @@ rows: number,
 state: string, };
 
 /**
- * A clip of the recording around a row (Arugula #2244), made on the
- * machine that holds the recording.
+ * A clip of the recording around a snag or a note (Arugula #2244), made
+ * on the machine that holds the recording.
  */
 export type GuidedClip = { 
 /**
@@ -4639,13 +4650,22 @@ machine: string,
  */
 from_ms: number, to_ms: number, 
 /**
- * Where the clip is, once made: a link or a path on `machine`.
+ * Where the clip is, once made: its chat file's link on control
+ * (`/api/chat/rooms/…/files/…`, for the card's readers).
  */
 video?: string, 
 /**
- * A still frame at the row's time, as `video`.
+ * A still frame at the entry's time, as `video`.
  */
-still?: string, };
+still?: string, 
+/**
+ * The log entry it's around, by its `seq`.
+ */
+seq?: number, 
+/**
+ * The entry's time in the recording, in ms: where the still is.
+ */
+at_ms?: number, };
 
 /**
  * One line of a guided session's log.
@@ -4812,6 +4832,22 @@ export type GuidedQuery = {
 after?: number, };
 
 /**
+ * What [`chat_room_guided_record`] takes: the machine recording the
+ * screen, by id: one of the person's own.
+ */
+export type GuidedRecordStart = { machine: string, };
+
+/**
+ * A machine that can record a guided session's screen.
+ */
+export type GuidedRecorder = { id: string, name: string, };
+
+/**
+ * What [`chat_room_guided_record`] answers a `GET`.
+ */
+export type GuidedRecorders = { machines: Array<GuidedRecorder>, };
+
+/**
  * A screen recording made alongside a guided session.
  */
 export type GuidedRecording = { 
@@ -4859,7 +4895,9 @@ done_when: string,
  */
 marks: Array<GuidedMark>, 
 /**
- * A clip of the recording around it, with a still: Arugula #2244's.
+ * A clip of the recording around its first mark, with a still: the
+ * first of [`GuidedCard::clips_of`] it, as control last set it. Read
+ * the card's `clips` for all of a merged row's.
  */
 clip?: GuidedClip, 
 /**

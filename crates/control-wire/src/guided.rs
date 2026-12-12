@@ -20,6 +20,12 @@
 //! - **The log:** notes, snags, questions and answers, each with its time
 //!   and its step ([`GuidedEntry`]), oldest first, never rewritten.
 //!   Time spent on each step is read from its `moved` entries.
+//! - **Its recording** ([`GuidedRecording`], Arugula #2244): the screen
+//!   recorded on one of the person's machines, marked by them on the page
+//!   ([`chat_room_guided_record`]) or by an agent on that machine. Once it
+//!   ends, that machine cuts a clip and a still around each snag and note
+//!   ([`agent_room_guided_clips`]) for the card
+//!   ([`crate::guided_card::GuidedCard::clips`]).
 //! - **Who runs it** ([`GuidedRunner`]: the chief of staff, or a board's
 //!   lead) and **where findings go** ([`GuidedFindings`]: an issue and a
 //!   board).
@@ -72,6 +78,49 @@ pub fn agent_room_guided_one(room: &str, id: &str) -> String {
 /// character on the room's call.
 pub fn agent_room_guided_moves(room: &str, id: &str) -> String {
     format!("/api/daemon/chat/rooms/{room}/guided/{id}/moves")
+}
+
+/// `GET`: the person's machines that can record a guided session's screen
+/// now, [`GuidedRecorders`]: their own, on control's relay, that cut clips
+/// (`guided.record`).
+///
+/// `POST` a [`GuidedRecordStart`]: say the screen is being recorded for
+/// the guided session on one of the person's machines (Arugula #2244).
+/// Control asks that machine (`guided.record`,
+/// [`crate::forge::GuidedRecordAsk`]); once it has the job, control marks
+/// the recording ([`GuidedOp::Recording`], with no path: the machine finds
+/// the file) and answers [`GuidedMoved`]. 409 with why when the machine
+/// can't (it's offline, too old, or has nothing to cut clips with), and
+/// nothing is marked. Whoever may post in the room, on a running guided
+/// session, with a machine of their own.
+pub fn chat_room_guided_record(room: &str, id: &str) -> String {
+    format!("/api/chat/rooms/{room}/guided/{id}/record")
+}
+
+/// `GET`: what the machine holding the guided session's recording is to
+/// clip (Arugula #2244), [`GuidedClipsWanted`]: 409 [`RUNNING`] while it
+/// runs, and a moment after while control makes its card. The machine
+/// asks every so often from when it's told it's recording
+/// (`guided.record`) until it has sent every clip, so a restart, or being
+/// offline as it ends, loses none.
+///
+/// `POST` one part of a clip, its bytes as they are, with
+/// [`GuidedClipQuery`]: once it ended and has its card. The still
+/// first, answered its file ([`crate::chat::ChatFile`]); then the video,
+/// naming the still, answered the [`crate::guided_card::GuidedClip`] as the
+/// card now has it. Control keeps both as chat files in a reply under the
+/// card, and once the row is filed, in its issue's thread too. Only the
+/// machine [`GuidedRecording::machine`] names (403 otherwise); 409 while
+/// the guided session runs or has no card.
+pub fn agent_room_guided_clips(room: &str, id: &str) -> String {
+    format!("/api/daemon/chat/rooms/{room}/guided/{id}/clips")
+}
+
+/// `POST` a [`GuidedClipsNote`]: the machine holding the recording couldn't
+/// make clips, and why, for the card to say (Arugula #2244). As
+/// [`agent_room_guided_clips`].
+pub fn agent_room_guided_clips_note(room: &str, id: &str) -> String {
+    format!("/api/daemon/chat/rooms/{room}/guided/{id}/clips/note")
 }
 
 /// The most steps a guided session has.
@@ -324,6 +373,105 @@ pub struct GuidedRecording {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub path: Option<String>,
+}
+
+/// What [`chat_room_guided_record`] takes: the machine recording the
+/// screen, by id: one of the person's own.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedRecordStart {
+    pub machine: String,
+}
+
+/// What [`chat_room_guided_record`] answers a `GET`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedRecorders {
+    #[serde(default)]
+    pub machines: Vec<GuidedRecorder>,
+}
+
+/// A machine that can record a guided session's screen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedRecorder {
+    pub id: String,
+    pub name: String,
+}
+
+/// What [`agent_room_guided_clips`] takes with a part's bytes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedClipQuery {
+    /// The log entry it's around, by its `seq`: a snag or a note.
+    pub seq: u64,
+    /// `still` or `video`.
+    pub part: String,
+    /// Its span in the recording, in ms from the recording's start.
+    pub from_ms: u64,
+    pub to_ms: u64,
+    /// The entry's time in the recording, in ms: where the still is.
+    pub at_ms: u64,
+    /// When the recording really started, in ms since the epoch, as its
+    /// file says (its end less its length): the card's times are put right
+    /// by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub recording_at: Option<u64>,
+    /// With the video: the still's file, as its own upload answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub still: Option<String>,
+}
+
+/// What [`agent_room_guided_clips`] answers a `GET`: the snags and notes to
+/// clip, with when each was said, and those control has clips for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedClipsWanted {
+    /// The guided session's title, for the clips' file names.
+    pub title: String,
+    pub started_at: u64,
+    pub ended_at: u64,
+    /// The recording as marked: its machine, when it was said to start,
+    /// and its file when that's known.
+    pub recording: GuidedRecording,
+    /// Each snag and note the card proposes a row for, oldest first.
+    #[serde(default)]
+    pub entries: Vec<GuidedClipAt>,
+    /// The entries (their `seq`) control has a clip of already.
+    #[serde(default)]
+    pub done: Vec<u64>,
+    /// The machine said it couldn't make them ([`GuidedClipsNote`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub noted: bool,
+}
+
+/// A snag or note to clip, and when it was said.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedClipAt {
+    pub seq: u64,
+    /// In ms since the epoch.
+    pub at: u64,
+}
+
+/// What [`agent_room_guided_clips_note`] takes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedClipsNote {
+    /// Why there are no clips, in a line a person reads ("The recording is
+    /// on the Desktop, which Arugula can't read here…"). At most
+    /// [`ENTRY_TEXT_MAX`] characters.
+    pub note: String,
 }
 
 /// Who did something to a guided session.

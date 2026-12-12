@@ -182,7 +182,13 @@ When it ends, control raises one card for its runner (Arugula #2243): an
 approval card whose proposed rows become native issues on a board when it's
 approved ([crates/control-wire/src/guided_card.rs](../crates/control-wire/src/guided_card.rs)).
 A proposed row is only the card's until then: it isn't a board's row, and
-has no id of its own outside the card.
+has no id of its own outside the card. Its **clips** (Arugula #2244) come from
+the guided session's screen recording, which stays on the machine that
+recorded it. Each clip and its still is cut there around one snag or note,
+and is kept by that log entry (its `seq`), not by the row, so a row edited or merged on the card
+keeps its own. They're chat files: in a reply under the card in the staff
+room, and once the row is filed, again in its issue's thread. A native issue
+has no files of its own, only its thread's.
 
 ## What a project holds
 

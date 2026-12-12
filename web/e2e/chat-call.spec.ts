@@ -800,11 +800,12 @@ class GuidedControl {
     if (path === `/api/projects/${P}/docs`) return [200, { project: P, docs: [{ id: "pdc_kit", project: P, title: "Rehearsal kit", author: "acct_a" }], can_make: true }];
     if (path === `/api/projects/${P}/docs/pdc_kit`)
       return [200, { doc: { id: "pdc_kit", project: P, title: "Rehearsal kit", author: "acct_a" }, sections: [{ id: "s1", heading: "Why", intent: "", body: "", rev: 1 }, { id: "s2", heading: "Checklist", intent: "", body: "", rev: 1 }], assets: [] }];
-    const m = /^\/api\/chat\/rooms\/([^/]+)\/guided(?:\/([^/?]+))?(\/moves)?(?:\?after=(\d+))?$/.exec(path);
+    const m = /^\/api\/chat\/rooms\/([^/]+)\/guided(?:\/([^/?]+))?(\/moves|\/record)?(?:\?after=(\d+))?$/.exec(path);
     if (!m) return [404, { error: "not here" }];
     const [, room, id, moves, after] = m;
     if (method === "POST" && !id) return this.start(room!, body);
     if (!this.s || (id && id !== this.s.id)) return [404, { error: "this room has never had a guided session" }];
+    if (moves === "/record") return this.record(method, body);
     if (moves) return this.move(body);
     return [200, { ...this.s, log: this.s.log.filter((e: { seq: number }) => e.seq > Number(after ?? 0)) }];
   };
@@ -865,6 +866,18 @@ class GuidedControl {
     return [200, { session: { ...this.s, log: [] }, entries, ...(again ? { again: true } : {}) }];
   }
 
+  /** Its screen recording (Arugula #2244): the person's Macs that cut
+   * clips, and one picked, as control marks it once the Mac has the job. */
+  private record(method: string, body: any): [number, unknown] {
+    if (method === "GET") return [200, { machines: [{ id: "m_air", name: "jake-air" }] }];
+    if (body.machine !== "m_air") return [409, { error: "that machine isn't online" }];
+    this.s!.recording = { machine: body.machine, at: Date.now() };
+    const entries = [this.entry("recording", this.s!.current, "", { kind: "account", id: "acct_a", name: "Sam" })];
+    this.s!.rev++;
+    this.tell();
+    return [200, { session: { ...this.s, log: [] }, entries }];
+  }
+
   /** `ChatLive::Guided` to every page on the call. */
   tell() {
     const ev = { type: "guided", room: this.s!.room, id: this.s!.id, rev: this.s!.rev };
@@ -907,6 +920,14 @@ test("a guided session on the call: one starts it, both see the same step, and a
   await expect(pane(sam).locator("[data-guided-snag-if]")).toContainText("A sign-up wall.");
   await expect(pane(sam).locator("[data-guided-clock]")).toHaveText(/^\d+:\d\d$/);
   await expect(pane(jake).locator("[data-guided-current]")).toContainText("Step 1 of 4");
+
+  // Sam records the screen on a Mac (Arugula #2244): both see it marked.
+  await pane(sam).locator("[data-guided-record]").click();
+  await sam.locator('[data-guided-record-on="m_air"]').click();
+  await expect(pane(sam).locator("[data-guided-recording]")).toHaveText("● Recording on jake-air");
+  await expect(pane(jake).locator('[data-guided-recording="m_air"]')).toBeVisible();
+  await expect(pane(jake).locator("[data-guided-record]")).toHaveCount(0);
+  await expect(pane(jake).locator("[data-guided-log]")).toContainText("Screen recording started");
   expect(control.posted[0]).toMatchObject({ title: "Rehearsal kit · Checklist" });
   // The phone's steps run across, marks and ids, in view.
   await expect(state(jake, "a4")).toBeVisible();

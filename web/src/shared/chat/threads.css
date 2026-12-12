@@ -349,6 +349,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.guided-rec {
+  color: var(--fail);
+  white-space: nowrap;
+}
 .guided-clock {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -472,4 +476,23 @@
     flex-basis: 100%;
     order: 3;
   }
+}
+/* A guided session's card: a row's clips of the recording (Arugula #2244). */
+.guided-clips {
+  display: flex;
+  flex-flow: row wrap;
+  gap: var(--gap);
+  margin-top: 6px;
+}
+.guided-clips figure {
+  margin: 0;
+  width: min(100%, 360px);
+}
+.guided-clips video,
+.guided-clips img {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #000;
 }

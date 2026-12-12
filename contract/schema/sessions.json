@@ -1153,6 +1153,20 @@
           },
           "type": "array"
         },
+        "clips": {
+          "description": "The recording's clips as they come from its machine (Arugula\n#2244), each by the log entry it's around ([`GuidedClip::seq`]),\noldest entry first: a row's are its marks' ([`GuidedCard::clips_of`]).",
+          "items": {
+            "$ref": "#/$defs/GuidedClip"
+          },
+          "type": "array"
+        },
+        "clips_note": {
+          "description": "Why the recording's machine made no clips, as it said\n([`crate::guided::GuidedClipsNote`]).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "ended_at": {
           "format": "uint64",
           "minimum": 0,
@@ -1229,8 +1243,17 @@
       "type": "object"
     },
     "GuidedClip": {
-      "description": "A clip of the recording around a row (Arugula #2244), made on the\nmachine that holds the recording.",
+      "description": "A clip of the recording around a snag or a note (Arugula #2244), made\non the machine that holds the recording.",
       "properties": {
+        "at_ms": {
+          "description": "The entry's time in the recording, in ms: where the still is.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "from_ms": {
           "description": "Its span in the recording, in ms from its start.",
           "format": "uint64",
@@ -1241,8 +1264,17 @@
           "description": "The machine holding it, by id.",
           "type": "string"
         },
+        "seq": {
+          "description": "The log entry it's around, by its `seq`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "still": {
-          "description": "A still frame at the row's time, as `video`.",
+          "description": "A still frame at the entry's time, as `video`.",
           "type": [
             "string",
             "null"
@@ -1254,7 +1286,7 @@
           "type": "integer"
         },
         "video": {
-          "description": "Where the clip is, once made: a link or a path on `machine`.",
+          "description": "Where the clip is, once made: its chat file's link on control\n(`/api/chat/rooms/…/files/…`, for the card's readers).",
           "type": [
             "string",
             "null"
@@ -1406,7 +1438,7 @@
               "type": "null"
             }
           ],
-          "description": "A clip of the recording around it, with a still: Arugula #2244's."
+          "description": "A clip of the recording around its first mark, with a still: the\nfirst of [`GuidedCard::clips_of`] it, as control last set it. Read\nthe card's `clips` for all of a merged row's."
         },
         "done_when": {
           "default": "",

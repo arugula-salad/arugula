@@ -259,6 +259,9 @@ fn ops_text(state_dir: &std::path::Path) -> Option<String> {
     if crate::calls::can_talk(state_dir) {
         ops.ops.extend(arugula_control_wire::forge::TALK_OPS.iter().map(|s| (*s).to_owned()));
     }
+    if crate::guided_clips::can() {
+        ops.ops.extend(arugula_control_wire::forge::GUIDED_OPS.iter().map(|s| (*s).to_owned()));
+    }
     serde_json::to_string(&ops).ok()
 }
 
@@ -304,6 +307,7 @@ pub fn op_from_control(app: &Arc<App>, text: &str, answers: &tokio::sync::mpsc::
             DaemonOp::CallTalk(a) => crate::calls::talk(&app, a).await,
             DaemonOp::CallQuiet(a) => crate::calls::quiet(&a),
             DaemonOp::CallVoice(a) => crate::calls::voice(&a),
+            DaemonOp::GuidedRecord(a) => crate::guided_clips::record(&app.control, a),
         };
         let _ = answers.send(serde_json::to_string(&OpDone::new(ask.id, answer)).unwrap_or_default());
     });

@@ -20,7 +20,7 @@
 
 import { chat, call, ChatError } from "../chat-store";
 import { platformFetch } from "../maintenance";
-import type { GuidedEntry, GuidedMove, GuidedMoved, GuidedSession, GuidedStart } from "../proto";
+import type { GuidedEntry, GuidedMove, GuidedMoved, GuidedRecorder, GuidedRecorders, GuidedSession, GuidedStart } from "../proto";
 import { guidedAnswer, wholeTo, withEntries } from "./guided-words.ts";
 
 export type GuidedView = {
@@ -188,4 +188,18 @@ export async function moveGuided(room: string, id: string, op: GuidedMove) {
 export async function startGuided(room: string, start: GuidedStart) {
   const got = await call<GuidedSession>("POST", base(room), start);
   keep(room, got, got.log);
+}
+
+/** The person's machines that can record the guided session's screen now
+ * (Arugula #2244): their own, online, that cut clips. */
+export async function recordersOf(room: string, id: string): Promise<GuidedRecorder[]> {
+  return (await call<GuidedRecorders>("GET", `${base(room)}/${enc(id)}/record`)).machines;
+}
+
+/** Say the screen is being recorded on `machine`: control asks it, then
+ * marks the recording. Rejects with control's words (it's offline, or
+ * can't cut clips). */
+export async function recordGuided(room: string, id: string, machine: string) {
+  const moved = await call<GuidedMoved>("POST", `${base(room)}/${enc(id)}/record`, { machine });
+  keep(room, moved.session, moved.entries);
 }

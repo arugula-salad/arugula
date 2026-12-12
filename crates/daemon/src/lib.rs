@@ -41,6 +41,7 @@ pub mod forge_wait;
 pub mod forges;
 pub mod fs;
 pub mod git_remote;
+pub mod guided_clips;
 // The gates a forge block and Labs' blocks raise.
 pub mod gate;
 mod hand;
@@ -1316,6 +1317,7 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
     acting::start(control.clone());
     session_project::start(app.clone());
     session_holds::start(app.clone());
+    guided_clips::start(control.clone());
     if let Some(first_dial) = first_dial {
         hosted::start(&app, state_dir.clone(), args.control_url.clone(), first_dial);
     }

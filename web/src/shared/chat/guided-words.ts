@@ -108,7 +108,7 @@ export function cardWords(c: Pick<GuidedCardRef, "rows" | "state">): string {
 
 /** The log lines the pane shows: what was said and marked, not the moves
  * (the step list says where it is). */
-const SHOWN: ReadonlySet<EntryKind> = new Set<EntryKind>(["passed", "snagged", "skipped", "reopened", "note", "question", "answer", "ended"]);
+const SHOWN: ReadonlySet<EntryKind> = new Set<EntryKind>(["passed", "snagged", "skipped", "reopened", "note", "question", "answer", "recording", "ended"]);
 
 /** An entry as the log reads: its kind's word and its text. */
 export function entryWords(e: GuidedEntry): string {
@@ -122,6 +122,8 @@ export function entryWords(e: GuidedEntry): string {
       return said ? `Skipped: ${said}` : "Skipped: offered again at the end";
     case "reopened":
       return "Opened again";
+    case "recording":
+      return "Screen recording started: each snag and note gets a clip of it";
     case "ended":
       return "Ended";
     default:
