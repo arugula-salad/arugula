@@ -61,7 +61,7 @@ export function NewWorkspaceForm({ project: id, close, title = true, intro }: { 
     e.preventDefault();
     const n = name.trim();
     if (!WORKSPACE_NAME.test(n)) return setErr("A name: letters, digits, '-', '_' and '.', up to 64, starting with a letter or digit.");
-    if (asks && login === "key" && !key.trim()) return setErr("Paste the API key, or pick Sign in with Claude.");
+    if (asks && login === "key" && !key.trim()) return setErr("Paste the API key, or pick Claude subscription.");
     setBusy(true);
     setErr("");
     try {
@@ -118,17 +118,17 @@ export function NewWorkspaceForm({ project: id, close, title = true, intro }: { 
       </fieldset>
       {asks && (
         <fieldset class="hosted-new-sizes" data-hosted-new-login>
-          <legend>Whose Claude or Codex do its agents use? Arugula never pays for them.</legend>
+          <legend>Model login</legend>
           <label class="control-check">
             <input type="radio" name="login" value="claude" checked={login === "claude"} data-hosted-new-login-claude onChange={() => setLogin("claude")} />
             <span>
-              Sign in with Claude <span class="dim">· your Pro or Max plan, at claude.ai, once its box is ready</span>
+              Claude subscription <span class="dim">· Pro or Max: sign in at claude.ai on its page, once its box is ready</span>
             </span>
           </label>
           <label class="control-check">
             <input type="radio" name="login" value="key" checked={login === "key"} data-hosted-new-login-key onChange={() => setLogin("key")} />
             <span>
-              Paste an API key <span class="dim">· Anthropic or OpenAI</span>
+              API key <span class="dim">· Anthropic or OpenAI</span>
             </span>
           </label>
           {login === "key" && (

@@ -479,7 +479,7 @@ test("Add a machine: In the cloud, for someone with no team, makes it in their p
 // Arugula #2203: a project with no model login asks its owner for one as the
 // workspace is made: Sign in with Claude (on its page, once it's up), or an
 // API key, set as the project's once the workspace is made. Codex is a key.
-test("Create a cloud workspace: its owner picks Sign in with Claude or an API key, kept as the project's", async ({ page }) => {
+test("Create a cloud workspace: its owner picks a Model login, a Claude subscription or an API key, kept as the project's", async ({ page }) => {
   const ME = "prj_aaaa0002";
   await page.addInitScript((id) => {
     const w = window as unknown as { __hosted: boolean; __projectList: unknown[] };
@@ -504,7 +504,9 @@ test("Create a cloud workspace: its owner picks Sign in with Claude or an API ke
   await page.goto("/machines?add&cloud");
   const form = page.getByRole("dialog", { name: "Add a machine", exact: true }).locator("[data-hosted-new-form]");
   const login = form.locator("[data-hosted-new-login]");
-  await expect(login).toContainText("Whose Claude or Codex do its agents use? Arugula never pays for them.");
+  await expect(login.locator("legend")).toHaveText("Model login");
+  await expect(login).toContainText("Claude subscription");
+  await expect(login).not.toContainText("never pays");
   await expect(login).toContainText("Codex takes an OpenAI API key; signing in with ChatGPT isn't supported yet.");
   await expect(login.locator("[data-hosted-new-login-claude]")).toBeChecked();
   await form.locator("[data-hosted-new-name]").fill("dev");
