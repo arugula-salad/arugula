@@ -2,8 +2,9 @@
 # Tests `scripts/native-notices check` (Arugula #2193) on a copy of the
 # notices and what they're made from: current, it passes; when native/core's
 # Cargo.lock, Package.resolved or Android's dependencies change, it names
-# the stale files and fails; an Android change outside `dependencies` isn't
-# one.
+# the stale files and fails; bumping LiveKit's WebRTC or RustLiveKitFFI pin
+# makes what they build in stale (#2195), another pin doesn't; an Android
+# change outside `dependencies` isn't one.
 #
 #   scripts/tests/native-notices.sh
 set -euo pipefail
@@ -44,6 +45,21 @@ mkdir -p "$tree/$(dirname "$resolved")"
 echo '{"pins": [], "version": 3, "changed": true}' >"$tree/$resolved"
 if check; then bad "Package.resolved changed: check passed"; fi
 grep -q 'notices-swift.txt' "$work/out" || bad "Package.resolved: the Swift notices not named: $(cat "$work/out")"
+
+# LiveKit's binaries' pins (#2195): bumping one makes what they build in
+# stale; bumping only another package's doesn't.
+reset
+sed -i.bak 's|"version" : "150\.[0-9.]*"|"version" : "151.0.0"|' "$tree/$resolved"
+if check; then bad "webrtc-xcframework bumped: check passed"; fi
+grep -q 'notices-swift-bundled.txt' "$work/out" || bad "webrtc-xcframework bumped: the bundled notices not named: $(cat "$work/out")"
+reset
+sed -i.bak 's|"version" : "0\.13\.[0-9]*"|"version" : "0.14.0"|' "$tree/$resolved"
+if check; then bad "livekit-ffi-xcframework bumped: check passed"; fi
+grep -q 'notices-swift-bundled.txt' "$work/out" || bad "livekit-ffi-xcframework bumped: the bundled notices not named: $(cat "$work/out")"
+reset
+sed -i.bak 's|"version" : "2\.21\.0"|"version" : "2.22.0"|' "$tree/$resolved"
+if check; then bad "client-sdk-swift bumped: check passed"; fi
+if grep -q 'notices-swift-bundled' "$work/out"; then bad "client-sdk-swift bumped: the bundled notices named"; fi
 
 reset
 sed -i.bak 's|^dependencies {|dependencies {\n    implementation("com.squareup.okhttp3:okhttp:5.0.0")|' "$tree/native/android/app/build.gradle.kts"

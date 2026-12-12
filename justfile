@@ -526,8 +526,10 @@ notices-check: notices
 
 # The iPhone and Android apps' Acknowledgements (Arugula #2193): native/core's
 # crates (cargo-about 0.9.2), the Swift packages in Package.resolved (a Mac
-# with Xcode), the Gradle runtime dependencies (the Android toolchain) and
-# the fonts. PARTS: core, swift, gradle or fonts, to regenerate only those;
+# with Xcode), what LiveKit's WebRTC and RustLiveKitFFI binaries build in
+# (#2195, a Mac with Xcode and cargo-about), the Gradle runtime dependencies
+# (the Android toolchain) and the fonts. PARTS: core, swift, swift-bundled,
+# gradle or fonts, to regenerate only those;
 # `notices-check` says which are stale.
 native-notices *parts:
     scripts/native-notices {{parts}}

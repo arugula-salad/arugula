@@ -221,7 +221,11 @@ reads `Arugula/Notices/notices-*.txt`, which `just native-notices` writes:
 `core` (cargo-about over `native/core` for `aarch64-apple-ios`), `swift`
 (each pin in `Package.resolved`, its LICENSE and NOTICE from SwiftPM's
 checkouts and a binary target's from its artifact, resolved into
-`build/SourcePackages`) and `fonts`. `just notices-check` fails when one is
+`build/SourcePackages`), `swift-bundled` (Arugula #2195: the third-party
+libraries LiveKitWebRTC's iPhone dSYM shows it built in, with the licence
+files WebRTC's `generate_licenses.py` names at the revisions its DEPS pins,
+and cargo-about over the `livekit-ffi` that RustLiveKitFFI's release was
+built from) and `fonts`. `just notices-check` fails when one is
 older than what it's made from.
 
 ## Push

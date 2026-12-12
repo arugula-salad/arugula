@@ -43,4 +43,9 @@ func checkNotices() {
     let core = NoticesRead.parse((try? String(contentsOfFile: "../Arugula/Notices/notices-core.txt", encoding: .utf8)) ?? "")
     checkNotice(core.contains { $0.name == "rustls" && $0.text.contains("Apache License") }, "the core's file has rustls, with its licence (Apache-2.0, as cargo-about picks it)")
     checkNotice(core.allSatisfy { !$0.text.isEmpty && !$0.licence.isEmpty }, "every crate in it has a licence and its text")
+    // What LiveKit's binaries build in (#2195).
+    let bundled = NoticesRead.parse((try? String(contentsOfFile: "../Arugula/Notices/notices-swift-bundled.txt", encoding: .utf8)) ?? "")
+    checkNotice(bundled.contains { $0.name == "boringssl (in LiveKitWebRTC)" && !$0.text.isEmpty }, "the bundled file has WebRTC's BoringSSL, with its licence")
+    checkNotice(bundled.contains { $0.name == "uniffi (in RustLiveKitFFI)" && $0.licence.contains("Mozilla") }, "the bundled file has RustLiveKitFFI's UniFFI, under the MPL")
+    checkNotice(bundled.allSatisfy { !$0.text.isEmpty && !$0.licence.isEmpty }, "everything in it has a licence and its text")
 }
