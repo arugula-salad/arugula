@@ -157,6 +157,12 @@ export interface CallLine {
   text: string;
 }
 
+/** Your microphone as the call opens it (Arugula #2221): the browser takes
+ * out what its speakers play, so a character's voice never comes back to it
+ * through yours, and evens out your level and the room's noise. LiveKit's
+ * defaults today; said here so they stay. */
+export const MIC_CAPTURE = { echoCancellation: true, autoGainControl: true, noiseSuppression: true } as const;
+
 /** How many lines the panel keeps: the thread has the rest. */
 export const LINES_KEPT = 50;
 
