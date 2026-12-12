@@ -54,8 +54,8 @@ function useNow(on: boolean): number {
  * from one of the project's Docs (a section with a checklist or a list of
  * questions), or the steps the last one left. Hidden while one runs. */
 export function GuidedStartButton({ room, act }: { room: string; act: (run: () => Promise<void>) => void }) {
-  const { session, loaded } = useGuided(room);
-  if (!loaded || (session && !session.ended_at)) return null;
+  const { session, loaded, supported } = useGuided(room);
+  if (!loaded || !supported || (session && !session.ended_at)) return null;
   // Where its script may come from: the room's project, else (a team's
   // channel or DM) its team's projects.
   const r = chat.room(room);

@@ -59,3 +59,17 @@ test("the log shows what was said and marked, in words, not the moves", () => {
 test("a step's Markdown reads as one plain line in the bar", () => {
   assert.equal(plainWords("**Start the timer.** In Safari, open [arugula.io](https://arugula.io) and `download`"), "Start the timer. In Safari, open arugula.io and download");
 });
+
+test("a control without guided sessions shows none and no error; one with them says none yet in words", async () => {
+  const { guidedAnswer } = await import("../src/shared/chat/guided-words.ts");
+  const s = { id: "gds_1", steps: [], log: [] };
+  assert.deepEqual(guidedAnswer(200, s), { kind: "session", session: s });
+  assert.deepEqual(guidedAnswer(404, { error: "no such guided session" }), { kind: "none" });
+  assert.deepEqual(guidedAnswer(404, null), { kind: "unsupported" }, "no such route: a bare 404");
+  assert.deepEqual(guidedAnswer(404, {}), { kind: "unsupported" });
+  assert.deepEqual(guidedAnswer(405, { error: "method not allowed" }), { kind: "unsupported" });
+  assert.deepEqual(guidedAnswer(200, null), { kind: "unsupported" }, "a page that isn't one");
+  assert.deepEqual(guidedAnswer(200, { id: "x" }), { kind: "unsupported" });
+  assert.deepEqual(guidedAnswer(403, { error: "you don't read this room" }), { kind: "failed", words: "you don't read this room" });
+  assert.deepEqual(guidedAnswer(500, null), { kind: "failed", words: "HTTP 500" });
+});

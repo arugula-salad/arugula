@@ -146,7 +146,7 @@ async function person(
   transcribed = true,
   characters?: Characters,
   device: BrowserContextOptions = { viewport: { width: 1440, height: 900 } },
-  guided?: GuidedControl,
+  guided?: Pick<GuidedControl, "answer" | "pages">,
 ): Promise<Page> {
   const context = await browser.newContext({ ...device, permissions: ["microphone"] });
   if (characters) await context.exposeFunction("__fxCharacters", characters);
@@ -979,4 +979,26 @@ test("a guided session on the call: one starts it, both see the same step, and a
   }
   await bar(sam).locator("[data-call-leave]").click();
   await bar(jake).locator("[data-call-leave]").click();
+});
+
+test("on a control from before guided sessions, the call bar shows nothing of them and no error (Arugula #2241)", async ({ browser }) => {
+  test.setTimeout(60_000);
+  // One control answers the route with a bare 404 (no such route), the
+  // other with a 405; a control with guided sessions but none on the room
+  // says so in its words, and offers Guide….
+  const old = (status: number) => ({ pages: [] as Page[], answer: async (): Promise<[number, unknown]> => [status, null] });
+  const none = { pages: [] as Page[], answer: async (): Promise<[number, unknown]> => [404, { error: "no such guided session" }] };
+  for (const [control, guide] of [
+    [old(404), 0],
+    [old(405), 0],
+    [none, 1],
+  ] as const) {
+    const sam = await person(browser, "acct_a", "Sam", [], true, undefined, undefined, control);
+    await join(sam);
+    await expect(bar(sam).locator("[data-call-mute]")).toBeVisible();
+    await expect(bar(sam).locator("[data-guided-start]")).toHaveCount(guide);
+    await expect(bar(sam).locator("[data-guided], [data-guided-failed], [data-call-character-failed]")).toHaveCount(0);
+    await bar(sam).locator("[data-call-leave]").click();
+    await sam.context().close();
+  }
 });

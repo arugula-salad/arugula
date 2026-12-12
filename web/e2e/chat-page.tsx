@@ -353,11 +353,13 @@ window.fetch = async (input, init) => {
       return json(answer, status);
     }
     // A guided session on its call (Arugula #2241): the spec keeps it, out
-    // of the page, so two people's pages share it.
+    // of the page, so two people's pages share it. Without one, control is
+    // one from before guided sessions: no such route, a bare 404. An
+    // answer of null is a bare one too.
     if (m[2]?.startsWith("guided")) {
-      if (!window.__fxGuided) return json({ error: "no guided session" }, 404);
+      if (!window.__fxGuided) return new Response("", { status: 404 });
       const [status, answer] = await window.__fxGuided(method, path + url.search, init?.body ? JSON.parse(String(init.body)) : null);
-      return json(answer, status);
+      return answer === null ? new Response("", { status }) : json(answer, status);
     }
     const list = (messages[r.id] ??= []);
     if (m[2] === "messages" && method === "POST") {

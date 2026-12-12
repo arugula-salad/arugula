@@ -14,10 +14,14 @@
 //   people pressing Next at once move it once.
 // - A move answers the session and its own entries; a gap in the log
 //   (another move landed between) is read to fill it.
+// - A control without guided sessions (a bare 404 or a 405 for the route,
+//   as one released before cloud#602 answers) shows nothing of them, and
+//   no error: `supported` is false.
 
 import { chat, call, ChatError } from "../chat-store";
+import { platformFetch } from "../maintenance";
 import type { GuidedEntry, GuidedMove, GuidedMoved, GuidedSession, GuidedStart } from "../proto";
-import { wholeTo, withEntries } from "./guided-words.ts";
+import { guidedAnswer, wholeTo, withEntries } from "./guided-words.ts";
 
 export type GuidedView = {
   /** The running one, else the last; null when the room never had one. */
@@ -26,6 +30,9 @@ export type GuidedView = {
   loaded: boolean;
   /** Why the last read or move failed, in words; empty when it didn't. */
   error: string;
+  /** Whether control has guided sessions: false for one that doesn't yet,
+   * where the call bar shows nothing of them. */
+  supported: boolean;
 };
 
 type Watch = GuidedView & {
@@ -46,7 +53,7 @@ const emit = () => {
 const enc = encodeURIComponent;
 const base = (room: string) => `/api/chat/rooms/${enc(room)}/guided`;
 
-const EMPTY: GuidedView = { session: null, loaded: false, error: "" };
+const EMPTY: GuidedView = { session: null, loaded: false, error: "", supported: true };
 
 /** What the page knows of `room`'s guided session. */
 export function guidedOf(room: string): GuidedView {
@@ -104,7 +111,14 @@ function keep(room: string, got: GuidedSession, entries: readonly GuidedEntry[])
   w.session = was && got.rev < was.rev ? { ...was, log } : { ...got, log };
   w.loaded = true;
   w.error = "";
+  w.supported = true;
   emit();
+}
+
+/** GET a guided session's path, as `guidedAnswer` reads control's answer. */
+async function get(path: string) {
+  const res = await platformFetch(path, { credentials: "same-origin" });
+  return guidedAnswer(res.status, await res.json().catch(() => null));
 }
 
 const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -121,23 +135,23 @@ async function read(room: string, what: string | true) {
   w.reading = true;
   try {
     const s = w.session;
-    if (s && what !== true && what === s.id) {
-      const got = await call<GuidedSession>("GET", `${base(room)}/${enc(s.id)}?after=${wholeTo(s.log)}`);
-      keep(room, got, got.log);
-    } else {
-      // A new one, or a catch-up: the room's running one, else its last.
-      const got = await call<GuidedSession>("GET", base(room));
-      keep(room, got, got.log);
+    // `id`'s news, or (a new one, or a catch-up) the room's running one,
+    // else its last.
+    const a = await get(s && what !== true && what === s.id ? `${base(room)}/${enc(s.id)}?after=${wholeTo(s.log)}` : base(room));
+    if (a.kind === "session") keep(room, a.session, a.session.log);
+    else {
+      w.loaded = true;
+      if (a.kind === "failed") w.error = a.words;
+      else {
+        w.session = null;
+        w.error = "";
+        w.supported = a.kind === "none";
+      }
+      emit();
     }
   } catch (e) {
-    if (e instanceof ChatError && e.status === 404) {
-      w.session = null;
-      w.loaded = true;
-      w.error = "";
-    } else {
-      w.loaded = true;
-      w.error = words(e);
-    }
+    w.loaded = true;
+    w.error = words(e);
     emit();
   } finally {
     w.reading = false;

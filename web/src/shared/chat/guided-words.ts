@@ -138,3 +138,26 @@ export function plainWords(md: string): string {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+/** What control's answer to a read of a room's guided session means:
+ * - `session`: one, running or the last;
+ * - `none`: the room never had one (cloud's 404, with its words);
+ * - `unsupported`: control has no guided sessions yet. That's a bare 404
+ *   or a 405 (no such route), or a 200 that isn't one. The bar then shows
+ *   nothing of them, and no error;
+ * - `failed`: anything else, in control's words. */
+export type GuidedAnswer =
+  | { kind: "session"; session: GuidedSession }
+  | { kind: "none" }
+  | { kind: "unsupported" }
+  | { kind: "failed"; words: string };
+
+export function guidedAnswer(status: number, body: unknown): GuidedAnswer {
+  const b = (body && typeof body === "object" ? body : {}) as Partial<GuidedSession> & { error?: unknown };
+  const said = typeof b.error === "string" && b.error ? b.error : "";
+  if (status >= 200 && status < 300)
+    return typeof b.id === "string" && b.id.startsWith("gds_") && Array.isArray(b.steps) && Array.isArray(b.log) ? { kind: "session", session: b as GuidedSession } : { kind: "unsupported" };
+  if (status === 405 || status === 501 || (status === 404 && !said)) return { kind: "unsupported" };
+  if (status === 404) return { kind: "none" };
+  return { kind: "failed", words: said || `HTTP ${status}` };
+}
