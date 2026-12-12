@@ -208,7 +208,8 @@ export function onCall(rows: CallCharacterRow[]): CallCharacterRow | null {
   return rows.find((c) => c.on) ?? null;
 }
 
-/** Push-to-ask's packet (topic `ptt`): held down, or let go. */
+/** Push-to-ask's packet (topic `ptt`), and the note key's (`call.note`,
+ * Arugula #2257): held down, or let go. */
 export function pttPacket(down: boolean): string {
   return JSON.stringify({ state: down ? "down" : "up" });
 }
