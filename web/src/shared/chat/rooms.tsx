@@ -944,7 +944,7 @@ function RoomView({
       {mid ? null : inPlace ? (
         <AgentAbout store={store} room={room} />
       ) : thread !== undefined ? (
-        <ThreadPanel key={thread} store={store} room={room} parent={thread} phone={false} focus={focus} close={closeThread} />
+        <ThreadPanel key={thread} store={store} room={room} parent={thread} phone={false} focus={focus} close={closeThread} resizable />
       ) : (
         details && <RoomDetails store={store} room={room} close={toggleDetails} />
       )}
