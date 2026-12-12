@@ -37,6 +37,11 @@ impl Fake {
         self
     }
 
+    /// Each read taking `delay`.
+    pub(crate) fn slow(self, delay: std::time::Duration) -> Self {
+        Self { delay, ..self }
+    }
+
     pub(crate) fn asked(&self) -> Vec<String> {
         self.asked.lock().unwrap().clone()
     }

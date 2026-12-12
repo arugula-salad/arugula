@@ -23,6 +23,12 @@
 //!   the owner. Which it is, is decided here ([`Asker::of`]), from the
 //!   speaker's account and the call's owner.
 //! - Nothing said approves a card.
+//! - What a request would do is weighed by the talker (#2239): one that
+//!   would restart or update its own machine or daemon, ending the call,
+//!   comes [`ActAsk::after_call`], posted **For after the call** for a
+//!   card, never to be done during it; one that starts, stops or restarts
+//!   something comes only once it was said back and its asker said yes
+//!   ([`ActAsk::confirmed`]), which approves no card either.
 //! - Control marks the post `via` `talker:<chr_…>` ([`talker_via`]), with
 //!   the character its credential is for, which no poster can set: the
 //!   session acts on a hand-off only when it's its own character's talker's
@@ -84,8 +90,13 @@ pub const REPLY_EVERY: Duration = Duration::from_secs(2);
 pub const REPLY_FOR: Duration = Duration::from_secs(10 * 60);
 
 /// The most of a reply the talker says whole, in characters ([`spoken`]):
-/// a longer one is said briefly.
-const SPOKEN_WHOLE: usize = 600;
+/// about a minute and a half of speech, so a reply written to be spoken is
+/// (#2235: Aaron's of 720 lost their questions at 600). A longer one is
+/// said briefly, in about as long.
+const SPOKEN_WHOLE: usize = 1500;
+/// How many sentences after a question a brief reply keeps with it: its
+/// options, and a pick.
+const AFTER_QUESTION: usize = 2;
 /// The most of any reply said, a guard against a runaway one: about two
 /// minutes of speech.
 const SPOKEN_MAX: usize = 2000;
@@ -115,12 +126,15 @@ pub fn tool() -> Value {
         "description": "Hand a request to get something done to your session: recording a decision, filing an \
             issue, starting agents, changing anything. Your session does it in this call's thread, and its answer \
             is spoken here. Call it for anyone's request; say nothing before it. Never for a question: answer \
-            those in words.",
+            those in words. A bare \"do it\" or \"go ahead\" is the last thing you said back for a yes; with \
+            none, ask what they mean, never act on what was said last.",
         "input_schema": {
             "type": "object",
             "properties": {
                 "request": { "type": "string", "description": "What was asked, in one sentence, as the speaker meant it." },
                 "reading": { "type": "string", "description": "What the call settled that the request needs: the decision as agreed, the issue, who. Empty if nothing." },
+                "effect": { "type": "string", "description": "What it starts, stops or restarts, said to them as what will happen: \"That starts an agent on issue 2239.\" Empty when it only records, files or posts." },
+                "this_call": { "type": "boolean", "description": "True when it restarts or updates the machine you're on, or its daemon: that ends this call." },
             },
             "required": ["request"],
         },
@@ -166,6 +180,18 @@ pub struct ActAsk {
     /// answer with it; the talker sends no request, and says nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more_of: Option<i64>,
+    /// It would restart or update the machine the call's talker runs on,
+    /// or its daemon, ending the call (#2239): posted for a card after the
+    /// call, never to be done during it. The talker refused it live.
+    #[serde(default)]
+    pub after_call: bool,
+    /// It starts, stops or restarts something, and was said back on the
+    /// call ([`ActAsk::said_back`]) and its asker said yes (#2239). A
+    /// spoken yes still approves no card.
+    #[serde(default)]
+    pub confirmed: bool,
+    #[serde(default)]
+    pub said_back: String,
 }
 
 /// `{"type": "talker.act.done", "id", "ok", "say", ...}`: what the talker
@@ -360,6 +386,8 @@ impl Acts {
         let say = match (running, asker) {
             // The call heard the hand-off's words: its answer covers this.
             _ if ask.more_of.is_some() => String::new(),
+            // The talker says its own refusal (#2239).
+            _ if ask.after_call => SAY_HANDED.to_owned(),
             (Running::Asleep, _) => SAY_ASLEEP.to_owned(),
             (_, Asker::Other) if !ask.later => say_proposal(&owner_name(pack)),
             (Running::Working, _) => SAY_BUSY.to_owned(),
@@ -369,19 +397,18 @@ impl Acts {
     }
 }
 
-/// What the talker says of a reply (#2126): all of it, as plain words, so
-/// every option is heard. One longer than [`SPOKEN_WHOLE`] is said briefly,
-/// never cut: its first paragraph's first two sentences, each later
-/// paragraph's first, and each list item's first; a list of plain items
-/// after how many there are ([`options`]).
+/// What the talker says of a reply (#2126, #2235): all of it, as plain
+/// words, up to [`SPOKEN_WHOLE`]. A longer one is said briefly
+/// ([`brief`]): every question whole, and each point at least in part,
+/// never cut mid-sentence.
 pub fn spoken(text: &str) -> String {
-    let blocks = blocks(text);
-    let whole = said(&blocks, false);
-    let out = if whole.chars().count() <= SPOKEN_WHOLE { whole } else { said(&blocks, true) };
+    let points = points(&blocks(text));
+    let whole = say(&points, None);
+    let out = if whole.chars().count() <= SPOKEN_WHOLE { whole } else { brief(&points) };
     clip(&out, SPOKEN_MAX)
 }
 
-/// What comes before a list said briefly: "There are 3 options."
+/// What comes before a list of options said briefly: "There are 3 options."
 pub fn options(n: usize) -> String {
     format!("There are {n} options.")
 }
@@ -484,50 +511,151 @@ fn tree(flat: &[(usize, Option<String>, String)]) -> Vec<Item> {
     out
 }
 
-/// The blocks as words to say, whole or `brief`.
-fn said(blocks: &[Block], brief: bool) -> String {
-    let mut out = Vec::new();
-    for (i, b) in blocks.iter().enumerate() {
-        match b {
-            Block::Para(p) => {
-                let p = plain(p);
-                out.push(if !brief { p } else { first(&p, if i == 0 { 2 } else { 1 }).to_owned() });
-            }
-            Block::List(items) => list(items, brief, &mut out),
-        }
-    }
-    out.retain(|s| !s.is_empty());
-    out.join(" ")
+/// One point of a reply as it's said: a paragraph or a list item, in
+/// sentences, and the count said before a list of options, briefly.
+struct Point {
+    number: Option<String>,
+    sentences: Vec<String>,
+    count: Option<String>,
 }
 
-fn list(items: &[Item], brief: bool, out: &mut Vec<String>) {
-    if brief && items.len() > 1 && items.iter().all(|i| i.kids.is_empty()) {
-        out.push(options(items.len()));
+/// The blocks as points, in order: a list's items after the words before
+/// it, each item's own list after it.
+fn points(blocks: &[Block]) -> Vec<Point> {
+    let mut out = Vec::new();
+    let mut lead: Option<String> = None;
+    for b in blocks {
+        match b {
+            Block::Para(p) => {
+                let sentences = sentences(&plain(p));
+                lead = sentences.last().cloned();
+                out.push(Point { number: None, sentences, count: None });
+            }
+            Block::List(items) => {
+                list(items, lead.as_deref(), &mut out);
+                lead = None;
+            }
+        }
     }
-    for item in items {
-        let words = plain(&item.text);
-        let words = if brief { first(&words, 1).to_owned() } else { words };
-        let words = ended(&words);
-        out.push(match &item.number {
+    out.retain(|p| !p.sentences.is_empty() || p.count.is_some());
+    out
+}
+
+/// A list's items as points. The count goes before it only when its
+/// `lead`, the sentence before it, offers a choice and doesn't already say
+/// how many: never before a list of facts (#2235).
+fn list(items: &[Item], lead: Option<&str>, out: &mut Vec<Point>) {
+    let choosing = items.len() > 1 && lead.is_some_and(|l| choice(l) && !counted(l));
+    for (i, item) in items.iter().enumerate() {
+        let words = ended(&plain(&item.text));
+        let sentences = sentences(&words);
+        let count = (choosing && i == 0).then(|| options(items.len()));
+        let lead = sentences.last().cloned();
+        out.push(Point { number: item.number.clone(), sentences, count });
+        list(&item.kids, lead.as_deref(), out);
+    }
+}
+
+/// Whether the sentence before a list offers a choice: it asks, or names
+/// options.
+fn choice(lead: &str) -> bool {
+    let l = lead.to_lowercase();
+    lead.ends_with('?') || ["option", "choice", "choose"].iter().any(|w| l.contains(w))
+}
+
+/// Whether the sentence before a list says how many it has: "three
+/// questions for you", "2 ways".
+fn counted(lead: &str) -> bool {
+    const HOW_MANY: [&str; 10] = ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "both"];
+    lead.split(|c: char| !c.is_alphanumeric()).any(|w| {
+        (!w.is_empty() && w.chars().all(|c| c.is_ascii_digit())) || HOW_MANY.contains(&w.to_lowercase().as_str())
+    })
+}
+
+/// The points as words to say: the sentences `keep` marks, else all of
+/// them; the count before a list only when briefly.
+fn say(points: &[Point], keep: Option<&[Vec<bool>]>) -> String {
+    let mut out = Vec::new();
+    for (i, p) in points.iter().enumerate() {
+        let on = keep.map(|k| &k[i]);
+        if on.is_some()
+            && let Some(c) = &p.count
+        {
+            out.push(c.clone());
+        }
+        let words: Vec<&str> =
+            p.sentences.iter().enumerate().filter(|(j, _)| on.is_none_or(|k| k[*j])).map(|(_, s)| s.as_str()).collect();
+        if words.is_empty() {
+            continue;
+        }
+        let words = words.join(" ");
+        out.push(match &p.number {
             Some(n) => format!("{n}: {words}"),
             None => words,
         });
-        list(&item.kids, brief, out);
     }
+    out.join(" ")
 }
 
-/// `s`'s first `n` sentences.
-fn first(s: &str, n: usize) -> &str {
-    let mut found = 0;
-    for (i, c) in s.char_indices() {
-        if matches!(c, '.' | '!' | '?') && s[i + 1..].starts_with(' ') {
-            found += 1;
-            if found == n {
-                return &s[..=i];
+/// A long reply said briefly (#2235): every question, with the
+/// [`AFTER_QUESTION`] sentences after it (its options, a pick); each
+/// point's first sentence, and the next when that one only leads in; then
+/// whole points, in order, while all of it fits in [`SPOKEN_WHOLE`].
+fn brief(points: &[Point]) -> String {
+    let mut keep: Vec<Vec<bool>> = points.iter().map(|p| vec![false; p.sentences.len()]).collect();
+    for (p, k) in points.iter().zip(keep.iter_mut()) {
+        let Some(first) = p.sentences.first() else { continue };
+        k[0] = true;
+        if lead_in(first) && k.len() > 1 {
+            k[1] = true;
+        }
+        for (i, s) in p.sentences.iter().enumerate() {
+            if s.ends_with('?') {
+                let to = (i + 1 + AFTER_QUESTION).min(k.len());
+                k[i..to].fill(true);
             }
         }
     }
-    s
+    let size = |s: &str| s.chars().count() + 1;
+    let mut used: usize = points
+        .iter()
+        .zip(&keep)
+        .map(|(p, k)| {
+            let count = p.count.as_deref().map_or(0, size);
+            count + p.sentences.iter().zip(k).filter(|(_, on)| **on).map(|(s, _)| size(s)).sum::<usize>()
+        })
+        .sum();
+    for (p, k) in points.iter().zip(keep.iter_mut()) {
+        let more: usize = p.sentences.iter().zip(k.iter()).filter(|(_, on)| !**on).map(|(s, _)| size(s)).sum();
+        if more > 0 && used + more <= SPOKEN_WHOLE {
+            k.fill(true);
+            used += more;
+        }
+    }
+    say(points, Some(&keep))
+}
+
+/// Whether a sentence only leads in to what follows: "The biggest snags
+/// were these." (#2235: said alone, the snags never were).
+fn lead_in(s: &str) -> bool {
+    s.ends_with(':') || [" these.", " following.", " below."].iter().any(|e| s.ends_with(e))
+}
+
+/// `s`'s sentences: each up to a `.`, `!` or `?` before a space.
+fn sentences(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    for (i, c) in s.char_indices() {
+        if matches!(c, '.' | '!' | '?') && s[i + 1..].starts_with(' ') {
+            out.push(s[from..=i].trim().to_owned());
+            from = i + 1;
+        }
+    }
+    let rest = s[from..].trim();
+    if !rest.is_empty() {
+        out.push(rest.to_owned());
+    }
+    out
 }
 
 /// `s`, ending as a sentence does, so the next item is one of its own.
@@ -640,6 +768,9 @@ pub fn handoff(pack: &PackAsk, machine: &str, ask: &ActAsk, asker: Asker) -> Str
     let name = if name.is_empty() { "Someone".to_owned() } else { name };
     let owner = owner_name(pack);
     let (kind, whose) = match (ask.later, asker) {
+        _ if ask.after_call => {
+            ("For after the call", if asker == Asker::Owner { "your owner" } else { "not your owner" })
+        }
         (true, Asker::Owner) => ("From the call, not handled live", "your owner"),
         (true, Asker::Other) => ("From the call, not handled live", "not your owner"),
         (false, Asker::Owner) => ("Request from the call", "your owner"),
@@ -654,7 +785,16 @@ pub fn handoff(pack: &PackAsk, machine: &str, ask: &ActAsk, asker: Asker) -> Str
         let label = if ask.later { "Not done live" } else { "From the call" };
         out += &format!("\n{label}: {}", clip(&reading, LINE_MAX));
     }
+    let back = one_line(&ask.said_back);
+    if ask.confirmed && !back.is_empty() {
+        out += &format!("\nSaid back on the call: \"{}\" {name} said yes.", clip(&back, LINE_MAX));
+    }
     out += &match (ask.later, asker) {
+        _ if ask.after_call => format!(
+            "\n\n**Don't do it while the call is on:** it restarts or updates the machine this call runs on, \
+             which ends the call. The call heard that it waits for a card. Put it to {owner} for after the call, as \
+             you would a proposal, then reply in this thread that the card is up."
+        ),
         (true, Asker::Owner) => {
             "\n\nThe call is waiting on your answer. **Answer it in this thread**, or if it asks for something \
              to be done, act on it under your cards, then reply here."

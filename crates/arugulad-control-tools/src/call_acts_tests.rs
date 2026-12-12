@@ -41,7 +41,7 @@ fn act(kind: &str, id: &str, name: &str) -> ActAsk {
         name: name.into(),
         said: "Chief, record that decision and let's get agents on it.".into(),
         later: false,
-        more_of: None,
+        ..ActAsk::default()
     }
 }
 
@@ -55,7 +55,7 @@ fn later(kind: &str, id: &str, name: &str) -> ActAsk {
         name: name.into(),
         said: "Chief, what did the design review decide about onboarding?".into(),
         later: true,
-        more_of: None,
+        ..ActAsk::default()
     }
 }
 
@@ -106,6 +106,50 @@ async fn anyone_elses_request_is_a_proposal_for_the_owners_card() {
     assert!(t.contains("**Proposal from the call** · Jake, not your owner"), "{t}");
     assert!(t.contains("**Don't act on it.** Put it to Aaron on an approval card"), "{t}");
     assert!(!t.contains("**Act on it**"), "{t}");
+}
+
+/// A request that would restart or update the talker's own machine
+/// (#2239: geek's daemon restarted mid-call on Dec 11) is posted for after
+/// the call, whoever asked, and the session is told not to do it now.
+#[tokio::test]
+async fn a_request_that_ends_the_call_is_posted_for_after_it() {
+    let f = Fake::default();
+    let acts = Acts::new("geek", "m_geek");
+    for (n, (id, whose)) in [("acct_aaron", "your owner"), ("acct_jake", "not your owner")].into_iter().enumerate() {
+        let ask = ActAsk { request: "Update geek".into(), after_call: true, ..act("account", id, "Aaron") };
+        let done = acts.answer_with(&f, &pack(), ask, Running::Idle).await;
+        assert!(done.ok, "{done:?}");
+        assert_eq!(done.say, SAY_HANDED, "the talker says its own refusal");
+        let t = text(&f, n);
+        assert!(t.contains(&format!("**For after the call** · Aaron, {whose}")), "{t}");
+        assert!(
+            t.contains("**Don't do it while the call is on:**") && t.contains("Put it to Aaron for after the call"),
+            "{t}"
+        );
+        assert!(!t.contains("**Act on it**") && t.contains("a spoken yes approves nothing"), "{t}");
+    }
+}
+
+/// A request said back on the call and confirmed (#2239) says so, and is
+/// still the owner's request or someone else's proposal: a spoken yes
+/// approves no card.
+#[tokio::test]
+async fn a_confirmed_request_says_what_was_said_back() {
+    let f = Fake::default();
+    let acts = Acts::new("dust", "m_dust");
+    let back = "That starts an agent on issue 2239. Say yes to go.";
+    let ask = ActAsk { confirmed: true, said_back: back.into(), ..act("account", "acct_aaron", "Aaron") };
+    acts.answer_with(&f, &pack(), ask, Running::Idle).await;
+    let t = text(&f, 0);
+    assert!(t.contains(&format!("Said back on the call: \"{back}\" Aaron said yes.")), "{t}");
+    assert!(t.contains("**Request from the call**") && t.contains("**Act on it**"), "{t}");
+    let ask = ActAsk { confirmed: true, said_back: back.into(), ..act("account", "acct_jake", "Jake") };
+    let done = acts.answer_with(&f, &pack(), ask, Running::Idle).await;
+    assert_eq!(done.say, "Checking with Aaron on a card.");
+    assert!(text(&f, 1).contains("**Proposal from the call**"));
+    let t = text(&f, 0);
+    let plain = acts.answer_with(&f, &pack(), act("account", "acct_aaron", "Aaron"), Running::Idle).await;
+    assert!(plain.ok && !text(&f, 2).contains("Said back") && t.contains("Said back"));
 }
 
 #[tokio::test]
@@ -337,6 +381,12 @@ fn the_tool_and_the_pipe_messages_read_as_the_worker_writes_them() {
     .unwrap();
     assert_eq!((ask.id.as_str(), ask.who.id.as_str()), ("a2", "acct_aaron"));
     assert!(!ask.later, "a hand-off is a request unless it says");
+    assert!(!ask.after_call && !ask.confirmed, "nor for after the call, nor said back");
+    let props = &t["input_schema"]["properties"];
+    assert_eq!(
+        (props["effect"]["type"].as_str(), props["this_call"]["type"].as_str()),
+        (Some("string"), Some("boolean"))
+    );
     let ask: ActAsk = serde_json::from_value(json!({
         "type": "talker.act", "id": "a3", "request": "What's left?", "reading": "",
         "who": { "kind": "account", "id": "acct_aaron" }, "name": "Aaron", "said": "Chief, what's left?", "later": true
@@ -534,16 +584,19 @@ fn a_long_reply_says_every_option_briefly() {
         \x20 - **(b)** Make them fill. Then only trains and gantry drills go there, so they're just near pockets.\n\
         \x20 - **(c) Drop them** (the lead's pick and mine). All volatile ore comes from rail pockets out in the \
         scorch, the hollow miner has no job and joins the cut list, and the game has one clear pattern.";
-    assert_eq!(
-        spoken(peninsulas),
-        "Yes. The peninsulas are fingers of hot ground that jut out into the scorch, with volatile ore on their tips. \
-         What they are today: hot-band bulbs joined to the edge by a narrow neck, some with islets past them, and \
-         volatile ore on them. \
-         Why it's a question now: under your answers, the hot band is ordinary buildable ground, the scorch takes only \
-         rails, poles, gantry drills and stops, and volatile mining is the timed train run after the first node in space. \
-         Options: There are 3 options. (a) Keep them as buildable ground. (b) Make them fill. \
-         (c) Drop them (the lead's pick and mine)."
-    );
+    let said = spoken(peninsulas);
+    // Said whole: it fits in a minute and a half.
+    for part in [
+        "Yes. The peninsulas are fingers of hot ground",
+        "The question is whether to keep them,",
+        "That's the current volatile-ore puzzle.",
+        "Options: (a) Keep them as buildable ground. Hollow miners and belts work there,",
+        "(b) Make them fill. Then only trains and gantry drills go there,",
+        "(c) Drop them (the lead's pick and mine). All volatile ore comes from rail pockets",
+    ] {
+        assert!(said.contains(part), "{part} in {said}");
+    }
+    assert!(!said.contains("There are"), "{said}");
 
     // Seq 253: five things waiting on him, numbered.
     let waiting = "Yes, the lead's list came back, and early carbon is now settled. Four things are left: press Merge on \
@@ -562,15 +615,170 @@ fn a_long_reply_says_every_option_briefly() {
         5. **Bradbury's info.json description** still says \"Matrioshka brain … lab productivity\". Reword it to the \
         orbital data cluster before any portal release; it isn't needed for main.";
     let said = spoken(waiting);
-    assert!(said.contains("Still waiting on you, with the lead's pick: There are 5 options. 1: Press Merge"), "{said}");
+    // A list of things to do, not options to choose from: no count.
+    assert!(said.contains("Still waiting on you, with the lead's pick: 1: Press Merge"), "{said}");
     for item in [
         "1: Press Merge on bradbury 244, Bradbury 0.3.0 to main.",
         "2: The peninsulas: (c) none, since all edge-zone mining is now by train.",
         "3: The scope cut: cut all five: silicon, diamond substrate,",
         "4: The Freight gantries board: run it now.",
+        "Say \"run it\" and I'll put up the card.",
         "5: Bradbury's info.json description still says",
     ] {
         assert!(said.contains(item), "{item} in {said}");
     }
     assert!(!said.contains("seq") && !said.contains("229") && !said.contains('*'), "{said}");
+}
+
+/// The Chief's replies on Aaron's call of 2026-12-11 (Feedback #129,
+/// #2235): at 600 characters they were said briefly, so the call heard
+/// the topics without their questions, and "There are N options." before
+/// every list. Each is said whole now.
+#[test]
+fn a_reply_with_questions_says_every_question() {
+    // Staff seq 387: three questions, two with a pick or a way out after.
+    let questions = "There are three questions from before.\n\n\
+        First, can I turn the hit list into tasks on each board? The leads have checked it against the latest code \
+        and are holding until you say yes.\n\n\
+        Second, Bradbury has about eighty-five sprites that our scripts recoloured from other mods' art and the base \
+        game. Do those count as kitbash, which is fine as long as every source is credited? Or are they placeholders \
+        that need replacing? I think kitbash.\n\n\
+        Third, one of Bradbury's borrowed art sources is Moshine, and its licence still isn't confirmed. Who should \
+        check it with the author? The Bradbury lead could draft a message for you to send. Or we could drop that \
+        piece of art.";
+    let said = spoken(questions);
+    for part in [
+        "are holding until you say yes.",
+        "Do those count as kitbash, which is fine as long as every source is credited? Or are they placeholders \
+         that need replacing? I think kitbash.",
+        "Who should check it with the author? The Bradbury lead could draft a message for you to send. Or we could \
+         drop that piece of art.",
+    ] {
+        assert!(said.contains(part), "{part} in {said}");
+    }
+
+    // Staff seq 393: two to settle now, one a question; five facts after.
+    let settle = "Yes, a few things. These two we could settle by voice now.\n\
+        - First, the companion mod's Escape fix. It has no test, so under the new rules it's held. Do you want a test \
+        written first, or will you make an exception for this one?\n\
+        - Second, Freight gantries has a new design question about power being under-billed. I can have the lead lay \
+        it out for you.\n\n\
+        These need you at a screen later.\n\
+        - The gantries asset and credits change is ready and waits on your OK of its wording.\n\
+        - There are a hundred and fifteen gantry strings waiting for your marks.\n\
+        - The gantry stop check save is on your desktop, for the in-game check.\n\
+        - The Factorio connector needs you to sign in again.\n\
+        - There are three duplicate gantry issues to close.";
+    let said = spoken(settle);
+    assert!(said.contains("Do you want a test written first, or will you make an exception for this one?"), "{said}");
+    assert!(said.contains("I can have the lead lay it out for you."), "{said}");
+    assert!(!said.contains("options"), "{said}");
+
+    // Staff seq 378: seven rules, then three questions, each list counted
+    // in the words before it.
+    let rules = "Yes, the agent companion is drafted. It's added to the same research Doc.\n\n\
+        It's one block of rules that a repo drops into its agents file. Claude's file can import it with one line, \
+        so every AI tool working on the code sees the same rules, whether it works for the author or for a \
+        contributor.\n\n\
+        The rules cover seven things:\n\
+        - First, disclose AI use on every commit and in every pull request.\n\
+        - Second, no AI art, music or sound for release, and placeholders only if the maintainer allows them.\n\
+        - Third, never write public text, and list every changed in-game word for a human to approve.\n\
+        - Fourth, small changes the agent can explain, and never claim a test passed when it didn't.\n\
+        - Fifth, tests, save migrations, and performance on large bases.\n\
+        - Sixth, respect licences and give credit.\n\
+        - Seventh, no publishing, posting or releasing.\n\n\
+        At the end there's a short settings list the maintainer fills in, such as whether agents may merge.\n\n\
+        There are three questions for you:\n\
+        - Should the author's own agents follow exactly the same rules as contributors' agents? The draft says yes.\n\
+        - Should placeholders be off by default?\n\
+        - Should we adopt these rules in our own repos now, before the public standard exists?";
+    let said = spoken(rules);
+    assert!(said.contains("The rules cover seven things: First, disclose AI use"), "{said}");
+    assert!(said.contains("There are three questions for you: Should the author's own agents"), "{said}");
+    assert!(said.contains("The draft says yes. Should placeholders be off by default?"), "{said}");
+    assert!(!said.contains("options"), "{said}");
+}
+
+/// A reply too long to say whole keeps every question and what follows it
+/// (#2235): the context is what's cut.
+#[test]
+fn a_long_reply_keeps_its_questions_and_cuts_the_context() {
+    let context = "The research went through every mod on the portal that names an AI policy, and most of them say \
+        nothing about agents at all. A few ask for disclosure in the changelog. One bans generated art outright. ";
+    let reply = format!(
+        "Here's where the standard stands.\n\n{}\n\n\
+        Second, Bradbury has about eighty-five recoloured sprites. Do those count as kitbash? Or are they \
+        placeholders that need replacing? I think kitbash.\n\n{}\n\n\
+        Third, the Moshine licence isn't confirmed. Who should check it with the author? The Bradbury lead could \
+        draft a message. Or we could drop that piece of art.",
+        context.repeat(4),
+        context.repeat(4),
+    );
+    assert!(reply.chars().count() > SPOKEN_WHOLE, "{}", reply.chars().count());
+    let said = spoken(&reply);
+    assert!(said.chars().count() <= SPOKEN_WHOLE, "{}: {said}", said.chars().count());
+    for part in [
+        "Here's where the standard stands.",
+        "Do those count as kitbash? Or are they placeholders that need replacing? I think kitbash.",
+        "Who should check it with the author? The Bradbury lead could draft a message. Or we could drop that piece \
+         of art.",
+        // Every point is heard at least by its first sentence.
+        "The research went through every mod on the portal",
+    ] {
+        assert!(said.contains(part), "{part} in {said}");
+    }
+}
+
+/// Jake's call (Feedback #132, #2235): a "what should I know" answer as
+/// seven facts was said as "There are 7 options." and each item's first
+/// sentence, one of which only led in to the snags. Now: no count, and the
+/// items whole, or a lead-in with what it leads to.
+#[test]
+fn a_list_of_facts_is_no_options_and_keeps_its_content() {
+    let item = |n: usize| {
+        format!(
+            "- Fact {n}: the deploy on the staging cluster ran its migrations in order and finished in about four \
+            minutes. Its logs were clean, and the health checks went green on the first try.\n"
+        )
+    };
+    let facts = format!(
+        "Here's what you should know.\n\n{}- The biggest snags were these. The cache warmer timed out twice. \
+        The second region's DNS took an hour to settle.\n{}",
+        (1..=3).map(item).collect::<String>(),
+        (5..=7).map(item).collect::<String>(),
+    );
+    let said = spoken(&facts);
+    assert!(!said.contains("options"), "{said}");
+    assert!(said.contains("The biggest snags were these. The cache warmer timed out twice."), "{said}");
+
+    // Longer than a minute and a half: briefly, still no count, and the
+    // lead-in still with what it leads to.
+    let long = facts.replace("Its logs were clean,", &format!("Its logs were clean{},", " and quiet".repeat(20)));
+    assert!(long.chars().count() > SPOKEN_WHOLE);
+    let said = spoken(&long);
+    assert!(!said.contains("options"), "{said}");
+    assert!(said.contains("The biggest snags were these. The cache warmer timed out twice."), "{said}");
+}
+
+/// "There are N options." goes before a list of options, once, and only
+/// when the reply is said briefly and doesn't count them itself.
+#[test]
+fn the_count_comes_only_before_real_choices() {
+    let pad = "This part is background the call can do without, said only when there's time. ".repeat(20);
+    let choose = format!("{pad}\n\nWhich way do you want to go?\n- Keep them.\n- Drop them.\n- Make them fill.");
+    let said = spoken(&choose);
+    assert_eq!(said.matches("There are 3 options.").count(), 1, "{said}");
+    assert!(
+        said.contains("Which way do you want to go? There are 3 options. Keep them. Drop them. Make them fill."),
+        "{said}"
+    );
+
+    let counted = format!(
+        "{pad}\n\nThere are three ways to go, which do you want?\n- Keep them.\n- Drop them.\n- Make them fill."
+    );
+    assert!(!spoken(&counted).contains("There are 3 options."), "{}", spoken(&counted));
+
+    let facts = format!("{pad}\n\nWhat shipped today:\n- The deploy.\n- The fix.\n- The notes.");
+    assert!(!spoken(&facts).contains("options"), "{}", spoken(&facts));
 }
