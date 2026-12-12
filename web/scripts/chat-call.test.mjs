@@ -2,7 +2,7 @@
 // disconnect says why. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { endedWords, LINES_KEPT, macMicWords, MIC_CAPTURE, micClaim, micPacket, micStopped, micWords, othersPausedWords, outranks, pausedBy, pausedOf, pausedPacket, pausedWords, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
+import { endedWords, LINES_KEPT, macMicWords, MIC_CAPTURE, micClaim, micPacket, micStopped, micWords, onCallWho, othersPausedWords, outranks, pausedBy, pausedOf, pausedPacket, pausedWords, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
 
 const meta = (kind, id) => JSON.stringify({ kind, id, zone: "team:tm_1", chat_room: "ch_1" });
 const join = (identity, name, metadata, more = {}) => ({ identity, account: whoseJoin(identity, metadata).id, agent: whoseJoin(identity, metadata).agent, name, me: false, muted: false, paused: false, speaking: false, ...more });
@@ -95,6 +95,21 @@ test("a call's summary says how long it ran and who spoke, and what each proposa
   // It names the project it goes in (Arugula #2067).
   assert.equal(makeLabel({ kind: "issue" }, { id: "prj_1", name: "Arugula" }), "Make this issue in Arugula");
   assert.equal(makeLabel({ kind: "ask" }, { id: "prj_1", name: "Arugula" }), "Make this ask");
+});
+
+test("a call's item says who's on it now, then how long it ran and who was, as the room's strip says them (Arugula #2219, #2216)", async () => {
+  const { callItemHeading, callItemOn } = await import("../src/shared/chat/call-summary-words.ts");
+  const live = { started_at: 1_000, people: ["Ada", "Bo", "Chief"] };
+  assert.equal(callItemOn(live), true);
+  assert.equal(callItemHeading(live, { people: ["a"], characters: ["chr_c"], names: ["Ada", "Chief"] }), "Call · Ada and Chief");
+  assert.equal(callItemHeading(live, { people: ["a", "b", "c", "d"], names: ["Ada", "Bo", "Cy", "Di"] }), "Call · Ada, Bo and 2 more");
+  // The room says nobody yet: who was on it.
+  assert.equal(callItemHeading(live, { people: [] }), "Call · Ada, Bo and Chief");
+  assert.equal(callItemHeading(live), "Call · Ada, Bo and Chief");
+  const ended = { ...live, ended_at: 1_000 + 14 * 60_000 };
+  assert.equal(callItemOn(ended), false);
+  assert.equal(callItemHeading(ended, { people: ["a"], names: ["Ada"] }), "Call · 14 min · Ada, Bo and Chief");
+  assert.equal(callItemHeading({ started_at: 0, ended_at: 10_000, people: [] }), "Call · under a minute");
 });
 
 test("a proposal that was there already says where, and a made or dismissed one doesn't (Arugula #2060)", async () => {
@@ -192,6 +207,10 @@ test("a microphone the phone stopped is one muted or ended; none, or a live one,
   assert.equal(micStopped({ muted: false, readyState: "ended" }), true);
   assert.match(pausedWords(true), /screen locked/);
   assert.doesNotMatch(pausedWords(false), /screen locked/);
+  // Only an iPhone or iPad has the app that keeps a call with the screen locked (Arugula #2228).
+  assert.match(pausedWords(true, true), /Use the Arugula app to keep talking with the screen locked\.$/);
+  assert.doesNotMatch(pausedWords(true), /Arugula app/);
+  assert.doesNotMatch(pausedWords(false, true), /Arugula app/);
 });
 
 test("a paused join is paused only while the person has no join talking, and the others' bar names them", () => {
@@ -221,4 +240,18 @@ test("the call's microphone cancels the speakers' echo, so a character never hea
   const source = (await import("node:fs")).readFileSync(new URL("../src/shared/chat/call.ts", import.meta.url), "utf8");
   assert.match(source, /new LkRoom\(\{[^}]*audioCaptureDefaults: MIC_CAPTURE/, "the room's microphone defaults");
   assert.match(source, /setMicrophoneEnabled\(true, MIC_CAPTURE\)/, "and the microphone it opens");
+});
+
+test("a room's call says who's on it to its readers: names, then how many more (Arugula #2216)", () => {
+  assert.deepEqual(onCallWho(undefined), { on: 0, who: "0 people" });
+  assert.deepEqual(onCallWho({ people: [] }), { on: 0, who: "0 people" });
+  assert.deepEqual(onCallWho({ people: ["acc_a"], names: ["Ada"] }), { on: 1, who: "Ada" });
+  assert.deepEqual(onCallWho({ people: ["acc_a"], characters: ["chr_c"], names: ["Ada", "Chief"] }), { on: 2, who: "Ada and Chief" });
+  assert.deepEqual(onCallWho({ people: ["a", "b", "c"], names: ["Ada", "Sam", "Jo"] }), { on: 3, who: "Ada, Sam and Jo" });
+  assert.deepEqual(onCallWho({ people: ["a", "b", "c", "d"], names: ["Ada", "Sam", "Jo", "Lu"] }), { on: 4, who: "Ada, Sam and 2 more" });
+  // A server before names: only how many.
+  assert.deepEqual(onCallWho({ people: ["a", "b"] }), { on: 2, who: "2 people" });
+  assert.deepEqual(onCallWho({ people: ["a"] }), { on: 1, who: "1 person" });
+  // A name left empty counts in "more".
+  assert.deepEqual(onCallWho({ people: ["a", "b"], names: ["Ada", ""] }), { on: 2, who: "Ada and 1 more" });
 });

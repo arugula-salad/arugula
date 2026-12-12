@@ -107,6 +107,9 @@ export const CONTROLS = {
   "chat.call": { label: "Start or join the room's call", where: "chat", verb: "call", chip: "call", keys: both("key:p") },
   "chat.call-mute": { label: "Mute or unmute yourself in the call", where: "chat", verb: "mute", chip: "mute", keys: both("key:u") },
   "chat.call-leave": { label: "Leave the call", where: "chat", verb: "leave", keys: none },
+  // A guided session on the call (Arugula #2241): its step, for everyone on it.
+  "chat.guided-next": { label: "The guided session's next step", where: "chat", verb: "step-next", keys: both("key:.") },
+  "chat.guided-back": { label: "The guided session's step before", where: "chat", verb: "step-back", keys: both("key:,") },
 
   // A pull request or issue block in the machine's workspace (Arugula #1629),
   // while focus is in it: answer a review asked of you, comment, merge.

@@ -25,10 +25,10 @@
 use std::time::Duration;
 
 use arugula_control_wire::chat::{
-    AGENT_REPLIES, AGENT_ROOMS, AGENT_SEARCH, ChatPin, ChatReached, ChatReaction, ChatStaffReach, ChatSystem, LeadRoom,
-    MAX_FILE_BYTES, MAX_FILES, SYSTEM_VIA, agent_files, agent_held, agent_machine_sessions, agent_messages, agent_pin,
-    agent_reactions, agent_room_lead, agent_staff_room, agent_thread_agents, pins_line, reactions_line, system_text,
-    talker_of,
+    AGENT_REPLIES, AGENT_ROOMS, AGENT_SEARCH, CALL_ITEM_VIA, ChatPin, ChatReached, ChatReaction, ChatStaffReach,
+    ChatSystem, LeadRoom, MAX_FILE_BYTES, MAX_FILES, SYSTEM_VIA, agent_files, agent_held, agent_machine_sessions,
+    agent_messages, agent_pin, agent_reactions, agent_room_lead, agent_staff_room, agent_thread_agents, pins_line,
+    reactions_line, system_text, talker_of,
 };
 use reqwest::Method;
 use rmcp::handler::server::common::schema_for_type;
@@ -267,9 +267,9 @@ fn lead_line(r: &Value) -> Option<String> {
 /// Who wrote it: a person, or "<owner>'s agent on <machine>"; and
 /// "via <product>" when a product posted it for them (M237: a hud box's
 /// review). A line the platform wrote (a grant reached the room, #122) is
-/// "Arugula".
+/// "Arugula", and so is a call's item (Arugula #2219).
 fn by(m: &Value) -> String {
-    if m["via"] == SYSTEM_VIA && m["author"].as_str().is_none_or(str::is_empty) {
+    if (m["via"] == SYSTEM_VIA || m["via"] == CALL_ITEM_VIA) && m["author"].as_str().is_none_or(str::is_empty) {
         return "Arugula".to_owned();
     }
     let name = m["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("someone");
@@ -297,6 +297,11 @@ fn message(m: &Value, mention: &str, room: &str) -> Value {
     let sent = mention_states(&m["mention_status"]);
     if !sent.is_empty() {
         out["mentions"] = json!(sent);
+    }
+    // A call's item (Arugula #2219): when it started and ended, who was on
+    // it and its summary's place; what the call posted is in its thread.
+    if m["call"].is_object() {
+        out["call"] = m["call"].clone();
     }
     // A call's talker's post (Arugula #2006): whether it's the reading
     // session's own character's talker, by the character control stamped
@@ -1651,6 +1656,11 @@ mod tests {
         assert_eq!(m["via"], "notes (hud)");
         let line = json!({ "author": "", "name": "", "via": "system", "text": "a's agents on geek can now read here" });
         assert_eq!(super::by(&line), "Arugula");
+        // A call's item (Arugula #2219): Arugula's, with the call as it is.
+        let item = json!({ "author": "", "name": "", "via": "call", "text": "📞 Call", "mentions": [],
+            "call": { "started_at": 1, "people": ["Ada"] } });
+        assert_eq!(super::by(&item), "Arugula");
+        assert_eq!(super::message(&item, "a", "ch_x")["call"]["people"], json!(["Ada"]));
     }
 
     /// An account as Jake's was (Arugula #2166): a few channels, DMs, staff

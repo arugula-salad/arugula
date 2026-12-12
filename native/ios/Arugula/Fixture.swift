@@ -8,7 +8,8 @@
 // heading on an iPhone's bar, paged as Home in a team's project, with the
 // bell's count (Arugula #2114); `more` is an iPhone's More sheet over it;
 // `call` is the chief of staff's call bar off and on the call, and Home's
-// talk button (Arugula #2177).
+// talk button (Arugula #2177); `rooms` is Chat's rooms list whose DM's call
+// fills two seconds in, its call alone changing (Arugula #2216).
 
 #if DEBUG
 import SwiftUI
@@ -78,6 +79,7 @@ struct FixtureScreen: View {
             MoreSheet(project: "prj_fixture") { _ in }
         }
         case "call": call
+        case "rooms": FixtureRooms()
         default: screens
         }
     }
@@ -150,7 +152,8 @@ struct FixtureScreen: View {
     }
 
     /// The chief of staff's call bar off the call, then on it with the
-    /// chief of staff speaking and a teammate's laptop, and Home's button.
+    /// chief of staff speaking and a teammate's laptop, and Home's button;
+    /// then a DM's 📞 with two on its call, and its bar on it (Arugula #2228).
     private var call: some View { FixtureCall() }
 
     /// The asking block's Work level: its question over it, as WorkLevel draws one.
@@ -178,6 +181,8 @@ struct FixtureScreen: View {
 private struct FixtureCall: View {
     @StateObject private var off = ChiefCall(makeRoom: { _ in FixtureCallRoom() }, makeSystem: { (PlainAudioSystem(), false) })
     @StateObject private var on = ChiefCall(makeRoom: { _ in FixtureCallRoom() }, makeSystem: { (PlainAudioSystem(), false) })
+    @StateObject private var thread = ChiefCall(makeRoom: { _ in FixtureCallRoom() }, makeSystem: { (PlainAudioSystem(), false) })
+    private let dm = try? JSONDecoder().decode(ChatRoom.self, from: Data(#"{"id":"room_dm","kind":"dm","name":"Dana","last":0,"unread":0,"mentions":0,"archived":false,"writable":true,"call":{"people":["acc_dana","acc_sam"]}}"#.utf8))
     private let control = try? Control(stored: #"{"url": "https://control.arugula.io", "cookie": "", "account": "fixture"}"#)
 
     var body: some View {
@@ -190,6 +195,15 @@ private struct FixtureCall: View {
                     ChiefTalkButton(control: control, project: "prj_fixture", call: on, compact: true)
                 }
                 .padding(.horizontal)
+                if let dm {
+                    HStack {
+                        Text(dm.title).font(Face.ui(15, "SemiBold")).foregroundStyle(Palette.fg)
+                        Spacer()
+                        RoomCallButton(control: control, room: dm, call: off)
+                    }
+                    .padding(.horizontal)
+                    RoomCallBar(room: dm, call: thread)
+                }
             }
         }
         .padding(.vertical, 60)
@@ -201,6 +215,35 @@ private struct FixtureCall: View {
                 let room = try JSONDecoder().decode(ChatRoom.self, from: Data(#"{"id":"r","kind":"dm","name":"","last":0,"unread":0,"mentions":0,"archived":false,"writable":true}"#.utf8))
                 return StaffCall(room: room, ticket: ticket, chief: CallCharacter(key: "k", name: "Chief", template: "cos", owner_name: "Sam", mine: true, on: true, cant: nil))
             }
+            await thread.join(room: "room_dm", title: "Dana") { _ in
+                CallTicket(url: "wss://fixture", room: "r2", token: "t", identity: "account:fixture:1", name: "Sam", expires_at: 0, transcribed: false)
+            }
+        }
+    }
+}
+
+/// Chat's rows, then the same rooms again with only the DM's call changed:
+/// its row says so, as a room event's list does (Arugula #2216).
+private struct FixtureRooms: View {
+    @State private var rooms = Self.rooms(call: #"{"people":[]}"#)
+
+    static func rooms(call: String) -> [ChatRoom] {
+        let json = #"{"rooms":[{"id":"room_gen","kind":"channel","name":"general","last":2,"unread":0,"mentions":0,"archived":false,"writable":true,"call":{"people":[]}},{"id":"room_dm","kind":"dm","name":"Dana","last":1,"unread":0,"mentions":0,"archived":false,"writable":true,"call":"# + call + #"}]}"#
+        return (try? JSONDecoder().decode(ChatRooms.self, from: Data(json.utf8)).rooms) ?? []
+    }
+
+    var body: some View {
+        List {
+            ForEach(rooms) { RoomRow(room: $0, open: false) }
+            ForEach(rooms.map { ("who-\($0.id)", $0.call?.onCall ?? "\($0.title): nobody on a call") }, id: \.0) { line in
+                Text(line.1).font(Face.ui(13)).foregroundStyle(Palette.dim).voidRow()
+            }
+        }
+        .voidList()
+        .background(Palette.void)
+        .task {
+            try? await Task.sleep(for: .seconds(2))
+            rooms = Self.rooms(call: #"{"people":["acc_dana","acc_sam"],"names":["Dana","Sam"]}"#)
         }
     }
 }

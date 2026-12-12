@@ -65,6 +65,11 @@ pub struct Template {
     /// The tools its recipe works with: each is one an agent block has,
     /// and the recipe names it (the binary's `whole_tests`).
     pub tools: Vec<String>,
+    /// The grants it needs to work (Arugula #2189): what its owner's
+    /// machine is given, on one card, when the owner starts one. Each
+    /// tool its recipe uses needs one of them (the MCP server's tests).
+    #[serde(default)]
+    pub grants: Grants,
     /// What it may do with no card (the machine's Alone switch).
     #[serde(default)]
     pub alone: Alone,
@@ -110,6 +115,41 @@ pub struct Alone {
     #[serde(default)]
     pub budget: u32,
 }
+
+/// The powers a template's character needs (Arugula #2189), as `POST
+/// /api/grants` names them: over the project it's started in, and over
+/// its owner's DMs, where its home room is. A character holds the powers
+/// its owner gives their machines (control, #1929), so these are given to
+/// the machine it runs on; its owner switches any of them off.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grants {
+    #[serde(default)]
+    pub project: Vec<String>,
+    #[serde(default)]
+    pub dms: Vec<String>,
+}
+
+/// The powers a machine's agents may hold over a project (M197, M216,
+/// M218, aru-121, #293, #359), as `arugula grants` lists them.
+pub const PROJECT_POWERS: &[&str] = &[
+    "threads.read",
+    "threads.post",
+    "issues.write",
+    "docs.write",
+    "deploys.plan",
+    "runs.read",
+    "runs.start",
+    "runs.command",
+    "boards.read",
+    "boards.write",
+    "trackers.write",
+    "sessions.start",
+    "sessions.reply",
+];
+
+/// Those over the owner's DMs.
+pub const DM_POWERS: &[&str] = &["threads.read", "threads.post"];
 
 /// One of a template's rituals.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -364,6 +404,12 @@ mod tests {
         assert!(c.speaks_for_owner);
         assert_eq!(c.alone.actions, ["close_own", "read_panes", "rerun_checks"]);
         assert_eq!(c.features, ["chief_of_staff"]);
+        // Everything it works with, on from its start (Arugula #2189).
+        assert_eq!(
+            c.grants.project,
+            ["threads.read", "threads.post", "issues.write", "docs.write", "boards.read", "boards.write"]
+        );
+        assert_eq!(c.grants.dms, ["threads.read", "threads.post"]);
         assert!(c.body.starts_with("You are this project's chief of staff"), "{}", &c.body[..80]);
     }
 
@@ -395,6 +441,19 @@ mod tests {
             let row = c.body.lines().find(|l| l.starts_with(&format!("| `{}` | `{}`", s.name, s.cron)));
             let row = row.unwrap_or_else(|| panic!("{} at {} is in the rituals table", s.name, s.cron));
             assert!(row.contains(&format!("| {on} |")), "{row}");
+        }
+    }
+
+    /// Each grant a template asks for is a power over its scope.
+    #[test]
+    fn every_grant_is_a_power() {
+        for t in templates() {
+            for p in &t.grants.project {
+                assert!(PROJECT_POWERS.contains(&p.as_str()), "{}: {p} isn't a power over a project", t.word);
+            }
+            for p in &t.grants.dms {
+                assert!(DM_POWERS.contains(&p.as_str()), "{}: {p} isn't a power over your DMs", t.word);
+            }
         }
     }
 

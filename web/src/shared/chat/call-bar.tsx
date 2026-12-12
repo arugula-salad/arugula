@@ -5,6 +5,9 @@
 // open (Arugula #2041); a browser holding the sound back gets
 // a button to play it. Away from the call's room, the bar is a dock on the
 // page (`CallDock`), so the call is never on without a way to leave it.
+// Its readers not on it see it too (Arugula #2216): a 📞 and a count on
+// the room's row (`CallLiveMark`), and under its head who's on it, with
+// Join (`CallLive`).
 // A transcribed call (Arugula #1922) shows its live transcript under the
 // bar, and anyone in it can pause and resume it for everyone.
 // A character's owner adds it to the call ("Add Chief", Arugula #2002);
@@ -16,6 +19,8 @@
 // #2153).
 // A phone that stopped your microphone (its screen locked, Arugula #2222)
 // says so, with Resume; the others' bars say whose paused.
+// A guided session on the call (Arugula #2241) shows under its line, with
+// "Guide…" in its actions to start one (./guided-pane).
 // The call itself is ./call's.
 
 import { useEffect, useState } from "preact/hooks";
@@ -46,7 +51,8 @@ import {
   type CallPerson,
   type CallState,
 } from "./call";
-import { type CallCharacterRow, addControl, onCall, othersPausedWords } from "./call-people.ts";
+import { type CallCharacterRow, addControl, onCall, onCallWho, othersPausedWords } from "./call-people.ts";
+import { CallGuided, GuidedStartButton } from "./guided-pane";
 
 /** Rooms whose bar is on screen now: the dock shows only for a call whose
  * room isn't. */
@@ -98,6 +104,61 @@ export function CallButton({ room, now, keyed = true, class: cls = "bar-btn sq" 
       <PhoneIcon size="md" />
       {!here && on > 0 && <span class="chat-call-count">{on}</span>}
     </button>
+  );
+}
+
+/** How many are on a room's call now, as control says (Arugula #2016). */
+export const callOn = (now: ChatRoomCall | undefined): number => onCallWho(now).on;
+
+/** A room's call on its row in a list (Arugula #2216): a 📞 and how many
+ * are on it, while anyone is; its title says who. */
+export function CallLiveMark({ now }: { now: ChatRoomCall | undefined }) {
+  const { on, who } = onCallWho(now);
+  if (!on) return null;
+  return (
+    <span class="chat-call-live" title={`On a call: ${who}`} aria-label={`On a call: ${who}`} data-call-live={on}>
+      <PhoneIcon size="xs" />
+      {on}
+    </span>
+  );
+}
+
+/** Under a room's head while others are on its call and you aren't
+ * (Arugula #2216): who's on it, their faces, and Join. In it, the host's
+ * `CallBar` shows instead. `keyed`: the head's 📞 binds `p`, so Join shows
+ * it. */
+export function CallLive({ room, now, keyed = false }: { room: string; now: ChatRoomCall | undefined; keyed?: boolean }) {
+  const call = useCall();
+  const { on, who } = onCallWho(now);
+  if (!now || !on || call?.room === room) return null;
+  const names = now.names ?? [];
+  const faces = [
+    ...now.people.map((id, i) => ({ id, name: names[i] || "Someone", agent: false })),
+    ...(now.characters ?? []).map((id, i) => ({ id, name: names[now.people.length + i] || "A character", agent: true })),
+  ].slice(0, 5);
+  return (
+    <div class="chat-call chat-call-live-bar" data-call-live-bar={room}>
+      <div class="chat-call-line">
+        <span class="chat-call-state">
+          <PhoneIcon size="sm" /> On a call
+        </span>
+        <ul class="chat-call-people" aria-hidden="true">
+          {faces.map((f) => (
+            <li key={f.id} class="chat-call-person" title={f.name}>
+              <Avatar name={f.name} id={f.id} agent={f.agent} />
+            </li>
+          ))}
+        </ul>
+        <span class="chat-call-talking" data-call-live-who>
+          {who}
+        </span>
+        <span class="chat-call-actions">
+          <Button kind="primary" keys={keyed ? "p" : undefined} data-call-join={room} onClick={() => void joinCall(room)}>
+            Join
+          </Button>
+        </span>
+      </div>
+    </div>
   );
 }
 
@@ -218,6 +279,7 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           {talking.length ? `${talking.map((p) => (p.me ? "You" : p.name)).join(", ")} talking` : ""}
         </span>
         <span class="chat-call-actions">
+          {on && <GuidedStartButton room={call.room} act={act} />}
           {on && <AddCharacter call={call} act={act} />}
           {on && character && call.transcriber && !call.transcriber.pausedBy && (
             <Button
@@ -314,6 +376,7 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           <span>{call.textOnly}</span>
         </p>
       )}
+      <CallGuided room={call.room} docked={!!open} on={on} />
       {failed && (
         <p class="chat-call-banner" role="alert" data-call-character-failed>
           <span>{failed}</span>

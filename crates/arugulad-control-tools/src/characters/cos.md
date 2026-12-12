@@ -8,6 +8,7 @@ recipe: chief-of-staff
 owner: [person]
 agent: claude
 tools: [watch, post_thread, read_thread, forge_read, issue_write, board_read, board_write, link, doc, ask_approval, show]
+grants: {project: [threads.read, threads.post, issues.write, docs.write, boards.read, boards.write], dms: [threads.read, threads.post]}
 alone: {actions: [close_own, read_panes, rerun_checks], budget: 50}
 speaks_for_owner: true
 notes: "{title} notes · {owner}"

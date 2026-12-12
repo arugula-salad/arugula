@@ -257,7 +257,8 @@
 }
 .chat-call-state,
 .chat-call-person,
-.chat-call-actions {
+.chat-call-actions,
+.chat-call-live {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -307,6 +308,167 @@
   border-radius: var(--radius);
   box-shadow: var(--shadow-raised);
 }
-.chat-call-start.on {
+/* A call its reader isn't on (Arugula #2216): its row's 📞 and count, and
+   the line under its head with who and Join. */
+.chat-call-live-bar {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.chat-call-start.on,
+.chat-call-live,
+.chat-call-live-bar .chat-call-state {
   color: var(--accent);
+}
+/* A guided session on the call bar (./guided-pane, Arugula #2241): its line
+   (step, clock, Back, Next), then the steps beside the current one, big.
+   A step's state is its mark and word, never colour alone; the current one
+   is a bar and a ring. Narrow (a phone, the dock), the steps run across. */
+.guided {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  container-type: inline-size;
+}
+.guided-line,
+.guided-acts {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 6px var(--gap);
+}
+.guided-title {
+  color: var(--accent);
+}
+.guided-where,
+.guided-step-words {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.guided-clock {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+.guided-body {
+  display: grid;
+  grid-template-columns: minmax(160px, 240px) 1fr;
+  gap: var(--gap);
+  max-height: min(60vh, 520px);
+  overflow: auto;
+}
+.guided-steps,
+.guided-log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guided-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.guided-step {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.guided-step:hover:not(:disabled) {
+  background: var(--hover);
+}
+.guided-step:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.guided-step.is-current {
+  box-shadow:
+    inset 2px 0 0 var(--accent),
+    inset 0 0 0 1px var(--line-strong);
+  background: var(--card);
+}
+.guided-mark {
+  width: 1.2em;
+  text-align: center;
+}
+.guided-step.is-passed .guided-mark {
+  color: var(--done);
+}
+.guided-step.is-snagged .guided-mark,
+.guided-budget.is-over {
+  color: var(--fail);
+}
+.guided-step.is-skipped :is(.guided-mark, .guided-state) {
+  color: var(--needs);
+}
+.guided-state {
+  color: var(--ink-faint);
+}
+.guided-now {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.guided-now :is(p, h4) {
+  margin: 0;
+}
+.guided-now h4 {
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: var(--track-caps);
+}
+.guided-do {
+  font-size: var(--text-title);
+  font-weight: 600;
+}
+.guided-acts > .m-meta {
+  margin-right: auto;
+}
+.guided-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  box-shadow: inset 2px 0 0 var(--needs);
+}
+.guided-log > li {
+  display: flex;
+  gap: 6px;
+  padding: 3px 0;
+  border-bottom: 1px dashed var(--line);
+}
+@container (max-width: 560px) {
+  .guided-body {
+    grid-template-columns: 1fr;
+  }
+  .guided-steps {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+  .guided-step {
+    width: auto;
+    white-space: nowrap;
+  }
+  .guided-step-words,
+  .guided-state {
+    display: none;
+  }
+  .guided-where {
+    flex-basis: 100%;
+    order: 3;
+  }
 }

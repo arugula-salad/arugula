@@ -51,6 +51,7 @@ import { usePlatformApi, type PlatformApi } from "../platform-api";
 import { ReplyTag, setThreadNav, ThreadFooter } from "./thread-ui";
 import { AskMessage, askOfMessage } from "./ask-card";
 import { CallSummaryBody } from "./call-summary";
+import { CallItemMessage } from "./call-item";
 import { answerVia, SaidAvatar, SaidHead, saidOf, SessionCardMessage, sessionOf } from "./session-card";
 import { dmLabel } from "./members";
 import { handled } from "./escape";
@@ -734,6 +735,8 @@ export function RoomMessage({
     );
   }
   if (m.system) return <SystemLine room={room} m={m} />;
+  // Arugula #2219: a call, as one item, with what it posted in its thread.
+  if (m.call && m.deleted === null) return <CallItemMessage room={room} m={m} call={m.call} inThread={inThread} />;
   // M257: an agent session's card, drawn live in place of its message.
   if (sessionOf(m) && m.deleted === null) return <SessionCardMessage room={room} m={m} />;
   // Arugula #214: what a session still needs from its asker, as a form.
