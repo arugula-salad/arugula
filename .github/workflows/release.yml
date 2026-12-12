@@ -57,11 +57,9 @@ jobs:
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
       # chant from release/tools' lockfile, not resolved afresh.
       - run: npm ci --prefix release/tools --no-fund --no-audit && echo "$PWD/release/tools/node_modules/.bin" >>"$GITHUB_PATH"
-      - working-directory: release/daemon
-        run: |
-          override=()
-          if [ "${ARUGULA_RELEASE_SKIP_GREEN:-}" = 1 ]; then override=(--override-green); fi
-          chant release cut "$GITHUB_REF_NAME" --at "$(git rev-parse "$GITHUB_REF_NAME^{commit}")" --lane daemon "${override[@]}" --yes
+      # The cut, and the check that it's on GitHub's chant/lifecycle as the
+      # publish reads it (#2224): chant only warns when its push loses a race.
+      - run: scripts/release cut "$GITHUB_REF_NAME"
 
   # On the home cloud's runners (arugula-amd64, a fresh pod per job,
   # docs/development.md). A tag's run can only read main's caches and its
