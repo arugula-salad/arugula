@@ -372,6 +372,14 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_login_answers_its_link_then_its_token() {
+        // Every log line while it runs, at every level: the token is in none.
+        let logs = Logs::default();
+        let sub = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(logs.clone())
+            .with_ansi(false)
+            .finish();
+        let _logs = tracing::subscriber::set_default(sub);
         let dir = std::env::temp_dir().join(format!("arugula-claude-login-test-{:016x}", rand_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let claude = fake_claude(&dir);
@@ -390,9 +398,49 @@ mod tests {
         assert!(e.contains("Invalid code"), "{e}");
         assert!(finish("\u{1b}[A").await.is_err(), "no control characters typed in");
 
+        // Ended while it waits for its code: its terminal goes, and Claude
+        // Code with it.
         start_with(&claude).await.unwrap();
         cancel().await;
         assert!(LOGIN.lock().await.is_none());
+        let mut gone = false;
+        for _ in 0..50 {
+            let ps = std::process::Command::new("pgrep").args(["-f", &claude]).output().unwrap();
+            if ps.stdout.is_empty() {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(gone, "nothing of the login outlives it");
         let _ = std::fs::remove_dir_all(&dir);
+        assert!(!logs.text().contains("sk-ant-"), "a token in the logs: {}", logs.text());
+    }
+
+    /// What was logged, kept.
+    #[derive(Clone, Default)]
+    struct Logs(Arc<Mutex<Vec<u8>>>);
+
+    impl Logs {
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        }
+    }
+
+    impl std::io::Write for Logs {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logs {
+        type Writer = Logs;
+        fn make_writer(&'a self) -> Logs {
+            self.clone()
+        }
     }
 }
