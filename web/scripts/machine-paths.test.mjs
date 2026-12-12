@@ -143,6 +143,14 @@ test("an old Agents only is the Machines page; Running opens over it from its ad
   assert.equal(parse(`/p/${P}/machines`, "?machine=mini&running").at.running, undefined);
 });
 
+test("Add a machine opens on In the cloud from its address (Arugula #2200)", () => {
+  assert.deepEqual(parse(`/p/${P}/machines`, "?add&cloud").at, { at: "machines", add: true, cloud: true });
+  assert.equal(pathOf({ page: "machines", project: P, at: { at: "machines", add: true, cloud: true } }), `/p/${P}/machines?add&cloud`);
+  // Only with Add a machine open.
+  assert.deepEqual(parse(`/p/${P}/machines`, "?cloud").at, { at: "machines" });
+  assert.equal(pathOf({ page: "machines", project: P, at: { at: "machines", cloud: true } }), `/p/${P}/machines`);
+});
+
 test("Pop out opens the pane alone, in the app and on control's page (#1032)", () => {
   // The app names the daemon, even for the home machine: no overview between.
   assert.equal(popAddress(9, D), `/machines/${D}?pane=9&pop`);

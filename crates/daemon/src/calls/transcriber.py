@@ -739,6 +739,9 @@ class Transcriber:
             if self.talker:
                 self.talker.dropped(who["id"])
             return None
+        if self.talker and self.talker.own_voice(who["id"], text, at):  # through their speakers (#2221)
+            self.talker.dropped(who["id"])
+            return None
         under_db = under(levels, (m or {}).get("level_db"))
         return {"speaker": who, "name": name, "text": text, "at": at, "end": end, "sid": sid, "turn": m, "under": under_db}
 

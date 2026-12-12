@@ -53,6 +53,15 @@ func checkRoomsCache() {
     let backup = try? folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
     checkRoom(backup == true, "kept out of backups")
 
+    // A launch before the first unlock can't read the file yet: it reads it
+    // again once it can (Arugula #2213), instead of keeping none.
+    let path = folder.appendingPathComponent(one.file).path
+    try? FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+    let early = RoomsCache(folder: folder)
+    let locked = early.last(for: one)
+    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+    checkRoom(locked == nil && early.last(for: one) == b, "a file not readable yet is read again later")
+
     cache.forget()
     checkRoom(cache.last(for: one) == nil && cache.last(for: two) == nil, "signing out forgets every project's")
     checkRoom(RoomsCache(folder: folder).last(for: one) == nil, "and the next launch has none")

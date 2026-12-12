@@ -4,7 +4,7 @@
 
 import { useState } from "preact/hooks";
 import { chat } from "../../shared/chat-store";
-import { openPlatform, platformOrigin } from "../platform-links";
+import { openPlatform, platformHref, platformOrigin } from "../platform-links";
 import { CopyText } from "../../shared/ui/copy";
 import { useSubscribe } from "../../shared/ui/hooks";
 import { MenuLayer } from "../../shared/ui/menu";
@@ -58,11 +58,36 @@ export function NoMachines({ s }: { s: ControlSession }) {
           <>
             <NotInATeam s={s} />
             <h1>{s.asked.length ? "Add your own machine" : "Add a machine"}</h1>
+            <InTheCloud />
             <AddMachine s={s} />
           </>
         )}
       </main>
     </div>
+  );
+}
+
+/** The other way to add one (Arugula #2200): a machine in the cloud,
+ * with nothing to install, made on the platform page's Add a machine,
+ * which says whether this account may. Nothing without a platform page. */
+function InTheCloud() {
+  const to = "/machines?add&cloud";
+  const href = platformHref(to);
+  if (!href) return null;
+  return (
+    <p class="control-explain" data-no-machines-cloud>
+      Can't install anything here?{" "}
+      <a
+        href={href}
+        onClick={(e) => {
+          e.preventDefault();
+          openPlatform(to);
+        }}
+      >
+        Add a machine in the cloud
+      </a>
+      : nothing to install.
+    </p>
   );
 }
 

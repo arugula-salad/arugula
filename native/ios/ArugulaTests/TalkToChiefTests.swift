@@ -133,4 +133,46 @@ final class TalkToChiefTests: XCTestCase {
         let shortcuts = ArugulaShortcuts.appShortcuts
         XCTAssertEqual(shortcuts.count, 1)
     }
+
+    // ＋'s "Call your chief of staff" (Arugula #2214).
+
+    func testTheMenuOffTheCallJoinsTheStaffRoomOpenedLast() async throws {
+        ChiefCall.remember(project: "prj_1")
+        let did = await call.pressFromMenu(fetch: fetch())
+        XCTAssertEqual(did, .joining("prj_1"))
+        XCTAssertEqual(fetched, ["prj_1"])
+        XCTAssertEqual(system.started.map(\.1), ["Chief of staff"])
+        await call.systemStarted(system.started[0].0)
+        XCTAssertEqual(call.phase, .on)
+    }
+
+    func testTheMenuOnTheCallOnlyShowsIt() async throws {
+        ChiefCall.remember(project: "prj_1")
+        _ = await call.pressFromMenu(fetch: fetch())
+        await call.systemStarted(system.started[0].0)
+        let did = await call.pressFromMenu(fetch: fetch())
+        XCTAssertEqual(did, .showing)
+        XCTAssertEqual(system.mutes, [], "the menu doesn't mute")
+        XCTAssertFalse(call.muted)
+        XCTAssertEqual(system.started.count, 1)
+        XCTAssertEqual(fetched, ["prj_1"])
+    }
+
+    func testTheMenuWhileJoiningStartsNoSecondCall() async throws {
+        ChiefCall.remember(project: "prj_1")
+        _ = await call.pressFromMenu(fetch: fetch())
+        XCTAssertEqual(call.phase, .joining)
+        let did = await call.pressFromMenu(fetch: fetch())
+        XCTAssertEqual(did, .showing)
+        XCTAssertEqual(system.started.count, 1)
+    }
+
+    func testHomeKnowsAPressCameFromTheMenu() {
+        let center = TalkCenter()
+        center.request(from: .menu)
+        XCTAssertEqual(center.from, .menu)
+        XCTAssertTrue(center.take())
+        center.request()
+        XCTAssertEqual(center.from, .intent)
+    }
 }

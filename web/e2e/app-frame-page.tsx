@@ -54,7 +54,8 @@ window.fetch = async (input, init) => {
         { id: "prj_aaaa0002", name: "Arugula", owner: { kind: "team", id: "tm_1", name: "Arugula team" }, team: { id: "tm_1", name: "Arugula team", role: "owner", members: [{ account: "acct_a", name: "Sam", role: "owner" }, { account: "acct_b", name: "Jo", role: "editor" }] } },
         { id: "prj_aaaa0003", name: "Site", owner: { kind: "team", id: "tm_1", name: "Arugula team" }, team: null },
       ],
-      hosted: false,
+      // Or the spec's (`window.__hosted`): on the cloud workspaces' list.
+      hosted: (window as unknown as { __hosted?: boolean }).__hosted ?? false,
     });
   // What wants you: three things in Arugula, and one of no project's, as
   // the one Inbox's items (Arugula #1433), or the spec's own
