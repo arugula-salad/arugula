@@ -47,7 +47,11 @@ final class RoomsCache: @unchecked Sendable {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? folder.setResourceValues(values)
-        try? data.write(to: folder.appendingPathComponent(key.file), options: [.atomic, .completeFileProtection])
+        // Readable from the first unlock after a restart, as the app's own
+        // files are by default: a launch with the phone locked (a push, a
+        // call) still reads and keeps it. Complete protection refused both
+        // while locked (Arugula #2213).
+        try? data.write(to: folder.appendingPathComponent(key.file), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     /// The last list kept for `key`, from memory, else from the last
@@ -56,8 +60,14 @@ final class RoomsCache: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if !read.contains(key) {
-            read.insert(key)
-            bytes[key] = folder.flatMap { try? Data(contentsOf: $0.appendingPathComponent(key.file)) }
+            // A file there but not readable yet (before the first unlock) is
+            // read again next time, not taken for none.
+            do {
+                bytes[key] = try folder.map { try Data(contentsOf: $0.appendingPathComponent(key.file)) }
+                read.insert(key)
+            } catch CocoaError.fileReadNoSuchFile {
+                read.insert(key)
+            } catch {}
         }
         return bytes[key]
     }
