@@ -10070,6 +10070,33 @@
             "type": "object"
           },
           {
+            "description": "Guided session `id` on `room`'s call changed (Arugula #2240): it\nstarted, moved or ended. Read it again\n([`crate::guided::chat_room_guided_one`], with `after` the last\nentry the page has) unless the page has `rev` already. Sent to the\nroom's readers.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "rev": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "room": {
+                "type": "string"
+              },
+              "type": {
+                "const": "guided",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "room",
+              "id",
+              "rev"
+            ],
+            "type": "object"
+          },
+          {
             "properties": {
               "type": {
                 "const": "resync",
@@ -12676,22 +12703,6 @@
           }
         },
         "type": "object"
-      },
-      "EntryKind": {
-        "description": "Zone (a group, in a database; a lane, on the wire) or row.",
-        "oneOf": [
-          {
-            "enum": [
-              "row"
-            ],
-            "type": "string"
-          },
-          {
-            "const": "zone",
-            "description": "A group; `group` is read as this too.",
-            "type": "string"
-          }
-        ]
       },
       "ForgeDraft": {
         "properties": {
@@ -15956,7 +15967,7 @@
           "entry": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/EntryKind"
+                "$ref": "#/components/schemas/boards.EntryKind"
               },
               {
                 "type": "null"
@@ -18590,6 +18601,22 @@
           "lane"
         ],
         "type": "string"
+      },
+      "boards.EntryKind": {
+        "description": "Zone (a group, in a database; a lane, on the wire) or row.",
+        "oneOf": [
+          {
+            "enum": [
+              "row"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "zone",
+            "description": "A group; `group` is read as this too.",
+            "type": "string"
+          }
+        ]
       },
       "issues.NewIssue": {
         "properties": {

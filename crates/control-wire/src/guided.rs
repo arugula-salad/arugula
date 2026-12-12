@@ -34,8 +34,8 @@ use serde::{Deserialize, Serialize};
 
 /// `GET`: the room's guided session, the running one, else the last that
 /// ran ([`GuidedSession`]; 404 when it never had one). `POST` a
-/// [`GuidedStart`]: start one, answered the [`GuidedSession`] (409 while
-/// one is running, naming it). A reader of the room reads it; one who may
+/// [`GuidedStart`]: start one, answered the [`GuidedSession`] (409
+/// [`RUNNING`] while one is running: `GET` it). A reader of the room reads it; one who may
 /// post there starts it, and must read the Doc it's from.
 pub fn chat_room_guided(room: &str) -> String {
     format!("/api/chat/rooms/{room}/guided")
@@ -87,6 +87,10 @@ pub const ENTRY_TEXT_MAX: usize = 4_000;
 pub const ENTRIES_MAX: usize = 5_000;
 /// The most characters of a move's key ([`GuidedMove::key`]).
 pub const KEY_MAX: usize = 120;
+
+/// The reason of a start refused because the room has a guided session
+/// running (409).
+pub const RUNNING: &str = "guided_running";
 
 /// A guided session as it is now.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,6 +189,7 @@ pub struct GuidedScript {
 pub struct GuidedStep {
     /// Its id, unique in the script: the script's own (`a1`), else its
     /// place (`1`, `2`…).
+    #[serde(default)]
     pub id: String,
     /// What to do, or the question to ask. Markdown.
     pub title: String,
@@ -501,7 +506,8 @@ impl Default for GuidedOp {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct GuidedMoved {
-    /// The guided session as it is now, with its whole log.
+    /// The guided session as it is now, its `log` empty: the move's own
+    /// are `entries`, and a page that wants more reads after its last.
     pub session: GuidedSession,
     /// The entries the move logged: none for one that changed nothing (a
     /// `next` from a step that's no longer current).

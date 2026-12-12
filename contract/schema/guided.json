@@ -342,7 +342,7 @@
         },
         "session": {
           "$ref": "#/$defs/GuidedSession",
-          "description": "The guided session as it is now, with its whole log."
+          "description": "The guided session as it is now, its `log` empty: the move's own\nare `entries`, and a page that wants more reads after its last."
         }
       },
       "required": [
@@ -784,6 +784,7 @@
           ]
         },
         "id": {
+          "default": "",
           "description": "Its id, unique in the script: the script's own (`a1`), else its\nplace (`1`, `2`…).",
           "type": "string"
         },
@@ -807,7 +808,6 @@
         }
       },
       "required": [
-        "id",
         "title"
       ],
       "type": "object"

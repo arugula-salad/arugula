@@ -4573,7 +4573,8 @@ at?: number, } & ({ "op": "go", step: string, } | { "op": "next", from?: string,
  */
 export type GuidedMoved = { 
 /**
- * The guided session as it is now, with its whole log.
+ * The guided session as it is now, its `log` empty: the move's own
+ * are `entries`, and a page that wants more reads after its last.
  */
 session: GuidedSession, 
 /**
