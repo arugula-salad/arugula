@@ -981,6 +981,77 @@ test("a guided session on the call: one starts it, both see the same step, and a
   await bar(jake).locator("[data-call-leave]").click();
 });
 
+test("a guided session with a character on the call: Hold to note, by pointer or a held n, tells the worker on its own topic, and goes when nobody can log it (Arugula #2257)", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const guided = new GuidedControl();
+  let on = false;
+  let talker: Page | undefined;
+  // Control, as the push-to-ask test's: Sam's own Chief, brought on by Add.
+  const characters: Characters = async (method) => {
+    const chief = { key: "chr_1", name: "Chief", template: "cos", owner_name: "Sam", mine: true, on };
+    if (method === "GET") return [200, { characters: [chief] }];
+    if (method === "POST") {
+      talker = await talkerFor(browser, "chr_1", "Chief");
+      on = true;
+      return [200, { ...chief, on }];
+    }
+    on = false;
+    await talker?.evaluate(() => (window as unknown as { __transcriber: { leave(): Promise<void> } }).__transcriber.leave());
+    return [200, { ...chief, on }];
+  };
+  const sam = await person(browser, "acct_a", "Sam", [], true, characters, undefined, guided);
+  await join(sam);
+  const worker = await transcriber(browser);
+  await expect(bar(sam).locator("[data-call-transcript]")).toBeVisible({ timeout: 15_000 });
+  const pane = bar(sam).locator("[data-guided]");
+  const hold = pane.locator("[data-guided-hold-note]");
+  const heard = (which: "asks" | "notes") => worker.evaluate((w) => (window as unknown as { __transcriber: Record<string, () => string[]> }).__transcriber[w]!(), which);
+
+  await bar(sam).locator("[data-guided-start]").click();
+  await sam.locator('[data-guided-doc="pdc_kit"]').click();
+  await sam.locator('[data-guided-section="s2"]').click();
+  await expect(pane).toHaveAttribute("data-guided-step", "a1");
+  // No character on the call: nobody to log it, so no key.
+  await expect(hold).toHaveCount(0);
+  await bar(sam).locator('[data-call-add="chr_1"]').click();
+  await expect(bar(sam).locator('[data-call-character="chr_1"]')).toBeVisible({ timeout: 15_000 });
+
+  // Held by the pointer: lit, "Noting…", then let go.
+  await expect(hold).toHaveText(/^Hold to note/);
+  await expect(hold).toHaveAttribute("aria-keyshortcuts", "n");
+  await hold.hover();
+  await sam.mouse.down();
+  await expect(hold).toHaveAttribute("data-guided-hold-note", "held");
+  await expect(hold).toHaveAttribute("aria-pressed", "true");
+  await expect(hold).toHaveText(/^Noting…/);
+  await sam.mouse.up();
+  await expect(hold).toHaveAttribute("data-guided-hold-note", "up");
+  await expect.poll(() => heard("notes"), { timeout: 10_000 }).toEqual(["Sam:down", "Sam:up"]);
+
+  // Held by n, from anywhere on the page: down while held, up on release.
+  await sam.locator("body").click({ position: { x: 5, y: 5 } });
+  await sam.keyboard.down("n");
+  await expect(hold).toHaveAttribute("data-guided-hold-note", "held");
+  await sam.keyboard.up("n");
+  await expect(hold).toHaveAttribute("data-guided-hold-note", "up");
+  await expect.poll(() => heard("notes"), { timeout: 10_000 }).toEqual(["Sam:down", "Sam:up", "Sam:down", "Sam:up"]);
+  // An n typed in the note field is a letter, and push-to-ask never heard any of it.
+  await pane.locator("[data-guided-note]").pressSequentially("no");
+  await expect(pane.locator("[data-guided-note]")).toHaveValue("no");
+  await expect(hold).toHaveAttribute("data-guided-hold-note", "up");
+  expect(await heard("notes")).toHaveLength(4);
+  expect(await heard("asks")).toEqual([]);
+
+  // Paused, the talker hears nothing: no key.
+  await bar(sam).locator("[data-call-pause]").click();
+  await expect(hold).toHaveCount(0);
+  await bar(sam).locator("[data-call-pause]").click();
+  await expect(hold).toBeVisible();
+  await bar(sam).locator("[data-call-leave]").click();
+  await worker.context().close();
+  await talker?.context().close();
+});
+
 test("on a control from before guided sessions, the call bar shows nothing of them and no error (Arugula #2241)", async ({ browser }) => {
   test.setTimeout(60_000);
   // One control answers the route with a bare 404 (no such route), the

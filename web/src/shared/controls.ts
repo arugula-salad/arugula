@@ -110,6 +110,8 @@ export const CONTROLS = {
   // A guided session on the call (Arugula #2241): its step, for everyone on it.
   "chat.guided-next": { label: "The guided session's next step", where: "chat", verb: "step-next", keys: both("key:.") },
   "chat.guided-back": { label: "The guided session's step before", where: "chat", verb: "step-back", keys: both("key:,") },
+  // Held, what you say is a note on its step (Arugula #2257): a new one.
+  "chat.guided-note": { label: "Hold to note on the guided session's step", where: "chat", verb: "new", keys: both("key:n") },
 
   // A pull request or issue block in the machine's workspace (Arugula #1629),
   // while focus is in it: answer a review asked of you, comment, merge.

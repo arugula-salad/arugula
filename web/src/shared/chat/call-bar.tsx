@@ -376,7 +376,7 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           <span>{call.textOnly}</span>
         </p>
       )}
-      <CallGuided room={call.room} docked={!!open} on={on} />
+      <CallGuided room={call.room} docked={!!open} on={on} note={character && call.transcriber && !call.transcriber.pausedBy ? call.noting : null} />
       {failed && (
         <p class="chat-call-banner" role="alert" data-call-character-failed>
           <span>{failed}</span>

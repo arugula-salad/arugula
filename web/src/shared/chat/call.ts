@@ -25,7 +25,9 @@
 // the bar ("Add Chief"), and control moves the call's worker to the
 // machine running it, which then speaks as it when it's addressed. Anyone
 // on the call removes it. Holding push-to-ask sends `ptt` packets to the
-// worker, so what you say while holding is for the character.
+// worker, so what you say while holding is for the character; holding the
+// note key sends `call.note` ones, so it's a guided session's note, logged
+// with nothing said (Arugula #2257).
 //
 // Each person turns characters' voices off for themselves (Arugula #2066):
 // their page plays no character's audio, by the track's participant,
@@ -89,6 +91,8 @@ const LINES_TOPIC = "lk.transcription";
 const CONTROL_TOPIC = "transcript.control";
 /** Push-to-ask: held, then let go, to the worker. */
 const PTT_TOPIC = "ptt";
+/** The note key (Arugula #2257): held, then let go, to the worker. */
+const NOTE_TOPIC = "call.note";
 /** A join of yours taking your microphone from the others (Arugula #2153). */
 const MIC_TOPIC = "call.mic";
 /** The phone stopped a join's microphone, or it's back (Arugula #2222). */
@@ -147,6 +151,8 @@ export interface CallState {
   textOnly: string | null;
   /** You're holding push-to-ask. */
   asking: boolean;
+  /** You're holding the note key (Arugula #2257). */
+  noting: boolean;
   /** Characters' voices play for you (Arugula #2066): off, you read what
    * they say instead. */
   voices: boolean;
@@ -215,7 +221,7 @@ export async function joinCall(room: string): Promise<void> {
     clearTimeout(soon);
     unheard();
   };
-  state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], textOnly: null, asking: false, voices: voicesKept(), elsewhere: false, micPaused: null, bannerSeen: false };
+  state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], textOnly: null, asking: false, noting: false, voices: voicesKept(), elsewhere: false, micPaused: null, bannerSeen: false };
   tell();
   const latest = () => attempt === attempts && state !== null;
   let ticket: ChatCallTicket;
@@ -605,14 +611,23 @@ export async function removeCallCharacter(key: string): Promise<void> {
  * each transcriber in the call, since while the call moves to the
  * character's machine the old one may not have left yet. */
 export async function setAsking(down: boolean): Promise<void> {
+  if (state?.asking !== down) await toWorker(PTT_TOPIC, down, () => set({ asking: down }));
+}
+
+/** Hold the note key (`down`), or let go (Arugula #2257): what you say
+ * while holding is a note on the guided session's step, logged with
+ * nothing said. To the worker, as push-to-ask is. */
+export async function setNoting(down: boolean): Promise<void> {
+  if (state?.noting !== down) await toWorker(NOTE_TOPIC, down, () => set({ noting: down }));
+}
+
+/** A held key's packet (`pttPacket`) on `topic`, to each transcriber in
+ * the call, once `held` has shown it; nothing with none. */
+async function toWorker(topic: string, down: boolean, held: () => void): Promise<void> {
   const r = live?.room;
-  if (!r || state?.asking === down) return;
+  if (!r) return;
   const to = [...r.remoteParticipants.values()].filter((p) => whoseJoin(p.identity, p.metadata).transcriber).map((p) => p.identity);
   if (!to.length) return;
-  set({ asking: down });
-  await r.localParticipant.publishData(new TextEncoder().encode(pttPacket(down)), {
-    reliable: true,
-    topic: PTT_TOPIC,
-    destinationIdentities: to,
-  });
+  held();
+  await r.localParticipant.publishData(new TextEncoder().encode(pttPacket(down)), { reliable: true, topic, destinationIdentities: to });
 }
