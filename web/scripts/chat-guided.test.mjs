@@ -57,6 +57,8 @@ test("the log shows what was said and marked, in words, not the moves", () => {
   // Who said it on the call, else who moved it (Arugula #2258).
   assert.equal(saidBy(entry(5, "note", "b")), by.name);
   assert.equal(saidBy({ ...entry(5, "note", "b"), speaker: { kind: "guest", id: "g_1", name: "Bo" } }), "Bo");
+  // Its screen recording's start shows, saying what it's for (Arugula #2244).
+  assert.deepEqual(shownLog([entry(1, "moved", "a"), entry(2, "recording", "a")], 3).map(entryWords), ["Screen recording started: each snag and note gets a clip of it"]);
 });
 
 test("a step's Markdown reads as one plain line in the bar", () => {
