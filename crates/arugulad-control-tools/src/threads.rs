@@ -300,9 +300,10 @@ fn message(m: &Value, mention: &str, room: &str) -> Value {
     }
     // A call's talker's post (Arugula #2006): whether it's the reading
     // session's own character's talker, by the character control stamped
-    // from the talker's credential.
+    // from the talker's credential; a legacy chief of staff's, by the one
+    // its call brought it on as (Arugula #2236).
     if let Some(chr) = m["via"].as_str().and_then(talker_of) {
-        let yours = arugulad_base::acting::current().is_some_and(|a| a.character == chr);
+        let yours = arugulad_base::acting::talker().is_some_and(|c| c == chr);
         out["talker"] = json!(if yours { "yours" } else { "another character's" });
     }
     out
@@ -1886,5 +1887,21 @@ mod tests {
         assert!(read("summary").await.get("talker").is_none());
         let as_machine = super::message(&post("talker:chr_cos"), "a", "ch_x");
         assert_eq!(as_machine["talker"], "another character's", "a block that's no character's has no talker");
+    }
+
+    /// Arugula #2236: a legacy chief of staff (`Chief of staff · prj_…`)
+    /// makes its calls as the machine, and its call's talker is the row
+    /// control named: that talker's posts are its own, another's aren't.
+    #[tokio::test]
+    async fn a_legacy_chief_of_staffs_talker_is_its_own() {
+        use arugulad_base::acting::with_talker;
+        let post = |via: &str| json!({ "seq": 7, "via": via, "text": "**Request from the call**" });
+        let read = |via: &'static str| async move {
+            with_talker(Some("chr_cos".into()), async { super::message(&post(via), "a", "dm_staff") }).await
+        };
+        assert_eq!(read("talker:chr_cos").await["talker"], "yours");
+        assert_eq!(read("talker:chr_designer").await["talker"], "another character's");
+        let none = with_talker(None, async { super::message(&post("talker:chr_cos"), "a", "dm_staff") }).await;
+        assert_eq!(none["talker"], "another character's", "no call brought it on");
     }
 }

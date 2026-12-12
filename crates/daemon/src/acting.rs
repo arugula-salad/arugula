@@ -43,6 +43,7 @@ use crate::control::Control;
 
 tokio::task_local! {
     static ACTING: Option<Acting>;
+    static TALKER: Option<String>;
 }
 
 /// The character a call to control is made for.
@@ -81,6 +82,23 @@ pub async fn as_machine<F: Future>(f: F) -> F::Output {
 /// The character the running call is for, if any.
 pub fn current() -> Option<Acting> {
     ACTING.try_with(Clone::clone).ok().flatten()
+}
+
+/// Run `f` for a session whose calls are the machine's, but whose call
+/// talker is `character`'s (a legacy chief of staff's, Arugula #2236):
+/// [`talker`] says so, and nothing else changes.
+pub async fn with_talker<F: Future>(character: Option<String>, f: F) -> F::Output {
+    match character {
+        Some(c) => TALKER.scope(Some(c), f).await,
+        None => f.await,
+    }
+}
+
+/// The character whose call talker's posts are the running call's
+/// session's own: the character it's made for, else the one
+/// [`with_talker`] named.
+pub fn talker() -> Option<String> {
+    current().map(|a| a.character).or_else(|| TALKER.try_with(Clone::clone).ok().flatten())
 }
 
 /// How long a control that answered 404 for the mint is taken to be from

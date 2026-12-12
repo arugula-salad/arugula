@@ -132,6 +132,9 @@ pub struct Characters {
     /// Those that are characters on calls only (Arugula #2140), which
     /// [`Characters::of`] never answers.
     calls: Mutex<HashMap<String, CallRow>>,
+    /// Legacy names a call brought on as the character control named
+    /// (Arugula #2236): its `chr_…`, whose talker's posts are its own.
+    talkers: Mutex<HashMap<String, String>>,
 }
 
 impl Characters {
@@ -159,6 +162,17 @@ impl Characters {
         if calls.get(session.trim()).is_some_and(|r| r.board == board) {
             calls.remove(session.trim());
         }
+    }
+
+    /// A call brought `session`, a legacy name with no row here, on as
+    /// `character`, as control named it (Arugula #2236).
+    pub fn learn_talker(&self, session: &str, character: &str) {
+        self.talkers.lock().unwrap_or_else(PoisonError::into_inner).insert(session.trim().to_owned(), character.into());
+    }
+
+    /// The character a call brought legacy `session` on as, if one did.
+    pub fn talker(&self, session: &str) -> Option<String> {
+        self.talkers.lock().unwrap_or_else(PoisonError::into_inner).get(session.trim()).cloned()
     }
 
     fn call(&self, session: &str) -> Option<CallRow> {

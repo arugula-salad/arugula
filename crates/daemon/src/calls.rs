@@ -409,12 +409,17 @@ async fn here(app: &App, ask: &CallTalkAsk) -> Result<Character, String> {
 /// board's lead by the one it is on calls only (Arugula #2140). A
 /// chief of staff by its legacy name, started before characters, has no
 /// row here: cloud backfilled one (#1903), and control named this session
-/// for it, so it is that row, which its talker's pack and token go by.
+/// for it, so it is that row, which its talker's pack and token go by,
+/// and its session reads that row's talker's posts as its own (Arugula
+/// #2236).
 fn is_character(characters: &Characters, running: Option<&Value>, ask: &CallTalkAsk) -> Result<Character, String> {
     let c = on_calls(characters, running.ok_or(NOT_RUNNING)?).ok_or(NOT_IT)?;
     match &c.row {
         Some((id, zone)) if *id == ask.character && *zone == ask.zone => Ok(c),
-        None => Ok(Character { row: Some((ask.character.clone(), ask.zone.clone())), ..c }),
+        None => {
+            characters.learn_talker(&c.session, &ask.character);
+            Ok(Character { row: Some((ask.character.clone(), ask.zone.clone())), ..c })
+        }
         Some(_) => Err(NOT_IT.into()),
     }
 }
@@ -1656,6 +1661,44 @@ mod tests {
         let row = Row { id: "chr_1".into(), template: "cos".into(), zone: "account:a".into(), project: "prj_p".into() };
         here.learn(mine, row);
         assert!(is_character(&here, Some(&json!({ "session": mine })), &ask("ob_staff", mine, "account:a")).is_ok());
+    }
+
+    /// Arugula #2236: one machine runs a person's personal chief of staff
+    /// (its row, in their account's zone) and their project's (a legacy
+    /// name), both their one `cos` character. A call in the project's
+    /// staff room brings on the project's session, whose talker's posts
+    /// are then its own; one in the personal staff room brings on the
+    /// personal one; neither session talks in the other's zone.
+    #[test]
+    fn a_staff_rooms_call_brings_on_that_rooms_chief_of_staff() {
+        use crate::characters::{Row, runs_session};
+        const TEAM: &str = "Chief of staff · prj_3e5d802cb4b08d43074df6c32f5344c1";
+        const MINE: &str = "Chief of staff · chr_1";
+        let here = Characters::default();
+        let row = Row { id: "chr_1".into(), template: "cos".into(), zone: "account:a".into(), project: "prj_p".into() };
+        let blocks = [json!({ "session": MINE, "character": row }), json!({ "session": TEAM, "character": null })];
+        let ask = |room: &str, session: &str, zone: &str| CallTalkAsk {
+            room: room.into(),
+            character: "chr_1".into(),
+            zone: zone.into(),
+            session: session.into(),
+            ..Default::default()
+        };
+        // As `here()` finds it: the block running the session control named.
+        let talk = |a: &CallTalkAsk| is_character(&here, blocks.iter().find(|b| runs_session(b, &a.session)), a);
+
+        let personal = talk(&ask("dm_personal", MINE, "account:a")).unwrap();
+        assert_eq!(personal.session, MINE);
+        assert_eq!(here.talker(TEAM), None, "the personal room's call brings on no project session");
+
+        let team = talk(&ask("dm_team", TEAM, "team:t")).unwrap();
+        assert_eq!(team.session, TEAM);
+        assert_eq!(team.row, Some(("chr_1".into(), "team:t".into())));
+        assert_eq!(here.talker(TEAM).as_deref(), Some("chr_1"), "its talker's posts are its own");
+        assert_eq!(here.talker(MINE), None, "the personal session has its row");
+
+        // The personal session never talks in the team's zone.
+        assert_eq!(talk(&ask("dm_team", MINE, "team:t")).unwrap_err(), NOT_IT);
     }
 
     /// When it can't join, the bar says why and what to do.
