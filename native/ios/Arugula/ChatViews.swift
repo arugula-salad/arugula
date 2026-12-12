@@ -184,76 +184,18 @@ struct ChatRoomView: View {
     /// in a staff room, whose own bar holds the chief of staff's.
     private var calls: Bool { current.call != nil && !room.isStaff && thread == nil }
 
+    // The body in parts: one expression this long is more than the Swift
+    // type checker manages in time on CI's runner.
     var body: some View {
         VStack(spacing: 0) {
             if let heading { heading }
-            // A call going on here that you're not on (Arugula #2216): who's
-            // on it, under the head; the toolbar's 📞 joins it.
-            if calls, call.roomID != room.id || !call.isOn, let who = current.call?.onCall {
-                HStack(spacing: 6) {
-                    Image(systemName: "phone.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.ok)
-                    Text(who).font(Face.ui(13)).foregroundStyle(Palette.fg).lineLimit(1)
-                    Spacer()
-                }
-                .padding(.horizontal)
-                .padding(.vertical, 6)
-                .background(Palette.surface)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("room-call-who")
-            }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    let shown = messages.filter { $0.deleted == nil }
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(shown.enumerated()), id: \.element.seq) { i, m in
-                            if i == 0 || !Calendar.current.isDate(shown[i - 1].date, inSameDayAs: m.date) {
-                                DayRule(date: m.date)
-                            }
-                            MessageView(message: m, continues: i > 0 && continues(shown[i - 1], m), card: m.isProposal ? AnyView(ProposalCardView(control: control, room: room, message: m)) : nil, under: asks[m.seq].map { cards in
-                                AnyView(ForEach(cards, id: \.url) { AskCardView(control: control, card: $0, again: loadAsks) })
-                            })
-                                .id(m.seq)
-                        }
-                    }
-                    // A readable line on an iPad's width.
-                    .frame(maxWidth: 820, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 8)
-                }
-                .onChange(of: messages.last?.seq) { _, last in
-                    if let last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
-                }
-            }
+            callWho
+            messageList
             if let problem {
                 Text(problem).font(Face.mono(12)).foregroundStyle(Palette.danger).padding(.horizontal)
             }
             if !room.isStaff { RoomCallBar(room: room, call: call) }
-            if room.writable {
-                HStack(alignment: .bottom, spacing: 8) {
-                    TextField(thread == nil ? "Message \(title ?? room.title)" : "Reply", text: $draft, axis: .vertical)
-                        .lineLimit(1...6)
-                        .font(Face.ui(16))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.raised, lineWidth: 1))
-                        .accessibilityIdentifier("chat-draft")
-                    Button {
-                        Task { await send() }
-                    } label: {
-                        Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(Palette.void)
-                            .frame(width: 38, height: 38)
-                            .background(empty ? Palette.muted : Palette.accent, in: RoundedRectangle(cornerRadius: 10))
-                    }
-                    .disabled(empty || sending)
-                    .accessibilityLabel("Send")
-                    .accessibilityIdentifier("chat-send")
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Palette.bg)
-            }
+            composer
         }
         .background(Palette.bg)
         .detailTitle(title ?? room.title)
@@ -279,27 +221,101 @@ struct ChatRoomView: View {
             Task { await openAsk(control, url) }
             return .handled
         })
-        .toolbar {
-            if calls {
-                ToolbarItem(placement: .topBarTrailing) {
-                    RoomCallButton(control: control, room: current, call: call)
-                }
-            }
-            // Whether the room is live: the stream is up, or it's coming back.
-            ToolbarItem(placement: .topBarTrailing) {
-                HStack(spacing: 5) {
-                    Circle().fill(live.connected ? Palette.ok : Palette.warn).frame(width: 6, height: 6)
-                        .shadow(color: live.connected ? Palette.ok.opacity(0.8) : .clear, radius: 3)
-                    Text(live.connected ? "LIVE" : "RECONNECTING")
-                        .font(Face.mono(10, "Bold")).tracking(0.8)
-                        .foregroundStyle(live.connected ? Palette.ok : Palette.warn)
-                        .accessibilityIdentifier("chat-live")
-                        .accessibilityValue(room.id)
-                }
-            }
-        }
+        .toolbar { tools }
         .onAppear { live.open(room: room.id) }
         .onDisappear { live.open(room: nil) }
+    }
+
+    /// A call going on here that you're not on (Arugula #2216): who's on
+    /// it, under the head; the toolbar's 📞 joins it.
+    @ViewBuilder private var callWho: some View {
+        if calls, call.roomID != room.id || !call.isOn, let who = current.call?.onCall {
+            HStack(spacing: 6) {
+                Image(systemName: "phone.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.ok)
+                Text(who).font(Face.ui(13)).foregroundStyle(Palette.fg).lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 6)
+            .background(Palette.surface)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("room-call-who")
+        }
+    }
+
+    private var messageList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                let shown = messages.filter { $0.deleted == nil }
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(shown.enumerated()), id: \.element.seq) { i, m in
+                        if i == 0 || !Calendar.current.isDate(shown[i - 1].date, inSameDayAs: m.date) {
+                            DayRule(date: m.date)
+                        }
+                        MessageView(message: m, continues: i > 0 && continues(shown[i - 1], m), card: m.isProposal ? AnyView(ProposalCardView(control: control, room: room, message: m)) : nil, under: asks[m.seq].map { cards in
+                            AnyView(ForEach(cards, id: \.url) { AskCardView(control: control, card: $0, again: loadAsks) })
+                        })
+                            .id(m.seq)
+                    }
+                }
+                // A readable line on an iPad's width.
+                .frame(maxWidth: 820, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 8)
+            }
+            .onChange(of: messages.last?.seq) { _, last in
+                if let last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
+            }
+        }
+    }
+
+    @ViewBuilder private var composer: some View {
+        if room.writable {
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(thread == nil ? "Message \(title ?? room.title)" : "Reply", text: $draft, axis: .vertical)
+                    .lineLimit(1...6)
+                    .font(Face.ui(16))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(Palette.surface, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.raised, lineWidth: 1))
+                    .accessibilityIdentifier("chat-draft")
+                Button {
+                    Task { await send() }
+                } label: {
+                    Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Palette.void)
+                        .frame(width: 38, height: 38)
+                        .background(empty ? Palette.muted : Palette.accent, in: RoundedRectangle(cornerRadius: 10))
+                }
+                .disabled(empty || sending)
+                .accessibilityLabel("Send")
+                .accessibilityIdentifier("chat-send")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Palette.bg)
+        }
+    }
+
+    @ToolbarContentBuilder private var tools: some ToolbarContent {
+        if calls {
+            ToolbarItem(placement: .topBarTrailing) {
+                RoomCallButton(control: control, room: current, call: call)
+            }
+        }
+        // Whether the room is live: the stream is up, or it's coming back.
+        ToolbarItem(placement: .topBarTrailing) {
+            HStack(spacing: 5) {
+                Circle().fill(live.connected ? Palette.ok : Palette.warn).frame(width: 6, height: 6)
+                    .shadow(color: live.connected ? Palette.ok.opacity(0.8) : .clear, radius: 3)
+                Text(live.connected ? "LIVE" : "RECONNECTING")
+                    .font(Face.mono(10, "Bold")).tracking(0.8)
+                    .foregroundStyle(live.connected ? Palette.ok : Palette.warn)
+                    .accessibilityIdentifier("chat-live")
+                    .accessibilityValue(room.id)
+            }
+        }
     }
 
     private var empty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
