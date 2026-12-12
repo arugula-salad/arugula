@@ -80,6 +80,9 @@ fn files() -> Vec<(&'static str, &'static [&'static str], fn(&mut SchemaGenerato
         "guided" => [
             guided::GuidedSession, guided::GuidedScript, guided::GuidedStep, guided::StepState, guided::GuidedRunner, guided::RunnerKind, guided::GuidedFindings, guided::GuidedRecording, guided::GuidedBy, guided::GuidedEntry, guided::EntryKind, guided::GuidedQuery, guided::GuidedStart, guided::GuidedMove, guided::GuidedOp, guided::GuidedMoved,
         ],
+        "guided_card" => [
+            guided_card::GuidedCardRef, guided_card::GuidedCard, guided_card::GuidedPlace, guided_card::GuidedSummary, guided_card::GuidedStepTime, guided_card::GuidedRow, guided_card::GuidedMark, guided_card::GuidedClip, guided_card::GuidedFiled, guided_card::GuidedFile, guided_card::GuidedRowEdit,
+        ],
         "hosted" => [
             hosted::PublicPorts, hosted::PublicPort, hosted::EnrollAsk, hosted::EnrollGiven, hosted::Enrolled, hosted::EnrollRequest, hosted::Enrollment, hosted::DelegationPost, hosted::RevokePost, hosted::WakeAnswer, hosted::WakeCode, hosted::SetupPlan, hosted::SetupRepo, hosted::SetupStatus, hosted::SetupReport,
         ],

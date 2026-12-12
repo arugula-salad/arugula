@@ -139,6 +139,12 @@ pub struct GuidedSession {
     pub continues: Option<String>,
     /// Who started it.
     pub started_by: GuidedBy,
+    /// Once it ended (Arugula #2243): the card its runner answers, with
+    /// its summary and proposed rows. None while it runs, and for a
+    /// moment after it ends while control makes the card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub card: Option<crate::guided_card::GuidedCardRef>,
     /// One more for each change: a page with this `rev` has it all.
     #[serde(default)]
     pub rev: u64,
@@ -324,7 +330,8 @@ pub struct GuidedRecording {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct GuidedBy {
     /// `account` (a person on the page), `agent` (a machine's agent, as
-    /// its owner) or `character` (a talker on the call).
+    /// its owner), `character` (a talker on the call) or `arugula` (control
+    /// itself: it ended as its call hung up, Arugula #2243).
     pub kind: String,
     /// The account, or the character (`chr_…`).
     pub id: String,
@@ -791,12 +798,12 @@ fn cells(line: &str) -> Vec<String> {
 }
 
 /// Text without the Markdown that wraps it: `**a1**`, `` `a1` ``.
-fn plain(s: &str) -> String {
+pub(crate) fn plain(s: &str) -> String {
     s.trim().trim_matches(['*', '_', '`']).trim().to_owned()
 }
 
 /// `s` cut to at most `max` characters.
-fn cut(s: &str, max: usize) -> String {
+pub(crate) fn cut(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
         Some((i, _)) => s[..i].to_owned(),
         None => s.to_owned(),

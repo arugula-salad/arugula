@@ -292,6 +292,11 @@ fn view(s: &GuidedSession, now: u64, lines: usize) -> String {
         }
     }
     out.push(format!("Steps: {}", states.join("; ")));
+    // Its end's card (Arugula #2243): its person files its rows there.
+    if let Some(c) = &s.card {
+        let rows = if c.rows == 1 { "1 proposed row".to_owned() } else { format!("{} proposed rows", c.rows) };
+        out.push(format!("Its card: {} ({rows}, {}), for its person in Needs you", c.ask, c.state));
+    }
     let log = &s.log[s.log.len().saturating_sub(lines)..];
     if !log.is_empty() {
         out.push(format!("Log ({} of {}):", log.len(), s.log.len()));
@@ -397,6 +402,22 @@ Steps: 1 passed (a1); 2 open (a2, a3)
 Log (1 of 1):
 1:15 a1 snagged: a modal (Jake) [seq 2]"
         );
+    }
+
+    /// An ended one names its card, for its person to file its rows.
+    #[test]
+    fn an_ended_read_names_its_card() {
+        let mut s = session();
+        s.ended_at = Some(121_000);
+        s.card = Some(arugula_control_wire::guided_card::GuidedCardRef {
+            ask: "prp_1".into(),
+            rows: 3,
+            state: "open".into(),
+            ..Default::default()
+        });
+        let v = view(&s, 200_000, 0);
+        assert!(v.starts_with("macOS rehearsal (gds_1, run by Jake's chief of staff, ended at 2:00)"), "{v}");
+        assert!(v.ends_with("Its card: prp_1 (3 proposed rows, open), for its person in Needs you"), "{v}");
     }
 
     /// Each op is its wire move; a note needs words, and go a step.

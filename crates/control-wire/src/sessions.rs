@@ -458,6 +458,12 @@ pub struct ChatAskAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub note: Option<String>,
+    /// A guided session's card's Approve (Arugula #2243): the rows to
+    /// file, as edited, and the board. None: every row, on the card's
+    /// board. Any other card takes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub guided: Option<crate::guided_card::GuidedFile>,
 }
 
 /// A proposal's choice that does what it proposes, as the person pressing it.
@@ -1085,7 +1091,8 @@ pub struct MachineProposed {
 pub struct ChatProposal {
     /// `prp_…`.
     pub id: String,
-    /// `start`, `close`, `run_board`, `todo` or `dismiss_asks`.
+    /// `start`, `close`, `run_board`, `todo`, `dismiss_asks` or
+    /// `guided_findings` (control's own, as a guided session ends).
     pub action: String,
     /// The session that proposed it, `ses_…`.
     pub by_session: String,
@@ -1129,6 +1136,11 @@ pub struct ChatProposal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub remote_input_off: Option<String>,
+    /// `guided_findings` (Arugula #2243): the guided session's summary and
+    /// its proposed rows, and once answered what each row became.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub guided: Option<Box<crate::guided_card::GuidedCard>>,
 }
 
 /// One ask or card a `dismiss_asks` card dismisses ([`ChatProposal::asks`],

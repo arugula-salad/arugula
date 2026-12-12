@@ -95,6 +95,46 @@
       ],
       "type": "object"
     },
+    "GuidedCardRef": {
+      "description": "A guided session's card, as its session names it.",
+      "properties": {
+        "ask": {
+          "description": "The card, `prp_…`.",
+          "type": "string"
+        },
+        "person": {
+          "description": "Whose it is: the account that answers it.",
+          "type": "string"
+        },
+        "room": {
+          "description": "The staff room it's in, and its message there.",
+          "type": "string"
+        },
+        "rows": {
+          "default": 0,
+          "description": "How many rows it proposes.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seq": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "state": {
+          "default": "",
+          "description": "`open`, `approved` (rows filed), `denied` or `failed`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ask",
+        "person",
+        "room",
+        "seq"
+      ],
+      "type": "object"
+    },
     "GuidedEntry": {
       "description": "One line of a guided session's log.",
       "properties": {
@@ -603,6 +643,17 @@
     "GuidedSession": {
       "description": "A guided session as it is now.",
       "properties": {
+        "card": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GuidedCardRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Once it ended (Arugula #2243): the card its runner answers, with\nits summary and proposed rows. None while it runs, and for a\nmoment after it ends while control makes the card."
+        },
         "continues": {
           "description": "The earlier guided session this one is the next run of\n([`GuidedStart::continues`]).",
           "type": [
