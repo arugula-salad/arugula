@@ -1,6 +1,6 @@
 // Sign in with Claude on a cloud workspace (Arugula #2203): a person with
 // only a browser puts their Claude plan behind the workspace's agents.
-// The box runs `claude setup-token` (`POST /api/hosted/claude-login`,
+// The box runs `claude setup-token` (`claude_login.start`,
 // crates/daemon/src/hosted/claude_login.rs) and answers its claude.ai
 // link; the person signs in there in another tab and pastes back the code
 // claude.ai shows; the box answers the token, and this sets it as the
@@ -13,6 +13,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { Client } from "../client";
 import { Modal } from "../../shared/ui/modal";
 import { platformFetch } from "../../shared/maintenance";
+import { OPS, opPath, type OpName } from "../ops";
 
 let open: Client | null = null;
 const listeners = new Set<() => void>();
@@ -46,8 +47,8 @@ export function ClaudeSignInLayer() {
 }
 
 /** The daemon's answer, or its `{error}` thrown. */
-async function ask<T>(client: Client, method: string, path: string, body?: unknown): Promise<T> {
-  const r = await client.request(method, path, body);
+async function ask<T>(client: Client, op: OpName, body?: unknown): Promise<T> {
+  const r = await client.request(OPS[op].method, opPath(op), body);
   const v = await r.json<T & { error?: string }>().catch(() => null);
   // A hosted box's owners are the project's (authz's default for these routes).
   if (r.status === 403) throw new Error("Only an owner of the project signs its agents in.");
@@ -65,7 +66,7 @@ function ClaudeSignIn({ client, close }: { client: Client; close: () => void }) 
   const start = () => {
     setStep({ at: "starting" });
     setErr("");
-    ask<{ url: string }>(client, "POST", "/api/hosted/claude-login").then(
+    ask<{ url: string }>(client, "claude_login.start", {}).then(
       (v) => setStep({ at: "code", url: v.url }),
       (e: Error) => setStep({ at: "failed", error: e.message }),
     );
@@ -74,7 +75,7 @@ function ClaudeSignIn({ client, close }: { client: Client; close: () => void }) 
     if (project) start();
   }, []);
   const cancel = () => {
-    if (step.at === "code") void client.request("DELETE", "/api/hosted/claude-login").catch(() => {});
+    if (step.at === "code") void client.request(OPS["claude_login.cancel"].method, opPath("claude_login.cancel")).catch(() => {});
     close();
   };
   const submit = async () => {
@@ -83,7 +84,7 @@ function ClaudeSignIn({ client, close }: { client: Client; close: () => void }) 
     setErr("");
     setStep({ at: "saving" });
     try {
-      const { token } = await ask<{ token: string }>(client, "POST", "/api/hosted/claude-login/code", { code: code.trim() });
+      const { token } = await ask<{ token: string }>(client, "claude_login.finish", { code: code.trim() });
       const r = await platformFetch(`/api/projects/${encodeURIComponent(project)}/inference-keys/anthropic`, {
         method: "PUT",
         credentials: "same-origin",

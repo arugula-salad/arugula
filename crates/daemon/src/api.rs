@@ -19,12 +19,12 @@ use arugula_proto::{
     },
     op::ops::{
         AcpAgentAdd, AcpAgentRemove, AcpAgentsList, AdapterInstall, AdaptersList, AgentsGet, AgentsRefresh,
-        CallSummarise, ClosePane, FeedbackSend, FlagSet, FlagsList, ListPanes, MachineReset, MachinesList, NotifyGet,
-        NotifySet, PaneAsk, PaneAskWithdraw, PaneAttention, PaneDetection, PaneDiffOf, PaneDrivers, PaneFollowUp,
-        PaneFollowUpAck, PaneInbox, PaneKeys, PaneMentions, PaneMouse, PaneNvimOpen, PanePermit, PanePorts,
-        PaneProcess, PanePrompt, PaneSend, PaneWait, PushKeyGet, PushSubscribe, PushTest, RemoteSessionsList,
-        RuleForget, RulesForgetAll, RulesList, SharingGet, SharingSet, ShellEnvGet, ShellEnvRefresh, TelemetryGet,
-        TelemetryNote, TelemetrySet,
+        CallSummarise, ClaudeLoginCancel, ClaudeLoginFinish, ClaudeLoginStart, ClosePane, FeedbackSend, FlagSet,
+        FlagsList, ListPanes, MachineReset, MachinesList, NotifyGet, NotifySet, PaneAsk, PaneAskWithdraw,
+        PaneAttention, PaneDetection, PaneDiffOf, PaneDrivers, PaneFollowUp, PaneFollowUpAck, PaneInbox, PaneKeys,
+        PaneMentions, PaneMouse, PaneNvimOpen, PanePermit, PanePorts, PaneProcess, PanePrompt, PaneSend, PaneWait,
+        PushKeyGet, PushSubscribe, PushTest, RemoteSessionsList, RuleForget, RulesForgetAll, RulesList, SharingGet,
+        SharingSet, ShellEnvGet, ShellEnvRefresh, TelemetryGet, TelemetryNote, TelemetrySet,
     },
 };
 use axum::{
@@ -113,13 +113,10 @@ pub fn routes() -> Router<Arc<App>> {
         .op::<AcpAgentsList>()
         .op::<AcpAgentAdd>()
         .op::<AcpAgentRemove>()
-        // Sign in with Claude on a hosted box (Arugula #2203): the owner's,
-        // as authz has every route it doesn't name.
-        .route(
-            "/api/hosted/claude-login",
-            post(crate::hosted::claude_login::start_post).delete(crate::hosted::claude_login::cancel_delete),
-        )
-        .route("/api/hosted/claude-login/code", post(crate::hosted::claude_login::code_post))
+        // Sign in with Claude on a hosted box (Arugula #2203).
+        .op::<ClaudeLoginStart>()
+        .op::<ClaudeLoginFinish>()
+        .op::<ClaudeLoginCancel>()
         .route("/api/blocks", post(open_block))
         .route("/api/blocks/{id}", get(describe))
         .route("/api/blocks/{id}/call/{method}", post(call))

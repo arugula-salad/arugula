@@ -8,7 +8,7 @@
 //! pasted one is set (`PUT /api/projects/{project}/inference-keys/anthropic`),
 //! and the egress proxy sends it as a bearer from then on.
 //!
-//! - **Owners only.** The routes are the owner's (authz's default): on a
+//! - **Owners only.** The operations are the owner's (`Access::Owner`): on a
 //!   hosted box that's an owner of the project, the one who may set its
 //!   keys.
 //! - **The token is answered, never kept.** `setup-token` saves nothing
@@ -28,18 +28,18 @@ use std::{
     time::Duration,
 };
 
-use axum::{Json, extract::State, http::StatusCode};
-use serde::{Deserialize, Serialize};
+use arugula_proto::{
+    api::{ClaudeLoginCode, ClaudeLoginLink, ClaudeLoginToken, Empty},
+    op::ops::{ClaudeLoginCancel, ClaudeLoginFinish, ClaudeLoginStart},
+};
+use axum::http::StatusCode;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::{Child, ChildStdin},
     sync::Mutex as AsyncMutex,
 };
 
-use crate::{
-    api::{ApiError, Res, bad},
-    server::App,
-};
+use crate::ops::{Cx, Handle, OpError};
 
 /// How long a login waits for its code before it's ended.
 pub const LIFETIME: Duration = Duration::from_secs(10 * 60);
@@ -52,24 +52,6 @@ const TOKEN_WAIT: Duration = Duration::from_secs(60);
 
 /// The Claude Code the template installs (`packaging/hosted/Dockerfile`).
 const CLAUDE: &str = "claude";
-
-/// What `POST /api/hosted/claude-login` answers: the link to open.
-#[derive(Debug, Serialize)]
-pub struct Started {
-    pub url: String,
-}
-
-/// What `POST /api/hosted/claude-login/code` takes.
-#[derive(Debug, Deserialize)]
-pub struct Code {
-    pub code: String,
-}
-
-/// What it answers: the subscription's token, for the page to set.
-#[derive(Debug, Serialize)]
-pub struct Token {
-    pub token: String,
-}
 
 /// The login under way.
 struct Login {
@@ -90,11 +72,11 @@ impl Drop for Login {
 static LOGIN: AsyncMutex<Option<Login>> = AsyncMutex::const_new(None);
 
 /// Only on a hosted box.
-fn hosted() -> Res<()> {
+fn hosted() -> Result<(), OpError> {
     if crate::agent::hosted::gate().is_some() {
         Ok(())
     } else {
-        Err(ApiError(StatusCode::NOT_FOUND, "Sign in with Claude is a cloud workspace's".into()))
+        Err(OpError::Status(StatusCode::NOT_FOUND, "Sign in with Claude is a cloud workspace's".into()))
     }
 }
 
@@ -291,23 +273,35 @@ fn rand_id() -> u64 {
     u64::from_le_bytes(b)
 }
 
-/// `POST /api/hosted/claude-login`: start one, answering its link.
-pub async fn start_post(State(_app): State<Arc<App>>) -> Res<Json<Started>> {
-    hosted()?;
-    start_with(CLAUDE).await.map(|url| Json(Started { url })).map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e))
+/// Start one: its link (`ClaudeLoginStart`).
+impl Handle for ClaudeLoginStart {
+    async fn handle(_: &Cx<'_>, _: (), _: Empty) -> Result<ClaudeLoginLink, OpError> {
+        hosted()?;
+        start_with(CLAUDE)
+            .await
+            .map(|url| ClaudeLoginLink { url })
+            .map_err(|e| OpError::Status(StatusCode::BAD_GATEWAY, e))
+    }
 }
 
-/// `POST /api/hosted/claude-login/code`: its code, answering the token.
-pub async fn code_post(State(_app): State<Arc<App>>, Json(c): Json<Code>) -> Res<Json<Token>> {
-    hosted()?;
-    finish(&c.code).await.map(|token| Json(Token { token })).map_err(bad)
+/// Its code: the token (`ClaudeLoginFinish`).
+impl Handle for ClaudeLoginFinish {
+    async fn handle(_: &Cx<'_>, _: (), c: ClaudeLoginCode) -> Result<ClaudeLoginToken, OpError> {
+        hosted()?;
+        finish(&c.code)
+            .await
+            .map(|token| ClaudeLoginToken { token })
+            .map_err(|e| OpError::Status(StatusCode::BAD_REQUEST, e))
+    }
 }
 
-/// `DELETE /api/hosted/claude-login`: end it.
-pub async fn cancel_delete(State(_app): State<Arc<App>>) -> Res<StatusCode> {
-    hosted()?;
-    cancel().await;
-    Ok(StatusCode::NO_CONTENT)
+/// End it (`ClaudeLoginCancel`).
+impl Handle for ClaudeLoginCancel {
+    async fn handle(_: &Cx<'_>, _: (), _: Empty) -> Result<Empty, OpError> {
+        hosted()?;
+        cancel().await;
+        Ok(Empty {})
+    }
 }
 
 #[cfg(test)]

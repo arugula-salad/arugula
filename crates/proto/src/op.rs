@@ -126,6 +126,8 @@ impl Request for crate::api::Empty {
 
 impl Request for crate::flags::FlagSetRequest {}
 
+impl Request for crate::api::ClaudeLoginCode {}
+
 impl Request for crate::telemetry::TelemetrySetRequest {}
 
 impl Request for crate::sharing::SharingSetRequest {}
@@ -287,6 +289,9 @@ macro_rules! every_op {
         $m!($crate::op::ops::ClosePane);
         $m!($crate::op::ops::ShellEnvGet);
         $m!($crate::op::ops::ShellEnvRefresh);
+        $m!($crate::op::ops::ClaudeLoginStart);
+        $m!($crate::op::ops::ClaudeLoginFinish);
+        $m!($crate::op::ops::ClaudeLoginCancel);
         $m!($crate::op::ops::FlagsList);
         $m!($crate::op::ops::FlagSet);
         $m!($crate::op::ops::TelemetryGet);
@@ -493,6 +498,53 @@ pub mod ops {
         type Path = ();
         type Req = Empty;
         type Res = ShellEnv;
+    }
+
+    /// `POST /api/hosted/claude-login` (Arugula #2203): on a cloud
+    /// workspace's box, start Sign in with Claude: its `claude setup-token`,
+    /// answering the claude.ai link to open. The owner's: on a box, the
+    /// project's owners, who set its keys.
+    pub struct ClaudeLoginStart;
+
+    impl Op for ClaudeLoginStart {
+        const NAME: &'static str = "claude_login.start";
+        const METHOD: Method = Method::Post;
+        const PATH: &'static str = "/api/hosted/claude-login";
+        const ACCESS: Access = Access::Owner;
+        type Path = ();
+        type Req = Empty;
+        type Res = crate::api::ClaudeLoginLink;
+    }
+
+    /// `POST /api/hosted/claude-login/code` (Arugula #2203): the code
+    /// claude.ai showed, answering the Claude plan's token, which the page
+    /// sets as the project's Anthropic key. Never kept on the box.
+    pub struct ClaudeLoginFinish;
+
+    impl Op for ClaudeLoginFinish {
+        const NAME: &'static str = "claude_login.finish";
+        const METHOD: Method = Method::Post;
+        const PATH: &'static str = "/api/hosted/claude-login/code";
+        const ACCESS: Access = Access::Owner;
+        // Its answer is a credential.
+        const CREDENTIAL: bool = true;
+        type Path = ();
+        type Req = crate::api::ClaudeLoginCode;
+        type Res = crate::api::ClaudeLoginToken;
+    }
+
+    /// `DELETE /api/hosted/claude-login` (Arugula #2203): end the sign-in
+    /// under way.
+    pub struct ClaudeLoginCancel;
+
+    impl Op for ClaudeLoginCancel {
+        const NAME: &'static str = "claude_login.cancel";
+        const METHOD: Method = Method::Delete;
+        const PATH: &'static str = "/api/hosted/claude-login";
+        const ACCESS: Access = Access::Owner;
+        type Path = ();
+        type Req = Empty;
+        type Res = Empty;
     }
 
     /// `GET /api/flags` (#464): every flag with its state, for the owner's
