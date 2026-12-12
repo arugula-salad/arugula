@@ -404,3 +404,46 @@ test("Add a machine: a sheet from the header with the command to copy, for the p
   await page.getByRole("dialog", { name: "Add a machine to Arugula team" }).locator("[data-join-token-make]").click();
   await expect(page.locator("[data-join-token-error]")).toHaveText("only the team's owners and editors make join tokens");
 });
+
+// Arugula #2200: Add a machine's other choice is In the cloud, with nothing
+// to install: the Cloud workspaces dialog's name and size, made there, then
+// its page. Its own address opens on it; an account not on the cloud
+// workspaces' list sees it, off, and why.
+test("Add a machine: In the cloud makes a cloud workspace, or says why it can't", async ({ page }) => {
+  await page.addInitScript(() => ((window as unknown as { __hosted: boolean }).__hosted = true));
+  const posted: unknown[] = [];
+  await page.route(`**/api/projects/${P}/workspaces`, async (r) => {
+    if (r.request().method() !== "POST") return r.fallback();
+    posted.push(r.request().postDataJSON());
+    await r.fulfill({ json: { id: "hw_new" } });
+  });
+  await openApp(page, () => `/p/${P}/machines`);
+  await page.locator("[data-machines-add]").click();
+  const sheet = page.getByRole("dialog", { name: "Add a machine to Arugula team" });
+  // This computer first, as before.
+  await expect(sheet.getByRole("radio", { name: "This computer" })).toHaveAttribute("aria-checked", "true");
+  await expect(sheet.locator("[data-join-token-make]")).toBeVisible();
+  await expect(sheet.locator("[data-add-machine-no-cloud]")).toHaveCount(0);
+  await sheet.getByRole("radio", { name: "In the cloud: nothing to install" }).click();
+  await expect(sheet.locator("[data-join-token-make]")).toHaveCount(0);
+  await expect(sheet.locator("[data-hosted-new-price]")).toHaveText("Free in the beta: 2 workspaces, 60 hours a month.");
+  await sheet.locator("[data-hosted-new-name]").fill("dev");
+  await sheet.locator('[data-hosted-new-size="large"]').check();
+  await sheet.locator("[data-hosted-new-create]").click();
+  await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/workspaces/hw_new`));
+  expect(posted).toEqual([{ name: "dev", spec: { size: "large" } }]);
+
+  // Its own address opens on it.
+  await page.goto(`/p/${P}/machines?add&cloud`);
+  await expect(page.getByRole("dialog", { name: "Add a machine to Arugula team" }).locator("[data-hosted-new-form]")).toBeVisible();
+});
+
+test("Add a machine: In the cloud is off, with why, for an account not let in", async ({ page }) => {
+  await openApp(page, () => `/p/${P}/machines?add&cloud`);
+  const sheet = page.getByRole("dialog", { name: "Add a machine to Arugula team" });
+  await expect(sheet.getByRole("radio", { name: "In the cloud: nothing to install" })).toBeDisabled();
+  await expect(sheet.locator("[data-add-machine-no-cloud]")).toHaveText("Cloud machines aren't open to your account yet.");
+  // This computer's command, instead.
+  await expect(sheet.getByRole("radio", { name: "This computer" })).toHaveAttribute("aria-checked", "true");
+  await expect(sheet.locator("[data-join-token-make]")).toBeVisible();
+});

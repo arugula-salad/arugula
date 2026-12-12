@@ -25,14 +25,15 @@ import { usePlatformApi } from "../../shared/platform-api";
 import { PageHeader } from "../../shared/ui/page-header";
 import { Chip, StateChip } from "../../shared/ui/state-chip";
 import { names } from "../links";
-import { follow, go, pathOf } from "../router";
-import { controlOrigin, session, type PlatformProject } from "../session";
+import { follow, pathOf } from "../router";
+import { controlOrigin, session } from "../session";
 import { Modal } from "../../shared/ui/modal";
 import { useSubscribe } from "../../shared/ui/hooks";
 import { workspaceTone, type Tone } from "../swarm";
 import { Missing } from "./project";
 import { Time } from "../../shared/ui/time";
-import { FREE_IN_BETA, SIZES, sizeOf, type Size } from "../settings/workspace-size";
+import { SIZES, sizeOf } from "../settings/workspace-size";
+import { makesWorkspaces, NewWorkspaceForm } from "./new-workspace";
 import { mayWrite } from "./issues";
 import { InferenceKeys, Previews, Secrets, WorkspaceActions, type Spec } from "./hosted-manage";
 import { ExternalIcon } from "../../shared/ui/icons";
@@ -224,13 +225,6 @@ export function HostedWorkspaces({ project: id }: { project: string }) {
   );
 }
 
-/** Whether the reader may make one of `p`'s cloud workspaces, as the
- * platform's create route allows: an owner or an editor (not a team's
- * viewer), on the cloud workspaces' list. */
-export function makesWorkspaces(p: PlatformProject | undefined): boolean {
-  return !!p && session.hosted && (!p.team || p.team.role !== "viewer");
-}
-
 /** What a project with no cloud workspaces says: what one is, and Create a
  * cloud workspace where the reader may make one, else why not; the
  * command that makes one from a terminal on a line of its own, to copy
@@ -260,9 +254,6 @@ export function NoWorkspaces({ project: id }: { project: string }) {
   );
 }
 
-/** A cloud workspace's name, as the platform takes it (hosted::good_name). */
-export const WORKSPACE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-
 /** Create a cloud workspace: a button, and its dialog. */
 export function NewWorkspaceButton({ project: id, primary = true }: { project: string; primary?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -276,73 +267,11 @@ export function NewWorkspaceButton({ project: id, primary = true }: { project: s
   );
 }
 
-/** Its dialog: a name and a size, made as `arugula cloud create` makes one
- * (`POST /api/projects/{project}/workspaces`); then its page, which
- * follows it while its box is made. */
+/** Its dialog (./new-workspace). */
 function NewWorkspace({ project: id, close }: { project: string; close: () => void }) {
-  const [name, setName] = useState("");
-  const [size, setSize] = useState<Size>("small");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const submit = async (e: Event) => {
-    e.preventDefault();
-    const n = name.trim();
-    if (!WORKSPACE_NAME.test(n)) return setErr("A name: letters, digits, '-', '_' and '.', up to 64, starting with a letter or digit.");
-    setBusy(true);
-    setErr("");
-    try {
-      const r = await platformFetch(`${project(id)}/workspaces`, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: n, spec: { size } }),
-      });
-      const v = (await r.json().catch(() => ({}))) as { id?: string; error?: string };
-      if (!r.ok || !v.id) throw new Error(v.error ?? `Request failed (${r.status})`);
-      close();
-      go(pathOf({ page: "workspace", project: id, workspace: v.id }, names));
-    } catch (e) {
-      setErr((e as Error).message);
-      setBusy(false);
-    }
-  };
   return (
     <Modal close={close} class="hosted-new">
-      <form onSubmit={(e) => void submit(e)} data-hosted-new-form>
-        <h2>Create a cloud workspace</h2>
-        <p class="dim">Its box is made now and joins the project in a minute or two. Its repos, packages and setup script come after, with Edit on its page or <code>arugula cloud edit</code>.</p>
-        <p class="dim" data-hosted-new-price>
-          {FREE_IN_BETA}
-        </p>
-        <label>
-          Name
-          <input autofocus required value={name} placeholder="dev" data-hosted-new-name onInput={(e) => setName(e.currentTarget.value)} />
-        </label>
-        <fieldset class="hosted-new-sizes">
-          <legend>Size</legend>
-          {SIZES.map((s) => (
-            <label key={s.size} class="control-check">
-              <input type="radio" name="size" value={s.size} checked={size === s.size} data-hosted-new-size={s.size} onChange={() => setSize(s.size)} />
-              <span>
-                {s.label}
-              </span>
-            </label>
-          ))}
-        </fieldset>
-        {err && (
-          <p class="control-error" role="alert" data-hosted-new-error>
-            {err}
-          </p>
-        )}
-        <div class="prompt-buttons">
-          <button type="button" class="secondary" onClick={close}>
-            Cancel
-          </button>
-          <button type="submit" class="primary" disabled={busy} data-hosted-new-create>
-            {busy ? "Creating…" : "Create"}
-          </button>
-        </div>
-      </form>
+      <NewWorkspaceForm project={id} close={close} />
     </Modal>
   );
 }
@@ -426,9 +355,7 @@ export function HostedWorkspacePage({ project: id, workspace }: { project: strin
             {/* Its ids, which its card shows short (UI audit #165). */}
             <p class="hosted-ids sw-mono" data-hosted-ids>
               <code>{w.id}</code>
-              <span data-hosted-size={sizeOf(w.spec ?? {})}>
-                {` · ${sizeOf(w.spec ?? {})}, ${SIZES.find((s) => s.size === sizeOf(w.spec ?? {}))?.box}`}
-              </span>
+              <span data-hosted-size={sizeOf(w.spec ?? {})}>{` · ${sizeOf(w.spec ?? {})}, ${SIZES.find((s) => s.size === sizeOf(w.spec ?? {}))?.box}`}</span>
               {w.machine && (
                 <>
                   {" · machine "}
@@ -438,7 +365,10 @@ export function HostedWorkspacePage({ project: id, workspace }: { project: strin
             </p>
             {/* A chip, and what it means as a sentence (UI audit #184). */}
             <p class="hosted-label">
-              <Chip kind="tag" class="chip-gap">{HOSTED_LABEL}</Chip> {HOSTED_MEANS[0].toUpperCase() + HOSTED_MEANS.slice(1)}
+              <Chip kind="tag" class="chip-gap">
+                {HOSTED_LABEL}
+              </Chip>{" "}
+              {HOSTED_MEANS[0].toUpperCase() + HOSTED_MEANS.slice(1)}
             </p>
           </>
         }
@@ -448,8 +378,8 @@ export function HostedWorkspacePage({ project: id, workspace }: { project: strin
         <div class="hosted-rebuild" data-hosted-rebuild>
           <p>
             <StateChip tone="warn">Wants a rebuild</StateChip> Its spec changed since its box was made.{" "}
-            {mayWrite(p) && session.hosted ? "Rebuild it here, or from a terminal" : "An owner or editor rebuilds it, here or from a terminal"}: the
-            command checks its repos for unpushed work first, and stops if there is some.
+            {mayWrite(p) && session.hosted ? "Rebuild it here, or from a terminal" : "An owner or editor rebuilds it, here or from a terminal"}: the command checks its repos for unpushed work first,
+            and stops if there is some.
           </p>
           <CopyText text={`arugula cloud rebuild ${w.name} --project ${id}`} />
         </div>
@@ -475,8 +405,7 @@ export function HostedWorkspacePage({ project: id, workspace }: { project: strin
             <p class="dim">Its box hasn't joined the project yet.</p>
           )}
           <p class="dim">
-            Agents elsewhere reach it too: an agent on one of your machines passes <code>cloud_workspace: "{w.name}"</code> to Arugula's
-            tools (run, start_agent, wait, read_output).
+            Agents elsewhere reach it too: an agent on one of your machines passes <code>cloud_workspace: "{w.name}"</code> to Arugula's tools (run, start_agent, wait, read_output).
           </p>
         </section>
         <section data-hosted-transcripts>

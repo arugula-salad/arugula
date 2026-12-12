@@ -16,10 +16,11 @@ export type MachineAt =
    * (#1032). Without either, the Machines page (Arugula #1346): every
    * machine's sessions in the project; `show`, scrolled to a machine (its
    * id, or a name where it has none) and `session`, to that session's card
-   * (Arugula #1349); `add`, with Add a machine open (Lift 7); `running`,
+   * (Arugula #1349); `add`, with Add a machine open (Lift 7), and `cloud`
+   * with it on "In the cloud" (Arugula #2200); `running`,
    * with the Running drawer open (the Runs list's old address lands there,
    * Lift 6a). An old `?agents` (Agents only, gone in Lift 6a) is Machines. */
-  | { at: "machines"; pane?: number; name?: string; layer?: string; pop?: true; show?: string; session?: number; add?: true; running?: true }
+  | { at: "machines"; pane?: number; name?: string; layer?: string; pop?: true; show?: string; session?: number; add?: true; cloud?: true; running?: true }
   /** A machine's page, with a pane to show: shared from (`share`), a person
    * to follow there (`follow`), alone in its window (`pop`); or with
    * Start an agent open (`agent`). */
@@ -66,6 +67,7 @@ export function parseMachines(rest: string[], q: URLSearchParams, hash = ""): Ma
       ...(show && NAME.test(show) ? { show } : {}),
       ...(session !== undefined ? { session } : {}),
       ...(pane === undefined && !name && q.has("add") ? { add: true } : {}),
+      ...(pane === undefined && !name && q.has("add") && q.has("cloud") ? { cloud: true } : {}),
       ...(pane === undefined && !name && q.has("running") ? { running: true } : {}),
     };
   }
@@ -124,7 +126,7 @@ export function machinesPath(m: MachineAt, slug?: string | null): string {
       : m.at === "machines" && m.pop
         ? ["pop"]
         : m.at === "machines"
-          ? (["add", "running"] as const).filter((k) => m[k])
+          ? (["add", "cloud", "running"] as const).filter((k) => m[k] && (k !== "cloud" || m.add))
           : [];
   const qs = [q.toString(), ...flags].filter(Boolean).join("&");
   const layer = m.at === "machines" && m.layer ? `#${m.layer}` : "";

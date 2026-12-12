@@ -1523,7 +1523,7 @@ a.k-ref:hover {
   box-shadow: none;
   color: inherit;
 }
-.k-button:disabled {
+.k-button:disabled, .k-choice-option:disabled {
   opacity: 0.5;
   cursor: default;
 }
