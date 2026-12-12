@@ -3,8 +3,8 @@
 // Each section is a kit Row with what's set, opening in place
 // (shared/ui/settings-list.tsx). The scope, which one and the section are
 // the address (../paths.ts), so a link opens a section; an old link's
-// `#section` lands on it too. A machine's settings are Machines' (a
-// machine's Settings…), at their address here, with no tab of their own.
+// `#section` lands on it too. A machine's are a scope too, Machine (Arugula
+// #2186): a machine's menu's Settings… opens it at the machine shown.
 
 import { Tabs } from "../../shared/kit/tabs";
 import { useSubscribe } from "../../shared/ui/hooks";
@@ -28,20 +28,18 @@ export function SettingsPage({ r }: { r: SettingsRoute }) {
         go={go}
         header={
           <>
-            <h1>{r.scope === "machine" ? "Machine settings" : "Settings"}</h1>
-            {r.scope !== "machine" && (
-              <div class="settings-scopes" data-settings-scopes>
-                <Tabs
-                  label="Settings for"
-                  tabs={SCOPE_KEYS.filter((k) => scopeRoute(k)).map((k) => ({ id: k, title: SCOPES[k].title }))}
-                  current={r.scope}
-                  onPick={(k) => {
-                    const next = k !== r.scope && scopeRoute(k as SettingsRoute["scope"]);
-                    if (next) go(pathOf(next, names));
-                  }}
-                />
-              </div>
-            )}
+            <h1>Settings</h1>
+            <div class="settings-scopes" data-settings-scopes>
+              <Tabs
+                label="Settings for"
+                tabs={SCOPE_KEYS.filter((k) => scopeRoute(k)).map((k) => ({ id: k, title: SCOPES[k].title }))}
+                current={r.scope}
+                onPick={(k) => {
+                  const next = k !== r.scope && scopeRoute(k as SettingsRoute["scope"]);
+                  if (next) go(pathOf(next, names));
+                }}
+              />
+            </div>
             {scope.pick && <ScopePick r={r} label={scope.pick} />}
           </>
         }

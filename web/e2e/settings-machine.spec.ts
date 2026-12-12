@@ -1,6 +1,7 @@
 // A machine's settings in the app (Arugula #1107, Lift 7 #1487), at
-// `/settings/machine/...`: Machines', so no scope tab, the page's heading
-// "Machine settings". Four sections in one list, a kit row each saying
+// `/settings/machine/...`: Settings' Machine, a scope tab beside You, Project
+// and Team (Arugula #2186), which a machine's menu's Settings… opens at the
+// machine it shows. Four sections in one list, a kit row each saying
 // what's set and opening in place at its address (none open until the
 // address names one). Access and sharing (who reaches it, Guest SSH access,
 // Remote typing, read-only, who reached it through Arugula cloud) and
@@ -16,7 +17,6 @@
 // addresses on control's `#settings` are here too (Arugula #1110).
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
-import { panes, reset } from "./helpers";
 
 const SUITE = "5e771e0000000001";
 const AWAY = "0ff11e0000000002";
@@ -62,6 +62,7 @@ const line = (page: Page, id: string) => row(page, id).locator(":scope > button[
 /** What a row says is set. */
 const said = (page: Page, id: string) => expect(row(page, id));
 const section = (page: Page, id: string) => page.locator(`[data-settings-section="${id}"]`);
+const tab = (page: Page, id: string) => page.locator(`[data-settings-scopes] [data-tab="${id}"]`);
 const part = (page: Page, id: string) => page.locator(`[data-settings-part="${id}"]`);
 
 test("a machine's own settings, its agents' grants and its name, each a row with what's set", async ({ page }) => {
@@ -69,9 +70,9 @@ test("a machine's own settings, its agents' grants and its name, each a row with
   // The first machine, picked.
   await expect(page).toHaveURL(new RegExp(`/settings/machine/${SUITE}[^/]*$`));
   await expect(page.locator('[data-settings-pick="machine"]')).toHaveValue(SUITE);
-  // Machines', not a scope: its own heading, no scope tabs.
-  await expect(page.locator("h1")).toHaveText("Machine settings");
-  await expect(page.locator("[data-settings-scopes]")).toHaveCount(0);
+  // Settings' Machine scope, in the one page's tabs (Arugula #2186).
+  await expect(page.locator("h1")).toHaveText("Settings");
+  await expect(tab(page, "machine")).toHaveAttribute("aria-selected", "true");
   // Four, in one list, none open.
   await expect(page.locator("[data-settings-row] > button [data-row-title]")).toHaveText([/^Access and sharing/, /^Agents/, /^Name/, /^Advanced/]);
   await expect(page.locator('[data-settings-row] > button[aria-expanded="true"]')).toHaveCount(0);
@@ -237,10 +238,47 @@ test("who reached the machine through Arugula cloud is a part of Access and shar
   await expect(part(page, "remote-typing")).toBeVisible();
 });
 
-test("a machine's old Settings addresses land on Machines", async ({ page }) => {
+// Arugula #2186: one Settings, You · Machine · Project · Team, and two
+// ways to a machine's: its tab, and the machine's menu.
+test("Settings' Machine tab sits beside You, Project and Team, at the first machine", async ({ page }) => {
+  await open(page, "/settings", false);
+  await expect(page.locator("[data-settings-scopes] [data-tab]")).toHaveText(["You", "Machine", "Project", "Team"]);
+  await tab(page, "machine").click();
+  await expect(page).toHaveURL(new RegExp(`/settings/machine/${SUITE}[^/]*$`));
+  await expect(page.locator("h1")).toHaveText("Settings");
+  await expect(tab(page, "machine")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator('[data-settings-pick="machine"]')).toHaveValue(SUITE);
+  await expect(row(page, "access")).toBeVisible();
+  // And back to another scope, in the same tabs.
+  await tab(page, "you").click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(tab(page, "you")).toHaveAttribute("aria-selected", "true");
+});
+
+test("the machine's menu's Settings… opens Settings at Machine, at the machine shown", async ({ page }) => {
+  // Joined to a control, so the machine's name is a menu with one machine too (hostMenuShown).
+  await page.route("**/api/host", async (r) => {
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: { ...(await res.json()), control: "https://control.arugula.io" } });
+  });
+  await open(page, `/p/${P}/machines/${SUITE}`, false);
+  await page.locator(".host-button").first().click();
+  await page.getByRole("menuitem", { name: "Settings…" }).click();
+  await expect(page).toHaveURL(new RegExp(`/settings/machine/${SUITE}[^/]*$`));
+  await expect(page.locator("h1")).toHaveText("Settings");
+  await expect(tab(page, "machine")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("[data-machine-settings-page]")).toBeVisible();
+  await expect(row(page, "access")).toBeVisible();
+});
+
+test("a machine's old Settings addresses land on Settings' Machine", async ({ page }) => {
+  // The old Machine settings page's address is Machine's in Settings' tabs; naming no machine, the first.
+  await open(page, "/settings/machine", false);
+  await expect(page).toHaveURL(new RegExp(`/settings/machine/${SUITE}[^/]*$`));
+  await expect(tab(page, "machine")).toHaveAttribute("aria-selected", "true");
   // Control's page sends `#settings=machine` here, over the machines (machine-paths' MOVES):
   // the list names no machine, so Machines opens at the first.
-  await open(page, `/p/${P}/machines#settings=machine`, false);
+  await page.goto(`/p/${P}/machines#settings=machine`);
   await expect(page).toHaveURL(new RegExp(`/settings/machine/${SUITE}[^/]*$`));
   await expect(row(page, "access")).toBeVisible();
   // Back doesn't land on the old address again.
@@ -253,11 +291,9 @@ test("a machine's old Settings addresses land on Machines", async ({ page }) => 
   await expect(page).toHaveURL(/\/settings\/you\/security$/);
   await page.goto(`/p/${P}/machines#settings=preferences`);
   await expect(page).toHaveURL(/\/settings\/you\/preferences$/);
-  // On a machine's page, the old address lands on the machine shown. (Its menu's
-  // Settings… goes the same way; with one machine here, the page draws no machine menu.)
-  await reset(page);
-  const [pane] = await panes(page);
-  await page.goto(`/p/${P}/machines?pane=${pane}#settings=machine`);
-  await expect(page).toHaveURL(/\/settings\/machine\/[0-9a-f]+[^/]*$/);
+  // On a machine's page, the old address lands on the machine shown, as its menu's Settings… does.
+  await page.goto(`/p/${P}/machines/${SUITE}#settings=machine`);
+  await expect(page).toHaveURL(new RegExp(`/settings/machine/${SUITE}[^/]*$`));
   await expect(page.locator("[data-machine-settings-page]")).toBeVisible();
+  await expect(tab(page, "machine")).toHaveAttribute("aria-selected", "true");
 });

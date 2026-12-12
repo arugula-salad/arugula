@@ -1,5 +1,5 @@
-// Settings (Arugula #1104, Lift 7 #1487): one page, three scopes in its
-// tabs (You, Project, Team; a machine's settings are Machines', with no tab),
+// Settings (Arugula #1104, Lift 7 #1487): one page, four scopes in its
+// tabs (You, Machine, Project, Team; Machine since Arugula #2186),
 // each one list of its sections, a row each with what's set, opening in
 // place. The section is the address: a link opens its row, a click on a
 // closed row goes to its address and opens it, and on the open one goes back
@@ -73,7 +73,7 @@ test.describe("on a computer", () => {
     await open(page, "/settings", () => page.route(/\/api\/push\/prefs$/, (r) => json(r, { chat: true, machines: true, projects: false })));
     await expect(page.locator("h1")).toHaveText("Settings");
     await expect(tab(page, "you")).toHaveAttribute("aria-selected", "true");
-    await expect(page.locator("[data-settings-scopes] [data-tab]")).toHaveText(["You", "Project", "Team"]);
+    await expect(page.locator("[data-settings-scopes] [data-tab]")).toHaveText(["You", "Machine", "Project", "Team"]);
     // What's set, read from what each section's parts load, in their order.
     await expect(row(page, "notifications")).toHaveAttribute("data-settings-summary", "Pushed: Chat, Machines · Mentions only · not paused · Weeknights 10 PM – 8 AM · New York");
     await expect(row(page, "connected")).toHaveAttribute("data-settings-summary", "None · 1 token");
@@ -112,11 +112,11 @@ test.describe("on a computer", () => {
     await page.goto("/settings#quiet-hours");
     await expect(page).toHaveURL(/\/settings\/you\/notifications$/);
     await expect(section(page, "notifications").locator('[data-settings-part="quiet-hours"]')).toBeVisible();
-    // The old Agents on your machines' address opens a machine's settings (Arugula #1107): no tab of their own.
+    // The old Agents on your machines' address opens a machine's settings (Arugula #1107), Settings' Machine (Arugula #2186).
     await page.goto("/settings#agents");
     await expect(page).toHaveURL(/\/settings\/machine/);
-    await expect(page.locator("h1")).toHaveText("Machine settings");
-    await expect(page.locator("[data-settings-scopes]")).toHaveCount(0);
+    await expect(page.locator("h1")).toHaveText("Settings");
+    await expect(tab(page, "machine")).toHaveAttribute("aria-selected", "true");
   });
 
   test("You: control's device and preference rows join it in one flat list, only what control's origin keeps is a ↗ row, and there's no second index or Help", async ({ page }) => {
@@ -324,7 +324,7 @@ test.describe("on a computer", () => {
     await expect(row(page, "status-page")).toHaveCount(0);
     await expect(page.locator("[data-status-page]")).toHaveCount(0);
     // Each scope of Settings, then the rest (Lift 7).
-    await expect(await menu()).toHaveText(["Your settings", "Project settings", "Team settings", "Make a team…", "Send feedback…", "Sign in as someone else", "Sign out"]);
+    await expect(await menu()).toHaveText(["Your settings", "Machine settings", "Project settings", "Team settings", "Make a team…", "Send feedback…", "Sign in as someone else", "Sign out"]);
     await page.keyboard.press("Escape");
 
     // Hosted Arugula: control says it's the hub on every answer on the app's host.
@@ -341,7 +341,7 @@ test.describe("on a computer", () => {
     await expect(page.locator("[data-status-page]")).toHaveCount(0);
     // The menu: Status after Settings' scopes, opening a tab that can't reach back into this one.
     const items = await menu();
-    await expect(items).toHaveText(["Your settings", "Project settings", "Team settings", "Make a team…", /^Status/, "Send feedback…", "Sign in as someone else", "Sign out"]);
+    await expect(items).toHaveText(["Your settings", "Machine settings", "Project settings", "Team settings", "Make a team…", /^Status/, "Send feedback…", "Sign in as someone else", "Sign out"]);
     const tab = context.waitForEvent("page");
     await page.getByRole("menuitem").and(page.locator("[data-status-page]")).click();
     const status = await tab;
