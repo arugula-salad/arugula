@@ -115,8 +115,12 @@ enum Down {
     /// Its character's session asks its talker to hang up (`leave_call`,
     /// Arugula #2230): the session's name (none: the owner's own call),
     /// whether to end the call for its owner, and the answer.
-    Leave(Box<(Option<String>, bool, tokio::sync::oneshot::Sender<Result<String, String>>)>),
+    Leave(Box<LeaveAsk>),
 }
+
+/// A [`Down::Leave`]: the asking session (none: the owner's own call),
+/// whether to end the call for its owner, and where the answer goes.
+type LeaveAsk = (Option<String>, bool, tokio::sync::oneshot::Sender<Result<String, String>>);
 
 /// How long `calls.talk` waits on its talker's quick check (the call's
 /// room is in its zone) before it answers, under control's 5 seconds for
@@ -467,13 +471,21 @@ const NO_TALKER: &str = "no character is on that call on this machine";
 /// ending it for its owner, who must then be the only person on it
 /// (`people`, as the worker last said, by their join's signed kind and
 /// id). What to tell the session.
-fn leaving(on: Option<&Character>, session: Option<&str>, end: bool, people: &[Value], owner: &str) -> Result<String, String> {
+fn leaving(
+    on: Option<&Character>,
+    session: Option<&str>,
+    end: bool,
+    people: &[Value],
+    owner: &str,
+) -> Result<String, String> {
     let c = on.ok_or(NO_TALKER)?;
     if session.is_some_and(|s| s.trim() != c.session.trim()) {
         return Err(format!("the character on that call is {}'s talker, not yours", c.session));
     }
     if end && !alone(people, owner, c) {
-        return Err("others are on the call, so end would only take its owner off it: leave instead (end: false)".into());
+        return Err(
+            "others are on the call, so end would only take its owner off it: leave instead (end: false)".into()
+        );
     }
     Ok(if end {
         "It says its goodbye at the next gap in the talk, then the call ends for its owner, and its summary follows."
@@ -1891,8 +1903,10 @@ mod tests {
             name: None,
             board: None,
         };
-        let join = |kind: &str, id: &str| json!({ "kind": kind, "id": id, "name": "", "identity": format!("{kind}:{id}") });
-        let alone = [join("account", "acc_a"), join("account", "acc_a"), join("character", "chr_1"), join("transcriber", "m")];
+        let join =
+            |kind: &str, id: &str| json!({ "kind": kind, "id": id, "name": "", "identity": format!("{kind}:{id}") });
+        let alone =
+            [join("account", "acc_a"), join("account", "acc_a"), join("character", "chr_1"), join("transcriber", "m")];
         assert_eq!(leaving(None, None, false, &alone, "acc_a").unwrap_err(), NO_TALKER);
         assert!(leaving(Some(&c), Some("cos"), true, &alone, "acc_a").unwrap().contains("ends"));
         assert!(leaving(Some(&c), None, true, &alone, "acc_a").is_ok(), "the owner's own call");
