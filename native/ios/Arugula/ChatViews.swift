@@ -151,6 +151,11 @@ struct ChatRoomView: View {
     @State private var draft = ""
     @State private var problem: String?
     @State private var sending = false
+    @ObservedObject private var call = ChiefCall.shared
+
+    /// The room's 📞 (Arugula #2228): where control offers a call, and not
+    /// in a staff room, whose own bar holds the chief of staff's.
+    private var calls: Bool { room.call != nil && !room.isStaff && thread == nil }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -181,6 +186,7 @@ struct ChatRoomView: View {
             if let problem {
                 Text(problem).font(Face.mono(12)).foregroundStyle(Palette.danger).padding(.horizontal)
             }
+            if !room.isStaff { RoomCallBar(room: room, call: call) }
             if room.writable {
                 HStack(alignment: .bottom, spacing: 8) {
                     TextField(thread == nil ? "Message \(title ?? room.title)" : "Reply", text: $draft, axis: .vertical)
@@ -232,6 +238,11 @@ struct ChatRoomView: View {
             return .handled
         })
         .toolbar {
+            if calls {
+                ToolbarItem(placement: .topBarTrailing) {
+                    RoomCallButton(control: control, room: room, call: call)
+                }
+            }
             // Whether the room is live: the stream is up, or it's coming back.
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: 5) {

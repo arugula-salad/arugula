@@ -254,9 +254,11 @@ export function micStopped(track: { muted: boolean; readyState: string } | null)
 
 /** What the bar says when your microphone paused: when the screen locked
  * if the page was hidden meanwhile, else something else on the phone took
- * it (a phone call, Siri). */
-export function pausedWords(hidden: boolean): string {
-  return hidden ? "Your mic paused when the screen locked." : "Your mic paused: something else on your phone took it.";
+ * it (a phone call, Siri). On an iPhone or iPad, where the app holds a
+ * thread's call with the screen locked (Arugula #2228), it says so. */
+export function pausedWords(hidden: boolean, ios = false): string {
+  if (!hidden) return "Your mic paused: something else on your phone took it.";
+  return ios ? "Your mic paused when the screen locked. Use the Arugula app to keep talking with the screen locked." : "Your mic paused when the screen locked.";
 }
 
 /** What the others' bar says of the people whose microphone paused, or

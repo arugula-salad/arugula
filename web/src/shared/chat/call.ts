@@ -268,7 +268,7 @@ export async function joinCall(room: string): Promise<void> {
     if (live?.room !== r || !state || state.micPaused || state.elsewhere) return;
     const mic = micTrack();
     if (!mic || mic.isMuted || !micStopped(mic.mediaStreamTrack)) return;
-    set({ micPaused: pausedWords(hidden) });
+    set({ micPaused: pausedWords(hidden, /iPhone|iPad/.test(navigator.userAgent)) });
     void r.localParticipant
       .setMicrophoneEnabled(false)
       .catch(() => {})

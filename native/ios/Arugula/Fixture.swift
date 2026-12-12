@@ -150,7 +150,8 @@ struct FixtureScreen: View {
     }
 
     /// The chief of staff's call bar off the call, then on it with the
-    /// chief of staff speaking and a teammate's laptop, and Home's button.
+    /// chief of staff speaking and a teammate's laptop, and Home's button;
+    /// then a DM's 📞 with two on its call, and its bar on it (Arugula #2228).
     private var call: some View { FixtureCall() }
 
     /// The asking block's Work level: its question over it, as WorkLevel draws one.
@@ -178,6 +179,8 @@ struct FixtureScreen: View {
 private struct FixtureCall: View {
     @StateObject private var off = ChiefCall(makeRoom: { _ in FixtureCallRoom() }, makeSystem: { (PlainAudioSystem(), false) })
     @StateObject private var on = ChiefCall(makeRoom: { _ in FixtureCallRoom() }, makeSystem: { (PlainAudioSystem(), false) })
+    @StateObject private var thread = ChiefCall(makeRoom: { _ in FixtureCallRoom() }, makeSystem: { (PlainAudioSystem(), false) })
+    private let dm = try? JSONDecoder().decode(ChatRoom.self, from: Data(#"{"id":"room_dm","kind":"dm","name":"Dana","last":0,"unread":0,"mentions":0,"archived":false,"writable":true,"call":{"people":["acc_dana","acc_sam"]}}"#.utf8))
     private let control = try? Control(stored: #"{"url": "https://control.arugula.io", "cookie": "", "account": "fixture"}"#)
 
     var body: some View {
@@ -190,6 +193,15 @@ private struct FixtureCall: View {
                     ChiefTalkButton(control: control, project: "prj_fixture", call: on, compact: true)
                 }
                 .padding(.horizontal)
+                if let dm {
+                    HStack {
+                        Text(dm.title).font(Face.ui(15, "SemiBold")).foregroundStyle(Palette.fg)
+                        Spacer()
+                        RoomCallButton(control: control, room: dm, call: off)
+                    }
+                    .padding(.horizontal)
+                    RoomCallBar(room: dm, call: thread)
+                }
             }
         }
         .padding(.vertical, 60)
@@ -200,6 +212,9 @@ private struct FixtureCall: View {
                 let ticket = CallTicket(url: "wss://fixture", room: "r", token: "t", identity: "account:fixture:1", name: "Sam", expires_at: 0, transcribed: true)
                 let room = try JSONDecoder().decode(ChatRoom.self, from: Data(#"{"id":"r","kind":"dm","name":"","last":0,"unread":0,"mentions":0,"archived":false,"writable":true}"#.utf8))
                 return StaffCall(room: room, ticket: ticket, chief: CallCharacter(key: "k", name: "Chief", template: "cos", owner_name: "Sam", mine: true, on: true, cant: nil))
+            }
+            await thread.join(room: "room_dm", title: "Dana") { _ in
+                CallTicket(url: "wss://fixture", room: "r2", token: "t", identity: "account:fixture:1", name: "Sam", expires_at: 0, transcribed: false)
             }
         }
     }
