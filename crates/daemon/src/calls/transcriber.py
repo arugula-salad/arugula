@@ -635,6 +635,9 @@ class Transcriber:
                 if self.talker:
                     self.talker.dropped(who["id"])
                 continue
+            if self.talker and self.talker.own_voice(who["id"], text, at):  # through their speakers (#2221)
+                self.talker.dropped(who["id"])
+                continue
             line = {"kind": "line", "speaker": who, "name": name, "text": text, "at": at, "end": end}
             say({"type": "item", "item": line})
             # Kept in the transcript either way: only the talker is told.
