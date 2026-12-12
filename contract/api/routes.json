@@ -44,6 +44,8 @@
     {"method":"POST","path":"/api/chat/rooms/{id}/guided","auth":"session","clients":["page"]},
     {"method":"GET","path":"/api/chat/rooms/{id}/guided/{guided}","auth":"session","clients":["page"]},
     {"method":"POST","path":"/api/chat/rooms/{id}/guided/{guided}/moves","auth":"session","clients":["page"]},
+    {"method":"GET","path":"/api/chat/rooms/{id}/guided/{guided}/record","auth":"session","clients":["page"]},
+    {"method":"POST","path":"/api/chat/rooms/{id}/guided/{guided}/record","auth":"session","clients":["page"]},
     {"method":"POST","path":"/api/chat/rooms/{id}/join","auth":"session","clients":["page","native"]},
     {"method":"POST","path":"/api/chat/rooms/{id}/leave","auth":"session","clients":["page","native"]},
     {"method":"POST","path":"/api/chat/rooms/{id}/level","auth":"session","clients":["page","native"]},
