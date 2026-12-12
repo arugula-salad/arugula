@@ -6382,6 +6382,31 @@
       "name": "start_agent",
       "outputSchema": {
         "$defs": {
+          "MissingGrant": {
+            "description": "A grant a character needs and its machine doesn't hold: a power, over\n`project` (`id` its id) or `account` (its person's DMs), and the\nscope's name.",
+            "properties": {
+              "id": {
+                "description": "The project's id; empty for the DMs.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "power": {
+                "type": "string"
+              },
+              "scope": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "power",
+              "scope",
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
           "MovedFrom": {
             "description": "The chief of staff a new one took over from (Arugula #1340): its\nmachine's name (empty for a hosted session or this machine), its session,\nand `how` it stood down: `told` (a block on another machine, to hand over\nits place in the log in staff), `not_told`, `stopped` (a hosted session),\n`not_stopped`, or `here` (this machine's: its block is closed, and its\nnotes Doc is the new one's); said.",
             "properties": {
@@ -6445,6 +6470,13 @@
               },
               "lead": {
                 "type": "boolean"
+              },
+              "missing_grants": {
+                "description": "The grants its template needs that this machine doesn't hold\n(Arugula #2168): only its person gives them, on the chief of\nstaff's tab. Empty when it has them all, or control couldn't say.",
+                "items": {
+                  "$ref": "#/$defs/MissingGrant"
+                },
+                "type": "array"
               },
               "moved_from": {
                 "anyOf": [
@@ -6872,6 +6904,31 @@
       "name": "start_agent",
       "outputSchema": {
         "$defs": {
+          "MissingGrant": {
+            "description": "A grant a character needs and its machine doesn't hold: a power, over\n`project` (`id` its id) or `account` (its person's DMs), and the\nscope's name.",
+            "properties": {
+              "id": {
+                "description": "The project's id; empty for the DMs.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "power": {
+                "type": "string"
+              },
+              "scope": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "power",
+              "scope",
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
           "MovedFrom": {
             "description": "The chief of staff a new one took over from (Arugula #1340): its\nmachine's name (empty for a hosted session or this machine), its session,\nand `how` it stood down: `told` (a block on another machine, to hand over\nits place in the log in staff), `not_told`, `stopped` (a hosted session),\n`not_stopped`, or `here` (this machine's: its block is closed, and its\nnotes Doc is the new one's); said.",
             "properties": {
@@ -6935,6 +6992,13 @@
               },
               "lead": {
                 "type": "boolean"
+              },
+              "missing_grants": {
+                "description": "The grants its template needs that this machine doesn't hold\n(Arugula #2168): only its person gives them, on the chief of\nstaff's tab. Empty when it has them all, or control couldn't say.",
+                "items": {
+                  "$ref": "#/$defs/MissingGrant"
+                },
+                "type": "array"
               },
               "moved_from": {
                 "anyOf": [

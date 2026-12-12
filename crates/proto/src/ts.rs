@@ -441,12 +441,12 @@ fn characters_table() -> String {
     let s = |v: &str| serde_json::to_string(v).expect("a string serializes");
     let list = |v: &[String]| format!("[{}]", v.iter().map(|f| s(f)).collect::<Vec<_>>().join(", "));
     let mut out = String::from(
-        "\n/** What each character template is (`arugula_proto::characters`): its title, its\n * `@handle`, what it does, who may own one, what a machine needs to run it, and its voice. */\nexport const CHARACTERS = {\n",
+        "\n/** What each character template is (`arugula_proto::characters`): its title, its\n * `@handle`, what it does, who may own one, what a machine needs to run it, its voice, and the grants it needs (Arugula #2189). */\nexport const CHARACTERS = {\n",
     );
     for t in crate::characters::templates() {
         let owner: Vec<String> = t.owner.iter().map(|o| wire(o).trim_matches('"').to_owned()).collect();
         out.push_str(&format!(
-            "  {}: {{ title: {}, handle: {}, about: {}, owner: {}, speaks_for_owner: {}, features: {}, voice: {} }},\n",
+            "  {}: {{ title: {}, handle: {}, about: {}, owner: {}, speaks_for_owner: {}, features: {}, voice: {}, grants: {{ project: {}, dms: {} }} }},\n",
             s(&t.word),
             s(&t.title),
             s(&t.handle),
@@ -455,10 +455,12 @@ fn characters_table() -> String {
             t.speaks_for_owner,
             list(&t.features),
             s(&t.voice),
+            list(&t.grants.project),
+            list(&t.grants.dms),
         ));
     }
     out.push_str(
-        "} as const satisfies Record<string, { title: string; handle: string; about: string; owner: readonly (\"person\" | \"team\")[]; speaks_for_owner: boolean; features: readonly string[]; voice: string }>;\n",
+        "} as const satisfies Record<string, { title: string; handle: string; about: string; owner: readonly (\"person\" | \"team\")[]; speaks_for_owner: boolean; features: readonly string[]; voice: string; grants: { project: readonly string[]; dms: readonly string[] } }>;\n",
     );
     out.push_str("\n/** The voices an owner picks a character's from (`arugula_proto::characters::KOKORO_VOICES`, Arugula #2008): each id, and how it reads. */\nexport const VOICES = [\n");
     for (v, _) in crate::characters::KOKORO_VOICES {

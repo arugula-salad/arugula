@@ -315,7 +315,7 @@ test.describe("on a computer", () => {
     await expect(start.locator("[data-ov-staff-go]")).toBeVisible();
   });
 
-  test("Start in a personal project its machine has no grants over asks once to let it read and post there, gives just those, and starts it (Arugula #1944)", async ({ page }) => {
+  test("Start in a personal project its machine has no grants over asks once for all it needs there, gives just those, and starts it (Arugula #1944, #2189)", async ({ page }) => {
     await startsWithProjectGrants(page, { kind: "personal", account: "a1" });
   });
 
@@ -549,6 +549,64 @@ test.describe("on a computer", () => {
     await expect(restart).toHaveCount(0);
     await panel.locator("[data-panel-head-more]").click();
     await expect(page.getByRole("menuitem", { name: /^Restart/ })).toBeEnabled();
+  });
+
+  test("a chief of staff running without the grants it needs asks for all of them on one card; Permissions in its ⋯ switches one off, which stays off, and on again (Arugula #2189, #2168)", async ({ page }, info) => {
+    // Control's grants for the reader, as Allow and the switches change them.
+    const grants: { id: string; subject: unknown; power: string; scope: { kind: string; id?: string }; live: boolean; revoked_at?: number }[] = [];
+    const given: unknown[] = [];
+    const revoked: string[] = [];
+    await page.route("**/api/grants", (r) => {
+      if (r.request().method() !== "POST") return r.fulfill({ json: { grants } });
+      const g = r.request().postDataJSON() as { daemon: string; power: string; scope: { kind: string; id?: string } };
+      given.push(g);
+      grants.push({ id: `g${grants.length}`, subject: { kind: "daemon", id: g.daemon, name: "laptop" }, power: g.power, scope: g.scope.kind === "account" ? { kind: "account", id: "acct_a" } : g.scope, live: true });
+      return r.fulfill({ json: {} });
+    });
+    await page.route("**/api/grants/*/revoke", (r) => {
+      const id = decodeURIComponent(new URL(r.request().url()).pathname.split("/")[3]!);
+      revoked.push(id);
+      const g = grants.find((x) => x.id === id)!;
+      g.live = false;
+      g.revoked_at = 1;
+      return r.fulfill({ json: {} });
+    });
+    // Started by an agent (start_agent, character cos): it leads, with no grant given.
+    const { head } = await staffRoomOn(page, { machine: "m_laptop", machine_name: "laptop", session: "Chief of staff · Arugula" });
+    const panel = page.locator("[data-kit=panel]");
+    await expect(head).toHaveAttribute("data-panel-state", "idle");
+    // Start's one card, over its room: everything its template needs, on by default.
+    const needs = panel.locator('[data-ov-staff-needs="laptop"]');
+    await expect(needs).toContainText("Let laptop's chief of staff work in");
+    await expect(needs.locator("[data-ov-staff-gives] li")).toHaveCount(8);
+    await page.screenshot({ path: info.outputPath("panel-chief-needs.png") });
+    await needs.locator("[data-ov-staff-allow]").click();
+    await expect(needs).toHaveCount(0);
+    // Reads and writes boards, posts, files issues and writes Docs: as the reader, for laptop only.
+    const scope = (g: unknown) => (g as { scope: { kind: string } }).scope.kind;
+    expect(new Set(given.map((g) => (g as { daemon: string }).daemon))).toEqual(new Set(["m_laptop"]));
+    expect(given.filter((g) => scope(g) === "account").map((g) => (g as { power: string }).power)).toEqual(["threads.read", "threads.post"]);
+    expect(given.filter((g) => scope(g) === "project").map((g) => (g as { power: string }).power)).toEqual(["threads.read", "threads.post", "issues.write", "docs.write", "boards.read", "boards.write"]);
+    // Permissions, in its ⋯: a switch for each, all on.
+    await panel.locator("[data-panel-head-more]").click();
+    await page.getByRole("menuitem", { name: /^Permissions/ }).click();
+    const perms = panel.locator('[data-ov-staff-grants="laptop"]');
+    const boards = perms.locator('[data-ov-staff-perm="project/boards.write"] [role=switch]');
+    await expect(perms.locator("[role=switch]")).toHaveCount(8);
+    await expect(perms.locator('[role=switch][aria-checked="true"]')).toHaveCount(8);
+    await expect(boards).toContainText("Work on boards in");
+    await page.screenshot({ path: info.outputPath("panel-chief-permissions.png") });
+    // Off: that one grant is revoked, and the tab doesn't ask for it again.
+    await boards.click();
+    await expect(boards).toHaveAttribute("aria-checked", "false");
+    expect(revoked).toEqual([grants.find((g) => g.power === "boards.write")!.id]);
+    await expect(perms.locator('[role=switch][aria-checked="true"]')).toHaveCount(7);
+    await expect(needs).toHaveCount(0);
+    // On again: given again.
+    const before = given.length;
+    await boards.click();
+    await expect(boards).toHaveAttribute("aria-checked", "true");
+    expect(given.slice(before)).toEqual([{ daemon: "m_laptop", power: "boards.write", scope: { kind: "project", id: P } }]);
   });
 
   test("Voice in the chief of staff's ⋯ shows its template's voice, picks another through control, and goes back to the default (Arugula #2008)", async ({ page }, info) => {
@@ -809,18 +867,23 @@ async function startsWithProjectGrants(page: Page, owner: unknown) {
   await start.locator("[data-ov-staff-go]").click();
   // One card, in words: no command, no trip to Settings first.
   const card = start.locator(`[data-ov-staff-grant="${host}"]`);
-  await expect(card).toContainText(`Let ${host}'s chief of staff read and post in Factorio mods?`);
+  await expect(card).toContainText(`Let ${host}'s chief of staff work in Factorio mods?`);
   await expect(card).not.toContainText("arugula grants");
-  // It lists exactly what Allow gives: this project's two, not the DMs' it has.
-  await expect(card.locator("[data-ov-staff-gives] li")).toHaveText(["Read threads in Factorio mods (threads.read)", "Post to threads in Factorio mods (threads.post)"]);
+  // It lists exactly what Allow gives: everything it needs over this project
+  // (Arugula #2189), not the DMs' it has.
+  await expect(card.locator("[data-ov-staff-gives] li")).toHaveText([
+    "Read threads in Factorio mods (threads.read)",
+    "Post to threads in Factorio mods (threads.post)",
+    "File and change issues in Factorio mods (issues.write)",
+    "Write Docs in Factorio mods (docs.write)",
+    "Read boards in Factorio mods (boards.read)",
+    "Work on boards in Factorio mods (boards.write)",
+  ]);
   expect(calls).toHaveLength(0);
   await card.locator("[data-ov-staff-allow]").click();
   await expect.poll(() => calls).toEqual([{ tool: "start_agent", arguments: { agent: "claude", character: "cos", recipe: "chief-of-staff", project: P, prompt: "" }, client: "Overview" }]);
-  // Exactly the two conversation powers over this project, for this machine: nothing over other projects, no writes.
-  expect(given).toEqual([
-    { daemon: "m_suite", power: "threads.read", scope: { kind: "project", id: P } },
-    { daemon: "m_suite", power: "threads.post", scope: { kind: "project", id: P } },
-  ]);
+  // Exactly its template's powers over this project, for this machine: nothing over other projects.
+  expect(given).toEqual(["threads.read", "threads.post", "issues.write", "docs.write", "boards.read", "boards.write"].map((power) => ({ daemon: "m_suite", power, scope: { kind: "project", id: P } })));
   await expect(panel.locator("[data-ov-staff-start]")).toHaveCount(0);
   await expect(panel.locator('[data-ov-staff="dm_home"]')).toBeVisible();
   await expect(panel.locator("[data-panel-head]")).toHaveAttribute("data-panel-state", "idle");

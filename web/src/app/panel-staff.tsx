@@ -26,7 +26,7 @@
 // closes nothing and sends no handoff.
 
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { call, chat } from "../shared/chat-store";
 import { charactersOf, COS, learnVoice, subscribeCharacters, voiceChoices } from "../shared/characters";
 import { platformFetch } from "../shared/maintenance";
@@ -43,7 +43,8 @@ import { session } from "../platform/session";
 import { names } from "../platform/links";
 import { follow, pathOf } from "../platform/router";
 import { PERSONAL, ownerKey } from "../platform/owners";
-import { dmPowersMissing, projectPowersMissing, TEAM_PROJECT_GRANTS, type Grant } from "../platform/settings/grants";
+import { cosMissing, cosNeeds, liveNeed, needLabel, TEAM_PROJECT_GRANTS, type Grant, type NeedGrant, type Role } from "../platform/settings/grants";
+import { Toggle } from "../shared/kit/field";
 
 /** What `start_agent` answers through `/api/mcp/call`: a tool's result. */
 interface ToolResult {
@@ -72,9 +73,27 @@ async function grants(): Promise<Grant[]> {
 
 /** A grant Start gives the machine it starts on: a power over the reader's
  * DMs (`account`) or over the project. */
-interface StaffGrant {
-  power: string;
-  scope: { kind: "account" } | { kind: "project"; id: string };
+type StaffGrant = NeedGrant;
+
+/** Give `machine` each of `give`, as the reader (`POST /api/grants`, which
+ * control caps at what they hold): the machine never grants itself. */
+async function giveAll(machine: string, give: StaffGrant[]): Promise<void> {
+  for (const { power, scope } of give) {
+    const r = await platformFetch("/api/grants", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ daemon: machine, power, scope }) });
+    if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `couldn't allow it (${r.status})`);
+  }
+}
+
+/** Take back one grant, as the reader (`POST /api/grants/{id}/revoke`). */
+async function revoke(g: Grant): Promise<void> {
+  const r = await platformFetch(`/api/grants/${encodeURIComponent(g.id)}/revoke`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" });
+  if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `couldn't switch it off (${r.status})`);
+}
+
+/** The reader's role in `project`: a team's, or none (their own). */
+function roleIn(project: string): Role | undefined {
+  const role = session.project(project)?.team?.role;
+  return role === "owner" || role === "editor" || role === "viewer" ? role : undefined;
 }
 
 type Step = { at: "idle" } | { at: "confirm"; spot: StaffSpot } | { at: "starting" } | { at: "grant"; spot: StaffSpot; grants: StaffGrant[] } | { at: "failed"; why: string };
@@ -105,15 +124,13 @@ function useStaffStart(project: string, fleet: Fleet, hostedIn: (id: string | un
   async function start(spot: StaffSpot, ask = true) {
     setStep({ at: "starting" });
     try {
-      // Its lead needs the machine's conversation powers over your DMs, and
-      // over the project it starts in, which it reads as you (Arugula #1944):
-      // asked here, on one card, before it starts.
+      // It needs the machine's grants over your DMs, where it leads its
+      // room, and over the project it starts in, which it reads and writes
+      // as you (Arugula #1944): all of them, its template's (#2189), asked
+      // here on one card before it starts. One its owner switched off
+      // stays off.
       if (ask && spot.id) {
-        const have = await grants();
-        const missing: StaffGrant[] = [
-          ...dmPowersMissing(have, spot.id).map((power) => ({ power, scope: { kind: "account" as const } })),
-          ...(asksProject(project) ? projectPowersMissing(have, spot.id, project) : []).map((power) => ({ power, scope: { kind: "project" as const, id: project } })),
-        ];
+        const missing = cosMissing(await grants(), spot.id, asksProject(project) ? project : "", roleIn(project));
         if (missing.length) return setStep({ at: "grant", spot, grants: missing });
       }
       await startOn(fleet, spot.name, project);
@@ -129,10 +146,7 @@ function useStaffStart(project: string, fleet: Fleet, hostedIn: (id: string | un
   async function allow(spot: StaffSpot, give: StaffGrant[]) {
     setStep({ at: "starting" });
     try {
-      for (const { power, scope } of give) {
-        const r = await platformFetch("/api/grants", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ daemon: spot.id, power, scope }) });
-        if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `couldn't allow it (${r.status})`);
-      }
+      await giveAll(spot.id ?? "", give);
     } catch (e) {
       return setStep({ at: "failed", why: (e as Error).message });
     }
@@ -241,24 +255,31 @@ function Ask({ label, title, why, list, yes, no, ...data }: { label: string; tit
   );
 }
 
-/** What the grant card asks: to read and post in the project it starts
- * in, or only in your DMs when the project's are given already. */
-function grantTitle(spot: StaffSpot, grants: StaffGrant[], project: string): string {
-  const where = grants.some((g) => g.scope.kind === "project") ? (session.project(project)?.name ?? "this project") : "your DMs";
-  return `Let ${shortHost(spot.name)}'s chief of staff read and post in ${where}?`;
+/** Where a grant reaches, in words. */
+const whereOf = (g: StaffGrant, project: string) => (g.scope.kind === "project" ? (session.project(project)?.name ?? "this project") : "your DMs");
+
+/** What the grant card asks: to work in the project it starts in (to read
+ * and post, when that's all it asks there), or only to read and post in
+ * your DMs when the project's are given already. */
+function grantTitle(machine: string, grants: StaffGrant[], project: string): string {
+  const here = grants.filter((g) => g.scope.kind === "project");
+  const what = here.length === 0 ? "read and post in your DMs" : here.every((g) => g.power.startsWith("threads.")) ? `read and post in ${whereOf(here[0]!, project)}` : `work in ${whereOf(here[0]!, project)}`;
+  return `Let ${shortHost(machine)}'s chief of staff ${what}?`;
 }
 
 /** Each grant the card gives, in words: exactly what Allow makes. */
 function grantList(grants: StaffGrant[], project: string): string[] {
-  const name = session.project(project)?.name ?? "this project";
-  return grants.map(({ power, scope }) => `${power === "threads.read" ? "Read" : "Post to"} threads in ${scope.kind === "project" ? name : "your DMs"} (${power})`);
+  return grants.map((g) => `${needLabel(g.power, whereOf(g, project))} (${g.power})`);
 }
 
 function grantWhy(grants: StaffGrant[]): string {
   const dms = grants.some((g) => g.scope.kind === "account");
   const here = grants.some((g) => g.scope.kind === "project");
-  const what = [here && "It reads and posts in this project's threads as your agent.", dms && "It talks with you in a room only you and your agents read, one of your DMs."].filter(Boolean).join(" ");
-  return `${what} You can take it back in Settings.`;
+  const words: Record<string, string> = { threads: "threads", issues: "issues", docs: "Docs", boards: "boards" };
+  const kinds = [...new Set(grants.filter((g) => g.scope.kind === "project").map((g) => words[g.power.split(".")[0]!] ?? g.power))];
+  const list = kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} and ${kinds[kinds.length - 1]}` : (kinds[0] ?? "");
+  const what = [here && `It works with this project's ${list} as your agent.`, dms && "It talks with you in a room only you and your agents read, one of your DMs."].filter(Boolean).join(" ");
+  return `${what} Switch any of them off under its ⋯, Permissions.`;
 }
 
 /** The card asking for the machine's grant, and why a start failed. */
@@ -270,7 +291,7 @@ function StaffAfter({ s }: { s: StaffStarting }) {
         <Ask
           label="Allow it"
           data-ov-staff-grant={step.spot.name}
-          title={grantTitle(step.spot, step.grants, s.project)}
+          title={grantTitle(step.spot.name, step.grants, s.project)}
           list={grantList(step.grants, s.project)}
           why={grantWhy(step.grants)}
           yes={["Allow and start", () => void s.allow(step.spot, step.grants), "data-ov-staff-allow"]}
@@ -395,5 +416,107 @@ export function useStaffVoice(project: string): { item: MenuItem | null; card: C
       {failed}
     </p>
   ) : null;
+  return { item, card };
+}
+
+/** Its grants (Arugula #2189), in the chief of staff's ⋯ while it runs on
+ * `runsOn`: Permissions, one switch for each grant its template needs on
+ * that machine, over your DMs and this project. Off takes the grant back,
+ * on gives it again, each as the reader. While it runs without some it
+ * needs that were never given (started by an agent, #2168), the tab asks
+ * for them on Start's own card. A chief of staff holds what its owner
+ * gives its machine (control, #1929), so these are the machine's: Settings
+ * shows them too. */
+export function useStaffGrants(project: string, fleet: Fleet, hostedIn: (id: string | undefined) => string | undefined, runsOn: string | undefined): { item: MenuItem | null; card: ComponentChildren } {
+  const s = useStaffStart(project, fleet, hostedIn, undefined, runsOn ?? "");
+  const machine = runsOn && s.on?.id ? s.on.id : "";
+  const [have, setHave] = useState<{ machine: string; grants: Grant[] } | null>(null);
+  const [open, setOpen] = useState(false);
+  const [later, setLater] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  // Read quietly on its own: a failed read says so only once the reader acts.
+  const load = (m: string, said = false) =>
+    grants().then(
+      (g) => setHave({ machine: m, grants: g }),
+      (e: Error) => said && setErr(e.message),
+    );
+  useEffect(() => {
+    if (machine) void load(machine);
+  }, [machine]);
+  if (!machine || !runsOn) return { item: null, card: null };
+  const all = have?.machine === machine ? have.grants : null;
+  const scoped = asksProject(project) ? project : "";
+  const role = roleIn(project);
+  const act = async (key: string, run: () => Promise<void>) => {
+    setErr("");
+    setBusy(key);
+    try {
+      await run();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    await load(machine, true);
+    setBusy("");
+  };
+  const keyOf = (n: NeedGrant) => `${n.scope.kind === "project" ? "project" : "dms"}/${n.power}`;
+  const turn = (n: NeedGrant, on: boolean) => {
+    if (!all || busy) return;
+    const live = liveNeed(all, machine, n);
+    void act(keyOf(n), async () => {
+      if (on && !live) await giveAll(machine, [n]);
+      if (!on && live) await revoke(live);
+    });
+  };
+  const missing = all ? cosMissing(all, machine, scoped, role) : [];
+  const item: MenuItem = { label: "Permissions", id: "staff-grants", hint: `What it may do on ${shortHost(runsOn)}`, run: () => {
+      setOpen(!open);
+      if (!open) void load(machine, true);
+    },
+  };
+  const asks =
+    missing.length > 0 && !later ? (
+      <Ask
+        label="Allow it"
+        data-ov-staff-needs={runsOn}
+        title={grantTitle(runsOn, missing, project)}
+        list={grantList(missing, project)}
+        why={grantWhy(missing)}
+        yes={["Allow", () => void act("allow", () => giveAll(machine, missing)), "data-ov-staff-allow"]}
+        no={["Not now", () => setLater(true), "data-ov-staff-not-now"]}
+      />
+    ) : null;
+  const panel = open ? (
+    <Surface kind="card" role="group" aria-label="Permissions" data-ov-staff-grants={runsOn}>
+      <p>
+        <b>What your chief of staff may do</b>
+      </p>
+      {all === null ? (
+        <p class="dim">Reading its grants…</p>
+      ) : (
+        <div data-ov-staff-perms>
+          {cosNeeds(scoped, role).map((n) => (
+            <p key={keyOf(n)} data-ov-staff-perm={keyOf(n)} aria-busy={busy === keyOf(n) || undefined}>
+              <Toggle label={needLabel(n.power, whereOf(n, project))} on={!!liveNeed(all, machine, n)} onChange={(on) => turn(n, on)} />
+            </p>
+          ))}
+        </div>
+      )}
+      <p class="dim">They're {shortHost(runsOn)}'s grants, which it acts with: Settings shows them too.</p>
+    </Surface>
+  ) : null;
+  const failed = err ? (
+    <p role="alert" data-ov-staff-grants-failed>
+      {err}
+    </p>
+  ) : null;
+  const card =
+    asks || panel || failed ? (
+      <>
+        {asks}
+        {panel}
+        {failed}
+      </>
+    ) : null;
   return { item, card };
 }
