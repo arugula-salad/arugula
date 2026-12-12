@@ -1,12 +1,13 @@
 // The account, in every place's heading (Arugula #1361), now that You has
 // left the tab bar: your picture opens your name, Settings, Send feedback,
-// the app's version and Sign out, as the web's avatar menu; the bell beside
-// it opens the Inbox (Inbox.swift). Settings is the web's page, in a web view
-// here: control hands the app's sign-in to it (`POST /api/handoff`, Arugula
-// #1420) for a web session of its own, which signing out ends (one web
-// view for the app's run, Arugula #2121). Send feedback
-// goes to control's `POST /api/feedback` as the person signed in. Your
-// picture is control's (`/api/chat/avatar/{account}`), as the web shows it.
+// the app's version, Acknowledgements (Notices.swift) and Sign out, as the
+// web's avatar menu; the bell beside it opens the Inbox (Inbox.swift).
+// Settings is the web's page, in a web view here: control hands the app's
+// sign-in to it (`POST /api/handoff`, Arugula #1420) for a web session of
+// its own, which signing out ends (one web view for the app's run, Arugula
+// #2121). Send feedback goes to control's `POST /api/feedback` as the
+// person signed in. Your picture is control's (`/api/chat/avatar/{account}`),
+// as the web shows it.
 
 import SwiftUI
 import WebKit
@@ -18,6 +19,7 @@ struct AccountMenu: View {
     @EnvironmentObject private var app: AppModel
     @State private var feedback = false
     @State private var settings = false
+    @State private var notices = false
     @State private var picture: UIImage?
 
     var body: some View {
@@ -37,6 +39,8 @@ struct AccountMenu: View {
             }
             Section {
                 Text(verbatim: "Arugula \(Self.version)")
+                Button { notices = true } label: { Label("Acknowledgements", systemImage: "doc.text") }
+                    .accessibilityIdentifier("account-notices")
                 Button("Sign out", role: .destructive) { app.signOut() }
                     .accessibilityIdentifier("sign-out")
             }
@@ -52,6 +56,7 @@ struct AccountMenu: View {
         .fullScreenCover(isPresented: $settings) {
             if let control = app.control { SettingsScreen(control: control) { settings = false } }
         }
+        .sheet(isPresented: $notices) { NoticesScreen { notices = false } }
         .task(id: scope.me?.account) {
             guard let account = scope.me?.account, let control = app.control else { return }
             picture = (try? await control.bytes("/api/chat/avatar/\(account)")).flatMap(UIImage.init(data:))

@@ -156,6 +156,12 @@ sealed interface Dest {
     /** The web's Settings, in a web view the app's sign-in is handed to (Arugula #1420). */
     data object Settings : Dest
 
+    /** Acknowledgements: the app's third-party notices (Arugula #2193). */
+    data object Notices : Dest
+
+    /** One of them, its licence's text. */
+    data class NoticeText(val notice: Notice) : Dest
+
     /** The web's Running, a project's, in the same web view (More, Arugula #1814). */
     data class Running(val project: String) : Dest
 
@@ -615,6 +621,8 @@ private fun Destination(api: Api, d: Dest, home: HomeModel, fleet: HomeFleet, li
         is Dest.Doc -> DocScreen(api, d.ref)
         Dest.Issues -> IssuesScreen(api)
         Dest.Settings -> SettingsScreen(api)
+        Dest.Notices -> NoticesScreen()
+        is Dest.NoticeText -> NoticeTextScreen(d.notice)
         is Dest.Running -> WebPageScreen(api, "Running", runningPath(d.project), "running")
         is Dest.MachineD -> MachineScreen(api, d.machine, fleet)
         is Dest.Terminal -> TerminalScreen(api, d, fleet)

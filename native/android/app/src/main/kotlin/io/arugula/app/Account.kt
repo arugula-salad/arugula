@@ -1,14 +1,14 @@
 // The account, in every place's heading on a phone and at the rail's foot on
 // a tablet (Arugula #1362, #1366), now that You has left the tab bar: your
-// picture opens your name, Settings, Send feedback, the app's version and
-// Sign out, as the web's avatar menu; the bell beside it opens the Inbox
-// (Inbox.kt, Arugula #1365). Settings is the web's page, in a web view here:
-// control hands the app's sign-in to it (`POST /api/handoff`, Arugula #1420)
-// for a web session of its own, which signing out ends (one web view for
-// the app's run, Arugula #2121). Send feedback goes to
-// control's `POST /api/feedback` as the person signed in. Your picture is
-// control's (`/api/chat/avatar/{account}`), as the web shows it.
-// The iPhone's Account.swift.
+// picture opens your name, Settings, Send feedback, the app's version,
+// Acknowledgements (Notices.kt) and Sign out, as the web's avatar menu; the
+// bell beside it opens the Inbox (Inbox.kt, Arugula #1365). Settings is the
+// web's page, in a web view here: control hands the app's sign-in to it
+// (`POST /api/handoff`, Arugula #1420) for a web session of its own, which
+// signing out ends (one web view for the app's run, Arugula #2121). Send
+// feedback goes to control's `POST /api/feedback` as the person signed in.
+// Your picture is control's (`/api/chat/avatar/{account}`), as the web shows
+// it. The iPhone's Account.swift.
 
 package io.arugula.app
 
@@ -29,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Feedback
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Settings
@@ -194,6 +195,15 @@ fun AccountMenu(heading: Heading, tag: String = "account") {
             )
             HorizontalDivider(color = Palette.raised)
             Caps("Arugula for Android $appVersion", Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            DropdownMenuItem(
+                text = { Text("Acknowledgements", style = Face.ui(15.sp)) },
+                leadingIcon = { Icon(Icons.Outlined.Description, null, tint = Palette.subtle) },
+                onClick = {
+                    open = false
+                    nav.push(Dest.Notices)
+                },
+                modifier = Modifier.testTag("account-notices"),
+            )
             DropdownMenuItem(
                 text = { Text("Sign out", style = Face.ui(15.sp), color = Palette.danger) },
                 leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, null, tint = Palette.danger) },
