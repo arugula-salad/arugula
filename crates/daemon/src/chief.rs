@@ -103,6 +103,11 @@ pub async fn of(app: &App, me: PaneId, what: Alone) -> Option<Character> {
     crate::characters::of_block(app, me).await.filter(|c| may(c, what))
 }
 
+/// Whether agent block `me` is a chief of staff, by its start config.
+pub async fn is_chief(app: &App, me: PaneId) -> bool {
+    crate::characters::of_block(app, me).await.is_some_and(|c| c.template.word == arugula_proto::characters::COS)
+}
+
 /// How many Alone actions `c` has a day.
 pub fn budget(c: &Character) -> usize {
     c.template.alone.budget as usize

@@ -19,7 +19,10 @@
 //   unmutes for as long as it's held;
 // - one person's joins share one microphone (Arugula #2153): the newest
 //   join speaks, an older one goes quiet, and unmuting there ("Use this
-//   device") takes it back with a `call.mic` claim.
+//   device") takes it back with a `call.mic` claim;
+// - asked to hang up when you're alone on the call with it (Arugula #2230),
+//   the chief of staff says goodbye and sends your joins `call.end`: the
+//   call ends here as on Leave, through the system.
 
 import Foundation
 
@@ -379,6 +382,12 @@ extension ChiefCall: CallRoomEvents {
     }
 
     func received(_ data: Data, topic: String, from identity: String) {
+        // Your chief of staff hung up for you (Arugula #2230): only a
+        // character's join ends it, as Leave does.
+        if topic == CallTopic.end {
+            if room?.others.first(where: { $0.identity == identity })?.whose.agent == true { leave() }
+            return
+        }
         guard topic == CallTopic.mic, let j = room?.others.first(where: { $0.identity == identity }), yours(j),
               let claim = MicClaim(packet: data, from: identity), claim.outranks(top) else { return }
         top = claim

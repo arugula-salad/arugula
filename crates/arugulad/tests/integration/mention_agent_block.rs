@@ -37,6 +37,9 @@ pub(super) struct Fake {
     /// The room and body of each post the daemon made as its agent (Arugula
     /// #1822), in order.
     pub(super) posts: Arc<Mutex<Vec<(String, Value)>>>,
+    /// The staff room's lead, as control answers the room (Arugula #2234):
+    /// null, nobody leads it.
+    pub(super) staff_lead: Arc<Mutex<Value>>,
 }
 
 async fn dial(State(f): State<Fake>, up: WebSocketUpgrade) -> Response {
@@ -109,7 +112,10 @@ pub(super) fn serve(rt: &tokio::runtime::Runtime, f: Fake) -> String {
             // name.
             .route(
                 &arugula_control_wire::chat::agent_staff_room("{project}"),
-                post(|| async { Json(json!({ "id": "dm_staff", "kind": "dm", "name": "Chief of staff" })) }),
+                post(|State(f): State<Fake>| async move {
+                    let lead = f.staff_lead.lock().unwrap().clone();
+                    Json(json!({ "id": "dm_staff", "kind": "dm", "name": "Chief of staff", "lead": lead }))
+                }),
             )
             .route(
                 "/api/daemon/chat/mention-state",

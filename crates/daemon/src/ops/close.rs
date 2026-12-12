@@ -34,6 +34,9 @@ impl Handle for ClosePane {
                 // A PR or Doc block an agent this caller may close opened
                 // goes as it would with that agent (Arugula #1853).
                 Some(me) if opener_closes(cx.app, me, id).await => {}
+                // A chief of staff closes its own block as its recipe says
+                // when it stands down, whoever started it (Arugula #2234).
+                Some(me) if me == id && crate::chief::is_chief(cx.app, me).await => {}
                 // A chief of staff closes the agents its own cards started,
                 // alone (Arugula #1771).
                 Some(me) => match crate::chief::closes(cx.app, me, id).await {
@@ -137,7 +140,7 @@ impl McpOp for ClosePane {
     const SURFACE: Surface = Surface::Tool {
         name: "close",
         title: "Close a pane",
-        description: "Close a pane or block, ending what runs in it. A block that owns a git worktree (start_agent with worktree, or an agent on an issue) has it removed, with its local branch, only if nothing is uncommitted or unpushed and the branch is merged into its base (or its squash-merged PR's head is exactly HEAD, which gh says); otherwise worktree says kept and why. Never forced. With to: an agent a board's start opened on another of your machines (start_agent with board and to), freeing its slot under the board's grant. A board's lead also closes the agents its board's starts opened on its own machine, in their own tabs, and a chief of staff the agents its own approved cards started (logged in its staff room, within its daily budget). An agent may also close a PR, issue, diff, Doc or file block that an agent it may close opened.",
+        description: "Close a pane or block, ending what runs in it. A block that owns a git worktree (start_agent with worktree, or an agent on an issue) has it removed, with its local branch, only if nothing is uncommitted or unpushed and the branch is merged into its base (or its squash-merged PR's head is exactly HEAD, which gh says); otherwise worktree says kept and why. Never forced. With to: an agent a board's start opened on another of your machines (start_agent with board and to), freeing its slot under the board's grant. A board's lead also closes the agents its board's starts opened on its own machine, in their own tabs, and a chief of staff the agents its own approved cards started (logged in its staff room, within its daily budget) and its own block. An agent may also close a PR, issue, diff, Doc or file block that an agent it may close opened.",
         destructive: true,
         idempotent: false,
         open_world: false,

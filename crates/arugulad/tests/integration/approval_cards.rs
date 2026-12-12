@@ -1691,3 +1691,29 @@ fn a_chief_of_staff_closes_what_its_card_started_and_reads_any_pane_alone_until_
     as_chief("read_output", json!({ "pane": theirs })).unwrap();
     let _ = std::fs::remove_dir_all(&w.tmp);
 }
+
+/// Arugula #2234: a chief of staff started from the Overview (a block it
+/// didn't start) closes its own block, as its recipe says when it stands
+/// down: not one of its Alone actions, so nothing is logged, even paused.
+/// An agent that isn't a chief of staff still may not close its own.
+#[test]
+fn a_chief_of_staff_started_from_the_overview_closes_its_own_block() {
+    let w = world("closeself", false);
+    let d = &w.d;
+    let e = super::mcp::agent_mcp(d, w.chief, "close", json!({ "pane": w.chief })).unwrap_err();
+    assert!(e.contains("wasn't started by this agent"), "a title is no authority: {e}");
+    assert!(pane(d, w.chief).is_some());
+
+    let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": w.work, "title": "Chief of staff",
+        "session": "Chief of staff · prj_1", "prompt": "hello" });
+    let chief = d.open_with(json!({ "type": "agent", "config": config }));
+    d.wait(chief, "idle");
+    assert!(pane(d, chief).unwrap()["started_by"]["block"].is_null(), "the Overview started it");
+    d.put("/api/sharing", json!({ "chief_alone": false }));
+    // Its own token, as its recipe's `close` goes: its answer goes with it.
+    d.call(chief, "send", json!({ "text": format!("mcp close {}", json!({ "pane": chief })) }));
+    d.wait_for("its block to close", || pane(d, chief).is_none());
+    assert!(w.f.asked("POST /api/daemon/chat/rooms/dm_staff/messages").is_empty(), "nothing logged");
+    assert!(!d.state.join("chief-alone.jsonl").exists(), "nothing logged");
+    let _ = std::fs::remove_dir_all(&w.tmp);
+}
