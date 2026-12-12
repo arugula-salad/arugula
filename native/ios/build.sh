@@ -68,6 +68,11 @@ if [ "$kind" = archive ]; then
   # An unsigned bundle carries no entitlements, and the export signs with the
   # ones it finds (push, the keychain groups). So sign each ad hoc with its
   # NAME.entitlements here, its extensions first.
+  # The Swift packages' frameworks (LiveKit's WebRTC, Arugula #2177) carry
+  # none and come unsigned: ad hoc too, before the app that holds them.
+  for f in "$app"/Frameworks/*.framework; do
+    [ -d "$f" ] && codesign --force --sign - "$f"
+  done
   ents=$(mktemp -d)
   for b in "$app"/PlugIns/*.appex "$app"; do
     [ -d "$b" ] || continue

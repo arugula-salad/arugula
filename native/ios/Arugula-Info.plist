@@ -4,7 +4,11 @@
      addresses, arugula://p/… (Arugula #1304), which open a level of the
      Overview. Arugula-Debug-Info.plist has them too. And remote-notification,
      so a quiet update (Arugula #1432) wakes the app to take away the
-     notifications of items that cleared from the Inbox. -->
+     notifications of items that cleared from the Inbox. Audio keeps the chief
+     of staff's call going while the phone is locked, with CallKit or
+     without (Arugula #2177). No voip: it's for PushKit's pushes. The
+     microphone's purpose is INFOPLIST_KEY_NSMicrophoneUsageDescription in
+     the project. -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleURLTypes</key>
@@ -21,6 +25,7 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
+		<string>audio</string>
 	</array>
 </dict>
 </plist>

@@ -19,6 +19,14 @@
 			remoteGlobalIDString = A00000000000000000000021;
 			remoteInfo = ArugulaNotify;
 		};
+		A00000000000000000000029 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A00000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = A00000000000000000000004;
+			remoteInfo = Arugula;
+		};
+		A0000000000000000000002A /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = A0000000000000000000002B /* LiveKit */; };
 		A00000000000000000000026 /* ArugulaNotify.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A0000000000000000000001B; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A00000000000000000000025 /* Embed Foundation Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
@@ -31,22 +39,25 @@
 		};
 		A00000000000000000000019 /* Arugula.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Arugula.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A0000000000000000000001A /* ArugulaUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ArugulaUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A0000000000000000000002C /* ArugulaTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ArugulaTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A0000000000000000000001B /* ArugulaNotify.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ArugulaNotify.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A00000000000000000000006 /* Arugula */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Arugula; sourceTree = "<group>"; };
 		A00000000000000000000007 /* ArugulaUITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ArugulaUITests; sourceTree = "<group>"; };
+		A0000000000000000000002D /* ArugulaTests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ArugulaTests; sourceTree = "<group>"; };
 		A0000000000000000000001C /* ArugulaNotify */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ArugulaNotify; sourceTree = "<group>"; };
 		A0000000000000000000001D /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>"; };
-		A00000000000000000000009 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000009 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A0000000000000000000002A); runOnlyForDeploymentPostprocessing = 0; };
 		A0000000000000000000000C = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		A0000000000000000000001F = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A0000000000000000000002E = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		A00000000000000000000002 = {
 			isa = PBXGroup;
-			children = (A00000000000000000000006, A0000000000000000000001C, A0000000000000000000001D, A00000000000000000000007, A00000000000000000000003);
+			children = (A00000000000000000000006, A0000000000000000000001C, A0000000000000000000001D, A00000000000000000000007, A0000000000000000000002D, A00000000000000000000003);
 			sourceTree = "<group>";
 		};
 		A00000000000000000000003 /* Products */ = {
 			isa = PBXGroup;
-			children = (A00000000000000000000019, A0000000000000000000001B, A0000000000000000000001A);
+			children = (A00000000000000000000019, A0000000000000000000001B, A0000000000000000000001A, A0000000000000000000002C);
 			name = Products;
 			sourceTree = "<group>";
 		};
@@ -58,6 +69,7 @@
 			dependencies = (A00000000000000000000028);
 			fileSystemSynchronizedGroups = (A00000000000000000000006, A0000000000000000000001D);
 			name = Arugula;
+			packageProductDependencies = (A0000000000000000000002B);
 			productName = Arugula;
 			productReference = A00000000000000000000019;
 			productType = "com.apple.product-type.application";
@@ -86,6 +98,18 @@
 			productReference = A0000000000000000000001A;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		A0000000000000000000002F /* ArugulaTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A00000000000000000000030;
+			buildPhases = (A00000000000000000000031, A0000000000000000000002E, A00000000000000000000032);
+			buildRules = ();
+			dependencies = (A00000000000000000000033);
+			fileSystemSynchronizedGroups = (A0000000000000000000002D);
+			name = ArugulaTests;
+			productName = ArugulaTests;
+			productReference = A0000000000000000000002C;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		A00000000000000000000001 /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
@@ -94,6 +118,7 @@
 				LastUpgradeCheck = 1620;
 				TargetAttributes = {
 					A00000000000000000000005 = { TestTargetID = A00000000000000000000004; };
+					A0000000000000000000002F = { TestTargetID = A00000000000000000000004; };
 				};
 			};
 			buildConfigurationList = A00000000000000000000010;
@@ -102,22 +127,30 @@
 			knownRegions = (en, Base);
 			mainGroup = A00000000000000000000002;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (A00000000000000000000034);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A00000000000000000000003;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (A00000000000000000000004, A00000000000000000000021, A00000000000000000000005);
+			targets = (A00000000000000000000004, A00000000000000000000021, A00000000000000000000005, A0000000000000000000002F);
 		};
 		A0000000000000000000000A = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		A0000000000000000000000D = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		A00000000000000000000020 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000032 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		A00000000000000000000008 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		A0000000000000000000000B = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		A0000000000000000000001E = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000031 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		A0000000000000000000000E = {
 			isa = PBXTargetDependency;
 			target = A00000000000000000000004;
 			targetProxy = A0000000000000000000000F;
+		};
+		A00000000000000000000033 = {
+			isa = PBXTargetDependency;
+			target = A00000000000000000000004;
+			targetProxy = A00000000000000000000029;
 		};
 		A00000000000000000000028 = {
 			isa = PBXTargetDependency;
@@ -179,6 +212,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Arugula;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Arugula uses the microphone when you talk on a call, such as to your chief of staff.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -198,6 +232,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Arugula;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Arugula uses the microphone when you talk on a call, such as to your chief of staff.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -220,6 +255,18 @@
 				PRODUCT_BUNDLE_IDENTIFIER = io.arugula.ios.uitests;
 				PRODUCT_NAME = ArugulaUITests;
 				TEST_TARGET_NAME = Arugula;
+			}; name = Release; };
+		A00000000000000000000035 /* Debug */ = { isa = XCBuildConfiguration; buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				PRODUCT_BUNDLE_IDENTIFIER = io.arugula.ios.tests;
+				PRODUCT_NAME = ArugulaTests;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Arugula.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Arugula";
+			}; name = Debug; };
+		A00000000000000000000036 /* Release */ = { isa = XCBuildConfiguration; buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				PRODUCT_BUNDLE_IDENTIFIER = io.arugula.ios.tests;
+				PRODUCT_NAME = ArugulaTests;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Arugula.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Arugula";
 			}; name = Release; };
 		A00000000000000000000023 /* Debug */ = { isa = XCBuildConfiguration; buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
@@ -244,7 +291,18 @@
 		A00000000000000000000010 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000011, A00000000000000000000012); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
 		A00000000000000000000013 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000014, A00000000000000000000015); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
 		A00000000000000000000022 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000023, A00000000000000000000024); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+		A00000000000000000000030 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000035, A00000000000000000000036); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
 		A00000000000000000000016 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000017, A00000000000000000000018); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+		A00000000000000000000034 /* XCRemoteSwiftPackageReference "client-sdk-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/livekit/client-sdk-swift";
+			requirement = { kind = exactVersion; version = 2.21.0; };
+		};
+		A0000000000000000000002B /* LiveKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A00000000000000000000034;
+			productName = LiveKit;
+		};
 	};
 	rootObject = A00000000000000000000001;
 }
