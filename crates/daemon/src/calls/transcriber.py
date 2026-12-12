@@ -50,11 +50,15 @@ the VAD heard little.
 
 In: `join` {url, token, hint, paused, stt}; `stop`; and for a talker,
 `talker.start`, `talker.stop`, `talker.read.done`, `talker.act.done`,
-`talker.say`, `talker.voice` and `talker.leave` (below).
+`talker.say`, `talker.voice`, `talker.leave`, `talker.guided` and
+`talker.guided.done` (below).
 Out: `joined`; `item` {item: a TranscriptItem}; `people` {people}; `leaving`
-{why}; `error` {error}; and a talker's `talking`, `quiet`, `talker.read` and
+{why}; `error` {error}; and a talker's `talking`, `quiet`, `talker.read`,
 `talker.act` (a request handed to the character's session, #2006), whose
-reply comes back as `talker.say` {text}, said at a gap in the talk.
+reply comes back as `talker.say` {text}, said at a gap in the talk, and
+`talker.guided` {id, guided, move} (a step word or a note moving the
+call's guided session, #2242), answered `talker.guided.done`. The daemon
+also sends `talker.guided` {session} whenever the guided session changes.
 
 Anyone on the call (a person's join) may pause it with a data packet on
 `transcript.control`, `{"pause": true}`, and resume it with `false`. While
@@ -899,6 +903,10 @@ async def main():
                 t.talker.read_done(msg)
             elif kind == "talker.act.done" and t.talker:
                 t.talker.act_done(msg)
+            elif kind == "talker.guided" and t.talker:
+                t.talker.guided_told(msg)
+            elif kind == "talker.guided.done" and t.talker:
+                t.talker.guided_done(msg)
             elif kind == "talker.say" and t.talker and msg.get("text"):
                 asyncio.ensure_future(t.talker.later(str(msg["text"])))
             elif kind == "talker.leave" and t.talker:

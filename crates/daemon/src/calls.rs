@@ -31,7 +31,10 @@
 //! takes the new lease and starts talking; `calls.quiet` stops the talker
 //! and leaves the transcript running. When its owner changes the
 //! character's voice, `calls.voice` (Arugula #2057) sends it down
-//! (`talker.voice`), and its next line is in the new voice. Asked to hang
+//! (`talker.voice`), and its next line is in the new voice. While it's on,
+//! the call's guided session is watched and sent down when it changes, and
+//! the talker's step words and notes move it (`talker.guided`, Arugula
+//! #2242). Asked to hang
 //! up (Arugula #2230), on the call or by its session ([`leave`], MCP's
 //! `leave_call`: `talker.leave`), the talker says its goodbye and leaves,
 //! ending the call for its owner when they're alone with it; it says
@@ -226,7 +229,18 @@ pub trait TalkerSession: Send + Sync + 'static {
     /// at `thread`, after `after`, as words to say and its seq, once it
     /// comes; None if it doesn't in time.
     fn reply<'a>(&'a self, app: &'a App, thread: i64, after: i64) -> BoxFuture<'a, Option<(String, i64)>>;
+    /// Make a `talker.guided` move (`{id, guided, move}`, Arugula #2242) on
+    /// the call's guided session, and answer its `talker.guided.done`.
+    fn guided<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value>;
+    /// The call's guided session for the talker (`talker.guided`
+    /// {session}), when it changed since it was last told: read every
+    /// [`GUIDED_EVERY`] while the talker is on.
+    fn guided_now<'a>(&'a self, app: &'a App) -> BoxFuture<'a, Option<Value>>;
 }
+
+/// How often a talker's guided session is looked at (Arugula #2242): each
+/// look reads control only as often as its own pace allows.
+const GUIDED_EVERY: Duration = Duration::from_secs(3);
 
 static TALKERS: OnceLock<Box<dyn Talkers>> = OnceLock::new();
 
@@ -573,6 +587,13 @@ enum Said {
     /// Its talker hands a request to the character's session (#2006).
     #[serde(rename = "talker.act")]
     TalkerAct {
+        #[serde(flatten)]
+        ask: Value,
+    },
+    /// Its talker moves the call's guided session: a step word or a note
+    /// (Arugula #2242).
+    #[serde(rename = "talker.guided")]
+    TalkerGuided {
         #[serde(flatten)]
         ask: Value,
     },
@@ -987,6 +1008,9 @@ async fn run(
     let threads = Threads::default();
     // It left because everyone had: the call is over.
     let mut over = false;
+    // The talker's look at the call's guided session, and when it began
+    // (Arugula #2242).
+    let mut guided_look: Option<(Instant, tokio::task::AbortHandle)> = None;
     loop {
         let mut post_now = false;
         let mut tell_worker: Option<Value> = None;
@@ -1070,6 +1094,22 @@ async fn run(
                         None => {
                             tell_worker = Some(json!({ "type": "talker.act.done", "id": ask["id"], "ok": false,
                                 "say": "", "error": "no talker is on" }));
+                        }
+                    },
+                    Ok(Said::TalkerGuided { ask }) => match &talker {
+                        Some(t) => {
+                            let (t, app, back) = (t.session.clone(), app.clone(), back.clone());
+                            crate::task::spawn(async move {
+                                let done = t.guided(&app, ask).await;
+                                if let Some(why) = done["error"].as_str() {
+                                    tracing::info!("call talker's guided session move failed: {why}");
+                                }
+                                let _ = back.send((0, Err(done)));
+                            });
+                        }
+                        None => {
+                            tell_worker = Some(json!({ "type": "talker.guided.done", "id": ask["id"], "ok": false,
+                                "error": "no talker is on" }));
                         }
                     },
                     // It's on: nothing left to say if it fails.
@@ -1158,6 +1198,16 @@ async fn run(
             },
             _ = tick.tick() => {
                 post_now = batch.due(Instant::now());
+                let due = guided_look.as_ref().is_none_or(|(at, h)| h.is_finished() && at.elapsed() >= GUIDED_EVERY);
+                if let (Some(t), true) = (&talker, due) {
+                    let (t, app, back) = (t.session.clone(), app.clone(), back.clone());
+                    let look = crate::task::spawn(async move {
+                        if let Some(told) = t.guided_now(&app).await {
+                            let _ = back.send((0, Err(told)));
+                        }
+                    });
+                    guided_look = Some((Instant::now(), look.abort_handle()));
+                }
                 if stopping.is_some_and(|s| s.elapsed() > STOP_GRACE) {
                     ended = true;
                 }
@@ -1186,6 +1236,9 @@ async fn run(
         }
     }
     watching.drain(..).for_each(|w| w.abort());
+    if let Some((_, look)) = guided_look {
+        look.abort();
+    }
     // A talker asked for and never on, with people still on the call.
     if let Some((c, key)) = asked.take().filter(|_| stopping.is_none() && !over) {
         let off = CallCharacterOff { lease: lease.clone(), character: key };
@@ -1360,6 +1413,15 @@ mod tests {
         .unwrap();
         let Said::TalkerAct { ask } = act else { panic!("{act:?}") };
         assert_eq!((&ask["id"], &ask["who"]["id"]), (&json!("a1"), &json!("a")));
+        // A step word moving the call's guided session (Arugula #2242).
+        let moved: Said = serde_json::from_str(
+            r#"{"type": "talker.guided", "id": "g1", "guided": "gds_1", "move": {"op": "next", "from": "a2", "key": "a:1700:next", "at": 1700}}"#,
+        )
+        .unwrap();
+        let Said::TalkerGuided { ask } = moved else { panic!("{moved:?}") };
+        assert_eq!((&ask["guided"], &ask["move"]["op"]), (&json!("gds_1"), &json!("next")));
+        assert!(TALKER.contains(r#""type": "talker.guided", "id": mid"#), "the talker says talker.guided");
+        assert!(SCRIPT.contains(r#"kind == "talker.guided.done""#), "the worker hands its answer on");
         let talking: Said = serde_json::from_str(r#"{"type": "talking", "llm": "cli", "speaker": "say"}"#).unwrap();
         assert!(matches!(talking, Said::Talking { text_only: None }));
         // A talker with no speaker says why (Arugula #2102).
@@ -1494,6 +1556,12 @@ mod tests {
             unreachable!()
         }
         fn reply<'a>(&'a self, _: &'a App, _: i64, _: i64) -> BoxFuture<'a, Option<(String, i64)>> {
+            unreachable!()
+        }
+        fn guided<'a>(&'a self, _: &'a App, _: Value) -> BoxFuture<'a, Value> {
+            unreachable!()
+        }
+        fn guided_now<'a>(&'a self, _: &'a App) -> BoxFuture<'a, Option<Value>> {
             unreachable!()
         }
     }

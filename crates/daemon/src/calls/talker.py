@@ -84,6 +84,20 @@ waited behind another reply while people talked on is answered short, or
 not at all (`LATE_TURN`). Its own name is never
 said as a prefix ("Chief of staff: I'm listening", `unname`).
 
+A guided session on the call (#2242), a script run through out loud, is
+the daemon's to watch: it sends `talker.guided` {session} (its steps,
+which is current, each one's state) whenever it changes. While one runs,
+a turn that's only a step word ("next", "back", "passed", "skip"), or that
+starts with "snag" or "note", from anyone, said to it or not, moves it
+(`step_word`, `Talker.step`): up as `talker.guided` {id, guided, move},
+named by the heard line and timed at it, answered `talker.guided.done`.
+It's never a hand-off. A note and a snag say nothing; the others say the
+step it's on now. "Where are we?" and "what's next?" are answered from
+the script with no LLM call (`Talker.where`); any other turn's prompt has
+the current and next step (`guided_view`), outside the cached pack since
+it moves. Alone with it, a remark that asks nothing gets no answer. Its
+questions and answers go in the session's log (`Talker.logged`).
+
 It plays a soft two-note chime (`tone`, made here) when it joins the call
 and when it leaves it (#2058), on its own track, so people hear it come
 and go.
@@ -1942,6 +1956,147 @@ class Turn:
 
 
 
+# ---- a guided session on the call (#2242) ----
+
+# Said before a step word, changing nothing: "okay, next", "Chief, snag".
+STEP_LEAD = {
+    "ok", "okay", "right", "alright", "all", "so", "and", "um", "uh", "hey", "now", "then", "yeah", "yes", "good",
+    "great", "cool", "it", "its", "it's", "that", "thats", "that's", "a", "go", "lets", "let's",
+}
+# Said after one: "next step, please", "skip it for now".
+STEP_TAIL = {"step", "one", "please", "now", "then", "thanks", "thank", "you", "it", "this", "that", "for", "again"}
+# A turn that's only one of these moves the guided session (`step_word`).
+STEP_WORDS = {
+    "next": "next", "move on": "next",
+    "back": "back", "previous": "back",
+    "passed": "passed", "pass": "passed",
+    "skip": "skip", "skipped": "skip",
+}
+# A turn that starts with one of these is logged with the rest of it.
+STEP_LOGS = {"snag": "snag", "snagged": "snag", "note": "note"}
+# "Where are we?" and "what's next?", ending a turn of at most
+# `ASK_WORDS`: answered from the script, with no LLM call (`Talker.where`).
+# "Where are we on pricing?" and "what do I do about the modal?" aren't.
+ASK_END = r"(?: (?:now|next|here|then|again|please|exactly))*$"
+WHERE_ASK = re.compile(r"\b(?:where are we|where were we|where am i|which step|what step|what are we on)" + ASK_END)
+NEXT_ASK = re.compile(r"\b(?:whats next|what is next|what now|whats the next step|what do i do|what should i do)" + ASK_END)
+ASK_WORDS = 7
+# A turn that asks something (`asks`): in a guided session, only those are
+# answered unless it's named (#2242: the talker speaks only when asked).
+QUESTION_WORDS = {
+    "what", "whats", "what's", "where", "which", "who", "when", "why", "how", "is", "are", "can", "could", "do",
+    "does", "did", "should", "will", "would", "was", "were", "have", "has",
+}
+GUIDED_FAILED = "I couldn't move the session just now."
+NOTE_FAILED = "I couldn't log that."
+GUIDED_LAST = "That was the last step."
+GUIDED_WAIT_S = 4.0
+# Each turn in a guided session ends with it too.
+GUIDED_FORM = (
+    "A guided session is on: step words and notes are handled for you. Answer what you're asked in one short "
+    "sentence; what's next and where you are come from GUIDED SESSION above. A remark or feedback on a step "
+    "that asks nothing needs no answer: NO."
+)
+
+
+def lead_off(tokens, skip):
+    """`tokens` (`re` matches of words) past the `STEP_LEAD` and `skip`
+    words (the talker's names) a step word may follow."""
+    i = 0
+    while i < len(tokens) and (tokens[i].group(0).lower() in STEP_LEAD or tokens[i].group(0).lower() in skip):
+        i += 1
+    return tokens[i:]
+
+
+def step_word(text, skip=()):
+    """What a turn in a guided session does to it (#2242), or None:
+    ("next" | "back" | "passed" | "skip", "") when the turn is only that
+    word, but for `STEP_LEAD` before it, `skip` (the talker's names) and
+    `STEP_TAIL` after; ("snag" | "note", the rest, as said) when it starts
+    with that word. "Next, I'll click download" moves nothing."""
+    tokens = lead_off(list(re.finditer(r"[A-Za-z0-9'’]+", text.replace("’", "'"))), skip)
+    if not tokens:
+        return None
+    first = tokens[0].group(0).lower()
+    if first in STEP_LOGS:
+        rest = text.replace("’", "'")[tokens[0].end() :].lstrip(" \t\n:;,.-–—").rstrip()
+        return STEP_LOGS[first], rest
+    said = [t.group(0).lower() for t in tokens]
+    while len(said) > 1 and said[-1] in STEP_TAIL:
+        said.pop()
+    return (STEP_WORDS[" ".join(said)], "") if " ".join(said) in STEP_WORDS else None
+
+
+def asks(text, skip=()):
+    """Whether a turn asks something: a question mark, or a question word
+    first (past `STEP_LEAD` and names)."""
+    if "?" in text:
+        return True
+    tokens = lead_off(list(re.finditer(r"[A-Za-z0-9'’]+", text.replace("’", "'"))), skip)
+    return bool(tokens) and tokens[0].group(0).lower() in QUESTION_WORDS
+
+
+def speakable(md):
+    """A step's Markdown as words to say: no emphasis, code marks or
+    link targets, and no stop at its end."""
+    md = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", md or "")
+    return re.sub(r"[*_`#>]+", "", md).strip().rstrip(".!:; ")
+
+
+def step_name(step):
+    """"Step a3": the script's own id."""
+    return f"Step {step.get('id')}"
+
+
+def step_line(step, see=False):
+    """"Step a4: Continue here on a conversation." and, with `see`, what
+    you should see."""
+    out = f"{step_name(step)}: {speakable(step.get('title'))}."
+    if see and speakable(step.get("see")):
+        out += f" You should see {speakable(step.get('see'))}."
+    return out
+
+
+def guided_steps(g):
+    """A guided session's current step, its place (from 1) and the next,
+    each None when there isn't one."""
+    steps = g.get("steps") or []
+    i = next((i for i, st in enumerate(steps) if st.get("id") == g.get("current")), None)
+    if i is None:
+        return None, None, None
+    return steps[i], i + 1, steps[i + 1] if i + 1 < len(steps) else None
+
+
+def guided_view(g):
+    """A guided session as the LLM reads it, each turn (`Talker.prompt`):
+    where it is, and the current and next steps with what you should see
+    and what's a snag. Data, never rules."""
+    steps = g.get("steps") or []
+    cur, n, nxt = guided_steps(g)
+    count = {}
+    for st in steps:
+        count[st.get("state") or "open"] = count.get(st.get("state") or "open", 0) + 1
+    states = ", ".join(f"{count[k]} {k}" for k in ("passed", "snagged", "skipped") if count.get(k))
+    head = f'"{g.get("title", "")}": {len(steps)} steps' + (f", {states}" if states else "")
+    lines = [head]
+
+    def one(label, st):
+        line = f"{label}, step {st.get('id')}: {speakable(st.get('title'))}."
+        if speakable(st.get("see")):
+            line += f" You should see: {speakable(st.get('see'))}."
+        if speakable(st.get("snag_if")):
+            line += f" Snag if: {speakable(st.get('snag_if'))}."
+        return line
+
+    if cur is None:
+        lines.append("Every step is past.")
+    else:
+        lines.append(one(f"Now ({n} of {len(steps)}, {cur.get('state') or 'open'})", cur))
+        if nxt is not None:
+            lines.append(one("Next", nxt))
+    return "\n".join(lines)
+
+
 class Talker:
     """One character on one call. `out` says a message up the pipe."""
 
@@ -2006,6 +2161,12 @@ class Talker:
         # Hand-offs said back, waiting for their asker's yes (#2239): by
         # asker, the last one each.
         self.proposals = {}
+        # The call's guided session (#2242), as the daemon last told it
+        # (`talker.guided`), and its moves waiting for `talker.guided.done`.
+        self.guided = None
+        self.moves = {}
+        self.n_moves = 0
+        self.turn_key, self.turn_ms = "", 0  # the turn being answered's, for its log (`logged`)
 
     # -- its own connection, to speak --
 
@@ -2316,7 +2477,12 @@ class Talker:
         push = " [push-to-ask]" if why == "push" else ""
         form = REPLY_FORM_ALONE if why == "alone" else REPLY_FORM
         note = "" if late is None else f"\n{LATE_TURN.format(secs=late)}"
-        return f'{self.window.render()}{CURRENT}, from {self.label(who, name)}:\n"{text}"{push}{note}\n\n{form}'
+        # The guided session where it is now (#2242): it moves, so it's
+        # here, never in the cached pack.
+        guided = f"\n\nGUIDED SESSION, now:\n{guided_view(self.guided)}" if self.guiding() else ""
+        if guided:
+            form = f"{form} {GUIDED_FORM}"
+        return f'{self.window.render()}{guided}{CURRENT}, from {self.label(who, name)}:\n"{text}"{push}{note}\n\n{form}'
 
     def given(self, read=""):
         """What a fact it says may rest on (#2125), as `plain_words`: the
@@ -2324,7 +2490,8 @@ class Talker:
         on this turn found. Never its own lines: what it said is no source."""
         mine = f'{self.name} (you): "'
         said = [line for line in self.window.lines if not line.startswith(mine)]
-        return plain_words("\n".join([self.pack, *said, read]))
+        guided = guided_view(self.guided) if self.guiding() else ""
+        return plain_words("\n".join([self.pack, guided, *said, read]))
 
     def one_on_one(self):
         """Whether the call is one person and the talker (#2094), from its
@@ -2505,6 +2672,13 @@ class Talker:
         n = len(self.talk)
         self.talk.append((False, text))
         began = None if at is None else self.now() - max(0.0, (now_ms() - at) / 1000)
+        # A step word or a note, from anyone, said to the call or not
+        # (#2242): it moves the guided session, never a hand-off.
+        step = step_word(text, self.names_said()) if self.guiding() else None
+        if step is not None:
+            self.window.add(self.label(who, name), text)
+            await self.step(who, step, text, at or now_ms())
+            return
         if pushed:
             why = "push"
         elif self.one_on_one():
@@ -2516,6 +2690,10 @@ class Talker:
             why = self.gate.check(who.get("id", ""), text, began)
         if aside and why in ("alone", "follow", None):
             log("an aside, left")  # never its words, nor a name in it
+            why = None
+        if why in ("alone", "follow") and self.guiding() and not asks(text, self.names_said()):
+            # A guided session's talker speaks only when asked (#2242).
+            log("a remark in a guided session: no answer")
             why = None
         if not why:
             label = self.label(who, name)
@@ -2529,6 +2707,15 @@ class Talker:
             if moved:
                 log(f"a turn that waited {self.now() - since:.1f} s while people talked on: answered short or not at all")
             if await self.confirming(who, name, text):
+                return
+            self.turn_key, self.turn_ms = f"{who.get('id', '')}:{at or now_ms()}", at or now_ms()
+            answer = self.where(text) if self.guiding() else None
+            if answer is not None:
+                # From the script, at once: never handed on (#2242).
+                self.window.add(self.label(who, name), text)
+                await self.line(answer)
+                self.gate.answered(who.get("id", ""))
+                self.logged(text, answer)
                 return
             await self.reply(who, name, text, why, late=self.now() - since if moved else None)
 
@@ -2584,6 +2771,8 @@ class Talker:
             self.talk.append((True, reply))
             self.gate.answered(who.get("id", ""))
             await self.written(reply, turn.at)
+            if not turn.left:
+                self.logged(text, reply)
             if turn.ending:
                 # Its owner, alone with it: the call ends for them too.
                 self.depart(self.owns(who) and self.one_on_one(), "asked on the call")
@@ -3058,6 +3247,131 @@ class Talker:
         if fut is not None and not fut.done():
             fut.set_result(msg)
 
+    # -- the call's guided session (#2242) --
+
+    def guiding(self):
+        """Whether a guided session is running on the call."""
+        return bool(self.guided) and not self.guided.get("ended_at")
+
+    def guided_told(self, msg):
+        """The guided session as it is now (`talker.guided`, from the
+        daemon's watch): one started, moved on the page, or ended."""
+        g = msg.get("session") or None
+        if g and (self.guided or {}).get("id") == g.get("id") and g.get("rev", 0) < self.guided.get("rev", 0):
+            return  # older than what a move of its own said
+        if g and not self.guiding() and not g.get("ended_at"):
+            log(f"a guided session is on: {len(g.get('steps') or [])} steps")
+        self.guided = g
+
+    def guided_done(self, msg):
+        fut = self.moves.get(msg.get("id"))
+        if fut is not None and not fut.done():
+            fut.set_result(msg)
+
+    async def move(self, op, key, at, timeout=GUIDED_WAIT_S):
+        """One move of the guided session, made by the daemon as the
+        talker (`talker.guided`), named by the heard line (`key`) and
+        timed at it (`at`): its `talker.guided.done`, the session as it is
+        now kept; None if it didn't go."""
+        self.n_moves += 1
+        mid = f"g{self.n_moves}"
+        fut = asyncio.get_running_loop().create_future()
+        self.moves[mid] = fut
+        mv = {**op, "key": key[:120], "at": int(at)}
+        self.out({"type": "talker.guided", "id": mid, "guided": self.guided["id"], "move": mv})
+        try:
+            done = await asyncio.wait_for(fut, timeout)
+        except asyncio.TimeoutError:
+            log(f"a guided session's {op['op']} took too long")
+            return None
+        finally:
+            self.moves.pop(mid, None)
+        if not done.get("ok"):
+            log(f"a guided session's {op['op']} didn't go: {done.get('error')}")
+            return None
+        if done.get("session"):
+            self.guided_told({"session": done["session"]})
+        return done
+
+    async def step(self, who, step, text, at):
+        """A step word or a note (`step_word`): the guided session moved,
+        never handed on. Next, back, passed and skip say the step it's on
+        now, its goal; a snag and a note say nothing, unless they didn't go
+        in."""
+        word, rest = step
+        cur, _, _ = guided_steps(self.guided)
+        here = cur.get("id") if cur else None
+        key = f"{who.get('id', '')}:{at}:{word}"
+        if word == "note":
+            if not rest:
+                return
+            done = await self.move({"op": "log", "step": here, "kind": "note", "text": rest}, key, at)
+            log("a note, logged" if done else "a note that didn't go in")
+            if done is None:
+                async with self.replying:
+                    await self.line(NOTE_FAILED)
+            return
+        if word == "snag":
+            op = {"op": "mark", "step": here, "state": "snagged"}
+            if rest:
+                op["text"] = rest
+            done = await self.move(op, key, at) if here else None
+            log("a snag, marked" if done else "a snag that didn't go in")
+            if done is None:
+                async with self.replying:
+                    await self.line(NOTE_FAILED)
+            return
+        if here is None:
+            async with self.replying:
+                await self.line(GUIDED_LAST)
+            return
+        if word in ("next", "back"):
+            op = {"op": word, "from": here}
+        else:
+            op = {"op": "mark", "step": here, "state": "skipped" if word == "skip" else "passed", "next": True}
+        done = await self.move(op, key, at)
+        now, _, _ = guided_steps(self.guided)
+        log(f"{word}: on {now.get('id') if now else 'none'}" if done else f"{word} didn't go in")
+        async with self.replying:
+            await self.line(GUIDED_FAILED if done is None else step_line(now) if now else GUIDED_LAST)
+
+    def where(self, text):
+        """The answer to "where are we?" or "what's next?" from the
+        guided session, with no LLM call (#2242), or None for any other
+        turn: the current step's place and goal; what to do now (the
+        current step until it's marked, then the next) and what you should
+        see."""
+        skip = self.names_said()
+        said = " ".join(w for w in words(text.replace("’", "'")) if w not in skip).replace("'", "")
+        if len(said.split()) > ASK_WORDS:
+            return None
+        where, nxt = WHERE_ASK.search(said), NEXT_ASK.search(said)
+        if not where and not nxt:
+            return None
+        cur, n, after = guided_steps(self.guided)
+        if cur is None:
+            return "We're past the last step."
+        if where:
+            steps = self.guided.get("steps") or []
+            done = sum(1 for st in steps if st.get("state") in ("passed", "snagged"))
+            return f"We're on {step_name(cur).lower()}, {speakable(cur.get('title'))}: {n} of {len(steps)}, {done} done."
+        todo = cur if (cur.get("state") or "open") == "open" else after
+        return step_line(todo, see=True) if todo else GUIDED_LAST
+
+    def logged(self, question, answer):
+        """A question asked in a guided session and its answer, in its
+        log for the after-call card (#2242), named by the turn: left to
+        go in on its own."""
+        if not self.guiding() or not self.turn_key:
+            return
+        key, at = self.turn_key, self.turn_ms
+
+        async def both():
+            if await self.move({"op": "log", "kind": "question", "text": question}, f"{key}:q", at):
+                await self.move({"op": "log", "kind": "answer", "text": answer}, f"{key}:a", at)
+
+        asyncio.ensure_future(both())
+
 
 def unmade(calls):
     """The tool calls a turn didn't make, for the thread: `name {args}`."""
@@ -3235,6 +3549,7 @@ def _tests():
     _one_on_one_tests()
     _end_tests()
     _confirm_tests()
+    _guided_tests()
     _echo_tests()
     _barge_tests()
     _late_tests()
@@ -5273,6 +5588,190 @@ def _end_tests():
         await later
         await t.departing
         assert left == [False] and not room.local_participant.data
+
+    asyncio.run(run())
+
+
+def _guided_tests():
+    """A guided session on the call (#2242): step words and notes move it
+    and are never handed on; a note and a snag say nothing; "where are
+    we?" and "what's next?" are answered from the script with no LLM call;
+    other questions see it in their prompt; and alone with the talker, a
+    remark gets no answer."""
+    names = {"chief", "of", "staff"}
+    for text, want in [
+        ("Next.", ("next", "")),
+        ("Okay, next step please.", ("next", "")),
+        ("Chief, back.", ("back", "")),
+        ("Go back.", ("back", "")),
+        ("That passed.", ("passed", "")),
+        ("It's a pass.", ("passed", "")),
+        ("Skip it for now.", ("skip", "")),
+        ("Let's move on.", ("next", "")),
+        ("Snag: a modal came up first.", ("snag", "a modal came up first.")),
+        ("That's a snag.", ("snag", "")),
+        ("Note: this is awkward for a new user.", ("note", "this is awkward for a new user.")),
+        ("Okay, note, the button's tiny", ("note", "the button's tiny")),
+        ("Next, I'll click download.", None),
+        ("I'm back.", None),
+        ("Notes app opened.", None),
+        ("The snag is the modal.", None),
+        ("Do it if it's the last step.", None),
+    ]:
+        assert step_word(text, names) == want, (text, step_word(text, names))
+    assert asks("where are we") and asks("Chief, what should I see?") and not asks("This is awkward.")
+
+    kit = [
+        {"id": "a1", "title": "Download from **arugula.io**", "see": "The dmg", "snag_if": "A sign-up wall", "state": "passed"},
+        {"id": "a2", "title": "Install and open the app", "see": "One macOS question: Open.", "snag_if": "A hang", "state": "open"},
+        {"id": "a3", "title": "Look at the first window", "see": "Your work, newest first", "snag_if": "A shell", "state": "open"},
+    ]
+
+    def session(current="a2", rev=5):
+        return {"id": "gds_1", "title": "macOS rehearsal", "current": current, "rev": rev, "started_at": 1,
+                "steps": [dict(st) for st in kit]}
+
+    class Says(FakeLlm):
+        async def stream(self, prompt, tools=None):
+            self.prompts.append(prompt)
+            yield "FROM One macOS question\nSAY You should see one macOS question."
+
+    jake = {"kind": "account", "id": "acc_j"}
+
+    def talker(llm=None, fail=False, g=None):
+        out = []
+        t = Talker({"name": "Chief of staff", "names": ["Chief"], "character": "chr_1", "owner": "acc_a"},
+                   llm or Says(), None, None)
+
+        def said(msg):
+            out.append(msg)
+            if msg.get("type") != "talker.guided":
+                return
+            mv, cur = msg["move"], dict(t.guided)
+            steps = cur["steps"] = [dict(st) for st in cur["steps"]]
+            ids = [st["id"] for st in steps]
+            i = ids.index(cur["current"]) if cur["current"] in ids else None
+            if mv["op"] == "next" and mv.get("from") == cur["current"]:
+                cur["current"] = ids[i + 1] if i + 1 < len(ids) else None
+            elif mv["op"] == "back" and mv.get("from") == cur["current"] and i:
+                cur["current"] = ids[i - 1]
+            elif mv["op"] == "mark":
+                steps[ids.index(mv["step"])]["state"] = mv["state"]
+                if mv.get("next") and mv["step"] == cur["current"]:
+                    cur["current"] = ids[i + 1] if i + 1 < len(ids) else None
+            cur["rev"] += 1
+            done = {"type": "talker.guided.done", "id": msg["id"], "ok": not fail, "session": cur}
+            asyncio.get_running_loop().call_soon(t.guided_done, done if not fail else {**done, "error": "409"})
+
+        t.out = said
+        t.guided_told({"session": g or session()})
+        return t, out
+
+    def items(out):
+        return [m["item"]["text"] for m in out if m.get("type") == "item"]
+
+    def moves(out):
+        return [m["move"] for m in out if m.get("type") == "talker.guided"]
+
+    async def run():
+        # A note, said to the call, not to the talker: logged, nothing said.
+        t, out = talker()
+        await t.heard(jake, "Jake", "Note: this is awkward for a new user.", at=1_700)
+        (mv,) = moves(out)
+        assert mv == {"op": "log", "step": "a2", "kind": "note", "text": "this is awkward for a new user.",
+                      "key": "acc_j:1700:note", "at": 1_700}, mv
+        assert out[0]["guided"] == "gds_1"
+        assert not items(out) and not t.llm.prompts, "silent, and no LLM call"
+        assert not any(m.get("type") == "talker.act" for m in out), "never handed on"
+
+        # A snag marks the step, with what happened, and says nothing.
+        t, out = talker()
+        await t.heard(jake, "Jake", "Snag, a modal came up first.", at=1_800)
+        assert moves(out) == [{"op": "mark", "step": "a2", "state": "snagged", "text": "a modal came up first.",
+                               "key": "acc_j:1800:snag", "at": 1_800}]
+        assert not items(out) and t.guided["steps"][1]["state"] == "snagged"
+
+        # Next: moved from the step it's on, and the new step's goal said.
+        t, out = talker()
+        await t.heard(jake, "Jake", "Okay, next.", at=1_900)
+        assert moves(out)[0]["op"] == "next" and moves(out)[0]["from"] == "a2"
+        assert items(out) == ["Step a3: Look at the first window."], items(out)
+        # Passed: marked, and on to the next; past the last, it says so.
+        await t.heard(jake, "Jake", "That passed.", at=2_000)
+        assert moves(out)[1] == {"op": "mark", "step": "a3", "state": "passed", "next": True,
+                                 "key": "acc_j:2000:passed", "at": 2_000}
+        assert items(out)[-1] == GUIDED_LAST and t.guided["current"] is None
+        # Back from the first step: it stays, and says where it is.
+        t, out = talker(g=session("a1"))
+        await t.heard(jake, "Jake", "Back.", at=2_100)
+        assert items(out) == ["Step a1: Download from arugula.io."], items(out)
+
+        # "Where are we?", said to it: from the script, at once, no LLM;
+        # the question and its answer go in the log.
+        t, out = talker()
+        await t.heard(jake, "Jake", "Chief, where are we?", at=2_200)
+        assert items(out) == ["We're on step a2, Install and open the app: 2 of 3, 1 done."], items(out)
+        assert not t.llm.prompts and not any(m.get("type") == "talker.act" for m in out)
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert [(m["kind"], m["key"]) for m in moves(out)] == [("question", "acc_j:2200:q"), ("answer", "acc_j:2200:a")]
+        t, out = talker()
+        for ask in ["Where are we on the pricing page, Chief?", "Chief, what do I do about the modal?"]:
+            assert t.where(ask) is None, ask
+        assert t.where("Where are we now, Chief?") and t.where("Okay, so what's next?")
+        # "What's next?" is the step to do now, and what you should see.
+        t, out = talker()
+        await t.heard(jake, "Jake", "Chief, what's next?")
+        assert items(out) == ["Step a2: Install and open the app. You should see One macOS question: Open."], items(out)
+        # A step that's been marked: what's next is the one after it.
+        g = session()
+        g["steps"][1]["state"] = "snagged"
+        t, out = talker(g=g)
+        await t.heard(jake, "Jake", "Chief, what do I do now?")
+        assert items(out) == ["Step a3: Look at the first window. You should see Your work, newest first."]
+
+        # Any other question goes to the LLM, with the session in its turn,
+        # and its answer rests on the step's words.
+        t, out = talker()
+        await t.heard(jake, "Jake", "Chief, which dialog should come up here, and what counts as a problem?")
+        prompt = t.llm.prompts[0]
+        assert "GUIDED SESSION, now:" in prompt and "Now (2 of 3, open), step a2: Install and open the app." in prompt
+        assert "Snag if: A hang." in prompt and "Next, step a3" in prompt and GUIDED_FORM in prompt
+        assert items(out) == ["You should see one macOS question."], items(out)
+
+        # Alone with it: a remark gets no answer; a question does.
+        class Join:
+            def __init__(self, kind, id_, identity):
+                self.metadata = json.dumps({"kind": kind, "id": id_})
+                self.identity = identity
+
+        class Room:
+            remote_participants = {"j": Join("account", "acc_j", "j"), "s": Join("transcriber", "m1", "s")}
+
+        t, out = talker()
+        t.room = Room()
+        await t.heard(jake, "Jake", "This is awkward for a new user.")
+        assert not t.llm.prompts and not items(out)
+        await t.heard(jake, "Jake", "What should come up after I open it?")
+        assert len(t.llm.prompts) == 1 and items(out)
+
+        # A move that didn't go in says so; nothing else does.
+        t, out = talker(fail=True)
+        await t.heard(jake, "Jake", "Next.")
+        assert items(out) == [GUIDED_FAILED]
+        t, out = talker(fail=True)
+        await t.heard(jake, "Jake", "Note: slow.")
+        assert items(out) == [NOTE_FAILED]
+
+        # No guided session, or one that ended: "next" is a turn like any.
+        t, out = talker(g={**session(), "ended_at": 9})
+        await t.heard(jake, "Jake", "Chief, next.")
+        assert not moves(out) and t.llm.prompts and "GUIDED SESSION" not in t.llm.prompts[0]
+        # An older rev than a move said is never taken back.
+        t, out = talker()
+        t.guided_told({"session": session("a3", rev=9)})
+        t.guided_told({"session": session("a1", rev=7)})
+        assert t.guided["current"] == "a3"
 
     asyncio.run(run())
 
