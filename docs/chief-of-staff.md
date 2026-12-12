@@ -280,9 +280,10 @@ ask, no clock.
   owner on a card: the action's own approval card, a board ask when the
   call is on a board row's issue, or else a "Do it / Don't?" post in
   staff.
-  Then it replies once in the post's thread. The talker says the reply's
-  first sentence or two at the next gap in the talk, for up to 10 minutes
-  while the call is on. A spoken yes approves nothing (`cos.md`, "Requests
+  Then it replies once in the post's thread. The talker says the reply at the
+  next gap in the talk, for up to 10 minutes while the call is on: all of
+  it up to about a minute and a half, and of a longer one every question
+  whole and each point at least in part. A spoken yes approves nothing (`cos.md`, "Requests
   from a call").
 
 That's 5 standing watches, 6 with milestones, and one more for each question

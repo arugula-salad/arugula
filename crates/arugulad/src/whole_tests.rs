@@ -149,7 +149,7 @@ fn cos_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("68dc923e4d4cf3cfd11441b955a4c30516eeaed1b89d43a7df141e43f1206bde", 49857)
+        ("10eb2fbcefaba8bdfd0d8627dff282a2692266a17f4a5ceb0bcb6a7a351dfd46", 50017)
     );
     let cos = arugula_proto::characters::by_recipe(arugulad_base::mcp::registry::CHIEF_OF_STAFF);
     assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));

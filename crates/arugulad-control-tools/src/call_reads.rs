@@ -43,7 +43,7 @@ use std::{
 
 use arugula_control_wire::{
     boards::{BoardList, BoardView, agent_board, agent_project_boards},
-    chat::{AgentMessages, AgentRoom, ChatKind, agent_messages},
+    chat::{AgentMessages, AgentRoom, ChatKind, ChatMessage, agent_messages, talker_via},
     events::{AGENT_DIGEST, Digest, SCOPE_ZONE},
     issues::{Issue, agent_issue, agent_project_issue},
     project_docs::{DocView, Section, agent_project_doc},
@@ -55,8 +55,8 @@ use serde_json::{Value, json};
 
 use crate::{
     call_pack::{
-        Control, Keep, LINE_MAX, PERSONAL_HOME, PackAsk, Reads, Target, board_docs, clip, digest, fit, get, notes,
-        one_line, posts, read_notes, room_in_zone, target, thread, tokens,
+        Control, Keep, LINE_MAX, PERSONAL_HOME, PackAsk, Reads, Target, ago, board_docs, clip, digest, fit, get, notes,
+        one_line, posts, read_notes, room_fit, room_in_zone, shown, target, thread, tokens, who,
     },
     server::App,
 };
@@ -76,6 +76,22 @@ const THREAD_POSTS: usize = 20;
 /// the pack's [`LINE_MAX`], so the talker can quote a long post, such as a
 /// list of decisions (#2124). The newest are kept first.
 const READ_LINE_MAX: usize = 1500;
+
+/// How many threads under a room's posts a read opens, the newest
+/// (#2235): their newest [`REPLIES_SHOWN`] replies go under the post, so a
+/// question asked in a thread before the call is seen.
+const THREADS_OPENED: usize = 3;
+const REPLIES_SHOWN: usize = 2;
+/// How long the threads' one round of reads may take, inside
+/// [`READ_TIMEOUT`]: past it they're left shut and the room is read
+/// without them, so a slow control slows no answer for long (#2112).
+const THREADS_WAIT: Duration = Duration::from_millis(1200);
+
+/// The most of an opened thread's first post and of each reply a read
+/// keeps, in characters: a post and its replies are kept or left out
+/// together, so they share about one [`READ_MAX_TOKENS`].
+const OPENED_POST_MAX: usize = 500;
+const REPLY_MAX: usize = 1000;
 
 /// The notes' sections' budgets in a read: smaller than the pack's, so all
 /// three fit in [`READ_MAX_TOKENS`].
@@ -118,7 +134,7 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "read_thread",
-        description: "A thread's last posts: this call's when no room is given.",
+        description: "A room's last posts and their threads' newest replies: this call's room, before the call too, by default.",
         properties: || {
             json!({
                 "room": { "type": "string", "description": "The room's id, or an issue's or board's (iss_..., brd_...). Default: this call's." },
@@ -469,7 +485,63 @@ impl Talker {
             return Err(Refused::Private(kind));
         }
         let what = if room == self.ask.room { "This call's thread" } else { "Thread" };
-        Ok(thread(Some(&m), now, what, READ_MAX_TOKENS, READ_LINE_MAX).0)
+        if seq.is_some() {
+            return Ok(thread(Some(&m), now, what, READ_MAX_TOKENS, READ_LINE_MAX).0);
+        }
+        Ok(self.room(r, room, m, now, what).await)
+    }
+
+    /// A room's read (#2235): each post with its seq and how many replies
+    /// it has, and under the newest [`THREADS_OPENED`] threads their newest
+    /// replies. Those are read at once, within [`THREADS_WAIT`], and one
+    /// that fails is left shut; how many and how long go in the daemon's log.
+    /// This call's own hand-offs are left out: their answers are said on
+    /// the call, which the talker has.
+    async fn room(&self, r: &dyn Reads, room: &str, m: AgentMessages, now: u64, what: &str) -> String {
+        let mine = talker_via(&self.ask.character);
+        let list: Vec<&ChatMessage> = m
+            .messages
+            .iter()
+            .filter(|p| shown(p) && !(p.via.as_deref() == Some(mine.as_str()) && p.at >= self.joined))
+            .collect();
+        let open: Vec<i64> = list
+            .iter()
+            .rev()
+            .filter(|p| p.thread.as_ref().is_some_and(|t| t.replies > 0))
+            .take(THREADS_OPENED)
+            .map(|p| p.seq)
+            .collect();
+        let t0 = std::time::Instant::now();
+        let round = futures_util::future::join_all(open.iter().map(|&s| posts(r, room, Some(s), REPLIES_SHOWN)));
+        let read = tokio::time::timeout(THREADS_WAIT, round).await.unwrap_or_default();
+        let replies: Vec<(i64, Vec<ChatMessage>)> =
+            open.iter().copied().zip(read).filter_map(|(s, m)| Some((s, m.ok()?.messages))).collect();
+        if !open.is_empty() {
+            tracing::info!(
+                "call talker read_thread: {} of {} thread(s) opened in {} ms",
+                replies.len(),
+                open.len(),
+                t0.elapsed().as_millis()
+            );
+        }
+        let lines = list
+            .iter()
+            .map(|p| {
+                let opened = replies.iter().find(|(s, _)| *s == p.seq).map(|(_, r)| r);
+                let max = if opened.is_some() { OPENED_POST_MAX } else { READ_LINE_MAX };
+                let mut l =
+                    clip(&format!("- {} · {} (seq {}): {}", ago(now, p.at), who(p), p.seq, one_line(&p.text)), max);
+                if let Some(t) = p.thread.as_ref().filter(|t| t.replies > 0) {
+                    let _ = write!(l, " [{} in its thread]", t.replies);
+                }
+                for reply in opened.into_iter().flatten().filter(|p| shown(p)) {
+                    let said = format!("  - reply {} · {}: {}", ago(now, reply.at), who(reply), one_line(&reply.text));
+                    let _ = write!(l, "\n{}", clip(&said, REPLY_MAX));
+                }
+                l
+            })
+            .collect();
+        room_fit(&m, what, lines, READ_MAX_TOKENS).0
     }
 
     /// A Doc by its id, or by its title among the call's board's. Its

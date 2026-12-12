@@ -441,7 +441,7 @@ pub(crate) async fn posts(r: &dyn Reads, room: &str, seq: Option<i64>, want: usi
 
 /// Whether [`thread`] shows `p`: a post with words, never the call's
 /// transcript (the talker has the call's words itself).
-fn shown(p: &ChatMessage) -> bool {
+pub(crate) fn shown(p: &ChatMessage) -> bool {
     p.deleted.is_none() && p.system.is_none() && p.via.as_deref() != Some(TRANSCRIPT_VIA) && !p.text.trim().is_empty()
 }
 
@@ -894,6 +894,18 @@ pub(crate) fn digest(d: Option<&Digest>, zone: &[&str], now: u64, when: &str, bu
 /// each post cut to `line_max` characters.
 pub(crate) fn thread(m: Option<&AgentMessages>, now: u64, what: &str, budget: u32, line_max: usize) -> (String, u32) {
     let Some(m) = m else { return (format!("## {what}\n\nNot read.\n"), 0) };
+    let lines: Vec<String> = m
+        .messages
+        .iter()
+        .filter(|p| shown(p))
+        .map(|p| clip(&format!("- {} · {}: {}", ago(now, p.at), who(p), one_line(&p.text)), line_max))
+        .collect();
+    room_fit(m, what, lines, budget)
+}
+
+/// `lines`, a room's posts as they're shown, under its name, topic and
+/// pins, newest kept.
+pub(crate) fn room_fit(m: &AgentMessages, what: &str, lines: Vec<String>, budget: u32) -> (String, u32) {
     let mut head = format!("## {what} ({})", one_line(&m.room.name));
     if !m.room.topic.trim().is_empty() {
         let _ = write!(head, "\nTopic: {}", clip(&one_line(&m.room.topic), LINE_MAX));
@@ -901,12 +913,6 @@ pub(crate) fn thread(m: Option<&AgentMessages>, now: u64, what: &str, budget: u3
     for p in m.pins.iter().take(3) {
         let _ = write!(head, "\nPinned: {}", clip(&one_line(&p.message.text), LINE_MAX));
     }
-    let lines: Vec<String> = m
-        .messages
-        .iter()
-        .filter(|p| shown(p))
-        .map(|p| clip(&format!("- {} · {}: {}", ago(now, p.at), who(p), one_line(&p.text)), line_max))
-        .collect();
     let lines = if lines.is_empty() { vec!["- No posts yet.".into()] } else { lines };
     fit(&head, lines, budget, Keep::Last)
 }
@@ -1038,7 +1044,7 @@ pub(crate) fn board_docs(b: &BoardView) -> Vec<(&str, &str)> {
 }
 
 /// Who wrote `m`, as people say it.
-fn who(m: &ChatMessage) -> String {
+pub(crate) fn who(m: &ChatMessage) -> String {
     let name = if m.name.trim().is_empty() { "someone" } else { m.name.trim() };
     match &m.agent {
         Some(a) => format!("{name}'s agent on {}", a.machine_name),
