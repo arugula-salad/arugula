@@ -5143,6 +5143,7 @@ def _worker_tests():
         t = worker.talking.Talker({"name": "Chief"}, worker.talking.FakeLlm(), None, said.append)
         t.speaking = asyncio.get_running_loop().create_future()  # mid-sentence
         tr.talker, tr.paused, tr.listening, tr.vad, tr.levels, tr.spoken = t, None, set(), Vad(), {}, {}
+        tr.speaking, tr.later, tr.said = {}, [], []
         aaron = types.SimpleNamespace(metadata='{"kind": "account", "id": "acc_a"}', name="Aaron")
         listening = asyncio.ensure_future(tr.listen(types.SimpleNamespace(sid="TR_1"), aaron))
         await feed(ev(E.START_OF_SPEECH, 0.05), ev(E.INFERENCE_DONE, 0.06), ev(E.INFERENCE_DONE, 0.1))
@@ -5198,6 +5199,76 @@ def _worker_tests():
         await turn(-24.0, 3.0)
         assert await turn(-45.0) == [], "steady: someone else, dropped"
         assert await turn(-30.0) == ["-30"], "theirs, turned away: kept"
+        transcribing.cancel()
+
+        # Aaron and Jake's call of 2026-12-11 (#2220): Jake's voice came
+        # through Aaron's mic too, so each line of his was transcribed on
+        # both tracks and said under both names. Replayed: a line once,
+        # under whoever said it.
+        class Words:
+            async def run(self, f, *a):
+                return f(*a)
+
+            def text(self, pcm, hint, turn=None):
+                return turn["text"]
+
+        J, A = {"kind": "account", "id": "acc_j"}, {"kind": "account", "id": "acc_a"}
+
+        def turn_of(who, text, at, end, sid, db=-25.0):
+            name = "jhgaylor" if who is J else "alecraso"
+            return (who, name, [], at, end, sid, {"level_db": db, "speech_s": (end - at) / 1000, "text": text})
+
+        async def settle(n=20):
+            for _ in range(n):
+                await asyncio.sleep(0)
+
+        def lines():
+            return [(m["item"]["name"], m["item"]["text"]) for m in said if m.get("type") == "item"]
+
+        said.clear()
+        tr.stt, tr.turns, tr.later, tr.said, tr.speaking = Words(), asyncio.Queue(), [], [], {}
+        tr.levels, tr.spoken, tr.paused = {}, {}, None
+        transcribing = asyncio.ensure_future(tr.transcribe())
+        # Jake's turn ends first; Aaron's mic, its echo, 300 ms on.
+        tr.turns.put_nowait(turn_of(J, "Okay, can you hear me now?", 1000, 2600, "TR_J"))
+        tr.turns.put_nowait(turn_of(A, "Okay, can you hear me now?", 1300, 2900, "TR_A", db=-38.0))
+        await settle()
+        assert lines() == [("jhgaylor", "Okay, can you hear me now?")], lines()
+        # The echo's turn ends first (its quiet tail cut): Jake's, still
+        # being said, is waited for, and his is kept.
+        said.clear()
+        tr.speaking["TR_J"] = (J, 5000)
+        tr.turns.put_nowait(turn_of(A, "Does it sound any better?", 5300, 6500, "TR_A", db=-38.0))
+        await settle()
+        assert lines() == [], "Aaron's waits for Jake's"
+        del tr.speaking["TR_J"]
+        tr.turns.put_nowait(turn_of(J, "Does it sound any better?", 5000, 6800, "TR_J"))
+        await asyncio.sleep(worker.TWIN_POLL_S * 2)
+        await settle()
+        assert lines() == [("jhgaylor", "Does it sound any better?")], lines()
+        # Each answering the other is a line each, in order.
+        said.clear()
+        tr.turns.put_nowait(turn_of(A, "Yeah, that's way better.", 8000, 9500, "TR_A"))
+        tr.turns.put_nowait(turn_of(J, "Word.", 9200, 9800, "TR_J"))
+        await settle()
+        assert lines() == [("alecraso", "Yeah, that's way better."), ("jhgaylor", "Word.")], lines()
+        # A copy that comes after its line was said isn't said either.
+        said.clear()
+        tr.turns.put_nowait(turn_of(J, "I'm done. Watermelon.", 12000, 13000, "TR_J"))
+        await settle()
+        tr.turns.put_nowait(turn_of(A, "I'm done, watermelon", 12200, 13300, "TR_A", db=-38.0))
+        await settle()
+        assert lines() == [("jhgaylor", "I'm done. Watermelon.")], lines()
+        # Another person mid-turn holds a line at most `TWIN_WAIT_S`.
+        said.clear()
+        worker.TWIN_WAIT_S, wait = 0.05, worker.TWIN_WAIT_S
+        tr.speaking["TR_A"] = (A, 15100)
+        tr.turns.put_nowait(turn_of(J, "Hold on.", 15000, 16000, "TR_J"))
+        await asyncio.sleep(0.15)
+        await settle()
+        assert lines() == [("jhgaylor", "Hold on.")], lines()
+        worker.TWIN_WAIT_S = wait
+        tr.speaking.clear()
         transcribing.cancel()
 
     asyncio.run(run())
