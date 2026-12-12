@@ -239,7 +239,6 @@ a.k-row-line {
 .k-row[data-sub] .k-row-line {
   flex-wrap: wrap;
 }
-/* A need's summary (Arugula #2226): under the title, its sentence cut, "more below" whole. */
 .k-row-sub {
   display: flex;
   box-sizing: border-box;
@@ -247,15 +246,16 @@ a.k-row-line {
   gap: 6px;
   min-width: 0;
   padding: 0 0 4px 121px;
+  overflow: hidden;
   white-space: nowrap;
 }
 .k-row-sub > :first-child {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Its why and description: whole to the cutoff, then scrolled inside, faded at the foot. */
 .k-need-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   max-height: min(18em, 40dvh);
   overflow-y: auto;
