@@ -128,9 +128,14 @@ test("a personal project's Overview shows its machine's Claude Code history unde
 
 test("a team's project lists no one's conversations", async ({ page }) => {
   seed("ledgerly", "Bump Rails to 7.2", 5);
+  // Nor asks for the project's Cloud workspaces: the Overview has no use for
+  // the old home's list, a 404 where hosted is off (Arugula #2208).
+  const asked: string[] = [];
+  page.on("request", (q) => /\/api\/projects\/[^/]+\/workspaces$/.test(new URL(q.url()).pathname) && asked.push(q.url()));
   await overview(page, TEAM);
   await expect(page.locator("[data-ov-empty]")).toBeVisible();
   await expect(page.locator("[data-ov-your-work]")).toHaveCount(0);
+  expect(asked).toEqual([]);
 });
 
 // Arugula #2135: folded on the Overview, it's folded after a reload and on
