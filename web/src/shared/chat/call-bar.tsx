@@ -19,6 +19,8 @@
 // #2153).
 // A phone that stopped your microphone (its screen locked, Arugula #2222)
 // says so, with Resume; the others' bars say whose paused.
+// A guided session on the call (Arugula #2241) shows under its line, with
+// "Guide…" in its actions to start one (./guided-pane).
 // The call itself is ./call's.
 
 import { useEffect, useState } from "preact/hooks";
@@ -50,6 +52,7 @@ import {
   type CallState,
 } from "./call";
 import { type CallCharacterRow, addControl, onCall, onCallWho, othersPausedWords } from "./call-people.ts";
+import { CallGuided, GuidedStartButton } from "./guided-pane";
 
 /** Rooms whose bar is on screen now: the dock shows only for a call whose
  * room isn't. */
@@ -276,6 +279,7 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           {talking.length ? `${talking.map((p) => (p.me ? "You" : p.name)).join(", ")} talking` : ""}
         </span>
         <span class="chat-call-actions">
+          {on && <GuidedStartButton room={call.room} act={act} />}
           {on && <AddCharacter call={call} act={act} />}
           {on && character && call.transcriber && !call.transcriber.pausedBy && (
             <Button
@@ -372,6 +376,7 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           <span>{call.textOnly}</span>
         </p>
       )}
+      <CallGuided room={call.room} docked={!!open} on={on} />
       {failed && (
         <p class="chat-call-banner" role="alert" data-call-character-failed>
           <span>{failed}</span>

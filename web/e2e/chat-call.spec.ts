@@ -146,9 +146,11 @@ async function person(
   transcribed = true,
   characters?: Characters,
   device: BrowserContextOptions = { viewport: { width: 1440, height: 900 } },
+  guided?: GuidedControl,
 ): Promise<Page> {
   const context = await browser.newContext({ ...device, permissions: ["microphone"] });
   if (characters) await context.exposeFunction("__fxCharacters", characters);
+  if (guided) await context.exposeFunction("__fxGuided", guided.answer);
   await context.exposeFunction("__fxCall", (room: string) => {
     const identity = `account:${account}:${randomBytes(4).toString("hex")}`;
     joins.push(identity);
@@ -162,6 +164,7 @@ async function person(
     return { url, room: lkRoom(room), token, identity, name, expires_at: Date.now() + 600_000, transcribed };
   });
   const page = await context.newPage();
+  guided?.pages.push(page);
   const body = await fixturePage("./chat-page.tsx", { appLast: true });
   await page.route(/\/p\/prj_aaaa0002/, (r) => r.fulfill({ contentType: "text/html", body }));
   await page.goto(`/p/${P}/chat/${GENERAL}`);
@@ -775,3 +778,202 @@ for (const [on, device] of [
     await press(bar(sam).locator("[data-call-leave]"));
   });
 }
+
+/** Control's guided sessions (Arugula #2240, cloud#602's rules, kept
+ * small): one room's, shared by every page on the call, each move told to
+ * them all as `ChatLive::Guided`, as control's stream would. Its project's
+ * Doc holds the script. `talker` moves it as a talker's step word would
+ * (#2242), from no page. */
+class GuidedControl {
+  pages: Page[] = [];
+  s: Record<string, any> | null = null;
+  keys = new Map<string, unknown[]>();
+  posted: Record<string, unknown>[] = [];
+  static STEPS = [
+    { id: "a1", title: "**Download** from arugula.io", see: "It downloads the dmg.", snag_if: "A sign-up wall." },
+    { id: "a2", title: "Install and open the app", see: "One macOS question: Open.", snag_if: "A password prompt.", budget: 120 },
+    { id: "a3", title: "Look at the first window", see: "Your work, newest first.", snag_if: "A sign-in page first." },
+    { id: "a4", title: "Send a prompt", see: "It answers.", snag_if: "Over 2 min from a1." },
+  ];
+
+  answer = async (method: string, path: string, body: any): Promise<[number, unknown]> => {
+    if (path === `/api/projects/${P}/docs`) return [200, { project: P, docs: [{ id: "pdc_kit", project: P, title: "Rehearsal kit", author: "acct_a" }], can_make: true }];
+    if (path === `/api/projects/${P}/docs/pdc_kit`)
+      return [200, { doc: { id: "pdc_kit", project: P, title: "Rehearsal kit", author: "acct_a" }, sections: [{ id: "s1", heading: "Why", intent: "", body: "", rev: 1 }, { id: "s2", heading: "Checklist", intent: "", body: "", rev: 1 }], assets: [] }];
+    const m = /^\/api\/chat\/rooms\/([^/]+)\/guided(?:\/([^/?]+))?(\/moves)?(?:\?after=(\d+))?$/.exec(path);
+    if (!m) return [404, { error: "not here" }];
+    const [, room, id, moves, after] = m;
+    if (method === "POST" && !id) return this.start(room!, body);
+    if (!this.s || (id && id !== this.s.id)) return [404, { error: "this room has never had a guided session" }];
+    if (moves) return this.move(body);
+    return [200, { ...this.s, log: this.s.log.filter((e: { seq: number }) => e.seq > Number(after ?? 0)) }];
+  };
+
+  private start(room: string, body: any): [number, unknown] {
+    this.posted.push(body);
+    if (this.s && !this.s.ended_at) return [409, { error: `${this.s.id} is running`, reason: "guided_running" }];
+    const was = body.continues ? this.s : null;
+    const steps = was ? was.steps.map((x: any) => ({ ...x })) : GuidedControl.STEPS.map((x) => ({ ...x, state: "open" }));
+    const first = steps.find((x: any) => x.state === "open" || x.state === "skipped") ?? steps[0];
+    const now = Date.now();
+    this.s = { id: `gds_${randomBytes(4).toString("hex")}`, room, project: P, title: was?.title ?? "Checklist", steps, current: first.id, started_at: now, runner: { kind: "chief_of_staff", name: "Sam's chief of staff" }, findings: {}, started_by: { kind: "account", id: "acct_a", name: "Sam" }, rev: 1, log: [], ...(was ? { continues: was.id } : {}) };
+    this.entry("started", first.id, "", { kind: "account", id: "acct_a", name: "Sam" });
+    this.tell();
+    return [200, this.s];
+  }
+
+  private entry(kind: string, step: string | undefined, text: string, by: unknown) {
+    const e = { seq: this.s!.log.length + 1, at: Date.now(), step, kind, text, by };
+    this.s!.log.push(e);
+    return e;
+  }
+
+  /** A move, as control's rules make it; its key answered again unchanged. */
+  apply(op: any, by: unknown = { kind: "account", id: "acct_a", name: "Sam" }): unknown[] {
+    const s = this.s!;
+    const out: unknown[] = [];
+    const ids = s.steps.map((x: { id: string }) => x.id);
+    const at = ids.indexOf(s.current);
+    const go = (to: string | undefined) => {
+      s.current = to;
+      if (to) out.push(this.entry("moved", to, "", by));
+    };
+    if (op.op === "go") go(op.step);
+    if (op.op === "next" && (!op.from || op.from === s.current)) go(ids[at + 1]);
+    if (op.op === "back" && (!op.from || op.from === s.current) && at > 0) go(ids[at - 1]);
+    if (op.op === "mark") {
+      const step = op.step ?? s.current;
+      s.steps.find((x: { id: string }) => x.id === step).state = op.state;
+      out.push(this.entry(op.state === "open" ? "reopened" : op.state, step, op.text ?? "", by));
+      if (op.next && step === s.current) go(ids[at + 1]);
+    }
+    if (op.op === "log") out.push(this.entry(op.kind, op.step ?? s.current, op.text, by));
+    if (op.op === "end") {
+      s.ended_at = Date.now();
+      out.push(this.entry("ended", s.current, "", by));
+    }
+    if (out.length) s.rev++;
+    return out;
+  }
+
+  private move(body: any): [number, unknown] {
+    if (this.s!.ended_at) return [409, { error: "this guided session has ended" }];
+    const again = body.key ? this.keys.get(body.key) : undefined;
+    const entries = again ?? this.apply(body);
+    if (body.key && !again) this.keys.set(body.key, entries);
+    if (entries.length && !again) this.tell();
+    return [200, { session: { ...this.s, log: [] }, entries, ...(again ? { again: true } : {}) }];
+  }
+
+  /** `ChatLive::Guided` to every page on the call. */
+  tell() {
+    const ev = { type: "guided", room: this.s!.room, id: this.s!.id, rev: this.s!.rev };
+    for (const page of this.pages) void page.evaluate((ev) => window.__fx.live(ev as never), ev).catch(() => {});
+  }
+
+  /** A talker's step word: a move from no page, told to them all. */
+  talker(op: unknown) {
+    this.apply(op, { kind: "character", id: "chr_1", name: "Chief" });
+    this.tell();
+  }
+}
+
+test("a guided session on the call: one starts it, both see the same step, and a tap or a talker's step word moves it for both, on a desktop and a phone (Arugula #2241)", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const control = new GuidedControl();
+  const sam = await person(browser, "acct_a", "Sam", [], true, undefined, undefined, control);
+  const jake = await person(browser, "acct_b", "Jake", [], true, undefined, PHONE, control);
+  await join(sam);
+  await join(jake);
+  const pane = (page: Page) => bar(page).locator("[data-guided]");
+  const both = async (step: string) => {
+    for (const page of [sam, jake]) await expect(pane(page)).toHaveAttribute("data-guided-step", step);
+  };
+  const state = (page: Page, step: string) => pane(page).locator(`[data-guided-go="${step}"]`);
+  // A finger on the phone.
+  const tap = (l: ReturnType<Page["locator"]>) => l.tap();
+
+  // Sam starts one from the bar: Guide…, the project's Doc, its section.
+  await expect(pane(sam)).toHaveCount(0);
+  await bar(sam).locator("[data-guided-start]").click();
+  await sam.locator('[data-guided-doc="pdc_kit"]').click();
+  await sam.locator('[data-guided-section="s2"]').click();
+  expect(control.posted[0]).toMatchObject({ doc: "pdc_kit", project: P, section: "s2" });
+  await both("a1");
+  // Jake's phone shows it too, told by control's stream, with no Guide… while it runs.
+  await expect(bar(jake).locator("[data-guided-start]")).toHaveCount(0);
+  await expect(pane(sam).locator("[data-guided-do]")).toHaveText("Download from arugula.io");
+  await expect(pane(sam).locator("[data-guided-see]")).toContainText("It downloads the dmg.");
+  await expect(pane(sam).locator("[data-guided-snag-if]")).toContainText("A sign-up wall.");
+  await expect(pane(sam).locator("[data-guided-clock]")).toHaveText(/^\d+:\d\d$/);
+  await expect(pane(jake).locator("[data-guided-where]")).toContainText("Step 1 of 4");
+  // The phone's steps run across, marks and ids, in view.
+  await expect(state(jake, "a4")).toBeVisible();
+
+  // Next on the desktop, Back on the phone: both move.
+  await pane(sam).locator("[data-guided-next]").click();
+  await both("a2");
+  await expect(pane(jake).locator("[data-guided-budget]")).toContainText("of 2:00");
+  await tap(pane(jake).locator("[data-guided-back]"));
+  await both("a1");
+  // The key moves it too: "." is Next.
+  await sam.locator("body").press(".");
+  await both("a2");
+  await sam.locator("body").press(",");
+  await both("a1");
+
+  // Passed with a note, from the phone: marked for both, the note in the log.
+  await pane(jake).locator("[data-guided-note]").fill("It downloads fine");
+  await tap(pane(jake).locator("[data-guided-pass]"));
+  await both("a2");
+  await expect(state(sam, "a1")).toHaveAttribute("data-state", "passed");
+  await expect(pane(sam).locator("[data-guided-log]")).toContainText("Passed: It downloads fine");
+  await expect(pane(jake).locator("[data-guided-note]")).toHaveValue("");
+
+  // A snag stays on its step; a note alone marks nothing.
+  await pane(sam).locator("[data-guided-note]").fill("A password prompt");
+  await pane(sam).locator("[data-guided-snag]").click();
+  await both("a2");
+  await expect(state(jake, "a2")).toHaveAttribute("data-state", "snagged");
+  await pane(sam).locator("[data-guided-note]").fill("took 40 s");
+  await pane(sam).locator("[data-guided-note]").press("Enter");
+  await expect(pane(jake).locator("[data-guided-log]")).toContainText("took 40 s");
+  await expect(state(sam, "a2")).toHaveAttribute("data-state", "snagged");
+
+  // Skipped stays in the list, and the talker's "passed" moves both past the end.
+  await pane(sam).locator("[data-guided-next]").click();
+  await both("a3");
+  await pane(sam).locator("[data-guided-skip]").click();
+  await both("a4");
+  await expect(state(jake, "a3")).toHaveAttribute("data-state", "skipped");
+  await expect(state(sam, "a3")).toHaveAttribute("title", /\(skipped\)$/);
+  control.talker({ op: "mark", state: "passed", next: true });
+  await both("");
+  await expect(pane(sam).locator("[data-guided-log]")).toContainText("Chief");
+
+  // At the end, the skipped step is offered again, and taken from the phone.
+  for (const page of [sam, jake]) await expect(pane(page).locator("[data-guided-left]")).toHaveAttribute("data-guided-left", "1");
+  await tap(pane(jake).locator('[data-guided-again="a3"]'));
+  await both("a3");
+  await pane(sam).locator("[data-guided-pass]").click();
+  await expect(pane(jake).locator("[data-guided-left]")).toContainText("Every step has run");
+  await expect(pane(sam).locator("[data-guided-tally]")).toHaveText("3 passed · 1 snag");
+
+  // Away from the room, the dock still moves it for both.
+  await sam.locator('[data-chat-room="ch_00000002"]').click();
+  const dock = sam.locator(`[data-call-dock="${GENERAL}"] [data-guided]`);
+  await expect(dock.locator("[data-guided-back]")).toBeVisible();
+  await dock.locator("[data-guided-back]").click();
+  await expect(dock).toHaveAttribute("data-guided-step", "a3");
+  await expect(pane(jake)).toHaveAttribute("data-guided-step", "a3");
+  await sam.locator("[data-call-dock] [data-call-open]").click();
+
+  // End session: both see it ended, with its tally, and the one step left to run again.
+  await pane(sam).locator("[data-guided-end]").click();
+  for (const page of [sam, jake]) {
+    await expect(bar(page).locator("[data-guided-ended]")).toContainText("3 passed · 1 snag");
+    await expect(bar(page).locator("[data-guided-start]")).toBeVisible();
+  }
+  await bar(sam).locator("[data-call-leave]").click();
+  await bar(jake).locator("[data-call-leave]").click();
+});

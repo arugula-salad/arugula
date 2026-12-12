@@ -20,7 +20,7 @@ import { platformApi } from "../src/platform/api";
 import { PlatformPage } from "../src/platform/page";
 import { chat } from "../src/shared/chat-store";
 import { localBackend, setSeenBackend } from "../src/shared/seen";
-import type { ChatMentionStatus, ChatMessage, ChatReached, ChatRoom, LayoutChange, PlaceLayout, ProjectBoard } from "../src/shared/proto.gen";
+import type { ChatLive, ChatMentionStatus, ChatMessage, ChatReached, ChatRoom, LayoutChange, PlaceLayout, ProjectBoard } from "../src/shared/proto.gen";
 import { applyHere, blank } from "../src/shared/place-layout";
 import type { ChatTag } from "../src/shared/chat/tags";
 import type { ChiefLive } from "../src/shared/chief-of-staff";
@@ -322,6 +322,11 @@ window.fetch = async (input, init) => {
     return json(sidebar);
   }
   if (path === `/api/projects/${P}/boards`) return json({ project: P, boards: boardList });
+  // A guided session's script (Arugula #2241): the project's Docs, as the spec says.
+  if (window.__fxGuided && path.startsWith(`/api/projects/${P}/docs`)) {
+    const [status, answer] = await window.__fxGuided(method, path + url.search, null);
+    return json(answer, status);
+  }
   const object = /^\/api\/chat\/targets$/.exec(path);
   if (object && method === "POST") {
     const { target } = JSON.parse(String(init!.body)) as { target: string };
@@ -345,6 +350,13 @@ window.fetch = async (input, init) => {
       if (!window.__fxCharacters) return json({ characters: [] });
       const body = init?.body ? JSON.parse(String(init.body)) : null;
       const [status, answer] = await window.__fxCharacters(method, r.id, chars[1] ? decodeURIComponent(chars[1]) : (body?.character ?? null));
+      return json(answer, status);
+    }
+    // A guided session on its call (Arugula #2241): the spec keeps it, out
+    // of the page, so two people's pages share it.
+    if (m[2]?.startsWith("guided")) {
+      if (!window.__fxGuided) return json({ error: "no guided session" }, 404);
+      const [status, answer] = await window.__fxGuided(method, path + url.search, init?.body ? JSON.parse(String(init.body)) : null);
       return json(answer, status);
     }
     const list = (messages[r.id] ??= []);
@@ -436,11 +448,18 @@ window.fetch = async (input, init) => {
   if (path.startsWith("/api/")) return json({ error: "not here" }, 404);
   return new Response("", { status: 404 });
 };
-// No live stream here: the page reads what it's given.
+// No live stream here: the page reads what it's given, and what a spec
+// says control told it (`__fx.live`).
+let stream: { onmessage: ((e: { data: string; lastEventId: string }) => void) | null } | null = null;
 (window as unknown as { EventSource: unknown }).EventSource = class {
+  onmessage = null;
+  constructor() {
+    stream = this;
+  }
   close() {}
   addEventListener() {}
 };
+const live = (ev: ChatLive) => stream?.onmessage?.({ data: JSON.stringify(ev), lastEventId: "" });
 
 declare global {
   interface Window {
@@ -456,11 +475,15 @@ declare global {
       layoutsPosted: { place: string; change: LayoutChange }[];
       /** How the chief of staff stands, as the app's machines would say (Arugula #1880). */
       chief: (live: ChiefLive | undefined) => void;
+      /** Say what control's stream would (Arugula #2241: a guided session moved). */
+      live: (ev: ChatLive) => void;
     };
     /** Control's answer to a room's call (call.spec.ts's, exposed per browser context). */
     __fxCall?: (room: string) => Promise<unknown>;
     /** Control's answer to a call's characters' routes: GET, POST (its key) or DELETE (its key). */
     __fxCharacters?: (method: string, room: string, key: string | null) => Promise<[number, unknown]>;
+    /** Control's answer to a room's guided session routes, and the project's Docs (Arugula #2241). */
+    __fxGuided?: (method: string, path: string, body: unknown) => Promise<[number, unknown]>;
   }
 }
 // The replies to Launch: engineering's post in #agents.
@@ -482,7 +505,7 @@ let chief: ChiefLive | undefined;
 const chiefHeard = new Set<() => void>();
 const api = { ...platformApi, chiefLive: { watch: (fn: () => void) => (chiefHeard.add(fn), () => void chiefHeard.delete(fn)), of: () => chief } };
 const setChief = (live: ChiefLive | undefined) => ((chief = live), chiefHeard.forEach((fn) => fn()));
-window.__fx = { chat, rooms, boards: boardList, replies, posted: [], proposed: [], layouts: {}, layoutsPosted: [], chief: setChief };
+window.__fx = { chat, rooms, boards: boardList, replies, posted: [], proposed: [], layouts: {}, layoutsPosted: [], chief: setChief, live };
 
 setSeenBackend(localBackend());
 applyAppearance();
