@@ -195,9 +195,10 @@ pub const RETIRED: &[(&str, &str)] = &[
     ),
     ("huddles", "Huddles (voice calls on a session) were removed from Arugula"),
     ("live-presence", "Live presence (video on avatars, the People block's calls) was removed from Arugula"),
-    // Graduated (native #203): chat is control's, on where a team's owners
-    // turn it on there; a machine's old threads are no longer brought in.
-    ("chat", "Chat is no longer in Labs: it's on wherever a team's owners turn it on in control (Teams)"),
+    // Graduated (native #203): chat is control's, on unless a person turns
+    // theirs off (Arugula #2191); a machine's old threads are no longer
+    // brought in.
+    ("chat", "Chat is no longer in Labs: it's on for everyone unless they turn it off in Settings › You › Preferences"),
     // Graduated, not removed: every swarm offers its four views now.
     ("swarm-themes", "The swarm's views are no longer in Labs: every swarm offers them under Theme"),
     // Graduated (native #204): Doc blocks, the doc tool and the Docs page.

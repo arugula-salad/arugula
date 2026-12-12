@@ -15,7 +15,7 @@ Studio apps is a Labs feature that's off on this machine: its owner turns it on 
 or, turning on a flag from an older guide:
 
 ```
-chat isn't a flag any more: Chat is no longer in Labs: it's on wherever a team's owners turn it on in control (Teams)
+chat isn't a flag any more: Chat is no longer in Labs: it's on for everyone unless they turn it off in Settings › You › Preferences
 ```
 
 or `… isn't in this build (built without labs)`.

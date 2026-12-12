@@ -4,7 +4,8 @@
 // control's to set, since a device subscribes with its own keys on
 // control's origin, aru-081), what every device is pushed about, drawn in
 // place (./you-push.tsx, Arugula #1310), how loud chat is, words that
-// notify you, and quiet hours. Preferences: Tips and the editor, the
+// notify you, and quiet hours. Preferences: whether you have chat (on
+// unless you turn it off, Arugula #2191), Tips and the editor, the
 // account's (Arugula #1318), and whether this device is lent to agents
 // (its hand runs in the app, shared/lending.ts). How it looks is Look's
 // (`s`, Lift 7), not a section. Sign-in and security, control's dialog drawn
@@ -26,7 +27,7 @@ import { useSubscribe } from "../../shared/ui/hooks";
 import { Section } from "../../shared/ui/settings-section";
 import { session } from "../session";
 import { AgentTokens } from "../settings/agent-tokens";
-import { ChatAlerts } from "../settings/chat-alerts";
+import { ChatAlerts, YourChat } from "../settings/chat-alerts";
 import { ClaudeSettings } from "../settings/claude";
 import { LinkedProducts } from "../settings/linked";
 import { ChatNotifications, QuietHoursSettings } from "../settings/notifications";
@@ -89,9 +90,9 @@ function preferencesSaid(): string {
   return joined(tips, opens);
 }
 
-/** Tips and what Open in editor opens, your account's, so they follow you
- * to every device (shared/seen.ts), and whether this device is lent to
- * agents. How it looks is Look's (`s`), not a section. */
+/** Whether you have chat (Arugula #2191), Tips and what Open in editor
+ * opens, your account's, so they follow you to every device
+ * (shared/seen.ts), and whether this device is lent to agents. How it looks is Look's (`s`), not a section. */
 function Preferences() {
   useSubscribe(subscribeSeen);
   useSubscribe(onLending);
@@ -99,6 +100,7 @@ function Preferences() {
   return (
     <Section id="preferences" title="Preferences" summary={joined(preferencesSaid(), lending() && "lent to agents")} hooks={{ "data-preferences": "" }}>
       <ul class="platform-list settings-rows">
+        <YourChat />
         <li>
           <label class="settings-switch">
             <input type="checkbox" role="switch" class="sw-switch" checked={tipsOn()} data-pref="tips" onChange={(e) => setTips(e.currentTarget.checked)} />

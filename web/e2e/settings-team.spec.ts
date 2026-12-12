@@ -7,7 +7,8 @@
 // Machines lists what control's directory says is the owner's, one of yours
 // opening its settings, and changes them in place the same way. Chat is the
 // team's on or off, its owners' to switch (control's Teams panel doesn't
-// have it). Labs is control's Teams panel's list of flags (Arugula #1118),
+// have it). Yours is in You's Preferences, on unless you turned it off
+// (Arugula #2191). Labs is control's Teams panel's list of flags (Arugula #1118),
 // only with `dev`. No other ↗ rows: a read that fails says so. On #971's
 // fixture page (move-to-project-page.tsx): the platform's answers are this
 // spec's.
@@ -193,6 +194,34 @@ test("Chat: a team's owner turns it on here, and a viewer reads it", async ({ pa
   const theirs = section(page, "team-chat").locator('[data-team-chat-on="tm_2"]');
   await expect(theirs).toBeDisabled();
   await expect(section(page, "team-chat")).toContainText("Its owners turn it on and off");
+});
+
+test("Chat: yours is on until you turn it off, in You's Preferences, and on again unsets it (Arugula #2191)", async ({ page }) => {
+  const sent: unknown[] = [];
+  let account: Record<string, boolean> = { studio: true };
+  await open(page, "/settings/you/preferences", {
+    hub: (p) =>
+      p.route(/\/api\/flags$/, (r) => {
+        if (r.request().method() !== "POST") return json(r, { ...kept(), account });
+        const b = r.request().postDataJSON() as { name: string; on: boolean | null };
+        sent.push(b);
+        account = { studio: true, ...(b.on === null ? {} : { [b.name]: b.on }) };
+        return json(r, { flags: account });
+      }),
+  });
+  const mine = section(page, "preferences").getByRole("switch", { name: "Chat", exact: true });
+  // Never set: on, though no team of yours turned it on.
+  await expect(mine).toBeChecked();
+  await mine.click();
+  await expect(mine).not.toBeChecked();
+  await page.reload();
+  await expect(mine).not.toBeChecked();
+  await mine.click();
+  await expect(mine).toBeChecked();
+  expect(sent).toEqual([
+    { name: "chat", on: false },
+    { name: "chat", on: null },
+  ]);
 });
 
 test("Calls: a team's owner turns calls and transcription on and off and keeps transcripts N days; nobody else sees it (Arugula #1924)", async ({ page }) => {

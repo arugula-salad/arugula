@@ -1,9 +1,11 @@
 // Chat's alerts (#114): the words that notify you in chat as if you were
 // mentioned, a part of Settings › You's Notifications (Arugula #1320);
-// and a team's Chat, in the team's settings (UI audit #168, Arugula #897):
-// whether it has chat, and for its owners whether `@channel` and `@here`
-// and a channel's topic are for owners only. Control keeps them all
-// (`/api/chat/keywords`, `/api/flags`, `/api/chat/teams/{team}/settings`).
+// whether you have chat at all, in You's Preferences (Arugula #2191: on
+// unless you turn it off); and a team's Chat, in the team's settings (UI
+// audit #168, Arugula #897): whether it has chat, and for its owners
+// whether `@channel` and `@here` and a channel's topic are for owners
+// only. Control keeps them all (`/api/chat/keywords`, `/api/flags`,
+// `/api/chat/teams/{team}/settings`).
 
 import { useEffect, useState } from "preact/hooks";
 import { chat } from "../../shared/chat-store";
@@ -136,6 +138,58 @@ function Alerts() {
     >
       <Words words={words} setWords={setWords} />
     </Section>
+  );
+}
+
+/** Your chat (Arugula #2191): on unless you turned it off, everywhere,
+ * personal projects included, and whatever your teams say. Off sets your
+ * account's `chat` flag to false; on unsets it. A row of You's
+ * Preferences. */
+export function YourChat() {
+  useSubscribe((fn) => chat.subscribe(fn));
+  const [on, setOn] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let live = true;
+    hubCall<LabsFlags>("GET", "/api/flags").then(
+      (f) => live && setOn(f.account[CHAT] !== false),
+      () => live && setOn(null),
+    );
+    return () => void (live = false);
+  }, []);
+  // A hub that doesn't keep flags (or didn't answer): no switch to show.
+  if (on === null) return null;
+  const turn = async (to: boolean) => {
+    setBusy(true);
+    setErr("");
+    try {
+      const { flags } = await hubCall<{ flags: Record<string, boolean> }>("POST", "/api/flags", { name: CHAT, on: to ? null : false });
+      setOn(flags[CHAT] !== false);
+      void chat.check();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <li data-your-chat>
+      <label class="settings-switch">
+        <input
+          type="checkbox"
+          role="switch"
+          class="sw-switch"
+          checked={on}
+          disabled={busy}
+          data-pref="chat"
+          onChange={(e) => void turn(e.currentTarget.checked)}
+        />
+        <span>Chat</span>
+      </label>
+      <span class="dim">Channels, direct messages, your staff room, issues' comments and the threads on your machines' panes, in every project</span>
+      {err ? <p class="control-error">{err}</p> : null}
+    </li>
   );
 }
 

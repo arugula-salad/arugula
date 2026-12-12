@@ -17,7 +17,7 @@ does nothing. Live presence and People blocks, video presence
 on arugula.stream, were here until they were removed (2026-11-09,
 DECISIONS.md "Video presence is removed"); a `live-presence` flag left in
 `flags.json` does nothing. Chat was here until it left Labs (native #203, 2026-10-26):
-it's on wherever a team's owners turn it on in control, a `chat` flag left
+it's on for everyone unless they turn it off (Arugula #2191), a `chat` flag left
 in `flags.json` does nothing, and a machine's old threads are no longer
 brought into control. [Threads and chat](#threads-and-chat) still
 describes it below.
@@ -202,10 +202,10 @@ Chat is control's (#978, DECISIONS.md "Chat lives in control, in plain
 text"): a team's channels and DMs, and a thread about each pane and each
 session, held by control so they work with every machine asleep. It isn't
 Labs any more (native #203): no machine has a flag for it. It's on for
-everyone in a team whose owners turned it on (*Chat* under Teams on
-control's page, kept as the team's `chat` beside its Labs flags,
-`POST /api/flags`; an account's own word, set before, still beats its
-teams'); the API is under `/api/chat`
+everyone, personal projects included, unless a person turns theirs off
+(Arugula #2191: *Chat* in Settings › You › Preferences, kept as the
+account's `chat` beside its Labs flags, `POST /api/flags`); a team's
+`chat` doesn't change a person's own. The API is under `/api/chat`
 (`crates/platform-chat/src/chat.rs`, control's platform since M138), and the
 pages read it in
 `web/src/shared/chat-store.ts`, `web/src/shared/chat/rooms.tsx` and
