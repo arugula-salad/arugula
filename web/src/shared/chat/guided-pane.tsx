@@ -18,12 +18,13 @@ import { TextField } from "../kit/field";
 import { useBinding } from "../keys";
 import type { GuidedMove, GuidedSession } from "../proto";
 import { useSubscribe } from "../ui/hooks";
+import { usePlatformApi } from "../platform-api";
 import { openMenu } from "../ui/menu";
 import { chat } from "../chat-store";
 import { ChatMarkdown } from "./chat-markdown";
 import "./threads.css";
 import { guidedOf, moveGuided, startGuided, subscribeGuided, watchGuided } from "./guided";
-import { atEnd, budgetWords, clockOf, clockWords, entryWords, onStepFor, placeOf, plainWords, shownLog, STATE_MARK, stillToRun, tallyWords } from "./guided-words.ts";
+import { atEnd, budgetWords, cardWords, clockOf, clockWords, entryWords, onStepFor, placeOf, plainWords, shownLog, STATE_MARK, stillToRun, tallyWords } from "./guided-words.ts";
 
 /** How many of the log's newest lines the pane shows. */
 const LOG_SHOWN = 5;
@@ -333,12 +334,35 @@ function GuidedLog({ s }: { s: GuidedSession }) {
 function GuidedEnded({ room, s, close }: { room: string; s: GuidedSession; close: () => void }) {
   const left = stillToRun(s).length;
   const [failed, setFailed] = useState("");
+  const nav = usePlatformApi().nav;
+  // Its card (Arugula #2243): everyone reads how many rows wait; its person opens it.
+  const card = s.card;
+  const words = card && cardWords(card);
   return (
     <section class="guided" aria-label={`Guided session ended: ${s.title}`} data-guided={s.id} data-guided-ended>
       <div class="guided-line">
         <strong class="guided-title">{s.title}</strong>
         <span class="guided-where m-meta">
           Ended at {clockWords(clockOf(s, Date.now()))} · {tallyWords(s)}
+          {words && (
+            <span data-guided-card-line={card.state}>
+              {" · "}
+              {card.person === chat.me && card.state === "open" && card.seq ? (
+                <a
+                  href={nav.roomLink(card.room, card.seq)}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    nav.openRoom(card.room, card.seq);
+                  }}
+                  data-guided-card-open={card.ask}
+                >
+                  {words}
+                </a>
+              ) : (
+                words
+              )}
+            </span>
+          )}
         </span>
         <span class="chat-call-actions">
           {left > 0 && (
