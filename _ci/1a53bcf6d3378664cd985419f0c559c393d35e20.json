@@ -3,7 +3,7 @@
   "commit": "1a53bcf6d3378664cd985419f0c559c393d35e20",
   "branch": "main",
   "state": "pending",
-  "at": "2026-12-12T00:22:06Z",
+  "at": "2026-12-12T00:23:22Z",
   "phases": {
     "lint": {
       "verdict": "pending",
@@ -23,9 +23,9 @@
         },
         {
           "name": "suite-changed",
-          "id": 150400848299,
+          "id": 150406559035,
           "conclusion": "success",
-          "url": "https://github.com/arugula-salad/arugula/actions/runs/48903652511/job/150400848299"
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/48905283112/job/150406559035"
         }
       ]
     },
@@ -186,32 +186,32 @@
       ]
     },
     "windows": {
-      "verdict": "pass",
+      "verdict": "pending",
       "build": "newest",
       "runs": [
         {
           "name": "workspace",
-          "id": 150400936777,
-          "conclusion": "success",
-          "url": "https://github.com/arugula-salad/arugula/actions/runs/48903652511/job/150400936777"
+          "id": 150406709544,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/48905283112/job/150406709544"
         },
         {
           "name": "workspace-clippy",
-          "id": 150400936849,
-          "conclusion": "success",
-          "url": "https://github.com/arugula-salad/arugula/actions/runs/48903652511/job/150400936849"
+          "id": 150406709827,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/48905283112/job/150406709827"
         }
       ]
     },
     "windows-desktop": {
-      "verdict": "pass",
+      "verdict": "pending",
       "build": "newest",
       "runs": [
         {
           "name": "desktop",
-          "id": 150406050202,
-          "conclusion": "skipped",
-          "url": "https://github.com/arugula-salad/arugula/actions/runs/48905136282/job/150406050202"
+          "id": 150406572344,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/48905286119/job/150406572344"
         }
       ]
     }
