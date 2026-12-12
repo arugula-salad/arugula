@@ -57,7 +57,7 @@ pub(crate) const KINDS: &[Kind] = &[
     },
     Kind {
         name: "move",
-        description: "Move the room's guided session on: next, back, go (to step), passed, snagged, skipped, reopen (a step, default the current one; with next: true, then the next step), note, question, answer (text, to a step, default the current one) or end. from (on next and back): only if that's the current step, so two of you saying next move it once. recording: the screen is being recorded on this machine (at: when it started, ms since the epoch, default now; path: its file, an absolute path here, when known): once the guided session ends, this machine cuts a clip and a still around each snag and note for its card, finding the file in Movies/Arugula or the screenshot folder when path isn't given.",
+        description: "Move the room's guided session on: next, back, go (to step), passed, snagged, skipped, reopen (a step, default the current one; with next: true, then the next step), note, question, answer (text, to a step, default the current one) or end. from (on next and back): only if that's the current step, so two of you saying next move it once. recording: this machine records the screen (path: the file, absolute; at: its start, ms, default now); at the end it clips each snag and note.",
         schema: schema_for_type::<MoveArgs>,
         flag: None,
     },
