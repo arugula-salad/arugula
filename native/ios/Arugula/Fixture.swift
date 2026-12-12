@@ -8,7 +8,8 @@
 // heading on an iPhone's bar, paged as Home in a team's project, with the
 // bell's count (Arugula #2114); `more` is an iPhone's More sheet over it;
 // `call` is the chief of staff's call bar off and on the call, and Home's
-// talk button (Arugula #2177).
+// talk button (Arugula #2177); `rooms` is Chat's rooms list whose DM's call
+// fills two seconds in, its call alone changing (Arugula #2216).
 
 #if DEBUG
 import SwiftUI
@@ -78,6 +79,7 @@ struct FixtureScreen: View {
             MoreSheet(project: "prj_fixture") { _ in }
         }
         case "call": call
+        case "rooms": FixtureRooms()
         default: screens
         }
     }
@@ -216,6 +218,32 @@ private struct FixtureCall: View {
             await thread.join(room: "room_dm", title: "Dana") { _ in
                 CallTicket(url: "wss://fixture", room: "r2", token: "t", identity: "account:fixture:1", name: "Sam", expires_at: 0, transcribed: false)
             }
+        }
+    }
+}
+
+/// Chat's rows, then the same rooms again with only the DM's call changed:
+/// its row says so, as a room event's list does (Arugula #2216).
+private struct FixtureRooms: View {
+    @State private var rooms = Self.rooms(call: #"{"people":[]}"#)
+
+    static func rooms(call: String) -> [ChatRoom] {
+        let json = #"{"rooms":[{"id":"room_gen","kind":"channel","name":"general","last":2,"unread":0,"mentions":0,"archived":false,"writable":true,"call":{"people":[]}},{"id":"room_dm","kind":"dm","name":"Dana","last":1,"unread":0,"mentions":0,"archived":false,"writable":true,"call":"# + call + #"}]}"#
+        return (try? JSONDecoder().decode(ChatRooms.self, from: Data(json.utf8)).rooms) ?? []
+    }
+
+    var body: some View {
+        List {
+            ForEach(rooms) { RoomRow(room: $0, open: false) }
+            ForEach(rooms.map { ("who-\($0.id)", $0.call?.who ?? "\($0.title): nobody on a call") }, id: \.0) { line in
+                Text(line.1).font(Face.ui(13)).foregroundStyle(Palette.dim).voidRow()
+            }
+        }
+        .voidList()
+        .background(Palette.void)
+        .task {
+            try? await Task.sleep(for: .seconds(2))
+            rooms = Self.rooms(call: #"{"people":["acc_dana","acc_sam"],"names":["Dana","Sam"]}"#)
         }
     }
 }

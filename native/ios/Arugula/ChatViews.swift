@@ -13,7 +13,11 @@ struct ChatRoomsView: View {
     @ObservedObject var live: LiveChat
     @EnvironmentObject private var scope: Scope
     @ObservedObject private var push = PushCenter.shared
-    @State private var picked: ChatRoom?
+    /// The room open beside the list, by its id: a room the list reads
+    /// again with new counts or a call is still the one picked.
+    @State private var picked: String?
+    /// That room as it was when picked; its view follows it from there.
+    @State private var pickedRoom: ChatRoom?
     @State private var columns = NavigationSplitViewVisibility.all
     @Environment(\.scenePhase) private var phase
 
@@ -30,42 +34,49 @@ struct ChatRoomsView: View {
                 let dms = rooms.filter { $0.kind == "dm" }
                 List(selection: $picked) {
                     if !channels.isEmpty {
-                        Section { ForEach(channels) { RoomRow(room: $0, open: $0 == picked) } } header: { Caps("Channels") }
+                        Section { ForEach(channels) { RoomRow(room: $0, open: $0.id == picked) } } header: { Caps("Channels") }
                     }
                     if !dms.isEmpty {
-                        Section { ForEach(dms) { RoomRow(room: $0, open: $0 == picked) } } header: { Caps("Direct messages") }
+                        Section { ForEach(dms) { RoomRow(room: $0, open: $0.id == picked) } } header: { Caps("Direct messages") }
                     }
                 }
                 .voidList()
                 .overlay { if rooms.isEmpty { Caps("No rooms yet") } }
+                .onChange(of: picked, initial: true) { _, id in
+                    if pickedRoom?.id != id { pickedRoom = r.rooms.first { $0.id == id } }
+                }
             }
             .id(project)
             .tabHeading("Chat")
             .background(Palette.void)
         } detail: {
             NavigationStack {
-                if let picked {
-                    ChatRoomView(control: control, room: picked, live: live)
+                if let pickedRoom, pickedRoom.id == picked {
+                    ChatRoomView(control: control, room: pickedRoom, live: live)
                 } else {
                     Empty(text: "Pick a room", symbol: "bubble.left.and.bubble.right")
                 }
             }
-            .id(picked?.id)
+            .id(picked)
         }
         .navigationSplitViewStyle(.balanced)
-        .onChange(of: scope.current?.id) { _, _ in picked = nil }
+        .onChange(of: scope.current?.id) { _, _ in picked = nil; pickedRoom = nil }
         // A notification from a room (#1260): that room.
         .onChange(of: push.route, initial: true) { _, route in
             guard case .room(let id)? = route else { return }
             push.route = nil
             // The room kept from the last list opens at once; else it waits for the list.
             if let room = control.keptRooms(project: scope.current?.id)?.rooms.first(where: { $0.id == id }) {
-                picked = room
+                pickedRoom = room
+                picked = room.id
                 return
             }
             Task {
                 let rooms = try? await control.rooms(project: scope.current?.id)
-                if let room = rooms?.rooms.first(where: { $0.id == id }) { picked = room }
+                if let room = rooms?.rooms.first(where: { $0.id == id }) {
+                    pickedRoom = room
+                    picked = room.id
+                }
             }
         }
         .task { live.start() }
@@ -106,7 +117,7 @@ struct RoomRow: View {
     let open: Bool
 
     var body: some View {
-        NavigationLink(value: room) {
+        NavigationLink(value: room.id) {
             HStack(spacing: 8) {
                 if room.kind == "channel" {
                     Text("#").font(Face.mono(15, "Bold")).foregroundStyle(Palette.dim).frame(width: 20)
@@ -118,6 +129,17 @@ struct RoomRow: View {
                     .foregroundStyle(room.unread > 0 && !open ? Palette.fg : Palette.subtle)
                     .lineLimit(1)
                 Spacer()
+                // A call going on in it (Arugula #2216): who's on, by count.
+                if let call = room.call, call.on > 0 {
+                    HStack(spacing: 2) {
+                        Image(systemName: "phone.fill").font(.system(size: 10, weight: .bold))
+                        Text(verbatim: "\(call.on)").font(Face.mono(11, "Bold"))
+                    }
+                    .foregroundStyle(Palette.ok)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(call.who ?? "On a call")
+                    .accessibilityIdentifier("room-call-on-\(room.id)")
+                }
                 if room.unread > 0 && !open {
                     Text(verbatim: "\(room.unread)")
                         .font(Face.mono(11, "Bold"))
@@ -152,14 +174,33 @@ struct ChatRoomView: View {
     @State private var problem: String?
     @State private var sending = false
     @ObservedObject private var call = ChiefCall.shared
+    /// The room as the list says it now, read again on each room event
+    /// (Arugula #2216): who's on its call moves while it's open.
+    @State private var fresh: ChatRoom?
+
+    private var current: ChatRoom { fresh ?? room }
 
     /// The room's 📞 (Arugula #2228): where control offers a call, and not
     /// in a staff room, whose own bar holds the chief of staff's.
-    private var calls: Bool { room.call != nil && !room.isStaff && thread == nil }
+    private var calls: Bool { current.call != nil && !room.isStaff && thread == nil }
 
     var body: some View {
         VStack(spacing: 0) {
             if let heading { heading }
+            // A call going on here that you're not on (Arugula #2216): who's
+            // on it, under the head; the toolbar's 📞 joins it.
+            if calls, call.roomID != room.id || !call.isOn, let who = current.call?.who {
+                HStack(spacing: 6) {
+                    Image(systemName: "phone.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.ok)
+                    Text(who).font(Face.ui(13)).foregroundStyle(Palette.fg).lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 6)
+                .background(Palette.surface)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("room-call-who")
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     let shown = messages.filter { $0.deleted == nil }
@@ -225,6 +266,7 @@ struct ChatRoomView: View {
             }
         }
         .onChange(of: live.changed[room.id]) { _, _ in Task { await load() } }
+        .onChange(of: live.rooms) { _, _ in Task { await reread() } }
         .onChange(of: live.epoch) { _, _ in Task { await load() } }
         // An ask's board changed (answered anywhere): its cards read again.
         .onChange(of: live.objects) { old, now in
@@ -240,7 +282,7 @@ struct ChatRoomView: View {
         .toolbar {
             if calls {
                 ToolbarItem(placement: .topBarTrailing) {
-                    RoomCallButton(control: control, room: room, call: call)
+                    RoomCallButton(control: control, room: current, call: call)
                 }
             }
             // Whether the room is live: the stream is up, or it's coming back.
@@ -284,6 +326,15 @@ struct ChatRoomView: View {
         } catch {
             problem = describe(error)
         }
+    }
+
+    /// The room again, as the rooms list has it now: its call's people.
+    private func reread() async {
+        guard room.call != nil || fresh?.call != nil,
+              let data = try? await control.call("GET", "/api/chat"),
+              let now = try? JSONDecoder().decode(ChatRooms.self, from: data).rooms.first(where: { $0.id == room.id })
+        else { return }
+        if now != current { fresh = now }
     }
 
     /// The asks the messages link to, as control unfurls them.

@@ -38,7 +38,7 @@ struct IssueList: Decodable { var issues: [Issue] }
 struct Board: Decodable, Identifiable, Hashable {
     struct Progress: Decodable { var done: Int?; var review: Int?; var doing: Int?; var total: Int? }
     /// The session that leads it: a post on its thread reaches it.
-    struct Lead: Decodable { var machine: String; var machine_name: String?; var session: String }
+    struct Lead: Decodable, Equatable { var machine: String; var machine_name: String?; var session: String }
     var id: String
     var title: String
     var goal: String?
@@ -169,7 +169,7 @@ struct ChatRoom: Decodable, Identifiable, Hashable {
     /// Its voice call as the reader sees it (`ChatRoomCall`): there when
     /// the reader may start or join one, so the room shows its 📞 only then.
     var call: Call?
-    struct Person: Decodable { var name: String }
+    struct Person: Decodable, Equatable { var name: String }
     struct Call: Decodable, Equatable {
         /// Who's on it now, by account; empty when nobody is.
         var people: [String]
@@ -178,8 +178,26 @@ struct ChatRoom: Decodable, Identifiable, Hashable {
         var names: [String]?
         /// How many are on it, people and characters.
         var on: Int { people.count + (characters?.count ?? 0) }
+        /// Who's on it, in words, as the web's room head says it (Arugula
+        /// #2216); none when nobody is.
+        var who: String? {
+            guard on > 0 else { return nil }
+            let named = (names ?? []).filter { !$0.isEmpty }
+            guard !named.isEmpty else { return on == 1 ? "On a call: 1 person" : "On a call: \(on) people" }
+            let shown = named.prefix(3).joined(separator: ", ")
+            return on > 3 ? "On a call: \(shown) and \(on - 3) more" : "On a call: \(shown)"
+        }
     }
-    static func == (a: ChatRoom, b: ChatRoom) -> Bool { a.id == b.id }
+    /// The same room as the list says it now: what it shows (its counts, its
+    /// call), not only its id, so a row or a room redraws when one changes
+    /// (Arugula #2216). Its hash stays its id's.
+    static func == (a: ChatRoom, b: ChatRoom) -> Bool {
+        a.id == b.id && a.kind == b.kind && a.name == b.name && a.last == b.last && a.unread == b.unread
+            && a.mentions == b.mentions && a.archived == b.archived && a.writable == b.writable && a.team == b.team
+            && a.with == b.with && a.others == b.others && a.project == b.project && a.staff == b.staff
+            && a.lead == b.lead && a.target == b.target && a.level == b.level && a.wants == b.wants
+            && a.muted == b.muted && a.call == b.call
+    }
 
     var isStaff: Bool { staff == true }
 
