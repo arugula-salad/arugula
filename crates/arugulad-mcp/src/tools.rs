@@ -3756,7 +3756,8 @@ impl ToolCall<'_, '_> {
             return Err("give the agent a prompt".into());
         }
         if a.board.as_deref().is_some_and(|b| !b.trim().is_empty()) {
-            return self.start_for_board(a).await;
+            // Boxed, as the start it makes is (Arugula #2232).
+            return Box::pin(self.start_for_board(a)).await;
         }
         if a.to.is_some() {
             return Err("to is for a start for a board: give board too".into());
@@ -4455,7 +4456,7 @@ impl ToolCall<'_, '_> {
             let (text, started) = session_started(s, &ask_board, ask_issue.as_deref().unwrap_or_default());
             return done(text, started);
         }
-        let started = arugulad_base::ladder::start(self.app, ask).await?;
+        let started = Box::pin(arugulad_base::ladder::start(self.app, ask)).await?;
         // Opened here, it's this caller's: it reads and closes what it
         // started, in whatever tab (Arugula #1474). Another machine's block
         // isn't a pane here.

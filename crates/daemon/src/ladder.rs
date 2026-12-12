@@ -323,7 +323,11 @@ async fn send(
     };
     let Some(m) = target else {
         let claims = app.control.check_start_ticket(&start.ticket).await.map_err(|why| format!("the ticket: {why}"))?;
-        return start_here(app, claims, start, here, app.hosts.name(), cwd.as_deref()).await.map_err(|(_, why)| why);
+        // Boxed: a start here is a big future, and a debug build's worker
+        // stack overflowed on it inline (Arugula #2232).
+        return Box::pin(start_here(app, claims, start, here, app.hosts.name(), cwd.as_deref()))
+            .await
+            .map_err(|(_, why)| why);
     };
     let body = serde_json::to_value(&start).map_err(|e| e.to_string())?;
     let (status, bytes) = crate::peer::request(&app.control, &m, "POST", START_PATH, Some(&body), &[])
@@ -374,7 +378,7 @@ pub async fn start_post(
         Some(_) => machine_name(&app, &from).await.unwrap_or(from_name),
         None => from_name,
     };
-    match start_here(&app, claims, s, &from, &name, None).await {
+    match Box::pin(start_here(&app, claims, s, &from, &name, None)).await {
         Ok(started) => Json(started).into_response(),
         Err((status, why)) => refuse(status, why),
     }
