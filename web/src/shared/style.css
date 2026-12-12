@@ -7508,18 +7508,41 @@ button.thread-quote:hover {
   vertical-align: -2px;
 }
 
-.chat-resize {
+/* A split's divider (./ui/list-page, chat's): wide enough to grab, a line only when it's asked for. */
+.list-handle {
   position: absolute;
   top: 0;
-  right: -3px;
   bottom: 0;
-  width: 6px;
+  left: min(var(--list-w), calc(100% - 380px));
+  z-index: 3;
+  width: 24px;
+  margin-left: -12px;
   cursor: col-resize;
-  z-index: 1;
+  outline: 0;
+  touch-action: none;
 }
 
-.chat-resize:hover {
-  background: color-mix(in srgb, var(--accent-fill) 40%, transparent);
+.list-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 11px;
+  width: 1px;
+  transition: background 0.12s;
+}
+
+.list-handle:is(:hover, :focus-visible, .dragging)::after {
+  background: var(--accent-fill);
+  box-shadow: 0 0 8px var(--accent);
+}
+
+/* Chat's: the rooms' on their right edge, a thread's (./chat/thread-width) on its left. */
+.list-handle.chat-resize {
+  left: 100%;
+}
+.list-handle.chat-thread-handle {
+  left: 0;
 }
 
 .chat.phone {

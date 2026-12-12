@@ -80,6 +80,7 @@
    win over .chat-details whichever stylesheet a page loads first. */
 .chat-details.chat-thread-panel {
   width: 400px;
+  position: relative;
   min-height: 0;
   /* Narrow: smaller pictures, as the pane drawer's. */
   --msg-gutter: 28px;
