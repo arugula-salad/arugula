@@ -1,6 +1,7 @@
 // The third-party notices the app carries (Arugula #2193), read from the
 // files scripts/native-notices writes into Arugula/Notices: the Rust core's
-// crates, the Swift packages and the fonts. Nothing here draws, so
+// crates, the Swift packages, what LiveKit's WebRTC and RustLiveKitFFI
+// binaries build in (#2195) and the fonts. Nothing here draws, so
 // PushTests/run.sh checks it with swiftc; Notices.swift shows them.
 
 import Foundation
@@ -17,7 +18,7 @@ struct Notice: Identifiable, Hashable {
 
 enum NoticesRead {
     /// The files, as the bundle has them (Xcode copies Arugula/Notices' to its top).
-    static let files = ["notices-core", "notices-swift", "notices-fonts"]
+    static let files = ["notices-core", "notices-swift", "notices-swift-bundled", "notices-fonts"]
 
     /// Every file's notices, by name.
     static func load(_ bundle: Bundle = .main) -> [Notice] {

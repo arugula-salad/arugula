@@ -3,8 +3,8 @@
 app links and bundles, with each one's licence text, in files the app shows
 under Acknowledgements.
 
-  scripts/native-notices [core|swift|gradle|fonts ...]   regenerate (all by default)
-  scripts/native-notices check                           fail when one is stale
+  scripts/native-notices [core|swift|swift-bundled|gradle|fonts ...]   regenerate (all by default)
+  scripts/native-notices check                                         fail when one is stale
 
 Each part is its own file, so a part is regenerated with only its own tools:
   core    native/core's crates, by cargo-about (0.9.2, as scripts/notices):
@@ -16,6 +16,14 @@ Each part is its own file, so a part is regenerated with only its own tools:
           from inside its downloaded artifact (WebRTC's and RustLiveKitFFI's
           xcframeworks carry their own). A Mac with Xcode: it resolves the
           packages into native/ios/build/SourcePackages first.
+  swift-bundled  what LiveKit's two prebuilt binaries compile in (#2195):
+          WebRTC's third-party libraries in LiveKitWebRTC (those its iPhone
+          dSYM has compile units from, with the licence files WebRTC's
+          generate_licenses.py names, at the revisions WebRTC's DEPS pins),
+          and RustLiveKitFFI's crates (cargo-about over livekit/rust-sdks'
+          livekit-ffi at the commit the release was built from). A Mac with
+          Xcode and cargo-about, and the network. Its inputs are only the
+          two pins, so bumping either makes it stale.
   gradle  the Android app's release runtime dependencies, by the
           AboutLibraries Gradle plugin's export (POM licences, SPDX texts).
           Needs the Android toolchain (native/android/setup.sh) and Java 21.
@@ -37,7 +45,7 @@ The files' shape, which the apps parse (Notices.swift, Notices.kt):
   ...
       <the licence's text, each line indented four spaces>
 """
-import glob, hashlib, json, os, re, shutil, subprocess, sys, urllib.request
+import ast, base64, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.request
 
 root = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 core_dir = os.path.join(root, "native/core")
@@ -83,6 +91,11 @@ def inputs(part):
         parts = [(p, read(p)) for p in CORE]
     elif part == "swift":
         parts = [("Package.resolved", read(os.path.relpath(resolved, root)))]
+    elif part == "swift-bundled":
+        # Only LiveKit's two binaries' pins: a bump of either changes what
+        # they build in.
+        pins = (json.loads(read(os.path.relpath(resolved, root)) or "{}")).get("pins", [])
+        parts = [(p["identity"], json.dumps(p, sort_keys=True)) for p in pins if p.get("identity") in BUNDLED]
     elif part == "gradle":
         parts = [(p, read(p)) for p in ["native/android/build.gradle.kts", "native/android/settings.gradle.kts", "native/android/core/build.gradle.kts"]]
         app = read("native/android/app/build.gradle.kts")
@@ -97,15 +110,20 @@ def inputs(part):
     return h.hexdigest()
 
 
+# LiveKit's prebuilt binaries, whose insides swift-bundled lists.
+BUNDLED = ["livekit-ffi-xcframework", "webrtc-xcframework"]
+
+
 # The files, by part: where each goes and its title.
 FILES = {
     "core-ios": ([os.path.join(ios_out, "notices-core.txt")], "Arugula for iPhone: the Rust core's crates (native/core)"),
     "swift": ([os.path.join(ios_out, "notices-swift.txt")], "Arugula for iPhone: Swift packages (Package.resolved)"),
+    "swift-bundled": ([os.path.join(ios_out, "notices-swift-bundled.txt")], "Arugula for iPhone: what LiveKit's WebRTC and RustLiveKitFFI build in"),
     "fonts": ([os.path.join(ios_out, "notices-fonts.txt"), os.path.join(android_out, "notices-fonts.txt")], "Arugula's fonts, fetched into both apps' builds"),
     "core-android": ([os.path.join(android_out, "notices-core.txt")], "Arugula for Android: the Rust core's crates (native/core)"),
     "gradle": ([os.path.join(android_out, "notices-gradle.txt")], "Arugula for Android: Gradle runtime dependencies"),
 }
-PARTS = {"core": ["core-ios", "core-android"], "swift": ["swift"], "gradle": ["gradle"], "fonts": ["fonts"]}
+PARTS = {"core": ["core-ios", "core-android"], "swift": ["swift"], "swift-bundled": ["swift-bundled"], "gradle": ["gradle"], "fonts": ["fonts"]}
 
 
 def clean(text):
@@ -229,10 +247,9 @@ def licence_name(text):
     return "Licence"
 
 
-def swift():
-    if not os.path.exists(resolved):
-        render("swift", [])
-        return
+def resolve_swift():
+    """Package.resolved's pins, resolved by SwiftPM into native/ios/build/
+    SourcePackages: (pins, that directory)."""
     pins = json.load(open(resolved))["pins"]
     packages = os.path.join(ios_dir, "build/SourcePackages")
 
@@ -254,6 +271,14 @@ def swift():
             "-clonedSourcePackagesDirPath", packages, "-onlyUsePackageVersionsFromResolvedFile"], cwd=ios_dir)
         if not checked_out():
             sys.exit("native-notices: SwiftPM's checkouts don't match Package.resolved")
+    return pins, packages
+
+
+def swift():
+    if not os.path.exists(resolved):
+        render("swift", [])
+        return
+    pins, packages = resolve_swift()
     entries = []
     for p in pins:
         state = p["state"]
@@ -283,8 +308,193 @@ def swift():
     render("swift", entries)
 
 
+def fetch(url):
+    req = urllib.request.Request(url)
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token and url.startswith("https://api.github.com/"):
+        req.add_header("Authorization", f"Bearer {token}")
+    return urllib.request.urlopen(req, timeout=120).read().decode("utf-8", errors="replace")
+
+
+def built_by(repo, version, source):
+    """The commit of `source` a LiveKit xcframework release was built from:
+    its release's notes say `Built by [source@abc1234](…/commit/<sha>)`."""
+    body = json.loads(fetch(f"https://api.github.com/repos/{repo}/releases/tags/{version}")).get("body") or ""
+    m = re.search(rf"github\.com/{re.escape(source)}/commit/([0-9a-f]{{40}})", body)
+    if not m:
+        sys.exit(f"native-notices: {repo} {version}'s release doesn't say which {source} commit built it")
+    return m.group(1)
+
+
+def pin(pins, identity):
+    for p in pins:
+        if p["identity"] == identity:
+            return p
+    sys.exit(f"native-notices: Package.resolved has no {identity}")
+
+
+# What WebRTC's generator (tools_webrtc/libs/generate_licenses.py) has no
+# entry for but the iPhone's binary builds in: libraries inside libraries.
+WEBRTC_EXTRA_LICENCES = {
+    "vector": ["third_party/libaom/source/libaom/third_party/vector/LICENSE"],
+    "boringssl": ["third_party/boringssl/src/LICENSE", "third_party/boringssl/src/third_party/fiat/LICENSE"],
+}
+
+
+def webrtc_entries(pins, packages):
+    """The third-party code inside LiveKitWebRTC.xcframework, which carries
+    only WebRTC's own LICENSE. Which libraries the iPhone's slice links comes
+    from its dSYM: the source file of every compile unit, so what was
+    actually built in. Each library's licence files are what WebRTC's own
+    generator names, at the WebRTC commit LiveKit's webrtc-build built, and
+    the texts come from the repositories WebRTC's DEPS pins."""
+    p = pin(pins, "webrtc-xcframework")
+    version = p["state"]["version"]
+    build = built_by("livekit/webrtc-xcframework", version, "webrtc-sdk/webrtc-build")
+    commit = re.search(r"^WEBRTC_COMMIT=(\w+)$", fetch(f"https://raw.githubusercontent.com/webrtc-sdk/webrtc-build/{build}/VERSION"), re.M).group(1)
+    raw = f"https://raw.githubusercontent.com/webrtc-sdk/webrtc/{commit}"
+
+    # WebRTC's own mapping of library to licence files, read from the script.
+    tree = ast.parse(fetch(f"{raw}/tools_webrtc/libs/generate_licenses.py"))
+    licences = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "LIB_TO_LICENSES_DICT")
+    licences.update(WEBRTC_EXTRA_LICENCES)
+
+    # DEPS: where each directory under src/ comes from, and at what revision.
+    # Read twice: its `vars` first, for the `Var()`s in its `deps`.
+    deps_text = fetch(f"{raw}/DEPS")
+    scope = {"Var": lambda k: "", "Str": str}
+    exec(deps_text, scope)
+    deps_vars = scope["vars"]
+    scope = {"Var": lambda k: deps_vars[k], "Str": str}
+    exec(deps_text, scope)
+    repos = {}
+    for path, dep in scope["deps"].items():
+        url = dep if isinstance(dep, str) else dep.get("url")
+        if isinstance(url, str) and "@" in url and path.startswith("src/"):
+            repos[path[4:]] = url.rsplit("@", 1)
+
+    def source(path):
+        """A file under WebRTC's src/ as its repository has it: the
+        deepest DEPS directory holding it, or WebRTC's own."""
+        best = max((d for d in repos if path.startswith(d + "/")), key=len, default=None)
+        if best is None:
+            return f"{raw}/{path}", f"https://github.com/webrtc-sdk/webrtc/tree/{commit}"
+        url, rev = repos[best]
+        rest = path[len(best) + 1:]
+        if not re.match(r"https://[\w-]+\.googlesource\.com/", url):
+            sys.exit(f"native-notices: {best} comes from {url}, which native-notices can't read a file from")
+        return f"{url.removesuffix('.git')}/+/{rev}/{rest}?format=TEXT", f"{url.removesuffix('.git')}/+/{rev}"
+
+    def text(path):
+        url, _ = source(path)
+        body = fetch(url)
+        if "?format=TEXT" in url:
+            body = base64.b64decode(body).decode("utf-8", errors="replace")
+        return body
+
+    # The libraries the iPhone's slice builds in.
+    dsym = glob.glob(os.path.join(packages, "artifacts", "webrtc-xcframework", "*", "*.xcframework", "ios-arm64", "dSYMs", "*.dSYM", "Contents", "Resources", "DWARF", "*"))
+    if not dsym:
+        sys.exit("native-notices: no dSYM for LiveKitWebRTC's ios-arm64 slice in SwiftPM's artifacts")
+    units = sh(["xcrun", "dwarfdump", "--debug-info", "--recurse-depth=0", dsym[0]])
+    libs = set()
+    for name in re.findall(r'DW_TAG_compile_unit.*?DW_AT_name\s+\("([^"]+)"\)', units, re.S):
+        m = re.match(r"^.*/third_party/([\w\-+]+).*$", "/" + name)
+        if m:
+            libs.add(m.group(1))
+    missing = sorted(libs - set(licences))
+    if missing:
+        sys.exit(f"native-notices: WebRTC builds in {', '.join(missing)}, which has no licence file named: add it to WEBRTC_EXTRA_LICENCES")
+    entries = []
+    for lib in sorted(libs):
+        files = licences[lib]
+        if not files:
+            continue
+        # The library's directory: third_party/<lib> wherever it sits.
+        first = files[0]
+        lib_dir = first[: first.index(f"third_party/{lib}") + len(f"third_party/{lib}")]
+        # Its version: README.chromium's when it's one, else the revision
+        # it's pinned at (WebRTC's own commit, for WebRTC's own third_party).
+        home = source(first)[1]
+        version, url, spdx = "", home, ""
+        try:
+            readme = text(f"{lib_dir}/README.chromium")
+            field = lambda k: (re.search(rf"^{k}:[ \t]*(.+)$", readme, re.M) or [None, ""])[1].strip()
+            version, url, spdx = field("Version"), field("URL").split(" ")[0] or home, field("License")
+            if not re.fullmatch(r"v?\d[\w.\-]*", version) and re.fullmatch(r"[0-9a-f]{12,40}", field("Revision")):
+                version = field("Revision")[:12]
+        except urllib.error.HTTPError:
+            pass
+        if not re.fullmatch(r"v?\d[\w.\-]*", version):
+            version = home.rsplit("/", 1)[1][:12] if "/+/" in home else commit[:12]
+        body = "\n\n".join(text(f) for f in files)
+        name = licence_name(body)
+        if name == "Licence" and spdx:
+            name = spdx
+        entries.append((f"{lib} (in LiveKitWebRTC)", version, url, name, body))
+    return entries
+
+
+def livekit_ffi_entries(pins):
+    """The crates inside RustLiveKitFFI.xcframework, which carries no licence
+    of its own: cargo-about over livekit/rust-sdks' livekit-ffi at the commit
+    LiveKit built the pinned release from, with the features its Swift
+    package builds (Cargo.toml's platform-features `swift`), for
+    aarch64-apple-ios."""
+    import tomllib  # Python 3.11's; `check` runs on older ones
+    p = pin(pins, "livekit-ffi-xcframework")
+    commit = built_by("livekit/livekit-ffi-xcframework", p["state"]["version"], "livekit/rust-sdks")
+    work = tempfile.mkdtemp(prefix="native-notices-")
+    try:
+        src = os.path.join(work, "rust-sdks")
+        sh(["git", "init", "-q", src])
+        sh(["git", "fetch", "-q", "--depth", "1", "https://github.com/livekit/rust-sdks", commit], cwd=src)
+        sh(["git", "checkout", "-q", "FETCH_HEAD"], cwd=src)
+        ffi = os.path.join(src, "livekit-ffi")
+        features = tomllib.load(open(os.path.join(ffi, "Cargo.toml"), "rb"))["package"]["metadata"]["platform-features"]["swift"]
+        args = (["--no-default-features"] if features.get("no-default-features") else []) + ["--features", ",".join(features["features"])]
+        # native/core's accepted licences, and MPL-2.0: UniFFI's runtime,
+        # which every UniFFI library links.
+        about = tomllib.load(open(os.path.join(core_dir, "about.toml"), "rb"))
+        accepted = about["accepted"] + ["MPL-2.0"]
+        config = os.path.join(work, "about.toml")
+        with open(config, "w") as f:
+            f.write("accepted = [" + ", ".join(json.dumps(a) for a in accepted) + "]\n")
+            f.write("ignore-build-dependencies = true\nignore-dev-dependencies = true\n")
+        data = json.loads(sh(["cargo", "about", "generate", "-c", config, "--format", "json", "--locked", "--target", "aarch64-apple-ios"] + args, cwd=ffi))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    entries = []
+    for lic in data["licenses"]:
+        text = lic["text"]
+        # MPL-2.0 §3.2: a binary's recipients are told where the covered
+        # files' source is. Each crate's, at the version built in.
+        if lic.get("id", "").startswith("MPL") or "Mozilla Public License" in lic["name"]:
+            text += "\n\nThe source code of the files covered by this licence, as built into RustLiveKitFFI:\n\n"
+            text += "\n".join(f"  {u['crate']['name']} {u['crate']['version']}: https://docs.rs/crate/{u['crate']['name']}/{u['crate']['version']}/source/"
+                              for u in sorted(lic["used_by"], key=lambda u: (u["crate"]["name"], u["crate"]["version"])))
+        for used in lic["used_by"]:
+            c = used["crate"]
+            url = c.get("repository") or f"https://crates.io/crates/{c['name']}"
+            entries.append((f"{c['name']} (in RustLiveKitFFI)", c["version"], url, lic["name"], text))
+    return entries
+
+
+def swift_bundled():
+    """What LiveKit's two prebuilt binaries compile in (Arugula #2195): the
+    swift part lists only the licence each artifact carries."""
+    try:
+        sh(["cargo", "about", "--version"])
+    except (OSError, subprocess.CalledProcessError):
+        sys.exit(f"native-notices: cargo-about is not installed; install it with:\n  cargo install cargo-about --version {about_version} --locked")
+    if not shutil.which("xcrun"):
+        sys.exit("native-notices: swift-bundled reads LiveKitWebRTC's dSYM with Xcode's dwarfdump (a Mac)")
+    pins, packages = resolve_swift()
+    render("swift-bundled", webrtc_entries(pins, packages) + livekit_ffi_entries(pins))
+
+
 def gradle():
-    out = os.path.join(android_dir, "app/build/notices/aboutlibraries.json")
+    out =os.path.join(android_dir, "app/build/notices/aboutlibraries.json")
     gradlew = [os.path.join(android_dir, "gradlew"), "--no-daemon", "-q", ":app:exportLibraryDefinitions"]
     # Java 21 through mise, as native/android's README runs Gradle, unless
     # JAVA_HOME names one (macOS's /usr/bin/java is only a stub).
@@ -346,8 +556,8 @@ def main(args):
     want = args or list(PARTS)
     for a in want:
         if a not in PARTS:
-            sys.exit(f"native-notices: {a}? core, swift, gradle, fonts or check")
-    run = {"core": core, "swift": swift, "gradle": gradle, "fonts": fonts}
+            sys.exit(f"native-notices: {a}? core, swift, swift-bundled, gradle, fonts or check")
+    run = {"core": core, "swift": swift, "swift-bundled": swift_bundled, "gradle": gradle, "fonts": fonts}
     for a in want:
         run[a]()
 
