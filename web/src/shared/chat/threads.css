@@ -351,7 +351,6 @@
 }
 .guided-rec {
   color: var(--fail);
-  white-space: nowrap;
 }
 .guided-clock {
   font-family: var(--font-mono);
@@ -482,17 +481,12 @@
   display: flex;
   flex-flow: row wrap;
   gap: var(--gap);
-  margin-top: 6px;
 }
 .guided-clips figure {
   margin: 0;
   width: min(100%, 360px);
 }
-.guided-clips video,
-.guided-clips img {
-  display: block;
+.guided-clips :is(video, img) {
   width: 100%;
-  border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: #000;
 }
