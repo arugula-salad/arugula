@@ -33,7 +33,10 @@ people and characters, and once a talker is on, the names its pack read
 (`prompt`, #2149) (mlx-whisper on an Apple GPU, faster-whisper on a CPU
 elsewhere). Audio is kept in memory for one turn and never written.
 A person on two joins (a laptop and a phone, two tabs) is heard on each,
-and a turn of theirs is kept once (`repeat`, #2148). A turn well under
+and a turn of theirs is kept once (`repeat`, #2148). One person's voice
+on another's mic (speakers, or earbuds that leak) is heard on both: the
+same words (three or more) at the same time, one clearly off its mic, are
+kept once, under whoever's own mic it's on (`together`, `leak`, #2220). A turn well under
 the speaker's own level is said to the talker as an aside (`aside`, #2149):
 kept in the transcript, never dropped. One further under is someone else
 in their room, or across it (`far`, #2155): never a line, unless it's
@@ -80,6 +83,7 @@ that it keeps (#2007) only says there was a pause.
 """
 
 import asyncio
+import difflib
 import json
 import os
 import re
@@ -155,6 +159,21 @@ PHRASE_QUIET_DB = -50.0  # its loudest 100 ms (said at -20 dB: -40)
 # join's microphone (#2148): a turn of theirs that shares more than this of
 # the shorter one with a turn of theirs already heard is that turn again.
 REPEAT_OVERLAP = 0.5
+# One person's voice on another's mic (#2220): Jake's speakers into Aaron's
+# mic, so each line came on both tracks, a few hundred ms apart, under both
+# names. Two people's turns this near in time (ms), of `TWIN_WORDS` or
+# more whose words share this much (`twin`), are one line when one is
+# `TWIN_DB` further under its own mic's level than the other (`leak`): it's
+# the other's voice. Short ones ("yeah", "okay"), which two people do say at
+# once, and any pair whose level doesn't tell, are both kept. A turn another
+# person's turn overlaps, still being said, waits for theirs, at most
+# `TWIN_WAIT_S`; a turn heard alone never waits.
+TWIN_SHIFT_MS = 1000
+TWIN_SAME = 0.6
+TWIN_WORDS = 3
+TWIN_DB = 6.0
+TWIN_WAIT_S = 2.0
+TWIN_POLL_S = 0.05
 # Whisper's prompt (#2149): the call's people and characters, then its own
 # names (the talker's pack's `vocab`), as many as fit. Whisper keeps at most
 # 223 tokens of a prompt, from its end, and leans on what's nearest the
@@ -338,6 +357,44 @@ def repeat(heard, who, at, end):
     return False
 
 
+def near(a, b):
+    """Whether two lines' turns, `at` to `end` (ms), are heard at the same
+    time, give or take `TWIN_SHIFT_MS`."""
+    return min(a["end"], b["end"]) + TWIN_SHIFT_MS > max(a["at"], b["at"])
+
+
+def twin(a, b):
+    """Whether lines `a` and `b` say the same (#2220): two speakers', `near`
+    in time, each of `TWIN_WORDS` words or more, sharing `TWIN_SAME` of the
+    longer's words, or nearly all of a shorter one of four or more (a turn
+    cut in two on one mic and not the other)."""
+    if a["speaker"] == b["speaker"] or not near(a, b):
+        return False
+    wa, wb = _norm(a["text"]).split(), _norm(b["text"]).split()
+    if min(len(wa), len(wb)) < TWIN_WORDS:
+        return False
+    same = sum(m.size for m in difflib.SequenceMatcher(None, wa, wb, autojunk=False).get_matching_blocks())
+    return same >= TWIN_SAME * max(len(wa), len(wb)) or (min(len(wa), len(wb)) >= 4 and same >= 0.8 * min(len(wa), len(wb)))
+
+
+def leak(a, b):
+    """Whether line `b` is `a`'s speaker heard on `b`'s mic (#2220): its
+    `twin`, and `TWIN_DB` or more further under its own mic's level
+    (`under`) than `a` is. Until both levels are known, it isn't."""
+    ua, ub = a.get("under"), b.get("under")
+    return ua is not None and ub is not None and ub - ua >= TWIN_DB and twin(a, b)
+
+
+def once(lines, said=()):
+    """`lines`, heard at the same time, less each that's a `leak` of
+    another of them or of a line already `said`: kept, and dropped, each in
+    the order they started."""
+    kept, dropped = [], []
+    for line in sorted(lines, key=lambda l: l["at"]):
+        (dropped if any(leak(k, line) for k in [*said, *lines] if k is not line) else kept).append(line)
+    return kept, dropped
+
+
 def heard(segs, hint="", turn=None):
     """The text of the segments that are speech; the rest are logged (why
     and how long, never what) and dropped. `turn`: the VAD's measure of
@@ -459,6 +516,9 @@ class Transcriber:
         self.listening = set()  # track sids: one listener each
         self.turns = asyncio.Queue()  # (who, name, pcm, at, end, track sid, measure), in the order they ended
         self.heard = {}  # (kind, id) to their last turns' (at, end): `repeat`
+        self.later = []  # turns taken from `turns` for `together`, not yet heard
+        self.speaking = {}  # track sid to (whose, when it started, ms) while a turn is said
+        self.said = []  # the last lines said, for `twin`
         self.segment = 0
         self.busy = False  # a turn is being transcribed
         self.talker = None  # a character's talker, when one is on
@@ -540,6 +600,7 @@ class Transcriber:
         if pause:  # what was waiting to be heard isn't
             while not self.turns.empty():
                 self.turns.get_nowait()
+            self.later.clear()
         say({"type": "item", "item": {"kind": "paused" if pause else "resumed", **mark}})
         if self.talker:
             self.talker.paused(pkt.participant.name, pause)
@@ -566,6 +627,7 @@ class Transcriber:
             finally:
                 vs.end_input()
                 self.listening.discard(track.sid)
+                self.speaking.pop(track.sid, None)
 
         asyncio.ensure_future(pump())
         who = whose(participant)["id"]
@@ -577,6 +639,7 @@ class Transcriber:
             # its voice comes back up (#2155).
             if ev.type == vad.VADEventType.START_OF_SPEECH:
                 level = Level()
+                self.speaking[track.sid] = (whose(participant), now_ms() - int(ev.speech_duration * 1000))
                 if self.talker and not self.paused:
                     self.talker.barge(who)
             if ev.type in (vad.VADEventType.START_OF_SPEECH, vad.VADEventType.INFERENCE_DONE) and ev.speaking:
@@ -589,6 +652,7 @@ class Transcriber:
                 self.talker.stopped(who)
             if ev.type != vad.VADEventType.END_OF_SPEECH:
                 continue
+            self.speaking.pop(track.sid, None)
             pcm = np.concatenate([np.frombuffer(f.data, dtype=np.int16) for f in ev.frames])
             pcm = pcm.astype(np.float32) / 32768
             if self.paused or len(pcm) < MIN_TURN_S * SR:
@@ -606,65 +670,113 @@ class Transcriber:
             self.turns.put_nowait((whose(participant), participant.name, pcm, at, end, track.sid, measure(pcm, ev)))
             if self.talker:
                 self.talker.queued(who)  # its turn waits for this line
+        self.speaking.pop(track.sid, None)
         if self.talker and who in self.talker.talking:  # they left mid-turn
             self.talker.stopped(who)
             self.talker.dropped(who)
 
     async def transcribe(self):
-        # One at a time, in the order the turns ended.
+        # One at a time, in the order the turns ended; with the turns of
+        # others heard at the same time, so one voice on two mics is one
+        # line (`together`, #2220).
         while True:
-            who, name, pcm, at, end, sid, turn = await self.turns.get()
+            first = self.later.pop(0) if self.later else await self.turns.get()
             self.busy = True
-            text = ""
             try:
-                text = await self.stt.run(self.stt.text, pcm, self.names(), turn)
-            except Exception as e:  # one bad turn mustn't end the call's transcript
-                log(f"a turn failed: {e!r}")
-                continue
+                lines = []
+                for turn in await self.together(first):
+                    line = await self.hear(turn)
+                    if line:
+                        lines.append(line)
+                kept, dropped = once(lines, self.said)
+                for line in dropped:  # one person's voice, on another's mic too
+                    log(f"heard on another's mic: {len(line['text'])} chars")
+                    if self.talker:
+                        self.talker.dropped(line["speaker"]["id"])
+                for line in kept:
+                    await self.keep(line)
             finally:
                 self.busy = False
-                if self.talker:
-                    self.talker.transcribed(who["id"])
-                    if not text or self.paused:
-                        self.talker.dropped(who["id"])
-            if not text or self.paused:
-                continue
-            levels = self.levels.setdefault(sid, [])  # a mic's own: two joins, two levels
-            if far(levels, turn, self.spoken.get(sid, 0.0), text):  # someone else in their room (#2155)
-                log(f"not theirs: {under(levels, turn['level_db']):.0f} dB quieter than they usually are, {len(text)} chars")
-                if self.talker:
-                    self.talker.dropped(who["id"])
-                continue
-            if self.talker and self.talker.own_voice(who["id"], text, at):  # through their speakers (#2221)
-                self.talker.dropped(who["id"])
-                continue
-            line = {"kind": "line", "speaker": who, "name": name, "text": text, "at": at, "end": end}
-            say({"type": "item", "item": line})
-            # Kept in the transcript either way: only the talker is told.
-            off = aside(levels, turn)
-            if off:
-                log(f"an aside: {off}")
-            elif (turn or {}).get("level_db") is not None:
-                levels.append(turn["level_db"])
-                del levels[:-ASIDE_KEEP]
-                self.spoken[sid] = self.spoken.get(sid, 0.0) + turn.get("speech_s", 0.0)
-            if self.talker:  # held until the speaker's turn is over (#2059)
-                # From when it started, so a follow-up counts from there (#2058).
-                self.talker.hear_line(who, name, text, at=at, aside=off)
-            self.segment += 1
-            try:
-                await self.room.local_participant.send_text(
-                    text,
-                    topic=LINES_TOPIC,
-                    attributes={
-                        "lk.segment_id": f"seg_{self.segment}",
-                        "lk.transcribed_track_id": sid,
-                        "lk.transcription_final": "true",
-                    },
-                )
-            except Exception as e:
-                log(f"the live line didn't go: {e!r}")
 
+    async def together(self, first):
+        """`first` and the turns of others heard at the same time (`near`),
+        once each is over: one person's voice on another's mic is heard on
+        both (#2220). A turn another person started during waits for it, at
+        most `TWIN_WAIT_S`."""
+        mine, at, end = first[0], first[3], first[4]
+        group = [first]
+        deadline = time.monotonic() + TWIN_WAIT_S
+        while True:
+            while not self.turns.empty():
+                self.later.append(self.turns.get_nowait())
+            for t in [t for t in self.later if t[0] != mine and near({"at": at, "end": end}, {"at": t[3], "end": t[4]})]:
+                self.later.remove(t)
+                group.append(t)
+            saying = [s for s in self.speaking.values() if s[0] != mine and at - TWIN_SHIFT_MS <= s[1] < end]
+            if not saying or time.monotonic() >= deadline:
+                return group
+            await asyncio.sleep(TWIN_POLL_S)
+
+    async def hear(self, turn):
+        """A turn as a line, or None: what Whisper made of it, unless that's
+        nothing or someone else in their room (`far`)."""
+        who, name, pcm, at, end, sid, m = turn
+        text = ""
+        try:
+            text = await self.stt.run(self.stt.text, pcm, self.names(), m)
+        except Exception as e:  # one bad turn mustn't end the call's transcript
+            log(f"a turn failed: {e!r}")
+        finally:
+            if self.talker:
+                self.talker.transcribed(who["id"])
+                if not text or self.paused:
+                    self.talker.dropped(who["id"])
+        if not text or self.paused:
+            return None
+        levels = self.levels.setdefault(sid, [])  # a mic's own: two joins, two levels
+        if far(levels, m, self.spoken.get(sid, 0.0), text):  # someone else in their room (#2155)
+            log(f"not theirs: {under(levels, m['level_db']):.0f} dB quieter than they usually are, {len(text)} chars")
+            if self.talker:
+                self.talker.dropped(who["id"])
+            return None
+        if self.talker and self.talker.own_voice(who["id"], text, at):  # through their speakers (#2221)
+            self.talker.dropped(who["id"])
+            return None
+        under_db = under(levels, (m or {}).get("level_db"))
+        return {"speaker": who, "name": name, "text": text, "at": at, "end": end, "sid": sid, "turn": m, "under": under_db}
+
+    async def keep(self, line):
+        """Say a line: to the daemon, the talker and the live panel."""
+        who, sid, turn = line["speaker"], line["sid"], line["turn"]
+        self.said.append(line)
+        del self.said[:-16]
+        levels = self.levels.setdefault(sid, [])
+        name, text, at = line["name"], line["text"], line["at"]
+        say({"type": "item", "item": {"kind": "line", "speaker": who, "name": name, "text": text, "at": at, "end": line["end"]}})
+        # Kept in the transcript either way: only the talker is told.
+        off = aside(levels, turn)
+        if off:
+            log(f"an aside: {off}")
+        elif (turn or {}).get("level_db") is not None:
+            levels.append(turn["level_db"])
+            del levels[:-ASIDE_KEEP]
+            self.spoken[sid] = self.spoken.get(sid, 0.0) + turn.get("speech_s", 0.0)
+        if self.talker:  # held until the speaker's turn is over (#2059)
+            # From when it started, so a follow-up counts from there (#2058).
+            self.talker.hear_line(who, name, text, at=at, aside=off)
+        self.segment += 1
+        try:
+            await self.room.local_participant.send_text(
+                text,
+                topic=LINES_TOPIC,
+                attributes={
+                    "lk.segment_id": f"seg_{self.segment}",
+                    "lk.transcribed_track_id": sid,
+                    "lk.transcription_final": "true",
+                },
+            )
+        except Exception as e:
+            log(f"the live line didn't go: {e!r}")
 
     async def talk(self, start):
         """A character's talker joins the call (`talker.start`)."""
@@ -800,7 +912,7 @@ async def main():
         why = "disconnected"
     # The turns already heard are said before leaving.
     deadline = time.monotonic() + 10
-    while (t.busy or not t.turns.empty()) and time.monotonic() < deadline:
+    while (t.busy or not t.turns.empty() or t.later) and time.monotonic() < deadline:
         await asyncio.sleep(0.2)
     await t.quiet()
     say({"type": "leaving", "why": why})
@@ -949,6 +1061,55 @@ def _tests():
     assert repeat(kept, aaron, 7000, 9500), "the whole, after its first part"
     assert not repeat(kept, aaron, 8600, 9500), "its second part"
     assert not repeat(kept, aaron, 9400, 11000), "a little overlap is the next turn"
+
+    # Aaron and Jake's call of 2026-12-11 (#2220): Jake's voice came through
+    # Aaron's mic too, a few hundred ms later and quieter, so each line
+    # showed under both names, in a word or a stop apart.
+    def line(who, text, at, end, under_db=None):
+        return {"speaker": {"kind": "account", "id": who}, "name": who, "text": text, "at": at, "end": end, "under": under_db}
+
+    said_j = line("j", "Okay, can you hear me now?", 1000, 2600, 1.0)
+    copy = line("a", "Okay, can you hear me now?", 1300, 2900, 13.0)
+    assert twin(said_j, copy) and twin(copy, said_j)
+    assert leak(said_j, copy) and not leak(copy, said_j), "13 dB under Aaron's own level: Jake's voice"
+    j2 = line("j", "You don't need to, hey Chief, you don't need to check with me, I'm on the call.", 5000, 9000)
+    a2 = line("a", "You don't need to, hey chief, you don't need to check with me, I'm on the call.", 5250, 9300)
+    assert twin(j2, a2), "a capital apart"
+    assert twin(line("a", "I'm done, watermelon", 0, 900), line("j", "I'm done. Watermelon.", 200, 1100)), "a stop apart"
+    assert not twin(said_j, line("j", "Okay, can you hear me now?", 1300, 2900)), "his own: `repeat`'s"
+    assert not twin(said_j, line("a", "Okay, can you hear me now?", 4000, 5000)), "later: Aaron saying it back"
+    assert not twin(said_j, line("a", "Yes, I can hear you fine.", 1300, 2900)), "Aaron answering over him"
+    assert not twin(said_j, line("a", "", 1300, 2900))
+    # Cut in two on one mic and whole on the other: each part is its twin.
+    whole = line("a", "Okay, can you hear me now? Does it sound any better?", 1300, 5200)
+    assert twin(said_j, whole) and twin(line("j", "Does it sound any better?", 3500, 5000), whole)
+    # Short lines, which two people do say at once, are never twins: both
+    # are kept, however far one is under its level.
+    for w in ["Yeah.", "Okay.", "Yeah, okay."]:
+        assert not twin(line("j", w, 1000, 1500, 1.0), line("a", w, 1100, 1600, 15.0)), w
+        kept, dropped = once([line("j", w, 1000, 1500, 1.0), line("a", w, 1100, 1600, 15.0)])
+        assert len(kept) == 2 and dropped == [], w
+
+    # A leak is dropped only when its level says so.
+    kept, dropped = once([copy, said_j])
+    assert kept == [said_j] and dropped == [copy]
+    early = line("a", "Okay, can you hear me now?", 900, 2500, 14.0)
+    kept, dropped = once([early, said_j])
+    assert kept == [said_j] and dropped == [early], "Jake's, though Aaron's mic heard it first"
+    for ua, uj in [(3.0, 1.0), (None, 1.0), (13.0, None), (None, None)]:
+        a_, j_ = line("a", "Okay, can you hear me now?", 1300, 2900, ua), line("j", "Okay, can you hear me now?", 1000, 2600, uj)
+        kept, dropped = once([a_, j_])
+        assert kept == [j_, a_] and dropped == [], f"its level doesn't tell ({ua}, {uj}): both kept"
+    # One already said: its leak, later, isn't; a louder line after a
+    # quieter one said is kept (never the wrong name).
+    kept, dropped = once([copy], said=[said_j])
+    assert kept == [] and dropped == [copy]
+    kept, dropped = once([said_j], said=[copy])
+    assert kept == [said_j] and dropped == []
+    # Two people at once, saying different things: both kept, in order.
+    other = line("a", "Yes, I can hear you fine.", 1300, 2900, 13.0)
+    kept, dropped = once([other, said_j])
+    assert kept == [said_j, other] and dropped == []
 
     # The prompt (#2149): who's on, then the call's names, most wanted
     # last; a name twice is once; what doesn't fit is the least wanted.
