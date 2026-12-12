@@ -23,6 +23,12 @@
 //!   the owner. Which it is, is decided here ([`Asker::of`]), from the
 //!   speaker's account and the call's owner.
 //! - Nothing said approves a card.
+//! - What a request would do is weighed by the talker (#2239): one that
+//!   would restart or update its own machine or daemon, ending the call,
+//!   comes [`ActAsk::after_call`], posted **For after the call** for a
+//!   card, never to be done during it; one that starts, stops or restarts
+//!   something comes only once it was said back and its asker said yes
+//!   ([`ActAsk::confirmed`]), which approves no card either.
 //! - Control marks the post `via` `talker:<chr_…>` ([`talker_via`]), with
 //!   the character its credential is for, which no poster can set: the
 //!   session acts on a hand-off only when it's its own character's talker's
@@ -120,12 +126,15 @@ pub fn tool() -> Value {
         "description": "Hand a request to get something done to your session: recording a decision, filing an \
             issue, starting agents, changing anything. Your session does it in this call's thread, and its answer \
             is spoken here. Call it for anyone's request; say nothing before it. Never for a question: answer \
-            those in words.",
+            those in words. A bare \"do it\" or \"go ahead\" is the last thing you said back for a yes; with \
+            none, ask what they mean, never act on what was said last.",
         "input_schema": {
             "type": "object",
             "properties": {
                 "request": { "type": "string", "description": "What was asked, in one sentence, as the speaker meant it." },
                 "reading": { "type": "string", "description": "What the call settled that the request needs: the decision as agreed, the issue, who. Empty if nothing." },
+                "effect": { "type": "string", "description": "What it starts, stops or restarts, said to them as what will happen: \"That starts an agent on issue 2239.\" Empty when it only records, files or posts." },
+                "this_call": { "type": "boolean", "description": "True when it restarts or updates the machine you're on, or its daemon: that ends this call." },
             },
             "required": ["request"],
         },
@@ -171,6 +180,18 @@ pub struct ActAsk {
     /// answer with it; the talker sends no request, and says nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more_of: Option<i64>,
+    /// It would restart or update the machine the call's talker runs on,
+    /// or its daemon, ending the call (#2239): posted for a card after the
+    /// call, never to be done during it. The talker refused it live.
+    #[serde(default)]
+    pub after_call: bool,
+    /// It starts, stops or restarts something, and was said back on the
+    /// call ([`ActAsk::said_back`]) and its asker said yes (#2239). A
+    /// spoken yes still approves no card.
+    #[serde(default)]
+    pub confirmed: bool,
+    #[serde(default)]
+    pub said_back: String,
 }
 
 /// `{"type": "talker.act.done", "id", "ok", "say", ...}`: what the talker
@@ -365,6 +386,8 @@ impl Acts {
         let say = match (running, asker) {
             // The call heard the hand-off's words: its answer covers this.
             _ if ask.more_of.is_some() => String::new(),
+            // The talker says its own refusal (#2239).
+            _ if ask.after_call => SAY_HANDED.to_owned(),
             (Running::Asleep, _) => SAY_ASLEEP.to_owned(),
             (_, Asker::Other) if !ask.later => say_proposal(&owner_name(pack)),
             (Running::Working, _) => SAY_BUSY.to_owned(),
@@ -745,6 +768,9 @@ pub fn handoff(pack: &PackAsk, machine: &str, ask: &ActAsk, asker: Asker) -> Str
     let name = if name.is_empty() { "Someone".to_owned() } else { name };
     let owner = owner_name(pack);
     let (kind, whose) = match (ask.later, asker) {
+        _ if ask.after_call => {
+            ("For after the call", if asker == Asker::Owner { "your owner" } else { "not your owner" })
+        }
         (true, Asker::Owner) => ("From the call, not handled live", "your owner"),
         (true, Asker::Other) => ("From the call, not handled live", "not your owner"),
         (false, Asker::Owner) => ("Request from the call", "your owner"),
@@ -759,7 +785,16 @@ pub fn handoff(pack: &PackAsk, machine: &str, ask: &ActAsk, asker: Asker) -> Str
         let label = if ask.later { "Not done live" } else { "From the call" };
         out += &format!("\n{label}: {}", clip(&reading, LINE_MAX));
     }
+    let back = one_line(&ask.said_back);
+    if ask.confirmed && !back.is_empty() {
+        out += &format!("\nSaid back on the call: \"{}\" {name} said yes.", clip(&back, LINE_MAX));
+    }
     out += &match (ask.later, asker) {
+        _ if ask.after_call => format!(
+            "\n\n**Don't do it while the call is on:** it restarts or updates the machine this call runs on, \
+             which ends the call. The call heard that it waits for a card. Put it to {owner} for after the call, as \
+             you would a proposal, then reply in this thread that the card is up."
+        ),
         (true, Asker::Owner) => {
             "\n\nThe call is waiting on your answer. **Answer it in this thread**, or if it asks for something \
              to be done, act on it under your cards, then reply here."

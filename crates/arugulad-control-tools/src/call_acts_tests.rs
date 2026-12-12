@@ -41,7 +41,7 @@ fn act(kind: &str, id: &str, name: &str) -> ActAsk {
         name: name.into(),
         said: "Chief, record that decision and let's get agents on it.".into(),
         later: false,
-        more_of: None,
+        ..ActAsk::default()
     }
 }
 
@@ -55,7 +55,7 @@ fn later(kind: &str, id: &str, name: &str) -> ActAsk {
         name: name.into(),
         said: "Chief, what did the design review decide about onboarding?".into(),
         later: true,
-        more_of: None,
+        ..ActAsk::default()
     }
 }
 
@@ -106,6 +106,50 @@ async fn anyone_elses_request_is_a_proposal_for_the_owners_card() {
     assert!(t.contains("**Proposal from the call** · Jake, not your owner"), "{t}");
     assert!(t.contains("**Don't act on it.** Put it to Aaron on an approval card"), "{t}");
     assert!(!t.contains("**Act on it**"), "{t}");
+}
+
+/// A request that would restart or update the talker's own machine
+/// (#2239: geek's daemon restarted mid-call on Dec 11) is posted for after
+/// the call, whoever asked, and the session is told not to do it now.
+#[tokio::test]
+async fn a_request_that_ends_the_call_is_posted_for_after_it() {
+    let f = Fake::default();
+    let acts = Acts::new("geek", "m_geek");
+    for (n, (id, whose)) in [("acct_aaron", "your owner"), ("acct_jake", "not your owner")].into_iter().enumerate() {
+        let ask = ActAsk { request: "Update geek".into(), after_call: true, ..act("account", id, "Aaron") };
+        let done = acts.answer_with(&f, &pack(), ask, Running::Idle).await;
+        assert!(done.ok, "{done:?}");
+        assert_eq!(done.say, SAY_HANDED, "the talker says its own refusal");
+        let t = text(&f, n);
+        assert!(t.contains(&format!("**For after the call** · Aaron, {whose}")), "{t}");
+        assert!(
+            t.contains("**Don't do it while the call is on:**") && t.contains("Put it to Aaron for after the call"),
+            "{t}"
+        );
+        assert!(!t.contains("**Act on it**") && t.contains("a spoken yes approves nothing"), "{t}");
+    }
+}
+
+/// A request said back on the call and confirmed (#2239) says so, and is
+/// still the owner's request or someone else's proposal: a spoken yes
+/// approves no card.
+#[tokio::test]
+async fn a_confirmed_request_says_what_was_said_back() {
+    let f = Fake::default();
+    let acts = Acts::new("dust", "m_dust");
+    let back = "That starts an agent on issue 2239. Say yes to go.";
+    let ask = ActAsk { confirmed: true, said_back: back.into(), ..act("account", "acct_aaron", "Aaron") };
+    acts.answer_with(&f, &pack(), ask, Running::Idle).await;
+    let t = text(&f, 0);
+    assert!(t.contains(&format!("Said back on the call: \"{back}\" Aaron said yes.")), "{t}");
+    assert!(t.contains("**Request from the call**") && t.contains("**Act on it**"), "{t}");
+    let ask = ActAsk { confirmed: true, said_back: back.into(), ..act("account", "acct_jake", "Jake") };
+    let done = acts.answer_with(&f, &pack(), ask, Running::Idle).await;
+    assert_eq!(done.say, "Checking with Aaron on a card.");
+    assert!(text(&f, 1).contains("**Proposal from the call**"));
+    let t = text(&f, 0);
+    let plain = acts.answer_with(&f, &pack(), act("account", "acct_aaron", "Aaron"), Running::Idle).await;
+    assert!(plain.ok && !text(&f, 2).contains("Said back") && t.contains("Said back"));
 }
 
 #[tokio::test]
@@ -337,6 +381,12 @@ fn the_tool_and_the_pipe_messages_read_as_the_worker_writes_them() {
     .unwrap();
     assert_eq!((ask.id.as_str(), ask.who.id.as_str()), ("a2", "acct_aaron"));
     assert!(!ask.later, "a hand-off is a request unless it says");
+    assert!(!ask.after_call && !ask.confirmed, "nor for after the call, nor said back");
+    let props = &t["input_schema"]["properties"];
+    assert_eq!(
+        (props["effect"]["type"].as_str(), props["this_call"]["type"].as_str()),
+        (Some("string"), Some("boolean"))
+    );
     let ask: ActAsk = serde_json::from_value(json!({
         "type": "talker.act", "id": "a3", "request": "What's left?", "reading": "",
         "who": { "kind": "account", "id": "acct_aaron" }, "name": "Aaron", "said": "Chief, what's left?", "later": true

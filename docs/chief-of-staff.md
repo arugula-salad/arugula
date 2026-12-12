@@ -285,6 +285,17 @@ ask, no clock.
   it up to about a minute and a half, and of a longer one every question
   whole and each point at least in part. A spoken yes approves nothing (`cos.md`, "Requests
   from a call").
+  The talker weighs what a request would do first (Arugula #2239). One
+  that restarts or updates the machine it runs on, or its daemon, would
+  end the call, so it's refused live ("Not during the call: that restarts
+  geek and would end it. I'll put it on a card for after.") and posted
+  **For after the call**: the chief of staff puts it on a card and never
+  does it while the call is on. One that starts, stops or restarts
+  anything else is said back first ("That starts an agent on issue 2239.
+  Say yes to go.") and handed on only after a plain yes from whoever
+  asked, marked as said back. So a vague "do it" means what the talker
+  proposed, never the last thing said. The yes confirms the hand-off,
+  not a card. Hanging up (#2230) isn't a hand-off and stays as it is.
 
 That's 5 standing watches, 6 with milestones, and one more for each question
 a lead hasn't answered, of the 20 a session may hold
