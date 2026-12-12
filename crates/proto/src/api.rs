@@ -3277,3 +3277,32 @@ mod work_tests {
         assert_eq!(browser.issue.as_deref(), Some("#2"));
     }
 }
+
+/// Sign in with Claude on a cloud workspace (Arugula #2203): the claude.ai
+/// link its box's `claude setup-token` printed, for the person to open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ClaudeLoginLink {
+    pub url: String,
+}
+
+/// The code claude.ai showed after the sign-in, for the box's login.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ClaudeLoginCode {
+    pub code: String,
+}
+
+/// The Claude plan's token the login printed, for the page to set as the
+/// project's Anthropic key. Its `Debug` never says it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ClaudeLoginToken {
+    pub token: String,
+}
+
+impl std::fmt::Debug for ClaudeLoginToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClaudeLoginToken").field("token", &"…").finish()
+    }
+}

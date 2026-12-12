@@ -1,6 +1,7 @@
 // First: this daemon's page key on the page's own requests (local-key.ts).
 import { startPageKey } from "./local-key";
 import { AgentDialogLayer, startAgent } from "./ui/agent-dialog";
+import { ClaudeSignInLayer, signInWithClaude } from "./ui/claude-signin";
 import { FeedbackLayer } from "../shared/ui/feedback";
 import { chat } from "../shared/chat-store";
 import { shellPlatformApi } from "./platform-api";
@@ -336,6 +337,7 @@ const draw = () => {
       {session ? <ControlRoot key={client.base} s={session} /> : shell()}
       {!popAt && <OldLinkLanding key={client.base} client={client} />}
       <AgentDialogLayer />
+      <ClaudeSignInLayer />
       <AppearanceLayer />
       <FeedbackLayer />
       <MachineTelemetryLayer />
@@ -411,10 +413,10 @@ if (!linkTarget) void registerWorker(openPane);
 
 // M184: the platform page's hosted workspace opens its machine here
 // (`#machine=<id>`), and its + Agent Start an agent on it (`&agent`), once
-// the machine is in the list.
-const toMachine = /^#machine=([0-9A-Za-z_-]+)(&agent)?$/.exec(location.hash);
+// the machine is in the list; its Sign in with Claude (`&signin`, #2203).
+const toMachine = /^#machine=([0-9A-Za-z_-]+)(&agent)?(&signin)?$/.exec(location.hash);
 if (toMachine) {
-  const [, id, agent] = toMachine;
+  const [, id, agent, signin] = toMachine;
   const go = () => {
     const host = directory.list?.hosts.find((h) => h.id === id)?.name;
     if (!host) return false;
@@ -423,6 +425,12 @@ if (toMachine) {
       untilShown((c) => {
         if (!c.connected || directory.current !== host) return false;
         startAgent(c, {});
+        return true;
+      });
+    if (signin)
+      untilShown((c) => {
+        if (!c.connected || directory.current !== host) return false;
+        signInWithClaude(c);
         return true;
       });
     return true;

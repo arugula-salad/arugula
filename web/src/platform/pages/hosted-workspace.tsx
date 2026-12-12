@@ -35,7 +35,7 @@ import { Time } from "../../shared/ui/time";
 import { SIZES, sizeOf } from "../settings/workspace-size";
 import { makesWorkspaces, NewWorkspaceForm } from "./new-workspace";
 import { mayWrite } from "./issues";
-import { InferenceKeys, Previews, Secrets, WorkspaceActions, type Spec } from "./hosted-manage";
+import { InferenceKeys, NoLogin, Previews, Secrets, WorkspaceActions, type Spec } from "./hosted-manage";
 import { ExternalIcon } from "../../shared/ui/icons";
 
 /** A hosted workspace, as the platform answers it. */
@@ -90,6 +90,12 @@ const project = (id: string) => `/api/projects/${encodeURIComponent(id)}`;
  * agent. */
 export function machineHref(machine: string, agent = false): string {
   return `${controlOrigin()}/#machine=${encodeURIComponent(machine)}${agent ? "&agent" : ""}`;
+}
+
+/** Where control's page opens a cloud workspace's machine with Sign in
+ * with Claude (Arugula #2203): its box runs the sign-in. */
+export function signinHref(machine: string): string {
+  return `${controlOrigin()}/#machine=${encodeURIComponent(machine)}&signin`;
 }
 
 const STATES: Record<string, string> = {
@@ -374,6 +380,7 @@ export function HostedWorkspacePage({ project: id, workspace }: { project: strin
         }
       />
       {w.error && <p class="control-error">{w.error}</p>}
+      <NoLogin p={p} signin={ready && w.machine ? signinHref(w.machine) : null} />
       {w.rebuild_needed && (
         <div class="hosted-rebuild" data-hosted-rebuild>
           <p>
@@ -447,7 +454,7 @@ export function HostedWorkspacePage({ project: id, workspace }: { project: strin
       <div class="hosted-ws-view hosted-manage">
         <Previews p={p} w={w} />
         <Secrets p={p} w={w} />
-        <InferenceKeys p={p} />
+        <InferenceKeys p={p} signin={ready && w.machine ? signinHref(w.machine) : null} />
       </div>
     </section>
   );
