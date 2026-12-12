@@ -99,3 +99,35 @@ final class RoomCallTests: XCTestCase {
         XCTAssertNil(without.call)
     }
 }
+
+/// A room's call as the rooms list and the room's head say it (Arugula #2216).
+final class RoomCallWordsTests: XCTestCase {
+    private func room(_ call: String?) throws -> ChatRoom {
+        let c = call.map { #","call":\#($0)"# } ?? ""
+        return try JSONDecoder().decode(ChatRoom.self, from: Data(#"{"id":"room_dm","kind":"dm","name":"","last":0,"unread":0,"mentions":0,"archived":false,"writable":true\#(c)}"#.utf8))
+    }
+
+    /// The web's words (`onCallWho`, arugula#3552).
+    func testWhosOnInWords() throws {
+        typealias Call = ChatRoom.Call
+        XCTAssertNil(try room(#"{"people":[]}"#).call?.onCall, "nobody on: no words")
+        XCTAssertEqual(Call(people: ["a"], names: ["Ada"]).who, "Ada")
+        XCTAssertEqual(Call(people: ["a"], characters: ["c"], names: ["Ada", "Chief"]).who, "Ada and Chief")
+        XCTAssertEqual(Call(people: ["a", "b", "c"], names: ["Ada", "Sam", "Jo"]).who, "Ada, Sam and Jo")
+        XCTAssertEqual(Call(people: ["a", "b", "c", "d"], names: ["Ada", "Sam", "Jo", "Lu"]).who, "Ada, Sam and 2 more")
+        XCTAssertEqual(Call(people: ["a", "b"]).who, "2 people", "a server before names")
+        XCTAssertEqual(Call(people: ["a"]).who, "1 person")
+        XCTAssertEqual(Call(people: ["a", "b"], names: ["Ada", ""]).who, "Ada and 1 more")
+        XCTAssertEqual(try room(#"{"people":["a","b"],"names":["Ada","Sam"]}"#).call?.onCall, "On a call: Ada and Sam")
+    }
+
+    /// A room whose call alone changed isn't the same room to a view, so its
+    /// row and its head redraw; its hash stays its id's.
+    func testARoomsCallChangingMakesItAnotherValue() throws {
+        let before = try room(#"{"people":[]}"#)
+        let after = try room(#"{"people":["a"],"names":["Ann"]}"#)
+        XCTAssertNotEqual(before, after)
+        XCTAssertEqual(before.hashValue, after.hashValue)
+        XCTAssertEqual(before, try room(#"{"people":[]}"#))
+    }
+}

@@ -219,6 +219,12 @@ with no screen to start from (#2178).
   app has one call at a time: a staff room's Talk and a thread's 📞 wait
   while you're on the other's. `ChiefCall.shared.join(room:_:)` is the way
   in for anything that joins a thread's call.
+- **A call going on** (#2216): Chat's list marks a room whose call has
+  someone on it (📞 and a count), and the room says "On a call: …" under
+  its head. Both follow the room event: the list reads again, and an open
+  room reads its row again (`ChatRoomView.reread`). `ChatRoom`'s `==`
+  compares what a row shows, not only its id, so a change to its call
+  alone redraws; Chat picks a room by its id.
 - **Tests:** `ArugulaTests`, a unit test target in the scheme, covers the
   call model, the intent's press and the CallKit provider with fakes for
   LiveKit and CallKit.
