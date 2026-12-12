@@ -756,6 +756,7 @@ struct PhoneHome: View {
     @State private var expanded: Set<String> = []
     @ObservedObject private var inbox = InboxModel.shared
     @ObservedObject private var call = ChiefCall.shared
+    @ObservedObject private var talk = TalkCenter.shared
     /// The Doc open (Arugula #1259): the right-hand column on an iPad, over
     /// everything on a phone.
     @State private var doc: DocRef?
@@ -841,7 +842,10 @@ struct PhoneHome: View {
         .onChange(of: scope.current?.id) { _, _ in
             opened = nil
             page = .home
+            pressChief()
         }
+        // The Action Button, Shortcuts or Siri (Arugula #2178).
+        .onChange(of: talk.asked, initial: true) { _, _ in pressChief() }
         // A notification about an issue (#1260): its card's Work level when
         // it's on one of the project's open boards (Arugula #1304), else the
         // issue, beside home.
@@ -861,7 +865,10 @@ struct PhoneHome: View {
         // An address (Arugula #1304): a link, or a notification about a pane.
         .onChange(of: zoomCenter.route, initial: true) { _, _ in follow() }
         .onChange(of: model.loaded) { _, _ in follow() }
-        .onChange(of: scope.projects) { _, _ in follow() }
+        .onChange(of: scope.projects) { _, _ in
+            follow()
+            pressChief()
+        }
         .task {
             live.start()
             await fleet.load(control)
@@ -1143,6 +1150,25 @@ struct PhoneHome: View {
         guard model.loaded, model.project == p.id else { return }
         zoomCenter.route = nil
         zoom(r.zoom)
+    }
+
+    /// The intent's press (Arugula #2178), once home reads its project: the
+    /// call's own, else the staff room opened last. That project is picked
+    /// first, then its staff room opens and the call is pressed there.
+    private func pressChief() {
+        guard talk.asked != nil, !scope.projects.isEmpty else { return }
+        let p = call.pressProject.flatMap { id in scope.projects.first { $0.id == id } }
+        if let p, scope.current?.id != p.id {
+            scope.pick(p)
+            return
+        }
+        guard talk.take() else { return }
+        guard let p else {
+            show("Open your chief of staff once, then this calls it")
+            return
+        }
+        openStaff(p.id)
+        Task { _ = await call.pressFromIntent(fetch: ChiefCall.fetch(control)) }
     }
 
     private func refresh(soon: Bool = false) async {
