@@ -49,6 +49,14 @@
 # names, and publish it with `chant release publish` (release/daemon and
 # release/app, the members that declare what each publishes). These are the
 # steps around it:
+#   release cut TAG                `chant release cut` of TAG's commit in its
+#                                  lane's member (release/daemon or
+#                                  release/app), then fails unless origin's
+#                                  chant/lifecycle lists TAG's release, as the
+#                                  publish fetches and reads it (#2224); a cut
+#                                  whose push lost a race is cut again on
+#                                  origin's tip first (3 tries). CHANT names
+#                                  chant (default: chant on PATH)
 #   release stamp TAG              TAG's version into this checkout: the
 #                                  daemon's (every arugula crate but the app)
 #                                  for v*, the
@@ -992,6 +1000,39 @@ case "${1:-}" in
     done
     echo "$out: arugulad $v for $target, from $tag"
     "$out/arugulad" --version 2>/dev/null || true
+    ;;
+  cut)
+    # The release chant publishes, cut and on GitHub before anything is
+    # built. chant pushes chant/lifecycle once after it records the cut, and
+    # when another writer pushed first (CI's commit records, every few
+    # minutes) it only warns and exits 0: app-v0.33.3's cut did, and its
+    # publish found no release (#2224). So this fetches origin's branch over
+    # ours, as the publish job does, and asks chant for TAG's release there.
+    # One that isn't there is cut again on origin's tip: chant keeps the
+    # release tag it made, which names the same commit.
+    tag=${2:?usage: release cut TAG}
+    lane=$(tag_lane "$tag")
+    member=$(git rev-parse --show-toplevel)/release/$lane
+    at=$(git rev-parse "$tag^{commit}")
+    chant=${CHANT:-chant}
+    override=()
+    if [ "${ARUGULA_RELEASE_SKIP_GREEN:-}" = 1 ]; then override=(--override-green); fi
+    tries=3
+    for try in $(seq "$tries"); do
+      # A refused cut (not green, an override to approve) stops here.
+      (cd "$member" && "$chant" release cut "$tag" --at "$at" --lane "$lane" ${override[@]+"${override[@]}"} --yes)
+      git fetch -q origin "+chant/lifecycle:chant/lifecycle"
+      if (cd "$member" && "$chant" release list --json) |
+        node -e 'const r = JSON.parse(require("fs").readFileSync(0, "utf8")); process.exit(r.releases.some((x) => x.label === process.argv[1]) ? 0 : 1)' "$tag"; then
+        echo "origin's chant/lifecycle has $tag's release, as the publish will read it"
+        exit 0
+      fi
+      echo "warning: origin's chant/lifecycle has no release labelled $tag after cut $try of $tries: its push didn't land" >&2
+    done
+    msg="$tag's cut never reached origin's chant/lifecycle ($tries tries), so its publish would fail with release-not-found: re-run this job"
+    echo "$msg" >&2
+    if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error::$msg"; fi
+    exit 1
     ;;
   sums)
     # SHA256SUMS of what the build jobs left in DIR, before `chant release
