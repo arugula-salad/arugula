@@ -22,22 +22,9 @@ use crate::control::Enrolled;
 use crate::util::print_json;
 
 /// The powers an agent gets over a scope (M197, M218's deploys.plan,
-/// M216's over runs, and aru-121's over sessions).
-const AGENT_POWERS: [&str; 13] = [
-    "threads.read",
-    "threads.post",
-    "issues.write",
-    "docs.write",
-    "deploys.plan",
-    "runs.read",
-    "runs.start",
-    "runs.command",
-    "boards.read",
-    "boards.write",
-    "trackers.write",
-    "sessions.start",
-    "sessions.reply",
-];
+/// M216's over runs, and aru-121's over sessions), as `arugula_proto`
+/// lists them: a character template's grants are checked against it too.
+use arugula_proto::characters::PROJECT_POWERS as AGENT_POWERS;
 
 /// The powers that do nothing at all for a viewer's agents (Arugula #683):
 /// the platform refuses to give one over a project you only view, so `add`

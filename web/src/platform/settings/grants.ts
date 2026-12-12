@@ -2,6 +2,8 @@
 // and what the agent switches (./agents, M197) make of them. Plain
 // functions, tested in scripts/agents.test.mjs.
 
+import { CHARACTERS } from "../../shared/proto.gen.ts";
+
 /** A grant, as `GET /api/grants` lists it. */
 export interface Grant {
   id: string;
@@ -50,24 +52,65 @@ export function powersFor(kind: AgentScope["kind"], role?: Role): string[] {
   return forRole(kind === "project" ? ["threads.read", "threads.post", "issues.write", "docs.write"] : ["threads.read", "threads.post"], role);
 }
 
-/** The conversation powers over the reader's DMs (their DMs switch's)
- * `machine` hasn't been given: its chief of staff needs them to lead and
- * talk in the reader's staff room, a DM (Arugula #1341). */
-export function dmPowersMissing(grants: Grant[], machine: string): string[] {
-  return powersFor("account").filter((p) => !grants.some((g) => g.live && g.subject.kind === "daemon" && g.subject.id === machine && g.power === p && g.scope.kind === "account"));
-}
-
 /** Whether the chief of staff's Start also asks for a team project's
  * grants (Arugula #1944), as it does a personal project's: on the same
  * card, over that team project only (Arugula #1978). */
 export const TEAM_PROJECT_GRANTS = true;
 
-/** The conversation powers over `project` that `machine` hasn't been
- * given: its chief of staff reads the project as its owner's agent when
- * it starts there (Arugula #1944), so Start asks for them on the same card
- * as the DM ones. Never more: no issues or Docs writes. */
-export function projectPowersMissing(grants: Grant[], machine: string, project: string): string[] {
-  return powersFor("account").filter((p) => !grants.some((g) => g.live && g.subject.kind === "daemon" && g.subject.id === machine && g.power === p && g.scope.kind === "project" && g.scope.id === project));
+/** A grant the chief of staff needs on its machine (Arugula #2189): a
+ * power over the reader's DMs (`account`), its home room's, or over the
+ * project it starts in, which it reads and writes as its owner's agent. */
+export interface NeedGrant {
+  power: string;
+  scope: { kind: "account" } | { kind: "project"; id: string };
+}
+
+/** What it can't lead its room without (Arugula #1341, #1944): asked for
+ * at each Start even when switched off, as Start can't go on without them. */
+const LEADS_WITH = ["threads.read", "threads.post"];
+
+/** Every grant the chief of staff's template needs (`CHARACTERS.cos.grants`,
+ * Arugula #2189): over your DMs, then over `project` (none when `project`
+ * is ""), less what a viewer's machine is refused (Arugula #683). */
+export function cosNeeds(project: string, role?: Role): NeedGrant[] {
+  const { dms, project: over } = CHARACTERS.cos.grants;
+  return [
+    ...dms.map((power) => ({ power, scope: { kind: "account" as const } })),
+    ...(project ? forRole([...over], role).map((power) => ({ power, scope: { kind: "project" as const, id: project } })) : []),
+  ];
+}
+
+/** `machine`'s grants of `n`'s power over its scope, newest first. */
+function grantsOf(grants: Grant[], machine: string, n: NeedGrant): Grant[] {
+  return grants.filter((g) => g.subject.kind === "daemon" && g.subject.id === machine && g.power === n.power && g.scope.kind === n.scope.kind && (n.scope.kind === "account" || g.scope.id === n.scope.id));
+}
+
+/** `machine`'s live grant of `n`, if any. */
+export const liveNeed = (grants: Grant[], machine: string, n: NeedGrant): Grant | undefined => grantsOf(grants, machine, n).find((g) => g.live);
+
+/** What Start (and the tab, when it runs without them) asks for on its one
+ * card (Arugula #1944, #2189): each grant it needs that `machine` doesn't
+ * hold, except one that was revoked, which its owner switched off and so
+ * isn't asked for again, unless it leads with it. */
+export function cosMissing(grants: Grant[], machine: string, project: string, role?: Role): NeedGrant[] {
+  return cosNeeds(project, role).filter((n) => {
+    const had = grantsOf(grants, machine, n);
+    return !had.some((g) => g.live) && (had.length === 0 || LEADS_WITH.includes(n.power));
+  });
+}
+
+/** What a grant lets it do, in words, over `where` ("Factorio mods", "your
+ * DMs"): the card's list and the switches' labels. */
+export function needLabel(power: string, where: string): string {
+  const what: Record<string, string> = {
+    "threads.read": "Read threads",
+    "threads.post": "Post to threads",
+    "issues.write": "File and change issues",
+    "docs.write": "Write Docs",
+    "boards.read": "Read boards",
+    "boards.write": "Work on boards",
+  };
+  return `${what[power] ?? power} in ${where}`;
 }
 
 /** M218: an agent's power to plan a project's deploys and ask for their

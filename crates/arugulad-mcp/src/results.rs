@@ -281,6 +281,23 @@ pub struct StartedChief {
     /// #1501): the one that led, and any other going by this one's name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub closed: Vec<PaneId>,
+    /// The grants its template needs that this machine doesn't hold
+    /// (Arugula #2168): only its person gives them, on the chief of
+    /// staff's tab. Empty when it has them all, or control couldn't say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_grants: Vec<MissingGrant>,
+}
+
+/// A grant a character needs and its machine doesn't hold: a power, over
+/// `project` (`id` its id) or `account` (its person's DMs), and the
+/// scope's name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct MissingGrant {
+    pub power: String,
+    pub scope: String,
+    /// The project's id; empty for the DMs.
+    pub id: String,
+    pub name: String,
 }
 
 /// The chief of staff a new one took over from (Arugula #1340): its
