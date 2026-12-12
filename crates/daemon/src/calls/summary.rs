@@ -20,7 +20,10 @@
 //! normalised, never fuzzy) is marked all the same. A post in the room
 //! while the call ran that says the work is done (a board's lead's
 //! report, say, Arugula #2150) marks a proposal done too, by the post's
-//! seq; one that only asks for it doesn't. Something only one
+//! seq; one that only asks for it doesn't. Work several of them cover
+//! between them (Arugula #2248: three issues that together are the
+//! proposal) goes as done by each, and an issue the call named by its #N
+//! is among what's tracked, control's to find. Something only one
 //! person on the call can do goes as a to-do for them (Arugula #2133),
 //! when control takes one (the ticket's `todos`) and they spoke on the
 //! call; else as an open question, for them.
@@ -34,8 +37,9 @@
 use std::{path::PathBuf, process::Stdio, time::Duration};
 
 use arugula_control_wire::chat::{
-    CallMade, CallMadeKind, CallProposal, CallProposalDone, CallProposalKind, CallSummary, CallSummaryTicket,
-    ChatCallSummary, MAX_TEXT, SummaryPoint, TranscriptItem, TranscriptLine, agent_room_call_summary, summary_text,
+    CallItemLink, CallMade, CallMadeKind, CallProposal, CallProposalDone, CallProposalKind, CallSummary,
+    CallSummaryTicket, ChatCallSummary, MAX_TEXT, SummaryPoint, TranscriptItem, TranscriptLine,
+    agent_room_call_summary, summary_text,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -54,6 +58,8 @@ const MAX_TRANSCRIPT: usize = 400 * 1024;
 const MAX_POINTS: usize = 12;
 const MAX_PROPOSALS: usize = 8;
 const MAX_OPTIONS: usize = 4;
+/// The most items that mark one proposal done between them (Arugula #2248).
+const MAX_ALREADY: usize = 6;
 /// The most of what was done during the call the model reads.
 const MAX_MADE: usize = 60;
 /// The most of what was tracked apart from the call the model reads.
@@ -74,7 +80,7 @@ line per turn, as `[N] Name: text`. Speech-to-text makes mistakes: read through 
 Answer with only a JSON object (no prose, no code fence):
 {\"decisions\": [{\"text\": \"…\", \"line\": N}],
  \"questions\": [{\"text\": \"…\", \"line\": N}],
- \"proposals\": [{\"kind\": \"issue\" | \"ask\", \"title\": \"…\", \"body\": \"…\", \"options\": [\"…\"], \"who\": \"Name\", \"said_by\": \"Name\", \"line\": N}]}
+ \"proposals\": [{\"kind\": \"issue\" | \"ask\", \"title\": \"…\", \"body\": \"…\", \"options\": [\"…\"], \"who\": \"Name\", \"said_by\": \"Name\", \"line\": N, \"done\": [\"tN\"]}]}
 
 - decisions: what the people on the call agreed, each one short sentence, in the call's order.
 - questions: what was asked or raised and not settled.
@@ -89,10 +95,12 @@ done; it may be an open question.
 
 After the transcript may come what was done while the call ran, one per line, as `[dN] …`: issues filed, \
 asks raised or answered, posts in the room and agents' hand-offs. Then what was tracked already, apart from \
-the call, as `[tN] …`: open issues on the project's boards, open asks on their rows, issues closed lately. \
-Read both before you propose anything:
+the call, as `[tN] …`: open issues on the project's boards, open asks on their rows, issues closed lately, \
+and issues the call named by their #N. Read both before you propose anything:
 - When one of them already does or tracks a proposal (the same work, or work an issue there already holds; \
-the same decision asked or answered), still list the proposal, with \"done\": \"dN\" or \"tN\".
+the same decision asked or answered), still list the proposal, with \"done\": [\"dN\"] or [\"tN\"]. When \
+several together cover it (each holds part of the work, and between them they hold all of it), name each: \
+\"done\": [\"t3\", \"t5\", \"t7\"].
 - When one answers an open question, or the question is already asked there as an ask, still list the \
 question, with \"done\" naming it.
 - When a decision is recorded in one (an issue filed for it, an ask answered with it), give the decision \
@@ -167,15 +175,43 @@ struct Seen<'a> {
 
 impl<'a> Seen<'a> {
     /// The one a model's `done` names: `dN` or `tN`, and whether it was
-    /// tracked apart from the call. A bare `N` is `dN`.
+    /// tracked apart from the call. A bare `N` is `dN`; `#N` is the issue
+    /// or ask of that item (Arugula #2248), what the call made first.
     fn of(&self, done: &Option<String>) -> Option<(&'a CallMade, bool)> {
         let d = done.as_deref()?.trim();
+        if d.starts_with('#') {
+            let item = |m: &&CallMade| m.kind != CallMadeKind::Post && m.item.as_deref() == Some(d);
+            let made = self.made.iter().find(item).map(|m| (m, false));
+            return made.or_else(|| self.tracked.iter().find(item).map(|m| (m, true)));
+        }
         let (list, tracked, n) = match d.chars().next()? {
             't' | 'T' => (self.tracked, true, &d[1..]),
             'd' | 'D' => (self.made, false, &d[1..]),
             _ => (self.made, false, d),
         };
         Some((list.get(n.parse::<usize>().ok()?)?, tracked))
+    }
+
+    /// What a proposal of `kind` is done by, as the model's `done` names
+    /// it (Arugula #2248): each item that fits, the first as its `item`
+    /// and the rest `also`, or else a post's seq. A post never joins an
+    /// item: an item's mark is a link, a post's the model's judgment.
+    fn done(&self, kind: CallProposalKind, done: &[String]) -> Option<CallProposalDone> {
+        let marks: Vec<CallProposalDone> =
+            done.iter().filter_map(|d| self.of(&Some(d.clone()))).filter_map(|(m, t)| already(kind, m, t)).collect();
+        let mut items = marks.iter().filter(|d| d.item.is_some());
+        let Some(first) = items.next() else { return marks.into_iter().next() };
+        let mut out = first.clone();
+        for d in items {
+            let item = d.item.clone().unwrap_or_default();
+            if out.also.len() < MAX_ALREADY - 1
+                && out.item.as_ref() != Some(&item)
+                && !out.also.iter().any(|l| l.item == item)
+            {
+                out.also.push(CallItemLink { item, url: d.url.clone() });
+            }
+        }
+        Some(out)
     }
 
     /// The one that does proposal `title` of `kind` by its exact title,
@@ -261,6 +297,8 @@ impl<'a> Call<'a> {
                 .enumerate()
                 .map(|(n, m)| {
                     let what = match (m.kind, m.closed) {
+                        (CallMadeKind::Issue, false) if m.named => "Open issue the call named",
+                        (CallMadeKind::Issue, true) if m.named => "Closed issue the call named",
                         (CallMadeKind::Issue, false) => "Open issue",
                         (CallMadeKind::Issue, true) => "Closed issue",
                         (CallMadeKind::Answer, _) => "Answered ask on",
@@ -402,8 +440,7 @@ impl<'a> Call<'a> {
                     person,
                     at: self.at(p.line),
                     done: seen
-                        .of(&p.done)
-                        .and_then(|(m, tracked)| already(kind, m, tracked))
+                        .done(kind, &p.done)
                         .or_else(|| seen.same_title(kind, &p.title).and_then(|(m, t)| already(kind, m, t))),
                     makes: None,
                 }
@@ -456,6 +493,7 @@ fn already(kind: CallProposalKind, m: &CallMade, tracked: bool) -> Option<CallPr
         already: true,
         tracked,
         seq: if post { m.seq } else { None },
+        also: vec![],
     })
 }
 
@@ -514,8 +552,33 @@ struct SaidProposal {
     who: Option<String>,
     said_by: Option<String>,
     line: Option<usize>,
-    /// What done during the call already does it: `dN`.
-    done: Option<String>,
+    /// What done during the call, or tracked apart from it, already does
+    /// it: `dN` or `tN`, several when they cover it between them (Arugula
+    /// #2248). One alone may come as a string.
+    #[serde(deserialize_with = "one_or_many")]
+    done: Vec<String>,
+}
+
+/// A model's `done` for a proposal: a list, or one as a string, which may
+/// list several, "t3, t5" (Arugula #2248).
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Done {
+        One(Option<String>),
+        Many(Vec<String>),
+    }
+    let all = match Done::deserialize(d)? {
+        Done::One(one) => one.into_iter().collect(),
+        Done::Many(many) => many,
+    };
+    Ok(all
+        .iter()
+        .flat_map(|d| d.split([',', ' ']))
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(str::to_owned)
+        .collect())
 }
 
 /// The JSON object in a model's text: all of it, or between its first `{`
@@ -606,7 +669,7 @@ async fn api(key: &str, model: &str, system: &str, todos: bool, transcript: &str
             "title": { "type": "string" }, "body": { "type": "string" },
             "options": { "type": "array", "items": { "type": "string" } },
             "who": { "type": "string" }, "said_by": { "type": "string" }, "line": { "type": "integer" },
-            "done": { "type": "string" } },
+            "done": { "type": "array", "items": { "type": "string" } } },
             "required": ["kind", "title"] } } },
         "required": ["decisions", "questions", "proposals"] });
     let body = json!({
@@ -680,7 +743,8 @@ async fn cli(claude: &PathBuf, system: &str, transcript: &str) -> Result<Said, S
 /// "ask NAME whether …" or "to-do for NAME: …" a proposal. Something done during the call, or
 /// tracked apart from it, whose title holds a proposal's title, or a
 /// question's words, does it, unless it's a post that hands it off or
-/// asks for it; it never marks a decision.
+/// asks for it; an issue's title that names items' #N is done by each of
+/// them. It never marks a decision.
 fn fake(prompt: &str) -> Said {
     let (transcript, rest) = prompt.split_once("\n\n").unwrap_or((prompt, ""));
     let made: Vec<(String, String)> = rest
@@ -696,6 +760,18 @@ fn fake(prompt: &str) -> Said {
     let done = |what: &str| {
         let what = what.trim().trim_end_matches(['.', '?']).to_lowercase();
         made.iter().find(|(_, title)| !what.is_empty() && title.contains(&what)).map(|(id, _)| id.clone())
+    };
+    // A proposal that names issues' #N there is done by each (Arugula #2248).
+    let named = |what: &str| {
+        let ids: Vec<String> = what
+            .split(|c: char| c != '#' && !c.is_ascii_digit())
+            .filter(|w| w.len() > 1 && w.starts_with('#'))
+            .filter(|w| {
+                rest.lines().any(|l| l.split_once(": ").is_some_and(|(head, _)| head.ends_with(&format!(" {w}"))))
+            })
+            .map(str::to_owned)
+            .collect();
+        (!ids.is_empty()).then_some(ids)
     };
     let mut said = Said::default();
     for row in transcript.lines() {
@@ -723,7 +799,7 @@ fn fake(prompt: &str) -> Said {
                 body: text.into(),
                 said_by: Some(who.into()),
                 line,
-                done: done(title),
+                done: named(title).unwrap_or_else(|| done(title).into_iter().collect()),
                 ..Default::default()
             });
         } else if let Some(i) = lower.find("ask ") {
@@ -736,7 +812,7 @@ fn fake(prompt: &str) -> Said {
                 who: Some(name.into()),
                 said_by: Some(who.into()),
                 line,
-                done: done(question),
+                done: done(question).into_iter().collect(),
                 ..Default::default()
             });
         } else if text.trim_end().ends_with('?') {
@@ -880,9 +956,9 @@ mod tests {
         // A model that names nothing there marks nothing; one that names a post marks it by its seq.
         let said = Said {
             proposals: vec![
-                SaidProposal { kind: "issue".into(), title: "a".into(), done: Some("d9".into()), ..Default::default() },
-                SaidProposal { kind: "issue".into(), title: "b".into(), done: Some("d1".into()), ..Default::default() },
-                SaidProposal { kind: "issue".into(), title: "c".into(), done: Some("0".into()), ..Default::default() },
+                SaidProposal { kind: "issue".into(), title: "a".into(), done: vec!["d9".into()], ..Default::default() },
+                SaidProposal { kind: "issue".into(), title: "b".into(), done: vec!["d1".into()], ..Default::default() },
+                SaidProposal { kind: "issue".into(), title: "c".into(), done: vec!["0".into()], ..Default::default() },
             ],
             ..Default::default()
         };
@@ -978,7 +1054,7 @@ mod tests {
                     title: "Add a gantry drill for direct loading into trains".into(),
                     ..Default::default()
                 },
-                SaidProposal { kind: "issue".into(), title: "x".into(), done: Some("t1".into()), ..Default::default() },
+                SaidProposal { kind: "issue".into(), title: "x".into(), done: vec!["t1".into()], ..Default::default() },
             ],
             ..Default::default()
         };
@@ -1067,12 +1143,164 @@ mod tests {
             proposals: vec![SaidProposal {
                 kind: "issue".into(),
                 title: "x".into(),
-                done: Some("t0".into()),
+                done: vec!["t0".into()],
                 ..Default::default()
             }],
             ..Default::default()
         };
         assert!(call.summary(said, &Seen { tracked: &made, ..Default::default() }).proposals[0].done.is_none());
+    }
+
+    /// The staff room's call of Dec 12 (Arugula #2248, its summary at seq
+    /// 1107): the Chief read out the Feedback board's six to build, and
+    /// Aaron said build them. Four were each one tracked issue, and the
+    /// summary marked them; the fifth, "Overview: stop hammering control",
+    /// is three (#2099, #2108, #2110), and it went out as new work. Replayed
+    /// with the model's marks: the fifth is done by all three, the other
+    /// four and the post's stay as they were, and nothing marks it by a
+    /// title it's only like.
+    #[test]
+    fn work_several_tracked_issues_cover_is_marked_with_each() {
+        let mut items = vec![
+            line("alecraso", "Chief, what's the latest this morning?", 1000),
+            line(
+                "Chief of staff",
+                "The Feedback board recommends building these. A new chief of staff gets every permission it needs \
+                 from the start. Chat is on from the start in personal projects. Machine settings move into the main \
+                 Settings page. You can drag to resize the chat thread pane. Three fixes so the Overview stops \
+                 hammering control: board reads, re-reading boards one by one, and reading the inbox twice.",
+                3000,
+            ),
+            line("alecraso", "Yeah, I agree with all of those. Definitely let's fix and ship that batch.", 5000),
+            line("Chief of staff", "Done. The three fixes for control's slow spikes go first.", 7000),
+            line("alecraso", "I want the main agent to give his feedback on how Arugula has been going.", 9000),
+        ];
+        items.extend((0..8).map(|i| line("Chief of staff", "One sec.", 20_000 + i * 1000)));
+        let issue = |n: u32, title: &str| CallMade {
+            kind: CallMadeKind::Issue,
+            item: Some(format!("#{n}")),
+            url: Some(format!("/issues/iss_{n}")),
+            title: title.into(),
+            at: 100,
+            ..Default::default()
+        };
+        let tracked = vec![
+            issue(2189, "A new chief of staff gets every grant it needs from the start, and users can turn them off"),
+            issue(2191, "Chat is on from the start in personal projects"),
+            issue(2186, "Move machine settings into the main Settings page"),
+            issue(2172, "Let the chat thread pane be resized by dragging"),
+            issue(2099, "Control's p95 spikes over 2 s for a few minutes right after each server deploy"),
+            issue(
+                2108,
+                "The Overview re-reads board by board on a burst of board pushes, and twice on a stream resync",
+            ),
+            issue(2110, "The Overview reads the project inbox twice for each inbox event"),
+        ];
+        let made = vec![CallMade {
+            kind: CallMadeKind::Post,
+            seq: Some(1102),
+            title: "Here's my honest take from running this: what works, what hurts most, what I'd do next.".into(),
+            by: "alecraso".into(),
+            agent: Some("Chief of staff · prj_3e5d".into()),
+            at: 9500,
+            ..Default::default()
+        }];
+        let call = Call::of(&items).unwrap();
+        let seen = Seen { made: &made, tracked: &tracked, todos: false };
+        let prompt = call.prompt(&seen);
+        assert!(!call.transcript().contains('#'), "the call named no numbers: the three are only tracked");
+        assert!(tracked.iter().all(|m| !m.named), "board rows, not named on the call");
+        assert!(prompt.contains("[t5] Open issue #2108: The Overview re-reads"), "{prompt}");
+        assert!(SYSTEM.contains(r#""done": ["t3", "t5", "t7"]"#), "the model's told it may name several");
+        // The model's answer, as Haiku gives it now: `done` a list.
+        let said = said_of(
+            &json!({
+                "decisions": [{ "text": "Build the six recommended Feedback items and park the other five.", "line": 2 }],
+                "questions": [],
+                "proposals": [
+                    { "kind": "issue", "title": "Chief of staff: every grant it needs is on from the start, and users can turn them off", "done": ["t0"] },
+                    { "kind": "issue", "title": "Chat is on from the start in personal projects", "done": ["t1"] },
+                    { "kind": "issue", "title": "Move machine settings into the main Settings page", "done": ["t2"] },
+                    { "kind": "issue", "title": "Let the chat thread pane be resized by dragging", "done": ["t3"] },
+                    { "kind": "issue", "title": "Overview: stop hammering control with board reads, per-board re-reads and double inbox reads", "done": ["t4", "t5", "t6"] },
+                    { "kind": "issue", "title": "Ask the main chief of staff for its own feedback on how Arugula has been going", "done": ["d0"] },
+                ],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let s = call.summary(said, &seen);
+        let [grants, chat, settings, pane, overview, feedback] = &s.proposals[..] else { panic!("{:?}", s.proposals) };
+        for (p, n) in [(grants, "#2189"), (chat, "#2191"), (settings, "#2186"), (pane, "#2172")] {
+            let d = p.done.as_ref().unwrap_or_else(|| panic!("{} is tracked", p.title));
+            assert_eq!((d.item.as_deref(), d.tracked, d.also.len()), (Some(n), true, 0), "{}", p.title);
+        }
+        let d = overview.done.as_ref().expect("three tracked issues cover it between them");
+        assert!(d.made && d.already && d.tracked && d.by.is_empty() && !d.by_post());
+        assert_eq!((d.item.as_deref(), d.url.as_deref()), (Some("#2099"), Some("/issues/iss_2099")));
+        assert_eq!(
+            d.also,
+            [
+                CallItemLink { item: "#2108".into(), url: Some("/issues/iss_2108".into()) },
+                CallItemLink { item: "#2110".into(), url: Some("/issues/iss_2110".into()) },
+            ]
+        );
+        assert_eq!(feedback.done.as_ref().and_then(|d| d.seq), Some(1102), "the post's mark is as it was");
+        let text = summary_text(&s);
+        assert!(
+            text.contains("- Issue: Chat is on from the start in personal projects (already tracked: #2191)"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "- Issue: Overview: stop hammering control with board reads, per-board re-reads and double inbox reads \
+                 (already tracked: #2099, #2108, #2110)"
+            ),
+            "{text}"
+        );
+        // Unmarked, it stays new work: no title of the three is its own, and nothing's fuzzy.
+        let said = Said {
+            proposals: vec![SaidProposal { kind: "issue".into(), title: overview.title.clone(), ..Default::default() }],
+            ..Default::default()
+        };
+        assert!(call.summary(said, &seen).proposals[0].done.is_none());
+        // One string listing several, or the items' #N, does the same; one
+        // that names nothing there, twice the same, or a post among items,
+        // drops out; an issue never does an ask.
+        let one = |kind: &str, done: Value| -> Option<CallProposalDone> {
+            let said = said_of(&json!({ "proposals": [{ "kind": kind, "title": "x", "done": done }] }).to_string());
+            call.summary(said.unwrap(), &seen).proposals[0].done.clone()
+        };
+        let items = |d: Option<CallProposalDone>| d.and_then(|d| d.items());
+        assert_eq!(items(one("issue", json!("t4, t5 t6"))).as_deref(), Some("#2099, #2108, #2110"));
+        assert_eq!(items(one("issue", json!(["#2108", "#2110"]))).as_deref(), Some("#2108, #2110"));
+        assert_eq!(items(one("issue", json!(["t9", "t5", "t5", "d0", "#9999"]))).as_deref(), Some("#2108"));
+        assert!(one("ask", json!(["t4", "t5"])).is_none(), "an issue doesn't do an ask");
+        // An issue the call named, though no row holds it, reads as one.
+        let named = vec![CallMade { named: true, ..issue(2108, "The Overview re-reads board by board") }];
+        let prompt = call.prompt(&Seen { tracked: &named, ..Default::default() });
+        assert!(prompt.contains("[t0] Open issue the call named #2108: The Overview"), "{prompt}");
+    }
+
+    /// The fake model marks a proposal that names items' #N with each, so
+    /// a summary end to end carries all of them (Arugula #2248).
+    #[test]
+    fn a_proposal_naming_several_items_is_done_by_each() {
+        let mut items = vec![line("Aaron", "Chief, file an issue to stop hammering control (#2108 and #2110).", 1000)];
+        items.extend((0..9).map(|i| line("Chief", "mm", 3000 + i * 1000)));
+        let tracked: Vec<CallMade> = [2108, 2110]
+            .map(|n| CallMade {
+                kind: CallMadeKind::Issue,
+                item: Some(format!("#{n}")),
+                title: format!("Overview fix {n}"),
+                named: true,
+                ..Default::default()
+            })
+            .into();
+        let call = Call::of(&items).unwrap();
+        let seen = Seen { tracked: &tracked, ..Default::default() };
+        let s = call.summary(fake(&call.prompt(&seen)), &seen);
+        assert!(summary_text(&s).contains("(already tracked: #2108, #2110)"), "{}", summary_text(&s));
     }
 
     /// Something only one person on the call can do (Arugula #2133): with

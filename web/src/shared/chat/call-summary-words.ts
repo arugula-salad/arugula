@@ -2,7 +2,7 @@
 // and its receipts, apart from the card (`./call-summary`) so the node
 // tests read them.
 
-import type { CallMade, CallProject, CallProposal, ChatCall, ChatCallSummary, ChatRoom, ChatRoomCall } from "../proto";
+import type { CallItemLink, CallMade, CallProject, CallProposal, ChatCall, ChatCallSummary, ChatRoom, ChatRoomCall } from "../proto";
 import { onCallWho } from "./call-people.ts";
 
 /** How long the call ran, in words: "under a minute", "14 min", "1 h 5 min". */
@@ -39,16 +39,33 @@ export function makes(p: Pick<CallProposal, "kind" | "makes">, room: Pick<ChatRo
 /** What a proposal that was there already says (Arugula #2060): done
  * during the call, or found when someone clicked Make. "Filed as #2058",
  * "Asked on #2057"; tracked apart from the call (#2127), "Already tracked:
- * #224"; a to-do its person has open already (#2133), "Already a to-do";
- * done by a post in the room while the call ran (#2150), "Done in this
- * room"; null when it wasn't. */
+ * #224", or "Already tracked: #2099, #2108, #2110" for work several cover
+ * between them (#2248); a to-do its person has open already (#2133),
+ * "Already a to-do"; done by a post in the room while the call ran
+ * (#2150), "Done in this room"; null when it wasn't. */
 export function alreadyLine(p: Pick<CallProposal, "kind" | "done">): string | null {
+  const words = alreadyWords(p);
+  return words && `${words}${alreadyItems(p).map((l) => l.item).join(", ")}`;
+}
+
+/** What `alreadyLine` says before its items ("Already tracked: "), or
+ * all of it when it names none. */
+export function alreadyWords(p: Pick<CallProposal, "kind" | "done">): string | null {
   const d = p.done;
   if (p.kind === "todo" && d?.already && d.made) return "Already a to-do";
   if (byPost(d)) return "Done in this room";
   if (!d?.already || !d.made || !d.item) return null;
-  if (d.tracked) return `Already tracked: ${d.item}`;
-  return `${p.kind === "ask" ? "Asked on" : "Filed as"} ${d.item}`;
+  if (d.tracked) return "Already tracked: ";
+  return `${p.kind === "ask" ? "Asked on" : "Filed as"} `;
+}
+
+/** The items a proposal that was there already links (Arugula #2248): its
+ * `item`, then the others that cover it with it. None for a to-do or a
+ * post's mark. */
+export function alreadyItems(p: Pick<CallProposal, "kind" | "done">): CallItemLink[] {
+  const d = p.done;
+  if (p.kind === "todo" || byPost(d) || !d?.already || !d.made || !d.item) return [];
+  return [{ item: d.item, url: d.url }, ...(d.also ?? [])];
 }
 
 /** Done only by a post in the room while the call ran (Arugula #2150):

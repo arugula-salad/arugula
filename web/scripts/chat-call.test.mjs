@@ -133,6 +133,19 @@ test("a proposal tracked apart from the call says so, and a point links its ask 
   assert.equal(pointLinkWords("decided", { kind: "issue" }), "");
 });
 
+test("work several tracked issues cover says each, with no Make (Arugula #2248)", async () => {
+  const { alreadyItems, alreadyLine, byPost } = await import("../src/shared/chat/call-summary-words.ts");
+  const link = (n) => ({ item: `#${n}`, url: `/issues/iss_${n}` });
+  const done = { made: true, by: "", name: "", at: 1, item: "#2099", url: "/issues/iss_2099", already: true, tracked: true, also: [link(2108), link(2110)] };
+  assert.equal(alreadyLine({ kind: "issue", done }), "Already tracked: #2099, #2108, #2110");
+  assert.deepEqual(alreadyItems({ kind: "issue", done }), [link(2099), link(2108), link(2110)]);
+  assert.equal(byPost(done), false, "an item's mark: no Make anyway");
+  assert.equal(alreadyLine({ kind: "issue", done: { ...done, tracked: false } }), "Filed as #2099, #2108, #2110");
+  assert.equal(alreadyLine({ kind: "issue", done: { ...done, also: undefined } }), "Already tracked: #2099", "from an older control");
+  assert.equal(alreadyLine({ kind: "todo", done: { ...done, item: "prp_1", also: [] } }), "Already a to-do");
+  assert.deepEqual(alreadyItems({ kind: "issue", done: { made: true, by: "", name: "", at: 1, already: true, seq: 82 } }), []);
+});
+
 test("a proposal an agent's post did during the call says so (Arugula #2150)", async () => {
   const { alreadyLine, byPost, makes } = await import("../src/shared/chat/call-summary-words.ts");
   const done = { made: true, by: "", name: "alecraso", at: 1, already: true, seq: 82 };

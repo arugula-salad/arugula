@@ -1385,6 +1385,19 @@ character: string, };
 export type CallCharacters = { characters: Array<CallCharacter>, };
 
 /**
+ * An item a [`CallProposalDone`] links besides its own (Arugula #2248).
+ */
+export type CallItemLink = { 
+/**
+ * An issue's `#N`, or an ask's row's.
+ */
+item: string, 
+/**
+ * Where it is, for a link.
+ */
+url?: string, };
+
+/**
  * One thing done while a call ran (Arugula #2060), in its room or its
  * room's project, as control saw it.
  */
@@ -1422,7 +1435,13 @@ at: number,
 /**
  * A tracked issue that's closed (Arugula #2127): done, lately.
  */
-closed?: boolean, };
+closed?: boolean, 
+/**
+ * A tracked issue that's there because the call named it, its `#N`
+ * said or posted in the room while it ran (Arugula #2248), though no
+ * board row holds it.
+ */
+named?: boolean, };
 
 /**
  * What a [`CallMade`] is.
@@ -1550,7 +1569,14 @@ tracked?: boolean,
  * #2150), its seq: an agent saying it did the work while the call
  * ran. With `already`, and no `item`.
  */
-seq?: number, };
+seq?: number, 
+/**
+ * The others that do it together with `item` (Arugula #2248): work
+ * several issues cover between them, each one of
+ * [`CallSummaryTicket::made`] or [`CallSummaryTicket::tracked`] as
+ * `item` is. With `already` and `item`.
+ */
+also?: Array<CallItemLink>, };
 
 /**
  * What a [`CallProposal`] would make.
