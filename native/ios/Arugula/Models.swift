@@ -178,15 +178,21 @@ struct ChatRoom: Decodable, Identifiable, Hashable {
         var names: [String]?
         /// How many are on it, people and characters.
         var on: Int { people.count + (characters?.count ?? 0) }
-        /// Who's on it, in words, as the web's room head says it (Arugula
-        /// #2216); none when nobody is.
-        var who: String? {
-            guard on > 0 else { return nil }
-            let named = (names ?? []).filter { !$0.isEmpty }
-            guard !named.isEmpty else { return on == 1 ? "On a call: 1 person" : "On a call: \(on) people" }
-            let shown = named.prefix(3).joined(separator: ", ")
-            return on > 3 ? "On a call: \(shown) and \(on - 3) more" : "On a call: \(shown)"
+        /// Who's on it in a line, for its readers who aren't (Arugula
+        /// #2216): "Ada, Sam and 2 more", as the web's `onCallWho`. A name
+        /// a server left out counts in "more".
+        var who: String {
+            let known = Array((names ?? []).filter { !$0.isEmpty }.prefix(on))
+            let shown = Array(known.prefix(known.count > 3 ? 2 : 3))
+            let more = on - shown.count
+            if shown.isEmpty { return on == 1 ? "1 person" : "\(on) people" }
+            if more > 0 { return "\(shown.joined(separator: ", ")) and \(more) more" }
+            if shown.count == 1 { return shown[0] }
+            return "\(shown.dropLast().joined(separator: ", ")) and \(shown[shown.count - 1])"
         }
+        /// "On a call: Ada and Sam", as the web's row says it; none when
+        /// nobody is on.
+        var onCall: String? { on > 0 ? "On a call: \(who)" : nil }
     }
     /// The same room as the list says it now: what it shows (its counts, its
     /// call), not only its id, so a row or a room redraws when one changes

@@ -137,7 +137,7 @@ struct RoomRow: View {
                     }
                     .foregroundStyle(Palette.ok)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(call.who ?? "On a call")
+                    .accessibilityLabel(call.onCall ?? "On a call")
                     .accessibilityIdentifier("room-call-on-\(room.id)")
                 }
                 if room.unread > 0 && !open {
@@ -189,7 +189,7 @@ struct ChatRoomView: View {
             if let heading { heading }
             // A call going on here that you're not on (Arugula #2216): who's
             // on it, under the head; the toolbar's 📞 joins it.
-            if calls, call.roomID != room.id || !call.isOn, let who = current.call?.who {
+            if calls, call.roomID != room.id || !call.isOn, let who = current.call?.onCall {
                 HStack(spacing: 6) {
                     Image(systemName: "phone.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.ok)
                     Text(who).font(Face.ui(13)).foregroundStyle(Palette.fg).lineLimit(1)

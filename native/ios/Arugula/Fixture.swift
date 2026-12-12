@@ -235,7 +235,7 @@ private struct FixtureRooms: View {
     var body: some View {
         List {
             ForEach(rooms) { RoomRow(room: $0, open: false) }
-            ForEach(rooms.map { ("who-\($0.id)", $0.call?.who ?? "\($0.title): nobody on a call") }, id: \.0) { line in
+            ForEach(rooms.map { ("who-\($0.id)", $0.call?.onCall ?? "\($0.title): nobody on a call") }, id: \.0) { line in
                 Text(line.1).font(Face.ui(13)).foregroundStyle(Palette.dim).voidRow()
             }
         }
