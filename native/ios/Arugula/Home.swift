@@ -1158,6 +1158,17 @@ struct PhoneHome: View {
     /// pressed there.
     private func pressChief() {
         guard talk.asked != nil, !scope.projects.isEmpty else { return }
+        // On a thread's call (Arugula #2228): the Action Button mutes or
+        // unmutes it where you are, and ＋'s chief of staff waits for it.
+        if call.isOn, call.roomID != nil {
+            let from = talk.from
+            guard talk.take() else { return }
+            switch from {
+            case .intent: Task { _ = await call.pressFromIntent(fetch: ChiefCall.fetch(control)) }
+            case .menu: show("Leave the thread's call first")
+            }
+            return
+        }
         let p = call.pressProject.flatMap { id in scope.projects.first { $0.id == id } }
         if let p, scope.current?.id != p.id {
             scope.pick(p)

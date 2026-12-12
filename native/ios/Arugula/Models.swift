@@ -166,7 +166,19 @@ struct ChatRoom: Decodable, Identifiable, Hashable {
     var level: String?
     var wants: Int?
     var muted: Bool?
+    /// Its voice call as the reader sees it (`ChatRoomCall`): there when
+    /// the reader may start or join one, so the room shows its 📞 only then.
+    var call: Call?
     struct Person: Decodable { var name: String }
+    struct Call: Decodable, Equatable {
+        /// Who's on it now, by account; empty when nobody is.
+        var people: [String]
+        var characters: [String]?
+        /// Their names, people's then characters'.
+        var names: [String]?
+        /// How many are on it, people and characters.
+        var on: Int { people.count + (characters?.count ?? 0) }
+    }
     static func == (a: ChatRoom, b: ChatRoom) -> Bool { a.id == b.id }
 
     var isStaff: Bool { staff == true }

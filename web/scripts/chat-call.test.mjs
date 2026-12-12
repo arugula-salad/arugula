@@ -207,6 +207,10 @@ test("a microphone the phone stopped is one muted or ended; none, or a live one,
   assert.equal(micStopped({ muted: false, readyState: "ended" }), true);
   assert.match(pausedWords(true), /screen locked/);
   assert.doesNotMatch(pausedWords(false), /screen locked/);
+  // Only an iPhone or iPad has the app that keeps a call with the screen locked (Arugula #2228).
+  assert.match(pausedWords(true, true), /Use the Arugula app to keep talking with the screen locked\.$/);
+  assert.doesNotMatch(pausedWords(true), /Arugula app/);
+  assert.doesNotMatch(pausedWords(false, true), /Arugula app/);
 });
 
 test("a paused join is paused only while the person has no join talking, and the others' bar names them", () => {

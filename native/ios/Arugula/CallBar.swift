@@ -2,6 +2,8 @@
 // and in the staff room, tapped to join or to mute and unmute, held to ask
 // the chief of staff (joining first if you're off the call). In the staff
 // room, a call bar under it says who's on, with Mute, Hold to ask and Leave.
+// A thread's call (Arugula #2228): its 📞 in the thread's toolbar, and while
+// you're on it a bar over the composer with who's on, Mute and Leave.
 
 import SwiftUI
 
@@ -112,7 +114,7 @@ struct ChiefCallBar: View {
 
     private var offWords: String {
         if case .ended(let why) = call.phase, call.project == project { return why }
-        if call.isOn { return "You're on a call in another project." }
+        if call.isOn { return call.roomID != nil ? "You're on a thread's call." : "You're on a call in another project." }
         return "Tap to talk to your chief of staff, or hold to ask."
     }
 
@@ -189,6 +191,127 @@ struct ChiefCallBar: View {
         if call.noChief { return "No chief of staff of yours can join this call." }
         if let cant = call.chief?.cant { return "\(chiefName) can't join: \(cant)" }
         return nil
+    }
+
+    private func name(_ p: CallPerson) -> String {
+        let who = p.me ? "You" : p.name
+        return p.muted ? "\(who) (muted)" : p.speaking ? "\(who) (speaking)" : who
+    }
+}
+
+/// A thread's 📞 (Arugula #2228): joins its call, the web's, as the web's
+/// 📞 does; on it, says so. Waits while you're on another call.
+struct RoomCallButton: View {
+    let control: Control
+    let room: ChatRoom
+    @ObservedObject var call: ChiefCall
+
+    private var here: Bool { call.isOn && call.roomID == room.id }
+    private var away: Bool { call.isOn && call.roomID != room.id }
+    private var on: Int { room.call?.on ?? 0 }
+
+    var body: some View {
+        Button {
+            Task { await call.join(room: room, control) }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: here ? "phone.connection.fill" : "phone.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                if !here, on > 0 {
+                    Text("\(on)").font(Face.mono(11, "Bold"))
+                }
+            }
+            .foregroundStyle(here || on > 0 ? Palette.ok : Palette.accent)
+        }
+        .disabled(here || away)
+        .opacity(away ? 0.4 : 1)
+        .accessibilityLabel(here ? "In the call" : away ? "You're on another call" : on > 0 ? "Join the call (\(on) in it)" : "Start a call")
+        .accessibilityIdentifier("room-call")
+    }
+}
+
+/// A thread's call bar, over its composer while you're on its call (or it
+/// just ended there): who's on, Mute and Leave.
+struct RoomCallBar: View {
+    let room: ChatRoom
+    @ObservedObject var call: ChiefCall
+
+    var body: some View {
+        if call.roomID == room.id, call.isOn || ended != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                if let ended {
+                    HStack(spacing: 10) {
+                        Text(ended).font(Face.ui(12)).foregroundStyle(Palette.dim)
+                        Spacer()
+                        Button("OK") { call.dismiss() }.font(Face.ui(12, "SemiBold"))
+                            .accessibilityIdentifier("room-call-dismiss")
+                    }
+                } else {
+                    on
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.surface)
+            .accessibilityIdentifier("room-call-bar")
+        }
+    }
+
+    private var ended: String? {
+        if case .ended(let why) = call.phase { return why }
+        return nil
+    }
+
+    private var on: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Circle().fill(call.phase == .on ? Palette.ok : Palette.warn).frame(width: 7, height: 7)
+                Text(status).font(Face.mono(11, "Bold")).foregroundStyle(Palette.subtle)
+            }
+            if !call.people.isEmpty {
+                Text(call.people.map(name).joined(separator: " · "))
+                    .font(Face.ui(13)).foregroundStyle(Palette.fg).lineLimit(2)
+                    .accessibilityIdentifier("room-call-people")
+            }
+            if call.elsewhere {
+                HStack(spacing: 8) {
+                    Text("You're on the call on another device").font(Face.ui(12)).foregroundStyle(Palette.dim)
+                    Button("Use this device") { call.setMuted(false) }
+                        .font(Face.ui(12, "SemiBold"))
+                        .accessibilityIdentifier("room-call-use-here")
+                }
+            }
+            HStack(spacing: 10) {
+                Button { call.setMuted(!call.muted) } label: {
+                    Label(call.muted ? "Unmute" : "Mute", systemImage: call.muted ? "mic.slash.fill" : "mic.fill")
+                        .font(Face.ui(14, "SemiBold"))
+                        .padding(.horizontal, 12).frame(height: 40)
+                        .background(Palette.raised, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(call.phase != .on)
+                .accessibilityIdentifier("room-call-mute")
+                Spacer()
+                Button(role: .destructive) { call.leave() } label: {
+                    Label("Leave", systemImage: "phone.down.fill")
+                        .font(Face.ui(14, "SemiBold"))
+                        .padding(.horizontal, 12).frame(height: 40)
+                        .background(Palette.danger.opacity(0.2), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Palette.danger)
+                .accessibilityIdentifier("room-call-leave")
+            }
+        }
+    }
+
+    private var status: String {
+        switch call.phase {
+        case .joining: "Joining the call…"
+        case .reconnecting: "Reconnecting…"
+        default: "On the call"
+        }
     }
 
     private func name(_ p: CallPerson) -> String {
