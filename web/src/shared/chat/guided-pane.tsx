@@ -10,7 +10,7 @@
 // (./guided). Starting one is "Guide…" in the bar: one of the project's
 // Docs and its section, or the steps an earlier one left.
 
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { control } from "../controls";
 import { projectDocs } from "../docs/store";
 import { Button } from "../kit/button";
@@ -135,7 +135,11 @@ function GuidedRunning({ room, s, docked, on, error }: { room: string; s: Guided
   const now = useNow(true);
   const [open, setOpenState] = useState(opened.get(room) ?? !docked);
   const setOpen = (v: boolean) => (opened.set(room, v), setOpenState(v));
-  const [note, setNote] = useState("");
+  const [note, setNoteState] = useState("");
+  // What's typed now: Enter straight after typing runs before the render
+  // that would give `log` the new words.
+  const typed = useRef("");
+  const setNote = (v: string) => ((typed.current = v), setNoteState(v));
   const [failed, setFailed] = useState("");
   const step = s.steps.find((x) => x.id === s.current);
   const place = placeOf(s);
@@ -145,9 +149,16 @@ function GuidedRunning({ room, s, docked, on, error }: { room: string; s: Guided
   };
   const next = () => move({ op: "next", from: s.current });
   const back = () => move({ op: "back", from: s.current });
-  const said = () => note.trim() || undefined;
-  const mark = (state: "passed" | "snagged" | "skipped") => step && move({ op: "mark", step: step.id, state, text: said(), next: state !== "snagged" }, () => setNote(""));
-  const log = () => step && note.trim() && move({ op: "log", step: step.id, kind: "note", text: note.trim() }, () => setNote(""));
+  // Sent, the note clears, unless more was typed while it went.
+  const sent = (was: string) => () => typed.current === was && setNote("");
+  const mark = (state: "passed" | "snagged" | "skipped") => {
+    const was = typed.current;
+    if (step) move({ op: "mark", step: step.id, state, text: was.trim() || undefined, next: state !== "snagged" }, sent(was));
+  };
+  const log = () => {
+    const was = typed.current;
+    if (step && was.trim()) move({ op: "log", step: step.id, kind: "note", text: was.trim() }, sent(was));
+  };
   useBinding(on ? { ...control("chat.guided-next"), run: next } : null, [on, s.id, s.current]);
   useBinding(on ? { ...control("chat.guided-back"), run: back } : null, [on, s.id, s.current]);
   const first = s.steps[0]?.id === s.current;
