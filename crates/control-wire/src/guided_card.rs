@@ -8,7 +8,7 @@
 //! the guided session's findings issue.
 //!
 //! - **Who makes it:** control, as the guided session ends (End, or the
-//!   call hanging up), from the session and its log ([`card`]): no agent
+//!   call ending), from the session and its log ([`card`]): no agent
 //!   and no model, so it's there however the call ended.
 //! - **Where it is:** an approval card ([`CARD_ACTION`]) in the runner's
 //!   staff room and Needs you, drawn from [`GuidedCard`]

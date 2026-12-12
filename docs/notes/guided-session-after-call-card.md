@@ -1,7 +1,7 @@
 ---
 section: Added
 title: A guided session's snags become rows in one approval
-line: When a guided session ends, or its call hangs up, Needs you gets one card with how it went and a proposed row per snag or note. Untick, edit or merge rows, then file them on a board.
+line: When a guided session ends, or the call it ran on ends, Needs you gets one card with how it went and a proposed row per snag or note. Untick, edit or merge rows, then file them on a board.
 needs: control
 ---
 Each proposed row is in the tester's own words. It has the step's "you should

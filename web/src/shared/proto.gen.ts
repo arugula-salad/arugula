@@ -4516,7 +4516,7 @@ export type GuidedBy = {
 /**
  * `account` (a person on the page), `agent` (a machine's agent, as
  * its owner), `character` (a talker on the call) or `arugula` (control
- * itself: it ended as its call hung up, Arugula #2243).
+ * itself: it ended as its call ended, Arugula #2243).
  */
 kind: string, 
 /**
