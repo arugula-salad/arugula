@@ -606,8 +606,11 @@ pub fn parse_steps(markdown: &str) -> Vec<GuidedStep> {
 /// clock starts, such as the test machine's user or the history it holds.
 /// The runner reads a section's prep (`guided_session` kind `prep`), does
 /// what it can, and tells the tester what's left before it starts the
-/// guided session. Read from the Doc, never kept on the guided session.
+/// guided session. Read from the Doc, never kept on the guided session:
+/// on no route, only in the `prep` kind's answer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct GuidedPrep {
     /// Its id, unique in the script: the script's own (`p1`), else `p` and
     /// its place.
@@ -616,15 +619,19 @@ pub struct GuidedPrep {
     pub title: String,
     /// How to tell it's done. Markdown; empty when the script doesn't say.
     #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<String>"))]
     pub done_when: String,
     pub who: PrepWho,
     /// The heading it's under in the script, when it's under one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub group: Option<String>,
 }
 
 /// Who does a prep task.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PrepWho {
     /// The guided session's runner, with its own tools, before the clock.

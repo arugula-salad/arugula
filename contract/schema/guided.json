@@ -562,6 +562,39 @@
         }
       ]
     },
+    "GuidedPrep": {
+      "description": "One prep task of a script (Arugula #2245): something set up before the\nclock starts, such as the test machine's user or the history it holds.\nThe runner reads a section's prep (`guided_session` kind `prep`), does\nwhat it can, and tells the tester what's left before it starts the\nguided session. Read from the Doc, never kept on the guided session:\non no route, only in the `prep` kind's answer.",
+      "properties": {
+        "done_when": {
+          "description": "How to tell it's done. Markdown; empty when the script doesn't say.",
+          "type": "string"
+        },
+        "group": {
+          "description": "The heading it's under in the script, when it's under one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Its id, unique in the script: the script's own (`p1`), else `p` and\nits place.",
+          "type": "string"
+        },
+        "title": {
+          "description": "What to set up. Markdown.",
+          "type": "string"
+        },
+        "who": {
+          "$ref": "#/$defs/PrepWho"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "who"
+      ],
+      "type": "object"
+    },
     "GuidedQuery": {
       "description": "What [`chat_room_guided_one`] reads.",
       "properties": {
@@ -908,6 +941,21 @@
         "title"
       ],
       "type": "object"
+    },
+    "PrepWho": {
+      "description": "Who does a prep task.",
+      "oneOf": [
+        {
+          "const": "runner",
+          "description": "The guided session's runner, with its own tools, before the clock.",
+          "type": "string"
+        },
+        {
+          "const": "tester",
+          "description": "The tester: the runner only lists it for them.",
+          "type": "string"
+        }
+      ]
     },
     "RunnerKind": {
       "description": "What kind of runner.",
