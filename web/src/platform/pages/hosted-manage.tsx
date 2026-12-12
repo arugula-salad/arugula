@@ -456,7 +456,7 @@ export function NoLogin({ p, signin }: { p: PlatformProject; signin: string | nu
   return (
     <div class="hosted-none" data-hosted-no-login>
       <p>
-        <strong>Its agents have no Claude or Codex login yet.</strong> They run on yours: Arugula never pays for them.
+        <strong>Its agents have no Claude or Codex login yet.</strong> They run on yours.
       </p>
       {owns(p) ? (
         <p>

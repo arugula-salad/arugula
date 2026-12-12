@@ -143,7 +143,7 @@ function ClaudeSignIn({ client, close }: { client: Client; close: () => void }) 
         <p data-claude-signin-done>Signed in. This project's cloud workspaces now run Claude on your plan, from each agent's next turn.</p>
       ) : (
         <div class="agent-body">
-          <p class="dim">Its agents run on your Claude Pro or Max plan. Arugula never pays for them, and never sees your password.</p>
+          <p class="dim">Its agents run on your Claude Pro or Max plan. Arugula never sees your password.</p>
           {step.at === "starting" && <p class="dim">Asking the workspace for a sign-in link…</p>}
           {(step.at === "code" || step.at === "saving") && (
             <>
