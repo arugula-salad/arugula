@@ -38,7 +38,7 @@ import { paneOf } from "../platform/places-kept";
 import { follow, go, pathOf } from "../platform/router";
 import { machineSections, newSessionSpots, pinnedCards, statsLine, type MachineSection, type SessionCard, type SessionTab } from "./machine-list";
 import { inShown, onShownProject } from "../shell/project-view";
-import { AddMachine } from "./add-machine";
+import { AddMachine, type AddWhere } from "./add-machine";
 import type { AppSession } from "./session";
 
 type Last = { machine?: string; pane: number } | null;
@@ -160,14 +160,16 @@ export function MachinesList({
   show,
   card,
   add,
+  cloud,
   session,
 }: {
   project: string;
   fleet: Fleet;
   show?: string;
   card?: number;
-  /** Add a machine open (`?add`). */
+  /** Add a machine open (`?add`), on "In the cloud" (`?add&cloud`, Arugula #2200). */
   add: boolean;
+  cloud: boolean;
   session: AppSession | null;
 }) {
   useSubscribe((fn) => directory.subscribe(fn));
@@ -179,7 +181,7 @@ export function MachinesList({
   const phone = usePhone();
   const { toast } = usePlatformApi();
   const to: To = (at) => pathOf({ page: "machines", project, at }, names);
-  const here = (adding = false) => to({ at: "machines", ...(adding ? { add: true } : {}) });
+  const here = (adding: false | AddWhere = false) => to({ at: "machines", ...(adding ? { add: true } : {}), ...(adding === "cloud" ? { cloud: true } : {}) });
   const p = platform.project(project);
   const name = platform.project(project)?.name ?? "this project";
   const last = lastPane(project);
@@ -220,7 +222,7 @@ export function MachinesList({
         actions={
           <>
             {p && (
-              <button class="secondary" data-machines-add onClick={() => go(here(true))}>
+              <button class="secondary" data-machines-add onClick={() => go(here("here"))}>
                 Add a machine
               </button>
             )}
@@ -228,13 +230,30 @@ export function MachinesList({
           </>
         }
       />
-      {add && p && <AddMachine p={p} onClose={() => go(here(), true)} />}
+      {add && p && <AddMachine p={p} cloud={cloud} onClose={() => go(here(), true)} />}
       {/* Needs you, the one list (Arugula #1654): what your machines' agents ask first. */}
       <NeedsYou project={project} fleet={fleet} toast={toast} here={{ label: "On your machines", has: (i) => i.subject.type === "pane" || i.subject.type === "session" }} />
       {directory.list === null ? (
         <p class="dim">Loading…</p>
       ) : !fleet.list.length ? (
-        <EmptyState where="page" title="No machines yet." why="A machine shows here once it has joined your team. Its sessions and who may steer them come with it." data-machines-empty />
+        <EmptyState
+          where="page"
+          title="No machines yet."
+          why="Add this computer, or one in the cloud with nothing to install. Its sessions and who may steer them come with it."
+          action={
+            p && (
+              <>
+                <button class="secondary" data-machines-empty-add="here" onClick={() => go(here("here"))}>
+                  This computer
+                </button>{" "}
+                <button class="secondary" data-machines-empty-add="cloud" onClick={() => go(here("cloud"))}>
+                  In the cloud: nothing to install
+                </button>
+              </>
+            )
+          }
+          data-machines-empty
+        />
       ) : (
         <>
           {!machines.length && <EmptyState where="page" title={`No ${name} sessions yet.`} why="Start one with New session." data-machines-empty data-project-empty />}

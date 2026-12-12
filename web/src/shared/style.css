@@ -1284,7 +1284,7 @@ button.att {
   box-shadow: var(--shadow-lg);
 }
 
-.prompt label {
+.prompt label, .add-machine-cloud label {
   display: grid;
   gap: 8px;
   font-weight: 600;
@@ -1299,7 +1299,7 @@ button.att {
   color: var(--accent);
 }
 
-.prompt input:not([type="checkbox"], [type="radio"]) {
+.prompt input:not([type="checkbox"], [type="radio"]), .add-machine-cloud input:not([type="checkbox"], [type="radio"]) {
   font-family: var(--font-mono);
 }
 
@@ -3391,7 +3391,7 @@ button.agent-image {
   margin: 10px 0;
 }
 
-.prompt label.control-check {
+.prompt label.control-check, .add-machine-cloud label.control-check {
   display: flex;
   align-items: center;
   gap: 8px;

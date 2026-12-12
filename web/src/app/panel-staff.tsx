@@ -38,6 +38,8 @@ import { directory } from "../shell/hosts";
 import { shortHost } from "../shell/fleet-model";
 import { staffSpots, type StaffSpot } from "../shell/fleet-overview";
 import { session } from "../platform/session";
+import { names } from "../platform/links";
+import { follow, pathOf } from "../platform/router";
 import { PERSONAL, ownerKey } from "../platform/owners";
 import { dmPowersMissing, projectPowersMissing, TEAM_PROJECT_GRANTS, type Grant } from "../platform/settings/grants";
 
@@ -169,13 +171,21 @@ function StaffGo({ s, go }: { s: StaffStarting; go: string }) {
   );
 }
 
+/** Machines › Add a machine, in `project`. */
+const addMachine = (project: string) => pathOf({ page: "machines", project, at: { at: "machines", add: true } }, names);
+
 /** None of the reader's machines can run it, and the ones left out and why. */
 function StaffCannot({ s }: { s: StaffStarting }) {
   return (
     <>
+      {/* Or add one (Arugula #2200): this computer, or one in the cloud with nothing to install. */}
       {s.can.length === 0 && (
         <p class="dim" data-ov-staff-none>
-          None of your machines can run it now: start one that's online here, on the newest Arugula.
+          None of your machines can run it now: start one that's online here, on the newest Arugula, or{" "}
+          <a href={addMachine(s.project)} data-ov-staff-add onClick={(e) => follow(e, addMachine(s.project))}>
+            add a machine
+          </a>
+          .
         </p>
       )}
       {s.cannot.length > 0 && (

@@ -402,6 +402,7 @@ function Place({ project, at, b: { machines, cell, show }, session }: { project:
           show={at.at === "machines" ? at.show : undefined}
           card={at.at === "machines" ? at.session : undefined}
           add={at.at === "machines" && !!at.add}
+          cloud={at.at === "machines" && !!at.cloud}
           session={session}
         />
       </main>
