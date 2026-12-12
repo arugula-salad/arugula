@@ -74,7 +74,9 @@ anyone, and only as much as still fits the talk (#2218, `Talker.fit`):
 all of it if no one has spoken since it was asked; after a short lead-in
 (`LATE_LEAD`) and cut short while the talk is still on it; none once it has
 moved on, or once it was said on the call, as the thread has it. Several
-waiting at one gap are said as one short catch-up. Its own name is never
+waiting at one gap are said as one short catch-up. A person's turn that
+waited behind another reply while people talked on is answered short, or
+not at all (`LATE_TURN`). Its own name is never
 said as a prefix ("Chief of staff: I'm listening", `unname`).
 
 It plays a soft two-note chime (`tone`, made here) when it joins the call
@@ -1094,6 +1096,13 @@ class ApiLlm:
 
 
 CURRENT = "\n\nCURRENT turn"
+# After the turn, when it waited behind another reply while people talked
+# on (#2218: on Aaron and Jake's call of 2026-12-11, a turn was answered 19
+# s after it was said): the LLM answers it short, or not at all.
+LATE_TURN = (
+    "[Said {secs:.0f} s ago, while you were answering another turn; people have talked on since (above). "
+    "If it no longer needs an answer, or the call already answered it, reply NO; else answer in one short sentence.]"
+)
 
 
 def api_content(prompt):
@@ -2104,10 +2113,13 @@ class Talker:
         self.ducking.clear()  # nor heard
         self.far.clear()
 
-    def prompt(self, who, name, text, why):
+    def prompt(self, who, name, text, why, late=None):
+        """The LLM's prompt for a turn; `late`: how long it waited behind
+        another reply while people talked on (`LATE_TURN`)."""
         push = " [push-to-ask]" if why == "push" else ""
         form = REPLY_FORM_ALONE if why == "alone" else REPLY_FORM
-        return f'{self.window.render()}{CURRENT}, from {self.label(who, name)}:\n"{text}"{push}\n\n{form}'
+        note = "" if late is None else f"\n{LATE_TURN.format(secs=late)}"
+        return f'{self.window.render()}{CURRENT}, from {self.label(who, name)}:\n"{text}"{push}{note}\n\n{form}'
 
     def given(self, read=""):
         """What a fact it says may rest on (#2125), as `plain_words`: the
@@ -2312,13 +2324,18 @@ class Talker:
             label = self.label(who, name)
             self.window.add(f"{label} (an aside: {aside})" if aside else label, text)
             return
+        queued, since = self.replying.locked(), self.now()
         async with self.replying:
             self.turn_released, self.turn_n = released, n
-            await self.reply(who, name, text, why)
+            # Behind another reply while people talked on: it may be stale.
+            moved = queued and any(not mine for mine, _ in self.talk[n + 1 :])
+            if moved:
+                log(f"a turn that waited {self.now() - since:.1f} s while people talked on: answered short or not at all")
+            await self.reply(who, name, text, why, late=self.now() - since if moved else None)
 
-    async def reply(self, who, name, text, why):
+    async def reply(self, who, name, text, why, late=None):
         t0 = self.turn_at = time.monotonic()
-        prompt = self.prompt(who, name, text, why)
+        prompt = self.prompt(who, name, text, why, late)
         turn = Turn(self, name, t0)
         # Before the turn's own words are in: what's asked is no source.
         turn.given = self.given()
@@ -5417,6 +5434,25 @@ def _late_tests():
         clock[0] += GAP_S
         assert await t.later(ACT_FAILED, poll=0, asked=t.asks[-1], news=True)
         assert lines(n) == [f"Aaron, on your earlier question: {ACT_FAILED}"], lines(n)
+
+        # A turn of Aaron's behind a long reply while Jake talked on (geek's
+        # log of that call: answered 19 s late): its LLM is told, to answer
+        # it short or not at all. One that only waited, with nobody talking
+        # since, isn't.
+        for talked, note in [(True, True), (False, False)]:
+            t = call()
+            t.llm.act = ""
+            await t.replying.acquire()  # a long reply of its own
+            turn = asyncio.ensure_future(t.heard(aaron, "Aaron", "Chief, what's on the board today?"))
+            await asyncio.sleep(0)
+            if talked:
+                await t.heard(jake, "Jake", "Also the pricing page is live now.")
+            clock[0] += 19
+            t.replying.release()
+            await turn
+            prompt = t.llm.prompts[-1]
+            assert ("[Said 19 s ago" in prompt) is note, prompt[-600:]
+            assert prompt.rsplit("CURRENT turn", 1)[-1].split('"')[1] == "Chief, what's on the board today?"
 
     asyncio.run(run())
     assert about("Chief's notes say Jake filed #2218 today", {"chief", "jake"}) == {"notes", "filed", "2218", "today"}
