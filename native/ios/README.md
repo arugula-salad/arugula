@@ -200,8 +200,15 @@ with no screen to start from (#2178).
 - **In China** (the App Store's storefront `CHN`, or the phone's region
   `CN`), and in the simulator, there's no CallKit. The call runs on the
   `audio` background mode alone.
+- **The Action Button, Shortcuts and Siri** (#2178): `TalkToChiefIntent`
+  ("Talk to Chief of Staff", `TalkToChief.swift`) and its
+  `AppShortcutsProvider` need no entitlement. CallKit won't start a call
+  from an intent in the background, so it opens the app and Home presses
+  the call: off it, it joins in the staff room opened last; on it, it
+  mutes or unmutes.
 - **Tests:** `ArugulaTests`, a unit test target in the scheme, covers the
-  call model and the CallKit provider with fakes for LiveKit and CallKit.
+  call model, the intent's press and the CallKit provider with fakes for
+  LiveKit and CallKit.
   `xcodebuild test -scheme Arugula -only-testing:ArugulaTests` runs them
   on a simulator. `-fixture call` draws the bar off and on a call.
   CallKit, the lock screen and real audio need a phone.
