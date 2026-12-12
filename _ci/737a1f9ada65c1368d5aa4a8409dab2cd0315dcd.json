@@ -2,8 +2,8 @@
   "schema": 1,
   "commit": "737a1f9ada65c1368d5aa4a8409dab2cd0315dcd",
   "branch": "main",
-  "state": "pending",
-  "at": "2026-12-12T10:12:38Z",
+  "state": "green",
+  "at": "2026-12-12T10:13:58Z",
   "phases": {
     "lint": {
       "verdict": "pass",
@@ -30,7 +30,7 @@
       ]
     },
     "build": {
-      "verdict": "pending",
+      "verdict": "pass",
       "build": "newest",
       "runs": [
         {
@@ -48,7 +48,7 @@
         {
           "name": "clippy",
           "id": 150589927674,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/48960921249/job/150589927674"
         }
       ]
@@ -198,13 +198,13 @@
       ]
     },
     "windows-desktop": {
-      "verdict": "pending",
+      "verdict": "pass",
       "build": "newest",
       "runs": [
         {
           "name": "desktop",
           "id": 150589860354,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/48960921269/job/150589860354"
         }
       ]
