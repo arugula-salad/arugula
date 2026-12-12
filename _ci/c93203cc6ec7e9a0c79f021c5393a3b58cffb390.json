@@ -2,8 +2,8 @@
   "schema": 1,
   "commit": "c93203cc6ec7e9a0c79f021c5393a3b58cffb390",
   "branch": "main",
-  "state": "pending",
-  "at": "2026-12-12T15:59:44Z",
+  "state": "green",
+  "at": "2026-12-12T16:02:54Z",
   "phases": {
     "lint": {
       "verdict": "pending",
@@ -11,20 +11,20 @@
       "runs": [
         {
           "name": "lint",
-          "id": 150692833369,
-          "conclusion": "success",
-          "url": "https://github.com/arugula-salad/arugula/actions/runs/48993384479/job/150692833369"
+          "id": 150698148255,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/48994744146/job/150698148255"
         },
         {
           "name": "changes",
-          "id": 150692832979,
+          "id": 150698147959,
           "conclusion": "success",
-          "url": "https://github.com/arugula-salad/arugula/actions/runs/48993384479/job/150692832979"
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/48994744146/job/150698147959"
         },
         {
           "name": "suite-changed",
           "id": 150697200396,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/48994744155/job/150697200396"
         }
       ]
@@ -75,6 +75,12 @@
       "verdict": "pass",
       "build": "newest",
       "runs": [
+        {
+          "name": "e2e",
+          "id": 150698241206,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/48994744146/job/150698241206"
+        },
         {
           "name": "e2e (1)",
           "id": 150694179907,
@@ -203,9 +209,9 @@
       "runs": [
         {
           "name": "desktop",
-          "id": 150692892065,
+          "id": 150697253475,
           "conclusion": "skipped",
-          "url": "https://github.com/arugula-salad/arugula/actions/runs/48993384473/job/150692892065"
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/48994744239/job/150697253475"
         }
       ]
     }
