@@ -236,61 +236,36 @@ a.k-row-line {
   color: var(--ink-dim);
   font-size: var(--text-label);
 }
-/* A row's summary (Arugula #2226): one dim line under the title, the why's
-   first sentence, cut at its end; "more below" when there's more. */
 .k-row[data-sub] .k-row-line {
   flex-wrap: wrap;
-  padding-block: 4px;
 }
+/* A need's summary (Arugula #2226): under the title, its sentence cut, "more below" whole. */
 .k-row-sub {
   display: flex;
+  box-sizing: border-box;
   flex-basis: 100%;
-  order: 9;
   gap: 6px;
   min-width: 0;
-  /* Under the title: past the mark, the kind and their gaps. */
-  padding-left: 121px;
+  padding: 0 0 4px 121px;
   white-space: nowrap;
 }
-.k-need-sum {
-  min-width: 0;
+.k-row-sub > :first-child {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.k-need-below {
-  flex: none;
-  color: var(--accent);
-}
-/* Its why and description: whole up to the cutoff (12 lines), then scrolled
-   inside, a fade at its foot until its end; the answers stay under it. */
+/* Its why and description: whole to the cutoff, then scrolled inside, faded at the foot. */
 .k-need-body {
   display: grid;
   gap: 8px;
-  max-height: 18em;
+  max-height: min(18em, 40dvh);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 .k-need-body[data-long]:not([data-end]) {
-  -webkit-mask-image: linear-gradient(#000 calc(100% - 2.5em), transparent);
   mask-image: linear-gradient(#000 calc(100% - 2.5em), transparent);
 }
-@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  .k-need-body {
-    max-height: min(18em, 40dvh);
-  }
-}
-.k-need-label {
-  display: block;
-  color: var(--ink-dim);
-  font-size: var(--text-label);
-  font-weight: 600;
-}
-/* Open: where it leads, not an answer, so a link at the line's end. */
-.k-row-actions > .k-need-go {
+.k-need-go {
   margin-left: auto;
-  border-color: transparent;
-  background: none;
-  color: var(--accent);
 }
 /* A third of a wide screen, or a phone: two lines, the mark and the title,
    then the kind, who and the age under the title. */
@@ -313,17 +288,8 @@ a.k-row-line {
     flex: 0 1 auto;
     max-width: none;
   }
-  /* The summary under the title, before the kind and meta. */
   .k-row-sub {
-    order: 0;
-    flex-basis: calc(100% - 39px);
-    margin-left: 39px;
-    padding-left: 0;
-  }
-  /* Open on its own line, at its right. */
-  .k-row-actions > .k-need-go {
-    flex-basis: 100%;
-    justify-content: flex-end;
+    padding-left: 39px;
   }
   /* A receipt's words (who answered, and a to-do's note) wrap rather
      than hide. */

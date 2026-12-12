@@ -608,14 +608,14 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
         }
         go={
           guided || extra ? undefined : review ? (
-            <a class="k-button is-plain k-need-go" href={i.subject.url} target="_blank" rel="noopener" data-need-github={i.id}>
+            <a class="link k-need-go" href={i.subject.url} target="_blank" rel="noopener" data-need-github={i.id}>
               On GitHub
             </a>
           ) : tab || opens(i) ? (
             // Where it leads, not an answer (Arugula #2226): a link apart from them.
-            <Button class="k-need-go" keys={keyed ? "↵" : undefined} onClick={() => goTo(i)} data-need-open>
+            <button type="button" class="link k-need-go" aria-keyshortcuts={keyed ? "↵" : undefined} onClick={() => goTo(i)} data-need-open>
               Open
-            </Button>
+            </button>
           ) : undefined
         }
       />

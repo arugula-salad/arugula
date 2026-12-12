@@ -243,8 +243,8 @@ export function NeedRow({
       sub={
         summary ? (
           <>
-            <span class="k-need-sum">{summary}</span>
-            {more ? <span class="k-need-below">more below</span> : null}
+            <span>{summary}</span>
+            {more ? <span class="k-needs" data-need-below>more below</span> : null}
           </>
         ) : undefined
       }
@@ -403,7 +403,7 @@ function Why({ text }: { text: string }) {
   }, [text]);
   return (
     <div class="k-need-why" data-need-why>
-      <span class="k-need-label">Why</span>
+      <span class="k-needs-quiet">Why</span>
       <ChatMarkdown text={shortLinks(text, projectDocs.title)} />
     </div>
   );

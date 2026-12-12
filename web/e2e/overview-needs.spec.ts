@@ -688,7 +688,7 @@ async function anatomy(page: Page, phone: boolean, shot: (name: string) => strin
   await expect(long.locator("[data-row-sub]")).toHaveText(/^The release train for 0\.70\.313 has three user-visible PRs\.\s*more below$/);
   await expect(brief.locator("[data-row-sub]")).toHaveText("the printer stopped.");
   // The mark shows whole, inside the row, however long the sentence: the sentence is what's cut.
-  const below = (await long.locator(".k-need-below").boundingBox())!;
+  const below = (await long.locator("[data-need-below]").boundingBox())!;
   const edge = (await long.boundingBox())!;
   expect(below.x + below.width).toBeLessThanOrEqual(edge.x + edge.width);
   for (const scheme of ["light", "dark"] as const) {
