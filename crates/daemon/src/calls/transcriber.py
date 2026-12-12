@@ -36,12 +36,14 @@ A person on two joins (a laptop and a phone, two tabs) is heard on each,
 and a turn of theirs is kept once (`repeat`, #2148). A turn well under
 the speaker's own level is said to the talker as an aside (`aside`, #2149):
 kept in the transcript, never dropped. One further under is someone else
-in their room, or across it (`far`, #2155): never a line. Either one, its
-level heard as it's said (`Level`), never stops the talker.
+in their room, or across it (`far`, #2155): never a line, unless it's
+long, then an aside (#2190). Either one, its level heard as it's said
+(`Level`), never stops the talker.
 What Whisper makes of laughter and noise (#2061) is dropped before it's a
-line, by its own scores and the text's shape (`junk`), and logged without
-its words; so is a stock phrase it makes of a click ("thank you", #2093)
-when it's unsure of it or the VAD heard little.
+line, by its own scores and the text's shape (`junk`; a long line never
+for no speech alone, #2190), and logged without its words; so is a stock
+phrase it makes of a click ("thank you", #2093) when it's unsure of it or
+the VAD heard little.
 
 In: `join` {url, token, hint, paused, stt}; `stop`; and for a talker,
 `talker.start`, `talker.stop`, `talker.read.done`, `talker.act.done`,
@@ -112,6 +114,16 @@ NO_SPEECH_SURE = 0.8  # alone
 LOW_LOGPROB = -0.4
 WORST_LOGPROB = -1.0  # Whisper's own retry line: a guess
 MOST_REPEATS = 2.4  # gzip ratio, as Whisper reckons it: a loop
+# A segment of this many words is never dropped for no speech alone
+# (#2190): only as unsure, a loop or repeats. Whisper's no_speech is its
+# guess at the window's start, so a long line after a quiet stretch gets a
+# high one. Measured on mlx-whisper `small.en`, `say` paragraphs (five
+# voices) after 16 to 26 s of silence, room noise or hum: no_speech up to
+# 0.85 at logprob -0.27, and 0.5 to 0.73 at -0.42 to -0.77, for lines of 6
+# to 45 words; what it made of silence, noise and hum at no_speech over 0.5
+# was one word ("you"), and its long made-up lines (clicks, reversed
+# speech) were unsure (-1.3 and under) or repeats (2.2 and over) anyway.
+LONG_WORDS = 6
 # A unit of up to 12 characters said 8 times or more in a row, over 40% of
 # the text: `C!C!C!…`, `the the the…`.
 LOOP = re.compile(r"(.{1,12}?)\1{7,}", re.S)
@@ -174,6 +186,10 @@ ASIDE_KEEP = 20  # lines of theirs their level is the median of
 # head about 6, off-mic up to 10) and short of the nearest a far voice was
 # (11.6).
 FAR_DB = 11.0
+# A far turn of this many words is a line, marked an aside, not dropped
+# (#2190): someone across the room is heard in a line or two, and a long,
+# coherent turn is more likely the speaker's own, said quietly.
+FAR_LONG_WORDS = 40
 # Their level is steady enough to drop a turn by, or to keep the talker
 # talking over one, once it's this much of their own speech, and
 # `ASIDE_AFTER` lines: until then a quiet turn is at most an aside.
@@ -230,11 +246,12 @@ def steady(levels, spoken):
     return len(levels) >= ASIDE_AFTER and spoken >= STEADY_S
 
 
-def far(levels, turn, spoken):
+def far(levels, turn, spoken, text=""):
     """Whether a turn is someone else in the speaker's room (#2155): `FAR_DB`
-    or more under their own level, once it's `steady`."""
+    or more under their own level, once it's `steady`; and `text`, what
+    Whisper made of it, under `FAR_LONG_WORDS` words (#2190)."""
     off = under(levels, (turn or {}).get("level_db"))
-    return steady(levels, spoken) and off is not None and off >= FAR_DB
+    return steady(levels, spoken) and off is not None and off >= FAR_DB and len(text.split()) < FAR_LONG_WORDS
 
 
 class Level:
@@ -275,7 +292,8 @@ def junk(seg, hint="", turn=None):
     nsp = seg.get("no_speech_prob")
     lp = seg.get("avg_logprob")
     cr = seg.get("compression_ratio")
-    if nsp is not None and (nsp > NO_SPEECH_SURE or (nsp > NO_SPEECH and lp is not None and lp < LOW_LOGPROB)):
+    short = len(text.split()) < LONG_WORDS  # a long line isn't dropped for no speech (#2190)
+    if short and nsp is not None and (nsp > NO_SPEECH_SURE or (nsp > NO_SPEECH and lp is not None and lp < LOW_LOGPROB)):
         return f"no speech ({nsp:.2f})"
     if lp is not None and lp < WORST_LOGPROB:
         return f"unsure ({lp:.2f})"
@@ -612,8 +630,8 @@ class Transcriber:
             if not text or self.paused:
                 continue
             levels = self.levels.setdefault(sid, [])  # a mic's own: two joins, two levels
-            if far(levels, turn, self.spoken.get(sid, 0.0)):  # someone else in their room (#2155)
-                log(f"not theirs: {under(levels, turn['level_db']):.0f} dB quieter than they usually are")
+            if far(levels, turn, self.spoken.get(sid, 0.0), text):  # someone else in their room (#2155)
+                log(f"not theirs: {under(levels, turn['level_db']):.0f} dB quieter than they usually are, {len(text)} chars")
                 if self.talker:
                     self.talker.dropped(who["id"])
                 continue
@@ -838,6 +856,38 @@ def _tests():
     for s in noise:
         assert junk(s, hint), s
 
+    # A long line after a quiet stretch (#2190): Whisper's no_speech is high,
+    # but alone it never drops one. Aaron's call: 457 chars at 0.85; and
+    # mlx-whisper's of `say` paragraphs after 24 to 26 s of quiet.
+    said_long = (
+        " So I was trying to get the release out this afternoon and it kept getting blocked by the checks on"
+        " the train branch, the binaries job failed twice on the same flaky test, so I had to go through and"
+        " click rerun on each one, and then the cloud pin moved underneath me and I had to start over from the"
+        " top. The thing I want from the board today is simple: every row should say where it is in one line,"
+        " and the agents should post when their pull request is green."
+    )
+    assert len(said_long) > 450
+    for s in [
+        seg(said_long, 0.85, -0.3, 1.6),
+        seg(" So I was trying to get the release out this afternoon and it kept", 0.845, -0.268, 1.08),
+        seg(" Okay, so for the factorial safe, the freight gantries need another", 0.727, -0.434, 0.95),
+        seg(" Okay, so for the factorial save, the rail signals need another loader", 0.583, -0.769, 1.06),
+        seg(" OK, so for the factorial save,", 0.608, -0.423, 0.79),
+    ]:
+        assert junk(s, hint) is None, (s, junk(s, hint))
+    # Short, it still needs to be sure; long, it's dropped as unsure, a loop
+    # or repeats, as Whisper's own made-up lines of clicks and reversed
+    # speech were.
+    for s in [
+        seg(" Okay, so the deploy", 0.85, -0.3, 0.8),
+        seg(" fun.", 0.565, -0.943, 0.33),
+        seg(" choop He'sioo. groper. Jo jener cebaso. competeso", 0.574, -1.385, 3.73),
+        seg(" And we were never able to find the place you just", 0.096, -1.291, 3.34),
+        seg(" It's so easy to say for you to say it's so easy to say", 0.483, -0.272, 14.77),
+        seg(" Thank you. Thank you. Thank you.", 0.3, -0.5, 0.7),  # a stock phrase, at any length
+    ]:
+        assert junk(s, hint), s
+
     # A turn keeps its speech and drops the rest, tags taken out.
     turn = [noise[0], seg(" Okay, so the deploy", 0.01, -0.2, 0.8), noise[6], {"text": " [laughter] went fine."}]
     assert heard(turn, hint) == "Okay, so the deploy went fine.", heard(turn, hint)
@@ -930,6 +980,10 @@ def _tests():
     assert aside(usual, {"level_db": -60.0}), "but marked an aside"
     assert not far([], {"level_db": -60.0}, 0.0) and not steady([], 0.0), "a call's first line"
     assert not far(usual, None, 6.0) and under(usual, None) is None
+    # A long, coherent far turn is a line, marked an aside (#2190).
+    assert far(usual, {"level_db": -40.0}, 6.0, " Honey, where are the keys? By the door.")
+    assert not far(usual, {"level_db": -40.0}, 6.0, said_long), "long: an aside"
+    assert aside(usual, {"level_db": -40.0})
     # Its level as it's said is the level `measure` gives once it's over:
     # with numpy itself, not `talker.py test`'s stub.
     if not hasattr(np, "__version__"):
