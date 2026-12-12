@@ -46,6 +46,18 @@ which claude codex; grep -l 'PATH' ~/.zprofile ~/.zshrc 2>/dev/null   # note whe
 
 Check: `claude --resume` in one of the copied folders lists your conversations. **Don't** install Node, `gh` or anything else for Arugula. To test *Move here*, leave `claude` running in Terminal.app in one copied repo, and (if you have Codex history) `codex resume <id>` in another.
 
+### Prep (before the clock)
+The runner does each row it can before it starts the clock, and lists the rest for you.
+
+| # | Prep | Done when | Who |
+|---|---|---|---|
+| p1 | The VM's user has your host's short name (`id -un` on the host) and may ssh in (step 0). | `ssh <you>@$(tart ip rehearsal) id -un` answers your host's short name. | |
+| p2 | Copy history in: `./copy-history.sh --to tart:rehearsal:<you> --repos <repo1>,<repo2> --days 14 --clone-repos` (step 1). | `claude --resume` in a copied folder lists your conversations. | |
+| p3 | Hooks and auto mode as a7 expects: no `arugula` hooks in the VM user's `~/.claude/settings.json`, and its `permissions.defaultMode` not `auto`. | A shell command in a pane stops at Claude's permission prompt. | |
+| p4 | Log in as `<you>` once in the VM window and click through Setup Assistant (skip the Apple Account). | The home folder exists. | tester |
+| p5 | Install Claude Code (and Codex) in the VM and sign in (step 2). | `claude` starts signed in, as `<you>`. | tester |
+| p6 | ⌘⇧5 › Options › Save to: `~/Movies/Arugula`, so the recording can be clipped. | A test recording lands in `~/Movies/Arugula`. | Tester |
+
 ### 3 · Step (a): no account, own conversation in a pane (clock: 2 min)
 **Known gaps** (filed today by the #2070 audit) are marked ⚠. When you hit one, write down its time and carry on with the workaround. Post only what differs from the row.
 

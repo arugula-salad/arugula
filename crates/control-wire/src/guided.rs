@@ -598,8 +598,94 @@ pub fn parse_steps(markdown: &str) -> Vec<GuidedStep> {
             s.id = (i + 1).to_string();
         }
     }
-    unique(&mut steps);
+    unique(steps.iter_mut().map(|s| &mut s.id));
     steps
+}
+
+/// One prep task of a script (Arugula #2245): something set up before the
+/// clock starts, such as the test machine's user or the history it holds.
+/// The runner reads a section's prep (`guided_session` kind `prep`), does
+/// what it can, and tells the tester what's left before it starts the
+/// guided session. Read from the Doc, never kept on the guided session:
+/// on no route, only in the `prep` kind's answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GuidedPrep {
+    /// Its id, unique in the script: the script's own (`p1`), else `p` and
+    /// its place.
+    pub id: String,
+    /// What to set up. Markdown.
+    pub title: String,
+    /// How to tell it's done. Markdown; empty when the script doesn't say.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<String>"))]
+    pub done_when: String,
+    pub who: PrepWho,
+    /// The heading it's under in the script, when it's under one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub group: Option<String>,
+}
+
+/// Who does a prep task.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum PrepWho {
+    /// The guided session's runner, with its own tools, before the clock.
+    #[default]
+    Runner,
+    /// The tester: the runner only lists it for them.
+    Tester,
+}
+
+/// A Doc section's prep (`markdown`, its body), for a guided session.
+///
+/// Every table whose header row has a `Prep` column (or `Set up`, `Before
+/// the clock`) is prep, in order, never steps: beside it, `Done when` (or
+/// `Ready when`, `Check`) says how to tell it's done, `Who` who does it (a
+/// `tester`, `you` or `person` is the tester's; anything else, or nothing,
+/// is the runner's), and `#` or `Id` names it. At most [`STEPS_MAX`];
+/// each text cut to [`STEP_TEXT_MAX`]. A section with no such table has
+/// no prep.
+pub fn parse_prep(markdown: &str) -> Vec<GuidedPrep> {
+    let lines: Vec<&str> = markdown.lines().collect();
+    let mut out = vec![];
+    each_table(&lines, |group, line, rows| {
+        let cols: Vec<Option<Col>> = cells(line).iter().map(|c| col_of(c)).collect();
+        let at = |want: Col| cols.iter().position(|c| *c == Some(want));
+        let Some(prep) = at(Col::Prep) else { return };
+        let (id, done_when, who) = (at(Col::Id), at(Col::DoneWhen), at(Col::Who));
+        for row in rows {
+            let row = cells(row.trim());
+            let cell = |c: Option<usize>| c.and_then(|c| row.get(c)).map(|s| s.trim().to_owned()).unwrap_or_default();
+            let title = cell(Some(prep));
+            if title.is_empty() {
+                continue;
+            }
+            let who = match plain(&cell(who)).to_lowercase().as_str() {
+                "tester" | "the tester" | "you" | "person" | "the person" => PrepWho::Tester,
+                _ => PrepWho::Runner,
+            };
+            out.push(GuidedPrep {
+                id: cut(&plain(&cell(id)), STEP_ID_MAX),
+                title: cut(&title, STEP_TEXT_MAX),
+                done_when: cut(&cell(done_when), STEP_TEXT_MAX),
+                who,
+                group: group.map(|g| cut(g, STEP_TEXT_MAX)),
+            });
+        }
+    });
+    out.truncate(STEPS_MAX);
+    for (i, p) in out.iter_mut().enumerate() {
+        if p.id.is_empty() {
+            p.id = format!("p{}", i + 1);
+        }
+    }
+    unique(out.iter_mut().map(|p| &mut p.id));
+    out
 }
 
 /// What a column of a script's table is.
@@ -611,6 +697,11 @@ enum Col {
     Snag,
     /// A budget, and the unit a bare number in it is in, in seconds.
     Budget(u64),
+    /// A prep table's (Arugula #2245): what to set up, how to tell it's
+    /// done, and who does it.
+    Prep,
+    DoneWhen,
+    Who,
 }
 
 fn col_of(header: &str) -> Option<Col> {
@@ -629,13 +720,16 @@ fn col_of(header: &str) -> Option<Col> {
         "do" | "what" | "what to do" | "task" | "action" | "try" | "question" | "ask" | "prompt" => Some(Col::Do),
         "you should see" | "should see" | "see" | "expect" | "expected" | "you see" | "listen for" => Some(Col::See),
         "snag if" | "snag" | "snag when" | "fails if" | "fail if" | "it's a snag if" => Some(Col::Snag),
+        "prep" | "set up" | "setup" | "before the clock" => Some(Col::Prep),
+        "done when" | "ready when" | "check" => Some(Col::DoneWhen),
+        "who" | "by" => Some(Col::Who),
         _ => None,
     }
 }
 
-/// The steps of every script table in `lines`.
-fn tables(lines: &[&str]) -> Vec<GuidedStep> {
-    let mut out = vec![];
+/// Each table in `lines` outside a code block: the heading above it, its
+/// header row and its rows.
+fn each_table<'a>(lines: &[&'a str], mut f: impl FnMut(Option<&str>, &'a str, &[&'a str])) {
     let mut group: Option<String> = None;
     let mut fence = false;
     let mut i = 0;
@@ -656,6 +750,20 @@ fn tables(lines: &[&str]) -> Vec<GuidedStep> {
             i += 1;
             continue;
         }
+        let from = i + 2;
+        i = from;
+        while i < lines.len() && lines[i].trim().starts_with('|') {
+            i += 1;
+        }
+        f(group.as_deref(), line, &lines[from..i]);
+    }
+}
+
+/// The steps of every script table in `lines`. A prep table (one with a
+/// `Prep` column) is never steps.
+fn tables(lines: &[&str]) -> Vec<GuidedStep> {
+    let mut out = vec![];
+    each_table(lines, |group, line, rows| {
         let cols: Vec<Option<Col>> = cells(line).iter().map(|c| col_of(c)).collect();
         let at = |want: Col| cols.iter().position(|c| *c == Some(want));
         let budget = cols.iter().enumerate().find_map(|(i, c)| match c {
@@ -668,29 +776,26 @@ fn tables(lines: &[&str]) -> Vec<GuidedStep> {
             other => other,
         };
         let (see, snag) = (at(Col::See), at(Col::Snag));
-        i += 2;
-        let script = todo.is_some() && (see.is_some() || snag.is_some());
-        while i < lines.len() && lines[i].trim().starts_with('|') {
-            if script {
-                let row = cells(lines[i].trim());
-                let cell =
-                    |c: Option<usize>| c.and_then(|c| row.get(c)).map(|s| s.trim().to_owned()).unwrap_or_default();
-                let title = cell(todo);
-                if !title.is_empty() {
-                    out.push(GuidedStep {
-                        id: cut(&plain(&cell(id)), STEP_ID_MAX),
-                        title: cut(&title, STEP_TEXT_MAX),
-                        see: cut(&cell(see), STEP_TEXT_MAX),
-                        snag_if: cut(&cell(snag), STEP_TEXT_MAX),
-                        budget: budget.and_then(|(c, unit)| duration(&cell(Some(c)), unit)),
-                        group: group.as_deref().map(|g| cut(g, STEP_TEXT_MAX)),
-                        ..Default::default()
-                    });
-                }
-            }
-            i += 1;
+        if todo.is_none() || (see.is_none() && snag.is_none()) || at(Col::Prep).is_some() {
+            return;
         }
-    }
+        for row in rows {
+            let row = cells(row.trim());
+            let cell = |c: Option<usize>| c.and_then(|c| row.get(c)).map(|s| s.trim().to_owned()).unwrap_or_default();
+            let title = cell(todo);
+            if !title.is_empty() {
+                out.push(GuidedStep {
+                    id: cut(&plain(&cell(id)), STEP_ID_MAX),
+                    title: cut(&title, STEP_TEXT_MAX),
+                    see: cut(&cell(see), STEP_TEXT_MAX),
+                    snag_if: cut(&cell(snag), STEP_TEXT_MAX),
+                    budget: budget.and_then(|(c, unit)| duration(&cell(Some(c)), unit)),
+                    group: group.map(|g| cut(g, STEP_TEXT_MAX)),
+                    ..Default::default()
+                });
+            }
+        }
+    });
     out
 }
 
@@ -838,17 +943,17 @@ pub(crate) fn cut(s: &str, max: usize) -> String {
     }
 }
 
-/// Make every step's id unique: a second `a1` is `a1-2`.
-fn unique(steps: &mut [GuidedStep]) {
+/// Make every id unique: a second `a1` is `a1-2`.
+fn unique<'a>(ids: impl Iterator<Item = &'a mut String>) {
     let mut seen = std::collections::HashSet::new();
-    for s in steps {
-        let mut id = s.id.clone();
+    for s in ids {
+        let mut id = s.clone();
         let mut n = 2;
         while !seen.insert(id.clone()) {
-            id = format!("{}-{n}", s.id);
+            id = format!("{s}-{n}");
             n += 1;
         }
-        s.id = id;
+        *s = id;
     }
 }
 
@@ -871,6 +976,58 @@ mod tests {
         assert_eq!(steps[8].group.as_deref(), Some("4 · Step (b): sign in, the same work on the Overview"));
         assert_eq!(steps[12].see, "The pane in the VM moves on.");
         assert!(steps.iter().all(|s| s.state == StepState::Open && s.at.is_none()));
+    }
+
+    /// The rehearsal kit's Prep table is its prep, in order, each the
+    /// runner's or the tester's, and never one of its steps.
+    #[test]
+    fn the_rehearsal_kits_prep() {
+        let prep = parse_prep(include_str!("../fixtures/guided-rehearsal-macos.md"));
+        let got: Vec<(&str, PrepWho)> = prep.iter().map(|p| (p.id.as_str(), p.who)).collect();
+        use PrepWho::{Runner, Tester};
+        assert_eq!(
+            got,
+            [("p1", Runner), ("p2", Runner), ("p3", Runner), ("p4", Tester), ("p5", Tester), ("p6", Tester)]
+        );
+        assert!(prep[0].title.starts_with("The VM's user has your host's short name"), "{}", prep[0].title);
+        assert!(prep[0].done_when.contains("answers your host's short name"), "{}", prep[0].done_when);
+        assert_eq!(prep[0].group.as_deref(), Some("Prep (before the clock)"));
+        let steps = parse_steps(include_str!("../fixtures/guided-rehearsal-macos.md"));
+        assert!(steps.iter().all(|s| !s.id.starts_with('p')), "{steps:?}");
+    }
+
+    /// Prep's own headers: no id is `p` and its place, an unknown Who is
+    /// the runner's, a code block's table isn't read, and a section with
+    /// only list items has no prep (its items stay its steps).
+    #[test]
+    fn prep_tables() {
+        let md = "\
+| Set up | Check | By |
+|---|---|---|
+| History copied | It lists them | chief of staff |
+| Signed in | | **You** |
+| | empty, skipped | |
+
+```
+| Prep |
+|---|
+| not this |
+```
+";
+        let prep = parse_prep(md);
+        let got: Vec<(&str, &str, &str, PrepWho)> =
+            prep.iter().map(|p| (p.id.as_str(), p.title.as_str(), p.done_when.as_str(), p.who)).collect();
+        assert_eq!(
+            got,
+            [("p1", "History copied", "It lists them", PrepWho::Runner), ("p2", "Signed in", "", PrepWho::Tester)]
+        );
+        assert!(parse_steps(md).is_empty());
+        let guide = "1. How do you start your day?\n2. What did you try last?\n";
+        assert!(parse_prep(guide).is_empty());
+        assert_eq!(parse_steps(guide).len(), 2);
+        let both = "| # | Prep | Do | See |\n|---|---|---|---|\n| a | x | y | z |\n| a | x2 | | |\n";
+        assert!(parse_steps(both).is_empty(), "a table with a Prep column is prep");
+        assert_eq!(parse_prep(both).iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["a", "a-2"]);
     }
 
     /// A table that isn't a script (a timing sheet: no "you should see"

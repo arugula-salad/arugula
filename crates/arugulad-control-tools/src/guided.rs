@@ -11,19 +11,25 @@
 //!   newest lines, each at its time on the clock.
 //! - **move** it: next, back or go to a step; mark a step passed, snagged
 //!   or skipped (or open again); log a note, a question or an answer; end.
+//! - **prep** (Arugula #2245), before start: a section's Prep table, each
+//!   task the runner's or the tester's, read from the Doc with nothing
+//!   started. The runner does its own, then tells the tester what's left
+//!   and starts the clock when they're ready.
 //!
 //! Each is one machine-signed route on control, under this machine's
 //! `threads.read` (read) or `threads.post` (start, move) power over the
 //! room. The talker's own reads and moves are its own (#2242).
 
 use arugula_control_wire::guided::{
-    EntryKind, GuidedEntry, GuidedFindings, GuidedMove, GuidedMoved, GuidedOp, GuidedRunner, GuidedSession,
-    GuidedStart, RunnerKind, StepState, agent_room_guided, agent_room_guided_moves, agent_room_guided_one,
+    EntryKind, GuidedEntry, GuidedFindings, GuidedMove, GuidedMoved, GuidedOp, GuidedPrep, GuidedRunner, GuidedSession,
+    GuidedStart, PrepWho, RunnerKind, StepState, agent_room_guided, agent_room_guided_moves, agent_room_guided_one,
+    parse_prep,
 };
+use arugula_control_wire::project_docs::{DocView, Section, agent_project_doc};
 use reqwest::Method;
 use rmcp::handler::server::common::schema_for_type;
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
@@ -53,6 +59,12 @@ pub(crate) const KINDS: &[Kind] = &[
         name: "move",
         description: "Move the room's guided session on: next, back, go (to step), passed, snagged, skipped, reopen (a step, default the current one; with next: true, then the next step), note, question, answer (text, to a step, default the current one) or end. from (on next and back): only if that's the current step, so two of you saying next move it once.",
         schema: schema_for_type::<MoveArgs>,
+        flag: None,
+    },
+    Kind {
+        name: "prep",
+        description: "Before start: the Prep table of doc's section (what to set up, Done when, Who), each yours or the tester's, with nothing started. Do yours, tell the tester what's left, and start when they're ready.",
+        schema: schema_for_type::<PrepArgs>,
         flag: None,
     },
 ];
@@ -90,6 +102,17 @@ pub struct StartArgs {
     /// The board its rows go on: brd_….
     #[serde(default)]
     pub findings_board: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct PrepArgs {
+    /// The Doc, pdc_….
+    pub doc: String,
+    /// The Doc's section: its id (s2) or its heading.
+    pub section: String,
+    /// The Doc's project, prj_…. Default: the current project.
+    #[serde(default)]
+    pub project: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema, Clone, Copy)]
@@ -159,6 +182,7 @@ pub(crate) async fn guide(c: &Call<'_>, kind: &str, args: Value) -> Out {
         "start" => start(c, parse(args)?).await,
         "read" => read(c, parse(args)?).await,
         "move" => moved(c, parse(args)?).await,
+        "prep" => prep(c, parse(args)?).await,
         k => Err(format!("{TOOL} kind {k} isn't wired up")),
     }
 }
@@ -226,6 +250,67 @@ async fn moved(c: &Call<'_>, a: MoveArgs) -> Out {
         e => e.iter().map(|e| entry_line(&m.session, e)).collect::<Vec<_>>().join("\n"),
     };
     done(format!("{did}\n{}", view(&m.session, now(), 0)), &m)
+}
+
+/// What `prep` answers beside its words.
+#[derive(Serialize)]
+struct Prepped {
+    doc: String,
+    section: String,
+    heading: String,
+    prep: Vec<GuidedPrep>,
+}
+
+async fn prep(c: &Call<'_>, a: PrepArgs) -> Out {
+    let project = c.current_project(a.project.as_deref()).await?;
+    let v: DocView = read_answer(call(c, Method::GET, &agent_project_doc(&project, &a.doc), None).await?)?;
+    let section =
+        section_of(&v.sections, &a.section).ok_or_else(|| format!("{} has no section {:?}", a.doc, a.section))?;
+    let body = section.body.as_deref().ok_or("that section isn't written yet")?;
+    let p = Prepped {
+        doc: a.doc,
+        section: section.id.clone(),
+        heading: section.heading.trim().to_owned(),
+        prep: parse_prep(body),
+    };
+    done(prep_view(&p), &p)
+}
+
+/// The section `asked` names, by its id (`s2`) or its heading in any
+/// case, as start finds it.
+fn section_of<'a>(sections: &'a [Section], asked: &str) -> Option<&'a Section> {
+    let asked = asked.trim();
+    sections
+        .iter()
+        .find(|s| s.id == asked)
+        .or_else(|| sections.iter().find(|s| s.heading.trim().eq_ignore_ascii_case(asked)))
+}
+
+/// A section's prep for its runner: its own to do, the tester's to list,
+/// and what comes after.
+fn prep_view(p: &Prepped) -> String {
+    let name = format!("“{}” ({}, {})", p.heading, p.doc, p.section);
+    if p.prep.is_empty() {
+        return format!("{name} lists no prep (a table with a Prep column): start it when the tester's ready.");
+    }
+    let of = |who: PrepWho| p.prep.iter().filter(move |x| x.who == who);
+    let item = |x: &GuidedPrep| {
+        let done_when = if x.done_when.is_empty() { String::new() } else { format!("\n  Done when: {}", x.done_when) };
+        format!("- {}: {}{done_when}", x.id, x.title)
+    };
+    let (yours, theirs) = (of(PrepWho::Runner).count(), of(PrepWho::Tester).count());
+    let mut out = vec![format!("Prep for {name}: {yours} for you, {theirs} for the tester. Nothing's started.")];
+    if yours > 0 {
+        out.push("Yours, before the clock: do each you can with your own tools, on the machine it names, and check its Done when (one already done needs nothing).".into());
+        out.extend(of(PrepWho::Runner).map(item));
+    }
+    if theirs > 0 {
+        out.push("The tester's (list them, don't do them):".into());
+        out.extend(of(PrepWho::Tester).map(item));
+    }
+    out.push("Never restart or update this machine or its daemon: that ends the call. Leave anything that needs a password, a sign-in or someone at the screen, and say why.".into());
+    out.push("Then post what's left (the tester's, and any of yours not done) in the call's room in one message, and start the guided session (kind start) when the tester says ready, or at once if nothing's left.".into());
+    out.join("\n")
 }
 
 /// The wire's op for a move's arguments.
@@ -420,6 +505,47 @@ Log (1 of 1):
         let v = view(&s, 200_000, 0);
         assert!(v.starts_with("macOS rehearsal (gds_1, run by Jake's chief of staff, ended at 2:00)"), "{v}");
         assert!(v.ends_with("Its card: prp_1 (3 proposed rows, open), for its person in Needs you"), "{v}");
+    }
+
+    /// Prep says what's the runner's (with how to tell it's done) and
+    /// what's the tester's, and what to do after; none says start.
+    #[test]
+    fn prep_reads_as_yours_and_the_testers() {
+        let p = Prepped {
+            doc: "pdc_kit".into(),
+            section: "s3".into(),
+            heading: "macOS (Tart)".into(),
+            prep: parse_prep(
+                "| # | Prep | Done when | Who |\n|---|---|---|---|\n| p1 | Copy history | It lists them | |\n| p2 | Sign in to Claude | | tester |\n",
+            ),
+        };
+        assert_eq!(
+            prep_view(&p),
+            "Prep for “macOS (Tart)” (pdc_kit, s3): 1 for you, 1 for the tester. Nothing's started.
+Yours, before the clock: do each you can with your own tools, on the machine it names, and check its Done when (one already done needs nothing).
+- p1: Copy history
+  Done when: It lists them
+The tester's (list them, don't do them):
+- p2: Sign in to Claude
+Never restart or update this machine or its daemon: that ends the call. Leave anything that needs a password, a sign-in or someone at the screen, and say why.
+Then post what's left (the tester's, and any of yours not done) in the call's room in one message, and start the guided session (kind start) when the tester says ready, or at once if nothing's left."
+        );
+        let none = Prepped { prep: vec![], ..p };
+        let s = |id: &str, heading: &str| Section {
+            id: id.into(),
+            heading: heading.into(),
+            intent: String::new(),
+            body: None,
+            rev: 0,
+        };
+        let sections = [s("s1", "Read this first"), s("s2", " macOS (Tart) ")];
+        assert_eq!(section_of(&sections, "s2").map(|s| s.id.as_str()), Some("s2"));
+        assert_eq!(section_of(&sections, "MACOS (tart)").map(|s| s.id.as_str()), Some("s2"));
+        assert!(section_of(&sections, "s9").is_none());
+        assert_eq!(
+            prep_view(&none),
+            "“macOS (Tart)” (pdc_kit, s3) lists no prep (a table with a Prep column): start it when the tester's ready."
+        );
     }
 
     /// Each op is its wire move; a note needs words, and go a step.
