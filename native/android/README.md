@@ -100,6 +100,17 @@ ARUGULA_BOARD=TITLE ARUGULA_ASK=QUESTION \
 
 Its screenshots land in the handoff directory.
 
+## Acknowledgements
+
+Your picture's menu opens Acknowledgements (`Notices.kt`): every crate,
+library and font the app carries, with its licence (Arugula #2193). It reads
+`app/src/main/assets/notices/notices-*.txt`, which `just native-notices`
+writes: `core` (cargo-about over `native/core` for the two ABIs, with
+`jni`), `gradle` (the release build's runtime dependencies, by the
+AboutLibraries plugin's `:app:exportLibraryDefinitions`; `app/notices/`
+fills in what a POM leaves out) and `fonts`. `just notices-check` fails when
+one is older than what it's made from.
+
 ## Firebase
 
 Until there's a Play developer account (it needs a D-U-N-S number, so the

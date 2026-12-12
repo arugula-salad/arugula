@@ -518,9 +518,19 @@ notices:
     scripts/notices
 
 # CI runs it on main (check.yml's clippy) and on pull requests (binaries.yml).
-# Fails when a THIRD_PARTY.md is stale: run `just notices`.
+# Fails when a THIRD_PARTY.md is stale: run `just notices`. Or when the
+# iPhone's or Android's notices are (Arugula #2193): `just native-notices`.
 notices-check: notices
     git diff --exit-code THIRD_PARTY.md crates/desktop/THIRD_PARTY.md
+    scripts/native-notices check
+
+# The iPhone and Android apps' Acknowledgements (Arugula #2193): native/core's
+# crates (cargo-about 0.9.2), the Swift packages in Package.resolved (a Mac
+# with Xcode), the Gradle runtime dependencies (the Android toolchain) and
+# the fonts. PARTS: core, swift, gradle or fonts, to regenerate only those;
+# `notices-check` says which are stale.
+native-notices *parts:
+    scripts/native-notices {{parts}}
 
 # CI runs it on main (check.yml's lint) and on pull requests (binaries.yml).
 # rustfmt's check over the workspace and the desktop app's.
@@ -885,6 +895,7 @@ macos cmd="tools" *args:
 # per machine, and the ratchet that what a release ships is named the same
 # everywhere (release.yml, scripts/release, Homebrew, install.sh, the site);
 # `just notices` keeping THIRD_PARTY.md when cargo-about fails;
+# `scripts/native-notices check` failing on stale apps' notices (#2193);
 # `scripts/release check-green` refusing a tag on a commit CI didn't pass;
 # `scripts/release check-openvsx` warning of a release Open VSX refused (#2136);
 # the hosted template's supervision of arugulad (M258); its templates, one
@@ -915,6 +926,7 @@ test-scripts:
     scripts/tests/release-targets.sh
     scripts/tests/release-workflows.sh
     scripts/tests/notices.sh
+    scripts/tests/native-notices.sh
     scripts/tests/release-green.sh
     scripts/tests/suite-lock.sh
     scripts/tests/release-bump.sh

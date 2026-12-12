@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""The iPhone and Android apps' third-party notices (Arugula #2193): what each
+app links and bundles, with each one's licence text, in files the app shows
+under Acknowledgements.
+
+  scripts/native-notices [core|swift|gradle|fonts ...]   regenerate (all by default)
+  scripts/native-notices check                           fail when one is stale
+
+Each part is its own file, so a part is regenerated with only its own tools:
+  core    native/core's crates, by cargo-about (0.9.2, as scripts/notices):
+          for the iPhone (aarch64-apple-ios) and for Android (its two ABIs,
+          with the `jni` feature), plus Ghostty, which libghostty-vt-sys
+          builds into the core.
+  swift   every package pinned in the iPhone app's Package.resolved, its
+          LICENSE and NOTICE from SwiftPM's checkouts, and a binary target's
+          from inside its downloaded artifact (WebRTC's and RustLiveKitFFI's
+          xcframeworks carry their own). A Mac with Xcode: it resolves the
+          packages into native/ios/build/SourcePackages first.
+  gradle  the Android app's release runtime dependencies, by the
+          AboutLibraries Gradle plugin's export (POM licences, SPDX texts).
+          Needs the Android toolchain (native/android/setup.sh) and Java 21.
+  fonts   the three fonts both apps fetch (build.sh, app/build.gradle.kts):
+          their OFL.txt from Google Fonts at the same pinned commit.
+
+Each file starts with a hash of the inputs it was made from; `check` (run by
+`just notices-check`) recomputes them with no tools but Python, so CI fails
+when Package.resolved, native/core's Cargo.lock or Android's dependencies
+change and the notices weren't regenerated.
+
+The files' shape, which the apps parse (Notices.swift, Notices.kt):
+
+  # a title and comments
+  # inputs: <sha256>
+
+  ## <licence>
+  - <name>\t<version>\t<url>
+  ...
+      <the licence's text, each line indented four spaces>
+"""
+import glob, hashlib, json, os, re, shutil, subprocess, sys, urllib.request
+
+root = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+core_dir = os.path.join(root, "native/core")
+ios_dir = os.path.join(root, "native/ios")
+android_dir = os.path.join(root, "native/android")
+resolved = os.path.join(ios_dir, "Arugula.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
+# The iPhone app's: Xcode's synchronized group copies them into the bundle.
+ios_out = os.path.join(ios_dir, "Arugula/Notices")
+# Android's: the app's assets.
+android_out = os.path.join(android_dir, "app/src/main/assets/notices")
+about_version = "0.9.2"
+
+
+def read(path):
+    try:
+        with open(os.path.join(root, path), encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
+
+
+def gradle_block(text, name):
+    """A top-level `name { … }` block of a Gradle build: what changes the
+    dependencies, not the rest of the file."""
+    m = re.search(rf"^{name} \{{\n.*?^\}}", text, re.S | re.M)
+    return m.group(0) if m else ""
+
+
+def fonts_inputs():
+    """The pinned commit and the fonts' paths, from build.sh's list."""
+    text = read("native/ios/build.sh")
+    rev = re.search(r"^fonts_rev=(\w+)", text, re.M).group(1)
+    paths = re.findall(r"^\w{64} (\S+) \S+$", text, re.M)
+    return rev, paths
+
+
+# What each file is made from. A change to any of them makes it stale.
+CORE = ["native/core/Cargo.toml", "native/core/Cargo.lock", "native/core/about.toml"]
+
+
+def inputs(part):
+    if part in ("core-ios", "core-android"):
+        parts = [(p, read(p)) for p in CORE]
+    elif part == "swift":
+        parts = [("Package.resolved", read(os.path.relpath(resolved, root)))]
+    elif part == "gradle":
+        parts = [(p, read(p)) for p in ["native/android/build.gradle.kts", "native/android/settings.gradle.kts", "native/android/core/build.gradle.kts"]]
+        app = read("native/android/app/build.gradle.kts")
+        parts += [("app plugins", gradle_block(app, "plugins")), ("app dependencies", gradle_block(app, "dependencies")), ("app aboutLibraries", gradle_block(app, "aboutLibraries"))]
+    elif part == "fonts":
+        rev, paths = fonts_inputs()
+        parts = [("fonts", rev + "\n" + "\n".join(paths))]
+    h = hashlib.sha256()
+    for name, text in parts:
+        h.update(f"{name}\0{len(text)}\0".encode())
+        h.update(text.encode())
+    return h.hexdigest()
+
+
+# The files, by part: where each goes and its title.
+FILES = {
+    "core-ios": ([os.path.join(ios_out, "notices-core.txt")], "Arugula for iPhone: the Rust core's crates (native/core)"),
+    "swift": ([os.path.join(ios_out, "notices-swift.txt")], "Arugula for iPhone: Swift packages (Package.resolved)"),
+    "fonts": ([os.path.join(ios_out, "notices-fonts.txt"), os.path.join(android_out, "notices-fonts.txt")], "Arugula's fonts, fetched into both apps' builds"),
+    "core-android": ([os.path.join(android_out, "notices-core.txt")], "Arugula for Android: the Rust core's crates (native/core)"),
+    "gradle": ([os.path.join(android_out, "notices-gradle.txt")], "Arugula for Android: Gradle runtime dependencies"),
+}
+PARTS = {"core": ["core-ios", "core-android"], "swift": ["swift"], "gradle": ["gradle"], "fonts": ["fonts"]}
+
+
+def clean(text):
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
+    lines = [l.rstrip() for l in text.split("\n")]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+def render(part, entries):
+    """entries: (name, version, url, licence, text). Packages with the same
+    licence and text share one copy of it."""
+    paths, title = FILES[part]
+    groups = {}
+    for name, version, url, licence, text in entries:
+        lines = clean(text) or [licence]
+        groups.setdefault((licence, "\n".join(lines)), []).append((name, version, url))
+    out = [
+        f"# {title}",
+        "#",
+        "# Generated by scripts/native-notices (`just native-notices`): don't edit it.",
+        f"# inputs: {inputs(part)}",
+    ]
+    for (licence, text), pkgs in sorted(groups.items(), key=lambda g: (g[0][0].lower(), sorted(p[0].lower() for p in g[1]))):
+        out += ["", f"## {licence}", ""]
+        for name, version, url in sorted(set(pkgs), key=lambda p: (p[0].lower(), p[1])):
+            out.append(f"- {name}\t{version}\t{url}")
+        out.append("")
+        out += [f"    {l}" if l else "" for l in text.split("\n")]
+    body = "\n".join(out) + "\n"
+    for path in paths:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(body)
+        os.replace(tmp, path)
+        print(f"native-notices: wrote {os.path.relpath(path, root)} ({len(entries)} entries)")
+
+
+def sh(args, cwd=root, **kw):
+    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True, **kw).stdout
+
+
+GHOSTTY = """MIT License
+
+Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE."""
+
+
+def core():
+    try:
+        sh(["cargo", "about", "--version"])
+    except (OSError, subprocess.CalledProcessError):
+        sys.exit(f"native-notices: cargo-about is not installed; install it with:\n  cargo install cargo-about --version {about_version} --locked")
+    for part, args in [
+        ("core-ios", ["--target", "aarch64-apple-ios"]),
+        ("core-android", ["--target", "aarch64-linux-android", "--target", "x86_64-linux-android", "--features", "jni"]),
+    ]:
+        about = json.loads(sh(["cargo", "about", "generate", "-c", "about.toml", "--format", "json", "--locked"] + args, cwd=core_dir))
+        entries = []
+        for lic in about["licenses"]:
+            for used in lic["used_by"]:
+                c = used["crate"]
+                # Arugula's own crates (path dependencies named arugula-*).
+                if c.get("source") is None and c["name"].startswith("arugula-"):
+                    continue
+                url = c.get("repository") or f"https://crates.io/crates/{c['name']}"
+                entries.append((c["name"], c["version"], url, lic["name"], lic["text"]))
+        entries.append(("Ghostty (libghostty-vt)", "", "https://github.com/ghostty-org/ghostty", "MIT License", GHOSTTY))
+        render(part, entries)
+
+
+LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE")
+
+
+def licence_files(d, deep=False):
+    """A package's LICENSE, COPYING and NOTICE files: at its top, or anywhere
+    inside a binary artifact."""
+    found = []
+    for dirpath, dirs, files in os.walk(d):
+        dirs[:] = sorted(x for x in dirs if not x.startswith(".") and not x.endswith(".dSYM"))
+        found += [os.path.join(dirpath, f) for f in sorted(files) if f.upper().startswith(LICENSE_NAMES)]
+        if not deep:
+            break
+    return found
+
+
+def licence_name(text):
+    """A short name for a licence text, for the list's second line."""
+    t = " ".join(text.split()[:200])
+    for needle, name in [
+        ("Apache License", "Apache License 2.0"),
+        ("Licensed under the Apache License", "Apache License 2.0"),
+        ("Permission is hereby granted, free of charge", "MIT License"),
+        ("Redistribution and use in source and binary forms", "BSD License"),
+        ("Permission to use, copy, modify, and/or distribute", "ISC License"),
+        ("Mozilla Public License", "Mozilla Public License 2.0"),
+    ]:
+        if needle in t:
+            return name
+    return "Licence"
+
+
+def swift():
+    if not os.path.exists(resolved):
+        render("swift", [])
+        return
+    pins = json.load(open(resolved))["pins"]
+    packages = os.path.join(ios_dir, "build/SourcePackages")
+
+    def checked_out():
+        for p in pins:
+            d = os.path.join(packages, "checkouts", p["identity"])
+            if not os.path.isdir(d):
+                return False
+            head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=d, capture_output=True, text=True).stdout.strip()
+            if head != p["state"].get("revision"):
+                return False
+        return True
+
+    if not checked_out():
+        if not shutil.which("xcodebuild"):
+            sys.exit("native-notices: the Swift packages need resolving, with Xcode's xcodebuild (a Mac)")
+        print("native-notices: resolving the Swift packages into native/ios/build/SourcePackages")
+        sh(["xcodebuild", "-resolvePackageDependencies", "-project", "Arugula.xcodeproj", "-scheme", "Arugula",
+            "-clonedSourcePackagesDirPath", packages, "-onlyUsePackageVersionsFromResolvedFile"], cwd=ios_dir)
+        if not checked_out():
+            sys.exit("native-notices: SwiftPM's checkouts don't match Package.resolved")
+    entries = []
+    for p in pins:
+        state = p["state"]
+        version = state.get("version") or state.get("branch") or state.get("revision", "")[:12]
+        url = p["location"].removesuffix(".git")
+        files = licence_files(os.path.join(packages, "checkouts", p["identity"]))
+        # A binary target's licence comes inside its artifact (SwiftPM unzips
+        # it under artifacts/<identity>/).
+        art = os.path.join(packages, "artifacts", p["identity"])
+        files += licence_files(art, deep=True) if os.path.isdir(art) else []
+        if not files:
+            sys.exit(f"native-notices: {p['identity']} has no LICENSE in its checkout or artifacts")
+        seen = set()
+        for f in files:
+            text = open(f, encoding="utf-8", errors="replace").read()
+            if text in seen:
+                continue
+            seen.add(text)
+            name = p["identity"]
+            rel = os.path.relpath(f, art) if f.startswith(art + os.sep) else None
+            if rel:
+                # The binary's own: WebRTC's licence in LiveKitWebRTC.xcframework.
+                name += " (" + rel.split(os.sep)[0] + ")"
+            elif os.path.basename(f).upper().startswith("NOTICE"):
+                name += " (NOTICE)"
+            entries.append((name, version, url, licence_name(text) if not os.path.basename(f).upper().startswith("NOTICE") else "NOTICE", text))
+    render("swift", entries)
+
+
+def gradle():
+    out = os.path.join(android_dir, "app/build/notices/aboutlibraries.json")
+    gradlew = [os.path.join(android_dir, "gradlew"), "--no-daemon", "-q", ":app:exportLibraryDefinitions"]
+    # Java 21 through mise, as native/android's README runs Gradle, unless
+    # JAVA_HOME names one (macOS's /usr/bin/java is only a stub).
+    if shutil.which("mise") and not os.environ.get("JAVA_HOME"):
+        gradlew = ["mise", "exec", "java@temurin-21", "--"] + gradlew
+    env = dict(os.environ)
+    env.setdefault("ANDROID_HOME", os.path.expanduser("~/Android/Sdk"))
+    subprocess.run(gradlew, cwd=android_dir, check=True, env=env)
+    data = json.load(open(out))
+    licences = data.get("licenses", {})
+    entries = []
+    for lib in data["libraries"]:
+        group_artifact = lib["uniqueId"]
+        url = lib.get("website") or (lib.get("scm") or {}).get("url") or f"https://mvnrepository.com/artifact/{group_artifact.replace(':', '/')}"
+        keys = lib.get("licenses") or []
+        if not keys:
+            sys.exit(f"native-notices: {group_artifact} names no licence in its POM")
+        for key in keys:
+            l = licences.get(key, {})
+            name = l.get("name") or l.get("spdxId") or key
+            text = l.get("content") or "\n".join(x for x in [l.get("name"), l.get("url")] if x)
+            entries.append((group_artifact, lib.get("artifactVersion", ""), url, name, text))
+    render("gradle", entries)
+
+
+def fonts():
+    rev, paths = fonts_inputs()
+    entries = []
+    for path in paths:
+        family = path.split("/")[0]
+        url = f"https://raw.githubusercontent.com/google/fonts/{rev}/ofl/{family}/OFL.txt"
+        text = urllib.request.urlopen(url, timeout=60).read().decode("utf-8")
+        name = re.sub(r"\.ttf$", "", urllib.request.unquote(path.split("/")[1]))
+        name = re.sub(r"\[.*\]$", "", name)
+        entries.append((name, rev[:12], f"https://github.com/google/fonts/tree/{rev}/ofl/{family}", "SIL Open Font License 1.1", text))
+    render("fonts", entries)
+
+
+def check():
+    stale = []
+    for part, (paths, _) in FILES.items():
+        want = inputs(part)
+        for path in paths:
+            head = read(os.path.relpath(path, root))
+            m = re.search(r"^# inputs: (\w+)$", head, re.M)
+            if not m or m.group(1) != want:
+                stale.append(os.path.relpath(path, root))
+    if stale:
+        print("native-notices: stale, regenerate them (`just native-notices`, or the part named):", file=sys.stderr)
+        for s in stale:
+            print(f"  {s}", file=sys.stderr)
+        sys.exit(1)
+    print("native-notices: current")
+
+
+def main(args):
+    if args == ["check"]:
+        return check()
+    want = args or list(PARTS)
+    for a in want:
+        if a not in PARTS:
+            sys.exit(f"native-notices: {a}? core, swift, gradle, fonts or check")
+    run = {"core": core, "swift": swift, "gradle": gradle, "fonts": fonts}
+    for a in want:
+        run[a]()
+
+
+main(sys.argv[1:])

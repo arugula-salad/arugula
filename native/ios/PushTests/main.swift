@@ -59,6 +59,8 @@ checkAges()
 failed += failedAge
 checkRoomsCache()
 failed += failedRooms
+checkNotices()
+failed += failedNotices
 
 if failed > 0 {
     print("\(failed) failed")

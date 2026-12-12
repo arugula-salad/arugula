@@ -213,6 +213,17 @@ with no screen to start from (#2178).
   on a simulator. `-fixture call` draws the bar off and on a call.
   CallKit, the lock screen and real audio need a phone.
 
+## Acknowledgements
+
+Your picture's menu opens Acknowledgements (`Notices.swift`): every crate,
+Swift package and font the app carries, with its licence (Arugula #2193). It
+reads `Arugula/Notices/notices-*.txt`, which `just native-notices` writes:
+`core` (cargo-about over `native/core` for `aarch64-apple-ios`), `swift`
+(each pin in `Package.resolved`, its LICENSE and NOTICE from SwiftPM's
+checkouts and a binary target's from its artifact, resolved into
+`build/SourcePackages`) and `fonts`. `just notices-check` fails when one is
+older than what it's made from.
+
 ## Push
 
 Notifications come through APNs (#1260), encrypted for this device the way
