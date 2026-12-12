@@ -925,13 +925,15 @@ async fn run(
                                 // What a read gave, or why not, and how long it
                                 // took (Arugula #2154: a failed one left no trace),
                                 // never what it read: a Doc's headings are cut off.
+                                // A Doc's says whether it came whole (#2237).
                                 tracing::info!(
                                     "call talker read {tool}: {} in {} ms",
-                                    match done["error"].as_str() {
-                                        Some(why) => {
+                                    match (done["error"].as_str(), done["shape"].as_str()) {
+                                        (Some(why), _) => {
                                             format!("failed ({})", why.split(": its sections are").next().unwrap_or(why))
                                         }
-                                        None => format!("{} tokens", done["tokens"]),
+                                        (None, Some(shape)) => format!("{shape}, {} tokens", done["tokens"]),
+                                        (None, None) => format!("{} tokens", done["tokens"]),
                                     },
                                     t0.elapsed().as_millis()
                                 );
