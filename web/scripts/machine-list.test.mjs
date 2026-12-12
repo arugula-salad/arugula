@@ -125,3 +125,11 @@ test("with only a Cloud workspace, New session is there", () => {
   const spots = newSessionSpots([host("dev", [], { hosted: true, status: "online" })], { project: "p1", hosted: () => ({ project: "p1", role: "owner" }) });
   assert.deepEqual(spots.map((h) => h.name), ["dev"]);
 });
+
+test("solo, with no team: the box in your personal project is offered there, by that project's id", () => {
+  const own = "prj_personal0001";
+  const hosts = [host("dev", [], { hosted: true, status: "online" })];
+  const hosted = () => ({ project: own, role: "owner" });
+  assert.deepEqual(newSessionSpots(hosts, { project: own, hosted }).map((h) => h.name), ["dev"]);
+  assert.deepEqual(newSessionSpots(hosts, { project: "prj_team0001", hosted }), [], "not in a team project's list");
+});
