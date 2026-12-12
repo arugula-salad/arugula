@@ -77,6 +77,7 @@ pub mod feedback;
 pub mod forge;
 pub mod forge_ops;
 pub mod guided;
+pub mod guided_card;
 pub mod hosted;
 pub mod issues;
 pub mod join;

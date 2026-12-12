@@ -43,6 +43,7 @@ import { Well } from "../kit/well";
 import { ChatMarkdown } from "./chat-markdown";
 import { TodoAnswer } from "./todo-answer";
 import { ChoiceForm, SessionAskForm, useSession } from "./session-card";
+import { GuidedCardBody } from "./guided-card";
 
 const enc = encodeURIComponent;
 
@@ -474,6 +475,43 @@ function ProposalPrompt({ text }: { text: string }) {
   );
 }
 
+/** A guided session's card (Arugula #2243), in its person's staff room:
+ * control's own, so it says the guided session, not who asked. */
+function GuidedProposal({ a, answered }: { a: ChatAsk; answered?: (a: ChatAsk) => void }) {
+  const p = a.proposal!;
+  const open = p.state === "open" && a.open;
+  const answer = async (choice: "Approve" | "Deny", guided?: unknown) => {
+    const v = await call<ChatAsk>("POST", askPath(a.room, a.seq), guided ? { choice, guided } : { choice });
+    answered?.(v);
+  };
+  return (
+    <Card
+      class="session-card session-ask proposal-card"
+      tone={open ? "warn" : undefined}
+      head={
+        <Bar
+          sub
+          lead={
+            open ? (
+              <StateChip tone="warn" data-ask-label>
+                {a.mine ? "asks you" : `asks ${a.asker_name || "its person"}`}
+              </StateChip>
+            ) : undefined
+          }
+          where={<BarWhere>Guided session · file its rows</BarWhere>}
+        />
+      }
+      data-ask={a.seq}
+      data-ask-state={open ? "open" : "answered"}
+      data-proposal={p.id}
+      data-proposal-action="guided_findings"
+      data-proposal-state={p.state}
+    >
+      <GuidedCardBody c={p.guided!} state={open ? "open" : p.state} mine={a.mine} answer={answer} />
+    </Card>
+  );
+}
+
 /** A proposal (Arugula #1278) as a card: what its agent wants to do as
  * its person and why, with Approve and Deny for them (`a.mine`); anyone
  * else waits. Answered, one dim line, linking the session it started.
@@ -500,6 +538,8 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
       setBusy(null);
     }
   };
+  // A guided session's card (Arugula #2243): its summary and rows, open or answered.
+  if (p.action === "guided_findings" && p.guided) return <GuidedProposal a={a} answered={answered} />;
   if (p.state !== "open" || !a.open) {
     // A machine's start is a block there (`%N`), with no page of its own.
     const started = p.started?.startsWith("ses_") && project ? api.sessionHref?.(project, p.started) : undefined;

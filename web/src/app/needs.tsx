@@ -35,6 +35,8 @@ import { platformFetch } from "../shared/maintenance";
 import { needAge } from "../shared/needs-you";
 import type { Ask } from "../shared/ask";
 import { clock, todoReceipt } from "../shared/chat/ask-card";
+import { GuidedCardBody } from "../shared/chat/guided-card";
+import type { GuidedFile } from "../shared/proto";
 import type { Fleet, FleetPane } from "../shell/fleet";
 import { act, kindOf, readableCommand, reasonOf, whatItDoes } from "../shell/fleet-model";
 import { pointOf } from "../shell/ui/point-choices";
@@ -424,6 +426,15 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     }
   }
 
+  /** A guided session's card (Arugula #2243), filed or put off from its
+   * row's body: what's refused stays on the card, in its words. */
+  async function fileGuided(i: InboxItem, choice: "Approve" | "Deny", file?: GuidedFile) {
+    await answerItem(i.id, choice, undefined, file);
+    reloadInbox();
+    answered(i, await receiptOf(i, choice === "Approve" ? "Filed" : "Put off"));
+    setOpen(null);
+  }
+
   /** A pane's form, or its several questions, answered or skipped in its row, on its machine (Arugula #1654). */
   async function answerForm(i: InboxItem, p: FleetPane, form: Ask, action: "answer" | "deny", content?: Record<string, unknown>) {
     if (busy || !fleet) return;
@@ -537,7 +548,9 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     // A pane's ask of yours that this page only watches says why, and offers nothing that would be refused (Arugula #1860).
     const asker = !done && fleet && decides(i) && !forTeammate(i, me) ? paneOfItem(fleet, i) : undefined;
     const held = asker ? heldWhy(fleet!, asker) : null;
-    const a = done || held || (i.kind === "board_ask" && forTeammate(i, me) && !r?.ask?.can_answer) ? null : answering(fleet, i);
+    // A guided session's card answers from its own body: its rows, then File (Arugula #2243).
+    const guided = !done && i.guided ? i.guided : null;
+    const a = done || held || guided || (i.kind === "board_ask" && forTeammate(i, me) && !r?.ask?.can_answer) ? null : answering(fleet, i);
     // A form, or several questions, that no option answers: the pane's own form, in the row, where it's yours to steer.
     const p = !done && !a && !held && fleet ? paneOfItem(fleet, i) : undefined;
     const form = p && yours(fleet!, p) && (p.info.ask as Ask | null | undefined)?.kind !== "permission" ? ((p.info.ask as Ask | null | undefined) ?? null) : null;
@@ -549,7 +562,9 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     const drawn = ask ? { ...base, subject: ask.subject ?? base.subject, lines: ask.lines, why: ask.why, answer: a ? ask.answer : undefined } : base;
     // What waits in a tab here says which one (Lift 9).
     const tab = tabOf?.(i);
-    const need = tab ? { ...drawn, kind: `tab ${tab.n}` } : drawn;
+    // A guided session's card says its summary and rows in its body, and
+    // answers there: no lines above it, and no kind's default answers.
+    const need = guided ? { ...drawn, kind: "findings", lines: [] } : tab ? { ...drawn, kind: `tab ${tab.n}` } : drawn;
     const from = i.from.name ?? i.from.agent;
     return (
       <NeedRow
@@ -572,9 +587,12 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
         actions={form && p ? { answer: (content) => void answerForm(i, p, form, "answer", content), decline: () => void answerForm(i, p, form, "deny") } : undefined}
         keyed={keyed}
         data-inbox-item={i.id}
+        children={guided ? <GuidedCardBody c={guided} state="open" mine={!forTeammate(i, me)} answer={(choice, file) => fileGuided(i, choice, file)} /> : undefined}
         data-inbox-kind={i.kind}
         extra={
-          extra
+          guided
+            ? undefined
+            : extra
             ? extra(i, !!a)
             : !tab && reviews(i) && api.openForge
               ? (

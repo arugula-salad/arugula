@@ -178,6 +178,11 @@ it. Say "reply thread" for a message and its replies.
 A guided session is always said in full: "session" alone is a group of tabs
 (above). A call has no id of its own, it's its room's current call, so a
 guided session is found by its room ([crates/control-wire/src/guided.rs](../crates/control-wire/src/guided.rs)).
+When it ends, control raises one card for its runner (Arugula #2243): an
+approval card whose proposed rows become native issues on a board when it's
+approved ([crates/control-wire/src/guided_card.rs](../crates/control-wire/src/guided_card.rs)).
+A proposed row is only the card's until then: it isn't a board's row, and
+has no id of its own outside the card.
 
 ## What a project holds
 

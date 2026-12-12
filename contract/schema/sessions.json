@@ -713,6 +713,17 @@
         "choice": {
           "type": "string"
         },
+        "guided": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GuidedFile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A guided session's card's Approve (Arugula #2243): the rows to\nfile, as edited, and the board. None: every row, on the card's\nboard. Any other card takes none."
+        },
         "note": {
           "description": "A to-do's (Arugula #1462): the person's note with [`TODO_DONE`] or\n[`TODO_CANT`], plain text, at most [`TODO_NOTE_MAX`] characters. It\nis kept on the to-do and never put in an event, a push or chat; one\nthat looks like a secret is refused. Any other ask takes none.",
           "type": [
@@ -812,7 +823,7 @@
       "description": "A proposal as its card draws it ([`ChatAsk::proposal`]).",
       "properties": {
         "action": {
-          "description": "`start`, `close`, `run_board`, `todo` or `dismiss_asks`.",
+          "description": "`start`, `close`, `run_board`, `todo`, `dismiss_asks` or\n`guided_findings` (control's own, as a guided session ends).",
           "type": "string"
         },
         "answered_by_name": {
@@ -833,6 +844,17 @@
         "by_session": {
           "description": "The session that proposed it, `ses_…`.",
           "type": "string"
+        },
+        "guided": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GuidedCard"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`guided_findings` (Arugula #2243): the guided session's summary and\nits proposed rows, and once answered what each row became."
         },
         "id": {
           "description": "`prp_…`.",
@@ -998,6 +1020,78 @@
       ],
       "type": "object"
     },
+    "EntryKind": {
+      "anyOf": [
+        {
+          "oneOf": [
+            {
+              "const": "started",
+              "description": "It started: the clock's zero. Its step is the first.",
+              "type": "string"
+            },
+            {
+              "const": "moved",
+              "description": "The current step moved to `step`.",
+              "type": "string"
+            },
+            {
+              "const": "passed",
+              "description": "`step` passed.",
+              "type": "string"
+            },
+            {
+              "const": "snagged",
+              "description": "`step` snagged: the text is what happened.",
+              "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "`step` was skipped for now.",
+              "type": "string"
+            },
+            {
+              "const": "reopened",
+              "description": "`step` was put back to open.",
+              "type": "string"
+            },
+            {
+              "const": "note",
+              "description": "A note, logged with no answer.",
+              "type": "string"
+            },
+            {
+              "const": "question",
+              "description": "A question someone asked.",
+              "type": "string"
+            },
+            {
+              "const": "answer",
+              "description": "What the talker answered.",
+              "type": "string"
+            },
+            {
+              "const": "recording",
+              "description": "The recording's start was marked.",
+              "type": "string"
+            },
+            {
+              "const": "ended",
+              "description": "It ended.",
+              "type": "string"
+            },
+            {
+              "const": "other",
+              "description": "A kind this side doesn't know yet.",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "What a [`GuidedEntry`] is."
+    },
     "GrantMachine": {
       "description": "A machine a [`BoardGrant`] names: its id, and its name now (its id while\nit can't be told).",
       "properties": {
@@ -1011,6 +1105,451 @@
       "required": [
         "id",
         "name"
+      ],
+      "type": "object"
+    },
+    "GuidedCard": {
+      "description": "What a guided session's card shows and files (`sessions::ChatProposal::guided`).",
+      "properties": {
+        "board": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GuidedPlace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The board its rows go on: the guided session's findings board.\nNone: the person picks one of `boards`."
+        },
+        "boards": {
+          "default": [],
+          "description": "The boards of the project its person may add rows to, to file on\nanother: open ones, newest first. Control's, set when it's drawn.",
+          "items": {
+            "$ref": "#/$defs/GuidedPlace"
+          },
+          "type": "array"
+        },
+        "ended_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "filed_on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GuidedPlace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Once it was answered: the board its rows went on."
+        },
+        "issue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GuidedPlace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The findings issue its summary is posted on."
+        },
+        "more": {
+          "description": "Snags and notes past [`ROWS_MAX`], left out of `rows`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "recording": {
+          "description": "Its times are in the recording (one was marked), not the session.",
+          "type": "boolean"
+        },
+        "room": {
+          "description": "The room whose call it was on.",
+          "type": "string"
+        },
+        "rows": {
+          "default": [],
+          "description": "The proposed rows, in the order they were said.",
+          "items": {
+            "$ref": "#/$defs/GuidedRow"
+          },
+          "type": "array"
+        },
+        "session": {
+          "description": "The guided session, `gds_…`.",
+          "type": "string"
+        },
+        "started_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "summary": {
+          "$ref": "#/$defs/GuidedSummary"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "room",
+        "title",
+        "started_at",
+        "ended_at",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "GuidedClip": {
+      "description": "A clip of the recording around a row (Arugula #2244), made on the\nmachine that holds the recording.",
+      "properties": {
+        "from_ms": {
+          "description": "Its span in the recording, in ms from its start.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "machine": {
+          "description": "The machine holding it, by id.",
+          "type": "string"
+        },
+        "still": {
+          "description": "A still frame at the row's time, as `video`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "video": {
+          "description": "Where the clip is, once made: a link or a path on `machine`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "machine",
+        "from_ms",
+        "to_ms"
+      ],
+      "type": "object"
+    },
+    "GuidedFile": {
+      "description": "Approve's answer to a guided session's card: which rows, as edited, and\nwhere.",
+      "properties": {
+        "board": {
+          "description": "The board, `brd_…`. Default: the card's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rows": {
+          "description": "The rows to file, in order; a row left out isn't filed. None: every\nrow, as proposed.",
+          "items": {
+            "$ref": "#/$defs/GuidedRowEdit"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "GuidedFiled": {
+      "description": "What filing a row did.",
+      "properties": {
+        "error": {
+          "description": "Why it wasn't filed, or wasn't put on the board.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "issue": {
+          "description": "The native issue it became, `iss_…`, and its number.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "GuidedMark": {
+      "description": "One log entry a row is from, and where it is in the recording.",
+      "properties": {
+        "at": {
+          "description": "When, in ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "in_recording": {
+          "type": "boolean"
+        },
+        "offset_ms": {
+          "description": "How far in, in ms: into the recording when `in_recording`, else\ninto the guided session.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seq": {
+          "description": "The entry's `seq`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "step": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "seq",
+        "at",
+        "offset_ms"
+      ],
+      "type": "object"
+    },
+    "GuidedPlace": {
+      "description": "A board or an issue a card names.",
+      "properties": {
+        "id": {
+          "description": "`brd_…` or `iss_…`.",
+          "type": "string"
+        },
+        "number": {
+          "description": "An issue's number.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "title": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "GuidedRow": {
+      "description": "One proposed row: a snag or a note (or several, merged).",
+      "properties": {
+        "clip": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GuidedClip"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A clip of the recording around it, with a still: Arugula #2244's."
+        },
+        "done_when": {
+          "default": "",
+          "description": "When it's done: the step's \"you should see\", unless edited.",
+          "type": "string"
+        },
+        "filed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GuidedFiled"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Once filed: the issue it became, or why it wasn't."
+        },
+        "id": {
+          "description": "`r1`, `r2`…: its place on the card.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/EntryKind",
+          "description": "`snagged` or `note`: its first mark's."
+        },
+        "marks": {
+          "description": "The log entries it's from, oldest first.",
+          "items": {
+            "$ref": "#/$defs/GuidedMark"
+          },
+          "type": "array"
+        },
+        "title": {
+          "description": "The issue's title: the step and the tester's first words.",
+          "type": "string"
+        },
+        "words": {
+          "default": "",
+          "description": "What the tester said, as they said it. Empty for a snag marked with\nno words.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "marks"
+      ],
+      "type": "object"
+    },
+    "GuidedRowEdit": {
+      "description": "One row to file, by its id, with what the person changed.",
+      "properties": {
+        "done_when": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "merged": {
+          "description": "Other rows folded into this one (their marks join its own; their\nwords are the person's to add): they aren't filed on their own.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "words": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "GuidedStepTime": {
+      "description": "One step's state and time, for a summary.",
+      "properties": {
+        "budget_ms": {
+          "description": "Its budget, in ms.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "spent_ms": {
+          "description": "How long it was the current step, in ms: 0 when it never was.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/StepState"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "state",
+        "spent_ms"
+      ],
+      "type": "object"
+    },
+    "GuidedSummary": {
+      "description": "How a guided session went.",
+      "properties": {
+        "budget_ms": {
+          "description": "Its steps' budgets added up, in ms, when any step has one.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "not_run": {
+          "description": "Steps never marked: still open, to run next time.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "passed": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "skipped": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snagged": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "steps": {
+          "default": [],
+          "description": "Each step, in order.",
+          "items": {
+            "$ref": "#/$defs/GuidedStepTime"
+          },
+          "type": "array"
+        },
+        "took_ms": {
+          "description": "From its start to its end, in ms.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "passed",
+        "snagged",
+        "skipped",
+        "not_run",
+        "took_ms"
       ],
       "type": "object"
     },
@@ -3071,6 +3610,31 @@
         }
       },
       "type": "object"
+    },
+    "StepState": {
+      "description": "Where a step is.",
+      "oneOf": [
+        {
+          "const": "open",
+          "description": "Not run yet, or put back.",
+          "type": "string"
+        },
+        {
+          "const": "passed",
+          "description": "It did what the script said.",
+          "type": "string"
+        },
+        {
+          "const": "snagged",
+          "description": "It didn't: a snag, with what happened in the log.",
+          "type": "string"
+        },
+        {
+          "const": "skipped",
+          "description": "Jumped over for now: offered again at the end.",
+          "type": "string"
+        }
+      ]
     },
     "TodoConversation": {
       "description": "The conversation a machine's agent's to-do is for (Arugula #1462): its\nharness and its id there, so an answer can find it again once its block\nis gone. The machine is the one that asked. Any card's or board ask's\nanswer wakes it (Arugula #1465): [`MachinePropose::conversation`],\n`boards::NewAsk::conversation`.",
