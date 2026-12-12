@@ -26,7 +26,11 @@ Each part is its own file, so a part is regenerated with only its own tools:
           two pins, so bumping either makes it stale.
   gradle  the Android app's release runtime dependencies, by the
           AboutLibraries Gradle plugin's export (POM licences, SPDX texts).
-          Needs the Android toolchain (native/android/setup.sh) and Java 21.
+          Play services' and Firebase's POMs name only Google's SDK terms, so
+          what each of their AARs builds in comes from its
+          third_party_licenses resources, as `<component> (in <artifact>)`
+          (#2196). Needs the Android toolchain (native/android/setup.sh) and
+          Java 21.
   fonts   the three fonts both apps fetch (build.sh, app/build.gradle.kts):
           their OFL.txt from Google Fonts at the same pinned commit.
 
@@ -517,7 +521,52 @@ def gradle():
             name = l.get("name") or l.get("spdxId") or key
             text = l.get("content") or "\n".join(x for x in [l.get("name"), l.get("url")] if x)
             entries.append((group_artifact, lib.get("artifactVersion", ""), url, name, text))
+        if group_artifact.startswith(GOOGLE_GROUPS):
+            entries += google_bundled(group_artifact, lib.get("artifactVersion", ""), url)
     render("gradle", entries)
+
+
+# Google's AARs, whose POMs name only the Android SDK's terms (Arugula #2196).
+GOOGLE_GROUPS = ("com.google.android.gms:", "com.google.firebase:")
+
+
+def google_aar(group_artifact, version):
+    """A Google artifact's AAR (or jar, for a plain Java one): Gradle's
+    cache's, as the build resolved it, else from Google's Maven."""
+    group, artifact = group_artifact.split(":")
+    cache = os.environ.get("GRADLE_USER_HOME") or os.path.expanduser("~/.gradle")
+    for ext in ("aar", "jar"):
+        found = glob.glob(os.path.join(cache, "caches/modules-2/files-2.1", group, artifact, version, "*", f"{artifact}-{version}.{ext}"))
+        if found:
+            return open(found[0], "rb").read()
+    for ext in ("aar", "jar"):
+        url = f"https://dl.google.com/dl/android/maven2/{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.{ext}"
+        try:
+            return urllib.request.urlopen(url, timeout=120).read()
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+    sys.exit(f"native-notices: no AAR or jar of {group_artifact} {version} in Gradle's cache or Google's Maven")
+
+
+def google_bundled(group_artifact, version, url):
+    """The open-source components a Google AAR builds in, each with its
+    licence's text: the AAR's third_party_licenses.json names them, with
+    each one's bytes in third_party_licenses.txt (what Google's oss-licenses
+    plugin reads)."""
+    import io, zipfile
+    aar = zipfile.ZipFile(io.BytesIO(google_aar(group_artifact, version)))
+    try:
+        index = json.loads(aar.read("third_party_licenses.json"))
+        texts = aar.read("third_party_licenses.txt")
+    except KeyError:
+        return []
+    artifact = group_artifact.split(":")[1]
+    entries = []
+    for component, at in index.items():
+        text = texts[at["start"]:at["start"] + at["length"]].decode("utf-8", errors="replace")
+        entries.append((f"{component} (in {artifact})", version, url, licence_name(text), text))
+    return entries
 
 
 def fonts():
