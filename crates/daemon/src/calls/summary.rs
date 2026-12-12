@@ -1208,6 +1208,8 @@ mod tests {
         let call = Call::of(&items).unwrap();
         let seen = Seen { made: &made, tracked: &tracked, todos: false };
         let prompt = call.prompt(&seen);
+        assert!(!call.transcript().contains('#'), "the call named no numbers: the three are only tracked");
+        assert!(tracked.iter().all(|m| !m.named), "board rows, not named on the call");
         assert!(prompt.contains("[t5] Open issue #2108: The Overview re-reads"), "{prompt}");
         assert!(SYSTEM.contains(r#""done": ["t3", "t5", "t7"]"#), "the model's told it may name several");
         // The model's answer, as Haiku gives it now: `done` a list.
