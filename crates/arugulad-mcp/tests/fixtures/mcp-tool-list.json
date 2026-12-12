@@ -47,6 +47,7 @@
       "watch",
       "ask_approval",
       "todo",
+      "leave_call",
       "feedback"
     ],
     "block, labs true": [
@@ -97,6 +98,7 @@
       "watch",
       "ask_approval",
       "todo",
+      "leave_call",
       "feedback"
     ],
     "full, labs false": [
@@ -146,6 +148,7 @@
       "watch",
       "ask_approval",
       "todo",
+      "leave_call",
       "feedback"
     ],
     "full, labs true": [
@@ -196,6 +199,7 @@
       "watch",
       "ask_approval",
       "todo",
+      "leave_call",
       "feedback"
     ],
     "read, labs false": [
@@ -3076,6 +3080,37 @@
       },
       "name": "issue_write",
       "title": "Write to a native issue"
+    },
+    "leave_call": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Leave a voice call"
+      },
+      "description": "Take your talker off a voice call it's on, on this machine: it says a short goodbye at the next gap in the talk, then leaves, and the call goes on without it. With end: true the call ends for your person too, as when they hang up, and its summary follows; refused while anyone else is on the call. Use it when a hand-off from the call asks to hang up, end the call or leave it: end only for your person's own request. Call it from your agent block.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "end": {
+            "default": false,
+            "description": "End the call for your person too, when they're alone on it with\nyou (default false: only you leave).",
+            "type": "boolean"
+          },
+          "room": {
+            "description": "The call's room: the room of the hand-off that asked (dm_…, iss_…,\na channel's id).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "room"
+        ],
+        "title": "LeaveCallArgs",
+        "type": "object"
+      },
+      "name": "leave_call",
+      "title": "Leave a voice call"
     },
     "link": {
       "annotations": {

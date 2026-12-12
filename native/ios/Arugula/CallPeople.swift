@@ -168,6 +168,8 @@ enum CallTopic {
     static let ptt = "ptt"
     /// A microphone claim among one person's joins.
     static let mic = "call.mic"
+    /// Your character hung up for you (Arugula #2230).
+    static let end = "call.end"
 
     /// Push-to-ask's packet: held (`down`) or let go.
     static func pttPacket(_ down: Bool) -> Data {

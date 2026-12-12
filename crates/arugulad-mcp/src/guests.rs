@@ -121,6 +121,8 @@ pub const OWNERS: &[Entry] = &[
     ("ask_approval", None),
     // For the owner, in their staff room (Arugula #1463).
     ("todo", None),
+    // Takes the owner's character off a call, or ends it for them (Arugula #2230).
+    ("leave_call", None),
 ];
 
 /// Arguments that take a tab's tool past the tab, by tool (`*`: any):

@@ -635,7 +635,7 @@ fn leave_call_def() -> Def {
         destructive: false,
         idempotent: false,
         open_world: false,
-        flag: Some(arugula_proto::flags::CALL_TRANSCRIBER),
+        flag: None,
         output: None,
         human: line(
             "take its voice off a call when you ask it to hang up, or end the call for you",
