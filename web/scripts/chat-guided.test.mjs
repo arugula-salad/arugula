@@ -4,7 +4,7 @@
 // `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { atEnd, budgetWords, clockOf, clockWords, entryWords, onStepFor, placeOf, plainWords, saidBy, shownLog, stillToRun, tallyWords, wholeTo, withEntries } from "../src/shared/chat/guided-words.ts";
+import { atEnd, budgetWords, clockOf, clockWords, entryWords, onStepFor, placeOf, plainWords, saidBy, screenDone, screenFailedWords, shownLog, stillToRun, tallyWords, wholeTo, withEntries } from "../src/shared/chat/guided-words.ts";
 
 const by = { kind: "account", id: "a", name: "Ada" };
 const entry = (seq, kind, step, at = 1_000 + seq * 1_000, text = "") => ({ seq, at, step, kind, text, by });
@@ -77,4 +77,23 @@ test("a control without guided sessions shows none and no error; one with them s
   assert.deepEqual(guidedAnswer(200, { id: "x" }), { kind: "unsupported" });
   assert.deepEqual(guidedAnswer(403, { error: "you don't read this room" }), { kind: "failed", words: "you don't read this room" });
   assert.deepEqual(guidedAnswer(500, null), { kind: "failed", words: "HTTP 500" });
+});
+
+test("the app's screen recording stops when its session ends, another starts, or its call is hung up (Arugula #2261)", () => {
+  const on = { room: "r", phase: "on" };
+  const running = { id: "gds_a" };
+  assert.equal(screenDone(running, "gds_a", on, "r", true), false);
+  assert.equal(screenDone(null, "gds_a", on, "r", true), false, "not read yet");
+  assert.equal(screenDone({ id: "gds_a", ended_at: 5 }, "gds_a", on, "r", true), true);
+  assert.equal(screenDone({ id: "gds_b" }, "gds_a", on, "r", true), true, "another took its place");
+  assert.equal(screenDone(running, "gds_a", null, "r", true), true, "hung up");
+  assert.equal(screenDone(running, "gds_a", { room: "other", phase: "on" }, "r", true), true, "on another call");
+  assert.equal(screenDone(running, "gds_a", { room: "r", phase: "ended" }, "r", true), true);
+  assert.equal(screenDone(running, "gds_a", { room: "r", phase: "reconnecting" }, "r", true), false);
+  assert.equal(screenDone(running, "gds_a", null, "r", false), false, "never on its call: only the end stops it");
+});
+
+test("the pane says why the app's recording didn't start", () => {
+  assert.match(screenFailedWords("denied"), /^macOS hasn't let Arugula record the screen\. .*Screen & System Audio Recording.*⌘⇧5/);
+  assert.equal(screenFailedWords("could not create image from display"), "The screen recording didn't start: could not create image from display");
 });

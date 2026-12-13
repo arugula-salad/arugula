@@ -177,3 +177,27 @@ export function guidedAnswer(status: number, body: unknown): GuidedAnswer {
   if (status === 404) return { kind: "none" };
   return { kind: "failed", words: said || `HTTP ${status}` };
 }
+
+/** Whether the desktop app's recording of guided session `id` (Arugula
+ * #2261) is done: the session ended, another took its place on the room,
+ * or the call it started on was hung up (`onCall`: it started on one). A
+ * reconnecting call isn't hung up. */
+export function screenDone(
+  s: Pick<GuidedSession, "id" | "ended_at"> | null,
+  id: string,
+  call: { room: string; phase: string } | null,
+  room: string,
+  onCall: boolean,
+): boolean {
+  if (s && (s.id !== id || s.ended_at != null)) return true;
+  return onCall && (!call || call.room !== room || call.phase === "ended");
+}
+
+/** The pane's line when the app's recording didn't start (Arugula #2261):
+ * `denied` is macOS's Screen Recording, off for Arugula; anything else is
+ * the recorder's own words. */
+export function screenFailedWords(why: string): string {
+  return why === "denied"
+    ? "macOS hasn't let Arugula record the screen. Turn on Arugula in System Settings › Privacy & Security › Screen & System Audio Recording, then try again, or record with ⌘⇧5 and pick this Mac."
+    : `The screen recording didn't start: ${why}`;
+}

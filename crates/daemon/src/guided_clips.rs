@@ -3,7 +3,9 @@
 //!
 //! - **Told.** Its person says on the call bar that they're recording the
 //!   screen here: control asks this machine (`guided.record`) and, once it
-//!   has the job, marks the recording on the guided session. Or an agent
+//!   has the job, marks the recording on the guided session. In the desktop
+//!   app on a Mac, the app makes that recording itself, into [`folder`]
+//!   with its start in its name (Arugula #2261). Or an agent
 //!   here points at a file (`guided_session`'s `recording` move, [`watch`]).
 //!   The job is a file under the state directory ([`DIR`]), so a restart
 //!   picks it up again ([`start`]).
@@ -716,6 +718,8 @@ mod tests {
         assert_eq!(named_start("Screen Recording 2026-12-11 at 12.05.00 AM.mov"), Some(local(0, 5, 0)));
         assert_eq!(named_start("Screen Recording 2026-12-11 at 1.02.03 PM.mov"), Some(local(13, 2, 3)));
         assert_eq!(named_start("Bildschirmaufnahme 2026-12-11 um 17.40.09.mov"), Some(local(17, 40, 9)));
+        // The desktop app's own recording (Arugula #2261, crates/desktop/src/screen.rs).
+        assert_eq!(named_start("Arugula 2026-12-11 at 14.03.09.mov"), Some(local(14, 3, 9)));
         assert_eq!(named_start("rec.mov"), None);
         assert_eq!(named_start("2026-12-11 notes.mov"), None);
     }

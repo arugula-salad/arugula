@@ -42,6 +42,10 @@
 //!   the platform page have it (`may_capture`); when macOS has it off for
 //!   the app, the call bar says so and opens its pane in System Settings
 //!   (`mic.rs`).
+//! - **A guided session's screen recording** (Arugula #2261): a call's
+//!   page (control's, the platform page) asks the app to record this Mac's screen, which the daemon can't
+//!   (no bundle, so no Screen Recording permission), and to stop when the
+//!   session ends (`screen.rs`).
 //! - **Every machine, through Arugula cloud** (M48, #159): once this
 //!   machine is joined, the window is control's own client, signed in
 //!   through the person's browser (`cloud.rs`). A join (or a leave) while
@@ -135,6 +139,7 @@ mod own_daemon;
 mod panics;
 mod platform;
 mod profile;
+mod screen;
 #[cfg(target_os = "macos")]
 mod service;
 mod settings;
@@ -746,6 +751,11 @@ fn allow_control(app: &AppHandle) {
         // Both have calls, whose bar says when macOS has the microphone off
         // and opens its settings (`mic.rs`, Arugula #2045).
         cap = cap.permission("allow-mic-access").permission("allow-mic-settings");
+        // Both have guided sessions on their calls, whose screen this Mac
+        // records (`screen.rs`, Arugula #2261).
+        for p in screen::PERMISSIONS {
+            cap = cap.permission(p);
+        }
         // Control's page turns the app's notifications on and off
         // (`notices.rs`); the platform page doesn't.
         if control.as_deref() == Some(origin.as_str()) {
@@ -884,6 +894,8 @@ fn open_window(app: &AppHandle, url: WebviewUrl) -> tauri::Result<tauri::Webview
             // A new page: the old one's channels to this machine go.
             if let tauri::webview::PageLoadEvent::Started = _load.event() {
                 own_daemon::close_window(_w.label());
+                // And the screen recording it started (`screen.rs`).
+                screen::page_gone(_w.label());
             }
             #[cfg(target_os = "macos")]
             if let tauri::webview::PageLoadEvent::Finished = _load.event() {
@@ -926,6 +938,7 @@ fn open_window(app: &AppHandle, url: WebviewUrl) -> tauri::Result<tauri::Webview
         tauri::WindowEvent::Destroyed => {
             settings::window_gone(&label);
             own_daemon::close_window(&label);
+            screen::page_gone(&label);
         }
         _ => {}
     });
@@ -1527,7 +1540,11 @@ fn main() {
         own_daemon::own_close,
         chat_badge::chat_badge,
         mic::mic_access,
-        mic::mic_settings
+        mic::mic_settings,
+        screen::screen_access,
+        screen::screen_start,
+        screen::screen_stop,
+        screen::screen_settings
     ]);
     builder
         .menu(|app| {
@@ -1744,6 +1761,8 @@ fn main() {
             {
                 api.prevent_exit()
             }
+            // A screen recording is stopped, so its file is written (`screen.rs`).
+            tauri::RunEvent::Exit => screen::stop_any(),
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { has_visible_windows: false, .. } => focus_or_open(app),
             // macOS: an arugula:// link (the app started for it, or was

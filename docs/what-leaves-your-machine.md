@@ -332,8 +332,11 @@ When you say on the call bar that you're recording a guided session's
 screen on one of your machines (**Record…**, Arugula #2244), control asks
 that machine (`guided.record`), and it keeps a small job under its state
 directory (`guided-clips/`). Your recording stays on that machine. You make it
-with macOS's own screen recording (⌘⇧5), saved to `~/Movies/Arugula`.
-Arugula doesn't record the screen itself. Once the guided session ends,
+with macOS's own screen recording (⌘⇧5), saved to `~/Movies/Arugula`, or, in
+the desktop app on that Mac, **Record this Mac's screen** has the app make it
+there (Arugula #2261): macOS's `screencapture`, run by the app with its
+Screen Recording permission, until the session ends. That recording stays on
+the Mac too, and nothing more leaves it. Once the guided session ends,
 the machine looks for the recording that covers it in that folder, the
 screenshot folder and `~/Movies`, and cuts, with `ffmpeg` or macOS's own
 `avconvert` and `qlmanage`, for each snag and note:

@@ -30,6 +30,12 @@ fn main() {
         "own_open",
         "own_send",
         "own_close",
+        // Pages with calls: a guided session's screen recording on this Mac
+        // (screen.rs, Arugula #2261).
+        "screen_access",
+        "screen_start",
+        "screen_stop",
+        "screen_settings",
     ])))
     .expect("tauri-build");
 }

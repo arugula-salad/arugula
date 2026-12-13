@@ -20,6 +20,22 @@ why the platform page does (on the origin control's `/control.json` says,
 with the same window permissions as control's page).
 `just desktop-check` checks it.
 
+A guided session's screen recording (Arugula #2261, `src/screen.rs`):
+the daemon can't record the screen, since macOS gives Screen Recording only
+to an app the person allows and arugulad has no bundle. So in the app on a
+Mac, a call's page (control's, the platform page) asks the app to run
+`screencapture -v` as its child, under Arugula's permission, into
+Movies/Arugula, named with the moment it started. The daemon's
+`guided_clips` finds it there and reads its start from that name. The
+first start shows macOS's prompt (`CGRequestScreenCaptureAccess`) and is
+refused until the person allows it. One recording per session: a second
+window on the same call joins it. A recording stops when its session ends
+(from any device), when its call is hung up, when the last page that
+started or joined it goes, when the app quits, and after 3 hours. Only the
+top-level page of control or the platform page, not under `/embed`, may
+ask, from its own origin: a block's, an embed's or a Doc prototype's frame
+is refused.
+
 Passkeys in the window (D2, macOS): a WKWebView gets WebAuthn only for a
 site the app is associated with. A release built with the Developer ID
 provisioning profile (`APPLE_PROVISIONING_PROFILE`, `just desktop-macos`)
