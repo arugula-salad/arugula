@@ -56,7 +56,7 @@ The runner does each row it can before it starts the clock, and lists the rest f
 | p3 | Hooks and auto mode as a7 expects: no `arugula` hooks in the VM user's `~/.claude/settings.json`, and its `permissions.defaultMode` not `auto`. | A shell command in a pane stops at Claude's permission prompt. | |
 | p4 | Log in as `<you>` once in the VM window and click through Setup Assistant (skip the Apple Account). | The home folder exists. | tester |
 | p5 | Install Claude Code (and Codex) in the VM and sign in (step 2). | `claude` starts signed in, as `<you>`. | tester |
-| p6 | Open ⌘⇧5, then Options › Save to › Other Location… and pick (or make) Movies/Arugula, then choose Record Entire Screen; start it as the clock starts, then press **Record…** on the call bar and pick this Mac. | ⌘⇧5's Options say Save to: Arugula. | Tester |
+| p6 | Record the screen: in the desktop app, **Record…** › **Record this Mac's screen** on the call bar (allow macOS's Screen Recording prompt the first time). Or open ⌘⇧5, set Options › Save to › Other Location… to Movies/Arugula, record the entire screen as the clock starts, then press **Record…** on the call bar and pick this Mac. | The recording is saving to `~/Movies/Arugula`. | Tester |
 
 ### 3 · Step (a): no account, own conversation in a pane (clock: 2 min)
 **Known gaps** (filed today by the #2070 audit) are marked ⚠. When you hit one, write down its time and carry on with the workaround. Post only what differs from the row.
