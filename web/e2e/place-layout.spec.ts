@@ -291,7 +291,7 @@ test("a pane dragged between two tabs is a tab of its own there, and a tab's chi
   expect(l.posted.length).toBe(n);
 });
 
-test("a divider drags across or down and keeps its split; a tab drags into order and renames in place (#1589)", async ({ page }) => {
+for (const rep of Array.from({ length: 40 }, (_, i) => i)) test(`a divider drags across or down and keeps its split; a tab drags into order and renames in place (#1589) rep ${rep}`, async ({ page }) => {
   if (process.env.THROTTLE2259) await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: Number(process.env.THROTTLE2259) });
   const l = await openBoard(page);
   await l.lead(doc(1));
