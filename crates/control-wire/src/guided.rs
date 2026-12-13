@@ -1145,6 +1145,8 @@ mod tests {
         assert!(prep[0].title.starts_with("The VM's user has your host's short name"), "{}", prep[0].title);
         assert!(prep[0].done_when.contains("answers your host's short name"), "{}", prep[0].done_when);
         assert_eq!(prep[0].group.as_deref(), Some("Prep (before the clock)"));
+        assert!(prep[5].title.contains("Record this Mac's screen"), "{}", prep[5].title);
+        assert!(prep[5].done_when.contains("~/Movies/Arugula"), "{}", prep[5].done_when);
         let steps = parse_steps(include_str!("../fixtures/guided-rehearsal-macos.md"));
         assert!(steps.iter().all(|s| !s.id.starts_with('p')), "{steps:?}");
     }
