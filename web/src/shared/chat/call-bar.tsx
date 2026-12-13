@@ -20,7 +20,7 @@
 // A phone that stopped your microphone (its screen locked, Arugula #2222)
 // says so, with Resume; the others' bars say whose paused.
 // A guided session on the call (Arugula #2241) shows under its line, with
-// "Guide…" in its actions to start one (./guided-pane).
+// "Guided session…" in its actions to start one (./guided-pane).
 // The call itself is ./call's.
 
 import { useEffect, useState } from "preact/hooks";

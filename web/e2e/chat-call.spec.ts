@@ -906,14 +906,14 @@ test("a guided session on the call: one starts it, both see the same step, and a
   // A finger on the phone.
   const tap = (l: ReturnType<Page["locator"]>) => l.tap();
 
-  // Sam starts one from the bar: Guide…, the project's Doc, its section.
+  // Sam starts one from the bar: Guided session…, the project's Doc, its section.
   await expect(pane(sam)).toHaveCount(0);
   await bar(sam).locator("[data-guided-start]").click();
   await sam.locator('[data-guided-doc="pdc_kit"]').click();
   await sam.locator('[data-guided-section="s2"]').click();
   expect(control.posted[0]).toMatchObject({ doc: "pdc_kit", project: P, section: "s2" });
   await both("a1");
-  // Jake's phone shows it too, told by control's stream, with no Guide… while it runs.
+  // Jake's phone shows it too, told by control's stream, with no Guided session… while it runs.
   await expect(bar(jake).locator("[data-guided-start]")).toHaveCount(0);
   await expect(pane(sam).locator("[data-guided-do]")).toHaveText("Download from arugula.io");
   await expect(pane(sam).locator("[data-guided-see]")).toContainText("It downloads the dmg.");
@@ -1079,7 +1079,7 @@ test("on a control from before guided sessions, the call bar shows nothing of th
   test.setTimeout(60_000);
   // One control answers the route with a bare 404 (no such route), the
   // other with a 405; a control with guided sessions but none on the room
-  // says so in its words, and offers Guide….
+  // says so in its words, and offers Guided session….
   const old = (status: number) => ({ pages: [] as Page[], answer: async (): Promise<[number, unknown]> => [status, null] });
   const none = { pages: [] as Page[], answer: async (): Promise<[number, unknown]> => [404, { error: "no such guided session" }] };
   for (const [control, guide] of [

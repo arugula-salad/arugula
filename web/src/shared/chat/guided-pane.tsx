@@ -9,7 +9,7 @@
 // (or hold `n`): what you say while holding is a note on the step, logged
 // by its talker with nothing said (Arugula #2257). Everyone on the call sees the same step: a
 // move by anyone, a tap here or a talker's step word, reaches every page
-// (./guided). Starting one is "Guide…" in the bar: one of the project's
+// (./guided). Starting one is "Guided session…" in the bar: one of the project's
 // Docs and its section, or the steps an earlier one left.
 
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -56,7 +56,7 @@ function useNow(on: boolean): number {
   return now;
 }
 
-/** "Guide…" in the call bar's actions: start a guided session on the call,
+/** "Guided session…" in the call bar's actions: start a guided session on the call,
  * from one of the project's Docs (a section with a checklist or a list of
  * questions), or the steps the last one left. Hidden while one runs. */
 export function GuidedStartButton({ room, act }: { room: string; act: (run: () => Promise<void>) => void }) {
@@ -104,7 +104,7 @@ export function GuidedStartButton({ room, act }: { room: string; act: (run: () =
         });
       }}
     >
-      Guide…
+      Guided session…
     </Button>
   );
 
