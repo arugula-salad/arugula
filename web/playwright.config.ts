@@ -170,7 +170,8 @@ export default defineConfig({
   // CI's hosts run other jobs beside the specs (#287): an expectation gets
   // longer there, and a spec that fails once runs again, reported as flaky.
   expect: { timeout: process.env.CI ? 10_000 : 5_000 },
-  retries: process.env.CI ? 1 : 0,
+  retries: 0,
+  repeatEach: 25, // DIAG #2259: do not merge
   fullyParallel: false,
   workers: 1,
   // E2E_TIMINGS: also a JSON report there, which check.yml keeps so

@@ -21,6 +21,7 @@ const P = "prj_aaaa0002";
 const B = "brd_0d01";
 const PLACE = `board:${B}`;
 
+test.beforeEach(({}, info) => test.skip(!info.title.includes("renames in place"), "DIAG #2259"));
 test.use({ permissions: ["local-network-access"], viewport: { width: 1440, height: 900 } });
 
 const row = (id: string, lane: string, number: number, title: string, group: string) => ({ id, rev: 1, group, pointer: { kind: "issue", id: `iss_${number}` }, note: "", status: "none", lane, attachments: [], live: { state: "open", kind: "native", number, title }, created_at: 1, updated_at: 1 });
@@ -291,6 +292,7 @@ test("a pane dragged between two tabs is a tab of its own there, and a tab's chi
 });
 
 test("a divider drags across or down and keeps its split; a tab drags into order and renames in place (#1589)", async ({ page }) => {
+  if (process.env.THROTTLE2259) await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: Number(process.env.THROTTLE2259) });
   const l = await openBoard(page);
   await l.lead(doc(1));
   await l.lead(doc(2));
@@ -320,10 +322,24 @@ test("a divider drags across or down and keeps its split; a tab drags into order
   await page.mouse.up();
   await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "move_tab", index: 1 });
   await expect(tabs(page).nth(1)).toContainText("Doc 2");
+  await page.evaluate(() => {
+    const w = window as unknown as { __trace: string[] };
+    w.__trace = [];
+    const d = (el: EventTarget | null) => (el instanceof HTMLElement ? `${el.tagName}.${el.className}${el.dataset.tab ? "#" + el.dataset.tab : ""}` : String(el));
+    for (const k of ["focusin", "focusout", "pointerdown", "pointerup", "click", "dblclick", "keydown"]) document.addEventListener(k, (e) => w.__trace.push(`${performance.now().toFixed(0)} ${k} ${d(e.target)} rel=${d((e as FocusEvent).relatedTarget ?? null)} ${(e as KeyboardEvent).key ?? ""} ${k === "focusout" ? new Error().stack?.split("\n").slice(2, 6).join(" | ") : ""}`), true);
+    new MutationObserver((ms) => { for (const m of ms) for (const n of m.removedNodes) if (n instanceof HTMLElement && n.querySelector?.("input.k-tab-rename, .k-tab") || (n as HTMLElement).classList?.contains("k-tab")) w.__trace.push(`${performance.now().toFixed(0)} removed ${d(n)}`); }).observe(document.body, { childList: true, subtree: true });
+  });
+  try {
+  if (process.env.PRECLICK2259) { await tabs(page).nth(1).click(); await page.waitForTimeout(Number(process.env.PRECLICK2259)); }
   await tabs(page).nth(1).dblclick();
   await page.locator("input.k-tab-rename").fill("Review");
   await page.keyboard.press("Enter");
-  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "rename_tab", title: "Review" });
+  await expect.poll(() => l.posted.at(-1), { timeout: 3000 }).toMatchObject({ op: "rename_tab", title: "Review" });
+  if (process.env.ALWAYS2259) throw new Error("show");
+  } catch (e) {
+    console.log("TRACE2259\n" + (await page.evaluate(() => (window as unknown as { __trace: string[] }).__trace.join("\n"))) + "\nPOSTED " + JSON.stringify(l.posted.slice(-3)));
+    throw e;
+  }
   await expect(tabs(page).nth(1)).toContainText("Review");
 });
 

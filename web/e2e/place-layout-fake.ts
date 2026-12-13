@@ -182,6 +182,7 @@ export async function fakeLayouts(page: Page, place: string, { pins = true }: { 
     f.posted.push(c);
     const no = f.refuse?.(c);
     if (no) return r.fulfill({ status: 409, json: { error: no } });
+    if (process.env.DELAY2259 && c.op === (process.env.DELAY2259_OP ?? "move_tab")) await new Promise((r) => setTimeout(r, Number(process.env.DELAY2259)));
     const out = apply(c, false);
     // As control does: a tab that waits no more is no longer an Inbox item, and the stream says so.
     if (c.op === "seen")
