@@ -6,6 +6,7 @@
 // badges on each tab, and its + after them.
 
 import type { ComponentChildren, JSX, Ref } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { CloseIcon } from "../ui/icons";
 import { Mark, type State } from "./state-mark";
 import "./kit.css";
@@ -35,6 +36,32 @@ export interface TabItem {
   extra?: ComponentChildren;
   /** More on the tab itself: its data-*, a drag, a menu, a middle click, a tooltip. */
   attrs?: Omit<JSX.IntrinsicElements["button"], "class" | "role" | "type" | "ref"> & { [data: `data-${string}`]: unknown };
+}
+
+/** A tab's name, edited in place. What you type is its own (Arugula
+ * #2259): the strip drawn again meanwhile (the layout read again, a tab's
+ * state) keeps it, where a `value` from the tab would put the old name back. */
+function RenameField({ title, renaming }: { title: string; renaming: NonNullable<TabItem["renaming"]> }) {
+  const [draft, setDraft] = useState(renaming.value);
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const el = field.current;
+    if (el) requestAnimationFrame(() => el.isConnected && document.activeElement !== el && (el.focus(), el.select()));
+  }, []);
+  return (
+    <input
+      ref={field}
+      class="k-tab-rename"
+      aria-label={`Rename ${title}`}
+      value={draft}
+      onInput={(e) => setDraft(e.currentTarget.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.preventDefault(), renaming.done(e.currentTarget.value.trim()));
+        else if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), renaming.done(null));
+      }}
+      onBlur={(e) => renaming.done(e.currentTarget.value.trim())}
+    />
+  );
 }
 
 export function Tabs({
@@ -82,19 +109,7 @@ export function Tabs({
           marker === i ? <span key={`m${i}`} class="k-tab-marker" aria-hidden="true" /> : null,
           t.renaming ? (
             <span key={t.id} class={cls} data-tab={t.id}>
-              <input
-                class="k-tab-rename"
-                aria-label={`Rename ${t.title}`}
-                value={t.renaming.value}
-                ref={(el) => {
-                  if (el) requestAnimationFrame(() => el.isConnected && document.activeElement !== el && (el.focus(), el.select()));
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") (e.preventDefault(), t.renaming!.done((e.currentTarget as HTMLInputElement).value.trim()));
-                  else if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), t.renaming!.done(null));
-                }}
-                onBlur={(e) => t.renaming!.done((e.currentTarget as HTMLInputElement).value.trim())}
-              />
+              <RenameField title={t.title} renaming={t.renaming} />
             </span>
           ) : (
             <button key={t.id} type="button" class={cls} role="tab" data-tab={t.id} aria-selected={on} aria-label={t.bare ? t.title : undefined} title={t.bare ? t.title : undefined} tabIndex={on ? 0 : -1} onClick={() => onPick(t.id)} onKeyDown={(e) => key(e, i)} {...t.attrs}>

@@ -322,6 +322,12 @@ test("a divider drags across or down and keeps its split; a tab drags into order
   await expect(tabs(page).nth(1)).toContainText("Doc 2");
   await tabs(page).nth(1).dblclick();
   await page.locator("input.k-tab-rename").fill("Review");
+  // The record read again while you type (the stream's `layout` event) keeps what you typed (Arugula #2259).
+  const read = page.waitForResponse((r) => r.url().includes("/api/layouts/") && r.request().method() === "GET");
+  await l.say();
+  await read;
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(page.locator("input.k-tab-rename")).toHaveValue("Review");
   await page.keyboard.press("Enter");
   await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "rename_tab", title: "Review" });
   await expect(tabs(page).nth(1)).toContainText("Review");
