@@ -7511,8 +7511,7 @@ button.thread-quote:hover {
 /* A split's divider (./ui/list-page, chat's): wide enough to grab, a line only when it's asked for. */
 .list-handle {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  inset-block: 0;
   left: min(var(--list-w), calc(100% - 380px));
   z-index: 3;
   width: 24px;
@@ -7525,9 +7524,8 @@ button.thread-quote:hover {
 .list-handle::after {
   content: "";
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 11px;
+  inset-block: 0;
+  left: calc(50% - 1px);
   width: 1px;
   transition: background 0.12s;
 }
@@ -7537,12 +7535,14 @@ button.thread-quote:hover {
   box-shadow: 0 0 8px var(--accent);
 }
 
-/* Chat's: the rooms' on their right edge, a thread's (./chat/thread-width) on its left. */
+/* Chat's, 6px so the room's head keeps its clicks (Arugula #2265): the rooms' on their right edge, a thread's (./chat/thread-width) on its left. */
+.list-handle:is(.chat-resize, .chat-thread-handle) {
+  left: 0;
+  width: 6px;
+  margin-left: -3px;
+}
 .list-handle.chat-resize {
   left: 100%;
-}
-.list-handle.chat-thread-handle {
-  left: 0;
 }
 
 .chat.phone {
