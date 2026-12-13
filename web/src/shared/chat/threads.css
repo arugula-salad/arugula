@@ -295,7 +295,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* On a phone they wrap, Mute and Leave last at the right (Arugula #2269). */
 .chat-call-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
   margin-left: auto;
 }
 .chat-call-dock {
