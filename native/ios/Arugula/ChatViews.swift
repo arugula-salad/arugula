@@ -275,8 +275,17 @@ struct ChatRoomView: View {
         } else {
             MessageView(message: m, continues: continues, card: m.isProposal ? AnyView(ProposalCardView(control: control, room: room, message: m)) : nil, under: asks[m.seq].map { cards in
                 AnyView(ForEach(cards, id: \.url) { AskCardView(control: control, card: $0, again: loadAsks) })
-            })
+            }, replies: replies(m))
         }
+    }
+
+    /// A message's "N replies ›" (Arugula #2270): its thread, opened over
+    /// this room, with its replies and a Reply box.
+    private func replies(_ m: ChatMessage) -> AnyView? {
+        guard let n = m.replies(shownIn: thread) else { return nil }
+        return AnyView(RepliesLink(count: n, id: "message-replies-\(m.seq)") {
+            ChatRoomView(control: control, room: current, live: live, title: "Thread", thread: m.seq)
+        })
     }
 
     @ViewBuilder private var composer: some View {
@@ -389,6 +398,29 @@ struct ChatRoomView: View {
     }
 }
 
+/// A message's "3 replies ›" (Arugula #2270), under it in its room: opens
+/// its thread. Every message with replies has one, a call's item too.
+struct RepliesLink<Thread: View>: View {
+    let count: Int
+    let id: String
+    @ViewBuilder let thread: () -> Thread
+
+    var body: some View {
+        NavigationLink { thread() } label: {
+            HStack(spacing: 4) {
+                Text(CallItemSaid.replies(count))
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold))
+            }
+            .font(Face.mono(12, "Bold"))
+            .foregroundStyle(Palette.accent)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+    }
+}
+
 /// A day's line between messages.
 struct DayRule: View {
     let date: Date
@@ -464,6 +496,8 @@ struct MessageView: View {
     var card: AnyView? = nil
     /// Under its text: the asks it links to, unfurled (Arugula #1583).
     var under: AnyView? = nil
+    /// Last: its "N replies ›", which opens its thread (Arugula #2270).
+    var replies: AnyView? = nil
     @State private var expanded = false
 
     /// How much shows before "Show more".
@@ -532,6 +566,7 @@ struct MessageView: View {
                     }
                     .padding(.top, 2)
                 }
+                if let replies { replies }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
