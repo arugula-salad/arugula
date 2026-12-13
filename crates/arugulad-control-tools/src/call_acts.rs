@@ -348,6 +348,18 @@ impl Acts {
             })
     }
 
+    /// Post `text` in the thread at `thread` as the talker, with its call
+    /// credential: what the call never heard of it (Arugula #2271).
+    pub async fn note(&self, app: &App, pack: &PackAsk, thread: i64, text: &str) -> Result<(), String> {
+        Box::pin(as_character(Some(pack.acting()), self.note_with(&Control(app), pack, thread, text))).await
+    }
+
+    /// [`Acts::note`], through `p`.
+    pub async fn note_with(&self, p: &dyn Posts, pack: &PackAsk, thread: i64, text: &str) -> Result<(), String> {
+        let body = json!({ "text": text, "session": talker_session(pack.template), "parent": thread });
+        p.post(&agent_messages(&pack.room), body).await.map(|_| ())
+    }
+
     /// Hand `ask` on as the talker, with its call credential.
     pub async fn answer(&self, app: &App, pack: &PackAsk, ask: ActAsk) -> ActDone {
         let running = session_running(app, &pack.session).await;

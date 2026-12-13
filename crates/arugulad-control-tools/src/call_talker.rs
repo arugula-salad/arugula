@@ -180,6 +180,10 @@ impl TalkerSession for Session {
         Box::pin(self.acts.reply(app, &self.talker.ask, thread, after))
     }
 
+    fn note<'a>(&'a self, app: &'a App, thread: i64, text: &'a str) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(self.acts.note(app, &self.talker.ask, thread, text))
+    }
+
     fn guided<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value> {
         Box::pin(async move {
             let id = ask["id"].as_str().unwrap_or_default().to_owned();

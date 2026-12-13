@@ -55,7 +55,8 @@ In: `join` {url, token, hint, paused, stt}; `stop`; and for a talker,
 Out: `joined`; `item` {item: a TranscriptItem}; `people` {people}; `leaving`
 {why}; `error` {error}; and a talker's `talking`, `quiet`, `talker.read`,
 `talker.act` (a request handed to the character's session, #2006), whose
-reply comes back as `talker.say` {text}, said at a gap in the talk, and
+reply comes back as `talker.say` {text, seq}, said at a gap in the talk
+and answered `talker.said` {seq, said} (#2271), and
 `talker.guided` {id, guided, move} (a step word or a note moving the
 call's guided session, #2242), answered `talker.guided.done`. The daemon
 also sends `talker.guided` {session} whenever the guided session changes.
@@ -910,7 +911,7 @@ async def main():
             elif kind == "talker.guided.done" and t.talker:
                 t.talker.guided_done(msg)
             elif kind == "talker.say" and t.talker and msg.get("text"):
-                asyncio.ensure_future(t.talker.later(str(msg["text"])))
+                asyncio.ensure_future(t.talker.relayed(str(msg["text"]), msg.get("seq")))
             elif kind == "talker.leave" and t.talker:
                 asyncio.ensure_future(t.talker.part(bool(msg.get("end"))))
             elif kind == "talker.voice" and msg.get("voice"):

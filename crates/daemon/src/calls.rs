@@ -229,6 +229,9 @@ pub trait TalkerSession: Send + Sync + 'static {
     /// at `thread`, after `after`, as words to say and its seq, once it
     /// comes; None if it doesn't in time.
     fn reply<'a>(&'a self, app: &'a App, thread: i64, after: i64) -> BoxFuture<'a, Option<(String, i64)>>;
+    /// Post `text` in the thread at `thread`, as the talker: what the call
+    /// never heard of it (Arugula #2271).
+    fn note<'a>(&'a self, app: &'a App, thread: i64, text: &'a str) -> BoxFuture<'a, Result<(), String>>;
     /// Make a `talker.guided` move (`{id, guided, move}`, Arugula #2242) on
     /// the call's guided session, and answer its `talker.guided.done`.
     fn guided<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value>;
@@ -597,6 +600,96 @@ enum Said {
         #[serde(flatten)]
         ask: Value,
     },
+    /// Whether its talker said the session's reply at `seq` on the call,
+    /// once it's done with it (Arugula #2271).
+    #[serde(rename = "talker.said")]
+    TalkerSpoke {
+        seq: i64,
+        said: bool,
+    },
+}
+
+/// What's posted in a hand-off's thread the call never heard the answer
+/// to (Arugula #2271): its reply there not said, or none yet when the
+/// talker left.
+const UNSAID: &str = "Not said on the call.";
+
+/// The talker's hand-offs the call may never hear the answer to (Arugula
+/// #2271), by thread. When the talker goes, each thread whose answer the
+/// call didn't hear (a reply there left unsaid, or still being said, or
+/// none yet) is told so ([`UNSAID`]), as the talker.
+#[derive(Clone, Default)]
+struct Unsaid(Arc<std::sync::Mutex<UnsaidIn>>);
+
+#[derive(Default)]
+struct UnsaidIn {
+    /// By thread: whether a reply there was said.
+    threads: std::collections::BTreeMap<i64, bool>,
+    /// A reply sent down to be said, by its seq: its thread.
+    saying: HashMap<i64, i64>,
+    /// The threads with a reply the talker didn't say.
+    missed: std::collections::BTreeSet<i64>,
+}
+
+impl Unsaid {
+    fn lock(&self) -> std::sync::MutexGuard<'_, UnsaidIn> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A hand-off went in, in `thread`: its answer is to come.
+    fn handed(&self, thread: i64) {
+        self.lock().threads.entry(thread).or_insert(false);
+    }
+
+    /// The reply at `seq`, in `thread`, went down to be said.
+    fn relayed(&self, thread: i64, seq: i64) {
+        let mut u = self.lock();
+        u.threads.entry(thread).or_insert(false);
+        u.saying.insert(seq, thread);
+    }
+
+    /// The talker said, or didn't say, the reply at `seq`.
+    fn said(&self, seq: i64, said: bool) {
+        let mut u = self.lock();
+        let Some(thread) = u.saying.remove(&seq) else { return };
+        if said {
+            u.threads.insert(thread, true);
+        } else {
+            u.missed.insert(thread);
+        }
+    }
+
+    /// The threads whose answer the call didn't hear, in order, and none
+    /// kept: the talker's gone.
+    fn take(&self) -> Vec<i64> {
+        let mut u = self.lock();
+        let UnsaidIn { threads, saying, missed } = std::mem::take(&mut *u);
+        let saying: std::collections::BTreeSet<i64> = saying.into_values().collect();
+        threads
+            .into_iter()
+            .filter(|(t, heard)| !heard || missed.contains(t) || saying.contains(t))
+            .map(|(t, _)| t)
+            .collect()
+    }
+
+    /// The talker's gone: tell each thread whose answer the call didn't
+    /// hear, as `on`'s talker. With none on, they're only let go.
+    fn tell(&self, app: &Arc<App>, room: &str, on: Option<&On>) {
+        let threads = self.take();
+        let Some(on) = on.filter(|_| !threads.is_empty()) else { return };
+        tracing::info!(
+            "call talker for {room}: {} answer(s) not said on the call: told in their threads",
+            threads.len()
+        );
+        let (t, app, room) = (on.session.clone(), app.clone(), room.to_owned());
+        crate::task::spawn(async move {
+            for thread in threads {
+                if let Err(e) = t.note(&app, thread, UNSAID).await {
+                    tracing::warn!("call talker for {room}: thread {thread} not told its answer wasn't said: {e}");
+                }
+            }
+        });
+    }
 }
 
 /// The threads of a talker's hand-offs being watched for the session's
@@ -1006,6 +1099,8 @@ async fn run(
     // talker leaves, so a reply is never said by the next one.
     let mut watching: Vec<tokio::task::AbortHandle> = Vec::new();
     let threads = Threads::default();
+    // Its hand-offs' answers the call may never hear (Arugula #2271).
+    let unsaid = Unsaid::default();
     // It left because everyone had: the call is over.
     let mut over = false;
     // The talker's look at the call's guided session, and when it began
@@ -1030,6 +1125,7 @@ async fn run(
                         talker = None;
                         speaking_as = None;
                         watching.drain(..).for_each(|w| w.abort());
+                        unsaid.tell(app, room, None);
                         if let Some((c, key)) = asked.take() {
                             let off = CallCharacterOff { lease: lease.clone(), character: key };
                             tell_failed(app, room, off, c, error);
@@ -1067,8 +1163,8 @@ async fn run(
                     },
                     Ok(Said::TalkerAct { ask }) => match &talker {
                         Some(t) => {
-                            let (t, app, back, threads) =
-                                (t.session.clone(), app.clone(), back.clone(), threads.clone());
+                            let (t, app, back, threads, unsaid) =
+                                (t.session.clone(), app.clone(), back.clone(), threads.clone(), unsaid.clone());
                             let more_of = ask["more_of"].as_i64();
                             watching.retain(|w| !w.is_finished());
                             let task = crate::task::spawn(async move {
@@ -1079,10 +1175,13 @@ async fn run(
                                 // What was added to a hand-off is answered in
                                 // its thread: one watch reads on for it (#2187).
                                 let thread = more_of.unwrap_or(seq);
+                                unsaid.handed(thread);
                                 let Some(_watch) = Watch::start(&threads, thread) else { return };
                                 let mut after = seq;
                                 while let Some((text, at)) = t.reply(&app, thread, after).await {
-                                    let _ = back.send((0, Err(json!({ "type": "talker.say", "text": text }))));
+                                    // The talker says whether it said it (`talker.said`).
+                                    unsaid.relayed(thread, at);
+                                    let _ = back.send((0, Err(json!({ "type": "talker.say", "text": text, "seq": at }))));
                                     if !Watch::answered(&threads, thread) {
                                         break;
                                     }
@@ -1124,11 +1223,13 @@ async fn run(
                             tell_text_only(app, room, c.clone(), text);
                         }
                     }
+                    Ok(Said::TalkerSpoke { seq, said }) => unsaid.said(seq, said),
                     Ok(Said::Quiet { left }) => {
                         // Asked to hang up, it left by itself: control is
                         // told, so the bar shows it off (Arugula #2230).
                         if let Some(key) = speaking_as.take().and_then(|c| c.row).map(|(id, _)| id).filter(|_| left) {
                             talk_n += 1;
+                            unsaid.tell(app, room, talker.as_ref());
                             talker = None;
                             watching.drain(..).for_each(|w| w.abort());
                             take_off(app, room, CallCharacterOff { lease: lease.clone(), character: key });
@@ -1155,6 +1256,7 @@ async fn run(
                 Some(Down::Quiet) => {
                     // A talker still beginning is dropped when it's ready.
                     talk_n += 1;
+                    unsaid.tell(app, room, talker.as_ref());
                     talker = None;
                     asked = None;
                     speaking_as = None;
@@ -1185,6 +1287,8 @@ async fn run(
                 Came::Tell(msg) => {
                     if msg["type"] == "talker.start" {
                         watching.drain(..).for_each(|w| w.abort());
+                        // Another talker's: the last one's are only let go.
+                        unsaid.tell(app, room, None);
                     }
                     tell_worker = Some(msg);
                 }
@@ -1236,6 +1340,8 @@ async fn run(
         }
     }
     watching.drain(..).for_each(|w| w.abort());
+    // The call's over, or its worker gone: what its talker never said.
+    unsaid.tell(app, room, talker.as_ref());
     if let Some((_, look)) = guided_look {
         look.abort();
     }
@@ -1558,6 +1664,9 @@ mod tests {
         fn reply<'a>(&'a self, _: &'a App, _: i64, _: i64) -> BoxFuture<'a, Option<(String, i64)>> {
             unreachable!()
         }
+        fn note<'a>(&'a self, _: &'a App, _: i64, _: &'a str) -> BoxFuture<'a, Result<(), String>> {
+            unreachable!()
+        }
         fn guided<'a>(&'a self, _: &'a App, _: Value) -> BoxFuture<'a, Value> {
             unreachable!()
         }
@@ -1777,7 +1886,7 @@ mod tests {
     }
 
     /// With no `claude` anywhere, the talker says so once on the call,
-    /// never nothing (#2054).
+    /// never nothing (#2054), and hands each turn to its session (#2271).
     #[cfg(unix)]
     #[test]
     fn the_talker_says_once_when_it_has_no_model() {
@@ -1786,7 +1895,7 @@ mod tests {
         let said = talk(&home, "claude", &["Chief, can you hear me?", "Chief, are you there?"]);
         let _ = std::fs::remove_dir_all(&home);
         let Some(said) = said else { return };
-        assert_eq!(said, ["I can't think right now, my model isn't set up on this machine."]);
+        assert_eq!(said, ["My model has stopped answering, so I'll answer in the thread instead.", "One sec."]);
     }
 
     /// Two calls at once each keep their own worker log.
@@ -2002,6 +2111,38 @@ mod tests {
         assert!(Watch::start(&threads, 41).is_none(), "the old watch going leaves the new one on");
         drop(again);
         assert!(Watch::start(&threads, 41).is_some(), "aborted: let go");
+    }
+
+    /// A hand-off whose answer the call didn't hear is told so when the
+    /// talker goes (Arugula #2271): a reply left unsaid, one still being
+    /// said, or none yet; never one that was said.
+    #[test]
+    fn a_hand_offs_unsaid_answer_is_told() {
+        let u = Unsaid::default();
+        u.handed(41); // answered and said
+        u.relayed(41, 42);
+        u.said(42, true);
+        u.handed(50); // answered, left to the thread
+        u.relayed(50, 51);
+        u.said(51, false);
+        u.handed(60); // still out when it left
+        u.handed(70); // its reply sent down, not yet said
+        u.relayed(70, 71);
+        u.handed(80); // said, then another reply there not said
+        u.relayed(80, 81);
+        u.said(81, true);
+        u.relayed(80, 82);
+        u.said(82, false);
+        u.said(99, false); // none of its
+        assert_eq!(u.take(), [50, 60, 70, 80]);
+        assert!(u.take().is_empty(), "told once");
+    }
+
+    /// The worker's `talker.said` is read as it's written.
+    #[test]
+    fn the_talkers_said_reads() {
+        let said: Said = serde_json::from_str(r#"{"type":"talker.said","seq":42,"said":false}"#).unwrap();
+        assert!(matches!(said, Said::TalkerSpoke { seq: 42, said: false }));
     }
 
     /// `leave_call` (Arugula #2230): only the talker's own session, and
