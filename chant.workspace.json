@@ -234,6 +234,14 @@
         "key": "ARUGULA_CI_NOTIFY_KEY",
         "events": ["ci.red", "ci.culprit", "ci.green", "ci.stale"],
         "staleAfter": 6
+      },
+      "quarantine": {
+        "maxDays": 14,
+        "phases": {
+          "e2e": [
+            { "file": "place-layout.spec.ts", "test": "a divider drags across or down and keeps its split; a tab drags into order and renames in place (#1589)", "issue": "2263", "until": "2026-12-27", "why": "Failed the merge queue's verdict in 3 groups within a day (run 48994245393 for #3548, run 49014866059 for #3564, run 49016172311 for #3565); each pull request merged later." }
+          ]
+        }
       }
     }
   },
