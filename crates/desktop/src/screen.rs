@@ -18,9 +18,17 @@
 //!   or another page loaded in it: [`page_gone`]); when the app quits; and
 //!   after [`MAX`] at most. A key on its input stops `screencapture -v`, and
 //!   it writes the file.
-//! - One recording at a time, for one guided session. Only the pages with
-//!   calls on them may ask, control's and the platform page (`allow_control`
-//!   in main.rs, checked again here: [`may_ask`]).
+//! - One recording at a time, for one guided session. A second start for
+//!   the same session (two windows on the same call) joins the first
+//!   instead of starting another.
+//! - **Who may ask:** only the top-level page of a window on control's
+//!   origin or the platform page's, not under `/embed` (control's Doc
+//!   embed, for the native apps), and only from that page's own origin
+//!   ([`may_ask`]). Tauri lets only those origins call these
+//!   (`allow_control` in main.rs) and puts its IPC in a window's top frame
+//!   only. A block's or an embed's frame is on another origin, and a Doc
+//!   prototype's is sandboxed to an opaque one (`null`), so their `Origin`
+//!   is refused here even if they reach the IPC.
 
 use std::{
     io::{Read, Write},
@@ -55,8 +63,11 @@ pub const PERMISSIONS: [&str; 4] =
 /// The recording running now.
 struct Recording {
     session: String,
-    /// The window whose page started it.
-    window: String,
+    /// When it started, in ms since the epoch.
+    at: u64,
+    /// The windows whose pages started it (or joined it): it stops when the
+    /// last of their pages goes.
+    windows: Vec<String>,
     child: Child,
     path: PathBuf,
 }
@@ -81,6 +92,9 @@ pub struct Access {
 pub struct Started {
     pub at: u64,
     pub path: String,
+    /// It was recording this session already (another window started it):
+    /// this page mustn't discard it.
+    pub already: bool,
 }
 
 /// Whether the app may record the screen, and this machine's id in
@@ -155,7 +169,7 @@ fn on_main<T: Send + 'static>(window: &tauri::WebviewWindow, f: fn() -> T) -> Re
 /// page's (Tauri lets only those call these, and this checks again, the
 /// window too).
 fn asked_by_page(window: &tauri::WebviewWindow, request: &Request<'_>) -> Result<(), String> {
-    let page = window.url().map_err(|e| e.to_string())?.origin().ascii_serialization();
+    let page = window.url().map_err(|e| e.to_string())?;
     let frame = request.headers().get("origin").and_then(|o| o.to_str().ok());
     let origins =
         crate::platform::window_origins(crate::cloud::control().as_deref(), crate::cloud::platform().as_ref());
@@ -165,10 +179,13 @@ fn asked_by_page(window: &tauri::WebviewWindow, request: &Request<'_>) -> Result
     Ok(())
 }
 
-/// [`asked_by_page`]: `page`, the window's page's origin, is one of
-/// `origins`, and so is `frame`, the asking frame's `Origin`: the same one.
-fn may_ask(page: &str, frame: Option<&str>, origins: &[String]) -> bool {
-    origins.iter().any(|o| o == page) && frame == Some(page)
+/// [`asked_by_page`]: `page`, the window's top-level page, is on one of
+/// `origins` and not under `/embed`, and `frame`, the asking frame's
+/// `Origin`, is that page's own.
+fn may_ask(page: &tauri::Url, frame: Option<&str>, origins: &[String]) -> bool {
+    let origin = page.origin().ascii_serialization();
+    let embed = page.path() == "/embed" || page.path().starts_with("/embed/");
+    origins.contains(&origin) && frame == Some(origin.as_str()) && !embed
 }
 
 /// Stop whatever is recording: the app is quitting.
@@ -176,29 +193,39 @@ pub fn stop_any() {
     stop(None, false);
 }
 
-/// Window `label`'s page went (it closed, or another page loaded): stop
-/// the recording it started, since nothing is left to stop it when its
-/// guided session ends. On a thread: stopping waits for the file.
+/// Window `label`'s page went (it closed, or another page loaded): it no
+/// longer follows the recording, and when no page that started or joined
+/// it is left, nothing would stop it when its guided session ends, so it
+/// stops. On a thread: stopping waits for the file.
 pub fn page_gone(label: &str) {
-    let session = match NOW.lock().unwrap().as_ref() {
-        Some(r) if r.window == label => r.session.clone(),
-        _ => return,
+    let session = {
+        let mut now = NOW.lock().unwrap();
+        let Some(r) = now.as_mut() else { return };
+        let had = r.windows.len();
+        r.windows.retain(|w| w != label);
+        if r.windows.len() == had || !r.windows.is_empty() {
+            return;
+        }
+        r.session.clone()
     };
     std::thread::spawn(move || stop(Some(&session), false));
 }
 
 /// Start `program` recording into `dir`, for `session`, from window
-/// `window`'s page, in place of nothing: one recording at a time.
+/// `window`'s page, in place of nothing: one recording at a time. The same
+/// session's already running: `window` joins it (`already`).
 fn start(program: &Path, dir: &Path, session: &str, window: &str) -> Result<Started, String> {
     let mut now = NOW.lock().unwrap();
     if let Some(r) = now.as_mut()
         && r.child.try_wait().ok().flatten().is_none()
     {
-        return Err(if r.session == session {
-            "this Mac is recording this session already".into()
-        } else {
-            "this Mac is recording another guided session".into()
-        });
+        if r.session != session {
+            return Err("this Mac is recording another guided session".into());
+        }
+        if !r.windows.iter().any(|w| w == window) {
+            r.windows.push(window.into());
+        }
+        return Ok(Started { at: r.at, path: r.path.display().to_string(), already: true });
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("making {}: {e}", dir.display()))?;
     let started = SystemTime::now();
@@ -238,8 +265,8 @@ fn start(program: &Path, dir: &Path, session: &str, window: &str) -> Result<Star
     }
     let at = started.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or_default();
     let shown = path.display().to_string();
-    *now = Some(Recording { session: session.into(), window: window.into(), child, path });
-    Ok(Started { at, path: shown })
+    *now = Some(Recording { session: session.into(), at, windows: vec![window.into()], child, path });
+    Ok(Started { at, path: shown, already: false })
 }
 
 /// Stop the recording, if it's `session`'s (or any, for `None`). Answers
@@ -368,6 +395,10 @@ mod tests {
         let program = recorder(&d, false);
         let got = start(&program, &movies, "gds_a", "w0").unwrap();
         assert!(got.path.ends_with(".mov") && got.path.contains("/Movies/Arugula/Arugula "), "{}", got.path);
+        assert!(!got.already);
+        // Two windows on the same call: the second joins it.
+        let joined = start(&program, &movies, "gds_a", "w9").unwrap();
+        assert!(joined.already && joined.path == got.path && joined.at == got.at);
         assert!(start(&program, &movies, "gds_b", "w0").unwrap_err().contains("another guided session"));
         assert!(!stop(Some("gds_b"), false), "another session's stop leaves it");
         assert!(stop(Some("gds_a"), false));
@@ -384,10 +415,13 @@ mod tests {
         assert!(stop(Some("gds_d"), true));
         assert!(!Path::new(&discarded.path).exists());
 
-        // Its page went: another window's going leaves it, its own stops it.
+        // Its pages went: a window that isn't its own leaves it, and so does
+        // one of the two that started and joined it; the last stops it.
         std::thread::sleep(Duration::from_secs(1));
         let paged = start(&program, &movies, "gds_e", "w1").unwrap();
+        assert!(start(&program, &movies, "gds_e", "w2").unwrap().already);
         page_gone("w0");
+        page_gone("w2");
         std::thread::sleep(Duration::from_millis(300));
         assert!(NOW.lock().unwrap().is_some());
         page_gone("w1");
@@ -400,14 +434,26 @@ mod tests {
     }
 
     #[test]
-    fn only_control_and_the_platform_page_ask() {
+    fn only_the_top_page_of_control_or_the_platform_asks() {
         let origins = ["https://control.test".to_string(), "https://app.test".to_string()];
-        assert!(may_ask("https://control.test", Some("https://control.test"), &origins));
-        assert!(may_ask("https://app.test", Some("https://app.test"), &origins));
-        assert!(!may_ask("https://app.test", Some("https://block.test"), &origins), "a frame in it");
-        assert!(!may_ask("https://app.test", None, &origins));
-        assert!(!may_ask("http://127.0.0.1:7681", Some("http://127.0.0.1:7681"), &origins), "the daemon's page");
-        assert!(!may_ask("https://control.test", Some("https://control.test"), &[]), "not joined");
+        let url = |u: &str| u.parse::<tauri::Url>().unwrap();
+        let asks = |page: &str, frame: Option<&str>| may_ask(&url(page), frame, &origins);
+        assert!(asks("https://control.test/", Some("https://control.test")));
+        assert!(asks("https://app.test/p/prj_1/chat/r1", Some("https://app.test")));
+        // Frames in it: a block's site, an oEmbed's, a Doc prototype's
+        // (sandboxed to an opaque origin), or none said.
+        assert!(!asks("https://app.test/", Some("https://b-1.blocks.test")), "a block's frame");
+        assert!(!asks("https://app.test/", Some("https://www.youtube.com")), "an embed's frame");
+        assert!(!asks("https://app.test/", Some("null")), "a Doc prototype's frame");
+        assert!(!asks("https://app.test/", None));
+        // Control's Doc embed for the native apps, even as the window's page.
+        assert!(!asks("https://control.test/embed/p/prj_1/docs/d1", Some("https://control.test")));
+        assert!(!asks("https://control.test/embed", Some("https://control.test")));
+        assert!(asks("https://control.test/embedded", Some("https://control.test")), "only /embed itself");
+        // Not control's or the platform's: the daemon's page, a block's site.
+        assert!(!asks("http://127.0.0.1:7681/", Some("http://127.0.0.1:7681")));
+        assert!(!asks("https://b-1.blocks.test/", Some("https://b-1.blocks.test")));
+        assert!(!may_ask(&url("https://control.test/"), Some("https://control.test"), &[]), "not joined");
     }
 
     #[test]

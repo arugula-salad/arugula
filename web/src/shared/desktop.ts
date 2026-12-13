@@ -159,9 +159,11 @@ export async function macScreenAccess(): Promise<{ access: "granted" | "denied";
 }
 
 /** Have the app record this Mac's screen for guided session `session`,
- * into Movies/Arugula. Rejects with `denied` when macOS hasn't let it (the
- * first time, macOS asks), and with the recorder's words when it failed. */
-export async function startScreenRecording(session: string): Promise<{ at: number; path: string }> {
+ * into Movies/Arugula. `already`: another window of the app started it,
+ * and this page joined it. Rejects with `denied` when macOS hasn't let it
+ * (the first time, macOS asks), and with the recorder's words when it
+ * failed. */
+export async function startScreenRecording(session: string): Promise<{ at: number; path: string; already: boolean }> {
   const invoke = tauriInvoke();
   if (!invoke) throw new Error("only the desktop app records the screen");
   return await invoke("screen_start", { session });

@@ -10,7 +10,8 @@
 // - then it's marked on the guided session as #2244's ⌘⇧5 recording is
 //   (`recordGuided`, with this Mac), and this Mac's daemon cuts the clips
 //   once the session ends. If marking fails, the app stops and drops its
-//   few seconds of recording;
+//   few seconds of recording. Two windows on the same call start one
+//   recording: the second joins the first (`already`);
 // - the page stops it when the session ends or the call it started on is
 //   hung up (`screenDone`). The app stops it too when this page goes and
 //   when it quits.
@@ -42,8 +43,9 @@ export class ScreenFailed extends Error {
  * `ScreenFailed` when the app couldn't start, and with control's words
  * when marking failed. */
 export async function recordThisMac(room: string, id: string, machine: string): Promise<void> {
+  let already = false;
   try {
-    await startScreenRecording(id);
+    already = (await startScreenRecording(id)).already;
   } catch (e) {
     // The app's refusals arrive as its words, not an Error.
     const why = e instanceof Error ? e.message : String(e);
@@ -52,7 +54,8 @@ export async function recordThisMac(room: string, id: string, machine: string): 
   try {
     await recordGuided(room, id, machine);
   } catch (e) {
-    await stopScreenRecording(id, true);
+    // Another window's recording is that page's to stop.
+    if (!already) await stopScreenRecording(id, true);
     throw e;
   }
   follow(room, id);
