@@ -234,6 +234,14 @@
         "key": "ARUGULA_CI_NOTIFY_KEY",
         "events": ["ci.red", "ci.culprit", "ci.green", "ci.stale"],
         "staleAfter": 6
+      },
+      "quarantine": {
+        "maxDays": 14,
+        "phases": {
+          "e2e": [
+            { "file": "todo.spec.ts", "test": "a to-do is answered in its row with a note, and shows a dim receipt read from its record, as does its card in the panel", "issue": "2262", "until": "2026-12-27", "why": "Failed the merge queue's verdict in 3 groups within a day (run 48989413808 for #3548, run 49014866059 for #3564, run 49035575230 for #3568); each pull request merged later." }
+          ]
+        }
       }
     }
   },
