@@ -79,6 +79,8 @@ struct CallItemView: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
+        // A container, so its Join, card and replies keep their own ids.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("call-item-\(message.seq)")
     }
 
