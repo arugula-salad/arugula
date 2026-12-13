@@ -1,0 +1,147 @@
+{
+  "schema": 1,
+  "commit": "592214e41b4a6c825e83414e2edd359e8c341401",
+  "branch": "main",
+  "state": "pending",
+  "at": "2026-12-13T00:22:25Z",
+  "phases": {
+    "lint": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "lint",
+          "id": 150860856737,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/49045221257/job/150860856737"
+        },
+        {
+          "name": "changes",
+          "id": 150860856555,
+          "conclusion": "success",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/49045221257/job/150860856555"
+        },
+        {
+          "name": "suite-changed",
+          "id": 150860856870,
+          "conclusion": "success",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/49045221287/job/150860856870"
+        }
+      ]
+    },
+    "build": {
+      "verdict": "pass",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "build",
+          "id": 150860937971,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/49045221257/job/150860937971"
+        },
+        {
+          "name": "static",
+          "id": 150860938300,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/49045221257/job/150860938300"
+        },
+        {
+          "name": "clippy",
+          "id": 150860938499,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/49045221257/job/150860938499"
+        }
+      ]
+    },
+    "test": {
+      "verdict": "pass",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "test",
+          "id": 150860937860,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/49045221257/job/150860937860"
+        },
+        {
+          "name": "test-2",
+          "id": 150860938420,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/49045221257/job/150860938420"
+        }
+      ]
+    },
+    "e2e": {
+      "verdict": "pass",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "e2e",
+          "id": 150860938171,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/49045221257/job/150860938171"
+        },
+        {
+          "name": "e2e-image",
+          "id": 150860937975,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/49045221257/job/150860937975"
+        }
+      ]
+    },
+    "claims": {
+      "verdict": "pass",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "desktop-xvfb",
+          "id": 150860938431,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/49045221257/job/150860938431"
+        }
+      ]
+    },
+    "macos": {
+      "verdict": "pass",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "macos (test)",
+          "id": 150860938038,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/49045221257/job/150860938038"
+        }
+      ]
+    },
+    "windows": {
+      "verdict": "pass",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "workspace",
+          "id": 150860970880,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/49045221287/job/150860970880"
+        },
+        {
+          "name": "workspace-clippy",
+          "id": 150860970546,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/49045221287/job/150860970546"
+        }
+      ]
+    },
+    "windows-desktop": {
+      "verdict": "pass",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "desktop",
+          "id": 150860915362,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/49045221252/job/150860915362"
+        }
+      ]
+    }
+  }
+}
