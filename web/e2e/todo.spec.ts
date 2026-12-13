@@ -158,7 +158,9 @@ for (const [name, viewport] of [
       await expect(r.locator("[data-kit=well] pre")).toHaveText("1. Open the lid\n2. Swap the spool\n3. Press resume");
       await expect(r.getByRole("button", { name: /^Copy/ })).toBeVisible();
       await expect(r).toContainText("no secrets");
-      // The row fits the column, expanded.
+      // The row fits the column, expanded: measured once the rows have
+      // arrived, as their slide in (kit.css's k-arrive, 24px) widens the list.
+      await expect(page.locator("[data-needs-list] [data-arrive]")).toHaveCount(0);
       expect(await page.locator("[data-needs-list]").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
 
       // Checked as it's typed: a key's shape (made up here) says so, and holds the answers back.

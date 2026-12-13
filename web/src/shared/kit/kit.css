@@ -289,7 +289,7 @@ a.k-row-line {
   flex: 0 1 auto;
   min-height: 0;
   max-height: 50%;
-  overflow: auto;
+  overflow: hidden auto; /* A row slides in from 24px right (kit/news.ts): clipped, no scrollbar across (Arugula #2253). */
 }
 .k-needs-list > section {
   display: flex;
