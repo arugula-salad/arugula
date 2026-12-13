@@ -19,7 +19,7 @@ Arugula is MIT OR Apache-2.0. Its binaries include the software below.
 - **Rust crates**, by license:
 
 - Apache License 2.0 (303)
-- MIT License (108)
+- MIT License (110)
 - ISC License (19)
 - Unicode License v3 (19)
 - BSD 3-Clause "New" or "Revised" License (6)
@@ -10880,6 +10880,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 Used by:
 - [aho-corasick 1.1.5](https://github.com/BurntSushi/aho-corasick)
 - [byteorder 1.5.0](https://github.com/BurntSushi/byteorder)
+- [jiff-core 0.1.1](https://github.com/BurntSushi/jiff)
+- [jiff 0.2.37](https://github.com/BurntSushi/jiff)
 - [memchr 2.8.3](https://github.com/BurntSushi/memchr)
 - [walkdir 2.5.0](https://github.com/BurntSushi/walkdir)
 
