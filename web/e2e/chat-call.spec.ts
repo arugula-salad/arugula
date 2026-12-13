@@ -1075,6 +1075,69 @@ test("a guided session with a character on the call: Hold to note, by pointer or
   await talker?.context().close();
 });
 
+// The fullest bar (Arugula #2269): transcribed, Chief on, then a guided
+// session with Record… and Hold to note. On a phone its actions wrap, every
+// one on screen whole, Mute and Leave last; on a desktop they're one row.
+for (const [on, device] of [
+  ["desktop", undefined],
+  ["an Android phone", PHONE],
+] as const) {
+  test(`the fullest call bar has every action on screen, on ${on} (Arugula #2269)`, async ({ browser }) => {
+    test.setTimeout(90_000);
+    const guided = new GuidedControl();
+    let talker: Page | undefined;
+    let chiefOn = false;
+    const characters: Characters = async (method) => {
+      const chief = { key: "chr_1", name: "Chief", template: "cos", owner_name: "Sam", mine: true, on: chiefOn };
+      if (method === "POST") {
+        talker = await talkerFor(browser, "chr_1", "Chief");
+        chiefOn = true;
+      }
+      return [200, method === "GET" ? { characters: [chief] } : { ...chief, on: chiefOn }];
+    };
+    const sam = await person(browser, "acct_a", "Sam", [], true, characters, device, guided);
+    const press = (l: ReturnType<Page["locator"]>) => (device ? l.tap() : l.click());
+    await join(sam);
+    const worker = await transcriber(browser);
+    await expect(bar(sam).locator("[data-call-transcript]")).toBeVisible({ timeout: 15_000 });
+    await press(bar(sam).locator('[data-call-add="chr_1"]'));
+    await expect(bar(sam).locator("[data-call-ask]")).toBeVisible({ timeout: 15_000 });
+
+    const line = bar(sam).locator(":scope > .chat-call-line");
+    const allOnScreen = async (actions: ReturnType<Page["locator"]>, count: number) => {
+      await expect(actions).toHaveCount(count);
+      for (const a of await actions.all()) await expect(a).toBeInViewport({ ratio: 1 });
+      // Nothing runs past the bar's edge, where body's overflow-x hides it.
+      expect(await bar(sam).evaluate((b) => b.scrollWidth - b.clientWidth)).toBe(0);
+    };
+    const tops = async (actions: ReturnType<Page["locator"]>) => new Set(await actions.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top))));
+    // Guided session…, Hold to ask Chief, Chief's voice, Pause transcript, Mute, Leave.
+    const actions = line.locator(".chat-call-actions > button");
+    await expect(line.locator("[data-guided-start]")).toBeVisible();
+    await allOnScreen(actions, 6);
+    if (!device) expect((await tops(actions)).size).toBe(1);
+    // Mute and Leave come last, on the last row, side by side.
+    const [mute, leave] = [bar(sam).locator("[data-call-mute]"), bar(sam).locator("[data-call-leave]")];
+    const [m, l] = [(await mute.boundingBox())!, (await leave.boundingBox())!];
+    expect(Math.round(m.y)).toBe(Math.round(l.y));
+    expect(m.x).toBeLessThan(l.x);
+    expect(Math.round(l.y)).toBe(Math.max(...(await tops(actions))));
+
+    // A running session: its line's Back, Next, Hold to note, Record…, Steps.
+    await press(bar(sam).locator("[data-guided-start]"));
+    await press(sam.locator('[data-guided-doc="pdc_kit"]'));
+    await press(sam.locator('[data-guided-section="s2"]'));
+    const pane = bar(sam).locator("[data-guided]");
+    await expect(pane).toHaveAttribute("data-guided-step", "a1");
+    await expect(pane.locator("[data-guided-hold-note]")).toBeVisible();
+    await allOnScreen(pane.locator(".guided-line .chat-call-actions > button"), 5);
+    await allOnScreen(actions, 5);
+    await press(bar(sam).locator("[data-call-leave]"));
+    await worker.context().close();
+    await talker?.context().close();
+  });
+}
+
 test("on a control from before guided sessions, the call bar shows nothing of them and no error (Arugula #2241)", async ({ browser }) => {
   test.setTimeout(60_000);
   // One control answers the route with a bare 404 (no such route), the
