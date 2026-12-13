@@ -88,3 +88,33 @@ test("a narrower window narrows the kept thread, not the room", async ({
   await expect.poll(() => room(page)).toBeGreaterThanOrEqual(400);
   await expect.poll(() => width(page)).toBeLessThan(wide);
 });
+
+// The rooms' divider grips from their side (Arugula #2266): a press at the
+// room head's very left is the head's, so it closes a message's menu, and the
+// divider still drags.
+test("the rooms' divider leaves the room head its left edge, and still drags", async ({
+  page,
+}) => {
+  await open(page);
+  const view = page.locator(`[data-room-view="${GENERAL}"]`);
+  const msg = view.locator("[data-msg]").first();
+  await msg.hover();
+  await msg.locator("[data-msg-more]").click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await view.locator(".chat-head").first().click({ position: { x: 5, y: 5 } });
+  await expect(page.getByRole("menu")).toHaveCount(0);
+
+  const side = page.locator(".chat-side");
+  const w = () =>
+    side.evaluate((e) => Math.round(e.getBoundingClientRect().width));
+  const start = await w();
+  const b = (await page.locator(".chat-resize").boundingBox())!;
+  const x = b.x + b.width / 2;
+  const y = b.y + b.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y, { steps: 4 });
+  await page.mouse.move(x + 80, y, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(w).toBe(start + 80);
+});

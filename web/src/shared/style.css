@@ -7537,13 +7537,10 @@ button.thread-quote:hover {
   box-shadow: 0 0 8px var(--accent);
 }
 
-/* Chat's: the rooms' on their right edge, a thread's (./chat/thread-width) on its left. */
-.list-handle.chat-resize {
-  left: 100%;
-}
-.list-handle.chat-thread-handle {
-  left: 0;
-}
+/* Chat's: a thread's (./chat/thread-width) on its left edge; the rooms' on their right, gripped from their side with its line on their border, so a room's head keeps its first pixels (Arugula #2266). */
+.list-handle.chat-resize { left: 100%; width: 16px; margin-left: -15px; }
+.list-handle.chat-resize::after { left: 15px; }
+.list-handle.chat-thread-handle { left: 0; }
 
 .chat.phone {
   z-index: 80;
