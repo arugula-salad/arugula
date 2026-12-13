@@ -2,7 +2,8 @@
 // #2172): a handle on the edge between them, kept per account in this
 // browser (so per device in the desktop app), and a double-click puts
 // the width back. The room keeps a usable column whatever the width
-// kept: a narrower window narrows the thread, not the room.
+// kept: a narrower window narrows a widened thread, down to its default,
+// not the room.
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
@@ -46,8 +47,14 @@ function shared(el: HTMLElement): number {
   return (room?.getBoundingClientRect().width ?? 0) + own;
 }
 
+/** The room's least narrows a widened thread, never one at its default
+ * or under: a narrow window keeps the thread at 400, as before it had a
+ * handle, and the room's head folds as it did (Arugula #2265). */
 function clamp(px: number, room: number): number {
-  const most = room > 0 ? Math.min(THREAD_MAX, room - ROOM_MIN) : THREAD_MAX;
+  const most =
+    room > 0
+      ? Math.max(THREAD_W, Math.min(THREAD_MAX, room - ROOM_MIN))
+      : THREAD_MAX;
   return Math.round(Math.max(THREAD_MIN, Math.min(most, px)));
 }
 
