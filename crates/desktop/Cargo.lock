@@ -101,6 +101,7 @@ dependencies = [
  "getrandom 0.4.3",
  "gtk",
  "hkdf",
+ "jiff",
  "mac-notification-sys",
  "notify-rust",
  "objc2",

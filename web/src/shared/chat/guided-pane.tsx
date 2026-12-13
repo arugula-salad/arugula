@@ -27,6 +27,8 @@ import { ChatMarkdown } from "./chat-markdown";
 import "./threads.css";
 import { guidedOf, moveGuided, recordersOf, recordGuided, startGuided, subscribeGuided, watchGuided } from "./guided";
 import { setNoting } from "./call";
+import { openScreenSettings } from "../desktop";
+import { recordThisMac, ScreenFailed, thisMac } from "./guided-screen";
 import { atEnd, budgetWords, cardWords, clockOf, clockWords, entryWords, onStepFor, placeOf, plainWords, saidBy, shownLog, STATE_MARK, stillToRun, tallyWords } from "./guided-words.ts";
 
 /** How many of the log's newest lines the pane shows. */
@@ -168,6 +170,9 @@ function GuidedRunning({ room, s, docked, on, noting, error }: { room: string; s
   const typed = useRef("");
   const setNote = (v: string) => ((typed.current = v), setNoteState(v));
   const [failed, setFailed] = useState("");
+  /** The failure is macOS's Screen Recording, off for Arugula: the line
+   * offers its settings (Arugula #2261). */
+  const [screenOff, setScreenOff] = useState(false);
   const step = s.steps.find((x) => x.id === s.current);
   const place = placeOf(s);
   const move = (op: GuidedMove, then?: () => void) => {
@@ -237,7 +242,7 @@ function GuidedRunning({ room, s, docked, on, noting, error }: { room: string; s
               {noting ? "Noting…" : "Hold to note"}
             </Button>
           )}
-          <GuidedRecord room={room} s={s} on={on} failed={setFailed} />
+          <GuidedRecord room={room} s={s} on={on} failed={(words, off = false) => (setFailed(words), setScreenOff(off))} />
           <Button aria-expanded={open} data-guided-toggle onClick={() => setOpen(!open)}>
             {open ? "Hide steps" : "Steps"}
           </Button>
@@ -246,7 +251,8 @@ function GuidedRunning({ room, s, docked, on, noting, error }: { room: string; s
       {(failed || error) && (
         <p class="chat-call-banner" role="alert" data-guided-failed>
           <span>{failed || error}</span>
-          {failed && <Button onClick={() => setFailed("")}>OK</Button>}
+          {failed && screenOff && <Button onClick={() => void openScreenSettings()}>Open Settings</Button>}
+          {failed && <Button onClick={() => (setFailed(""), setScreenOff(false))}>OK</Button>}
         </p>
       )}
       {open && (
@@ -359,8 +365,10 @@ const machineNames = new Map<string, string>();
 /** Its screen recording (Arugula #2244): "Record…" picks the Mac the
  * person records on with macOS's own recording, which then cuts a clip
  * and a still around each snag and note once the session ends; marked, a
- * dot says where. */
-function GuidedRecord({ room, s, on, failed }: { room: string; s: GuidedSession; on: boolean; failed: (words: string) => void }) {
+ * dot says where. In the desktop app on one of those Macs, the first item
+ * has the app record this Mac's screen itself (Arugula #2261,
+ * guided-screen.ts), until the session ends. */
+function GuidedRecord({ room, s, on, failed }: { room: string; s: GuidedSession; on: boolean; failed: (words: string, screenOff?: boolean) => void }) {
   const r = s.recording;
   if (r) {
     const where = machineNames.get(r.machine);
@@ -381,25 +389,38 @@ function GuidedRecord({ room, s, on, failed }: { room: string; s: GuidedSession;
         const at = from.getBoundingClientRect();
         const where = { clientX: at.left, clientY: at.bottom + 4, preventDefault: () => e.preventDefault() };
         failed("");
-        recordersOf(room, s.id).then(
-          (machines) => {
-            for (const m of machines) machineNames.set(m.id, m.name);
-            openMenu(
-              where,
-              [
-                { header: "Record the screen", note: "Start macOS's screen recording (⌘⇧5) and save it to Movies/Arugula, then pick that Mac. When the session ends, it cuts a clip and a still around each snag and note." },
-                ...machines.map((m) => ({
-                  label: `I'm recording on ${m.name}`,
-                  run: () => void recordGuided(room, s.id, m.id).catch((e: Error) => failed(e.message)),
-                  attrs: { "data-guided-record-on": m.id },
-                })),
-                ...(machines.length ? [] : [{ label: "None of your machines can make clips now: update Arugula on your Mac", run: () => {}, disabled: true }]),
-              ],
-              { from, label: "Record the screen" },
-            );
-          },
-          (e: Error) => failed(e.message),
-        );
+        recordersOf(room, s.id)
+          .then(async (machines) => ({ machines, mac: await thisMac(machines) }))
+          .then(
+            ({ machines, mac }) => {
+              for (const m of machines) machineNames.set(m.id, m.name);
+              openMenu(
+                where,
+                [
+                  mac
+                    ? { header: "Record the screen", note: "Arugula records this Mac's screen until the session ends, then cuts a clip and a still around each snag and note. Or record with ⌘⇧5, save it to Movies/Arugula, and pick that Mac below." }
+                    : { header: "Record the screen", note: "Start macOS's screen recording (⌘⇧5) and save it to Movies/Arugula, then pick that Mac. When the session ends, it cuts a clip and a still around each snag and note." },
+                  ...(mac
+                    ? [
+                        {
+                          label: "Record this Mac's screen",
+                          run: () => void recordThisMac(room, s.id, mac.id).catch((e: Error) => failed(e.message, e instanceof ScreenFailed && e.denied)),
+                          attrs: { "data-guided-record-here": mac.id },
+                        },
+                      ]
+                    : []),
+                  ...machines.map((m) => ({
+                    label: `I'm recording on ${m.name}`,
+                    run: () => void recordGuided(room, s.id, m.id).catch((e: Error) => failed(e.message)),
+                    attrs: { "data-guided-record-on": m.id },
+                  })),
+                  ...(machines.length ? [] : [{ label: "None of your machines can make clips now: update Arugula on your Mac", run: () => {}, disabled: true }]),
+                ],
+                { from, label: "Record the screen" },
+              );
+            },
+            (e: Error) => failed(e.message),
+          );
       }}
     >
       Record…

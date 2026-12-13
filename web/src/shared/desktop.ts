@@ -140,3 +140,47 @@ export async function macMicAccess(): Promise<"granted" | "denied" | "restricted
 export async function openMicSettings(): Promise<void> {
   await tauriInvoke()?.("mic_settings");
 }
+
+/** Whether the desktop app on macOS may record this Mac's screen for a
+ * guided session (Arugula #2261, crates/desktop/src/screen.rs): `granted`,
+ * or `denied` (never allowed, or off in System Settings: macOS doesn't say
+ * which; starting asks the first time), and this Mac's machine id in
+ * control when it's joined to it. Null outside the app on macOS, from an
+ * app before it, and on a page without calls. */
+export async function macScreenAccess(): Promise<{ access: "granted" | "denied"; machine: string | null } | null> {
+  const invoke = desktopPlatform() === "macos" ? tauriInvoke() : null;
+  if (!invoke) return null;
+  try {
+    const got = await invoke<{ access: string; machine?: string | null }>("screen_access");
+    return got.access === "granted" || got.access === "denied" ? { access: got.access, machine: got.machine ?? null } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Have the app record this Mac's screen for guided session `session`,
+ * into Movies/Arugula. Rejects with `denied` when macOS hasn't let it (the
+ * first time, macOS asks), and with the recorder's words when it failed. */
+export async function startScreenRecording(session: string): Promise<{ at: number; path: string }> {
+  const invoke = tauriInvoke();
+  if (!invoke) throw new Error("only the desktop app records the screen");
+  return await invoke("screen_start", { session });
+}
+
+/** Stop guided session `session`'s recording, if the app is making it, and
+ * wait for its file; `discard` removes it too. False when there was none. */
+export async function stopScreenRecording(session: string, discard = false): Promise<boolean> {
+  const invoke = tauriInvoke();
+  if (!invoke) return false;
+  try {
+    return await invoke<boolean>("screen_stop", { session, discard });
+  } catch {
+    return false;
+  }
+}
+
+/** Open System Settings → Privacy & Security → Screen & System Audio
+ * Recording, from the app on macOS. */
+export async function openScreenSettings(): Promise<void> {
+  await tauriInvoke()?.("screen_settings");
+}
