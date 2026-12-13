@@ -132,6 +132,27 @@ jobs:
         env:
           E2E_BASE_URL: http://127.0.0.1:9
 
+  # The talker's own tests at the lowest Python the call worker's header
+  # allows (Arugula #2272): uv may give a user that one, and the daemon's
+  # the_talkers_own_tests_pass runs them only under the runner's python3.
+  # The floor is read from transcriber.py's header, so it follows it.
+  talker:
+    name: pr-talker-python-floor
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: floor
+        run: echo "python=$(sed -n 's/^# requires-python = ">=\([0-9.]*\).*/\1/p' crates/daemon/src/calls/transcriber.py)" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ steps.floor.outputs.python }}
+      - name: talker.py test
+        run: |
+          python --version
+          python crates/daemon/src/calls/talker.py test
+
   # check.yml's clippy, the root workspace's half (#917): 10 of the 40
   # failed queue runs were clippy. Not check-macos (a second whole build,
   # cross-compiled), the desktop app or the native clients' core: the queue
@@ -303,7 +324,7 @@ jobs:
   # skipped and this passes: the group's verdict is chant-merge-queue.yml's.
   gate:
     name: pr-gate
-    needs: [plan, specs, clippy, test, build, e2e-image, e2e]
+    needs: [plan, specs, talker, clippy, test, build, e2e-image, e2e]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10

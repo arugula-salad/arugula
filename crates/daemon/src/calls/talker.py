@@ -2198,6 +2198,7 @@ class Talker:
         self.n_moves = 0
         self.turn_key, self.turn_ms = "", 0  # the turn being answered's, for its log (`logged`)
         self.turn_speaker = None  # and who said it (#2258)
+        self.logging = None  # the last `logged`, going in on its own
 
     # -- its own connection, to speak --
 
@@ -3424,7 +3425,7 @@ class Talker:
             if await self.move({"op": "log", "kind": "question", "text": question}, f"{key}:q", at, asker):
                 await self.move({"op": "log", "kind": "answer", "text": answer}, f"{key}:a", at)
 
-        asyncio.ensure_future(both())
+        self.logging = asyncio.ensure_future(both())
 
 
 def unmade(calls):
@@ -5809,8 +5810,9 @@ def _guided_tests():
         await t.heard(jake, "Jake", "Chief, where are we?", at=2_200)
         assert items(out) == ["We're on step a2, Install and open the app: 2 of 3, 1 done."], items(out)
         assert not t.llm.prompts and not any(m.get("type") == "talker.act" for m in out)
-        for _ in range(3):
-            await asyncio.sleep(0)
+        # Awaited, not counted in loop turns: 3.11's wait_for takes one
+        # more than 3.12's (Arugula #2272).
+        await t.logging
         assert [(m["kind"], m["key"]) for m in moves(out)] == [("question", "acc_j:2200:q"), ("answer", "acc_j:2200:a")]
         # The question is Jake's; the answer is the talker's own (#2258).
         assert [m.get("speaker") for m in moves(out)] == [said_jake, None]

@@ -192,6 +192,11 @@ clippy, and 5 a spec that imported a file nobody committed.
   perf), both projects, so a spec that can't load fails in seconds
   whatever pr-plan picked, the nightlies' included. It needs web's
   packages and nothing built.
+- **pr-talker-python-floor**: `talker.py test` under the lowest Python
+  the call worker's header allows (`requires-python` in
+  `crates/daemon/src/calls/transcriber.py`, read from it), since `uv` may
+  give a user that one (Arugula #2272). The daemon's own test runs it only
+  under the runner's `python3`.
 - **pr-build** (the debug binaries, as check.yml's build:
   `.github/actions/build-debug`) and **pr-e2e (N)** run the specs pr-plan
   picked (`.github/actions/e2e-shard`, which check.yml's e2e runs too). A
