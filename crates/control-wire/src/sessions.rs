@@ -1899,6 +1899,27 @@ mod tests {
         }
     }
 
+    /// Arugula #2274: a run_board's `repo` is optional both ways. A daemon
+    /// from before sends none, which reads as none, and one that names none
+    /// sends what it always did; a control from before reads a card that
+    /// names one as it read cards before, as a run_board takes fields it
+    /// doesn't know.
+    #[test]
+    fn a_run_boards_repo_is_optional_to_old_daemons_and_old_controls() {
+        let old = serde_json::json!({ "action": "run_board", "board": "brd_1", "session": "new", "why": "ready" });
+        let p: Proposal = serde_json::from_value(old.clone()).unwrap();
+        assert!(matches!(&p, Proposal::RunBoard { repo: None, .. }), "{p:?}");
+        assert_eq!(serde_json::to_value(&p).unwrap(), old, "no repo, the same card as before");
+        let mut named = old.clone();
+        named["repo"] = "acme/site".into();
+        let p: Proposal = serde_json::from_value(named.clone()).unwrap();
+        assert!(matches!(&p, Proposal::RunBoard { repo: Some(r), .. } if r == "acme/site"), "{p:?}");
+        assert_eq!(serde_json::to_value(&p).unwrap(), named);
+        let mut newer = named;
+        newer["a_field_from_later"] = true.into();
+        assert_eq!(serde_json::from_value::<Proposal>(newer).unwrap(), p, "fields it doesn't know are left");
+    }
+
     /// Arugula #1278: a proposal names its action, and a session's agent
     /// may leave out all but what it's about.
     #[test]
