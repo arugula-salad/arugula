@@ -701,12 +701,14 @@ fn repos_of(a: &AskApproved) -> Vec<String> {
 }
 
 /// Why a board's lead didn't start on `machine`: it has no clone of the
-/// project's repos.
+/// board's repos, the only ones it may work in (Arugula #2274).
 fn no_clone(machine: &str, repos: &[String]) -> String {
     let which = match repos {
         [one] => one.clone(),
-        [first, rest @ ..] => format!("{first} (or the project's {} other repos)", rest.len()),
-        [] => "the project's repo".into(),
+        [first, rest @ ..] => {
+            format!("{first} (or the board's {} other repo{})", rest.len(), if rest.len() == 1 { "" } else { "s" })
+        }
+        [] => "the board's repo".into(),
     };
     format!(
         "{machine} has no clone of {which}, so the board's lead didn't start: clone it there, or run the board with its lead on a machine that has one"
@@ -1020,6 +1022,6 @@ mod tests {
         let one = no_clone("geek", &["acme/widgets".into()]);
         assert!(one.starts_with("geek has no clone of acme/widgets, so the board's lead didn't start"), "{one}");
         let three = no_clone("geek", &repos_of(&a));
-        assert!(three.starts_with("geek has no clone of acme/widgets (or the project's 2 other repos)"), "{three}");
+        assert!(three.starts_with("geek has no clone of acme/widgets (or the board's 2 other repos)"), "{three}");
     }
 }

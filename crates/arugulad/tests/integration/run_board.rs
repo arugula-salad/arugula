@@ -248,13 +248,19 @@ fn git(dir: &Path, args: &[&str]) {
 /// A clone of `acme/widgets` at `dir`, from a bare repository at
 /// `root/acme/widgets.git`.
 fn clone_of_widgets(root: &Path, dir: &Path) {
-    let seed = root.join("seed");
+    clone_of(root, "widgets", dir);
+}
+
+/// A clone of `acme/<name>` at `dir`, from a bare repository at
+/// `root/acme/<name>.git`.
+fn clone_of(root: &Path, name: &str, dir: &Path) {
+    let seed = root.join(format!("seed-{name}"));
     std::fs::create_dir_all(&seed).unwrap();
     git(&seed, &["init", "-q", "-b", "main"]);
-    std::fs::write(seed.join("README"), "widgets\n").unwrap();
+    std::fs::write(seed.join("README"), format!("{name}\n")).unwrap();
     git(&seed, &["add", "."]);
     git(&seed, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "first"]);
-    let bare = root.join("acme/widgets.git");
+    let bare = root.join(format!("acme/{name}.git"));
     std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
     git(root, &["clone", "-q", "--bare", &seed.display().to_string(), &bare.display().to_string()]);
     git(root, &["clone", "-q", &bare.display().to_string(), &dir.display().to_string()]);
@@ -375,7 +381,7 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
     let a = f.answer("approve-0").unwrap();
     assert_eq!(a["answer"], "failed", "{a}");
     let why = a["error"].as_str().unwrap();
-    assert!(why.contains("has no clone of acme/site (or the project's 1 other repos)"), "{a}");
+    assert!(why.contains("has no clone of acme/site (or the board's 1 other repo)"), "{a}");
     assert!(f.issued.lock().unwrap().is_empty(), "no ticket asked for");
     assert_eq!(d.get("/api/panes").as_array().unwrap().len(), before, "nothing started");
 
@@ -624,6 +630,93 @@ fn lead_this_board_makes_a_running_session_the_lead_and_a_new_one_takes_the_old_
     assert_eq!(whose("The weekly stand-up"), "Feedback", "{kept}");
     d.wait_for("the old lead hears it", || prompts(&d, feedback).contains("You no longer lead it"));
     assert!(prompts(&d, feedback).contains("your others stay yours"));
+
+    drop(mcp);
+    drop(d);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Arugula #2274: a chief of staff in no repo asks for a new lead on each
+/// of two boards of one project, whose rows are in different repos, on a
+/// machine with clones of both and of a third repo of the project's. The
+/// card names the repo it was asked for; each lead starts in a worktree of
+/// its own board's clone, as control names it, never the third repo's; a
+/// board whose repo has no clone here starts nothing, naming it.
+#[test]
+fn each_boards_new_lead_works_in_its_own_boards_repo_never_another_of_the_projects() {
+    let f = Fake::default();
+    *f.project.lock().unwrap() = "prj_1".into();
+    let (_rt, url) = serve(f.clone());
+    let tmp = std::env::temp_dir().join(format!("arugula-board-repos-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let agents = tmp.join("agents");
+    let bin = agents.join("claude/node_modules/.bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let acp = bin.join("claude-agent-acp");
+    std::fs::write(&acp, format!("#!/bin/sh\nexec {PYTHON} {} \"$@\"\n", fake())).unwrap();
+    std::fs::set_permissions(&acp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The project's third repo, first by name: where an arbitrary pick lands.
+    let home = tmp.join("home");
+    let clones: Vec<_> = ["api", "site", "widgets"].map(|n| (n, home.join(format!("dev/acme/{n}")))).into();
+    for (name, dir) in &clones {
+        clone_of(&tmp.join("git"), name, dir);
+    }
+
+    let agents_dir = agents.display().to_string();
+    let home_dir = home.display().to_string();
+    let env = [("ARUGULA_AGENTS_DIR", agents_dir.as_str()), ("HOME", home_dir.as_str())];
+    let d = Daemon::child_in(&[], &env, move |state| enroll(state, &url));
+    d.wait_for("the daemon on the relay", || f.said.lock().unwrap().iter().any(|v| v["t"] == "ops"));
+
+    // The chief of staff works in no repo.
+    let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": tmp, "title": "Chief of staff",
+        "prompt": "hello" });
+    let chief = d.open_with(json!({ "type": "agent", "config": config }));
+    d.wait(chief, "idle");
+    let mcp = Mcp::bridge(&d, Some(chief));
+
+    // Its card for brd_1 names the repo it asked for, for control to check
+    // and the card to say.
+    mcp.call(
+        "ask_approval",
+        json!({ "action": "run_board", "board": "brd_1", "session": "new", "repo": "acme/widgets",
+            "why": "its plan is ready", "project": "prj_1" }),
+    )
+    .unwrap();
+    let card = &f.asked("POST /api/daemon/projects/prj_1/proposals")[0];
+    assert_eq!(card["proposal"]["repo"], "acme/widgets", "{card}");
+
+    // Approved, each board's lead gets its own board's repos from control.
+    f.granted.store(true, Ordering::SeqCst);
+    let approve = |id: &str, board: &str, title: &str, repos: Value| {
+        f.send(json!({ "t": "op", "id": id, "op": { "op": "agents.approved", "ask": format!("prp_{id}"),
+            "project": "prj_1", "action": "run_board", "session": "Chief of staff", "pane": chief, "board": board,
+            "board_title": title, "repos": repos } }));
+        d.wait_for("its answer", || f.answer(id).is_some());
+        f.answer(id).unwrap()
+    };
+    let lands = |a: &Value, repo: &str| {
+        assert_eq!(a["answer"], "approved", "{a}");
+        let block = a["block"].as_u64().unwrap();
+        let b = d.get(&format!("/api/blocks/{block}"));
+        let cwd = std::fs::canonicalize(b["state"]["cwd"].as_str().unwrap_or_default()).unwrap();
+        for (name, dir) in &clones {
+            let clone = std::fs::canonicalize(dir).unwrap();
+            let inside = cwd.starts_with(&clone) && cwd != clone;
+            assert_eq!(inside, *name == repo, "{} in acme/{name}'s clone? {a}", cwd.display());
+        }
+        assert_eq!(std::fs::read_to_string(cwd.join("README")).unwrap(), format!("{repo}\n"));
+    };
+    lands(&approve("w", "brd_1", "Widgets", json!(["acme/widgets"])), "widgets");
+    lands(&approve("s", "brd_2", "Site", json!(["acme/site"])), "site");
+
+    // A board whose repo has no clone here doesn't fall back to another of
+    // the project's: nothing starts, and it says which.
+    let a = approve("d", "brd_3", "Docs", json!(["acme/docs"]));
+    assert_eq!(a["answer"], "failed", "{a}");
+    assert!(a["error"].as_str().unwrap().contains("has no clone of acme/docs, so"), "{a}");
+    assert_eq!(f.issued.lock().unwrap().len(), 2, "no third lead signed");
 
     drop(mcp);
     drop(d);

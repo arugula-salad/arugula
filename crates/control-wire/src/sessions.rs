@@ -924,6 +924,13 @@ pub enum Proposal {
         /// What the lead is told; none: to run the board.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
+        /// The repo a new lead works in (Arugula #2274): one of the
+        /// project's linked repos, `owner/name`. None: the repos the
+        /// board's rows are in, else the project's only one; a board with
+        /// none and a project with several refuses the card, never picking
+        /// one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repo: Option<String>,
         #[serde(default)]
         why: String,
     },
@@ -1218,9 +1225,10 @@ pub struct ProposalRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub lapse_days: Option<u32>,
-    /// The board's repo (Arugula #1458): the first of the project's linked
-    /// repos, the board's own first. None: the project links none, and
-    /// agents start in their machine's home.
+    /// The board's repo (Arugula #1458, #2274): the one its lead works in,
+    /// the card's own or the first its rows are in, else the project's only
+    /// linked repo. None: the project links none, and agents start in their
+    /// machine's home.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub repo: Option<String>,

@@ -52,7 +52,7 @@ use crate::{
 
 pub(crate) const TOOL: &str = "ask_approval";
 
-pub(crate) const DESCRIPTION: &str = "Ask your person to approve something only they may do: start an agent on a project issue or Plane item here, in auto mode (action start: issue #N or IDENT-N, prompt, agent claude (default), codex, or an ACP agent's name from this machine's Settings), run a prompt-only task here with no issue, in a worktree of its own (action task: prompt, agent claude or codex, optional board or doc it is for; research, a second model's take; no other agents), close any blocks or terminal panes here, one running claude too (action close: blocks, by pane), or lead a board (action run_board, the Lead this board card: one approval makes a session the board's lead and gives it the grant to start issue agents, in auto mode, whether or not the board has a lead: board, session that leads (me: you; another running session's name; new: a new session, taking over the old lead's schedules for it; default: the board's lead stays, else a new one), machine for its lead (default this one), machines its issue agents may also use, cap at once (default 3), lapse_days (default: until the board closes), prompt for a new lead), or dismiss your person's Needs you items that no longer matter (action dismiss_asks: asks, each {ask: ask_… or a card's prp_…, why}, at most 30; board_read with asks: true lists them; Approve takes each back as them, with its why, never as their answer). Say why. It puts a card with Approve and Deny in their staff room, under Needs you and on their phone; Approve does it as them (run_board: writes the board's grant and makes its lead on its machine), and Deny drops it. You never do it yourself, and nothing said in chat approves it. Call it from your agent block. Returns the card's id (prp_…) and the link to answer it: when they say approve in chat, give them the link. A newer card for the same ask: supersedes the old one's id, so two never stand. action withdraw (ask: the id) takes a card back that is no longer wanted; Their answer wakes you here with what they chose, no watch needed: end your turn or go on with other work.";
+pub(crate) const DESCRIPTION: &str = "Ask your person to approve something only they may do: start an agent on a project issue or Plane item here, in auto mode (action start: issue #N or IDENT-N, prompt, agent claude (default), codex, or an ACP agent's name from this machine's Settings), run a prompt-only task here with no issue, in a worktree of its own (action task: prompt, agent claude or codex, optional board or doc it is for; research, a second model's take; no other agents), close any blocks or terminal panes here, one running claude too (action close: blocks, by pane), or lead a board (action run_board, the Lead this board card: one approval makes a session the board's lead and gives it the grant to start issue agents, in auto mode, whether or not the board has a lead: board, session that leads (me: you; another running session's name; new: a new session, taking over the old lead's schedules for it; default: the board's lead stays, else a new one), machine for its lead (default this one), machines its issue agents may also use, cap at once (default 3), lapse_days (default: until the board closes), prompt and repo for a new lead (repo: owner/name, one of the project's; default: the repo the board's rows are in, else the project's only one; needed when neither says)), or dismiss your person's Needs you items that no longer matter (action dismiss_asks: asks, each {ask: ask_… or a card's prp_…, why}, at most 30; board_read with asks: true lists them; Approve takes each back as them, with its why, never as their answer). Say why. It puts a card with Approve and Deny in their staff room, under Needs you and on their phone; Approve does it as them (run_board: writes the board's grant and makes its lead on its machine), and Deny drops it. You never do it yourself, and nothing said in chat approves it. Call it from your agent block. Returns the card's id (prp_…) and the link to answer it: when they say approve in chat, give them the link. A newer card for the same ask: supersedes the old one's id, so two never stand. action withdraw (ask: the id) takes a card back that is no longer wanted; Their answer wakes you here with what they chose, no watch needed: end your turn or go on with other work.";
 
 /// What a control from before `dismiss_asks` means for the agent.
 const NO_DISMISS: &str = "Arugula cloud can't dismiss asks on a card yet: it needs a newer control";
@@ -118,6 +118,13 @@ pub struct AskApprovalArgs {
     /// the board closes.
     #[serde(default)]
     pub lapse_days: Option<u32>,
+    /// run_board: the repo a new lead works in, owner/name: one of the
+    /// project's linked repos. Default: the one the board's rows are in,
+    /// else the project's only one. Give it when the board has no rows in
+    /// a repo yet and the project links several: the card is refused
+    /// without it.
+    #[serde(default)]
+    pub repo: Option<String>,
     /// close: the blocks or terminal panes to close, by pane (7 or "%7"),
     /// at most 10.
     #[serde(default)]
@@ -240,9 +247,10 @@ fn proposal(
         || !a.machines.is_empty()
         || a.cap.is_some()
         || a.lapse_days.is_some()
-        || a.session.is_some();
+        || a.session.is_some()
+        || a.repo.is_some();
     if run_fields && action != "run_board" {
-        return Err("session, machine, machines, cap and lapse_days go with run_board".into());
+        return Err("session, machine, machines, cap, lapse_days and repo go with run_board".into());
     }
     if a.board.is_some() && !matches!(action, "run_board" | "task") {
         return Err("board goes with run_board or task".into());
@@ -326,6 +334,14 @@ fn proposal(
             if prompt.is_some() && session.as_deref().is_some_and(|s| s != RUN_BOARD_NEW) {
                 return Err("prompt goes with a new lead (session new): a running session is told it leads".into());
             }
+            // Arugula #2274: control checks it's one of the project's.
+            let repo = match a.repo.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+                Some(r) => {
+                    crate::repos::owner_name(r)?;
+                    Some(r.to_owned())
+                }
+                None => None,
+            };
             Ok(Proposal::RunBoard {
                 board,
                 machine,
@@ -334,6 +350,7 @@ fn proposal(
                 cap: a.cap,
                 lapse_days: a.lapse_days,
                 prompt,
+                repo,
                 why,
             })
         }
@@ -686,8 +703,26 @@ mod tests {
                 cap: None,
                 lapse_days: None,
                 prompt: None,
+                repo: None,
                 why: "ready".into()
             }
+        );
+        // Arugula #2274: the repo a new lead works in, checked as owner/name;
+        // only with run_board.
+        let repo = |v: serde_json::Value| match proposal(&args(v), vec![], &[], "dust", "cos").unwrap() {
+            Proposal::RunBoard { repo, .. } => repo,
+            p => panic!("{p:?}"),
+        };
+        let asked =
+            json!({ "action": "run_board", "board": "brd_1", "session": "new", "repo": " acme/site ", "why": "w" });
+        assert_eq!(repo(asked), Some("acme/site".into()));
+        assert_eq!(repo(json!({ "action": "run_board", "board": "brd_1", "repo": " ", "why": "w" })), None);
+        assert!(
+            refused(json!({ "action": "run_board", "board": "brd_1", "repo": "acme", "why": "x" }))
+                .contains("OWNER/NAME")
+        );
+        assert!(
+            refused(json!({ "action": "start", "issue": "#1", "repo": "acme/site", "why": "x" })).contains("repo go")
         );
         // Arugula #1829: who leads. `me` is the asker, `new` a new session.
         let lead = |v: &str| match proposal(

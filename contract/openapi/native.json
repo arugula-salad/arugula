@@ -16405,7 +16405,7 @@
             ]
           },
           "repo": {
-            "description": "The board's repo (Arugula #1458): the first of the project's linked\nrepos, the board's own first. None: the project links none, and\nagents start in their machine's home.",
+            "description": "The board's repo (Arugula #1458, #2274): the one its lead works in,\nthe card's own or the first its rows are in, else the project's only\nlinked repo. None: the project links none, and agents start in their\nmachine's home.",
             "type": [
               "string",
               "null"

@@ -4980,6 +4980,13 @@
                 "null"
               ]
             },
+            "repo": {
+              "description": "The repo a new lead works in (Arugula #2274): one of the\nproject's linked repos, `owner/name`. None: the repos the\nboard's rows are in, else the project's only one; a board with\nnone and a project with several refuses the card, never picking\none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "session": {
               "description": "Who leads (Arugula #1829): a session running on `machine`, by\nname (the asker's own, say), or [`RUN_BOARD_NEW`] for a new one.\nNone: the board's lead stays, with the grant; a board with no\nlead gets a new one.",
               "type": [
