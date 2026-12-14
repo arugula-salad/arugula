@@ -7890,9 +7890,10 @@ cap: number,
  */
 lapse_days?: number, 
 /**
- * The board's repo (Arugula #1458): the first of the project's linked
- * repos, the board's own first. None: the project links none, and
- * agents start in their machine's home.
+ * The board's repo (Arugula #1458, #2274): the one its lead works in,
+ * the card's own or the first its rows are in, else the project's only
+ * linked repo. None: the project links none, and agents start in their
+ * machine's home.
  */
 repo?: string, 
 /**

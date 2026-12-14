@@ -666,7 +666,8 @@ board, not at every agent. The card comes two ways:
   (its lead's machine, by name or id; default the asker's, or the board's
   lead's), `machines` (others its issue agents may use), `cap` (issue
   agents at once; default 3), `lapse_days` (default: until the board
-  closes) and `prompt` (for a new lead).
+  closes), `prompt` (for a new lead) and `repo` (the repo a new lead works
+  in, `owner/name`, one of the project's).
 - **You press Lead this board** on a board with no grant, led or not: on the Overview's
   Board level, or on the board's page under who leads it
   (`POST /api/boards/{id}/run`). The card has the defaults: the lead on the
@@ -680,13 +681,21 @@ machines **· up to N at once** / **Until the board closes** (or for N days)
 / **Why**. There's one card per board: another is refused while one is open,
 and pressing Lead this board again finds it.
 
+A new lead works in the board's repo, which the card names on its **Lead**
+line (Arugula #2274): the card's `repo`, else the repo most of the board's
+rows' issues and PRs are in, else the project's only linked repo. It is
+never another of the project's repos. When the board has no rows in a repo
+yet and the project links several, the card isn't raised: the refusal
+lists the project's repos and says to name one with `repo` (or add a row
+whose issue or PR is in one). A lead machine with no clone of the board's
+repo starts nothing, and the card says so before Approve.
+
 **Approve** writes the board's grant (`board_grants`: its lead's machine,
 the other machines, the cap, the lapse) and sends `agents.approved`
 `run_board` to the lead's machine, whichever asked. A card that names a
 running session makes that session the lead there, by its pane, and tells
 it so. Otherwise that machine starts a new lead as a ladder start: a start ticket under the grant, then an agent block
-titled "Lead · <board>", in a worktree of the project's repo when it has a
-clone, which takes the board's lead (`lead_board`, by that title), so the
+titled "Lead · <board>", in a worktree of its clone of the board's repo, which takes the board's lead (`lead_board`, by that title), so the
 board's thread reaches it. The lead starts as the board-lead recipe starts
 its issue agents: `permission_mode` `auto`, your own Claude Code settings,
 and `allow` `Bash`, `Read`, `Edit`, `Write`, `Glob`, `Grep` and `WebFetch`,

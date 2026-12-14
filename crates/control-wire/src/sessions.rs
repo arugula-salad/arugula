@@ -924,6 +924,13 @@ pub enum Proposal {
         /// What the lead is told; none: to run the board.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
+        /// The repo a new lead works in (Arugula #2274): one of the
+        /// project's linked repos, `owner/name`. None: the repos the
+        /// board's rows are in, else the project's only one; a board with
+        /// none and a project with several refuses the card, never picking
+        /// one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repo: Option<String>,
         #[serde(default)]
         why: String,
     },
@@ -1218,9 +1225,10 @@ pub struct ProposalRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub lapse_days: Option<u32>,
-    /// The board's repo (Arugula #1458): the first of the project's linked
-    /// repos, the board's own first. None: the project links none, and
-    /// agents start in their machine's home.
+    /// The board's repo (Arugula #1458, #2274): the one its lead works in,
+    /// the card's own or the first its rows are in, else the project's only
+    /// linked repo. None: the project links none, and agents start in their
+    /// machine's home.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub repo: Option<String>,
@@ -1889,6 +1897,27 @@ mod tests {
         for not in ["system", "said:", "said:run_1", "ask:ses_ab"] {
             assert_eq!(said_of(not), None, "{not}");
         }
+    }
+
+    /// Arugula #2274: a run_board's `repo` is optional both ways. A daemon
+    /// from before sends none, which reads as none, and one that names none
+    /// sends what it always did; a control from before reads a card that
+    /// names one as it read cards before, as a run_board takes fields it
+    /// doesn't know.
+    #[test]
+    fn a_run_boards_repo_is_optional_to_old_daemons_and_old_controls() {
+        let old = serde_json::json!({ "action": "run_board", "board": "brd_1", "session": "new", "why": "ready" });
+        let p: Proposal = serde_json::from_value(old.clone()).unwrap();
+        assert!(matches!(&p, Proposal::RunBoard { repo: None, .. }), "{p:?}");
+        assert_eq!(serde_json::to_value(&p).unwrap(), old, "no repo, the same card as before");
+        let mut named = old.clone();
+        named["repo"] = "acme/site".into();
+        let p: Proposal = serde_json::from_value(named.clone()).unwrap();
+        assert!(matches!(&p, Proposal::RunBoard { repo: Some(r), .. } if r == "acme/site"), "{p:?}");
+        assert_eq!(serde_json::to_value(&p).unwrap(), named);
+        let mut newer = named;
+        newer["a_field_from_later"] = true.into();
+        assert_eq!(serde_json::from_value::<Proposal>(newer).unwrap(), p, "fields it doesn't know are left");
     }
 
     /// Arugula #1278: a proposal names its action, and a session's agent

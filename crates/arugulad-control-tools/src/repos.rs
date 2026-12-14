@@ -84,7 +84,7 @@ async fn repos_path(c: &Call<'_>, project: Option<&str>, linking: bool) -> Resul
 }
 
 /// OWNER and NAME, as GitHub spells them.
-fn owner_name(repo: &str) -> Result<(&str, &str), String> {
+pub(crate) fn owner_name(repo: &str) -> Result<(&str, &str), String> {
     let ok = |s: &str| {
         !s.is_empty() && !s.starts_with('.') && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
     };

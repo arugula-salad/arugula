@@ -289,7 +289,7 @@
           ]
         },
         "repos": {
-          "description": "`run_board` (Arugula #1458): the project's linked repos, the board's\nown first (the ones its rows' PRs go to). The lead starts in a clone\nof the first this machine has; with none of them, it doesn't start.",
+          "description": "`run_board` (Arugula #1458, #2274): the board's repos, the ones its\ncard named or its rows are in (else the project's only linked repo),\nnever another of the project's. The lead starts in a clone of the\nfirst this machine has; with none of them, it doesn't start.",
           "items": {
             "type": "string"
           },
