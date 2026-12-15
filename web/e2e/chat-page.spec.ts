@@ -342,6 +342,53 @@ test.describe("computer", () => {
   });
 });
 
+test("an agent's dot in a DM says what it's doing (Arugula #2185): read when drawn, then on its machine's `agents` events alone, never on a timer: working breathes, then it needs you, then it's idle", async ({ page }) => {
+  const DM = "dm_00000001";
+  const doing = (state: string) => [{ name: "Release notes", id: "m_jakemac", machine_name: "jake-mac", owner: "acct_b", owner_name: "Jake", hosted: false, state, waiting: 0, lead: false }];
+  await page.clock.install();
+  await page.addInitScript((agents) => (window.__fxLive = { online: ["m_jakemac"], rooms: { dm_00000001: agents }, reads: [], opened: [] }), doing("working"));
+  await open(page, `/p/${P}/chat/${DM}`);
+  const reads = () => page.evaluate(() => window.__fxLive!.reads.length);
+  // Control says it changed: the room's next read is from after then.
+  const changed = async (state: string, at: number) => {
+    await page.evaluate((agents) => (window.__fxLive!.rooms.dm_00000001 = agents), doing(state));
+    await page.evaluate((at) => window.__fx.live({ type: "agents", machine: "m_jakemac", at }), at);
+    await page.clock.runFor(1_100);
+  };
+  const agent = page.locator(`[data-room-view="${DM}"] [data-msg="2"] .presence-dot`);
+  // Its machine is connected first (presence's beat): the dot says it, then what it's doing.
+  await page.clock.runFor(15_000);
+  await expect(agent).toHaveAttribute("data-agent-state", "working");
+  await expect(agent).toHaveAttribute("aria-label", "working");
+  await expect(agent).toHaveAttribute("style", /var\(--accent\)/);
+  expect(await agent.evaluate((e) => getComputedStyle(e).animationName)).toBe("k-breathe");
+  // Jake's own message keeps a person's dot.
+  await expect(page.locator(`[data-room-view="${DM}"] [data-msg="1"] [data-agent-state]`)).toHaveCount(0);
+
+  // The stream says which machine's dots it shows, so control tells it of that machine alone.
+  await page.evaluate(() => window.__fx.live({ type: "hello", stream: "st_2185" }));
+  await expect.poll(() => page.evaluate(() => window.__fxLive!.opened.at(-1)?.agents)).toEqual([{ room: DM, machine: "m_jakemac" }]);
+  // No timer: a minute with no event reads nothing, and another machine's change is nothing to it.
+  const before = await reads();
+  await page.clock.runFor(60_000);
+  await page.evaluate(() => window.__fx.live({ type: "agents", machine: "m_other", at: 1 }));
+  await page.clock.runFor(1_100);
+  expect(await reads()).toBe(before);
+
+  await changed("needs_you", 2185);
+  await expect(agent).toHaveAttribute("data-agent-state", "needs_you");
+  await expect(agent).toHaveAttribute("aria-label", "needs you");
+  await expect(agent).toHaveAttribute("style", /var\(--needs\)/);
+  expect(await agent.evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
+  expect(await page.evaluate(() => window.__fxLive!.reads.at(-1))).toEqual({ room: DM, since: 2185 });
+
+  await changed("idle", 2186);
+  await expect(agent).toHaveAttribute("data-agent-state", "idle");
+  await expect(agent).toHaveAttribute("aria-label", "idle");
+  await expect(agent).toHaveAttribute("style", /var\(--ink-faint\)/);
+  expect(await reads()).toBe(before + 2);
+});
+
 test.describe("Agents (Arugula #1522)", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 

@@ -2216,6 +2216,28 @@ pub fn chat_thread_agents(room: &str, seq: i64) -> String {
     format!("/api/chat/rooms/{room}/threads/{seq}/agents")
 }
 
+/// `GET /api/chat/rooms/{id}/agents/live`: the agents that posted in a
+/// room lately and what each is doing now (Arugula #2185), for the dot on
+/// an agent's message, in every kind of room. Whoever sees the room may
+/// ask. Answers [`ChatThreadAgents`], newest poster first. Control asks
+/// each machine's daemon as for a thread, but coalesces and keeps the
+/// answer a few seconds per room, so many readers make one ask.
+/// `?since=MS` ([`ChatLive::Agents`]' `at`): no answer worked out before
+/// then. A page reads it when the room opens and on `agents` events, never
+/// on a timer.
+pub fn chat_room_agents_live(room: &str) -> String {
+    format!("/api/chat/rooms/{room}/agents/live")
+}
+
+/// [`chat_room_agents_live`]'s query.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ChatAgentsLiveQuery {
+    /// No answer worked out before this (ms): [`ChatLive::Agents`]' `at`.
+    #[serde(default)]
+    pub since: Option<u64>,
+}
+
 /// [`chat_thread_agents`]' answer: oldest in the thread first.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2502,6 +2524,25 @@ pub struct ChatOpen {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub thread: Option<i64>,
+    /// The agents whose dots the page shows, by room and machine (Arugula
+    /// #2185): the stream hears [`ChatLive::Agents`] for those machines.
+    /// Control keeps a pair only when the machine's agents posted in the
+    /// room lately; at most [`OPEN_AGENTS_MAX`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub agents: Option<Vec<ChatOpenAgent>>,
+}
+
+/// The most [`ChatOpen::agents`] a stream keeps.
+pub const OPEN_AGENTS_MAX: usize = 32;
+
+/// A machine whose agents' dots a page shows in a room ([`ChatOpen::agents`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatOpenAgent {
+    pub room: String,
+    pub machine: String,
 }
 
 /// How a person's presence shows to the teammates who see it: `active` (a
@@ -2705,6 +2746,16 @@ pub enum ChatLive {
         room: String,
         id: String,
         rev: u64,
+    },
+    /// What `machine`'s agents are doing changed (Arugula #2185): its
+    /// daemon reported an agent block's state, a pane's asks or a chat
+    /// turn at `at` (ms). Read [`chat_room_agents_live`] again, with
+    /// `since` = `at`, for each room whose dots show it. Sent only to the
+    /// streams whose page said it shows that machine's dots
+    /// ([`ChatOpen::agents`]), in a room they see.
+    Agents {
+        machine: String,
+        at: u64,
     },
     Resync {},
 }
