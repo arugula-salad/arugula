@@ -170,6 +170,9 @@ ACT_WAIT_S = 8.0
 # How long a slow hand-off is still waited for, to say `ACT_FAILED` at a gap
 # if it didn't go in after all.
 ACT_LATE_S = 600.0
+# The read of what came in since it joined the call: never made while a
+# hand-off is out (#2271), as its "nothing" would be wrong.
+SINCE_JOIN = "digest_since_join"
 # A read (#2005) that hasn't brought the answer's first words this soon
 # gets a filler, so the line isn't silent.
 FILLER_S = 0.7
@@ -195,8 +198,12 @@ READ_FAILED = "I couldn't find that."
 # A read of a DM, a staff room or a private channel, which the daemon
 # refuses on a call (#2063): said as it is, and handed off nowhere.
 PRIVATE = "That's private, so I can't read it out on a call."
-# No model to answer with (`NoModel`): said once a call (#2054).
-NO_MODEL = "I can't think right now, my model isn't set up on this machine."
+# No model to answer with (`NoModel`): said once a call (#2054), each turn
+# left to its session (#2271).
+NO_MODEL = "My model has stopped answering, so I'll answer in the thread instead."
+# Its account's usage limit (#2271): said once a call, and nothing handed
+# on, as its session shares the limit.
+LIMITED = "I've hit my usage limit; I can't answer until it resets."
 # Asked to hang up (#2230, `END`): said, then it leaves the call, and ends
 # it for its owner when they asked and are alone with it.
 GOODBYE = "Bye for now."
@@ -1144,9 +1151,59 @@ def unname(text, names):
 
 
 class NoModel(Exception):
-    """No model answered: there's no `claude`, it or the API refused (no
-    login, no key), or it ended with no answer. The talker says `NO_MODEL`
-    once a call instead of nothing (#2054)."""
+    """No model to answer with, for a while: there's no `claude`, or it or
+    the API refused (no login, no key, a usage limit: `limit`). The talker
+    says `NO_MODEL` once a call instead of nothing (#2054), and leaves the
+    turn to its session (#2271); at a limit `LIMITED`, and leaves nothing,
+    as the session shares it."""
+
+    def __init__(self, why, limit=False):
+        super().__init__(why)
+        self.limit = limit
+
+
+class ModelHiccup(Exception):
+    """A model error that may pass: overloaded, a dropped connection, a
+    `claude -p` that died with no answer. Tried again (`retried`), then the
+    turn's to fail like any other, never `NO_MODEL` (#2271: on Dec 12 a
+    call heard "my model isn't set up" from a `claude -p` that was there)."""
+
+
+# What `claude -p` says when it won't answer for a while, as its result's
+# words (#2271: "You've hit your session limit · resets 1:40pm"): anything
+# else it fails with is a `ModelHiccup`.
+GONE_SIGNS = ("/login", "not logged in", "invalid api key", "oauth")
+LIMIT_SIGNS = ("hit your", "usage limit", "session limit")
+# How long it waits before trying a `ModelHiccup` again, each time.
+RETRY_S = (0.5, 1.5)
+
+
+def cli_failed(why):
+    """`claude -p`'s failed result, its words `why`, as what's raised."""
+    why = " ".join(str(why or "no reason given").split())[:200]
+    if any(s in why.lower() for s in LIMIT_SIGNS):
+        return NoModel(f"claude -p: {why}", limit=True)
+    if any(s in why.lower() for s in GONE_SIGNS):
+        return NoModel(f"claude -p: {why}")
+    return ModelHiccup(f"claude -p: {why}")
+
+
+async def retried(make, waits=RETRY_S):
+    """`make()`'s chunks: on a `ModelHiccup` before its first, tried again
+    after each of `waits`. One after a chunk, or after the last try, is
+    raised: what's been said can't be taken back."""
+    for wait in (*waits, None):
+        started = False
+        try:
+            async for c in make():
+                started = True
+                yield c
+            return
+        except ModelHiccup as e:
+            if started or wait is None:
+                raise
+            log(f"the model stumbled ({e}): trying again in {wait} s")
+            await asyncio.sleep(wait)
 
 
 class ApiLlm:
@@ -1164,11 +1221,21 @@ class ApiLlm:
     async def stream(self, prompt, tools=None):
         import anthropic
 
-        try:
-            async for c in self._stream(prompt, tools):
-                yield c
-        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError, anthropic.NotFoundError, anthropic.APIConnectionError) as e:
-            raise NoModel(type(e).__name__) from e
+        async def once():
+            try:
+                async for c in self._stream(prompt, tools):
+                    yield c
+            except (anthropic.AuthenticationError, anthropic.PermissionDeniedError, anthropic.NotFoundError) as e:
+                raise NoModel(type(e).__name__) from e
+            except anthropic.APIConnectionError as e:
+                raise ModelHiccup(type(e).__name__) from e
+            except anthropic.APIStatusError as e:
+                if e.status_code == 429 or e.status_code >= 500:
+                    raise ModelHiccup(f"{type(e).__name__} {e.status_code}") from e
+                raise
+
+        async for c in retried(once):
+            yield c
 
     async def _stream(self, prompt, tools):
         kw = {"tools": tools} if tools else {}
@@ -1400,6 +1467,7 @@ class CliLlm:
     ahead so the next is warm."""
 
     name = "cli"
+    waits = RETRY_S  # before each try again (`retried`)
 
     def __init__(self, prefix, claude=None):
         found = claude_of(claude)
@@ -1439,10 +1507,11 @@ class CliLlm:
 
     async def stream(self, prompt, tools=None):
         if tools:
-            async for c in text_tools(self._stream(prompt + tools_prompt(tools))):
-                yield c
-            return
-        async for c in self._stream(prompt):
+            prompt += tools_prompt(tools)
+        chunks = retried(lambda: self._stream(prompt), self.waits)
+        if tools:
+            chunks = text_tools(chunks)
+        async for c in chunks:
             yield c
 
     async def _stream(self, prompt):
@@ -1469,13 +1538,14 @@ class CliLlm:
                         yield ev["delta"]["text"]
                 elif e.get("type") == "result":
                     if e.get("is_error"):
-                        raise NoModel(f"claude -p failed: {e.get('subtype')}")
+                        # Its words, not its subtype: that says "success" (#2271).
+                        raise cli_failed(e.get("result") or e.get("subtype"))
                     return
             try:
                 code = await asyncio.wait_for(p.wait(), 2)
             except asyncio.TimeoutError:
                 code = None
-            raise NoModel(f"claude -p ended with no answer (exit {code})")
+            raise ModelHiccup(f"claude -p ended with no answer (exit {code})")
         finally:
             if p.returncode is None:
                 p.kill()
@@ -2830,9 +2900,20 @@ class Talker:
             log(f"no model to answer with: {e}")
             if turn.speak is not None:
                 turn.speak.cancel()
-            if not self.no_model:  # said once a call, then only logged
+            if e.limit:
+                # Its session shares the limit (#2271): nothing handed on.
+                if not self.no_model:
+                    self.no_model = True
+                    await self.line(LIMITED)
+                return
+            # Its session may still answer (#2271): the turn is left to it,
+            # never dropped. `NO_MODEL` once a call, then what the hand-off
+            # says (`LATER`), so the call never goes silent.
+            said, went = (LATER, True) if turn.left else await self.leave(text, f"Its model is gone ({e}).")
+            if not self.no_model:
                 self.no_model = True
-                await self.line(NO_MODEL)
+                said = NO_MODEL if went else f"{NO_MODEL} {said}"
+            await self.line(said)
         except Exception as e:  # one bad turn mustn't end the call
             log(f"a reply failed: {e!r}")
             if turn.speak is not None:
@@ -2953,6 +3034,18 @@ class Talker:
         finally:
             if mine in self.waiting:
                 self.waiting.remove(mine)
+
+    async def relayed(self, text, seq=None, **later):
+        """The session's reply at `seq` (`talker.say`), said at a gap as
+        `later` has it; then the daemon is told whether it was
+        (`talker.said`), so a thread whose answer the call never heard says
+        so after (#2271)."""
+        said = False
+        try:
+            said = bool(await self.later(text, **later))
+        finally:
+            if seq is not None:
+                self.out({"type": "talker.said", "seq": seq, "said": said})
 
     def ask_of(self, text):
         """The hand-off a session's answer is about: the one whose turn
@@ -3204,6 +3297,17 @@ class Talker:
         streams; a filler if the answer is slow to start. The tool calls in
         that answer, which aren't made."""
 
+        asked = (self.turn or ({}, "", ""))[2]
+        out = self.awaiting()
+        if call.get("tool") == SINCE_JOIN and out:
+            # What's come in since it joined is no answer while its session
+            # is still on one (#2271: "Nothing has come in" with one out):
+            # handed on too, and the call hears only `LATER`.
+            log(f"a {SINCE_JOIN} read with {len(out)} hand-off(s) out: not made, handed on")
+            what = f"Asked while a hand-off is still being worked on: {out[-1]['said']!r}."
+            turn.hand(*await self.leave(asked, what))
+            return []
+
         filled = []
 
         async def filler():
@@ -3217,7 +3321,6 @@ class Talker:
         # A Doc is read for the question (#2154): the parts that answer it,
         # never the whole of a big one. The turn's words when none is given.
         args = call.get("args") or {}
-        asked = (self.turn or ({}, "", ""))[2]
         if call.get("tool") == "doc_read" and asked and not str(args.get("question") or "").strip():
             args = {**args, "question": asked}
         try:
@@ -3259,6 +3362,10 @@ class Talker:
             return calls
         finally:
             waiting.cancel()
+
+    def awaiting(self):
+        """The hand-offs that went in and whose answers haven't come."""
+        return [a for a in self.asks if not a["answered"]]
 
     def found(self, prompt, call, text):
         """The turn again, with what the read found."""
@@ -3605,6 +3712,8 @@ def _tests():
     _tone_tests()
     _cli_tests()
     _no_model_tests()
+    _handed_out_tests()
+    _relayed_tests()
     _voice_tests()
     _text_only_tests()
     _turn_tests()
@@ -4714,32 +4823,50 @@ def _cli_tests():
             return said
 
         assert asyncio.run(answer()) == "I hear you."
-        # A `claude` that answers nothing (no login): no model, not silence.
-        mute = os.path.join(home, "mute")
-        with open(mute, "w") as f:
-            f.write("#!/bin/sh\nread line\nexit 1\n")
-        os.chmod(mute, 0o755)
-        for pick in [mute, "/nowhere/claude"]:
-            if pick != mute:  # and none anywhere
+
+        def script(name, body):
+            path = os.path.join(home, name)
+            with open(path, "w") as f:
+                f.write("#!/bin/sh\nread line\n" + body)
+            os.chmod(path, 0o755)
+            return path
+
+        # Its failed results, as `claude -p` writes them (subtype "success").
+        failed = """echo '{"type":"result","subtype":"success","is_error":true,"result":"%s"}'\n"""
+        limit = script("limit", failed % "You\\u0027ve hit your session limit · resets 1:40pm (America/New_York)")
+        login = script("login", failed % "Invalid API key · Please run /login")
+        mute = script("mute", "exit 1\n")  # died with no answer
+        busy = script("busy", failed % "API Error: 529 Overloaded")
+        # Overloaded the first time only: tried again, and answered.
+        tries = os.path.join(home, "tries")
+        flaky = script(
+            "flaky",
+            f"echo x >> {tries}\n"
+            f"if [ $(wc -l < {tries}) -lt 2 ]; then " + failed % "API Error: 529 Overloaded" + "else "
+            """echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Back."}}}'; """
+            """echo '{"type":"result"}'; fi\n""",
+        )
+
+        async def outcome(llm):
+            try:
+                return "".join([c async for c in llm.stream("Chief?")])
+            except (NoModel, ModelHiccup) as e:
+                return type(e)
+            finally:
+                if llm.next is not None:
+                    try:
+                        warm = await llm.next
+                        warm.kill()
+                        await warm.wait()
+                    except OSError:
+                        pass
+
+        for pick, want in [(limit, NoModel), (login, NoModel), (mute, ModelHiccup), (busy, ModelHiccup), (flaky, "Back."), ("/nowhere/claude", NoModel)]:
+            if pick == "/nowhere/claude":  # and none anywhere
                 os.environ["HOME"] = tempfile.mkdtemp()
             llm = llm_of("cli", "", pick)
-
-            async def none():
-                try:
-                    [c async for c in llm.stream("Chief?")]
-                except NoModel:
-                    return True
-                finally:
-                    if llm.next is not None:
-                        try:
-                            warm = await llm.next
-                            warm.kill()
-                            await warm.wait()
-                        except OSError:
-                            pass
-                return False
-
-            assert asyncio.run(none()), llm.cmd[0]
+            llm.waits = (0, 0)
+            assert asyncio.run(outcome(llm)) == want, (pick, want)
         os.environ["HOME"] = tempfile.mkdtemp()
         assert claude_of() is None and claude_of(claude) == claude, "the daemon's pick"
     finally:
@@ -5011,18 +5138,47 @@ def _voice_tests():
 
 
 def _no_model_tests():
-    """With no model to answer, it says so once a call, then only logs it."""
+    """With no model to answer (#2054), it says so once a call and leaves
+    each turn to its session (#2271); a model that stumbles is tried again,
+    and one that keeps failing is a failed turn, never `NO_MODEL`."""
 
     class Away:
         name = "away"
 
+        def __init__(self, why):
+            self.why = why
+
         async def stream(self, prompt, tools=None):
-            raise NoModel("no claude")
+            raise cli_failed(self.why)
             yield  # an async generator, as the others are
 
-    async def run():
+    class Stumbles:
+        """Overloaded `fails` times, then answers; tried again at once."""
+
+        name = "stumbles"
+
+        def __init__(self, fails):
+            self.fails, self.tries = fails, 0
+
+        async def stream(self, prompt, tools=None):
+            async def once():
+                self.tries += 1
+                if self.tries <= self.fails:
+                    raise ModelHiccup("claude -p: API Error: 529 Overloaded")
+                yield f"{SAY_LINE} I hear you."
+
+            async for c in retried(once, (0, 0)):
+                yield c
+
+    async def run(llm, lines):
         said = []
-        t = Talker({"name": "Chief of staff", "names": ["Chief"], "character": "chr_1", "owner": "acc_a"}, Away(), FakeSpeaker(), said.append)
+
+        def out(m):
+            said.append(m)
+            if m.get("type") == "talker.act":  # the daemon posts it at once
+                asyncio.get_running_loop().call_soon(t.act_done, {"type": "talker.act.done", "id": m["id"], "ok": True, "say": LATER, "seq": 40 + len(said)})
+
+        t = Talker({"name": "Chief of staff", "names": ["Chief"], "character": "chr_1", "owner": "acc_a"}, llm, FakeSpeaker(), out)
         spoken = []
 
         async def say(queue):  # what goes to the speaker
@@ -5031,11 +5187,127 @@ def _no_model_tests():
 
         t.say = say
         me = {"kind": "account", "id": "acc_a"}
-        await t.heard(me, "Aaron", "Chief, can you hear me?")
-        await t.heard(me, "Aaron", "Chief, are you there?")
-        lines = [m["item"]["text"] for m in said if m.get("type") == "item"]
-        assert lines == [NO_MODEL], lines
-        assert spoken == [NO_MODEL], spoken
+        for line in lines:
+            await t.heard(me, "Aaron", line)
+        items = [m["item"]["text"] for m in said if m.get("type") == "item"]
+        acts = [m for m in said if m.get("type") == "talker.act"]
+        return t, items, spoken, acts
+
+    asked = ["Chief, can you hear me?", "Chief, are you there?"]
+    # Logged out mid-call: said once, and every turn handed on, never dropped.
+    t, items, spoken, acts = asyncio.run(run(Away("Invalid API key · Please run /login"), asked))
+    assert items == [NO_MODEL, LATER], items
+    assert spoken == [NO_MODEL, LATER], spoken
+    assert [a["said"] for a in acts] == asked, acts
+    assert all(a.get("later") and "/login" in a["reading"] for a in acts), acts
+    # Dec 12's session limit: said once, and nothing handed on, as its
+    # session shares the limit.
+    t, items, spoken, acts = asyncio.run(run(Away("You've hit your session limit · resets 1:40pm (America/New_York)"), asked))
+    assert items == [LIMITED] and spoken == [LIMITED] and not acts, (items, acts)
+    # Overloaded twice, then there: answered, as if nothing happened.
+    llm = Stumbles(2)
+    t, items, spoken, acts = asyncio.run(run(llm, ["Chief, can you hear me?"]))
+    assert llm.tries == 3 and items == ["I hear you."] and not acts and not t.no_model, (llm.tries, items, acts)
+    # Overloaded every time: a failed turn, left to the session, and never
+    # "isn't set up".
+    llm = Stumbles(9)
+    t, items, spoken, acts = asyncio.run(run(llm, ["Chief, can you hear me?"]))
+    assert llm.tries == 3 and items == [LATER] and len(acts) == 1 and not t.no_model, (llm.tries, items, acts)
+    assert "ModelHiccup" in acts[0]["reading"], acts
+    # `claude -p`'s failed results, by their words, not their subtype.
+    assert cli_failed("You've hit your session limit · resets 1:40pm").limit
+    assert cli_failed("Claude AI usage limit reached|1797180000").limit
+    gone = cli_failed("Invalid API key · Please run /login")
+    assert isinstance(gone, NoModel) and not gone.limit
+    assert isinstance(cli_failed("API Error: 529 {\"type\":\"overloaded_error\"}"), ModelHiccup)
+    assert isinstance(cli_failed(None), ModelHiccup)
+
+
+def _handed_out_tests():
+    """Asked what's come in while a hand-off is still out (#2271): no read
+    of what came in since it joined, whose "nothing" would be wrong, but
+    `LATER`, and the question handed on too."""
+    since = {"tool": SINCE_JOIN, "args": {}, "id": "t2"}
+
+    class Script:
+        name = "script"
+
+        def __init__(self, *replies):
+            self.replies = list(replies)
+
+        async def stream(self, prompt, tools=None):
+            for c in self.replies.pop(0):
+                await asyncio.sleep(0)
+                yield c
+
+    async def run(llm, lines, answered=False):
+        up = []
+
+        def out(m):
+            up.append(m)
+            if m["type"] == "talker.act":
+                asyncio.get_running_loop().call_soon(t.act_done, {"type": "talker.act.done", "id": m["id"], "ok": True, "say": LATER, "seq": 40 + len(up)})
+            if m["type"] == "talker.read":
+                asyncio.get_running_loop().call_soon(t.read_done, {"type": "talker.read.done", "id": m["id"], "ok": True, "text": "Nothing new in your zone."})
+
+        tools = [{"name": SINCE_JOIN}, {"name": ACT}]
+        t = Talker({"name": "Chief", "character": "chr_1", "owner": "acc_a", "tools": tools}, llm, FakeSpeaker(), out)
+        me = {"kind": "account", "id": "acc_a"}
+        for i, line in enumerate(lines):
+            if answered and i:
+                for a in t.asks:
+                    a["answered"] = True  # its answer came (`ask_of`)
+            await t.heard(me, "Aaron", line)
+        return t, up, [m["item"]["text"] for m in up if m["type"] == "item"]
+
+    hand = {"tool": ACT, "args": {"request": "Find what's waiting on Aaron since yesterday", "reading": ""}, "id": "t1"}
+    asked = ["Chief, what's waiting on me since yesterday?", "Chief, so has anything come in?"]
+    t, up, lines = asyncio.run(run(Script([hand], [since]), asked))
+    assert [m["type"] for m in up if m["type"] != "item"] == ["talker.act", "talker.act"], up
+    assert lines == [LATER, LATER], lines
+    second = [m for m in up if m["type"] == "talker.act"][1]
+    assert second["said"] == asked[1] and "still being worked on" in second["reading"], second
+    # Its answer in: the read is made, as before.
+    t, up, lines = asyncio.run(run(Script([hand], [since], ["FROM Nothing new\nSAY Nothing new so far."]), asked, answered=True))
+    assert [m["type"] for m in up if m["type"] != "item"] == ["talker.act", "talker.read"], up
+
+
+def _relayed_tests():
+    """The session's reply, sent down with its seq, is said at a gap and
+    the daemon told so; one still waiting when the call ends (#2271: Dec
+    12's reply that was never voiced) is told unsaid, so its thread can say
+    so."""
+
+    async def run():
+        said, clock = [], [0.0]
+        t = Talker({"name": "Chief", "character": "chr_1", "owner": "acc_a"}, FakeLlm(), FakeSpeaker(), said.append, now=lambda: clock[0])
+        # A gap: said, and told said.
+        clock[0] += GAP_S
+        await t.relayed("Escape closes the panel now.", 42, poll=0)
+        assert [m["item"]["text"] for m in said if m.get("type") == "item"] == ["Escape closes the panel now."], said
+        assert said[-1] == {"type": "talker.said", "seq": 42, "said": True}, said[-1]
+        # Aaron talking when it comes, and hanging up: never said, and told so.
+        said.clear()
+        t.talking.add("acc_a")
+        await t.relayed("The board has nine items for you.", 43, wait=0, poll=0)
+        assert not [m for m in said if m.get("type") == "item"], said
+        assert said == [{"type": "talker.said", "seq": 43, "said": False}], said
+        # Cut off mid-wait (the worker torn down): told unsaid too.
+        said.clear()
+        waiting = asyncio.ensure_future(t.relayed("And one more.", 44, poll=0.01))
+        await asyncio.sleep(0.02)
+        waiting.cancel()
+        try:
+            await waiting
+        except asyncio.CancelledError:
+            pass
+        assert said == [{"type": "talker.said", "seq": 44, "said": False}], said
+        # One with no seq (an older daemon): said, nothing told.
+        said.clear()
+        t.talking.clear()
+        clock[0] += GAP_S
+        await t.relayed("Done.", poll=0)
+        assert [m.get("type") for m in said] == ["item"], said
 
     asyncio.run(run())
 
@@ -6161,7 +6433,13 @@ def _talk(ask):
 
     async def run():
         llm = llm_of(start.get("llm") or "auto", start.get("prefix") or "", start.get("claude"))
-        t = Talker(start, llm, None, said.append)
+
+        def out(m):
+            said.append(m)
+            if m.get("type") == "talker.act":  # posted, as the daemon answers one that went in
+                asyncio.get_running_loop().call_soon(t.act_done, {"type": "talker.act.done", "id": m["id"], "ok": True, "say": LATER})
+
+        t = Talker(start, llm, None, out)
         me = {"kind": "account", "id": start.get("owner", "")}
         for line in ask["lines"]:
             await t.heard(me, "Aaron", line)

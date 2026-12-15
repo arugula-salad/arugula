@@ -782,3 +782,20 @@ fn the_count_comes_only_before_real_choices() {
     let facts = format!("{pad}\n\nWhat shipped today:\n- The deploy.\n- The fix.\n- The notes.");
     assert!(!spoken(&facts).contains("options"), "{}", spoken(&facts));
 }
+
+/// What the call never heard of a hand-off (Arugula #2271) goes in its
+/// thread, as the talker, mentioning nobody.
+#[tokio::test]
+async fn a_note_goes_in_the_hand_offs_thread_as_the_talker() {
+    let f = Fake::default();
+    Acts::new("dust", "m_dust").note_with(&f, &pack(), 41, "Not said on the call.").await.unwrap();
+    let posted = f.posted.lock().unwrap().clone();
+    assert_eq!(posted.len(), 1);
+    assert_eq!(posted[0].0, format!("/api/daemon/chat/rooms/{ROOM}/messages"));
+    assert_eq!(
+        posted[0].1,
+        json!({ "text": "Not said on the call.", "session": "Chief of staff · call", "parent": 41 })
+    );
+    let away = Fake { fail: true, ..Fake::default() };
+    assert!(Acts::new("dust", "m_dust").note_with(&away, &pack(), 41, "x").await.is_err());
+}
