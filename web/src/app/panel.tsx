@@ -717,7 +717,8 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
       try {
         const ids = await Promise.all(files.map((f) => upload(hosted.card.room, f, pastedName(f), () => {}).done.then((x) => x.id)));
         await chat.reply(hosted.card.room, hosted.card.parent, text, false, ids);
-        say("Sent in its thread: it goes in at its next turn.");
+        // Sent says nothing, as an agent block's does (#2278).
+        setTold(null);
         return true;
       } catch (e) {
         say(`Couldn't: ${(e as Error).message}`);
