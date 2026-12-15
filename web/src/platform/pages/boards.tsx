@@ -9,13 +9,15 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { platformFetch } from "../../shared/maintenance";
-import type { ProjectBoard } from "../../shared/proto";
+import type { BoardView, ProjectBoard } from "../../shared/proto";
 import { BoardPanel } from "../../shared/boards/view";
 import { openTab } from "../../shared/docs/doc-actions";
 import { DocPage } from "./docs";
 import { boards } from "../../shared/boards/store";
 import { boardMatches, epicLine, firstLine, NOT_STARTED } from "../../shared/boards/text";
-import { useSubscribe } from "../../shared/ui/hooks";
+import { boardsTab, NEED_WORD, rowWords, initiativeSays, type Initiative, type RowNeed, type Urgent } from "../../shared/boards/initiatives";
+import { usePhone, useSubscribe } from "../../shared/ui/hooks";
+import { ChevronIcon } from "../../shared/ui/icons";
 import { BlockLoading, EmptyLine, EmptyState } from "../../shared/ui/block-states";
 import { Card } from "../../shared/ui/card";
 import { ListPage, TIME_SORTS, useListSort, type ListGroup, type ListRowParts, type TimeSort } from "../../shared/ui/list-page";
@@ -187,9 +189,32 @@ const LOOSE_KEY = "loose";
 /** All issues' row, last before Done (Lift 5a): the project's issues, the Issues page that was. */
 const ALL = { all: true } as const;
 const ALL_KEY = "all";
-type BoardRow = ProjectBoard | typeof LOOSE | typeof ALL;
+/** An initiative's urgent row, folded open under it on a phone (Arugula #2117). */
+type UrgentRow = { urgent: Urgent; board: string };
+type BoardRow = ProjectBoard | typeof LOOSE | typeof ALL | UrgentRow;
 const isLoose = (r: BoardRow): r is typeof LOOSE => "loose" in r;
 const isAll = (r: BoardRow): r is typeof ALL => "all" in r;
+const isUrgent = (r: BoardRow): r is UrgentRow => "urgent" in r;
+
+/** How an urgent row's word is coloured, as the Overview's are. */
+const STANDING: Record<RowNeed, string> = { needs: "asks", review: "review", blocked: "failing", doing: "working" };
+
+/** The project's open boards' views, for a phone's initiatives (Arugula
+ * #2117): read once the list is, and again as it changes; null until
+ * they're read, or from a hub that can't. */
+function useViews(project: string, list: ProjectBoard[] | null, on: boolean): BoardView[] | null {
+  const [views, setViews] = useState<BoardView[] | null>(() => (on ? (boards.keptViews(project) ?? null) : null));
+  useEffect(() => {
+    if (!on || list === null) return;
+    let live = true;
+    void boards.views(project).then(
+      (v) => live && v && setViews(v),
+      () => {},
+    );
+    return () => void (live = false);
+  }, [project, on, list]);
+  return views;
+}
 
 /** A project's boards on the list page (Arugula #1128): a row a board, its
  * progress as `13/18` and the lanes' bar, From Plane and Done (folded) as
@@ -202,6 +227,12 @@ function BoardList({ p, triage, issues, adding }: { p: PlatformProject; triage?:
   const [making, setMaking] = useState(false);
   const [unfolded, setUnfolded] = useState(false);
   const [sort, setSort] = useBoardSort();
+  // A phone opens on initiatives (Arugula #2117, B1) until you search.
+  const b1 = usePhone() && !q.trim();
+  const views = useViews(p.id, list, b1);
+  const [othersOpen, setOthersOpen] = useState(false);
+  const [unfoldedRows, setUnfoldedRows] = useState<ReadonlySet<string>>(new Set());
+  const foldRows = (id: string) => setUnfoldedRows((was) => (was.has(id) ? new Set([...was].filter((x) => x !== id)) : new Set([...was, id])));
   const tri = useTriage(p.id, () => boardsChanged(p.id));
   const all = list ?? [];
   const open = all.filter((b) => b.closed_at == null);
@@ -213,20 +244,32 @@ function BoardList({ p, triage, issues, adding }: { p: PlatformProject; triage?:
   const fromPlane = [...plane.filter((b) => b.source?.started), ...plane.filter((b) => !b.source?.started)];
   const total = tri.whole;
   const home = useIssueHome(p.id);
-  const groups: ListGroup<BoardRow>[] = [
-    // Not on a board only while it has issues (or its own address asks for it).
-    { key: LOOSE_KEY, items: triage || (total ?? 0) > 0 ? [LOOSE] : [] },
-    { items: made },
-    { title: "From Plane", key: "plane", items: fromPlane, attrs: { "data-boards-plane": "" } },
-    { key: ALL_KEY, items: [ALL] },
-    { title: "Done", key: "done", items: done, fold: { open: unfolded || !!q.trim(), toggle: () => setUnfolded(!unfolded) }, attrs: { "data-boards-done": "" } },
-  ];
+  // Not on a board only while it has issues (or its own address asks for it).
+  const loose = { key: LOOSE_KEY, items: triage || (total ?? 0) > 0 ? [LOOSE] : [] };
+  const doneGroup: ListGroup<BoardRow> = { title: "Done", key: "done", items: done, fold: { open: unfolded || !!q.trim(), toggle: () => setUnfolded(!unfolded) }, attrs: { "data-boards-done": "" } };
+  // On a phone: the initiatives (boards with a goal), each folding open its urgent rows; the boards with no goal one folded line, then Not on a board, All issues and Done. With no initiative, the boards take their place.
+  const tab = boardsTab(all, views);
+  const lead = tab.initiatives.length ? tab.initiatives : tab.others;
+  const rest = tab.initiatives.length ? tab.others : [];
+  const stand = new Map([...lead, ...rest].map((i) => [i.board.id, i] as const));
+  const restNeeds = rest.filter((i) => i.needs > 0).length;
+  const groups: ListGroup<BoardRow>[] = b1
+    ? [
+        { title: tab.initiatives.length ? "Initiatives" : "Boards", key: "initiatives", n: lead.length, items: lead.flatMap((i) => [i.board, ...(unfoldedRows.has(i.board.id) ? i.urgent.map((urgent) => ({ urgent, board: i.board.id })) : [])]), attrs: { "data-boards-initiatives": "" } },
+        { title: "Other boards", key: "others", items: rest.map((i) => i.board), detail: restNeeds ? initiativeSays({ needs: restNeeds, blocked: 0 }) : undefined, fold: { open: othersOpen, toggle: () => setOthersOpen(!othersOpen) }, attrs: { "data-boards-others": "" } },
+        loose,
+        { key: ALL_KEY, items: [ALL] },
+        doneGroup,
+      ]
+    : [loose, { items: made }, { title: "From Plane", key: "plane", items: fromPlane, attrs: { "data-boards-plane": "" } }, { key: ALL_KEY, items: [ALL] }, doneGroup];
   const boardPath = (id: string) => pathOf({ page: "board", project: p.id, board: id }, names);
   const loosePath = pathOf({ page: "triage", project: p.id }, names);
   const allPath = pathOf({ page: "issues", project: p.id }, names);
   // Not on a board's row and All issues' are selected by their own addresses; a board opens on its own page (Lift 5a).
   const select = triage ? LOOSE_KEY : issues ? ALL_KEY : null;
-  const pick = (r: BoardRow) => (isLoose(r) ? go(loosePath) : isAll(r) ? go(allPath) : go(boardPath(r.id)));
+  // An urgent row opens its issue, else its board.
+  const urgentPath = (u: UrgentRow) => (u.urgent.row.pointer.kind === "issue" ? pathOf({ page: "issue", project: p.id, issue: u.urgent.row.pointer.id }, names) : boardPath(u.board));
+  const pick = (r: BoardRow) => (isLoose(r) ? go(loosePath) : isAll(r) ? go(allPath) : isUrgent(r) ? go(urgentPath(r)) : go(boardPath(r.id)));
   const status =
     list === null ? (
       <BlockLoading inline what="boards" />
@@ -263,9 +306,10 @@ function BoardList({ p, triage, issues, adding }: { p: PlatformProject; triage?:
         searchLabel="Filter boards by title, epic key or goal"
         query={q}
         setQuery={setQ}
-        sort={{ options: TIME_SORTS, value: sort, onSort: setSort }}
+        // Initiatives keep their own order: what needs you first.
+        sort={b1 ? undefined : { options: TIME_SORTS, value: sort, onSort: setSort }}
         groups={groups}
-        keyOf={(r) => (isLoose(r) ? LOOSE_KEY : isAll(r) ? ALL_KEY : r.id)}
+        keyOf={(r) => (isLoose(r) ? LOOSE_KEY : isAll(r) ? ALL_KEY : isUrgent(r) ? `${r.board}/${r.urgent.row.id}` : r.id)}
         previewOn="click"
         select={select}
         opened={!!triage || !!issues}
@@ -291,6 +335,9 @@ function BoardList({ p, triage, issues, adding }: { p: PlatformProject; triage?:
               age: home && <span data-boards-all-n>{home.native_issues.toLocaleString()}</span>,
               attrs: { "data-boards-all": "" },
             };
+          if (isUrgent(r)) return urgentRow(r);
+          const i = b1 ? stand.get(r.id) : undefined;
+          if (i) return { ...initiativeRow(i, unfoldedRows.has(r.id), () => foldRows(r.id)), attrs: { "data-board-item": r.id, "data-initiative": r.id, "data-drop-target": "" } };
           return { ...boardRow(r), attrs: { "data-board-item": r.id, ...(r.closed_at == null ? { "data-drop-target": "" } : {}) } };
         }}
         preview={(r) => (isLoose(r) ? <NotOnBoard p={p} tri={tri} open={open} /> : isAll(r) ? <IssueList p={p} filter={issues ?? {}} adding={adding} /> : null)}
@@ -330,6 +377,61 @@ function boardRow(b: ProjectBoard): ListRowParts {
       </span>
     ),
     attrs: { "data-board-item": b.id },
+  };
+}
+
+/** An open board on a phone's Boards (Arugula #2117, B1): its row, with its
+ * goal's first line, how many rows need you and how many are blocked, and
+ * the first that needs you; ▸ before its title folds its urgent rows open
+ * under it, without opening the board. */
+function initiativeRow(i: Initiative, open: boolean, fold: () => void): ListRowParts {
+  const b = i.board;
+  const goal = firstLine(b.goal);
+  return {
+    ...boardRow(b),
+    title: (
+      <span data-board-title>
+        {i.urgent.length > 0 && (
+          // A row is one option, so this is a target, not a button: a tap folds, and doesn't open the board.
+          <span
+            class="row-more"
+            aria-hidden="true"
+            data-initiative-fold={open ? "open" : "shut"}
+            onClick={(e) => {
+              e.stopPropagation();
+              fold();
+            }}
+          >
+            <ChevronIcon open={open} size="xs" />
+          </span>
+        )}
+        <IdChip id={b.id} />
+        {b.title}
+      </span>
+    ),
+    detail: (
+      <>
+        {goal && <span data-initiative-line>{goal}</span>}
+        {i.read && (
+          <span data-initiative-line data-initiative-says>
+            <span data-standing={i.needs ? "asks" : i.blocked ? "failing" : undefined}>{initiativeSays(i)}</span>
+            {i.top && ` · ${rowWords(i.top.row)}`}
+          </span>
+        )}
+      </>
+    ),
+  };
+}
+
+/** An initiative's urgent row, folded open under it: what it is, and why it's urgent. */
+function urgentRow({ urgent: u, board }: UrgentRow): ListRowParts {
+  const words = rowWords(u.row);
+  return {
+    dense: true,
+    name: words,
+    title: words,
+    age: <span data-standing={STANDING[u.need]}>{NEED_WORD[u.need]}</span>,
+    attrs: { "data-initiative-row": `${board}/${u.row.id}`, "data-initiative-need": u.need },
   };
 }
 
