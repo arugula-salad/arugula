@@ -211,11 +211,24 @@ fn write_log(dir: &Path, entries: &[Entry]) -> std::io::Result<()> {
     fs::rename(tmp, dir.join(LOG))
 }
 
-/// A pane as a log line names it: `%N "title"`.
+/// The most characters of a pane's title a log line shows.
+const TITLE_MAX: usize = 80;
+
+/// A pane as a log line names it: `%N` and its title in code.
 pub fn named(p: &PaneSummary) -> String {
-    match p.info.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        Some(t) => format!("%{} \"{t}\"", p.info.id),
-        None => format!("%{}", p.info.id),
+    titled(p.info.id, p.info.title.as_deref())
+}
+
+/// `%N `title``: the title is anyone's text, so it goes in code, on one
+/// line and cut short (Arugula #2091): control refuses a log line that
+/// @mentions someone, runs past a line or is too long, and the line would
+/// be lost.
+fn titled(id: PaneId, title: Option<&str>) -> String {
+    let t: String = title.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ").replace('`', "'");
+    match t.chars().count() {
+        0 => format!("%{id}"),
+        n if n > TITLE_MAX => format!("%{id} `{}…`", t.chars().take(TITLE_MAX - 1).collect::<String>().trim_end()),
+        _ => format!("%{id} `{t}`"),
     }
 }
 
@@ -307,6 +320,19 @@ mod tests {
             board: None,
             issue: None,
         }
+    }
+
+    /// A pane's title in a log line is code, one line and short, so an
+    /// `@word` in it is no mention and control takes the line (Arugula
+    /// #2091).
+    #[test]
+    fn a_log_lines_pane_title_is_code_on_one_line() {
+        assert_eq!(titled(12, Some("ping @alecraso re lint")), "%12 `ping @alecraso re lint`");
+        assert_eq!(titled(12, Some("  two\nlines `here`  ")), "%12 `two lines 'here'`");
+        assert_eq!(titled(12, Some("  ")), "%12");
+        assert_eq!(titled(12, None), "%12");
+        let long = titled(12, Some(&"x".repeat(200)));
+        assert_eq!(long, format!("%12 `{}…`", "x".repeat(TITLE_MAX - 1)));
     }
 
     /// A chief of staff, by its start config's session, has the three.
