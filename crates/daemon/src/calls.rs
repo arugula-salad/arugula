@@ -954,7 +954,8 @@ fn worker(uv: &Path, state: &Path, path: &Path) -> tokio::process::Command {
 /// Build the worker's packages and fetch and load its models, once, as
 /// the daemon starts (so after each update too), when this machine
 /// transcribes calls (Arugula #2281): a call then never waits on a cold
-/// build. Its log is `calls/warm.log`.
+/// build. Its log is `calls/warm.log`; the daemon's says in one line
+/// whether it built the packages and which models it fetched.
 pub fn warm(app: &Arc<App>) {
     let state = app.control.state_dir().to_owned();
     let Some(uv) = uv() else { return };
@@ -964,7 +965,13 @@ pub fn warm(app: &Arc<App>) {
             Ok(path) => path,
             Err(e) => return tracing::warn!("call worker: not warmed: writing it: {e}"),
         };
-        let log = std::fs::File::create(state.join("calls").join("warm.log")).ok();
+        let envs = || -> Vec<std::ffi::OsString> {
+            let dir = uv_cache(&state).join("environments-v2");
+            std::fs::read_dir(dir).map(|d| d.flatten().map(|e| e.file_name()).collect()).unwrap_or_default()
+        };
+        let before = envs();
+        let log_path = state.join("calls").join("warm.log");
+        let log = std::fs::File::create(&log_path).ok();
         let done = worker(&uv, &state, &path)
             .arg("warm")
             .stdin(Stdio::null())
@@ -974,11 +981,30 @@ pub fn warm(app: &Arc<App>) {
             .status()
             .await;
         match done {
-            Ok(s) if s.success() => tracing::info!("call worker warmed in {} ms", t0.elapsed().as_millis()),
+            Ok(s) if s.success() => {
+                let built = envs().iter().any(|e| !before.contains(e));
+                let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+                tracing::info!(
+                    "call worker warmed in {} ms: {}; {}",
+                    t0.elapsed().as_millis(),
+                    if built { "built its packages" } else { "its packages were built" },
+                    warmed_models(&log)
+                );
+            }
             Ok(s) => tracing::warn!("call worker: not warmed: it exited with {s}; see calls/warm.log"),
             Err(e) => tracing::warn!("call worker: not warmed: {e}"),
         }
     });
+}
+
+/// What `transcriber.py warm` fetched, from its last `warm:` line in
+/// `log` (before its time, which the daemon says itself).
+fn warmed_models(log: &str) -> &str {
+    log.lines()
+        .rev()
+        .find_map(|l| l.strip_prefix("transcriber: warm: "))
+        .and_then(|l| l.rsplit_once("; ready in").map(|(m, _)| m))
+        .unwrap_or("its models aren't said")
 }
 
 /// `calls.voice` (Arugula #2057): the character's talker on the call
@@ -1427,6 +1453,18 @@ mod tests {
             at: 0,
             end: 0,
         })
+    }
+
+    /// The warm-up's one line (Arugula #2281): what it fetched, from the
+    /// last `warm:` line of its log, without its time.
+    #[test]
+    fn the_warm_up_says_what_it_fetched() {
+        let log = "Fetching 4 files: 100%\ntranscriber: warm: whisper in 1.9 s\ntalker: kokoro loaded in 0.3 s\n\
+            transcriber: warm: fetched livekit/turn-detector, prince-canuma/Kokoro-82M; ready in 6.1 s\n";
+        assert_eq!(warmed_models(log), "fetched livekit/turn-detector, prince-canuma/Kokoro-82M");
+        let log = "transcriber: warm: every model was cached; ready in 6.0 s\n";
+        assert_eq!(warmed_models(log), "every model was cached");
+        assert_eq!(warmed_models("Traceback (most recent call last):\n"), "its models aren't said");
     }
 
     /// A batch posts at the first pause in the talk after 30 seconds, or at
