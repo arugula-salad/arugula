@@ -1,12 +1,13 @@
 // A phone's Home (navigation option B, Arugula #1813; iPhone's PhoneHome):
 // the first of the Overview's phone panes (./overview.tsx), one list in
-// iPhone's order: the chief of staff, Needs you (answered in the row, the
-// Overview's own list), New ideas (the project's "Idea: …" issues, newest
+// iPhone's order: what needs you as one card (Arugula #2113, H1: "N need
+// you", a chip a kind, and Next, answered in its row: the Overview's own
+// Needs you, ./needs-list), the chief of staff, New ideas (the project's "Idea: …" issues, newest
 // first), your boards (each its tile, with who leads it), then the tabs
-// placed on the Overview. Needs you, New ideas and Boards show their top
-// few rows (`HOME_ROWS`), each heading its count, and "Show all" opens the
-// whole list: the pager's Needs you, its New ideas, the Boards place
-// (Arugula #2115). People are Chat's (Arugula #2116). Each row is one tap to
+// placed on the Overview. New ideas and Boards show their top few rows
+// (`HOME_ROWS`), each heading its count, and "Show all" opens the whole
+// list: its New ideas, the Boards place (Arugula #2115); a chip opens the
+// pager's Needs you at its kind. People are Chat's (Arugula #2116). Each row is one tap to
 // its own pane or page; a swipe moves on to the chief of staff's, Needs
 // you's and Boards' panes, whole. Today's parts only: the kit's sections
 // and rows, the Overview's tiles.
@@ -21,13 +22,13 @@ import { names } from "../platform/links";
 import { follow, pathOf } from "../platform/router";
 
 /** The rows Home shows of each long list before "Show all", as the iPhone and Android apps do. */
-export const HOME_ROWS = { needs: 3, ideas: 2, boards: 3 } as const;
+export const HOME_ROWS = { ideas: 2, boards: 3 } as const;
 
 export interface HomeProps {
   project: string;
   /** The chief of staff's row, in a team's project: its unread count, and its pane. */
   chief: { unread: number; open: () => void } | null;
-  /** The Overview's Needs you, at `HOME_ROWS.needs` rows. */
+  /** The Overview's Needs you, as its card (`card`). */
   needs: ComponentChildren;
   /** The New ideas (`useIdeas`), and their whole list. */
   ideas: NativeIssue[];
@@ -96,12 +97,12 @@ export function PhoneHome({ project, chief, needs, ideas, allIdeas, boards, plac
   const allBoards = pathOf({ page: "boards", project }, names);
   return (
     <div class="ov-main" data-home>
+      {needs}
       {chief && (
         <Section title="Chief of staff" hook="chief">
           <Row title="Ask your chief of staff" meta={chief.unread ? [String(chief.unread)] : undefined} bold={chief.unread > 0} onClick={chief.open} data-home-chief-open="" />
         </Section>
       )}
-      {needs}
       {ideas.length > 0 && <Ideas project={project} ideas={ideas} rows={HOME_ROWS.ideas} all={allIdeas} />}
       <Section title="Boards" hook="boards" count={boards.length}>
         {boards.length ? <ul class="ov-boards">{boards.slice(0, HOME_ROWS.boards)}</ul> : <p class="m-meta">No open boards</p>}

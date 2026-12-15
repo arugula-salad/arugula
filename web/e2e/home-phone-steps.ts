@@ -1,9 +1,11 @@
 // A phone's Home and its places (navigation option B, Arugula #1813), at
 // 390×844 and 844×390: Home is the Overview's first phone pane, in
-// iPhone's order (the chief of staff, Needs you, New ideas, Boards, the tabs
-// placed here), each row one tap to its pane or page, its long lists cut
-// short with Show all (Arugula #2115) and people in Chat, not here (Arugula
-// #2116); the places are
+// iPhone's order (what needs you as one card, the chief of staff, New
+// ideas, Boards, the tabs placed here), each row one tap to its pane or
+// page, its long lists cut short with Show all (Arugula #2115) and people
+// in Chat, not here (Arugula #2116); the card says "N need you", a chip a
+// kind that opens Needs you at it, and Next answered in place (Arugula
+// #2113, H1); the places are
 // Home · Boards · ＋ · Chat · More along the bottom (a slim rail on its
 // side), More a sheet of Docs, Machines, Running, Look and Settings that
 // Back closes, ＋ New's sheet (tell a board, or a new idea). The #1550
@@ -64,11 +66,12 @@ export async function homeRows(page: Page, size: Size, info: TestInfo) {
   const home = page.locator("[data-home]");
   await expect(home).toBeVisible();
   await expect(page.locator("[data-ov-pager-name]")).toContainText("Home");
-  // iPhone's order: the chief of staff, Needs you, Boards, what's placed here (New ideas, when there are some: collapsed below). No people: they're Chat's.
-  expect(await sections(home)).toEqual(["chief", "needs", "boards", "placed"]);
+  // What needs you first (Arugula #2113), then the chief of staff, Boards, what's placed here (New ideas, when there are some: collapsed below). No people: they're Chat's.
+  expect(await sections(home)).toEqual(["needs", "chief", "boards", "placed"]);
   await expect(home.locator("[data-home-room], [data-home-people]")).toHaveCount(0);
-  // Needs you is the Overview's own list, its ask answered in its row.
-  await expect(home.locator('[data-need-item="fy_standup"]')).toBeVisible();
+  // Needs you's card: its one ask is Next, answered in its row.
+  await expect(home.locator("[data-home-need-count]")).toHaveText("1 needs you");
+  await expect(home.locator('[data-home-needs] [data-need-item="fy_standup"]')).toBeVisible();
   // Each board its tile, with who leads it.
   const launch = home.locator(`[data-home-boards] [data-ov-board="${B}"]`);
   await expect(launch).toBeVisible();
@@ -102,7 +105,7 @@ export async function homeRows(page: Page, size: Size, info: TestInfo) {
 /** Home's sections, by their hooks, in order. */
 const sections = (home: Locator) => home.locator(":scope > *").evaluateAll((els) => els.map((e) => (e.hasAttribute("data-needs-list") ? "needs" : ([...e.attributes].find((a) => a.name.startsWith("data-home-"))?.name.slice(10) ?? ""))));
 
-/** Home's long lists cut short (Arugula #2115): five to-dos, three New ideas and four boards show 3, 2 and 3 rows, each heading its count, and each Show all opens the whole: the pager's Needs you, its New ideas, the Boards place. */
+/** Home's long lists cut short (Arugula #2115): three New ideas and four boards show 2 and 3 rows, each heading its count, and each Show all opens the whole: its New ideas, the Boards place. Five to-dos are Needs you's card (Arugula #2113): its count, a chip, and one row, Next; the chip opens the pager's Needs you at to-dos. */
 export async function collapsed(page: Page, size: Size, info: TestInfo) {
   await page.setViewportSize(size);
   const idea = (n: number, title: string) => ({ id: `iss_${n}`, number: n, project: P, title, body: "A new idea from me", state: "open", labels: [], assignees: [], author: "acct_a", created_at: n, updated_at: n });
@@ -115,13 +118,16 @@ export async function collapsed(page: Page, size: Size, info: TestInfo) {
   await say(page, [1, 2, 3, 4, 5].map(todo));
   await ovView(page, "Home");
   const home = page.locator("[data-home]");
-  // The order Aaron chose: the chief of staff (a team's; none on this project), Needs you, New ideas, Boards, what's placed.
+  // Needs you's card, the chief of staff (a team's; none on this project), New ideas, Boards, what's placed.
   expect(await sections(home)).toEqual(["needs", "ideas", "boards"]);
 
-  // Needs you: 3 of its 5, the count whole, then Show all.
+  // Needs you: its count, one chip, and only Next of its 5.
   const needs = home.locator("[data-needs-list]");
-  await expect(needs.locator("[data-needs-count]")).toHaveText("5");
-  await expect(needs.locator("[data-need-item]")).toHaveCount(3);
+  await expect(needs.locator("[data-home-need-count]")).toHaveAttribute("data-home-need-count", "5");
+  await expect(needs.locator("[data-home-kind]")).toHaveText(["5 to-dos"]);
+  await expect(needs.locator("[data-need-item]")).toHaveCount(1);
+  // Next is the list's first: its oldest.
+  await expect(needs.locator("[data-need-item]")).toHaveAttribute("data-need-item", "prp_5");
   // New ideas: the "Idea: …" issues only, newest first, 2 of 3.
   const ideas = home.locator("[data-home-ideas]");
   await expect(ideas.locator("[data-home-count]")).toHaveText("3");
@@ -131,13 +137,15 @@ export async function collapsed(page: Page, size: Size, info: TestInfo) {
   const boards = home.locator("[data-home-boards]");
   await expect(boards.locator("[data-home-count]")).toHaveText("4");
   await expect(boards.locator("[data-ov-board]")).toHaveCount(3);
-  for (const k of ["needs", "ideas", "boards"]) await expect(home.locator(`[data-home-all="${k}"]`)).toHaveText(/Show all/);
+  for (const k of ["ideas", "boards"]) await expect(home.locator(`[data-home-all="${k}"]`)).toHaveText(/Show all/);
+  await expect(home.locator('[data-home-all="needs"]')).toHaveCount(0);
   expect(await sideways(page)).toBeLessThanOrEqual(0);
   await page.screenshot({ path: info.outputPath(`home-collapsed-${size.name}.png`), fullPage: true });
 
-  // Needs you's Show all: its pane, every row.
-  await home.locator('[data-home-all="needs"]').click();
+  // Its chip: the pager's Needs you, every to-do.
+  await home.locator('[data-home-kind="todos"]').click();
   await expect(page.locator("[data-ov-pager]")).toHaveAttribute("data-ov-pager", "ov:needs");
+  await expect(page.locator("[data-needs-only]")).toHaveAttribute("data-needs-only", "todos");
   await expect(page.locator("[data-ov-pager] [data-need-item]")).toHaveCount(5);
   await expect(page.locator("[data-home-all]")).toHaveCount(0);
   await ovView(page, "Home");
@@ -154,6 +162,60 @@ export async function collapsed(page: Page, size: Size, info: TestInfo) {
   await ovView(page, "Home");
   // Boards' Show all: the Boards place.
   await home.locator('[data-home-all="boards"]').click();
+  await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/boards$`));
+}
+
+/** Needs you's card (Arugula #2113, H1): "4 need you", a chip a kind (none at zero) and one for the boards with a row blocked; Next is the list's first, answered in place; a chip opens Needs you at its kind, and Show all there clears it; answered, the next moves up, and with none left it's All clear. */
+export async function needsCard(page: Page, size: Size, info: TestInfo) {
+  await page.setViewportSize(size);
+  const blocked = view("brd_e2e2docs", "Docs", [["row_x", "doing", 41, "Write it"]]);
+  (blocked.zones.find((z) => z.id === "lane_doing")!.rows[0] as { marks?: unknown[] }).marks = [{ kind: "blocked_by", number: 7, title: "The API" }];
+  await overview(page, null, false, undefined, undefined, [board("brd_e2e2docs", "Docs")], [blocked]);
+  const from = { agent: "claude@dust", machine: "mch_dust" };
+  const item = (id: string, kind: string, title: string, extra: object = {}) => ({ id, kind, group: "decide", counts: true, title, lines: [], from, subject: { type: "proposal", id, url: "/inbox", project: P }, since: Date.now(), ...extra });
+  const todo = item("prp_t1", "todo", "Rotate the key", { answer: { via: "todo", options: ["Done", "Can't"] } });
+  const ask = item("ask_1", "agent_ask", "Which way in?");
+  const approval = item("apr_1", "approval", "Deploy server-162");
+  const review = item("rv_1", "review_request", "Review #3540", { group: "review" });
+  await say(page, [todo, ask, approval, review]);
+  await ovView(page, "Home");
+  const home = page.locator("[data-home]");
+  const card = home.locator("[data-home-needs]");
+  await expect(card.locator("[data-home-need-count]")).toHaveText("4 need you");
+  // Asks, approvals, reviews, to-dos (no failed: Needs you leaves alerts to Running), then the blocked boards.
+  await expect(card.locator("[data-home-kind]")).toHaveText(["1 ask", "1 approval", "1 review", "1 to-do", "1 board blocked"]);
+  // Next: the list's first, its asks before its to-dos.
+  await expect(card.locator("[data-need-item]")).toHaveCount(1);
+  const next = await card.locator("[data-need-item]").getAttribute("data-need-item");
+  expect(["ask_1", "apr_1"]).toContain(next);
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: info.outputPath(`home-card-${size.name}.png`) });
+
+  // A chip: Needs you at its kind, and Show all there clears it.
+  await card.locator('[data-home-kind="reviews"]').click();
+  await expect(page.locator("[data-ov-pager]")).toHaveAttribute("data-ov-pager", "ov:needs");
+  await expect(page.locator("[data-ov-pager] [data-need-item]")).toHaveText([/Review #3540/]);
+  await page.screenshot({ path: info.outputPath(`needs-reviews-${size.name}.png`) });
+  await page.locator("[data-needs-only-clear]").click();
+  await expect(page.locator("[data-needs-only]")).toHaveCount(0);
+  await expect(page.locator("[data-ov-pager] [data-need-item]")).toHaveCount(4);
+  // Away and back: Needs you whole again.
+  await ovView(page, "Home");
+  // Only the to-do left: it's Next, answered in place.
+  await say(page, [todo]);
+  await expect(card.locator("[data-home-need-count]")).toHaveText("1 needs you");
+  await expect(card.locator("[data-home-kind]")).toHaveText(["1 to-do", "1 board blocked"]);
+  const row = card.locator('[data-need-item="prp_t1"]');
+  await row.locator(".k-row-line").first().click();
+  await row.getByRole("button", { name: "Done" }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __inboxPosted?: { id: string }[] }).__inboxPosted?.map((x) => x.id))).toEqual(["prp_t1"]);
+  // None left: All clear, and the blocked board's chip stays.
+  await say(page, []);
+  await expect(card.locator("[data-home-clear]")).toHaveText("All clear");
+  await expect(card.locator("[data-home-kind]")).toHaveText(["1 board blocked"]);
+  await page.screenshot({ path: info.outputPath(`home-clear-${size.name}.png`) });
+  // The blocked boards' chip opens Boards.
+  await card.locator('[data-home-kind="blocked"]').click();
   await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/boards$`));
 }
 

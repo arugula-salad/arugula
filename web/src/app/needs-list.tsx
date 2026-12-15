@@ -28,12 +28,25 @@ import { useSubscribe } from "../shared/ui/hooks";
 import { asksFor, byTeammate, forTeammate, memberName, useProjectInbox } from "../platform/inbox";
 import { needsCount, needsOf, useNeeds } from "./needs";
 import { TeamInviteNeeds, useTeamInvites } from "./team-invite-needs";
-import { ShowAll } from "./home";
+import { Chip } from "../shared/ui/state-chip";
+import { NEED_KINDS, needCounts, needKindOf, needWords, type NeedKind } from "../shared/needs-kinds";
 
 /** The rows past which the list folds ("N more ›"), so the panel keeps its room. */
 const SHOWN = 5;
 
-export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fleet, toast, keyed = false, cap }: NeedsYouProps & { fleet: Fleet | null; toast: (text: string) => void; keyed?: boolean; cap?: { rows: number; all: () => void } }) {
+/** A phone's Home's card (Arugula #2113, H1): a chip a kind opens Needs you at it; boards blocked opens Boards. */
+export interface NeedsCard {
+  kind: (kind: NeedKind) => void;
+  blocked: { n: number; open: () => void };
+}
+
+/** Needs you at one kind (a Home chip's), and its way back to them all. */
+export interface NeedsOnly {
+  kind: NeedKind;
+  clear: () => void;
+}
+
+export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fleet, toast, keyed = false, card, only }: NeedsYouProps & { fleet: Fleet | null; toast: (text: string) => void; keyed?: boolean; card?: NeedsCard; only?: NeedsOnly | null }) {
   useSubscribe((fn) => platform.subscribe(fn));
   const me = platform.me?.account;
   const inbox = useProjectInbox(project);
@@ -51,7 +64,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
   const { receipts, row } = needs;
 
   const live = needsOf(inbox?.items ?? []);
-  const all = needs.kept(live);
+  const all = needs.kept(live).filter((i) => !only || needKindOf(i.kind) === only.kind);
   // This page's own first (stable: each keeps the list's order).
   const isHere = (i: InboxItem) => !!here?.has(i);
   const first = (l: InboxItem[]) => [...l.filter(isHere), ...l.filter((i) => !isHere(i))];
@@ -61,17 +74,14 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
   const asks = first(mine.filter((i) => i.kind !== "todo" && !isReview(i)));
   const toReview = first(mine.filter(isReview));
   const todos = first(mine.filter((i) => i.kind === "todo"));
-  const everyones = byTeammate(all, me);
-  // Cut short (a phone's Home, Arugula #2115): its first `cap.rows` rows, then "Show all".
-  const kept = cap && new Set([...asks, ...toReview, ...todos].slice(0, cap.rows));
-  const keep = (l: InboxItem[]) => (kept ? l.filter((i) => kept.has(i)) : l);
-  const theirs = kept ? [] : everyones;
-  const hidden = kept ? asks.length + toReview.length + todos.length - kept.size + everyones.length : 0;
-  const shownAsks = kept ? keep(asks) : more ? asks : asks.slice(0, Math.max(SHOWN, asks.filter(isHere).length));
-  const folded = kept ? 0 : asks.length - shownAsks.length;
-  const reviews = keep(toReview);
-  const todo = keep(todos);
-  needs.order([...shownAsks, ...reviews, ...todo, ...theirs.flatMap(([who, list]) => (unfolded.has(who) ? list : []))]);
+  const theirs = card ? [] : byTeammate(all, me);
+  // A phone's Home's card (Arugula #2113): only Next, the list's first row.
+  const next = card ? [...asks, ...toReview, ...todos].slice(0, 1) : null;
+  const shownAsks = next ? [] : more ? asks : asks.slice(0, Math.max(SHOWN, asks.filter(isHere).length));
+  const folded = next ? 0 : asks.length - shownAsks.length;
+  const reviews = next ? [] : toReview;
+  const todo = next ? [] : todos;
+  needs.order([...(next ?? []), ...shownAsks, ...reviews, ...todo, ...theirs.flatMap(([who, list]) => (unfolded.has(who) ? list : []))]);
 
   const count = needsCount(live, me) + invites.length;
   // The count going from some to none, in this project, is a win; an ask
@@ -88,6 +98,51 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
   const elsewhere = shownAsks.filter((i) => !isHere(i));
   // Folded: one line, its count and what's first (a link to an ask opens it).
   const top = mine.find((i) => !receipts.has(i.id));
+  if (card) {
+    const kinds = needCounts(live.filter((i) => i.counts && !forTeammate(i, me)));
+    return (
+      <div ref={box} class="k-needs-list" data-needs-list={project} data-home-needs>
+        <Surface kind="section" as="section" aria-label="Needs you">
+          <header class="k-needs-head">
+            {count ? (
+              <h2 class="home-need-n" data-home-need-count={count}>
+                <b>{count}</b> {count === 1 ? "needs" : "need"} you
+              </h2>
+            ) : (
+              <h2 class="home-need-n is-clear" data-home-clear>
+                <b>All clear</b>
+              </h2>
+            )}
+          </header>
+          {(kinds.length > 0 || card.blocked.n > 0) && (
+            <div class="home-need-kinds" data-home-kinds>
+              {kinds.map(({ kind, n }) => (
+                <Chip key={kind} tone={NEED_KINDS.find((k) => k.kind === kind)!.tone} onClick={() => card.kind(kind)} data-home-kind={kind}>
+                  {needWords(kind, n)}
+                </Chip>
+              ))}
+              {card.blocked.n > 0 && (
+                <Chip tone="danger" onClick={card.blocked.open} data-home-kind="blocked">
+                  {card.blocked.n} {card.blocked.n === 1 ? "board" : "boards"} blocked
+                </Chip>
+              )}
+            </div>
+          )}
+          <TeamInviteNeeds invites={invites} toast={toast} />
+          {next!.length > 0 ? (
+            <>
+              <p class="k-needs-sub m-meta" data-home-next>
+                Next
+              </p>
+              <NeedList label="Next">{next!.map((i) => row(i))}</NeedList>
+            </>
+          ) : (
+            !count && <p class="k-needs-quiet" data-needs-none>Nothing waits on you.</p>
+          )}
+        </Surface>
+      </div>
+    );
+  }
   if (shut && !open)
     return (
       <div ref={box} class="k-needs-list" data-needs-list={project} data-needs-folded="">
@@ -118,7 +173,15 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
             </button>
           )}
         </header>
-        <TeamInviteNeeds invites={invites} toast={toast} />
+        {only && (
+          <p class="k-needs-sub m-meta" data-needs-only={only.kind}>
+            Only {NEED_KINDS.find((k) => k.kind === only.kind)!.many} ·{" "}
+            <button type="button" class="link" data-needs-only-clear onClick={only.clear}>
+              Show all
+            </button>
+          </p>
+        )}
+        {!only && <TeamInviteNeeds invites={invites} toast={toast} />}
         {asks.length === 0 && todo.length === 0 && reviews.length === 0 ? (
           invites.length === 0 && (
             <p class="k-needs-quiet" data-needs-none>
@@ -171,7 +234,6 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
             </Row>
           </div>
         ))}
-        {cap && hidden > 0 && <ShowAll hook="needs" open={cap.all} />}
       </Surface>
     </div>
   );
