@@ -177,7 +177,7 @@ test("on a phone an ask's question shows in full; on a desktop it's cut after tw
   expect(desk.cut).toBe(true);
   // Open, the whole question shows on its own line (Arugula #2226).
   await ask.locator(".k-row-line").click();
-  await expect(ask).toHaveAttribute("data-open", "");
+  await expect(ask).toHaveAttribute("data-open");
   await title.evaluate((e) => (e.textContent = "Three more tests sleep on the real clock. ".repeat(8) + "How should I handle them?"));
   const opened = await fit();
   expect(opened.cut).toBe(false);
