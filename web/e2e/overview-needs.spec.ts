@@ -197,7 +197,7 @@ test.describe("on a computer", () => {
     // The pane's own form: every question, and Open beside Submit.
     const form = r.getByRole("dialog", { name: "Which colour do you prefer?" });
     await expect(form.locator("[data-question]")).toHaveCount(3);
-    await expect(form.getByRole("button", { name: /^Open/ })).toBeVisible();
+    await expect(r.getByRole("button", { name: /^Open its pane/ })).toBeVisible();
     await form.locator('[data-question="0"]').getByText("Blue", { exact: true }).click();
     await form.locator('[data-question="1"]').getByText("Apple", { exact: true }).click();
     await form.locator('[data-question="1"]').getByText("Plum", { exact: true }).click();
@@ -271,9 +271,10 @@ test.describe("on a computer", () => {
     await row(page, "prp_jo1").locator("button[aria-expanded]").first().click();
     await expect(row(page, "prp_jo1")).toContainText("asks Jo");
     await expect(row(page, "prp_jo1").locator("[data-answer]")).toHaveCount(0);
-    // Mine: its lines, then Start (a) and Not now (x); Start goes to the Inbox as its choice.
+    // Mine: its why and its terms in the panel labelled why, then Start (a) and Not now (x); Start goes to the Inbox as its choice.
     await r.locator("button[aria-expanded]").first().click();
-    await expect(r).toContainText("Why: the release waits on it.");
+    await expect(r.locator("[data-need-why]")).toHaveText(/^why\s*the release waits on it\.\s*Repo: acme\/app$/);
+    await expect(r.locator("[data-need-line]")).toHaveText(["Repo: acme/app"]);
     await r.getByRole("button", { name: /^Start/ }).click();
     await expect.poll(() => posted(page)).toEqual([{ id: APPROVAL.id, choice: "Start" }]);
     await expect(r).toContainText(/Start by you/);
@@ -513,7 +514,7 @@ test.describe("on a computer", () => {
     await expect(r).toHaveAttribute("data-need", "todo");
     await expect(r.locator("button[aria-expanded]").first()).toContainText("waits on you");
     await r.locator("button[aria-expanded]").first().click();
-    await expect(r).toContainText("Why: the printer stopped.");
+    await expect(r.locator("[data-need-why]")).toContainText("the printer stopped.");
     await expect(r.locator("[data-kit=well] pre")).toHaveText("1. Open the lid\n2. Swap the spool");
     await expect(r.getByRole("textbox", { name: /Note/ })).toBeVisible();
     await expect(r).toContainText("no secrets");
@@ -613,7 +614,7 @@ test.describe("on a computer", () => {
     await expect(r).toContainText("Lanes, with Steps behind a key by you");
   });
 
-  test("a long why reads as Markdown in a narrow pane: no sideways scroll, its links short and clickable, folded with more (#1622)", async ({ page }) => {
+  test("a long why reads as Markdown in a narrow pane: no sideways scroll, its links short and clickable, scrolled past the cutoff (#1622, Arugula #2226)", async ({ page }) => {
     await overview(page);
     const doc = `https://app.arugula.io/p/${P}/docs/pdc_663b1f4216eaef556${"0".repeat(13)}`;
     const long = `https://example.com/${"a-very-long-path-segment/".repeat(4)}end?q=${"x".repeat(10)}`;
@@ -638,13 +639,8 @@ test.describe("on a computer", () => {
     await expect(w.locator("strong")).toHaveCount(2);
     await expect(w.getByRole("link", { name: "Steps view: three takes" })).toHaveAttribute("href", doc);
     await expect(w.getByRole("link", { name: "example.com/…/end" })).toHaveAttribute("href", long);
-    // Folded past six lines; more shows the rest.
-    const more = w.getByRole("button", { name: "more" });
-    await expect(more).toBeVisible();
-    const folded = (await w.boundingBox())!.height;
-    await more.click();
-    await expect(w.getByRole("button", { name: "less" })).toBeVisible();
-    expect((await w.boundingBox())!.height).toBeGreaterThan(folded);
+    // Whole up to the cutoff, then scrolled inside it (Arugula #2226).
+    await expect(r.locator("[data-need-body]")).toHaveAttribute("data-long", "true");
     // Nothing scrolls sideways, and every option shows in the pane.
     for (const el of [needs(page), r]) expect(await el.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
     const pane = (await needs(page).boundingBox())!;
@@ -665,6 +661,107 @@ test.describe("on a computer", () => {
   });
 });
 
+/** A Needs you item's parts (Arugula #2226), on a long item and a short one:
+ * closed, who it's from and a summary line under it, marked "more below" only
+ * when there is more; open, the whole question, its why and description whole
+ * up to the cutoff and scrolled inside past it, at most four answers under
+ * them, and Open, saying where, on a line of its own. */
+async function anatomy(page: Page, phone: boolean, shot: (name: string) => string) {
+  await page.addInitScript(() => localStorage.setItem("arugula-appearance", JSON.stringify({ palette: "system" })));
+  await overview(page);
+  if (phone) await ovView(page, "Needs you");
+  const why = [
+    "The release train for 0.70.313 has three user-visible PRs. One of them changes how Needs you draws on the phone.",
+    ...Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1}: ${"what changes, what it risks and what waits on it. ".repeat(3)}`),
+  ].join("\n\n");
+  const options = ["Ship it alone today", "Ride Monday's train", "Hold for QA", "Drop it from 0.70", "A fifth, past the cap"];
+  const question = "Ship #3561 (Needs you anatomy) on its own train today, or ride Monday's with the other two user-visible PRs and the release record?";
+  const view = () => {
+    const v = asking();
+    return { ...v, zones: v.zones.map((z) => ({ ...z, rows: z.rows.map((r) => (r.ask ? { ...r, ask: { ...r.ask, question, why, options, recommend: options[0] } } : r)) })) };
+  };
+  await page.route(`**/api/projects/${P}/boards`, (r) => r.fulfill({ json: { project: P, boards: [board(B, "Design lift")] } }));
+  await page.route(`**/api/boards/${B}`, (r) => r.fulfill({ json: view() }));
+  const short = { ...TODO, id: "prp_short", lines: ["Why: the printer stopped."] };
+  await say(page, [{ ...BOARD_ASK, title: question, answer: { via: "board_answer", options } }, short]);
+  const long = row(page, BOARD_ASK.id);
+  const brief = row(page, short.id);
+  // Closed: who it's from leads (its board and the agent that asked), not the question.
+  await expect(long.locator("[data-row-title]")).toHaveText("Design lift · claude@dust");
+  await expect(brief.locator("[data-row-title]")).toHaveText("Chief of staff · Arugula");
+  await expect(long).not.toContainText(question);
+  // Closed: the why's first sentence under it; more below only where there's more.
+  await expect(long.locator("[data-row-sub]")).toHaveText(/^The release train for 0\.70\.313 has three user-visible PRs\.\s*more below$/);
+  await expect(brief.locator("[data-row-sub]")).toHaveText("the printer stopped.");
+  // The mark shows whole, inside the row, however long the sentence: the sentence is what's cut.
+  const below = (await long.locator("[data-need-below]").boundingBox())!;
+  const edge = (await long.boundingBox())!;
+  expect(below.x + below.width).toBeLessThanOrEqual(edge.x + edge.width);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.screenshot({ path: shot(`needs-anatomy-closed-${phone ? "phone" : "desktop"}-${scheme}.png`) });
+  }
+  // Open: the summary gives way to the why, whole up to the cutoff, then scrolled inside it.
+  await long.locator("button[aria-expanded]").first().click();
+  await expect(long.locator("[data-row-sub]")).toHaveCount(0);
+  const body = long.locator("[data-need-body]");
+  await expect(body).toHaveAttribute("data-long", "true");
+  await expect(long.locator("[data-need-why]")).toContainText("Paragraph 8");
+  // The question whole, on its own line under the mark and kind: nothing cut.
+  const title = long.locator("[data-row-title]");
+  await expect(title).toHaveText(question);
+  expect(await title.evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
+  expect((await title.boundingBox())!.y).toBeGreaterThan((await long.locator(".k-row-kind").boundingBox())!.y);
+  const cut = await body.evaluate((e) => {
+    const em = parseFloat(getComputedStyle(e).fontSize);
+    return { height: e.clientHeight, scroll: e.scrollHeight, max: Math.min(18 * em, matchMedia("(max-width: 700px)").matches ? 0.4 * innerHeight : Infinity) };
+  });
+  expect(cut.height).toBeLessThanOrEqual(cut.max + 1);
+  expect(cut.scroll).toBeGreaterThan(cut.height);
+  // At most four answers, under the box, and Something else… after them.
+  const answers = long.locator("[data-answer]");
+  await expect(answers).toHaveText([/Ship it alone today/, /Ride Monday's train/, /Hold for QA/, /Drop it from 0\.70/]);
+  const box = (await body.boundingBox())!;
+  for (const a of await answers.all()) expect((await a.boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
+  // Open is a link, not an answer: no fill, saying where, on a footer line of its own under the answers, at its right.
+  const open = long.locator("[data-need-open]");
+  await expect(open).not.toHaveAttribute("data-answer");
+  await expect(open).toHaveText(/^Open on its board/);
+  expect(await open.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+  const go = (await open.boundingBox())!;
+  const other = (await long.locator("[data-need-other]").boundingBox())!;
+  const foot = (await long.locator(".k-need-go").boundingBox())!;
+  expect(go.y).toBeGreaterThanOrEqual(other.y + other.height);
+  expect(Math.abs(go.x + go.width - (foot.x + foot.width))).toBeLessThanOrEqual(2);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await long.screenshot({ path: shot(`needs-anatomy-long-${phone ? "phone" : "desktop"}-${scheme}.png`) });
+  }
+  // Scrolled to its end, the fade goes.
+  await body.evaluate((e) => (e.scrollTop = e.scrollHeight));
+  await expect(body).toHaveAttribute("data-end", "true");
+  // The short one: whole, nothing to scroll.
+  await brief.locator("button[aria-expanded]").first().click();
+  const small = brief.locator("[data-need-body]");
+  await expect(small).toContainText("the printer stopped.");
+  await expect(small).not.toHaveAttribute("data-long");
+  expect(await small.evaluate((e) => e.scrollHeight <= e.clientHeight)).toBe(true);
+  await expect(brief.locator("[data-answer]")).toHaveCount(2);
+  await expect(brief.locator("[data-need-open]")).toHaveText(/^Open in chat/);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await brief.screenshot({ path: shot(`needs-anatomy-short-${phone ? "phone" : "desktop"}-${scheme}.png`) });
+  }
+}
+
+test.describe("on a computer, its parts", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("a Needs you item's parts, long and short: a summary marked when there's more, the why open to the cutoff, four answers, Open apart (Arugula #2226)", async ({ page }, info) => {
+    await anatomy(page, false, (n) => info.outputPath(n));
+  });
+});
+
 test.describe("on a phone", () => {
   const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices["Pixel 7"];
   test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });
@@ -682,5 +779,9 @@ test.describe("on a phone", () => {
 
   test("a board's ask answers in place and Open lands on its row with the ask open (#1580)", async ({ page }, info) => {
     await boardAsk(page, (n) => info.outputPath(n));
+  });
+
+  test("a Needs you item's parts, long and short, on a phone: the cutoff stops at 40% of the screen (Arugula #2226)", async ({ page }, info) => {
+    await anatomy(page, true, (n) => info.outputPath(n));
   });
 });

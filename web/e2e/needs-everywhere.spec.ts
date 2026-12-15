@@ -94,8 +94,9 @@ async function same(page: Page, path: string) {
   }
   for (const i of ITEMS) {
     const r = list.locator(`[data-need-item="${i.id}"]`);
-    await expect(r).toContainText(i.title);
+    // Closed, an item with a why leads with who it's from; open, it shows its question (Arugula #2226).
     await r.locator("button[aria-expanded]").first().click();
+    await expect(r).toContainText(i.title);
     await expect(r.getByRole("button", { name: /^Open/ })).toBeVisible();
   }
   // The ask in full: its why and its options, the board's own words.

@@ -10,7 +10,8 @@
 // what the body reads stays current (a Settings row's summary, read off
 // its controls). A row that's a place (a chat room) is a link, `href`, so a
 // middle click opens it elsewhere; `line` adds to the line itself (its
-// title, a drag, a menu), and `bold` says it has something unread.
+// title, a drag, a menu), and `bold` says it has something unread. `sub`
+// is a line under the title: a need's summary (Arugula #2226).
 
 import type { ComponentChildren, JSX } from "preact";
 import { Mark, type State } from "./state-mark";
@@ -25,6 +26,7 @@ export function Row({
   label,
   labelTip,
   title,
+  sub,
   meta,
   open,
   keep,
@@ -51,6 +53,8 @@ export function Row({
   /** The label's tooltip: the whole of a label cut short. */
   labelTip?: string;
   title: ComponentChildren;
+  /** A line under the title, dim, cut at its end. */
+  sub?: ComponentChildren;
   /** Who and when, after the title, each dim (or as given). */
   meta?: ComponentChildren[];
   /** Expanded: `children` show under the line. Undefined: it doesn't expand. */
@@ -80,10 +84,15 @@ export function Row({
             {m}
           </span>
         ))}
+        {sub ? (
+          <span class="k-row-sub m-meta" data-row-sub>
+            {sub}
+          </span>
+        ) : null}
     </>
   );
   return (
-    <div id={id} class={`k-row is-${kind}`} data-kit="row" data-open={open || undefined} data-bold={bold || undefined} inert={inert} {...data}>
+    <div id={id} class={`k-row is-${kind}`} data-kit="row" data-sub={sub ? "" : undefined} data-open={open || undefined} data-bold={bold || undefined} inert={inert} {...data}>
       {href !== undefined ? (
         <a {...lineAttrs} href={href} class="k-row-line" aria-current={kind === "selected" ? "page" : undefined} onClick={onClick}>
           {line}

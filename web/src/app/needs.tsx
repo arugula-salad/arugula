@@ -42,6 +42,7 @@ import { act, kindOf, readableCommand, reasonOf, whatItDoes } from "../shell/fle
 import { pointOf } from "../shell/ui/point-choices";
 import type { PanelTarget } from "../shared/kit/panel-key";
 import { permissionTarget } from "../shell/ui/answer-card";
+import { ChevronIcon } from "../shared/ui/icons";
 import { answerItem, forTeammate, markItem, memberName, reloadInbox } from "../platform/inbox";
 import { names } from "../platform/links";
 import { go, pathOf } from "../platform/router";
@@ -263,6 +264,9 @@ function placeOf(i: InboxItem, fleet: Fleet | null): string {
   return i.subject.type === "room" ? "" : (i.from.name ?? "");
 }
 
+/** How the cloud starts an approval's or a to-do's why line. */
+const WHY = "Why: ";
+
 /** An item that is the reader's to decide: amber, and answered here. */
 const decides = (i: InboxItem) => i.group === "decide" && !ALERTS.has(i.kind);
 
@@ -273,6 +277,8 @@ function needOf(i: InboxItem, me: string | null | undefined, fleet: Fleet | null
   const lines = i.lines?.length ? i.lines : ask?.kind === "permission" ? [permissionTarget(ask)] : ask?.questions?.[0]?.question && ask.questions[0].question !== i.title ? [ask.questions[0].question] : i.snippet ? [i.snippet] : [];
   // A to-do's how is its last line with newlines in it (#1467): the well's.
   const how = i.kind === "todo" ? lines.find((l) => l.includes("\n")) : undefined;
+  // An approval's or a to-do's `Why: …` line is its why (Arugula #2226): drawn under its label.
+  const why = i.kind === "todo" || KIND[i.kind] === "approval" ? lines.find((l) => l.startsWith(WHY)) : undefined;
   return {
     kind: KIND[i.kind] ?? i.kind,
     title: i.title,
@@ -280,7 +286,8 @@ function needOf(i: InboxItem, me: string | null | undefined, fleet: Fleet | null
     // What isn't a decision (a mention, a review, an alert) is no one's ask: neutral.
     for: forTeammate(i, me) ? memberName(i.for!) : decides(i) ? "you" : "",
     subject: { kind: i.subject.type, id: placeOf(i, fleet), url: i.subject.url },
-    lines: lines.filter((l) => l !== how),
+    lines: lines.filter((l) => l !== how && l !== why),
+    why: why?.slice(WHY.length).trim() || undefined,
     answer: a ? { via: i.kind === "todo" ? "todo" : "card", options: a.options, typed: a.typed } : undefined,
     escalated: i.escalated,
     how,
@@ -342,6 +349,16 @@ export function whereOf(i: InboxItem): string {
   return url;
 }
 
+/** Open's words, where whereOf goes (Arugula #2226): so it reads as a way there, not an answer. */
+function goWords(i: InboxItem): string {
+  const { board, machine, pane, room, seq } = i.subject;
+  if (i.kind === "board_ask" && board) return "Open on its board";
+  if (i.kind === "for_you" && i.subject.tab) return "Open its tab";
+  if ((i.subject.type === "pane" || i.kind === "todo") && machine && pane) return "Open its pane";
+  if ((i.kind === "approval" || i.kind === "todo") && room && seq !== undefined) return "Open in chat";
+  return "Open";
+}
+
 /** Whether a row offers Open: every row with a source (Arugula #1654), answered here or not. */
 export const opens = (i: InboxItem) => !!whereOf(i);
 
@@ -369,6 +386,8 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
   const [gone, setGone] = useState<ReadonlyMap<string, number>>(new Map());
   // A board ask's row, as its board reads it (by the ask's id): its why and recommendation (#1580).
   const [asked, setAsked] = useState<ReadonlyMap<string, BoardRow>>(new Map());
+  // Each read board's title, by its id: who a closed ask is from (Arugula #2226).
+  const [boardTitles, setBoardTitles] = useState<ReadonlyMap<string, string>>(new Map());
   const reading = useRef(new Set<string>());
   const leaving = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => () => leaving.current.forEach(clearTimeout), []);
@@ -534,7 +553,10 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     for (const b of new Set(unread.map((i) => i.subject.board!))) {
       for (const i of unread) if (i.subject.board === b) reading.current.add(i.id);
       boards.get(b).then(
-        (v) => setAsked((m) => new Map([...m, ...v.zones.flatMap((z) => z.rows.flatMap((r) => (r.ask ? [[r.ask.id, r] as const] : [])))])),
+        (v) => {
+          setAsked((m) => new Map([...m, ...v.zones.flatMap((z) => z.rows.flatMap((r) => (r.ask ? [[r.ask.id, r] as const] : [])))]));
+          setBoardTitles((m) => new Map(m).set(b, v.board.title));
+        },
         () => {},
       );
     }
@@ -559,13 +581,16 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     const ref = refOf?.(i);
     const base: Need = ref ? { ...said, subject: { kind: said.subject?.kind ?? i.subject.type, id: ref, url: said.subject?.url } } : said;
     const ask = r?.ask && askNeed(r.ask, r.live?.number, Date.now());
-    const drawn = ask ? { ...base, subject: ask.subject ?? base.subject, lines: ask.lines, why: ask.why, answer: a ? ask.answer : undefined } : base;
+    // Who it's from: a board ask's board and the agent that asked, else the item's sender.
+    const source = r?.ask ? [boardTitles.get(i.subject.board ?? ""), r.ask.asked_by].filter(Boolean).join(" · ") : i.from.name;
+    const drawn = ask ? { ...base, subject: ask.subject ?? base.subject, lines: ask.lines, why: ask.why, answer: a ? ask.answer : undefined, source } : { ...base, source };
     // What waits in a tab here says which one (Lift 9).
     const tab = tabOf?.(i);
     // A guided session's card says its summary and rows in its body, and
     // answers there: no lines above it, and no kind's default answers.
-    const need = guided ? { ...drawn, kind: "findings", lines: [] } : tab ? { ...drawn, kind: `tab ${tab.n}` } : drawn;
+    const need = guided ? { ...drawn, kind: "findings", lines: [], why: undefined } : tab ? { ...drawn, kind: `tab ${tab.n}` } : drawn;
     const from = i.from.name ?? i.from.agent;
+    const review = !tab && reviews(i) && api.openForge;
     return (
       <NeedRow
         key={i.id}
@@ -590,29 +615,26 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
         children={guided ? <GuidedCardBody c={guided} state="open" mine={!forTeammate(i, me)} answer={(choice, file) => fileGuided(i, choice, file)} /> : undefined}
         data-inbox-kind={i.kind}
         extra={
-          guided
-            ? undefined
-            : extra
-            ? extra(i, !!a)
-            : !tab && reviews(i) && api.openForge
-              ? (
-                // Arugula #1789: a PR to review, reviewed here; GitHub's page beside it.
-                <>
-                  <Button keys={keyed ? "↵" : undefined} onClick={() => goTo(i)} data-need-review={i.id}>
-                    Review
-                  </Button>
-                  <a class="k-button is-plain" href={i.subject.url} target="_blank" rel="noopener" data-need-github={i.id}>
-                    On GitHub
-                  </a>
-                </>
-              )
-              : tab || opens(i)
-                ? (
-                  <Button keys={keyed ? "↵" : undefined} onClick={() => goTo(i)}>
-                    Open
-                  </Button>
-                )
-                : undefined
+          guided ? undefined : extra ? (
+            extra(i, !!a)
+          ) : review ? (
+            // Arugula #1789: a PR to review, reviewed here; GitHub's page beside it.
+            <Button keys={keyed ? "↵" : undefined} onClick={() => goTo(i)} data-need-review={i.id}>
+              Review
+            </Button>
+          ) : undefined
+        }
+        go={
+          guided || extra ? undefined : review ? (
+            <a class="link" href={i.subject.url} target="_blank" rel="noopener" data-need-github={i.id}>
+              On GitHub <ChevronIcon dir="right" />
+            </a>
+          ) : tab || opens(i) ? (
+            // Where it leads, not an answer (Arugula #2226): a link apart from them.
+            <button type="button" class="link" aria-keyshortcuts={keyed ? "↵" : undefined} onClick={() => goTo(i)} data-need-open>
+              {tab ? "Open its tab" : goWords(i)} <ChevronIcon dir="right" />
+            </button>
+          ) : undefined
         }
       />
     );
