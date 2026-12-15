@@ -10,6 +10,7 @@ import { useState } from "preact/hooks";
 import { paneIds, tabLabel, type Client } from "../client";
 import { EXPIRE_TITLE, gateKey } from "../../shared/proto";
 import { useSubscribe } from "../../shared/ui/hooks";
+import { useBackdropClose } from "../../shared/ui/modal";
 import { AttentionBadge } from "./attention";
 import { HostCrumb, HostSection } from "./hosts";
 import { hasBoards, hasChat, openBoards, openChat, openRoom } from "./place-links";
@@ -103,6 +104,8 @@ function PhoneSheet({ client, close }: { client: Client; close: () => void }) {
   const state = client.state!;
   // The sheet is mounted fresh each time it opens, so it always lands on Here.
   const [tab, setTab] = useState<(typeof TABS)[number][0]>("here");
+  // A drag that starts in the sheet and ends above it keeps it open (Arugula #2184).
+  const backdrop = useBackdropClose(close, (t) => !t.closest(".sheet"));
   const active = client.active();
   // Other sessions fold to a line each, so the one in use (and what's
   // below it) isn't pushed off the screen; a tap opens one.
@@ -157,7 +160,7 @@ function PhoneSheet({ client, close }: { client: Client; close: () => void }) {
   const closeTab =
     client.tab !== null && (client.tabMachine(client.tab) || paneIds(client.tabView(client.tab)!).length > 1);
   return (
-    <div class="sheet-backdrop" onClick={close}>
+    <div class="sheet-backdrop" {...backdrop}>
       <nav class="sheet" onClick={(e) => e.stopPropagation()}>
         <div class="sheet-panel" role="tabpanel" id={`sheet-panel-${tab}`} aria-labelledby={`sheet-tab-${tab}`} data-sheet-panel={tab}>
           {tab === "here" && (

@@ -37,7 +37,7 @@ async function open(page: Page, width: number, height = 800) {
   await page.setViewportSize({ width, height });
   await page.route("**/dialogs.html", (r) => r.fulfill({ contentType: "text/html", body }));
   await page.goto("/dialogs.html");
-  await expect(page.locator("[data-open]")).toHaveCount(5);
+  await expect(page.locator("[data-open]")).toHaveCount(6);
 }
 
 const escapes = (page: Page) => page.evaluate(() => (window as unknown as { escapes: number }).escapes);
@@ -83,6 +83,39 @@ test("modal: a click on the backdrop closes it, and the buttons come in order", 
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('[data-open="modal"]')).toBeFocused();
 });
+
+// A press inside that comes up outside (a slider dragged past the edge) is
+// no click outside, nor is one outside that comes up inside; a press and a
+// release outside are (Arugula #2184). The Modal, and the kit's Sheet, Look's.
+for (const [kind, root] of [
+  ["modal", ".prompt[role=dialog]"],
+  ["look", "[data-kit=sheet]"],
+] as const) {
+  test(`${kind}: a slider dragged past its edge keeps it open, a click outside closes it`, async ({ page }) => {
+    await open(page, 1000);
+    await page.locator(`[data-open="${kind}"]`).click();
+    const dialog = page.locator(root);
+    const slider = dialog.locator("[data-slider]");
+    const s = (await slider.boundingBox())!;
+    const d = (await dialog.boundingBox())!;
+    const y = s.y + s.height / 2;
+    await page.mouse.move(s.x + s.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(d.x + d.width + 60, y, { steps: 8 });
+    await page.mouse.up();
+    await expect(slider).toHaveValue("100");
+    await expect(dialog).toBeVisible();
+    // The other way: pressed on the backdrop, let go on the dialog.
+    await page.mouse.move(d.x + d.width + 60, y);
+    await page.mouse.down();
+    await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await expect(dialog).toBeVisible();
+    // An ordinary click outside still closes it.
+    await page.mouse.click(d.x + d.width + 60, y);
+    await expect(dialog).toHaveCount(0);
+  });
+}
 
 test("the backdrop is one colour: 40% black under a dialog and a sheet", async ({ page }) => {
   await open(page, 1000);

@@ -200,6 +200,34 @@ export function useModal(
   }, [open]);
 }
 
+/** A backdrop's handlers: a click on it closes its dialog only when the
+ * press went down and came up outside the dialog. A drag that starts
+ * inside (a slider pulled past the edge, text selected out of it) or ends
+ * inside is a click on the backdrop, their common ancestor, and that one
+ * keeps it open (Arugula #2184). `off` says whether a target is outside: by
+ * default, the backdrop itself. */
+export function useBackdropClose(
+  close: (() => void) | undefined,
+  off: (target: Element, backdrop: Element) => boolean = (t, b) => t === b,
+) {
+  const down = useRef(false);
+  const up = useRef(false);
+  return {
+    onPointerDown: (e: PointerEvent) => {
+      down.current = off(e.target as Element, e.currentTarget as Element);
+      up.current = false;
+    },
+    onPointerUp: (e: PointerEvent) => {
+      up.current = off(e.target as Element, e.currentTarget as Element);
+    },
+    onClick: () => {
+      const outside = down.current && up.current;
+      down.current = up.current = false;
+      if (outside) close?.();
+    },
+  };
+}
+
 /** The corner ×: a plain button, never a form's default one (Enter in a
  * field would press it). Pinned where it can always be seen: Modal's, and the
  * dialogs drawn by hand (Permission rules, Developer settings, Usage and
@@ -269,6 +297,7 @@ export function Modal({
 }) {
   const ref = useRef<HTMLElement>(null);
   useModal(ref, close, true, covers, returnFocus);
+  const backdrop = useBackdropClose(backdropClose ? close : undefined);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || label) return;
@@ -282,7 +311,7 @@ export function Modal({
   const Root = (onSubmit ? "form" : "div") as "div";
   const classes = bare ? cls : cls ? `prompt control-prompt ${cls}` : "prompt control-prompt";
   return (
-    <div class={backdropClass ? `prompt-backdrop ${backdropClass}` : "prompt-backdrop"} {...backdropProps} onClick={(e) => backdropClose && e.target === e.currentTarget && close?.()}>
+    <div class={backdropClass ? `prompt-backdrop ${backdropClass}` : "prompt-backdrop"} {...backdropProps} {...backdrop}>
       <Root
         ref={ref as { current: HTMLDivElement | null }}
         class={classes}

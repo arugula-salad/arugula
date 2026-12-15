@@ -5,7 +5,7 @@
 
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
-import { useModal } from "../ui/modal";
+import { useBackdropClose, useModal } from "../ui/modal";
 import { usePhone } from "../ui/hooks";
 import { Surface } from "./surface";
 import "./kit.css";
@@ -22,13 +22,15 @@ export function Sheet({ title, titled = true, side = false, returnFocus, onClose
   // On a phone it fits a short screen (landscape) and scrolls inside (Arugula #1550).
   const phone = usePhone();
   useModal(box, onClose, true, undefined, returnFocus);
+  // A slider dragged past its edge (Look's) keeps it open (Arugula #2184).
+  const backdrop = useBackdropClose(onClose, (t) => !t.closest(".k-sheet"));
   // Into its first control, unless one asks for the focus.
   useLayoutEffect(() => {
     const el = box.current;
     if (el && document.activeElement === el) el.querySelector<HTMLElement>(FOCUSABLE)?.focus();
   }, []);
   return (
-    <div class={side ? "k-sheet-back is-side" : "k-sheet-back"} onClick={(e) => !(e.target as HTMLElement).closest(".k-sheet") && onClose()}>
+    <div class={side ? "k-sheet-back is-side" : "k-sheet-back"} {...backdrop}>
       <div ref={box} role="dialog" aria-modal="true" aria-label={title}>
         <Surface kind="overlay" class={side ? "k-sheet is-side" : "k-sheet"} data-kit="sheet" data-sheet-side={side ? "" : undefined} data-phone={phone ? "" : undefined}>
           {titled && <h2 class="k-sheet-title">{title}</h2>}
