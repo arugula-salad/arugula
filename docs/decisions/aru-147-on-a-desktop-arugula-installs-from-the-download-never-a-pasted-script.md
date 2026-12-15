@@ -11,7 +11,7 @@ question: "Add a machine, the README and the site gave `curl -fsSL https://arugu
 options:
   - id: "a"
     label: "The download button, with Homebrew second; no pasted script where a download works"
-    how: "On macOS and Windows, Add a machine and the README lead with the app's download (the site's links), with Homebrew as a secondary link. The install script stays only for a machine without a screen, which has no download button."
+    how: "On macOS and Windows, Add a machine and the README lead with the app's download (the site's links), with Homebrew as a secondary link. The install script is only for a machine without a screen, which has no download button, labelled as the server route."
     tradeoff: "A download is more clicks than a pasted line, and the Windows installer isn't signed yet, so SmartScreen asks once."
   - id: "b"
     label: "Keep the pasted command, with the download beside it"
@@ -49,13 +49,16 @@ notarized, and every download has a SHA-256 and a minisign signature.
   download, the same links as arugula.io's button, with Homebrew as a
   secondary link. Neither shows a pasted install command for a desktop.
 - **A machine without a screen** (a Linux server, a cloud box) has no download
-  button. It keeps the install script until Aaron decides what it gets
-  instead (#2280); Add a machine keeps that line in one constant,
-  `SERVER_INSTALL`, so it can change alone.
+  button, and that's where the install script is the route:
+  `curl -fsSL https://arugula.io/install.sh | sh`, labelled as the server
+  route, with no download-then-run step. Aaron: "the curl command is fine for
+  cases where it's not a desktop. That specific case is where we would use a
+  curl command." Add a machine keeps it in one constant, `SERVER_INSTALL`.
 - **arugula.io's** download section is the site's, in arugula-salad/site.
 
 Not yet known: which security tool raised the alert, and on which OS
 version.
 
 Where: `web/src/shell/trust/machines.tsx` (`AddMachine`), README.md's Install.
-From: Arugula #2280, and the call on 2026-12-14 (staff room seq 1159–1161).
+From: Arugula #2280, and Aaron on calls on 2026-12-14 (staff room seq 1159–1161;
+the server route, seq 1164–1165).
