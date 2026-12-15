@@ -628,6 +628,8 @@ struct UnsaidIn {
     threads: std::collections::BTreeMap<i64, bool>,
     /// A reply sent down to be said, by its seq: its thread.
     saying: HashMap<i64, i64>,
+    /// Every reply sent down, by its seq: each goes once (Arugula #2290).
+    sent: std::collections::BTreeSet<i64>,
     /// The threads with a reply the talker didn't say.
     missed: std::collections::BTreeSet<i64>,
 }
@@ -642,11 +644,18 @@ impl Unsaid {
         self.lock().threads.entry(thread).or_insert(false);
     }
 
-    /// The reply at `seq`, in `thread`, went down to be said.
-    fn relayed(&self, thread: i64, seq: i64) {
+    /// The reply at `seq`, in `thread`, goes down to be said: false when
+    /// it went already. A call's hand-offs can share one thread (a staff
+    /// room's call), so two watches may read the same reply (Arugula #2290:
+    /// Dec 14's "Good timing" said twice): the first to read it says it.
+    fn relayed(&self, thread: i64, seq: i64) -> bool {
         let mut u = self.lock();
+        if !u.sent.insert(seq) {
+            return false;
+        }
         u.threads.entry(thread).or_insert(false);
         u.saying.insert(seq, thread);
+        true
     }
 
     /// The talker said, or didn't say, the reply at `seq`.
@@ -664,7 +673,7 @@ impl Unsaid {
     /// kept: the talker's gone.
     fn take(&self) -> Vec<i64> {
         let mut u = self.lock();
-        let UnsaidIn { threads, saying, missed } = std::mem::take(&mut *u);
+        let UnsaidIn { threads, saying, missed, .. } = std::mem::take(&mut *u);
         let saying: std::collections::BTreeSet<i64> = saying.into_values().collect();
         threads
             .into_iter()
@@ -1249,8 +1258,12 @@ async fn run(
                                 let Some(_watch) = Watch::start(&threads, thread) else { return };
                                 let mut after = seq;
                                 while let Some((text, at)) = t.reply(&app, thread, after).await {
+                                    // Another watch's already: read on (#2290).
+                                    if !unsaid.relayed(thread, at) {
+                                        after = at;
+                                        continue;
+                                    }
                                     // The talker says whether it said it (`talker.said`).
-                                    unsaid.relayed(thread, at);
                                     let _ = back.send((0, Err(json!({ "type": "talker.say", "text": text, "seq": at }))));
                                     if !Watch::answered(&threads, thread) {
                                         break;
@@ -2218,6 +2231,24 @@ mod tests {
         u.said(99, false); // none of its
         assert_eq!(u.take(), [50, 60, 70, 80]);
         assert!(u.take().is_empty(), "told once");
+    }
+
+    /// Aaron's call of Dec 14 (Arugula #2290): hand-off 1164's watch, still
+    /// reading on for what was added to it (1165), and hand-off 1171's both
+    /// read the session's reply at 1172 in the call's one thread. It goes
+    /// down once, as the first watch's.
+    #[test]
+    fn a_reply_two_watches_read_goes_down_once() {
+        let u = Unsaid::default();
+        u.handed(1164);
+        assert!(u.relayed(1164, 1166));
+        u.said(1166, true);
+        u.handed(1171);
+        assert!(u.relayed(1171, 1172), "the first watch to read it says it");
+        assert!(!u.relayed(1164, 1172), "the other's: never again");
+        u.said(1172, true);
+        assert!(!u.relayed(1171, 1172), "nor after it was said");
+        assert!(u.take().is_empty(), "both heard");
     }
 
     /// The worker's `talker.said` is read as it's written.

@@ -373,6 +373,9 @@ TONE_LEVEL = 0.12
 TONE_DELAY_S = 0.6
 # The leave chime may take this long before it disconnects anyway.
 TONE_WAIT_S = 1.0
+# Each piece of speech fades in and out over this long (#2290): Kokoro's
+# start or end on a step thumps.
+FADE_S = 0.01
 
 # One thread for the Apple GPU: Whisper and Kokoro (both MLX) take turns
 # on it, never at once. On a CPU, Kokoro's lines are made on it one at a
@@ -509,6 +512,7 @@ class Eou:
         self.failed = False
         self.slow = False  # a guess timed out, said once
         self.loading = None  # its `load`, once the worker has begun it
+        self.begun = None  # whether its packages are in, once `begin` tried
         self.pool = ThreadPoolExecutor(1, thread_name_prefix="eou")
 
     def fail(self, what, e):
@@ -519,13 +523,17 @@ class Eou:
 
     def begin(self):
         """Its packages, on the main thread: livekit-agents registers a
-        plugin as it's imported, only there."""
+        plugin as it's imported, only there. Once: whether they're in."""
+        if self.begun is not None:
+            return self.begun
+        self.begun = False
         try:
             import warnings
 
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", DeprecationWarning)
                 import livekit.plugins.turn_detector  # noqa: F401
+            self.begun = True
             return True
         except Exception as e:
             self.fail("isn't installed", e)
@@ -1901,6 +1909,17 @@ def text_only(name, machine, why):
 # ---- the talker ----
 
 
+def faded(pcm, rate, s=None):
+    """16-bit `pcm` ramped up from silence over its first `s` and down to
+    it over its last (`FADE_S`), so a piece of speech never starts or stops
+    on a step: the call's first audio thumped (#2290)."""
+    n = min(int(rate * (FADE_S if s is None else s)), len(pcm) // 4)
+    if n <= 0:
+        return pcm
+    k = 2 * n
+    return ramp(pcm[:k], 0.0, 1.0) + pcm[k:-k] + ramp(pcm[-k:], 1.0, 0.0)
+
+
 def ramp(chunk, a, b):
     """16-bit `chunk` with its gain going from `a` to `b` across it, so a
     duck doesn't click."""
@@ -2254,6 +2273,7 @@ class Talker:
         self.turn_n = None
         self.asks = []
         self.waiting = []
+        self.relaying = set()  # the seqs of the session's replies sent down: each said once (#2290)
         # Asked to hang up (#2230): what takes it off the call (the
         # worker's, `on_leave(end)`), and its leaving once it's begun.
         self.on_leave = None
@@ -2942,7 +2962,8 @@ class Talker:
 
         async def make():
             while (s := await queue.get()) is not None:
-                await made.put((s, await self.speaker.pcm(s)))
+                speaker = self.speaker
+                await made.put((s, faded(await speaker.pcm(s), speaker.rate)))
                 if getattr(self.speaker, "failed", None):
                     await self.cannot_speak(self.speaker.failed)
             await made.put(None)
@@ -3039,7 +3060,14 @@ class Talker:
         """The session's reply at `seq` (`talker.say`), said at a gap as
         `later` has it; then the daemon is told whether it was
         (`talker.said`), so a thread whose answer the call never heard says
-        so after (#2271)."""
+        so after (#2271). A seq sent down again (two watches reading one
+        thread, Dec 14's "Good timing" said twice in one line, #2290) is
+        dropped, the daemon told nothing more of it."""
+        if seq is not None:
+            if seq in self.relaying:
+                log("a reply sent down again: said once")
+                return
+            self.relaying.add(seq)
         said = False
         try:
             said = bool(await self.later(text, **later))
@@ -3714,6 +3742,7 @@ def _tests():
     _no_model_tests()
     _handed_out_tests()
     _relayed_tests()
+    _fade_tests()
     _voice_tests()
     _text_only_tests()
     _turn_tests()
@@ -5309,7 +5338,48 @@ def _relayed_tests():
         await t.relayed("Done.", poll=0)
         assert [m.get("type") for m in said] == ["item"], said
 
+    async def twice():
+        # Aaron's call of Dec 14 (#2290): one hand-off (staff seq 1171), and
+        # its answer (seq 1172) sent down twice, by its own watch and by an
+        # earlier hand-off's still reading the call's thread. Both came
+        # while Chief was answering, and the gap's catch-up said the reply
+        # twice in one line. Said once, and the daemon told once.
+        said, clock = [], [0.0]
+        speaker = FakeSpeaker()
+        t = Talker({"name": "Chief", "character": "chr_1", "owner": "acc_a"}, FakeLlm(), speaker, said.append, now=lambda: clock[0])
+        reply = "Good timing: your run is the proof the onboarding board is waiting on. Four things to know before you start."
+        t.talking.add("acc_a")
+        both = [asyncio.ensure_future(t.relayed(reply, 1172, poll=0.01)) for _ in range(2)]
+        await asyncio.sleep(0.03)
+        t.talking.clear()
+        clock[0] += GAP_S
+        await asyncio.gather(*both)
+        lines = [m["item"]["text"] for m in said if m.get("type") == "item"]
+        assert lines == [reply], lines
+        assert [m for m in said if m.get("type") == "talker.said"] == [{"type": "talker.said", "seq": 1172, "said": True}], said
+        # Sent down again after it was said (a resend): not said again.
+        said.clear()
+        clock[0] += GAP_S
+        await t.relayed(reply, 1172, poll=0)
+        assert said == [], said
+
     asyncio.run(run())
+    asyncio.run(twice())
+
+
+def _fade_tests():
+    """Each piece of speech starts and ends at silence (#2290: the call's
+    first audio thumped), whatever its edges were."""
+    rate = 24000
+    step = struct.pack("<h", 20000) * (rate // 10)  # a step to full level, held
+    out = faded(step, rate)
+    x = struct.unpack(f"<{len(out) // 2}h", out)
+    n = int(rate * FADE_S)
+    assert len(out) == len(step), "nothing added or cut"
+    assert abs(x[0]) < 100 and abs(x[-1]) < 100 * 2, (x[0], x[-1])
+    assert all(abs(x[i + 1] - x[i]) <= 20000 / n + 2 for i in range(n)), "a ramp in, no step"
+    assert x[len(x) // 2] == 20000, "the middle as it was"
+    assert faded(b"", rate) == b"" and len(faded(b"\x10\x00" * 3, rate)) == 6, "short: as it was"
 
 
 # Lines from Aaron's call of Dec 9 (#2059), as Whisper wrote them.

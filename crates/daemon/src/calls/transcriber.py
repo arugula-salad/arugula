@@ -812,7 +812,11 @@ class Transcriber:
             # The turn model (#2068) loads as the first talker comes on,
             # never for a call with none (it's ~400 MB), and nothing waits
             # for it: a turn before it's ready, or with none, is
-            # `dangling`'s alone. Later talkers on the call share it.
+            # `dangling`'s alone. Later talkers on the call share it. Its
+            # packages are imported here, before the talker's track is up:
+            # on the event loop, so its chime and first words never wait on
+            # them (#2290).
+            self.eou.begin()
             self.eou.loading = asyncio.ensure_future(self.eou.load())
         t.eou = self.eou
         t.on_leave = lambda end: self.quiet(left=True, end=end)
