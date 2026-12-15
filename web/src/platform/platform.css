@@ -23,7 +23,7 @@
 html[data-place] .platform {
   background: radial-gradient(70% 60% at 0 0, color-mix(in srgb, var(--place) 7%, transparent), transparent), radial-gradient(60% 50% at 100% 0, color-mix(in srgb, var(--joy-3) 5%, transparent), transparent), var(--section);
 }
-html[data-place] .platform :is(.k-rail, .k-top) { background: none; }
+html[data-place] .platform :is(.k-rail:not([data-rail-tint]), .k-top) { background: none; }
 html[data-place] :is(.ov-title, .board-desk-name, .chat-head, .doc-head) {
   padding: 14px 16px;
   border-radius: var(--radius);
