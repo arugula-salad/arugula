@@ -61,13 +61,8 @@ function Dot({ account, machine, live }: { account?: string; machine?: string; l
   useSubscribe((fn) => presence.subscribe(fn));
   useSubscribe((fn) => agentsLive.subscribe(fn));
   const room = live?.room;
-  // Each message that mounts asks again soon: a new one may say it's done.
-  useEffect(() => {
-    if (!room) return;
-    const stop = agentsLive.watch(room);
-    agentsLive.soon(room);
-    return stop;
-  }, [room]);
+  // Read while drawn, and again on its machine's changes (./agents-live).
+  useEffect(() => (room && machine ? agentsLive.watch(room, machine) : undefined), [room, machine]);
   const up = machine ? presence.machine(machine) : false;
   const now = live && up ? agentsLive.of(live.room, live.agent) : null;
   if (now === "working" || now === "idle" || now === "needs_you")

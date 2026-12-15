@@ -1957,7 +1957,7 @@ export type ChatLevel = { level: NotifyLevel | null, };
  * behind, or missed more events than control keeps) gets `resync`: reload
  * the rooms.
  */
-export type ChatLive = { "type": "hello", stream: string, } | { "type": "message", room: string, seq: number, } | { "type": "pinned", room: string, } | { "type": "changed", room: string, seq: number, } | { "type": "reacted", room: string, seq: number, } | { "type": "reply", room: string, parent: number, seq: number, } | { "type": "threadread", room: string, parent: number, seq: number, } | { "type": "room", room: string, } | { "type": "read", room: string, seq: number, } | { "type": "object", room: string, target: string, } | { "type": "session", room: string, ses: string, } | { "type": "typing", room: string, account: string, name: string, } | { "type": "sidebar", } | { "type": "pins", } | { "type": "saved", } | { "type": "github", room: string, seq: number, github: ChatToGithub, } | { "type": "inbox", count: number, by_project: { [key in string]: number }, changed: Array<string>, } | { "type": "layout", place: string, rev: number, } | { "type": "guided", room: string, id: string, rev: number, } | { "type": "resync", };
+export type ChatLive = { "type": "hello", stream: string, } | { "type": "message", room: string, seq: number, } | { "type": "pinned", room: string, } | { "type": "changed", room: string, seq: number, } | { "type": "reacted", room: string, seq: number, } | { "type": "reply", room: string, parent: number, seq: number, } | { "type": "threadread", room: string, parent: number, seq: number, } | { "type": "room", room: string, } | { "type": "read", room: string, seq: number, } | { "type": "object", room: string, target: string, } | { "type": "session", room: string, ses: string, } | { "type": "typing", room: string, account: string, name: string, } | { "type": "sidebar", } | { "type": "pins", } | { "type": "saved", } | { "type": "github", room: string, seq: number, github: ChatToGithub, } | { "type": "inbox", count: number, by_project: { [key in string]: number }, changed: Array<string>, } | { "type": "layout", place: string, rev: number, } | { "type": "guided", room: string, id: string, rev: number, } | { "type": "agents", machine: string, at: number, } | { "type": "resync", };
 
 /**
  * How far a [`ChatMentionStatus`] has got.
@@ -2163,7 +2163,19 @@ export type ChatOpen = { stream: string, room: string | null, more?: Array<strin
  * The thread open beside the room (#106), by its first message's
  * number: replies in it aren't pushed for.
  */
-thread?: number, };
+thread?: number, 
+/**
+ * The agents whose dots the page shows, by room and machine (Arugula
+ * #2185): the stream hears [`ChatLive::Agents`] for those machines.
+ * Control keeps a pair only when the machine's agents posted in the
+ * room lately; at most [`OPEN_AGENTS_MAX`].
+ */
+agents?: Array<ChatOpenAgent>, };
+
+/**
+ * A machine whose agents' dots a page shows in a room ([`ChatOpen::agents`]).
+ */
+export type ChatOpenAgent = { room: string, machine: string, };
 
 /**
  * `POST /api/chat/targets`: the thread about a pane or a session, or an

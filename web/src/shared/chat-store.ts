@@ -18,6 +18,7 @@ import type {
   ChatLive,
   ChatMessage,
   ChatMessages,
+  ChatOpenAgent,
   ChatPaneRef,
   ChatPerson,
   ChatPin,
@@ -498,7 +499,20 @@ export class ChatStore {
     };
   }
 
+  /** Hear every event the stream sends, after the store has (Arugula
+   * #2185: a room's agents read again on `agents`). */
+  private liveHeard = new Set<(ev: ChatLive) => void>();
+  onLive(fn: (ev: ChatLive) => void): () => void {
+    this.liveHeard.add(fn);
+    return () => void this.liveHeard.delete(fn);
+  }
+
   private heard(ev: ChatLive, lastId = "") {
+    this.heardBy(ev, lastId);
+    for (const fn of [...this.liveHeard]) fn(ev);
+  }
+
+  private heardBy(ev: ChatLive, lastId: string) {
     switch (ev.type) {
       case "hello":
         this.stream = ev.stream;
@@ -596,6 +610,9 @@ export class ChatStore {
         this.catchUp(true);
         this.emit();
         return;
+      case "agents":
+        // Its dots read the room again (./chat/agents-live, `onLive`).
+        return;
     }
   }
 
@@ -622,6 +639,14 @@ export class ChatStore {
     if ((this.kept.get(by) ?? null) === room) return;
     if (room === null) this.kept.delete(by);
     else this.kept.set(by, room);
+    this.tellOpen();
+  }
+
+  /** The machines whose agents' dots the page draws, by room (Arugula
+   * #2185): the stream hears their changes (`agents`). */
+  private agentsShown: ChatOpenAgent[] = [];
+  showAgents(pairs: ChatOpenAgent[]) {
+    this.agentsShown = pairs;
     this.tellOpen();
   }
 
@@ -653,11 +678,12 @@ export class ChatStore {
     const kept = visible ? [...new Set(this.kept.values())].filter((r) => !rooms.includes(r)) : [];
     // The thread is the first room's (the one a page shows first).
     const thread = rooms.length ? this.openThread : null;
-    const key = `${rooms.join(" ")}|${thread ?? ""}|${kept.join(" ")}`;
+    const agents = visible ? this.agentsShown : [];
+    const key = `${rooms.join(" ")}|${thread ?? ""}|${kept.join(" ")}|${agents.map((a) => `${a.room}/${a.machine}`).join(" ")}`;
     if (!force && key === this.told) return;
     this.told = key;
     this.telling = true;
-    void call("POST", "/api/chat/live/open", { stream: this.stream, room: rooms[0] ?? null, more: [...rooms.slice(1), ...kept], ...(thread !== null ? { thread } : {}) })
+    void call("POST", "/api/chat/live/open", { stream: this.stream, room: rooms[0] ?? null, more: [...rooms.slice(1), ...kept], ...(thread !== null ? { thread } : {}), ...(agents.length ? { agents } : {}) })
       .catch(() => {})
       .finally(() => {
         this.telling = false;

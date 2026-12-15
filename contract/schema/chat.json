@@ -984,6 +984,22 @@
       ],
       "type": "object"
     },
+    "ChatAgentsLiveQuery": {
+      "description": "[`chat_room_agents_live`]'s query.",
+      "properties": {
+        "since": {
+          "default": null,
+          "description": "No answer worked out before this (ms): [`ChatLive::Agents`]' `at`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "ChatBeat": {
       "description": "`POST /api/chat/presence`: a page's heartbeat, every 15 s while it's\nopen, and the answer is what it shows. `idle`: the page hasn't been\nused for 10 minutes. `gone`: it's closing (sent as a beacon), so the\nperson shows offline now rather than when the beat goes stale. `mode`\nsets their choice (absent: leave it). `machines`: whose online state\nthe page wants too (the machines its messages' agents are on).",
       "properties": {
@@ -1864,6 +1880,29 @@
           "type": "object"
         },
         {
+          "description": "What `machine`'s agents are doing changed (Arugula #2185): its\ndaemon reported an agent block's state, a pane's asks or a chat\nturn at `at` (ms). Read [`chat_room_agents_live`] again, with\n`since` = `at`, for each room whose dots show it. Sent only to the\nstreams whose page said it shows that machine's dots\n([`ChatOpen::agents`]), in a room they see.",
+          "properties": {
+            "at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "machine": {
+              "type": "string"
+            },
+            "type": {
+              "const": "agents",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "machine",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "type": {
               "const": "resync",
@@ -2376,6 +2415,16 @@
     "ChatOpen": {
       "description": "`POST /api/chat/live/open`: the room a page's stream has open (`None`:\nnone, or the page is hidden). Nobody is pushed for a room they have\nopen. A page with several chat blocks (#123) has several: `room` is the\nfirst and `more` the rest.",
       "properties": {
+        "agents": {
+          "description": "The agents whose dots the page shows, by room and machine (Arugula\n#2185): the stream hears [`ChatLive::Agents`] for those machines.\nControl keeps a pair only when the machine's agents posted in the\nroom lately; at most [`OPEN_AGENTS_MAX`].",
+          "items": {
+            "$ref": "#/$defs/ChatOpenAgent"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "more": {
           "items": {
             "type": "string"
@@ -2405,6 +2454,22 @@
       },
       "required": [
         "stream"
+      ],
+      "type": "object"
+    },
+    "ChatOpenAgent": {
+      "description": "A machine whose agents' dots a page shows in a room ([`ChatOpen::agents`]).",
+      "properties": {
+        "machine": {
+          "type": "string"
+        },
+        "room": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "room",
+        "machine"
       ],
       "type": "object"
     },

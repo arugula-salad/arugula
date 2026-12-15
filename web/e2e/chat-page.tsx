@@ -20,7 +20,7 @@ import { platformApi } from "../src/platform/api";
 import { PlatformPage } from "../src/platform/page";
 import { chat } from "../src/shared/chat-store";
 import { localBackend, setSeenBackend } from "../src/shared/seen";
-import type { ChatLive, ChatMentionStatus, ChatMessage, ChatReached, ChatRoom, ChatThreadAgent, LayoutChange, PlaceLayout, ProjectBoard } from "../src/shared/proto.gen";
+import type { ChatLive, ChatMentionStatus, ChatMessage, ChatOpen, ChatReached, ChatRoom, ChatThreadAgent, LayoutChange, PlaceLayout, ProjectBoard } from "../src/shared/proto.gen";
 import { applyHere, blank } from "../src/shared/place-layout";
 import type { ChatTag } from "../src/shared/chat/tags";
 import type { ChiefLive } from "../src/shared/chief-of-staff";
@@ -328,6 +328,12 @@ window.fetch = async (input, init) => {
       hosted: false,
     });
   if (path === "/api/chat") return json({ rooms, threads_unread: 2, threads_mentions: 0 });
+  // The stream's open rooms and agents' dots, once a spec watches them (Arugula #2185).
+  if (path === "/api/chat/live/open" && window.__fxLive) {
+    const body = JSON.parse(String(init!.body)) as ChatOpen;
+    window.__fxLive.opened.push(body);
+    return json(body);
+  }
   // The machines control says are connected, once a spec says (Arugula #2185).
   if (path === "/api/chat/presence" && window.__fxLive) return json({ mode: "auto", people: [], machines_online: window.__fxLive.online });
   // Control keeps the sidebar it is given and answers a PUT with it (the store adopts the answer).
@@ -415,7 +421,10 @@ window.fetch = async (input, init) => {
       });
     if (m[2]?.endsWith("/agents")) return json({ agents: [] });
     // What a room's agents are doing (Arugula #2185), as the spec says.
-    if (m[2] === "agents/live") return json({ agents: window.__fxLive?.rooms[r.id] ?? [] });
+    if (m[2] === "agents/live") {
+      window.__fxLive?.reads.push({ room: r.id, since: Number(url.searchParams.get("since") ?? 0) });
+      return json({ agents: window.__fxLive?.rooms[r.id] ?? [] });
+    }
     if (m[2] === "pins") return json({ pins: [] });
     // A summary's proposal, made or dismissed as Sam (Arugula #1923).
     const prop = /^summaries\/(\d+)\/proposals\/(\w+)$/.exec(m[2] ?? "");
@@ -501,7 +510,7 @@ declare global {
     /** Control's answer to a call's characters' routes: GET, POST (its key) or DELETE (its key). */
     __fxCharacters?: (method: string, room: string, key: string | null) => Promise<[number, unknown]>;
     /** What control says a room's agents are doing, and the machines it says are connected (Arugula #2185). */
-    __fxLive?: { online: string[]; rooms: Record<string, ChatThreadAgent[]> };
+    __fxLive?: { online: string[]; rooms: Record<string, ChatThreadAgent[]>; reads: { room: string; since: number }[]; opened: ChatOpen[] };
     /** Control's answer to a room's guided session routes, and the project's Docs (Arugula #2241). */
     __fxGuided?: (method: string, path: string, body: unknown) => Promise<[number, unknown]>;
   }
