@@ -107,13 +107,14 @@ export async function foldOpen(page: Page, size: Size, info: TestInfo) {
   expect(at!.height).toBeGreaterThanOrEqual(44);
   expect(row!.x + row!.width - (at!.x + at!.width)).toBeLessThanOrEqual(24);
   await expect(launch.locator("[data-board-title] [data-initiative-fold]")).toHaveCount(0);
-  // The row's centre, where a click on it lands, is its title and lines, not ▸.
+  // The row's centre, where a click on it lands, is the board's, in its title's column left of ▸, not ▸.
   const centre = await launch.evaluate((el) => {
     const r = el.getBoundingClientRect();
-    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-    return { fold: !!hit?.closest("[data-initiative-fold]"), words: !!hit?.closest(".list-row-top, .list-row-detail"), row: el.contains(hit) };
+    const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+    const hit = document.elementFromPoint(x, y);
+    return { fold: !!hit?.closest("[data-initiative-fold]"), row: el.contains(hit), leftOfFold: x < el.querySelector("[data-initiative-fold]")!.getBoundingClientRect().x };
   });
-  expect(centre).toEqual({ fold: false, words: true, row: true });
+  expect(centre).toEqual({ fold: false, row: true, leftOfFold: true });
   // ▸ folds its urgent rows open under it, and stays on the list.
   await fold.click();
   await expect(fold).toHaveAttribute("data-initiative-fold", "open");
