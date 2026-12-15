@@ -1436,8 +1436,12 @@ fn find_attachment<'a>(row: &'a Row, what: &str) -> Result<&'a wire::Attachment,
 fn asked_line(view: &BoardView, row: &str, label: &str) -> String {
     let link = view.zones.iter().flat_map(|z| &z.rows).find(|r| r.id == row).and_then(|r| r.ask.as_ref()?.link.clone());
     match link {
-        Some(l) => format!("Asked on {label}: its card is in the board's channel and under Needs you, answered on its buttons. To raise it in another thread, post its link there (post_thread): {l}"),
-        None => format!("Asked on {label}: its card is in the board's channel and under Needs you, answered on its buttons."),
+        Some(l) => format!(
+            "Asked on {label}. Its card is in the board's channel and under Needs you, answered on its buttons. To raise it in another thread, post its link there (post_thread): {l}"
+        ),
+        None => format!(
+            "Asked on {label}. Its card is in the board's channel and under Needs you, answered on its buttons."
+        ),
     }
 }
 
@@ -2332,10 +2336,13 @@ mod tests {
         let line = asked_line(&board(json!([r.clone()])), "row_1", "#7");
         assert_eq!(
             line,
-            "Asked on #7: its card is in the board's channel and under Needs you, answered on its buttons. To raise it in another thread, post its link there (post_thread): https://app.arugula.io/p/prj_1/boards/brd_1/asks/ask_1"
+            "Asked on #7. Its card is in the board's channel and under Needs you, answered on its buttons. To raise it in another thread, post its link there (post_thread): https://app.arugula.io/p/prj_1/boards/brd_1/asks/ask_1"
         );
         r["ask"]["link"] = Value::Null;
-        assert_eq!(asked_line(&board(json!([r])), "row_1", "#7"), "Asked on #7.");
+        assert_eq!(
+            asked_line(&board(json!([r])), "row_1", "#7"),
+            "Asked on #7. Its card is in the board's channel and under Needs you, answered on its buttons."
+        );
     }
 
     /// A board of rows by item, for the tests of addressing: each is
