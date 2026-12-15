@@ -12,6 +12,7 @@ import { keyChanged, keyChangeSeen, personPin, pinPerson, verifyPerson, type Con
 import { readVerifyCode, verifyWords } from "../e2e/words.ts";
 import { setSignedIn } from "../signed-in";
 import { ConfirmRemove } from "../../shared/ui/confirm";
+import { useBackdropClose } from "../../shared/ui/modal";
 import { Time } from "../../shared/ui/time";
 import { CopyText } from "../../shared/ui/copy";
 import { countView } from "../../shared/telemetry";
@@ -404,6 +405,7 @@ export function ShareDialog({ client }: { client: Client }) {
   // As soon as it's drawn (an effect waits for the next frame), and before
   // the terminal, which keeps the keys it takes.
   useEscape("share.close", session === null ? null : () => setSession(null), [session]);
+  const backdrop = useBackdropClose(() => setSession(null));
   if (session === null) return null;
   const name = client.state?.sessions.find((s) => s.id === session)?.name ?? `$${session}`;
   // The team whose project the session is in: only its share counts (#1162).
@@ -510,7 +512,7 @@ export function ShareDialog({ client }: { client: Client }) {
     await go();
   };
   return (
-    <div class="prompt-backdrop" onClick={(e) => e.target === e.currentTarget && setSession(null)}>
+    <div class="prompt-backdrop" {...backdrop}>
       <div class="prompt share-dialog" data-share={session}>
         <h2>Share {name}</h2>
         {mine.length ? (

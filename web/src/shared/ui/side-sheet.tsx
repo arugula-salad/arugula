@@ -10,7 +10,7 @@
 // and an optional foot of buttons, laid out like a dialog's.
 
 import { useLayoutEffect, useRef } from "preact/hooks";
-import { useModal } from "./modal";
+import { useBackdropClose, useModal } from "./modal";
 import "./side-sheet.css";
 import { CloseIcon, IconButton } from "./icons";
 
@@ -43,14 +43,14 @@ export function SideSheet({
   closeAttrs?: Attrs;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  // A press that starts in the sheet and ends on the backdrop (a drag that selects text) isn't a click on it.
-  const down = useRef(false);
   const id = useRef(`side-sheet-${++sheets}`).current;
   useModal(ref, close);
+  // A press that starts in the sheet and ends on the backdrop (a drag that selects text) isn't a click on it.
+  const backdrop = useBackdropClose(close);
   // The body scrolls from the top for each thing the sheet shows.
   useLayoutEffect(() => void ref.current?.querySelector(".side-sheet-body")?.scrollTo?.(0, 0), [title]);
   return (
-    <div class="side-sheet-backdrop" data-side-sheet-backdrop onPointerDown={(e) => (down.current = e.target === e.currentTarget)} onClick={(e) => down.current && e.target === e.currentTarget && close()}>
+    <div class="side-sheet-backdrop" data-side-sheet-backdrop {...backdrop}>
       <div ref={ref} class={cls ? `side-sheet ${cls}` : "side-sheet"} role="dialog" aria-modal="true" aria-labelledby={id} {...root}>
         <header class="side-sheet-head">
           <div class="side-sheet-titles">
