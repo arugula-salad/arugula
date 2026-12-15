@@ -18,6 +18,10 @@
 // the answer and who gave it. It's a card as wide as the others: the row's
 // list measures its own width (a container), so in a column that fits its
 // cards to their content it would have none, and show only its mark (#1593).
+// It's chat's `NeedCard` (Arugula #2192): it leads with its board and its
+// row's number, and outside the board's own channel offers Open on its
+// board. A board ask's own message (`ask:ask_…`, its link in its text) is
+// that card alone (`BoardAskMessage`).
 //
 // A Doc's or a board's link, and its bare id (`pdc_…`, `brd_…`), is drawn
 // in the message's text as a chip of its kind's icon and its title now
@@ -34,12 +38,13 @@ import { askNeed, epicLine } from "../boards/text";
 import { boards } from "../boards/store";
 import { chat } from "../chat-store";
 import { ForgeRef } from "../kit/forge-ref";
-import { NeedList, NeedRow, type NeedOption } from "../kit/need-row";
-import type { BoardAnsweredAsk, BoardAsk } from "../proto";
-import { CloseIcon, IssueIcon } from "../ui/icons";
+import type { NeedOption } from "../kit/need-row";
+import type { BoardAnsweredAsk, BoardAsk, ChatMessage, ChatRoom } from "../proto";
+import { ChevronIcon, CloseIcon, IssueIcon } from "../ui/icons";
 import { isPrState, PrMark, type PrState } from "../kit/pr-mark";
 import { StateMark, type State } from "../kit/state-mark";
-import { clock } from "./ask-card";
+import { boardAskSource, clock, opensBoard } from "./ask-need";
+import { NeedCard } from "./need-card";
 
 export type Tone = "open" | "done" | "bad" | "wait" | "off";
 
@@ -229,8 +234,9 @@ export function shown({ cards, chips }: Linked): Preview[] {
 }
 
 /** The cards under one message, as `useLinked` read them. `mine`: its
- * author, who may remove them. */
-export function MessagePreviews({ room, seq, text, mine, linked }: { room: string; seq: number; text: string; mine: boolean; linked: Linked & { again: () => void } }) {
+ * author, who may remove them. `about`: what its room is about (its
+ * `target`: a board's channel's board). */
+export function MessagePreviews({ room, about, seq, text, mine, linked }: { room: string; about?: string | null; seq: number; text: string; mine: boolean; linked: Linked & { again: () => void } }) {
   const [removed, setRemoved] = useState(false);
   const { again: ask } = linked;
   const cards = shown(linked);
@@ -240,7 +246,7 @@ export function MessagePreviews({ room, seq, text, mine, linked }: { room: strin
       {cards.map((card) => {
         // #879: the link as written, a Doc's key with it.
         const c = { ...card, url: asWritten(text, card.url) };
-        return c.kind === "object" ? <ObjectCard key={card.url} c={c} /> : c.kind === "board" ? <BoardCard key={card.url} c={c} /> : c.kind === "ask" ? <AskCard key={card.url} c={c} again={ask} /> : <WebCard key={card.url} c={c} />;
+        return c.kind === "object" ? <ObjectCard key={card.url} c={c} /> : c.kind === "board" ? <BoardCard key={card.url} c={c} /> : c.kind === "ask" ? <AskCard key={card.url} c={c} about={about} again={ask} /> : <WebCard key={card.url} c={c} />;
       })}
       {mine && (
         <button
@@ -325,9 +331,10 @@ function BoardCard({ c }: { c: Extract<Preview, { kind: "board" }> }) {
 }
 
 /** An ask (Arugula #1581): its row's `NeedRow`, open while it waits and
- * answered through its board; answered, the receipt. `again` reads the
+ * answered through its board; answered, the receipt. `about` is what the
+ * room it's drawn in is about: in its board's own channel there's no Open. `again` reads the
  * message's cards again: after an answer here, and when its board changes. */
-function AskCard({ c, again }: { c: Extract<Preview, { kind: "ask" }>; again: () => void }) {
+function AskCard({ c, about, again }: { c: Extract<Preview, { kind: "ask" }>; about?: string | null; again: () => void }) {
   const [said, setSaid] = useState<string | null>(null);
   useEffect(() => chat.onObject(c.board, again), [c.board]);
   const done = c.answered;
@@ -339,26 +346,48 @@ function AskCard({ c, again }: { c: Extract<Preview, { kind: "ask" }>; again: ()
   // A withdrawn ask's receipt says so, with why (Arugula #1627).
   const withdrawn = done?.kind === "withdrawn";
   const receipt = done ? { what: done.answer, by: done.answered_by, at: clock(done.answered_at), note: withdrawn ? done.note || undefined : undefined } : undefined;
+  // Its row's number is in where it's from, so not again after it.
+  const need = { ...askNeed(c.ask, undefined, Date.now()), source: boardAskSource(c.board_title, c.issue) };
   return (
     <div class="link-card" data-link-card-ask={c.ask.id} data-ask-state={done ? (withdrawn ? "withdrawn" : "answered") : "open"}>
-      <NeedList label={`Asked on ${c.board_title}`}>
-        <NeedRow
-          need={askNeed(c.ask, c.issue ?? undefined, Date.now())}
-          open={!done}
-          onAnswer={done || !c.ask.can_answer ? undefined : answer}
-          receipt={receipt}
-          extra={
-            <a class="m-meta" href={c.url}>
-              on {c.board_title}
+      <NeedCard
+        need={need}
+        label={`Asked on ${c.board_title}`}
+        onAnswer={done || !c.ask.can_answer ? undefined : answer}
+        receipt={receipt}
+        go={
+          opensBoard(about, c.board) ? (
+            <a class="link" href={c.url} data-link-card-open>
+              Open on its board <ChevronIcon dir="right" />
             </a>
-          }
-        />
-      </NeedList>
+          ) : undefined
+        }
+      />
       {said && (
         <p class="bad" role="alert" data-link-card-said>
           {said}
         </p>
       )}
+    </div>
+  );
+}
+
+/** A board ask's own message (`ask:ask_…`, Arugula #2192): the card of the
+ * ask its text links to, alone. Until it's read, or for a reader who can't
+ * see the ask (control sends no card), the message's text, dim. */
+export function BoardAskMessage({ room, m, ask }: { room: ChatRoom; m: ChatMessage; ask: string }) {
+  const linked = useLinked(room.id, m.seq, m.text);
+  const card = linked.cards.find((c): c is Extract<Preview, { kind: "ask" }> => c.kind === "ask" && c.ask.id === ask);
+  if (!card) {
+    return (
+      <p class="session-ask-done dim" data-ask={m.seq} data-ask-state="loading">
+        {m.text}
+      </p>
+    );
+  }
+  return (
+    <div class="link-cards" data-ask={m.seq}>
+      <AskCard c={{ ...card, url: asWritten(m.text, card.url) }} about={room.target} again={linked.again} />
     </div>
   );
 }

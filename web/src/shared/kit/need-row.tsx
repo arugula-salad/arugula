@@ -29,7 +29,9 @@
 // The keys (`a`, `x`, `D`; #1534) are shown on the buttons, as trailing
 // keycaps; the screen's key table binds them, and presses a row's answer by its `data-answer` (the
 // option's place: 0 is `a` or `D`, 1 is `x`), only in a row that's open and
-// focused (#1593). `extra` holds what a row
+// focused (#1593). An option may carry `data-*` of its own (a card's
+// `data-proposal-approve`) and be `busy` while it's sent: its button is
+// `aria-busy`, and every answer waits for it (Arugula #2192). `extra` holds what a row
 // can do besides answer (a PR's Review), `go` where it leads (Open), and
 // `children` what a place shows under its lines (a diff, a gate's why).
 // `held` says why the reader can't answer it here (Arugula #1860: the page
@@ -64,6 +66,10 @@ export interface NeedOption {
   label: string;
   /** The asker's pick: a quiet label on its button. */
   recommended?: boolean;
+  /** Being sent: `aria-busy`, and no answer is pressed meanwhile. */
+  busy?: boolean;
+  /** Its button's own `data-*`, for a place's hooks. */
+  data?: { [d: `data-${string}`]: unknown };
 }
 
 /** One item of the A2P wire, as the row draws it. */
@@ -226,6 +232,8 @@ export function NeedRow({
   // The note's check, as it's typed: what it looks like, if a secret.
   const secret = todo ? looksSecret(note) : null;
   const options = (need.answer?.options?.length ? need.answer.options : (DEFAULTS[need.kind] ?? [])).slice(0, OPTIONS_MAX);
+  // One answer is being sent: none is pressed meanwhile.
+  const sending = options.some((o) => o.busy);
   const more = !!summary && (need.why!.trim().length > summary.length + 1 || !!need.lines?.length || !!need.how);
   // Your own words, sent as an option with no id: the answer of a question
   // with no options, or under its options once Something else… is pressed.
@@ -317,7 +325,7 @@ export function NeedRow({
           warn={secret ? `That looks like ${secret}: leave it out` : undefined}
           value={note}
           onInput={setNote}
-          onEnter={() => !secret && onAnswer?.(options[0]!, note)}
+          onEnter={() => !secret && !sending && onAnswer?.(options[0]!, note)}
         />
       ) : null}
       {!ask && mine && !todo && !options.length && onAnswer ? typed : null}
@@ -329,8 +337,10 @@ export function NeedRow({
                   key={o.id}
                   kind={i === 0 && !need.answer?.even ? "primary" : "plain"}
                   keys={!keyed ? undefined : todo ? (i === 0 ? "D" : undefined) : KEYS[i]}
+                  {...o.data}
                   data-answer={i}
-                  disabled={!!secret}
+                  aria-busy={o.busy || undefined}
+                  disabled={!!secret || sending}
                   onClick={() => onAnswer?.(o, todo ? note : undefined)}
                 >
                   <span class="k-need-option">{o.label}</span>

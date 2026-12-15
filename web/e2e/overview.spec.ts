@@ -736,11 +736,11 @@ test.describe("on a computer", () => {
     expect(prompt.length).toBeGreaterThan(1500);
     await proposing(page, { ...START, prompt } as unknown as typeof START);
     const card = page.locator('[data-ov-staff="dm_cos"] [data-proposal="prp_start"]');
-    const why = card.locator("[data-proposal-why]");
+    const why = card.locator("[data-need-why] [data-need-body]");
     const box = card.locator("[data-proposal-prompt] .proposal-prompt-box");
-    await expect(why).toHaveText("Why: Nobody works on it and the release waits on it.");
+    await expect(why).toHaveText("Nobody works on it and the release waits on it.");
     // Why first, outside the prompt's box.
-    await expect(box.locator("[data-proposal-why]")).toHaveCount(0);
+    await expect(box.locator("[data-need-why]")).toHaveCount(0);
     expect((await why.boundingBox())!.y).toBeLessThan((await box.boundingBox())!.y);
     // Chat's renderer, with its sanitising: no raw HTML.
     await expect(box.locator(".md strong").first()).toHaveText("Goal:");

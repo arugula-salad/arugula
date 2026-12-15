@@ -205,8 +205,9 @@ for (const [name, viewport] of [
       const card = panel(page).locator(`[data-ov-staff="${TODO.subject.room}"] [data-proposal="${TODO.id}"]`);
       await expect(card).toHaveAttribute("data-ask-state", "open");
       await expect(card.locator("[data-ask-label]")).toHaveText("waits on you");
-      await expect(card.locator("[data-proposal-todo]")).toHaveText(TODO.title);
-      await expect(card.locator("[data-proposal-why]")).toHaveText("Why: The printer stopped, and only you can reach it.");
+      // Its Needs you row (Arugula #2192): its title, and the why in its panel.
+      await expect(card.locator("[data-row-title]")).toHaveText(TODO.title);
+      await expect(card.locator("[data-need-why] [data-need-body]")).toHaveText("The printer stopped, and only you can reach it.");
       await expect(card.locator("[data-kit=well] pre")).toHaveText("1. Open the lid\n2. Swap the spool\n3. Press resume");
       await expect(card.getByRole("button", { name: /^Copy/ })).toBeVisible();
       // A to-do's answers, never a proposal's.
