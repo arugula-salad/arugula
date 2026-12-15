@@ -69,7 +69,9 @@ instead of `LATER` (#2142), and its answer is said whenever it comes. A
 turn it only took in ("Got it.", `NOTED`), or whose reply failed, is left
 the same way (#2146): it keeps nothing, so the session does. The LLM's own promise is
 never said, nor is the thread (#2058: "just say one sec, then give me the
-answer"). A read that fails is left the same way (#2126), and the LLM's
+answer"), nor what only the session decides, a card, an ask or a start
+(`PLEDGE`, #2291): a turn that promised one and handed nothing on is left
+the same way, and the session's reply says what it did. A read that fails is left the same way (#2126), and the LLM's
 own "I couldn't find that" (`MISSING`) is held to the end of the turn and
 dropped once it's handed on: it never says it can't find what the
 session's answer is about to give. Its fixed lines are constants,
@@ -1100,6 +1102,28 @@ PROMISE = re.compile(
     re.I,
 )
 
+# The LLM promising what only its session decides (#2291, Feedback #140):
+# "I'll put a card up for you.", "I'll start an agent on it.", "You'll get
+# an approval." Whether the session acts, asks its owner on a card or does
+# neither is never the talker's to say, with a `TOOL` call in the turn or
+# without: kept, not said, as a `PROMISE` is. A turn that handed nothing on
+# is left to the session ("One sec."), and its own reply says what it did.
+PLEDGE = re.compile(
+    r"\b(I['’]ll|I will|I['’]m going to|I['’]m gonna|I can|let me|we['’]ll|we will)\s+"
+    r"(?:also\s+|just\s+|now\s+|go\s+ahead\s+and\s+)?(?:"
+    r"(raise|file|open|create|launch|merge|queue|land|ship|deploy|release|assign|approve|schedule|record|remind)\b"
+    r"|(start|restart|stop|close|cancel)\s+(?!there\b|here\b|talking\b|with\b|by\b|now\b)"
+    r"|kick\s+(it\s+|that\s+|this\s+)?off\b|spin\s+(it\s+|that\s+|one\s+)?up\b|set\s+(it\s+|that\s+|this\s+)?up\b"
+    r"|ask\s+(?!you\s+(something|a\s+question|this|one)\b)\w|check\s+with\b|run\s+(it|that|this|the)\b"
+    r"|add\b[^.!?]*\b(to|on)\b|put\b[^.!?]*\b(to|on|up|in\s+front\s+of)\b"
+    r"|get\b[^.!?]*\b(started|going|done|filed|merged|queued|approved?|confirm|sign|up)\b"
+    r")"
+    r"|\b(I['’]ll|I will|I['’]m|I am|let me|we['’]ll|you['’]ll|you will|you['’]re going to|there['’]ll be)\b"
+    r"[^.!?]*\b(card|approval)s?\b"
+    r"|\b(card|approval)s?\b[^.!?]*\b(coming|on\s+(its|the)\s+way|incoming)\b",
+    re.I,
+)
+
 # The LLM taking in what was said as if it kept it (#2146): "Got it.",
 # "Noted.", "We'll hold the loader fix until the research is back." It
 # keeps nothing, so a turn it only acknowledged is left to the session all
@@ -1939,7 +1963,7 @@ class Turn:
         self.kept = []  # what's said
         self.ended = False  # the LLM said NO after words
         self.ending = False  # it was asked to hang up (`END`, #2230)
-        self.promised = False  # it said it'd put it in the thread (`PROMISE`)
+        self.promised = False  # it said it'd put it in the thread (`PROMISE`) or act (`PLEDGE`)
         self.noted = False  # it said it took it in (`NOTED`)
         self.left = False  # it's been left to the thread (`Talker.leave`)
         self.handed = False  # a hand-off went in: the session's answer is coming
@@ -1962,8 +1986,9 @@ class Turn:
             self.ended = True
         elif aside(s, self.speaker):
             log("reasoning in the reply: not said")
-        elif PROMISE.search(s):
-            # Kept, not said: the talker posts it first (#2036).
+        elif PROMISE.search(s) or PLEDGE.search(s):
+            # Kept, not said: the talker posts it first (#2036), and a card
+            # or a start is the session's to promise (#2291).
             self.promised = True
         elif self.given is not None and (self.backed is False or (self.strict and not self.backed)):
             # A fact from nothing it was given (#2125): left to the session.
@@ -4452,6 +4477,96 @@ def _tests():
         assert lines == ["Aaron said it's ready."], lines
 
     asyncio.run(reads())
+
+    async def pledges():
+        """A card, an ask or a start is the session's to promise (#2291,
+        Feedback #140): Jake's call heard "I'll put that on a card" before
+        the chief of staff had decided anything. Now nothing about a card is
+        said until the session's reply says one is up."""
+
+        class Script(FakeLlm):
+            def __init__(self, *replies):
+                super().__init__()
+                self.replies = list(replies)
+
+            async def stream(self, prompt, tools=None):
+                for c in self.replies.pop(0):
+                    await asyncio.sleep(0)
+                    yield c
+
+        me = {"kind": "account", "id": "acc_a"}
+        asked = "Chief, get an agent started on the pricing page."
+        act = {"tool": ACT, "args": {"request": "File an issue for the pricing page"}, "id": "t1"}
+
+        async def turn(reply, said=LATER, asked=asked):
+            up, clock = [], [0.0]
+
+            def out(m):
+                up.append(m)
+                if m["type"] == "talker.act":
+                    done = {"type": "talker.act.done", "id": m["id"], "ok": True, "say": said, "seq": 41}
+                    asyncio.get_running_loop().call_soon(t.act_done, done)
+
+            t = Talker({"name": "Chief", "character": "chr_1", "owner": "acc_a", "tools": [{"name": ACT}],
+                        "prefix": "- A spoken yes approves nothing. Cards are approved on their card, never by voice."},
+                       Script(reply), FakeSpeaker(), out, now=lambda: clock[0])
+            t.source = None
+            await t.heard(me, "Aaron", asked)
+            return t, clock, up, [m["item"]["text"] for m in up if m["type"] == "item"]
+
+        for reply in [
+            ["SAY I'll put a card up for you."],
+            ["SAY Sure, I'll put that on a card ", "for you to approve."],
+            ["SAY On it. ", "You'll get an approval card in a moment."],
+            ["SAY I'll start an agent on the pricing page."],
+            # Claude Code's CLI, a TOOL line after words: no call, only text.
+            ["SAY I'll get a card up.\n", 'TOOL act {"request": "Start an agent"}'],
+        ]:
+            t, clock, up, lines = await turn(reply)
+            left = [m for m in up if m["type"] == "talker.act"]
+            assert len(left) == 1 and left[0]["later"] and left[0]["request"] == asked, (reply, up)
+            assert all("card" not in x and "start" not in x.lower() for x in lines), (reply, lines)
+            assert lines[-1].endswith(LATER), (reply, lines)
+            # The session's own reply says it.
+            clock[0] += 2
+            assert await t.later("The card's up to start an agent on the pricing page.", poll=0) is True
+            said = [m["item"]["text"] for m in up if m["type"] == "item"]
+            assert said[-1] == "The card's up to start an agent on the pricing page.", said
+        # With the act call, the daemon's words only, never its own promise.
+        t, clock, up, lines = await turn(["SAY I'll put a card up for that. ", act])
+        acts = [m for m in up if m["type"] == "talker.act"]
+        assert len(acts) == 1 and not acts[0].get("later") and lines == [LATER], (up, lines)
+        # Whose proposal it is, the daemon says (`call_acts::proposal_say`).
+        t, clock, up, lines = await turn(["SAY I'll get Aaron to approve it. ", act], said="Checking with Aaron on a card.")
+        assert lines == ["Checking with Aaron on a card."], lines
+        # Real Haiku on a spot check: its fact is said, its promise isn't,
+        # and the session answers the rest.
+        q = "Chief, will I need to approve that on a card, or will you just do it?"
+        reply = ["FROM Cards are approved on their card\nSAY Approvals happen on the card itself, not by voice. ",
+                 "I'll ask you before starting anything."]
+        t, clock, up, lines = await turn(reply, asked=q)
+        assert lines == [f"Approvals happen on the card itself, not by voice. {LATER}"], lines
+        assert [m["request"] for m in up if m["type"] == "talker.act" and m.get("later")] == [q], up
+        # A card it read about, a fact, is said; so is what it does itself.
+        for s in [
+            "There's a card up for Aaron on the deploy.", "Aaron approved the card an hour ago.", "Let me check the board.",
+            "I'll add that there's one row in review.", "Yes, I can hear you.", "I can see two rows in review.",
+            "I'll keep it short.", "I'll stop there.", "Let me ask you something.", "Let me ask you a question.", "Jake started an agent on it.",
+            "The agent on #12 is running.", "I can confirm two rows are in review.", "I'll read it out.",
+            "I'll start with the first one.", "Let me put it simply.", "The merge queue is empty.",
+        ]:
+            assert not PLEDGE.search(s), s
+        for s in [
+            "I'll put a card up for you.", "I'll put that on a card.", "I'll put that to Aaron to confirm on a card.",
+            "You'll get an approval card.", "A card is on its way.", "There'll be a card for that.",
+            "I'm putting a card up now.", "I'll raise it with Aaron.", "I'll file an issue for that.",
+            "I'll start an agent on #12.", "Let me kick that off.", "I'll merge it.", "I'll queue the PR.",
+            "I'll ask Aaron.", "I'll ask you before starting anything.", "I'll check with Jake.", "I'll get that started.", "I'll add it to the board.",
+            "I'll record that decision.", "I can spin one up.", "I’ll restart the daemon.", "I'll get Aaron to approve it.",
+        ]:
+            assert PLEDGE.search(s), s
+
+    asyncio.run(pledges())
 
     async def unseen():
         """What it can't see, it never says as fact (#2125): Aaron's call of
