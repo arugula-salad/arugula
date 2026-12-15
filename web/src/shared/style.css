@@ -1542,18 +1542,6 @@ button.att {
   color: var(--ink);
 }
 
-/* A pane on another host (#17): its terminal, which host, and why it isn't
-   showing when it can't be. */
-.block-remote .term-host {
-  flex: 1;
-  min-height: 0;
-}
-
-.block-remote[data-state="unreachable"] .term-host,
-.block-remote[data-state="gone"] .term-host {
-  opacity: 0.35;
-}
-
 .browser {
   position: relative;
   display: flex;
@@ -1562,17 +1550,6 @@ button.att {
   min-height: 0;
 }
 
-.browser-open {
-  min-width: 28px;
-  height: 26px;
-  border: 0;
-  border-radius: var(--tag-radius);
-  background: var(--card-raised);
-  color: var(--ink);
-  text-decoration: none;
-  display: grid;
-  place-items: center;
-}
 
 .browser-bar button:disabled {
   opacity: 0.4;
@@ -5973,8 +5950,7 @@ html[data-scheme="light"] .doc {
 
 /* The offered agents' notes and links (the agents block and page; M43's
  * Managoat catalog had them first). */
-.offer-said,
-.offer-empty {
+.offer-said {
   font-size: var(--text-meta);
   margin: 4px 10px;
 }
@@ -8417,11 +8393,6 @@ button.thread-quote:hover {
   background: var(--fail);
 }
 
-.ws-crumb-sep {
-  color: var(--ink-faint);
-  padding: 0 2px;
-}
-
 .session-button.ws-crumb {
   display: flex;
   align-items: center;
@@ -8921,10 +8892,6 @@ html[data-workspace="new"] .thread-panel {
 
 .pane-header-branch .icon {
   flex: none;
-}
-
-.pane-header-fill {
-  flex: 1;
 }
 
 /* A narrow pane's header keeps its number, title, status and buttons:

@@ -56,6 +56,23 @@
 [data-standing="asks"] {
   color: var(--needs);
 }
+/* A phone's Home's card (Arugula #2113, H1): "6 need you", its kinds' chips, then Next. */
+.k-needs-list > section .k-needs-head h2.home-need-n {
+  font-size: var(--text-title);
+}
+.home-need-n b {
+  margin-right: 4px;
+  font: 800 var(--text-display)/1 var(--font-display);
+  color: var(--needs);
+}
+.home-need-n.is-clear b {
+  color: var(--done);
+}
+.home-need-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 /* A section's heading: its name, its count, and anything at its end. */
 .ov-head {
   display: flex;
