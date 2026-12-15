@@ -19,11 +19,13 @@ package io.arugula.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -61,6 +63,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
@@ -280,6 +283,20 @@ data class Need(
         /** An invite to a team for you (Arugula #2100): answered Join or Decline in its row. */
         data class Invite(val invite: TeamInvite) : Target
     }
+
+    /** The kind Home's card counts it as (Arugula #2113). */
+    val kind: NeedKind
+        get() = when (target) {
+            is Target.Todo -> NeedKind.TODOS
+            is Target.Card, is Target.Deploy -> NeedKind.APPROVALS
+            is Target.Invite, is Target.Session -> NeedKind.ASKS
+            is Target.Pane -> if (standing == Standing.FAILED) NeedKind.FAILED else NeedKind.ASKS
+            is Target.OnBoard -> when (standing) {
+                Standing.CHECKS_FAILING -> NeedKind.FAILED
+                Standing.REVIEW -> NeedKind.REVIEWS
+                else -> NeedKind.ASKS
+            }
+        }
 }
 
 /** What a pane that needs you asks, as Needs you lists it and answers it in the row (and Machines, in the pane). */
@@ -377,6 +394,10 @@ data class BoardLine(
 /** What home shows, from what the machines, the boards and the hosted sessions say: worked out each time any of them moves. */
 class HomeState(project: Project?, fleet: HomeFleet, model: HomeModel, inbox: List<InboxItem> = emptyList(), me: String? = null) {
     val needs = mutableListOf<Need>()
+
+    /** How many open boards have a row blocked (Arugula #2113): Home's card's chip. */
+    var blocked = 0
+        private set
     val boards = mutableListOf<BoardLine>()
     val sessions = mutableMapOf<String, List<BoardSession>>()
 
@@ -441,7 +462,10 @@ class HomeState(project: Project?, fleet: HomeFleet, model: HomeModel, inbox: Li
         }
         // Invites to a team, first (Arugula #2100), as the web's Needs you: the account's, so every project lists them.
         for (i in model.invites) needs += inviteNeed(i)
-        needs.sortWith(compareBy({ it.rank }, { it.since }, { it.id }))
+        val ranked = NeedsCard.ranked(needs, { it.rank }, { it.since }, { it.id })
+        needs.clear()
+        needs += ranked
+        blocked = NeedsCard.blockedBoards(model.boards.mapNotNull { b -> model.views[b.id]?.lanes?.flatMap { it.rows }?.map { it.lane to it.marks } })
 
         for (b in model.boards) {
             val rows = model.views[b.id]?.lanes?.flatMap { it.rows } ?: emptyList()
@@ -560,7 +584,6 @@ private fun HomeList(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveCha
     val ideas = ideaLines(model)
     val boards = state.boards
     // Each list folds to its top few, with Show all past them (Arugula #2115).
-    val (needsTop, needsMore) = HomeFold.NEEDS.top(needs)
     val (ideasTop, ideasMore) = HomeFold.IDEAS.top(ideas)
     val (boardsTop, boardsMore) = HomeFold.BOARDS.top(boards)
 
@@ -581,7 +604,21 @@ private fun HomeList(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveCha
                 Modifier.fillMaxSize(),
             ) {
                 LazyColumn(Modifier.fillMaxSize().testTag("home-list")) {
-                    // The chief of staff, first (Arugula #1279): the reader's staff
+                    // What needs you, first, as one card (Arugula #2113, H1): how
+                    // many, a chip a kind, and Next, answered in its row.
+                    item { SectionHead(NEEDS_YOU) }
+                    item(key = "needs-card") {
+                        NeedsCardHead(
+                            needs.size, NeedsCard.counts(needs.map { it.kind }), state.blocked, model.loaded,
+                            pick = { nav.push(Dest.Needs(it)) }, boards = { nav.select(AppTab.BOARDS) },
+                        )
+                    }
+                    needs.firstOrNull()?.let { n ->
+                        item(key = "next-${n.id}|${n.ask}") {
+                            NeedItem(n, api, model, peek = { peek = it }, toast = toast, refresh = { soon -> refresh(soon) }) { nav.zoom(it) }
+                        }
+                    }
+                    // The chief of staff (Arugula #1279): the reader's staff
                     // room in the project, a team's only, as chat is a team's.
                     if (project != null && project.team != null) {
                         item { SectionHead("Chief of staff") }
@@ -591,12 +628,6 @@ private fun HomeList(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveCha
                             HorizontalDivider(color = Palette.raised)
                         }
                     }
-                    item { SectionHead(if (needs.isEmpty()) NEEDS_YOU else "$NEEDS_YOU · ${needs.size}") }
-                    if (needs.isEmpty()) item { NeedsNone(model.loaded) }
-                    items(needsTop, key = { "${it.id}|${it.ask}" }) { n ->
-                        NeedItem(n, api, model, peek = { peek = it }, toast = toast, refresh = { soon -> refresh(soon) }) { nav.zoom(it) }
-                    }
-                    if (needsMore) item(key = "needs-all") { ShowAllRow("needs") { nav.push(Dest.Needs) } }
                     if (ideas.isNotEmpty()) {
                         item { SectionHead("New ideas") }
                         items(ideasTop, key = { "idea-${it.issue.id}" }) { line -> IdeaItem(line) }
@@ -724,22 +755,76 @@ private fun ShowAllRow(id: String, onClick: () -> Unit) {
 }
 
 /**
- * Needs you, whole: Home's Show all (Arugula #2115). What a row opens goes
- * over it, so Back comes back here.
+ * Home's card's head (Arugula #2113, H1): "6 need you" in the display face,
+ * then a chip a kind, each opening Needs you at it, and the blocked boards'
+ * chip, opening Boards.
  */
 @Composable
-fun NeedsScreen(api: Api, model: HomeModel, fleet: HomeFleet) {
+private fun NeedsCardHead(count: Int, kinds: List<Pair<NeedKind, Int>>, blocked: Int, loaded: Boolean, pick: (NeedKind) -> Unit, boards: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        when {
+            count > 0 -> Row(Modifier.testTag("home-needs-count"), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("$count", style = Face.display(44.sp), color = Palette.accent)
+                Text(if (count == 1) "needs you" else "need you", Modifier.padding(bottom = 6.dp), style = Face.ui(15.sp, FontWeight.Medium), color = Palette.fg)
+            }
+            loaded -> Text(NeedsCard.headline(0), Modifier.testTag("home-needs-count"), style = Face.display(36.sp), color = Palette.ok)
+            else -> NeedsNone(false)
+        }
+        if (kinds.isNotEmpty() || blocked > 0) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((k, n) in kinds) KindChip(k.chip(n), k.tone, "home-kind-${k.name.lowercase()}") { pick(k) }
+                if (blocked > 0) KindChip(NeedsCard.blocked(blocked), Palette.warn, "home-kind-blocked", boards)
+            }
+        }
+    }
+}
+
+/** Its chip's edge, as the prototype's: asks accent, approvals peach, reviews info, failed danger, to-dos warn. */
+private val NeedKind.tone
+    get() = when (this) {
+        NeedKind.ASKS -> Palette.accent
+        NeedKind.APPROVALS -> Palette.peach
+        NeedKind.REVIEWS -> Palette.info
+        NeedKind.FAILED -> Palette.danger
+        NeedKind.TODOS -> Palette.warn
+    }
+
+@Composable
+private fun KindChip(text: String, tone: Color, tag: String, onClick: () -> Unit) =
+    Text(
+        text,
+        Modifier.testTag(tag).clip(CircleShape).background(Palette.surface).border(1.dp, tone.copy(alpha = 0.5f), CircleShape)
+            .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+        style = Face.ui(13.sp, FontWeight.Medium), color = Palette.fg,
+    )
+
+/**
+ * Needs you, whole, or at the kind a chip on Home's card picked (Arugula
+ * #2113). What a row opens goes over it, so Back comes back here.
+ */
+@Composable
+fun NeedsScreen(api: Api, model: HomeModel, fleet: HomeFleet, only: NeedKind? = null) {
     val scope = LocalScope.current
     val nav = LocalNav.current
     val coroutines = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
     var peek by remember { mutableStateOf<Peeked?>(null) }
     val toast: (String) -> Unit = { text -> coroutines.launch { snack.showSnackbar(text) } }
+    var kind by remember(only) { mutableStateOf(only) }
     val needs = HomeState(scope.current, fleet, model, LocalHeading.current?.inbox?.items.orEmpty(), scope.me?.account).unfolded(model)
+        .filter { kind == null || it.kind == kind }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             DetailBar(NEEDS_YOU)
             LazyColumn(Modifier.fillMaxSize().testTag("home-needs-page")) {
+                kind?.let { k ->
+                    item(key = "only") {
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(k.only, style = Face.ui(13.sp), color = Palette.dim)
+                            Text(HomeFold.SHOW_ALL, Modifier.testTag("needs-only-clear").clickable { kind = null }, style = Face.ui(13.sp, FontWeight.Medium), color = Palette.accent)
+                        }
+                    }
+                }
                 if (needs.isEmpty()) item { NeedsNone(model.loaded) }
                 items(needs, key = { "${it.id}|${it.ask}" }) { n ->
                     NeedItem(n, api, model, peek = { peek = it }, toast = toast, refresh = { soon ->

@@ -498,6 +498,17 @@ struct Need: Identifiable {
     /// An approval card's decision lines, as its staff card says them: a
     /// Lead this board card's lead, machines, cap, lapse and why (#1459).
     var lines: [String] = []
+
+    /// The kind Home's card counts it as (Arugula #2113).
+    var kind: NeedKind {
+        switch target {
+        case .todo: .todos
+        case .card: .approvals
+        case .invite, .session: .asks
+        case .pane: standing == .failed ? .failed : .asks
+        case .board: standing == .checksFailing ? .failed : standing == .review ? .reviews : .asks
+        }
+    }
 }
 
 /// A session working on one of a board's cards, as its thread lists it.
@@ -582,6 +593,8 @@ struct BoardLine: Identifiable {
 /// sessions say: worked out each time any of them moves.
 struct HomeState {
     var needs: [Need] = []
+    /// How many open boards have a row blocked (Arugula #2113): Home's card's chip.
+    var blocked = 0
     var boards: [BoardLine] = []
     /// The sessions on each board's cards in flight, by the board's id.
     var sessions: [String: [BoardSession]] = [:]
@@ -663,7 +676,10 @@ struct HomeState {
                 who: i.title, standing: .asks, on: i.expiresIn(),
                 text: i.line, mono: false, target: .invite(i)))
         }
-        needs.sort { ($0.rank, $0.since, $0.id) < ($1.rank, $1.since, $1.id) }
+        needs = NeedsCard.ranked(needs) { (rank: $0.rank, since: $0.since, id: $0.id) }
+        blocked = NeedsCard.blockedBoards(model.boards.compactMap { b in
+            model.views[b.id].map { v in v.zones.flatMap(\.rows).map { (lane: $0.lane, marks: ($0.marks ?? []).map(\.kind)) } }
+        })
 
         for b in model.boards {
             let v = model.views[b.id]
@@ -750,6 +766,8 @@ struct PhoneHome: View {
     @State private var path = NavigationPath()
     /// What was answered here, by need and ask: folded away.
     @State private var folded: Set<String> = []
+    /// The kind a chip on Home's card opened Needs you at (Arugula #2113); nil, all of them.
+    @State private var needsOnly: NeedKind?
     @State private var said: String?
     @State private var peek: Peeked?
     /// The to-dos open in their rows.
@@ -827,6 +845,8 @@ struct PhoneHome: View {
         }
         .onChange(of: opened) { _, _ in
             path = NavigationPath()
+            // A chip's kind lasts while its Needs you is open (Arugula #2113).
+            if opened != .needs { needsOnly = nil }
             if let card = zoomingTo {
                 zoomingTo = nil
                 // Once the board is up: on an iPhone a path set as it opens
@@ -1225,11 +1245,29 @@ struct PhoneHome: View {
         let state = self.state
         let needs = state.needs.filter { !folded.contains("\($0.id)|\($0.ask)") }
         // Each list folds to its top few, with Show all past them (Arugula #2115).
-        let needsTop = HomeFold.needs.top(approvals.waiting.count, then: needs.count)
         let ideasTop = HomeFold.ideas.top(ideaLines)
         let boardsTop = HomeFold.boards.top(state.boards)
         return List(selection: $opened) {
-            // The chief of staff, first (Arugula #1279): the reader's staff
+            // What needs you, first, as one card (Arugula #2113, H1): how
+            // many, a chip a kind, and Next, answered in its row.
+            Section {
+                NeedsCardHead(
+                    count: needs.count + approvals.waiting.count,
+                    kinds: NeedsCard.counts(needs.map(\.kind) + approvals.waiting.map { _ in NeedKind.approvals }),
+                    blocked: state.blocked,
+                    loaded: model.loaded,
+                    pick: { k in needsOnly = k; opened = .needs },
+                    boards: goBoards)
+                    .voidRow()
+                switch NeedsCard.next(deploys: approvals.waiting.count, needs: needs.count) {
+                case .deploy: deployRow(approvals.waiting[0])
+                case .need: needRow(needs[0])
+                case .none: EmptyView()
+                }
+            } header: {
+                Caps(NEEDS_YOU)
+            }
+            // The chief of staff (Arugula #1279): the reader's staff
             // room in the project, a team's only, as chat is a team's.
             if let project = scope.current, project.team != nil {
                 Section {
@@ -1247,19 +1285,6 @@ struct PhoneHome: View {
                 } header: {
                     Caps("Chief of staff")
                 }
-            }
-            Section {
-                // Deploys waiting on the reader, in any project they own,
-                // first: they open over the app (#604).
-                ForEach(approvals.waiting.prefix(needsTop.first)) { d in deployRow(d) }
-                if needs.isEmpty && approvals.waiting.isEmpty { needsNone }
-                ForEach(needs.prefix(needsTop.second)) { n in needRow(n) }
-                if needsTop.more {
-                    ShowAllRow(id: "needs") { opened = .needs }
-                }
-            } header: {
-                let count = needs.count + approvals.waiting.count
-                Caps(count == 0 ? NEEDS_YOU : "\(NEEDS_YOU) · \(count)")
             }
             if !ideaLines.isEmpty {
                 Section {
@@ -1314,12 +1339,23 @@ struct PhoneHome: View {
         }
     }
 
-    /// Needs you, whole: Home's Show all (Arugula #2115).
+    /// Needs you, whole, or at the kind a chip on Home's card picked (Arugula #2113).
     private var needsPage: some View {
-        let needs = state.needs.filter { !folded.contains("\($0.id)|\($0.ask)") }
+        let needs = state.needs.filter { !folded.contains("\($0.id)|\($0.ask)") && (needsOnly == nil || $0.kind == needsOnly) }
+        let deploys = needsOnly == nil || needsOnly == .approvals ? approvals.waiting : []
         return List {
-            ForEach(approvals.waiting) { d in deployRow(d) }
-            if needs.isEmpty && approvals.waiting.isEmpty { needsNone }
+            if let only = needsOnly {
+                HStack(spacing: 6) {
+                    Text(only.only).font(Face.ui(13)).foregroundStyle(Palette.dim)
+                    Button(HomeFold.showAll) { needsOnly = nil }
+                        .font(Face.ui(13, "Medium")).foregroundStyle(Palette.accent)
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("needs-only-clear")
+                }
+                .voidRow()
+            }
+            ForEach(deploys) { d in deployRow(d) }
+            if needs.isEmpty && deploys.isEmpty { needsNone }
             ForEach(needs) { n in needRow(n) }
         }
         .voidList()
@@ -1821,6 +1857,72 @@ struct IdeaThread: View {
 
 /// The staff room on home: ask the chief of staff, who leads it, and how
 /// many messages wait there.
+/// Home's card's head (Arugula #2113, H1): "6 need you" in the display
+/// face, then a chip a kind, each opening Needs you at it, and the blocked
+/// boards' chip, opening Boards.
+struct NeedsCardHead: View {
+    let count: Int
+    let kinds: [(kind: NeedKind, n: Int)]
+    let blocked: Int
+    let loaded: Bool
+    let pick: (NeedKind) -> Void
+    let boards: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if count > 0 || loaded {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if count > 0 {
+                        Text("\(count)").font(Face.display(44)).foregroundStyle(Palette.accent)
+                        Text(count == 1 ? "needs you" : "need you").font(Face.ui(15, "Medium")).foregroundStyle(Palette.fg)
+                    } else {
+                        Text(NeedsCard.headline(0)).font(Face.display(36)).foregroundStyle(Palette.ok)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("home-needs-count")
+            } else {
+                Text("Looking…").font(Face.ui(14)).foregroundStyle(Palette.dim)
+            }
+            if !kinds.isEmpty || blocked > 0 {
+                FlowRow {
+                    ForEach(kinds, id: \.kind) { k in
+                        chip(k.kind.chip(k.n), tone: k.kind.tone, id: "home-kind-\(k.kind)") { pick(k.kind) }
+                    }
+                    if blocked > 0 {
+                        chip(NeedsCard.blocked(blocked), tone: Palette.warn, id: "home-kind-blocked") { boards?() }
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func chip(_ text: String, tone: Color, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(text).font(Face.ui(13, "Medium")).foregroundStyle(Palette.fg)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Palette.surface, in: Capsule())
+                .overlay(Capsule().strokeBorder(tone.opacity(0.5), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+    }
+}
+
+extension NeedKind {
+    /// Its chip's edge, as the prototype's: asks accent, approvals peach, reviews info, failed danger, to-dos warn.
+    var tone: Color {
+        switch self {
+        case .asks: Palette.accent
+        case .approvals: Palette.peach
+        case .reviews: Palette.info
+        case .failed: Palette.danger
+        case .todos: Palette.warn
+        }
+    }
+}
+
 struct StaffRow: View {
     let room: ChatRoom?
     let lead: LeadLine?
