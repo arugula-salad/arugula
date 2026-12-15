@@ -1181,8 +1181,9 @@ html[data-native-tabs] .platform {
   display: none;
 }
 
-/* On a phone, an initiative's goal and what needs you, a line each, and its
-   urgent rows under it (Arugula #2117). */
+/* On a phone, an initiative's goal and what needs you, a line each, its
+   urgent rows under it (Arugula #2117), and ▸ at its end, a thumb's 44px
+   across its lines (Arugula #2292). */
 .list-row[data-initiative] .list-row-detail,
 [data-initiative-line] {
   display: block;
@@ -1192,6 +1193,13 @@ html[data-native-tabs] .platform {
 
 .list-row[data-initiative-row] {
   margin-left: calc(2 * var(--space-5));
+}
+
+.list-row .list-row-fold {
+  grid-area: 1 / 4 / 3;
+  width: 44px;
+  height: auto;
+  min-height: 44px;
 }
 
 /* The bar stays on a phone: it's the row's one picture. */

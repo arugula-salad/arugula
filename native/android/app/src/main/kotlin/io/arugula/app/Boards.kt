@@ -222,22 +222,17 @@ private fun FoldLine(title: String, n: Int, says: String?, open: Boolean, modifi
 }
 
 /**
- * A board on the Boards tab: the chevron folds its urgent rows open under
- * it; the rest, its title and done/total, its goal's first line, what needs
- * you and what's blocked, the first that needs you and its lane bar, opens
- * it. Its rows' words wait until Home has read them.
+ * A board on the Boards tab: the chevron at its end, a 48dp target, folds
+ * its urgent rows open under it (Arugula #2292); the rest, its title and
+ * done/total, its goal's first line, what needs you and what's blocked, the
+ * first that needs you and its lane bar, opens it. Its rows' words wait
+ * until Home has read them.
  */
 @Composable
 private fun BoardTabRow(line: BoardsTab.Line, b: Board, goal: Boolean, open: Boolean, fold: () -> Unit, opens: () -> Unit) {
     val p = b.progress
     val total = p?.total ?: 0
-    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)) {
-        Box(
-            Modifier.size(36.dp).clickable(enabled = line.urgent.isNotEmpty(), onClickLabel = if (open) "Fold its urgent rows" else "Its urgent rows", onClick = fold).testTag("board-fold-${b.title}"),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(if (open) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = if (line.urgent.isEmpty()) Palette.muted else Palette.subtle)
-        }
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).clickable(onClick = opens).testTag("board-${b.title}").padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(b.title, Modifier.weight(1f), style = Face.ui(15.sp, FontWeight.SemiBold), color = Palette.fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -252,13 +247,19 @@ private fun BoardTabRow(line: BoardsTab.Line, b: Board, goal: Boolean, open: Boo
             }
             LaneBar(p?.done ?: 0, p?.review ?: 0, p?.doing ?: 0, total.coerceAtLeast(1), Modifier.padding(top = 2.dp))
         }
+        Box(
+            Modifier.size(48.dp).clickable(enabled = line.urgent.isNotEmpty(), onClickLabel = if (open) "Fold its urgent rows" else "Its urgent rows", onClick = fold).testTag("board-fold-${b.title}"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(if (open) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = if (line.urgent.isEmpty()) Palette.muted else Palette.subtle)
+        }
     }
 }
 
 /** An urgent row, on one line: its words and its need. */
 @Composable
 private fun UrgentRow(u: BoardsTab.Urgent, modifier: Modifier) {
-    Row(modifier.fillMaxWidth().padding(start = 40.dp, end = 16.dp, top = 7.dp, bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().padding(start = 40.dp, end = 52.dp, top = 7.dp, bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(u.row.words, Modifier.weight(1f), style = Face.ui(13.sp), color = Palette.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(u.need.word, style = Face.mono(11.sp, FontWeight.Bold), color = needTone(u.need).color)
     }

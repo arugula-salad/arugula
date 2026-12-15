@@ -105,6 +105,10 @@ export interface ListRowParts {
    * Shift+F10) on the selected row and a right click on a row press. The row
    * says so itself: `aria-haspopup="menu"` and `aria-keyshortcuts`. */
   actions?: ComponentChildren;
+  /** At the row's end, a ▸ that folds rows open under it (an initiative's,
+   * Arugula #2292): the row's own to press (`stopPropagation`), and not a
+   * menu, so the row doesn't say it has one. Its own class places it. */
+  fold?: ComponentChildren;
   /** Its `data-*` hooks. */
   attrs?: Record<string, string>;
 }
@@ -551,6 +555,7 @@ export function ListPage<T>({ label, header, searchLabel, query, setQuery, sort,
         <div class="list-row-detail">{r.detail}</div>
         <span class="list-row-mark">{r.mark}</span>
         {r.actions && <span class="list-row-actions">{r.actions}</span>}
+        {r.fold}
       </Card>
     );
   };

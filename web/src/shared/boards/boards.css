@@ -11,8 +11,7 @@
   container-type: inline-size;
 }
 
-.board-stale,
-.board-confirm {
+.board-stale {
   margin: 0;
   padding: 8px 10px;
   border: 1px solid var(--needs);
@@ -473,11 +472,6 @@
 
 .board-drawer-tags {
   margin: 8px 0;
-}
-
-.board-item {
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 .board-block {

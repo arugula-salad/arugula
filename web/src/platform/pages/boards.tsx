@@ -382,31 +382,30 @@ function boardRow(b: ProjectBoard): ListRowParts {
 
 /** An open board on a phone's Boards (Arugula #2117, B1): its row, with its
  * goal's first line, how many rows need you and how many are blocked, and
- * the first that needs you; ▸ before its title folds its urgent rows open
- * under it, without opening the board. */
+ * the first that needs you; ▸ at the row's end folds its urgent rows open
+ * under it, without opening the board, and the rest opens it (Arugula
+ * #2292). */
 function initiativeRow(i: Initiative, open: boolean, fold: () => void): ListRowParts {
   const b = i.board;
   const goal = firstLine(b.goal);
   return {
     ...boardRow(b),
-    title: (
-      <span data-board-title>
-        {i.urgent.length > 0 && (
-          // A row is one option, so this is a target, not a button: a tap folds, and doesn't open the board.
-          <span
-            class="row-more"
-            aria-hidden="true"
-            data-initiative-fold={open ? "open" : "shut"}
-            onClick={(e) => {
-              e.stopPropagation();
-              fold();
-            }}
-          >
-            <ChevronIcon open={open} size="xs" />
-          </span>
-        )}
-        <IdChip id={b.id} />
-        {b.title}
+    // With nothing to fold, its place stays, so the tallies line up, and a tap there opens the board.
+    fold: !i.urgent.length ? (
+      <span class="list-row-fold" />
+    ) : (
+      // A row is one option, so this is a target, not a button: a tap folds, and doesn't open the board.
+      <span
+        class="row-more list-row-fold"
+        aria-hidden="true"
+        data-initiative-fold={open ? "open" : "shut"}
+        onClick={(e) => {
+          e.stopPropagation();
+          fold();
+        }}
+        onDblClick={(e) => e.stopPropagation()}
+      >
+        <ChevronIcon open={open} size="xs" />
       </span>
     ),
     detail: (
