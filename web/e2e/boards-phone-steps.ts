@@ -124,8 +124,9 @@ export async function foldOpen(page: Page, size: Size, info: TestInfo) {
   await rows.nth(0).click();
   await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/issues/iss_2042`));
   await page.goBack();
-  // A tap on the board opens it.
-  await page.locator(`[data-initiative="${LAUNCH.id}"] [data-board-title]`).click();
+  // A tap on the board, away from its ▸ (the title's start), opens it.
+  await expect(page.locator(`[data-initiative="${LAUNCH.id}"] [data-initiative-says]`)).toBeVisible();
+  await page.locator(`[data-initiative="${LAUNCH.id}"] [data-initiative-says]`).click();
   await expect(page.locator(`[data-board-page="${LAUNCH.id}"]`)).toBeVisible();
 }
 
