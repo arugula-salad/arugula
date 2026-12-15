@@ -925,6 +925,111 @@ fn doc_move_copies_a_team_doc_into_a_personal_project_and_leaves_the_original() 
     drop(rt);
 }
 
+/// Arugula #2288: a chief of staff in a zone's second project (B) adds its
+/// section to the shared notes Doc the home project (A) owns. `doc open`
+/// with no project looks in B and says to name the project; with A's it
+/// opens, and `doc add_section` on that block writes to A's Doc. A project
+/// the owner can't read is refused by control, and nothing is read there.
+#[test]
+fn doc_open_reaches_a_team_doc_in_another_of_the_owners_projects_by_project() {
+    use axum::{Router, routing::get};
+    use std::sync::{Arc, Mutex};
+
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let url = rt.block_on(async {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        let seen = asked.clone();
+        let added = Arc::new(Mutex::new(false));
+        let app = Router::new()
+            .route("/control.json", get(|| async { axum::Json(json!({ "daemon_auth": 2 })) }))
+            .route("/api/daemon/trust", get(|| async { axum::Json(json!({ "certs": [], "revocations": [] })) }))
+            .route("/api/daemon/peers", get(|| async { axum::Json(json!({ "a1": { "name": "lex00" } })) }))
+            .route("/api/daemon/push-subs", get(|| async { axum::Json(json!({ "subs": [] })) }))
+            .fallback(move |req: axum::extract::Request| {
+                let (seen, added) = (seen.clone(), added.clone());
+                async move {
+                    let (method, path) = (req.method().to_string(), req.uri().path().to_owned());
+                    let query = req.uri().query().unwrap_or_default().to_owned();
+                    seen.lock().unwrap().push(format!("{method} {path}"));
+                    let asked = |p: &str| query.split('&').any(|kv| kv == format!("project={p}"));
+                    let gone = |what: &str| {
+                        (axum::http::StatusCode::NOT_FOUND, axum::Json(json!({ "error": what }))).into_response()
+                    };
+                    let team = json!({ "kind": "team", "id": "tm_1", "name": "Arugula" });
+                    let view = |added: bool| {
+                        let mut sections = vec![json!({ "id": "s1", "heading": "Place · cos-a", "intent": "",
+                                                        "body": "{}", "rev": 1 })];
+                        if added {
+                            sections.push(json!({ "id": "s2", "heading": "Place · cos-b", "intent": "where B is",
+                                                  "body": null, "rev": 0 }));
+                        }
+                        let doc = json!({ "id": "pdc_notes", "project": "prj_a", "title": "Zone notes", "author": "a1",
+                                          "agent": null, "sections": sections.len(), "written": 1, "rev": 1,
+                                          "created_at": 1, "updated_at": 1 });
+                        axum::Json(json!({ "doc": doc, "sections": sections, "assets": [], "writer": true,
+                                           "deleter": false, "link": "https://app.test/p/prj_a/docs/pdc_notes" }))
+                        .into_response()
+                    };
+                    match (method.as_str(), path.as_str()) {
+                        ("GET", "/api/daemon/issue-home") if asked("prj_a") => {
+                            axum::Json(json!({ "project": "prj_a", "name": "Home", "owner": team, "team": true }))
+                                .into_response()
+                        }
+                        // Not a project of the owner's: control says none.
+                        ("GET", "/api/daemon/issue-home") if asked("prj_z") => gone("no such project"),
+                        ("GET", "/api/daemon/issue-home") => {
+                            axum::Json(json!({ "project": "prj_b", "name": "Second", "owner": team, "team": true }))
+                                .into_response()
+                        }
+                        ("GET", "/api/daemon/projects/prj_a/docs/pdc_notes") => view(*added.lock().unwrap()),
+                        ("PUT", "/api/daemon/projects/prj_a/docs/pdc_notes") => {
+                            *added.lock().unwrap() = true;
+                            view(true)
+                        }
+                        _ => gone("no such Doc"),
+                    }
+                }
+            });
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        at
+    });
+    let args = ["--tailscale-socket", "/nonexistent/sock"];
+    let d = Daemon::child_in(&args, &[], |state| crate::doc_share_ask::enroll(state, &url));
+    let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": d.sessions, "prompt": "hello",
+                         "work": { "project": "prj_b" } });
+    let cos = d.open_with(json!({ "type": "agent", "config": config }));
+    d.wait(cos, "idle");
+
+    // In B, with no project: not there, and told how to reach it.
+    let why = agent_mcp(&d, cos, "doc", json!({ "kind": "open", "doc": "pdc_notes" })).unwrap_err();
+    assert!(why.contains("no such Doc: Doc pdc_notes isn't in Second, the current project;"), "{why}");
+    assert!(why.contains("open it with project (its prj_ id)"), "{why}");
+
+    // With A's: it opens, and the new section is written to A's Doc.
+    let opened = agent_mcp(&d, cos, "doc", json!({ "kind": "open", "doc": "pdc_notes", "project": "prj_a" })).unwrap();
+    assert_eq!(opened["sections"], json!(["s1"]), "{opened}");
+    let block = opened["block"].as_u64().unwrap();
+    let added = agent_mcp(
+        &d,
+        cos,
+        "doc",
+        json!({ "kind": "add_section", "block": block, "heading": "Place · cos-b", "intent": "where B is" }),
+    )
+    .unwrap();
+    assert_eq!(added["section"], "s2", "{added}");
+    let calls = asked.lock().unwrap().clone();
+    assert!(calls.contains(&"PUT /api/daemon/projects/prj_a/docs/pdc_notes".to_owned()), "{calls:?}");
+
+    // A project the owner can't read: refused, and its Doc never asked for.
+    let why = agent_mcp(&d, cos, "doc", json!({ "kind": "open", "doc": "pdc_other", "project": "prj_z" })).unwrap_err();
+    assert!(why.contains("no such project"), "{why}");
+    let calls = asked.lock().unwrap().clone();
+    assert!(calls.iter().all(|c| !c.contains("/projects/prj_z/")), "{calls:?}");
+    drop(rt);
+}
+
 /// Arugula #2005: `doc read` gives an agent a Doc's markdown with no block
 /// opened, a team Doc's from control (the route a call's talker reads too)
 /// and a library Doc's from this machine.

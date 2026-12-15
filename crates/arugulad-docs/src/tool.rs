@@ -92,6 +92,9 @@ fn default_layout() -> DocLayoutArg {
 pub struct DocOpenArgs {
     /// The Doc's id (doc list has them).
     pub doc: String,
+    /// A team Doc's project (a prj_ id), when it isn't the current one.
+    #[serde(default)]
+    pub project: Option<String>,
     /// Beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in).
     #[serde(default)]
     pub beside: Option<PaneArg>,
@@ -189,7 +192,7 @@ pub static DOC: &[Kind] = &[
     kind_of::<DocsList, Docs>(),
     Kind {
         name: "open",
-        description: "Open a Doc in a block you can fill, with its sections' markdown and comments.",
+        description: "Open a Doc in a block to fill, with its sections and comments.",
         schema: schema_for_type::<DocOpenArgs>,
         flag: None,
     },
@@ -673,9 +676,13 @@ async fn doc_open(call: &Call<'_>, a: DocOpenArgs) -> Out {
     confine(call.on_machine().await?, host.is_some())?;
     let fit = fit_blocks(call).await;
     let fit = fit.as_deref();
+    let project = a.project.as_deref().map(str::trim).filter(|p| !p.is_empty());
     let (block, made) = if a.doc.starts_with("pdc_") {
-        open_team(call, &a.doc, fit, beside, host).await?
+        open_team(call, &a.doc, project, fit, beside, host).await?
     } else {
+        if project.is_some() {
+            return Err("a library Doc is this machine's: leave project out".into());
+        }
         // A Doc moved to a team opens as the team's, as the owner.
         let state = call.app().control.state_dir();
         if crate::docs::library::moved_to(state, &a.doc).is_some() {
@@ -873,10 +880,12 @@ async fn fit_blocks(call: &Call<'_>) -> Option<Vec<arugula_core::PaneId>> {
 }
 
 /// A team Doc (`pdc_…`) in a block, or the block that has it: the Doc is in
-/// the call's team project, read through control.
+/// the project named, else the call's team project, read through control,
+/// which says whether the owner may read it there (Arugula #2288).
 async fn open_team(
     call: &Call<'_>,
     doc: &str,
+    project: Option<&str>,
     fit: Option<&[arugula_core::PaneId]>,
     beside: Option<arugula_core::PaneId>,
     host: Option<u32>,
@@ -885,7 +894,7 @@ async fn open_team(
         return Ok((block, false));
     }
     call.owners_own("a team's Doc").await?;
-    let chosen = call.chosen_project(None).await?;
+    let chosen = call.chosen_project(project).await?;
     // A team's, or the owner's personal project's (Arugula #1946).
     if crate::doc_ops::holds_docs(&chosen, call.app().control.account().as_deref()).is_err() {
         return Err(format!(
@@ -893,7 +902,18 @@ async fn open_team(
         ));
     }
     let cloud: Arc<dyn Cloud> = call.app().control.clone();
-    let view = team::read(&*cloud, &chosen.id, doc).await?;
+    let view = match team::fetch(&*cloud, &chosen.id, doc).await {
+        Ok(view) => view,
+        // A Doc of another of the owner's projects isn't in this one: say
+        // how to reach it (Arugula #2288).
+        Err(team::Refused::Gone(said)) if project.is_none() => {
+            return Err(format!(
+                "{said}: Doc {doc} isn't in {}, the current project; if it's in another of your person's projects, open it with project (its prj_ id)",
+                chosen.name
+            ));
+        }
+        Err(e) => return Err(e.sentence()),
+    };
     let req = OpenRequest {
         kind: BlockType::Doc,
         config: json!({ "doc": doc, "project": chosen.id, "project_name": chosen.name, "title": view.doc.title }),

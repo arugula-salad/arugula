@@ -190,8 +190,14 @@ pub async fn rename(cloud: &dyn Cloud, project: &str, id: &str, title: &str) -> 
 
 /// A team Doc, read: for `doc open` of a `pdc_` id.
 pub async fn read(cloud: &dyn Cloud, project: &str, id: &str) -> Result<DocView, String> {
-    let got = cloud.call("GET", agent_project_doc(project, id), Body::None).await.map_err(|e| e.sentence())?;
-    serde_json::from_value(got).map_err(|e| format!("control's answer isn't a Doc: {e}"))
+    fetch(cloud, project, id).await.map_err(|e| e.sentence())
+}
+
+/// [`read`], with control's refusal as it came: a Doc not in `project` is
+/// [`Refused::Gone`].
+pub async fn fetch(cloud: &dyn Cloud, project: &str, id: &str) -> Result<DocView, Refused> {
+    let got = cloud.call("GET", agent_project_doc(project, id), Body::None).await?;
+    serde_json::from_value(got).map_err(|e| Refused::Said(format!("control's answer isn't a Doc: {e}")))
 }
 
 // ------------------------------------------------------------------ block
