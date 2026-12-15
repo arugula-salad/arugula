@@ -21,10 +21,11 @@ export function isLogLine(m: ChatMessage): boolean {
 }
 
 /** Whether `m` is drawn apart from the messages around it, as a line:
- * what happened (#119), the platform's (#122) or an agent's log line, or
- * a call's item (Arugula #2219). A message after one starts its own run. */
+ * what happened (#119), the platform's (#122) or an agent's log line, a
+ * board ask's typed answer while it's held (`ask-taken:`, Arugula #2192),
+ * or a call's item (Arugula #2219). A message after one starts its own run. */
 export function lineApart(m: ChatMessage): boolean {
-  return !!m.system || m.via === "system" || !!m.call;
+  return !!m.system || m.via === "system" || !!m.via?.startsWith("ask-taken:") || !!m.call;
 }
 
 /** A system line's text, its Markdown links (`→ [#108](/issues/iss_…)`)

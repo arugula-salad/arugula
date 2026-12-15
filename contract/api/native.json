@@ -506,6 +506,12 @@
       "request": "ChatAskAnswer",
       "response": "ChatAsk"
     },
+    "POST /api/chat/rooms/{room}/asks/{seq}/undo": {
+      "handler": "crates/platform-chat/src/chat/ask_replies.rs#undo",
+      "untyped": [
+        "response: {ask, undone}, the board ask whose held typed answer was dropped"
+      ]
+    },
     "GET /api/chat/saved": {
       "handler": "crates/platform-chat/src/chat/saved.rs#list",
       "response": "ChatSaved"

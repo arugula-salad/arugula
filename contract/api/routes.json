@@ -78,6 +78,7 @@
     {"method":"POST","path":"/api/chat/rooms/{id}/unread","auth":"session","clients":["page","native"]},
     {"method":"GET","path":"/api/chat/rooms/{room}/asks/{seq}","auth":"session","clients":["page","native"]},
     {"method":"POST","path":"/api/chat/rooms/{room}/asks/{seq}","auth":"session","clients":["page","native"]},
+    {"method":"POST","path":"/api/chat/rooms/{room}/asks/{seq}/undo","auth":"session","clients":["page","native"]},
     {"method":"GET","path":"/api/chat/saved","auth":"session","clients":["page","native"]},
     {"method":"GET","path":"/api/chat/search","auth":"session","clients":["page","native"]},
     {"method":"GET","path":"/api/chat/sidebar","auth":"session","clients":["page","native"]},

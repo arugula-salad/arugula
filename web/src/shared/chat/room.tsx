@@ -49,7 +49,8 @@ import { useSubscribe } from "../ui/hooks";
 import { useChatShown } from "./shown";
 import { usePlatformApi, type PlatformApi } from "../platform-api";
 import { ReplyTag, setThreadNav, ThreadFooter } from "./thread-ui";
-import { AskMessage, askOfMessage } from "./ask-card";
+import { AskMessage, AskTakenLine, askOfMessage } from "./ask-card";
+import { takenOf } from "./ask-need";
 import { CallSummaryBody } from "./call-summary";
 import { CallItemMessage } from "./call-item";
 import { answerVia, SaidAvatar, SaidHead, saidOf, SessionCardMessage, sessionOf } from "./session-card";
@@ -715,6 +716,8 @@ export function RoomMessage({
   ];
   // The platform's line (#122), or an agent's log line (Arugula #2091) under
   // the agent's name: small, centered, its links live.
+  // A board ask's typed answer, held a minute (Arugula #2192), with Undo.
+  if (takenOf(m) && m.deleted === null) return <AskTakenLine room={room} m={m} />;
   const log = isLogLine(m);
   if (isSystemLine(m) || (log && m.deleted === null)) {
     return (

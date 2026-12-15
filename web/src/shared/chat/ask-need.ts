@@ -17,6 +17,17 @@ export function askOfMessage(m: Pick<ChatMessage, "author" | "via">): string | n
   return of === "repo" || of.startsWith("ses_") || of.startsWith("prp_") || of.startsWith("ask_") ? of : null;
 }
 
+/** The ask a "Taken as your answer" line is for (`ask-taken:ask_…`,
+ * Arugula #2192): the platform's reply, in a board ask's thread, to the
+ * words its person typed there, held a minute before they're sent. Once
+ * sent, undone or overtaken its `via` is `system` and it's a plain line. */
+export function takenOf(m: Pick<ChatMessage, "author" | "via">): string | null {
+  const v = m.via ?? "";
+  if (m.author || !v.startsWith("ask-taken:")) return null;
+  const of = v.slice("ask-taken:".length);
+  return of.startsWith("ask_") ? of : null;
+}
+
 /** "3:41 PM". */
 export const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 

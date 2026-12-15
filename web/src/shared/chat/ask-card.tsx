@@ -36,6 +36,14 @@
 //   link's card alone (`BoardAskMessage`, `./previews`), with no message
 //   around it; until the card is read, or for a reader who can't see the
 //   ask, the message's text.
+// - `ask-taken:<ask>`: words its person typed in the board ask's thread,
+//   held a minute as their answer (`AskTakenLine`): the platform's reply,
+//   "Taken as your answer: …", drawn as a system line with Undo
+//   (`POST …/asks/:seq/undo`, the line's seq). Undo shows to every reader:
+//   the line's thread parent is the ask, whose card alone knows `mine`,
+//   and control refuses anyone but the person who replied (403), which the
+//   line then says. Sent, undone or overtaken, control rewrites the line
+//   (`via` `system`) and its `Changed` event redraws it as a plain line.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { platformFetch, refusalOf } from "../maintenance";
@@ -81,6 +89,42 @@ export function AskMessage({ room, m }: { room: ChatRoom; m: ChatMessage }) {
       <div class="msg-body">
         {of === "repo" ? <RepoAsk room={room} m={m} /> : of.startsWith("prp_") ? <ProposalAsk room={room} m={m} /> : of.startsWith("ask_") ? <BoardAskMessage room={room} m={m} ask={of} /> : <SessionAsk ses={of} m={m} />}
       </div>
+    </div>
+  );
+}
+
+/** A board ask's typed answer while it's held (`ask-taken:`): the
+ * platform's line, with Undo until the minute's up. */
+export function AskTakenLine({ room, m }: { room: ChatRoom; m: ChatMessage }) {
+  const [busy, setBusy] = useState(false);
+  const [undone, setUndone] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
+  const undo = async () => {
+    setBusy(true);
+    try {
+      await call<{ undone: boolean }>("POST", `${askPath(room.id, m.seq)}/undo`);
+      setUndone(true);
+      setSaid(null);
+    } catch (e) {
+      setSaid((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div class="msg-system" data-msg={m.seq} data-system data-ask-taken role="note">
+      <span>{m.text}</span>
+      {!undone && (
+        <button type="button" class="link" disabled={busy} data-ask-taken-undo onClick={undo}>
+          {busy ? "Undoing…" : "Undo"}
+        </button>
+      )}
+      <time title={new Date(m.at).toLocaleString()}>{clock(m.at)}</time>
+      {said && (
+        <span class="bad" role="alert" data-ask-taken-said>
+          {said}
+        </span>
+      )}
     </div>
   );
 }

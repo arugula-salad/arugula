@@ -3,7 +3,7 @@
 // as an ask. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { askOfMessage, boardAskSource, opensBoard, proposalNeed, proposalTitle } from "../src/shared/chat/ask-need.ts";
+import { askOfMessage, boardAskSource, opensBoard, proposalNeed, proposalTitle, takenOf } from "../src/shared/chat/ask-need.ts";
 
 const proposal = (over = {}) => ({
   id: "prp_1",
@@ -100,4 +100,13 @@ test("which platform messages are asks: a board ask's too", () => {
   // Someone's own message is never an ask's.
   assert.equal(askOfMessage(m("ask:ask_1", "acct_a")), null);
   assert.equal(askOfMessage({ author: "", via: null }), null);
+});
+
+test("a taken answer's line names its board ask; anything else isn't one", () => {
+  assert.equal(takenOf({ author: null, via: "ask-taken:ask_7" }), "ask_7");
+  assert.equal(takenOf({ author: null, via: "system" }), null, "sent, undone or overtaken, it's a plain line");
+  assert.equal(takenOf({ author: null, via: "ask:ask_7" }), null, "the ask's own message is its card");
+  assert.equal(takenOf({ author: "acct_a", via: "ask-taken:ask_7" }), null, "a person's message never is");
+  assert.equal(takenOf({ author: null, via: "ask-taken:ses_1" }), null);
+  assert.equal(takenOf({ author: null, via: null }), null);
 });

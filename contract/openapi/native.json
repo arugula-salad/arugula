@@ -3722,6 +3722,59 @@
         }
       }
     },
+    "/api/chat/rooms/{room}/asks/{seq}/undo": {
+      "post": {
+        "operationId": "POST_api_chat_rooms_room_asks_seq_undo",
+        "x-arugula-clients": [
+          "page",
+          "native"
+        ],
+        "security": [
+          {
+            "deviceSignature": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "description": "OK"
+          }
+        },
+        "parameters": [
+          {
+            "name": "room",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "seq",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-arugula-untyped": [
+          "response: {ask, undone}, the board ask whose held typed answer was dropped"
+        ]
+      }
+    },
     "/api/chat/saved": {
       "get": {
         "operationId": "GET_api_chat_saved",
