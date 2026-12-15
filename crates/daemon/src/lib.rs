@@ -254,6 +254,9 @@ fn start_background(app: &std::sync::Arc<server::App>) {
     // summary (it restarted or updated mid-call) gets one.
     if calls::can(app.control.state_dir()) {
         calls::catch_up_summaries(app, calls::summaries_first());
+        // Arugula #2281: a call's worker is built and its models loaded
+        // now, never on a call.
+        calls::warm(app);
     }
     // M70: uploads older than a day go, from now.
     #[cfg(unix)]

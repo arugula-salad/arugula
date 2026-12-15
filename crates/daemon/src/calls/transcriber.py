@@ -21,10 +21,12 @@
 # ///
 """A voice call's transcriber (Arugula #1922, aru-146).
 
-The daemon runs one per call with `uv run --script`, and talks to it in
-JSON lines: it says `join` on stdin with the call's URL and a transcriber
-token (never control's credential, nor LiveKit's secret), and reads what
-happened on stdout. Logs go to stderr.
+The daemon runs one per call with `uv run --script`, under a `uv` cache
+of its own, and runs `transcriber.py warm` as it starts, so no call waits
+on a cold build (#2281). It talks to it in JSON lines: it says `join` on
+stdin with the call's URL and a transcriber token (never control's
+credential, nor LiveKit's secret), and reads what happened on stdout.
+Logs go to stderr.
 
 Each participant's track is heard on its own (one listener per track):
 silero finds the turns (a line at each half-second pause), and Whisper
@@ -1212,8 +1214,31 @@ def _tests():
     assert Level().level_db() is None
 
 
+async def warm():
+    """`transcriber.py warm` (#2281): what a call's first minute would
+    otherwise fetch and load, done ahead by the daemon as it starts. `uv`
+    has built the packages by the time this runs; then Whisper, the VAD,
+    the turn model and Kokoro come from Hugging Face if they aren't in
+    its cache, and each is loaded once, so the log says how long."""
+    t0 = time.monotonic()
+    stt = Stt("auto")
+    await stt.run(stt.warm)
+    log(f"warm: whisper in {time.monotonic() - t0:.1f} s")
+    silero.VAD.load(min_silence_duration=talking.VAD_SILENCE_S)
+    await talking.Eou().load()
+    speaker, why = talking.speaker_why("auto", None)
+    ready = getattr(speaker, "ready", None)
+    if ready:
+        why = await ready()
+    if why:
+        log(f"warm: no voice here: {why}")
+    log(f"warm: ready in {time.monotonic() - t0:.1f} s")
+
+
 if __name__ == "__main__" and sys.argv[1:] == ["eou"]:
     talking._eou_tests()  # the turn model, with the worker's own packages (#2068)
+elif __name__ == "__main__" and sys.argv[1:] == ["warm"]:
+    asyncio.run(warm())
 elif __name__ == "__main__":
     try:
         asyncio.run(main())

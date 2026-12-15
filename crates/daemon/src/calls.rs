@@ -3,8 +3,9 @@
 //! When its owner joins a call nobody transcribes, control asks this
 //! machine (`calls.transcribe`), if it listed the calls' ops: it does while
 //! the `call-transcriber` flag is on and `uv` is here. The daemon then runs
-//! `transcriber.py` under `uv run --script`, one per call, and speaks JSON
-//! lines with it over stdio (the script's docs have the messages). It asks
+//! `transcriber.py` under `uv run --script`, one per call, with a `uv`
+//! cache of its own built and warmed as the daemon starts ([`warm`]), and
+//! speaks JSON lines with it over stdio (the script's docs have the messages). It asks
 //! control for the transcriber's token with this machine's credential and
 //! hands the worker only that: nothing here holds LiveKit's secret, and the
 //! worker no control credential.
@@ -935,6 +936,51 @@ fn script(state: &Path) -> std::io::Result<PathBuf> {
     Ok(dir.join("transcriber.py"))
 }
 
+/// The worker's own `uv` cache, in the daemon's state (Arugula #2281):
+/// its packages (~3.5 GB with their wheels) built once, out of reach of
+/// `uv cache prune` and of a clear of `~/.cache`, either of which cost
+/// the next call a rebuild of about a minute.
+fn uv_cache(state: &Path) -> PathBuf {
+    state.join("calls").join("uv")
+}
+
+/// `uv run` for the worker at `path`, under its own cache.
+fn worker(uv: &Path, state: &Path, path: &Path) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(uv);
+    cmd.args(["run", "--quiet", "--script"]).arg(path).env("UV_CACHE_DIR", uv_cache(state));
+    cmd
+}
+
+/// Build the worker's packages and fetch and load its models, once, as
+/// the daemon starts (so after each update too), when this machine
+/// transcribes calls (Arugula #2281): a call then never waits on a cold
+/// build. Its log is `calls/warm.log`.
+pub fn warm(app: &Arc<App>) {
+    let state = app.control.state_dir().to_owned();
+    let Some(uv) = uv() else { return };
+    crate::task::spawn(async move {
+        let t0 = Instant::now();
+        let path = match script(&state) {
+            Ok(path) => path,
+            Err(e) => return tracing::warn!("call worker: not warmed: writing it: {e}"),
+        };
+        let log = std::fs::File::create(state.join("calls").join("warm.log")).ok();
+        let done = worker(&uv, &state, &path)
+            .arg("warm")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(log.map_or_else(Stdio::null, Stdio::from))
+            .kill_on_drop(true)
+            .status()
+            .await;
+        match done {
+            Ok(s) if s.success() => tracing::info!("call worker warmed in {} ms", t0.elapsed().as_millis()),
+            Ok(s) => tracing::warn!("call worker: not warmed: it exited with {s}; see calls/warm.log"),
+            Err(e) => tracing::warn!("call worker: not warmed: {e}"),
+        }
+    });
+}
+
 /// `calls.voice` (Arugula #2057): the character's talker on the call
 /// here, if it's on, speaks its next line in the new voice.
 pub fn voice(ask: &CallVoiceAsk) -> OpAnswer {
@@ -1055,9 +1101,7 @@ async fn run(
     let ticket: ChatCallTicket = serde_json::from_value(ticket).map_err(|e| format!("its token: {e}"))?;
     let path = script(state).map_err(|e| format!("writing the worker: {e}"))?;
     let log = std::fs::File::create(state.join("calls").join(log_name(room))).ok();
-    let mut child = tokio::process::Command::new(uv)
-        .args(["run", "--quiet", "--script"])
-        .arg(&path)
+    let mut child = worker(uv, state, &path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(log.map_or_else(Stdio::null, Stdio::from))
