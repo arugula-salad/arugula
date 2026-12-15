@@ -68,6 +68,14 @@ final class FlowTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", id, label)).firstMatch
     }
 
+    /// Needs you at one kind, from its chip on Home's card (Arugula #2113):
+    /// Home shows only Next, so a row past it is on that page.
+    private func needsAt(_ app: XCUIApplication, _ kind: String) {
+        let chip = app.buttons["home-kind-\(kind)"]
+        XCTAssertTrue(chip.shows(within: 60), "no \(kind) chip on Home's card: \(app.debugDescription)")
+        chip.tap()
+    }
+
         /// A tab, from the tab bar (always there, Arugula #1262).
     private func go(_ app: XCUIApplication, _ name: String) {
         clearAlerts()
@@ -657,6 +665,7 @@ final class FlowTests: XCTestCase {
                 // Its card is under Needs you (#1459), with its lines, as the
                 // web's: Approve answers it, and its row folds away.
                 go(app, "Overview")
+                needsAt(app, "approvals")
                 let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'need-card:' AND label CONTAINS %@", "Lead board \(unled)")).firstMatch
                 XCTAssertTrue(card.shows(within: 60), "no Lead this board card under Needs you: \(app.debugDescription)")
                 XCTAssertTrue(card.label.contains("leads it on"), "the card has no lead line: \(card.label)")
@@ -672,6 +681,7 @@ final class FlowTests: XCTestCase {
                 if cardRow.exists { shot(app, "fail-board-run-card") }
                 XCTAssertFalse(cardRow.exists, "the card's row didn't fold away: \(app.debugDescription)")
                 shot(app, "5-board-run-approved")
+                goBack(app)
                 try "approved".write(to: handoff.appendingPathComponent("run-board"), atomically: true, encoding: .utf8)
             }
             // A stand-in agent's to-do in the team's project, where its
@@ -680,6 +690,7 @@ final class FlowTests: XCTestCase {
             // The script checks the agent woke with the note.
             if let todo = env["ARUGULA_TODO"], !todo.isEmpty {
                 go(app, "Overview")
+                needsAt(app, "todos")
                 let row = app.buttons["need-todo:\(todo)"]
                 XCTAssertTrue(row.shows(within: 60), "no to-do under Needs you: \(app.debugDescription)")
                 clearAlerts()
@@ -701,6 +712,7 @@ final class FlowTests: XCTestCase {
                 if row.exists { shot(app, "fail-todo") }
                 XCTAssertFalse(row.exists, "the to-do's row didn't clear: \(app.debugDescription)")
                 shot(app, "5-todo-done")
+                goBack(app)
             }
             pick(app, "Default")
             go(app, "Overview")
@@ -716,8 +728,9 @@ final class FlowTests: XCTestCase {
             let board = levelRow(app, title)
             XCTAssertTrue(board.shows(within: 45), "home has no board \(title): \(app.debugDescription)")
             if let ask = env["ARUGULA_ASK"], !ask.isEmpty {
+                // Home's card counts it among its asks (Arugula #2113); it's Next, or under the chip.
                 let asked = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", ask)).firstMatch
-                XCTAssertTrue(asked.shows(within: 30), "Needs you hasn't the board's question")
+                XCTAssertTrue(asked.shows(within: 30) || app.buttons["home-kind-asks"].exists, "Needs you hasn't the board's question")
             }
             clearAlerts()
             shot(app, "2-home")

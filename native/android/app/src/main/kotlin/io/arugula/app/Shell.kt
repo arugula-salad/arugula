@@ -135,8 +135,8 @@ sealed interface Dest {
     /** A room, or one message's thread in it. */
     data class Room(val room: ChatRoom, val thread: Long? = null, val title: String? = null) : Dest
 
-    /** Home's Needs you, whole: its Show all (Arugula #2115). */
-    data object Needs : Dest
+    /** Needs you, whole, or at [kind]: a chip on Home's card (Arugula #2113). */
+    data class Needs(val kind: NeedKind? = null) : Dest
 
     /** The New ideas, whole: their Show all. */
     data object Ideas : Dest
@@ -615,7 +615,7 @@ private fun Destination(api: Api, d: Dest, home: HomeModel, fleet: HomeFleet, li
         is Dest.Lanes -> BoardScreen(api, d.board, d.row)
         is Dest.Room -> ChatRoomScreen(api, d.room, live, title = d.title, thread = d.thread)
         is Dest.ObjectThread -> ObjectThreadScreen(api, d.target, d.title, live)
-        Dest.Needs -> NeedsScreen(api, home, fleet)
+        is Dest.Needs -> NeedsScreen(api, home, fleet, d.kind)
         Dest.Ideas -> IdeasScreen(home)
         is Dest.IssueRef -> IssueScreen(api, d.id, d.project)
         is Dest.Doc -> DocScreen(api, d.ref)

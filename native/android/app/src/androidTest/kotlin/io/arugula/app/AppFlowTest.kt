@@ -201,13 +201,27 @@ class AppFlowTest {
         n.config.getOrElse(SemanticsProperties.TestTag) { "" }.startsWith(prefix)
     }
 
-    /** The Overview shows the board, and its row's question under Needs you, answered there. */
+    /**
+     * Needs you at one kind, from its chip on Home's card (Arugula #2113):
+     * Home shows only Next, so a row past it is on that page. Back returns.
+     */
+    private fun needsAt(kind: String) {
+        tap("home-kind-$kind")
+        wait("home-needs-page")
+    }
+
+    /** The Overview shows the board, and its row's question under Needs you (at its asks), answered there. */
     private fun home(board: String, ask: String?) {
         if (!ask.isNullOrEmpty()) {
-            until("the board's question on home", 45_000) { rule.onAllNodes(hasText(ask, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+            wait("home-kind-asks", 45_000)
+            shot("2-home-card")
+            needsAt("asks")
+            until("the board's question under Needs you", 45_000) { rule.onAllNodes(hasText(ask, substring = true)).fetchSemanticsNodes().isNotEmpty() }
             shot("2-home-asks")
             rule.onAllNodes(hasTestTag("answer-Yes")).onFirst().performClick()
             until("the answered question gone", 20_000) { rule.onAllNodes(hasText(ask, substring = true)).fetchSemanticsNodes().isEmpty() }
+            tap("back")
+            wait("home-list")
         }
         rule.onNode(hasTestTag("home-list")).performScrollToNode(hasTestTag("home-board-$board"))
         tap("home-board-$board")
@@ -224,8 +238,10 @@ class AppFlowTest {
     /** A stand-in agent's to-do under Needs you (Arugula #1470): it opens in its row, its how is copied, and it's marked Done with [note]. */
     private fun todo(id: String, note: String) {
         val row = "need-todo:$id"
+        wait("home-kind-todos", 60_000)
+        needsAt("todos")
         until("the to-do under Needs you", 60_000) { rule.onAllNodes(hasTestTag(row)).fetchSemanticsNodes().isNotEmpty() }
-        rule.onNode(hasTestTag("home-list")).performScrollToNode(hasTestTag(row))
+        rule.onNode(hasTestTag("home-needs-page")).performScrollToNode(hasTestTag(row))
         tap(row)
         wait("todo-how")
         rule.onNode(hasTestTag("todo-copy")).performClick()
@@ -234,6 +250,8 @@ class AppFlowTest {
         rule.onNode(hasTestTag("todo-Done")).performClick()
         until("the to-do's row cleared", 30_000) { rule.onAllNodes(hasTestTag(row)).fetchSemanticsNodes().isEmpty() }
         shot("2-todo-done")
+        tap("back")
+        wait("home-list")
     }
 
     /**
@@ -314,12 +332,16 @@ class AppFlowTest {
     /** Lead this board's card under Needs you (#1459): its title and lines, as the web's; Approve answers it, and its row folds away. */
     private fun runCard(board: String) {
         fun row() = rule.onAllNodes(hasText("Lead board $board", substring = true)).fetchSemanticsNodes()
+        wait("home-kind-approvals", 60_000)
+        needsAt("approvals")
         until("the Lead this board card under Needs you", 60_000) { row().isNotEmpty() }
         until("its lead line", 5_000) { rule.onAllNodes(hasText("leads it on", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         shot("2-board-run-card")
         rule.onAllNodes(hasTestTag("answer-Approve")).onFirst().performClick()
         until("the card's row to fold away", 30_000) { row().isEmpty() }
         shot("2-board-run-approved")
+        tap("back")
+        wait("home-list")
     }
 
     /** The room's start card: waiting with its two buttons, tapped Approve, then approved with no buttons. */

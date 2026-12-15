@@ -46,10 +46,10 @@ func checkPlaces() {
     checkPlace(BoardOpens.fromHome(phone: true) == .thread, "a phone's board row opens its thread")
     checkPlace(BoardOpens.fromHome(phone: false) == .level, "an iPad's opens its Board level")
 
-    // Home's long lists fold (Arugula #2115): Needs you 3, New ideas 2,
-    // Boards 3, as the web's phone and Android's, with Show all past them.
-    checkPlace(HomeFold.allCases == [.needs, .ideas, .boards], "Home lists Needs you, New ideas, Boards in order")
-    checkPlace(HomeFold.allCases.map(\.limit) == [3, 2, 3], "Needs you 3, New ideas 2, Boards 3")
+    // Home's long lists fold (Arugula #2115): New ideas 2, Boards 3, as
+    // the web's phone and Android's, with Show all past them.
+    checkPlace(HomeFold.allCases == [.ideas, .boards], "Home folds New ideas, then Boards")
+    checkPlace(HomeFold.allCases.map(\.limit) == [2, 3], "New ideas 2, Boards 3")
     checkPlace(HomeFold.showAll == "Show all", "the row says Show all")
     let five = HomeFold.boards.top([1, 2, 3, 4, 5])
     checkPlace(five.rows == [1, 2, 3] && five.more, "five boards: three, and Show all")
@@ -57,12 +57,30 @@ func checkPlaces() {
     checkPlace(three.rows == [1, 2, 3] && !three.more, "three boards: all three, no Show all")
     checkPlace(HomeFold.ideas.top([Int]()).rows.isEmpty && !HomeFold.ideas.top([Int]()).more, "no ideas: none, no Show all")
     checkPlace(HomeFold.ideas.top([7, 8, 9]).rows == [7, 8] && HomeFold.ideas.top([7, 8, 9]).more, "three ideas: two, and Show all")
-    let deploys = HomeFold.needs.top(1, then: 4)
-    checkPlace(deploys.first == 1 && deploys.second == 2 && deploys.more, "a deploy and four needs: the deploy, two needs, Show all")
-    let many = HomeFold.needs.top(5, then: 2)
-    checkPlace(many.first == 3 && many.second == 0 && many.more, "five deploys: three of them, Show all")
-    let fits = HomeFold.needs.top(0, then: 3)
-    checkPlace(fits.first == 0 && fits.second == 3 && !fits.more, "three needs: all three, no Show all")
+
+    // Needs you's card (Arugula #2113, H1): how many, a chip a kind, Next.
+    checkPlace(NeedsCard.headline(6) == "6 need you" && NeedsCard.headline(1) == "1 needs you" && NeedsCard.headline(0) == "All clear", "the card says how many need you, or All clear")
+    let kinds: [NeedKind] = [.todos, .failed, .asks, .reviews, .asks, .approvals, .asks]
+    let counted = NeedsCard.counts(kinds)
+    checkPlace(counted.map(\.kind) == [.asks, .approvals, .reviews, .failed, .todos] && counted.map(\.n) == [3, 1, 1, 1, 1], "the chips go asks, approvals, reviews, failed, to-dos, each its count")
+    checkPlace(NeedsCard.counts([.reviews, .reviews]).map(\.kind) == [.reviews], "a kind with none has no chip")
+    checkPlace(NeedsCard.counts([]).isEmpty, "nothing needs you: no chips")
+    checkPlace(NeedKind.asks.chip(1) == "1 ask" && NeedKind.todos.chip(2) == "2 to-dos" && NeedKind.failed.chip(3) == "3 failed", "a chip says one or many")
+    checkPlace(NeedKind.reviews.only == "Only reviews", "Needs you at a chip's kind says so")
+    checkPlace(NeedsCard.blocked(1) == "1 board blocked" && NeedsCard.blocked(2) == "2 boards blocked", "the blocked boards' chip")
+    // Ranked as Needs you is: by rank, then oldest, then id; Next is its first, after a deploy.
+    let ranked = NeedsCard.ranked([("b", 1, 20), ("a", 2, 1), ("c", 1, 10), ("d", 0, 99), ("e", 1, 10)]) { (rank: $0.1, since: $0.2, id: $0.0) }
+    checkPlace(ranked.map(\.0) == ["d", "c", "e", "b", "a"], "ranked: an invite first, then by rank, oldest first, then id")
+    checkPlace(NeedsCard.next(deploys: 1, needs: 3) == .deploy, "a deploy waiting is Next, as the list puts it first")
+    checkPlace(NeedsCard.next(deploys: 0, needs: 3) == .need && NeedsCard.next(deploys: 0, needs: 0) == .none, "else the first need; none, no Next")
+    // A board is blocked while a row not done has a blocked_by mark.
+    let boards: [[(lane: String?, marks: [String])]] = [
+        [("doing", ["blocked_by"])],
+        [("done", ["blocked_by"]), ("lane_done", ["blocked_by"])],
+        [("next", ["stalled"]), (nil, [])],
+        [("review", ["cancelled", "blocked_by"]), ("next", ["blocked_by"])],
+    ]
+    checkPlace(NeedsCard.blockedBoards(boards) == 2 && NeedsCard.blockedBoards([]) == 0, "two of four boards are blocked")
 
     // The hand-over's body: the path form-encoded, as control's safe_next takes it.
     checkPlace(handoffBody(code: "ab12", to: "/settings") == "code=ab12&to=%2Fsettings", "Settings' hand-over is as before")

@@ -163,13 +163,13 @@ fun handoffBody(code: String, to: String) = "code=$code&to=${URLEncoder.encode(t
 
 /**
  * Home's long lists, folded to their top few rows (Arugula #2115, Aaron's
- * pick 12-10), as the web's phone and the iPhone's: Needs you 3, New ideas 2,
- * Boards 3, in that order. A heading keeps its whole count; with more than
- * its limit, a Show all row follows, to the whole list (Boards' is the
- * Boards place). People isn't on Home (Arugula #2116): Chat lists the DMs.
+ * pick 12-10), as the web's phone and the iPhone's: New ideas 2, Boards 3,
+ * in that order. A heading keeps its whole count; with more than its limit,
+ * a Show all row follows, to the whole list (Boards' is the Boards place).
+ * Needs you is Home's card instead ([NeedsCard], Arugula #2113). People
+ * isn't on Home (Arugula #2116): Chat lists the DMs.
  */
 enum class HomeFold(val limit: Int) {
-    NEEDS(3),
     IDEAS(2),
     BOARDS(3),
     ;
@@ -180,4 +180,51 @@ enum class HomeFold(val limit: Int) {
     companion object {
         const val SHOW_ALL = "Show all"
     }
+}
+
+/**
+ * A kind of what needs you, as Home's card counts it (Arugula #2113, H1,
+ * Aaron's pick 12-14): asks (a pane's, a board's, a hosted session's, an
+ * invite), approvals (a deploy, an approval card), reviews, failed (a pane,
+ * a row's checks) and to-dos, in the card's order, as the web's phone and
+ * the iPhone's.
+ */
+enum class NeedKind(val one: String, val many: String) {
+    ASKS("ask", "asks"),
+    APPROVALS("approval", "approvals"),
+    REVIEWS("review", "reviews"),
+    FAILED("failed", "failed"),
+    TODOS("to-do", "to-dos"),
+    ;
+
+    /** "1 ask", "3 asks". */
+    fun chip(n: Int) = "$n ${if (n == 1) one else many}"
+
+    /** Only these, as Needs you says it when a chip opened it. */
+    val only get() = "Only $many"
+}
+
+/**
+ * Home's card (Arugula #2113, H1): "N need you", a chip a kind (none at
+ * zero) and one for the boards with a row blocked, then Next, the first of
+ * Needs you in its order.
+ */
+object NeedsCard {
+    /** "6 need you", "1 needs you", or "All clear". */
+    fun headline(n: Int) = if (n == 0) "All clear" else "$n ${if (n == 1) "needs" else "need"} you"
+
+    /** Each kind with its count, in the card's order, leaving out a kind with none. */
+    fun counts(kinds: List<NeedKind>): List<Pair<NeedKind, Int>> =
+        NeedKind.entries.map { k -> k to kinds.count { it == k } }.filter { it.second > 0 }
+
+    /** The blocked boards' chip: "1 board blocked", "2 boards blocked". */
+    fun blocked(n: Int) = "$n ${if (n == 1) "board" else "boards"} blocked"
+
+    /** Needs you's order (Arugula #451): by rank (an invite, a gate, then asks, failures, reviews), then oldest first, then id. */
+    fun <T> ranked(all: List<T>, rank: (T) -> Int, since: (T) -> Long, id: (T) -> String): List<T> =
+        all.sortedWith(compareBy({ rank(it) }, { since(it) }, { id(it) }))
+
+    /** How many open boards have a row not done that something blocks (a `blocked_by` mark): each board's rows as their lane and marks. */
+    fun blockedBoards(boards: List<List<Pair<String?, List<String>>>>): Int =
+        boards.count { rows -> rows.any { (lane, marks) -> !(lane ?: "").endsWith("done") && "blocked_by" in marks } }
 }

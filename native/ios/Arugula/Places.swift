@@ -212,16 +212,16 @@ enum HomePage: Hashable {
 }
 
 /// Home's long lists, folded to their top few rows (Arugula #2115, Aaron's
-/// pick 12-10), as the web's phone and Android's: Needs you 3, New ideas 2,
-/// Boards 3. A heading keeps its whole count; with more than its limit, a
-/// Show all row follows, to the whole list (Boards' is the Boards place).
-/// People isn't on Home (Arugula #2116): Chat lists the DMs.
+/// pick 12-10), as the web's phone and Android's: New ideas 2, Boards 3.
+/// A heading keeps its whole count; with more than its limit, a Show all
+/// row follows, to the whole list (Boards' is the Boards place). Needs you
+/// is Home's card instead (`NeedsCard`, Arugula #2113). People isn't on
+/// Home (Arugula #2116): Chat lists the DMs.
 enum HomeFold: CaseIterable {
-    case needs, ideas, boards
+    case ideas, boards
 
     var limit: Int {
         switch self {
-        case .needs: 3
         case .ideas: 2
         case .boards: 3
         }
@@ -233,13 +233,70 @@ enum HomeFold: CaseIterable {
     func top<T>(_ all: [T]) -> (rows: [T], more: Bool) {
         (Array(all.prefix(limit)), all.count > limit)
     }
+}
 
-    /// Two lists shown as one, in order (Needs you's deploys, then the rest):
-    /// how many of each fit, and whether a Show all follows.
-    func top(_ first: Int, then second: Int) -> (first: Int, second: Int, more: Bool) {
-        let a = min(first, limit)
-        let b = min(second, limit - a)
-        return (a, b, first + second > limit)
+/// A kind of what needs you, as Home's card counts it (Arugula #2113, H1,
+/// Aaron's pick 12-14): asks (a pane's, a board's, a hosted session's, an
+/// invite), approvals (a deploy, an approval card), reviews, failed (a pane,
+/// a row's checks) and to-dos, in the card's order, as the web's phone and
+/// Android's.
+enum NeedKind: CaseIterable {
+    case asks, approvals, reviews, failed, todos
+
+    /// Its chip's word for one, and for many.
+    var words: (one: String, many: String) {
+        switch self {
+        case .asks: ("ask", "asks")
+        case .approvals: ("approval", "approvals")
+        case .reviews: ("review", "reviews")
+        case .failed: ("failed", "failed")
+        case .todos: ("to-do", "to-dos")
+        }
+    }
+
+    /// "1 ask", "3 asks".
+    func chip(_ n: Int) -> String { "\(n) \(n == 1 ? words.one : words.many)" }
+
+    /// Only these, as Needs you says it when a chip opened it.
+    var only: String { "Only \(words.many)" }
+}
+
+/// Home's card (Arugula #2113, H1): "N need you", a chip a kind (none at
+/// zero) and one for the boards with a row blocked, then Next, the first of
+/// Needs you in its order (a deploy, then the rest by rank, oldest first).
+enum NeedsCard {
+    /// "6 need you", "1 needs you", or "All clear".
+    static func headline(_ n: Int) -> String {
+        n == 0 ? "All clear" : "\(n) \(n == 1 ? "needs" : "need") you"
+    }
+
+    /// Each kind with its count, in the card's order, leaving out a kind with none.
+    static func counts(_ kinds: [NeedKind]) -> [(kind: NeedKind, n: Int)] {
+        NeedKind.allCases.map { k in (k, kinds.filter { $0 == k }.count) }.filter { $0.n > 0 }
+    }
+
+    /// The boards blocked chip: "1 board blocked", "2 boards blocked".
+    static func blocked(_ n: Int) -> String { "\(n) \(n == 1 ? "board" : "boards") blocked" }
+
+    /// Needs you's order (Arugula #451): by rank (an invite, a gate, then
+    /// asks, failures, reviews), then oldest first, then id.
+    static func ranked<T>(_ all: [T], key: (T) -> (rank: Int, since: Int, id: String)) -> [T] {
+        all.sorted { a, b in
+            let x = key(a), y = key(b)
+            return (x.rank, x.since, x.id) < (y.rank, y.since, y.id)
+        }
+    }
+
+    /// What Next is: a deploy waiting on you first, as the list puts them; else the first need.
+    enum Next: Equatable { case deploy, need, none }
+    static func next(deploys: Int, needs: Int) -> Next {
+        deploys > 0 ? .deploy : needs > 0 ? .need : .none
+    }
+
+    /// How many open boards have a row not done that something blocks (a
+    /// `blocked_by` mark): each board's rows as their lane and marks' kinds.
+    static func blockedBoards(_ boards: [[(lane: String?, marks: [String])]]) -> Int {
+        boards.filter { rows in rows.contains { !($0.lane ?? "").hasSuffix("done") && $0.marks.contains("blocked_by") } }.count
     }
 }
 
