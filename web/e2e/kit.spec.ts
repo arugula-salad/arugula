@@ -142,7 +142,7 @@ test("an ask's long question gets the line's width and wraps before it's cut (Ar
   }
 });
 
-test("on a phone an ask's question shows in full; on a desktop it's cut after two lines (Arugula #1750)", async ({ page }) => {
+test("on a phone an ask's question shows in full; on a desktop it's cut after two lines while closed, and whole once open (Arugula #1750, #2226)", async ({ page }) => {
   await open(page);
   const ask = section(page, "need-row").locator('[data-need="ask"]').first();
   const title = ask.locator(".k-row-title");
@@ -167,12 +167,21 @@ test("on a phone an ask's question shows in full; on a desktop it's cut after tw
   expect(phone.cut).toBe(false);
   expect(phone.lastShows).toBe(true);
   await expect(title).toContainText("How should I handle them?");
-  // A desktop keeps #1738's clamp: a question longer than two lines is cut there.
+  // A desktop keeps #1738's clamp on a closed row: a question longer than two lines is cut there.
   await page.setViewportSize({ width: 1440, height: 900 });
+  if ((await ask.getAttribute("data-open")) !== null) await ask.locator(".k-row-line").click();
+  await expect(ask).not.toHaveAttribute("data-open");
   await title.evaluate((e) => (e.textContent = "Three more tests sleep on the real clock. ".repeat(8) + "How should I handle them?"));
   const desk = await fit();
   expect(desk.lines).toBe(2);
   expect(desk.cut).toBe(true);
+  // Open, the whole question shows on its own line (Arugula #2226).
+  await ask.locator(".k-row-line").click();
+  await expect(ask).toHaveAttribute("data-open", "");
+  await title.evaluate((e) => (e.textContent = "Three more tests sleep on the real clock. ".repeat(8) + "How should I handle them?"));
+  const opened = await fit();
+  expect(opened.cut).toBe(false);
+  expect(opened.lines).toBeGreaterThan(2);
   // The same long question, on a phone, shows in full.
   await page.setViewportSize({ width: 390, height: 844 });
   const long = await fit();

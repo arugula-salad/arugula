@@ -197,7 +197,7 @@ test.describe("on a computer", () => {
     // The pane's own form: every question, and Open beside Submit.
     const form = r.getByRole("dialog", { name: "Which colour do you prefer?" });
     await expect(form.locator("[data-question]")).toHaveCount(3);
-    await expect(form.getByRole("button", { name: /^Open/ })).toBeVisible();
+    await expect(r.getByRole("button", { name: /^Open its pane/ })).toBeVisible();
     await form.locator('[data-question="0"]').getByText("Blue", { exact: true }).click();
     await form.locator('[data-question="1"]').getByText("Apple", { exact: true }).click();
     await form.locator('[data-question="1"]').getByText("Plum", { exact: true }).click();
@@ -271,9 +271,9 @@ test.describe("on a computer", () => {
     await row(page, "prp_jo1").locator("button[aria-expanded]").first().click();
     await expect(row(page, "prp_jo1")).toContainText("asks Jo");
     await expect(row(page, "prp_jo1").locator("[data-answer]")).toHaveCount(0);
-    // Mine: its why under its label, then its terms, then Start (a) and Not now (x); Start goes to the Inbox as its choice.
+    // Mine: its why and its terms in the panel labelled why, then Start (a) and Not now (x); Start goes to the Inbox as its choice.
     await r.locator("button[aria-expanded]").first().click();
-    await expect(r.locator("[data-need-why]")).toHaveText(/^Why\s*the release waits on it\.$/);
+    await expect(r.locator("[data-need-why]")).toHaveText(/^why\s*the release waits on it\.\s*Repo: acme\/app$/);
     await expect(r.locator("[data-need-line]")).toHaveText(["Repo: acme/app"]);
     await r.getByRole("button", { name: /^Start/ }).click();
     await expect.poll(() => posted(page)).toEqual([{ id: APPROVAL.id, choice: "Start" }]);
@@ -662,9 +662,10 @@ test.describe("on a computer", () => {
 });
 
 /** A Needs you item's parts (Arugula #2226), on a long item and a short one:
- * closed, a summary line under the title, marked "more below" only when there
- * is more; open, its why and description whole up to the cutoff and scrolled
- * inside past it, at most four answers under them, and Open a link apart. */
+ * closed, who it's from and a summary line under it, marked "more below" only
+ * when there is more; open, the whole question, its why and description whole
+ * up to the cutoff and scrolled inside past it, at most four answers under
+ * them, and Open, saying where, on a line of its own. */
 async function anatomy(page: Page, phone: boolean, shot: (name: string) => string) {
   await page.addInitScript(() => localStorage.setItem("arugula-appearance", JSON.stringify({ palette: "system" })));
   await overview(page);
@@ -674,17 +675,22 @@ async function anatomy(page: Page, phone: boolean, shot: (name: string) => strin
     ...Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1}: ${"what changes, what it risks and what waits on it. ".repeat(3)}`),
   ].join("\n\n");
   const options = ["Ship it alone today", "Ride Monday's train", "Hold for QA", "Drop it from 0.70", "A fifth, past the cap"];
+  const question = "Ship #3561 (Needs you anatomy) on its own train today, or ride Monday's with the other two user-visible PRs and the release record?";
   const view = () => {
     const v = asking();
-    return { ...v, zones: v.zones.map((z) => ({ ...z, rows: z.rows.map((r) => (r.ask ? { ...r, ask: { ...r.ask, question: "Ship #3561 on its own train today?", why, options, recommend: options[0] } } : r)) })) };
+    return { ...v, zones: v.zones.map((z) => ({ ...z, rows: z.rows.map((r) => (r.ask ? { ...r, ask: { ...r.ask, question, why, options, recommend: options[0] } } : r)) })) };
   };
   await page.route(`**/api/projects/${P}/boards`, (r) => r.fulfill({ json: { project: P, boards: [board(B, "Design lift")] } }));
   await page.route(`**/api/boards/${B}`, (r) => r.fulfill({ json: view() }));
   const short = { ...TODO, id: "prp_short", lines: ["Why: the printer stopped."] };
-  await say(page, [{ ...BOARD_ASK, title: "Ship #3561 on its own train today?", answer: { via: "board_answer", options } }, short]);
+  await say(page, [{ ...BOARD_ASK, title: question, answer: { via: "board_answer", options } }, short]);
   const long = row(page, BOARD_ASK.id);
   const brief = row(page, short.id);
-  // Closed: the why's first sentence under the title; more below only where there's more.
+  // Closed: who it's from leads (its board and the agent that asked), not the question.
+  await expect(long.locator("[data-row-title]")).toHaveText("Design lift · claude@dust");
+  await expect(brief.locator("[data-row-title]")).toHaveText("Chief of staff · Arugula");
+  await expect(long).not.toContainText(question);
+  // Closed: the why's first sentence under it; more below only where there's more.
   await expect(long.locator("[data-row-sub]")).toHaveText(/^The release train for 0\.70\.313 has three user-visible PRs\.\s*more below$/);
   await expect(brief.locator("[data-row-sub]")).toHaveText("the printer stopped.");
   // The mark shows whole, inside the row, however long the sentence: the sentence is what's cut.
@@ -700,7 +706,12 @@ async function anatomy(page: Page, phone: boolean, shot: (name: string) => strin
   await expect(long.locator("[data-row-sub]")).toHaveCount(0);
   const body = long.locator("[data-need-body]");
   await expect(body).toHaveAttribute("data-long", "true");
-  await expect(body.locator("[data-need-why]")).toContainText("Paragraph 8");
+  await expect(long.locator("[data-need-why]")).toContainText("Paragraph 8");
+  // The question whole, on its own line under the mark and kind: nothing cut.
+  const title = long.locator("[data-row-title]");
+  await expect(title).toHaveText(question);
+  expect(await title.evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
+  expect((await title.boundingBox())!.y).toBeGreaterThan((await long.locator(".k-row-kind").boundingBox())!.y);
   const cut = await body.evaluate((e) => {
     const em = parseFloat(getComputedStyle(e).fontSize);
     return { height: e.clientHeight, scroll: e.scrollHeight, max: Math.min(18 * em, matchMedia("(max-width: 700px)").matches ? 0.4 * innerHeight : Infinity) };
@@ -712,15 +723,16 @@ async function anatomy(page: Page, phone: boolean, shot: (name: string) => strin
   await expect(answers).toHaveText([/Ship it alone today/, /Ride Monday's train/, /Hold for QA/, /Drop it from 0\.70/]);
   const box = (await body.boundingBox())!;
   for (const a of await answers.all()) expect((await a.boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
-  // Open is a link, not an answer: no fill, at the line's right end, apart from the answers.
+  // Open is a link, not an answer: no fill, saying where, on a footer line of its own under the answers, at its right.
   const open = long.locator("[data-need-open]");
   await expect(open).not.toHaveAttribute("data-answer");
+  await expect(open).toHaveText(/^Open on its board/);
   expect(await open.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
   const go = (await open.boundingBox())!;
   const other = (await long.locator("[data-need-other]").boundingBox())!;
-  const line = (await long.locator(".k-row-actions").last().boundingBox())!;
-  expect(Math.abs(go.x + go.width - (line.x + line.width))).toBeLessThanOrEqual(2);
-  expect(go.x - (other.x + other.width) >= 24 || go.y >= other.y + other.height).toBe(true);
+  const foot = (await long.locator(".k-need-go").boundingBox())!;
+  expect(go.y).toBeGreaterThanOrEqual(other.y + other.height);
+  expect(Math.abs(go.x + go.width - (foot.x + foot.width))).toBeLessThanOrEqual(2);
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await long.screenshot({ path: shot(`needs-anatomy-long-${phone ? "phone" : "desktop"}-${scheme}.png`) });
@@ -735,6 +747,7 @@ async function anatomy(page: Page, phone: boolean, shot: (name: string) => strin
   await expect(small).not.toHaveAttribute("data-long");
   expect(await small.evaluate((e) => e.scrollHeight <= e.clientHeight)).toBe(true);
   await expect(brief.locator("[data-answer]")).toHaveCount(2);
+  await expect(brief.locator("[data-need-open]")).toHaveText(/^Open in chat/);
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await brief.screenshot({ path: shot(`needs-anatomy-short-${phone ? "phone" : "desktop"}-${scheme}.png`) });

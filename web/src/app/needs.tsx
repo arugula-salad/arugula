@@ -42,6 +42,7 @@ import { act, kindOf, readableCommand, reasonOf, whatItDoes } from "../shell/fle
 import { pointOf } from "../shell/ui/point-choices";
 import type { PanelTarget } from "../shared/kit/panel-key";
 import { permissionTarget } from "../shell/ui/answer-card";
+import { ChevronIcon } from "../shared/ui/icons";
 import { answerItem, forTeammate, markItem, memberName, reloadInbox } from "../platform/inbox";
 import { names } from "../platform/links";
 import { go, pathOf } from "../platform/router";
@@ -348,6 +349,16 @@ export function whereOf(i: InboxItem): string {
   return url;
 }
 
+/** Open's words, where whereOf goes (Arugula #2226): so it reads as a way there, not an answer. */
+function goWords(i: InboxItem): string {
+  const { board, machine, pane, room, seq } = i.subject;
+  if (i.kind === "board_ask" && board) return "Open on its board";
+  if (i.kind === "for_you" && i.subject.tab) return "Open its tab";
+  if ((i.subject.type === "pane" || i.kind === "todo") && machine && pane) return "Open its pane";
+  if ((i.kind === "approval" || i.kind === "todo") && room && seq !== undefined) return "Open in chat";
+  return "Open";
+}
+
 /** Whether a row offers Open: every row with a source (Arugula #1654), answered here or not. */
 export const opens = (i: InboxItem) => !!whereOf(i);
 
@@ -375,6 +386,8 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
   const [gone, setGone] = useState<ReadonlyMap<string, number>>(new Map());
   // A board ask's row, as its board reads it (by the ask's id): its why and recommendation (#1580).
   const [asked, setAsked] = useState<ReadonlyMap<string, BoardRow>>(new Map());
+  // Each read board's title, by its id: who a closed ask is from (Arugula #2226).
+  const [boardTitles, setBoardTitles] = useState<ReadonlyMap<string, string>>(new Map());
   const reading = useRef(new Set<string>());
   const leaving = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => () => leaving.current.forEach(clearTimeout), []);
@@ -540,7 +553,10 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     for (const b of new Set(unread.map((i) => i.subject.board!))) {
       for (const i of unread) if (i.subject.board === b) reading.current.add(i.id);
       boards.get(b).then(
-        (v) => setAsked((m) => new Map([...m, ...v.zones.flatMap((z) => z.rows.flatMap((r) => (r.ask ? [[r.ask.id, r] as const] : [])))])),
+        (v) => {
+          setAsked((m) => new Map([...m, ...v.zones.flatMap((z) => z.rows.flatMap((r) => (r.ask ? [[r.ask.id, r] as const] : [])))]));
+          setBoardTitles((m) => new Map(m).set(b, v.board.title));
+        },
         () => {},
       );
     }
@@ -565,7 +581,9 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     const ref = refOf?.(i);
     const base: Need = ref ? { ...said, subject: { kind: said.subject?.kind ?? i.subject.type, id: ref, url: said.subject?.url } } : said;
     const ask = r?.ask && askNeed(r.ask, r.live?.number, Date.now());
-    const drawn = ask ? { ...base, subject: ask.subject ?? base.subject, lines: ask.lines, why: ask.why, answer: a ? ask.answer : undefined } : base;
+    // Who it's from: a board ask's board and the agent that asked, else the item's sender.
+    const source = r?.ask ? [boardTitles.get(i.subject.board ?? ""), r.ask.asked_by].filter(Boolean).join(" · ") : i.from.name;
+    const drawn = ask ? { ...base, subject: ask.subject ?? base.subject, lines: ask.lines, why: ask.why, answer: a ? ask.answer : undefined, source } : { ...base, source };
     // What waits in a tab here says which one (Lift 9).
     const tab = tabOf?.(i);
     // A guided session's card says its summary and rows in its body, and
@@ -608,13 +626,13 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
         }
         go={
           guided || extra ? undefined : review ? (
-            <a class="link k-need-go" href={i.subject.url} target="_blank" rel="noopener" data-need-github={i.id}>
-              On GitHub
+            <a class="link" href={i.subject.url} target="_blank" rel="noopener" data-need-github={i.id}>
+              On GitHub <ChevronIcon dir="right" />
             </a>
           ) : tab || opens(i) ? (
             // Where it leads, not an answer (Arugula #2226): a link apart from them.
-            <button type="button" class="link k-need-go" aria-keyshortcuts={keyed ? "↵" : undefined} onClick={() => goTo(i)} data-need-open>
-              Open
+            <button type="button" class="link" aria-keyshortcuts={keyed ? "↵" : undefined} onClick={() => goTo(i)} data-need-open>
+              {tab ? "Open its tab" : goWords(i)} <ChevronIcon dir="right" />
             </button>
           ) : undefined
         }
