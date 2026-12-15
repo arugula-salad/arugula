@@ -121,12 +121,18 @@ class AppFlowTest {
             until("the issues", 15_000) { rule.onAllNodes(hasText("Issues", substring = true)).fetchSemanticsNodes().isNotEmpty() }
             tap("back")
 
-            // Boards: the board's card opens its lanes.
+            // Boards, initiatives first (Arugula #2117): a board with no goal
+            // is under Other boards, folded. A board opens its Board level, as
+            // its row on Home does.
             tap("tab-Boards")
             args.getString("board")?.takeIf { it.isNotEmpty() }?.let { board ->
+                until("the board or Other boards", 20_000) {
+                    listOf("board-$board", "boards-others").any { rule.onAllNodes(hasTestTag(it)).fetchSemanticsNodes().isNotEmpty() }
+                }
+                if (rule.onAllNodes(hasTestTag("board-$board")).fetchSemanticsNodes().isEmpty()) tap("boards-others")
                 wait("board-$board", 20_000)
                 tap("board-$board")
-                until("the lanes", 15_000) { rule.onAllNodes(hasText("NEXT")).fetchSemanticsNodes().isNotEmpty() }
+                wait("board-level", 15_000)
                 shot("3-board")
                 // The bar is still there.
                 wait(placeTag("Overview"))

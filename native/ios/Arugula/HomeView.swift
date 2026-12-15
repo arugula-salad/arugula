@@ -660,17 +660,8 @@ struct IssuesView: View {
     }
 }
 
-/// A board's thread, pushed from its lead on Boards.
+/// A board's thread, pushed from its board on Boards.
 struct BoardThreadRef: Hashable { let board: Board }
-
-/// A lead's chip that follows its session on the fleet.
-struct LiveLeadChip: View {
-    let lead: Board.Lead
-    let shown: Shown?
-    @ObservedObject var fleet: HomeFleet
-
-    var body: some View { LeadChip(lead: LeadLine(lead, fleet: fleet, in: shown)) }
-}
 
 /// A board's thread from Boards, with the sessions on its cards in flight
 /// as home reads them.
@@ -689,10 +680,11 @@ struct BoardsThread: View {
     }
 }
 
-/// The current project's boards as cards; a board opens to its lanes, its
-/// lead's name (Arugula #1279) to that agent (Arugula #1305), and Board thread
-/// to its thread, where a post reaches the lead. Sessions on its cards open a
-/// peek there, as on home.
+/// The current project's boards, initiatives first (Arugula #2117, B1), as
+/// the web's phone and Android's: `BoardsTabList`. A board opens to its
+/// thread, where a post reaches its lead, with Lanes one tap away, as a
+/// board's row on an iPhone's Home does (Arugula #1928); sessions on its
+/// cards open a peek there, as on home.
 struct BoardsView: View {
     let control: Control
     /// Home's, for the boards' threads and the sessions on their cards:
@@ -712,15 +704,14 @@ struct BoardsView: View {
             Group {
                 if let project = scope.current {
                     Loaded(load: { try await control.get("/api/projects/\(project.id)/boards", as: BoardList.self) }) { l in
-                        ScrollView {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 14)], spacing: 14) {
-                                ForEach(l.boards) { b in boardCard(b) }
-                            }
-                            .padding()
-                        }
-                        .overlay { if l.boards.isEmpty { Caps("No boards") } }
+                        BoardsTabList(boards: l.boards, model: model)
+                            .overlay { if l.boards.isEmpty { Caps("No boards") } }
                     }
                     .id(project.id)
+                    // The open boards' rows are Home's: read here too when Boards opens first.
+                    .task(id: project.id) {
+                        if model.project != project.id || !model.loaded { await model.load(control, project: project.id) }
+                    }
                 } else {
                     ProgressView().tint(Palette.accent)
                 }
@@ -772,41 +763,6 @@ struct BoardsView: View {
             if let said { Toast(text: said).transition(.opacity).allowsHitTesting(false) }
         }
         .onChange(of: scope.current?.id) { _, _ in path = NavigationPath() }
-    }
-
-    /// A board's card, which opens its lanes, and under it its lead, whose
-    /// name opens that agent, and its thread, a button of its own (Arugula
-    /// #1305).
-    private func boardCard(_ b: Board) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            NavigationLink(value: b) { BoardCard(board: b) }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("board-\(b.title)")
-            HStack(spacing: 6) {
-                if let lead = b.lead {
-                    Button { path.append(WorkKey(key: LeadLine(lead, fleet: fleet, in: scope.current?.shown).opening)) } label: {
-                        LiveLeadChip(lead: lead, shown: scope.current?.shown, fleet: fleet).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("board-lead-\(b.title)")
-                } else {
-                    LeadChip(lead: nil)
-                }
-                Spacer(minLength: 4)
-                NavigationLink(value: BoardThreadRef(board: b)) {
-                    Label("Board thread", systemImage: "bubble.left")
-                        .font(Face.mono(11, "Bold"))
-                        .foregroundStyle(Palette.accent)
-                        .labelStyle(.titleAndIcon)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Its lead and anyone mentioned read it")
-                .accessibilityIdentifier("board-thread-\(b.title)")
-            }
-            .padding(.top, 8)
-            .overlay(alignment: .top) { Rectangle().fill(Palette.raised).frame(height: 1) }
-        }
-        .card(.accent)
     }
 
     private func show(_ text: String) {
@@ -874,26 +830,225 @@ enum LaneKind: String {
     }
 }
 
-/// A board on a project's list: its title, its lanes as one bar, and the counts.
-struct BoardCard: View {
-    let board: Board
+extension BoardsTab.Row {
+    /// A board's row as the Boards tab reads it: it needs you as Home's
+    /// Needs you counts it (your ask, or failing checks or a review as the
+    /// worst it says), and something blocks it while it has a `blocked_by`
+    /// mark.
+    init(_ r: BoardDetail.Row) {
+        let worst = r.says.min()
+        self.init(
+            id: r.id, lane: r.lane,
+            needsYou: !BoardsTab.done(r.lane) && (r.ask?.mine == true || worst == .checksFailing || worst == .review),
+            blocked: (r.marks ?? []).contains { $0.kind == "blocked_by" },
+            updated: r.updated_at ?? 0, words: r.words,
+            issue: r.pointer?.kind == "issue" ? r.pointer?.id : nil)
+    }
+}
+
+extension BoardsTab.Entry {
+    /// A board on the list, with its rows when Home's model has read them.
+    init(_ b: Board, view: BoardDetail?) {
+        self.init(
+            id: b.id, title: b.title, goal: b.goal, plane: b.source != nil, closedAt: b.closed_at,
+            updated: b.updated_at ?? 0, rows: view.map { $0.zones.flatMap(\.rows).map { BoardsTab.Row($0) } })
+    }
+}
+
+/// The Boards tab's list (Arugula #2117, B1), as the web's phone and
+/// Android's: the initiatives, what needs you first, each with what it says
+/// and its top item, folding open to its urgent rows in place; then Other
+/// boards and Done, each one folded line. A board opens its thread, an
+/// urgent row its native issue (else the board's thread), and a closed
+/// board its lanes, the record. The open boards' rows are Home's model's.
+struct BoardsTabList: View {
+    let boards: [Board]
+    @ObservedObject var model: HomeModel
+    @State private var unfolded: Set<String> = []
+    @State private var othersOpen = false
+    @State private var doneOpen = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(board.title.uppercased()).font(Face.display(24)).foregroundStyle(Palette.fg).lineLimit(2)
-            if let goal = board.goal, !goal.isEmpty {
-                Text(goal).font(Face.ui(13)).foregroundStyle(Palette.subtle).lineLimit(2)
-            }
-            if let p = board.progress, let total = p.total, total > 0 {
-                LaneBar(done: p.done ?? 0, review: p.review ?? 0, doing: p.doing ?? 0, total: total)
-                HStack(spacing: 14) {
-                    Count(n: p.done ?? 0, of: total, label: "done", tone: .ok)
-                    if let r = p.review, r > 0 { Count(n: r, label: "review", tone: .accent) }
-                    if let d = p.doing, d > 0 { Count(n: d, label: "doing", tone: .warn) }
+        let g = BoardsTab.groups(boards.map { BoardsTab.Entry($0, view: model.views[$0.id]) })
+        let byId = Dictionary(boards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if !g.first.isEmpty {
+                    heading(g.heading, g.first.count).accessibilityIdentifier("boards-initiatives")
+                    ForEach(g.first, id: \.entry.id) { line in
+                        if let b = byId[line.entry.id] { initiative(line, b, goal: true) }
+                    }
+                }
+                if !g.others.isEmpty {
+                    fold("Other boards", g.others.count, says: g.othersNeeding > 0 ? BoardsTab.says(needs: g.othersNeeding, blocked: 0) : nil, open: $othersOpen, id: "boards-others")
+                    if othersOpen {
+                        ForEach(g.others, id: \.entry.id) { line in
+                            if let b = byId[line.entry.id] { initiative(line, b, goal: false) }
+                        }
+                    }
+                }
+                if !g.done.isEmpty {
+                    fold("Done", g.done.count, says: nil, open: $doneOpen, id: "boards-done")
+                    if doneOpen {
+                        ForEach(g.done, id: \.id) { e in
+                            if let b = byId[e.id] { closed(b) }
+                        }
+                    }
                 }
             }
+            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical)
+        }
+    }
+
+    private func heading(_ title: String, _ n: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Caps(title)
+            Text(verbatim: "\(n)").font(Face.mono(11, "Bold")).foregroundStyle(Palette.dim)
+        }
+        .padding(.horizontal)
+        .padding(.bottom, 4)
+    }
+
+    /// Other boards or Done: one line, its count and what needs you, that
+    /// folds its boards open in place.
+    private func fold(_ title: String, _ n: Int, says: String?, open: Binding<Bool>, id: String) -> some View {
+        Button { withAnimation { open.wrappedValue.toggle() } } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: open.wrappedValue ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.dim).frame(width: 14)
+                Text(title).font(Face.ui(15, "SemiBold")).foregroundStyle(Palette.fg)
+                Text(verbatim: "\(n)").font(Face.mono(12, "Bold")).foregroundStyle(Palette.dim)
+                if let says { Text(says).font(Face.ui(13)).foregroundStyle(Palette.accent) }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+        .overlay(alignment: .top) { Rectangle().fill(Palette.raised).frame(height: 1) }
+    }
+
+    /// A board: the chevron folds its urgent rows open under it; the rest
+    /// opens its thread.
+    private func initiative(_ line: BoardsTab.Line, _ b: Board, goal: Bool) -> some View {
+        let open = unfolded.contains(b.id)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 4) {
+                Button {
+                    withAnimation { unfolded.formSymmetricDifference([b.id]) }
+                } label: {
+                    Image(systemName: open ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(line.urgent.isEmpty ? Palette.muted : Palette.subtle)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(line.urgent.isEmpty)
+                .accessibilityLabel(open ? "Fold its urgent rows" : "Its urgent rows")
+                .accessibilityIdentifier("board-fold-\(b.title)")
+                NavigationLink(value: BoardThreadRef(board: b)) { BoardTabCard(line: line, board: b, goal: goal) }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("board-\(b.title)")
+            }
+            if open {
+                ForEach(line.urgent, id: \.row.id) { u in urgent(u, b) }
+            }
+        }
+        .padding(.leading, 8)
+        .padding(.trailing)
+        .padding(.vertical, 10)
+        .overlay(alignment: .top) { Rectangle().fill(Palette.raised).frame(height: 1) }
+    }
+
+    /// An urgent row, on one line: its words and its need. It opens its
+    /// native issue, else the board's thread.
+    @ViewBuilder
+    private func urgent(_ u: (row: BoardsTab.Row, need: BoardsTab.Need), _ b: Board) -> some View {
+        let label = HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(u.row.words).font(Face.ui(13)).foregroundStyle(Palette.fg).lineLimit(1)
+            Spacer(minLength: 4)
+            Text(u.need.word).font(Face.mono(11, "Bold")).foregroundStyle(Self.tone(u.need).color)
+        }
+        .padding(.leading, 32)
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+        Group {
+            if let id = u.row.issue {
+                NavigationLink(value: IssueRef(id: id)) { label }
+            } else {
+                NavigationLink(value: BoardThreadRef(board: b)) { label }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("board-urgent-\(u.row.id)")
+    }
+
+    /// A closed board on one line: a check and its title. It opens its lanes.
+    private func closed(_ b: Board) -> some View {
+        NavigationLink(value: b) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.ok)
+                Text(b.title).font(Face.ui(14)).foregroundStyle(Palette.subtle).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal)
+            .padding(.leading, 22)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("board-\(b.title)")
+    }
+
+    static func tone(_ n: BoardsTab.Need) -> Tone {
+        switch n {
+        case .needs: .accent
+        case .review: .info
+        case .blocked: .danger
+        case .doing: .warn
+        }
+    }
+}
+
+/// A board on the Boards tab: its title and done/total, its goal's first
+/// line, what needs you and what's blocked, the first that needs you, and
+/// its lanes as one bar. Its rows' words wait until Home has read them.
+struct BoardTabCard: View {
+    let line: BoardsTab.Line
+    let board: Board
+    let goal: Bool
+
+    var body: some View {
+        let p = board.progress
+        let total = p?.total ?? 0
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(board.title).font(Face.ui(15, "SemiBold")).foregroundStyle(Palette.fg).lineLimit(2)
+                Spacer(minLength: 4)
+                Text(verbatim: total > 0 ? "\(p?.done ?? 0)/\(total)" : "–")
+                    .font(Face.mono(12, "Bold")).foregroundStyle(Palette.dim)
+            }
+            if goal, let first = board.goal?.split(separator: "\n").first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                Text(String(first)).font(Face.ui(13)).foregroundStyle(Palette.subtle).lineLimit(1)
+            }
+            if line.read {
+                Text(line.says).font(Face.ui(13))
+                    .foregroundStyle(line.needs > 0 ? Palette.accent : line.blocked > 0 ? Palette.danger : Palette.dim)
+                if let top = line.top {
+                    Text(top.words).font(Face.ui(13)).foregroundStyle(Palette.fg).lineLimit(1)
+                }
+            }
+            LaneBar(done: p?.done ?? 0, review: p?.review ?? 0, doing: p?.doing ?? 0, total: max(total, 1))
+                .padding(.top, 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 }
 

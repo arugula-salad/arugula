@@ -42,6 +42,16 @@ final class FlowTests: XCTestCase {
         app.buttons[iPad ? "home-thread-\(board)" : "home-board-\(board)"]
     }
 
+    /// A board's row on Boards, which opens its thread (Arugula #2117): an
+    /// initiative's, or, for a board with no goal, under Other boards,
+    /// unfolded first.
+    private func boardsRow(_ app: XCUIApplication, _ board: String) -> XCUIElement {
+        let row = app.buttons["board-\(board)"]
+        let others = app.buttons["boards-others"]
+        if !row.shows(within: 20), others.exists { others.tap() }
+        return row
+    }
+
     /// iOS's own alert asking to send notifications (#1260) comes over the
     /// app whenever the app asks, and takes the next tap: answer it first.
     private func clearAlerts() {
@@ -443,7 +453,7 @@ final class FlowTests: XCTestCase {
         // The chief of staff (Arugula #1279), in the team's project the
         // script made: the staff room first on home, led by the script's
         // stand-in session; ask it something there and peek at its session.
-        // Then Boards: the board it leads, whose lead opens the board's
+        // Then Boards: the board it leads, which opens the board's
         // thread, and a peek from there. Then back to Default.
         // The staff room's id, for a notification about it.
         var staffRoom: String?
@@ -453,12 +463,11 @@ final class FlowTests: XCTestCase {
             pick(app, team)
             // Overview and Boards in the team's project as they look, before
             // anything is asked of them: on main's app, the Before shots.
-            let boardShown = app.buttons["board-\(led)"]
             _ = app.buttons["home-board-\(led)"].shows(within: 45)
             sleep(2)
             shot(app, "5-team-home")
             go(app, "Boards")
-            _ = boardShown.shows(within: 45)
+            _ = boardsRow(app, led).shows(within: 45)
             sleep(2)
             shot(app, "5-team-boards")
             go(app, "Overview")
@@ -592,36 +601,23 @@ final class FlowTests: XCTestCase {
             }
 
             go(app, "Boards")
-            let chip = app.buttons["board-lead-\(led)"]
-            XCTAssertTrue(chip.shows(within: 45), "Boards has no lead on \(led): \(app.debugDescription)")
-            XCTAssertTrue(chip.label.contains("Led by \(lead)"), "the board's lead says: \(chip.label)")
+            let boardRow = boardsRow(app, led)
+            XCTAssertTrue(boardRow.shows(within: 45), "Boards has no \(led): \(app.debugDescription)")
             shot(app, "5-boards")
-            // The lead's name opens that agent (Arugula #1305). Boards
-            // reloads its list as it comes back: a tap as it does opens
-            // nothing, so tap again until the agent is there.
-            for _ in 0..<3 where !work.exists {
-                _ = chip.waitFor(hittable: true, timeout: 5)
-                clearAlerts()
-                chip.tap()
-                _ = work.shows(within: 10)
-            }
-            XCTAssertTrue(work.exists, "the lead's name on Boards didn't open the agent: \(app.debugDescription)")
-            XCTAssertTrue(leadNamed.shows(within: 30), "the lead's session isn't on its Work level")
-            shot(app, "5-boards-lead")
-            goBack(app)
-            // Board thread, beside it, opens the board's thread.
-            let threadButton = app.buttons["board-thread-\(led)"]
+            // The board opens its thread, where its lead is named (Arugula
+            // #2117). Boards reloads its list as it comes back: a tap as it
+            // does opens nothing, so tap again until the thread is there.
             let thread = app.descendants(matching: .any)["board-lead"]
             var threadShown = false
             for _ in 0..<3 where !threadShown {
-                guard threadButton.shows(within: 15) else { break }
-                _ = threadButton.waitFor(hittable: true, timeout: 5)
+                guard boardRow.shows(within: 15) else { break }
+                _ = boardRow.waitFor(hittable: true, timeout: 5)
                 clearAlerts()
-                threadButton.tap()
+                boardRow.tap()
                 threadShown = thread.shows(within: 10)
             }
             if !threadShown { shot(app, "fail-lead-thread") }
-            XCTAssertTrue(threadShown, "Board thread didn't open the board's thread: \(app.debugDescription)")
+            XCTAssertTrue(threadShown, "the board on Boards didn't open its thread: \(app.debugDescription)")
             XCTAssertTrue(thread.label.contains(lead), "the thread's lead says: \(thread.label)")
             let toLead = "to-the-lead-\(Int.random(in: 1000...9999))"
             let leadDraft = app.textFields["chat-draft"]
@@ -633,11 +629,11 @@ final class FlowTests: XCTestCase {
             shot(app, "5-lead-thread")
             peekAtLead(app, "5-lead-peek")
             // Back as the peek's sheet goes can land on nothing: again.
-            for _ in 0..<3 where !chip.exists {
+            for _ in 0..<3 where !boardRow.exists {
                 goBack(app)
-                _ = chip.shows(within: 5)
+                _ = boardRow.shows(within: 5)
             }
-            XCTAssertTrue(chip.shows(within: 10), "not back on Boards: \(app.debugDescription)")
+            XCTAssertTrue(boardRow.shows(within: 10), "not back on Boards: \(app.debugDescription)")
             // Run this board (Arugula #1456): a board in the team's project
             // with no lead and no grant offers it on its lead card, and its
             // card goes in the reader's Needs you.

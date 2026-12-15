@@ -228,3 +228,115 @@ object NeedsCard {
     fun blockedBoards(boards: List<List<Pair<String?, List<String>>>>): Int =
         boards.count { rows -> rows.any { (lane, marks) -> !(lane ?: "").endsWith("done") && "blocked_by" in marks } }
 }
+
+/**
+ * A phone's Boards tab, initiatives first (Arugula #2117, B1), as the web's
+ * phone (#3601) and the iPhone's: Arugula has no level above a board, so an
+ * initiative is an open board with a goal, or one that follows a Plane
+ * epic. Each says how many of its rows need you and how many are blocked,
+ * and the first that needs you, and folds open to its urgent rows. The open
+ * boards with neither are Other boards, one folded line, and the closed
+ * ones Done, another. With no initiative, the open boards take their place,
+ * headed Boards.
+ */
+object BoardsTab {
+    /** Why a row not done is urgent, the most urgent first: it needs you (as Home's Needs you counts it), it's in review, something blocks it, or it's being done. Its word is what the row says of itself. */
+    enum class Need(val word: String) {
+        NEEDS("needs you"),
+        REVIEW("in review"),
+        BLOCKED("blocked"),
+        DOING("doing"),
+    }
+
+    /** A board's row, as the tab reads it: its lane, whether it needs you and whether something blocks it, when it last changed, its words (`#983 · Its title`) and its native issue's id, when it points at one. */
+    data class Row(
+        val id: String, val lane: String?, val needsYou: Boolean = false, val blocked: Boolean = false,
+        val updated: Long = 0, val words: String = "", val issue: String? = null,
+    )
+
+    /** A board on the tab: its goal, whether it follows a Plane epic, when it closed and last changed, and its rows, null while they aren't read. */
+    data class Entry(
+        val id: String, val title: String, val goal: String? = null, val plane: Boolean = false,
+        val closedAt: Long? = null, val updated: Long = 0, val rows: List<Row>? = null,
+    )
+
+    /** A row that's urgent, and why. */
+    data class Urgent(val row: Row, val need: Need)
+
+    /**
+     * An open board as the tab shows it: how many of its rows need you and
+     * how many are blocked, its urgent rows (most urgent first, then the one
+     * that changed last), the first that needs you, and when it or a row
+     * last changed. [read] is false while its rows aren't known: it counts
+     * nothing yet.
+     */
+    data class Line(
+        val entry: Entry, val needs: Int, val blocked: Int, val urgent: List<Urgent>, val top: Row?, val last: Long, val read: Boolean,
+    ) {
+        /** `2 need you · 1 blocked`, or `quiet`. */
+        val says get() = BoardsTab.says(needs, blocked)
+    }
+
+    /** The tab: its first group (Initiatives, or Boards when there are none), Other boards (none when the first is Boards), and Done. */
+    data class Groups(val heading: String, val first: List<Line>, val others: List<Line>, val done: List<Entry>) {
+        /** How many of Other boards have something that needs you. */
+        val othersNeeding get() = others.count { it.needs > 0 }
+    }
+
+    /** An initiative has a goal, or follows a Plane epic. */
+    fun isInitiative(e: Entry) = !e.goal.isNullOrBlank() || e.plane
+
+    /** A lane is Done by its id's end: `lane_done` or `done`. */
+    fun done(lane: String?) = (lane ?: "").endsWith("done")
+
+    /** How a row stands, as [Need]; null when it's done or nothing urgent. */
+    fun need(r: Row): Need? {
+        val lane = r.lane ?: ""
+        return when {
+            done(lane) -> null
+            r.needsYou -> Need.NEEDS
+            lane.endsWith("review") -> Need.REVIEW
+            r.blocked -> Need.BLOCKED
+            lane.endsWith("doing") -> Need.DOING
+            else -> null
+        }
+    }
+
+    /** [e] as the tab shows it, from its rows when they're read. */
+    fun line(e: Entry): Line {
+        val rows = e.rows.orEmpty()
+        val urgent = rows.mapNotNull { r -> need(r)?.let { Urgent(r, it) } }
+            .sortedWith(compareBy<Urgent>({ it.need.ordinal }, { -it.row.updated }, { it.row.id }))
+        val needs = urgent.filter { it.need == Need.NEEDS }
+        return Line(
+            e, needs.size, rows.count { !done(it.lane) && it.blocked }, urgent, needs.firstOrNull()?.row,
+            maxOf(e.updated, rows.maxOfOrNull { it.updated } ?: e.updated), e.rows != null,
+        )
+    }
+
+    /** What needs you first, then the latest activity, then by title. */
+    val byNeed: Comparator<Line> = compareBy<Line>({ if (it.needs > 0) 0 else 1 }, { -it.last }, { it.entry.title.lowercase() })
+
+    /**
+     * The tab's groups: the open initiatives and the other open boards, each
+     * in [byNeed]'s order, and the closed boards, the last closed first.
+     * With no initiative, the open boards are the first group, headed
+     * Boards, and there's no Other boards.
+     */
+    fun groups(all: List<Entry>): Groups {
+        val open = all.filter { it.closedAt == null }.map { line(it) }
+        val initiatives = open.filter { isInitiative(it.entry) }.sortedWith(byNeed)
+        val others = open.filterNot { isInitiative(it.entry) }.sortedWith(byNeed)
+        val closed = all.filter { it.closedAt != null }.sortedByDescending { it.closedAt }
+        return if (initiatives.isEmpty()) Groups("Boards", others, emptyList(), closed) else Groups("Initiatives", initiatives, others, closed)
+    }
+
+    /** What a board's line says: `1 needs you`, `2 need you`, then how many are blocked; `quiet` for none. */
+    fun says(needs: Int, blocked: Int): String {
+        val out = listOfNotNull(
+            if (needs > 0) "$needs ${if (needs == 1) "needs" else "need"} you" else null,
+            if (blocked > 0) "$blocked blocked" else null,
+        )
+        return if (out.isEmpty()) "quiet" else out.joinToString(" · ")
+    }
+}
