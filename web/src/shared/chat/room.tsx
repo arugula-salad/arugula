@@ -134,8 +134,9 @@ export function roomSigil(r: ChatRoom): string {
 const COS_FACE = { glyph: "✦" };
 
 /** A message's picture: its author's, or its agent's machine's (M197); a
- * lead's or the chief of staff's by its role (Arugula #1715). */
-export function AuthorAvatar({ m }: { m: ChatMessage }) {
+ * lead's or the chief of staff's by its role (Arugula #1715). In `room`,
+ * an agent's dot says what it's doing (Arugula #2185). */
+export function AuthorAvatar({ m, room }: { m: ChatMessage; room?: string }) {
   const led = useLedBoards();
   // Arugula's own message (#2049): its mark on its own tile, not a person's
   // letters; with no `--id` the circle has no tint.
@@ -152,7 +153,7 @@ export function AuthorAvatar({ m }: { m: ChatMessage }) {
   const hook = webhookName(m);
   if (hook) return <MsgAvatar who={m.via ?? "webhook:"} name={hook} dot />;
   return m.agent ? (
-    <MsgAvatar who={`agent:${m.agent.machine}`} name={m.agent.machine_name || "agent"} account={m.author || undefined} agent={m.agent.machine} face={agentFace(m.agent, led)} dot />
+    <MsgAvatar who={`agent:${m.agent.machine}`} name={m.agent.machine_name || "agent"} account={m.author || undefined} agent={m.agent.machine} face={agentFace(m.agent, led)} live={room ? { room, agent: m.agent } : undefined} dot />
   ) : (
     <MsgAvatar who={m.author || "gone"} name={m.author ? m.name || "someone" : "a deleted account"} account={m.author || undefined} dot />
   );
@@ -772,7 +773,7 @@ export function RoomMessage({
           said ? (
             <SaidAvatar ses={said} />
           ) : (
-            <AuthorAvatar m={m} />
+            <AuthorAvatar m={m} room={room.id} />
           )
         ) : (
           <>

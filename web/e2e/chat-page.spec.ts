@@ -342,6 +342,34 @@ test.describe("computer", () => {
   });
 });
 
+test("an agent's dot in a DM says what it's doing (Arugula #2185): working breathes, then it needs you, then it's idle", async ({ page }) => {
+  const doing = (state: string) => [{ name: "Release notes", id: "m_jakemac", machine_name: "jake-mac", owner: "acct_b", owner_name: "Jake", hosted: false, state, waiting: 0, lead: false }];
+  await page.clock.install();
+  await page.addInitScript((agents) => (window.__fxLive = { online: ["m_jakemac"], rooms: { dm_00000001: agents } }), doing("working"));
+  await open(page, `/p/${P}/chat/dm_00000001`);
+  const said = (state: string) => page.evaluate((agents) => (window.__fxLive!.rooms.dm_00000001 = agents), doing(state));
+  const agent = page.locator('[data-room-view="dm_00000001"] [data-msg="2"] .presence-dot');
+  // Its machine is connected first: the dot says it, then what it's doing.
+  await page.clock.runFor(15_000);
+  await expect(agent).toHaveAttribute("data-agent-state", "working");
+  await expect(agent).toHaveAttribute("aria-label", "working");
+  await expect(agent).toHaveAttribute("style", /var\(--accent\)/);
+  expect(await agent.evaluate((e) => getComputedStyle(e).animationName)).toBe("k-breathe");
+  // Jake's own message keeps a person's dot.
+  await expect(page.locator('[data-room-view="dm_00000001"] [data-msg="1"] [data-agent-state]')).toHaveCount(0);
+  await said("needs_you");
+  await page.clock.runFor(15_000);
+  await expect(agent).toHaveAttribute("data-agent-state", "needs_you");
+  await expect(agent).toHaveAttribute("aria-label", "needs you");
+  await expect(agent).toHaveAttribute("style", /var\(--needs\)/);
+  expect(await agent.evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
+  await said("idle");
+  await page.clock.runFor(15_000);
+  await expect(agent).toHaveAttribute("data-agent-state", "idle");
+  await expect(agent).toHaveAttribute("aria-label", "idle");
+  await expect(agent).toHaveAttribute("style", /var\(--ink-faint\)/);
+});
+
 test.describe("Agents (Arugula #1522)", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 

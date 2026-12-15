@@ -2,12 +2,15 @@
 // (never github's own host), or their initials on their identity tint
 // (kit/identity.ts) while it loads and when they have none. An agent shows
 // the agent mark on a rounded square, with its owner's picture in a
-// teal-ringed circle on its corner (#2019). A dot says who's around (#110).
+// teal-ringed circle on its corner (#2019). A dot says who's around (#110),
+// and on an agent's message in a room, what it's doing (Arugula #2185).
 
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
+import type { ChatAgent } from "../proto";
 import { useSubscribe } from "../ui/hooks";
 import { chat } from "../chat-store";
 import { presence } from "./presence";
+import { agentsLive } from "./agents-live";
 import { MachineIcon } from "../ui/icons";
 import { idStyle } from "../kit/identity";
 
@@ -40,10 +43,36 @@ function initialsOf(name: string): string {
     .join("");
 }
 
-/** The dot on an avatar: a person's state, or an agent's machine's. */
-function Dot({ account, machine }: { account?: string; machine?: string }) {
+/** What an agent's dot says it's doing: the kit's word and its state's
+ * colour (kit.css's StateMark: working's accent, which breathes, idle's
+ * faint ink, and the needs colour for what asks you). */
+const DOING = {
+  working: { word: "working", colour: "var(--accent)" },
+  idle: { word: "idle", colour: "var(--ink-faint)" },
+  needs_you: { word: "needs you", colour: "var(--needs)" },
+} as const;
+
+/** An agent's message in a room: whose, so its dot says what it's doing. */
+export type LiveAgent = { room: string; agent: ChatAgent };
+
+/** The dot on an avatar: a person's state, or an agent's: what it's doing
+ * (`live`), else whether its machine is connected. */
+function Dot({ account, machine, live }: { account?: string; machine?: string; live?: LiveAgent }) {
   useSubscribe((fn) => presence.subscribe(fn));
-  const state = machine ? (presence.machine(machine) ? "online" : "offline") : account ? presence.of(account) : null;
+  useSubscribe((fn) => agentsLive.subscribe(fn));
+  const room = live?.room;
+  // Each message that mounts asks again soon: a new one may say it's done.
+  useEffect(() => {
+    if (!room) return;
+    const stop = agentsLive.watch(room);
+    agentsLive.soon(room);
+    return stop;
+  }, [room]);
+  const up = machine ? presence.machine(machine) : false;
+  const now = live && up ? agentsLive.of(live.room, live.agent) : null;
+  if (now === "working" || now === "idle" || now === "needs_you")
+    return <span class="presence-dot" style={{ background: DOING[now].colour }} data-agent-state={now} title={DOING[now].word} role="img" aria-label={DOING[now].word} />;
+  const state = machine ? (up ? "online" : "offline") : account ? presence.of(account) : null;
   if (!state) return null;
   return <span class={`presence-dot presence-${state}`} data-presence={state} title={state} role="img" aria-label={state} />;
 }
@@ -53,7 +82,8 @@ function Dot({ account, machine }: { account?: string; machine?: string }) {
  * message: its mark on its color, the owner's picture in the corner, and
  * the machine's dot. `face` is the mark by its role (../agent-name.ts
  * `agentFace`, Arugula #1715); without it ✻, never the owner's picture
- * (#2019). `dot` shows presence (a person's; an agent's machine's). */
+ * (#2019). `dot` shows presence (a person's; an agent's machine's), or
+ * with `live` what the agent is doing (Arugula #2185). */
 export function MsgAvatar({
   who,
   name,
@@ -61,6 +91,7 @@ export function MsgAvatar({
   agent,
   face: mark,
   dot,
+  live,
 }: {
   who: string;
   name: string;
@@ -69,6 +100,7 @@ export function MsgAvatar({
   agent?: string;
   face?: { glyph: string; id?: string };
   dot?: boolean;
+  live?: LiveAgent;
 }) {
   // The picture sits over the letters and shows once it has loaded, so the
   // letters are what shows while it loads and when control has none.
@@ -113,7 +145,7 @@ export function MsgAvatar({
           {role && img("account-picture")}
         </span>
       )}
-      {dot && <Dot account={agent ? undefined : account} machine={agent} />}
+      {dot && <Dot account={agent ? undefined : account} machine={agent} live={live} />}
     </span>
   );
 }

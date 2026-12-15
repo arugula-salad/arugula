@@ -19,6 +19,10 @@
       "why": "A call summary's proposals are made on the web first (Arugula #1923), as calls are"
     },
     {
+      "match": "^/api/chat/rooms/\\{id\\}/agents/live$",
+      "why": "The dot on an agent's message that says what it's doing is on the web first (Arugula #2185)"
+    },
+    {
       "match": "/threads/{seq}/agents",
       "why": "The strip of a thread's agents is on the web for now (Arugula #646)"
     },

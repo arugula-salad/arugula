@@ -6649,7 +6649,7 @@ html[data-scheme="light"] .doc {
 
 /* Who a message went to (#502, Arugula #1560): an icon after its time, and
    a card of each agent and its state. No colour of its own: got it is quiet,
-   on its way a dim pulse, and what waits or didn't get there amber. */
+   on its way a dim pulse (a working agent's dot too, #2185), amber the rest. */
 .receipt-icon {
   display: inline-flex;
   align-items: center;
@@ -6682,7 +6682,7 @@ html[data-scheme="light"] .doc {
   gap: 4px 6px;
 }
 
-:is(.receipt-icon, .receipt-mark)[data-tone="pending"] {
+:is(.receipt-icon[data-tone="pending"], .receipt-mark[data-tone="pending"], .presence-dot[data-agent-state="working"]) {
   animation: k-breathe 2.4s ease-in-out infinite;
 }
 

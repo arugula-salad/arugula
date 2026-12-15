@@ -2216,6 +2216,16 @@ pub fn chat_thread_agents(room: &str, seq: i64) -> String {
     format!("/api/chat/rooms/{room}/threads/{seq}/agents")
 }
 
+/// `GET /api/chat/rooms/{id}/agents/live`: the agents that posted in a
+/// room lately and what each is doing now (Arugula #2185), for the dot on
+/// an agent's message, in every kind of room. Whoever sees the room may
+/// ask. Answers [`ChatThreadAgents`], newest poster first. Control asks
+/// each machine's daemon as for a thread, but coalesces and keeps the
+/// answer a few seconds per room, so many readers make one ask.
+pub fn chat_room_agents_live(room: &str) -> String {
+    format!("/api/chat/rooms/{room}/agents/live")
+}
+
 /// [`chat_thread_agents`]' answer: oldest in the thread first.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
